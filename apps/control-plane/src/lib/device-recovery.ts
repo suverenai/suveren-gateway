@@ -152,13 +152,24 @@ export class DeviceRecovery {
   // ─── state ──────────────────────────────────────────────────────────────
 
   /** What the page needs; never a code, never a key. */
-  status(): { recoveryPending: boolean; kind?: 'reset' | 'rotate' | 'set'; handoff?: 'waiting' | 'authorised' | 'failed' | 'expired'; confirmCode?: string } {
+  /**
+   * What the page needs to come back to a flow it started (a reload, the emailed link opened in the same tab): which flow, its id
+   * (the page's handle for status / finish, bound to the page session there; no secret), how the hand-off stands, the code to compare.
+   * `handoff` is absent when the gateway restarted since the flow was staged: the emailed link cannot be redeemed then; the page
+   * offers Cancel. Never a code, never a key.
+   */
+  status(): { recoveryPending: boolean; kind?: 'reset' | 'rotate' | 'set'; recoveryId?: string; handoff?: 'waiting' | 'authorised' | 'failed' | 'expired'; confirmCode?: string } {
     const f = this.live();
     // A step that is running counts as pending: a set-up must not start under it.
     if (!f) return { recoveryPending: this.busy };
     const h = f.handoff;
     const handoff = !h ? undefined : h.expired(this.now()) ? 'expired' : h.status;
-    return { recoveryPending: true, kind: f.kind, ...(handoff ? { handoff } : {}), confirmCode: f.confirmCode };
+    return { recoveryPending: true, kind: f.kind, recoveryId: f.id, ...(handoff ? { handoff } : {}), confirmCode: f.confirmCode };
+  }
+
+  /** The kind of the flow the emailed link belongs to (for the callback's way back to the page), or null. */
+  liveKind(): 'reset' | 'rotate' | 'set' | null {
+    return this.live()?.kind ?? null;
   }
 
   private persist(f: Flow | null): void {

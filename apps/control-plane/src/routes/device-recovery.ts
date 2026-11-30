@@ -201,6 +201,13 @@ export function createDeviceRecoveryRouter(deps: DeviceRecoveryRouterDeps): Rout
  * minutes), checked where the work happens, not by this path. The answer says nothing about
  * the account; the page reads the outcome with its own session.
  */
+/** Where the callback sends the tab back to, by the flow's kind: the gateway page that shows that flow. */
+export const CALLBACK_PAGE: Record<'reset' | 'rotate' | 'set', string> = {
+  reset: '/device-setup',
+  rotate: '/device-recovery-code',
+  set: '/device-check-key',
+};
+
 export function createRecoveryCallbackRouter(deps: { pageSession: PageSessionDeps; recovery: DeviceRecovery }): Router {
   const router = Router();
   const one = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
@@ -213,9 +220,15 @@ export function createRecoveryCallbackRouter(deps: { pageSession: PageSessionDep
       return;
     }
     const outcome = await deps.recovery.callback({ state: one(req.query.state), code: one(req.query.code), error: one(req.query.error) });
-    res.status(outcome === 'accepted' ? 200 : 400)
-      .type('text/plain')
-      .send(outcome === 'accepted' ? MESSAGES.connect_callback_done : MESSAGES.connect_callback_unknown);
+    if (outcome !== 'accepted') {
+      res.status(400).type('text/plain').send(MESSAGES.connect_callback_unknown);
+      return;
+    }
+    // The person may have opened the emailed link in the gateway page's own tab: this tab goes back to the page of the flow,
+    // which reads where it stands (GET /auth/device/status) and continues (owner walkthrough 2026-11-30). A fixed path on this
+    // origin, chosen by the flow's kind, never one from the request.
+    const kind = deps.recovery.liveKind();
+    res.redirect(303, kind ? CALLBACK_PAGE[kind] : '/settings');
   });
   return router;
 }
