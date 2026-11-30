@@ -47,7 +47,7 @@ const linuxHost = (): PlatformHelper => {
 };
 /** A Mac WITH Touch ID: the fake helper (software keys, no prompt). */
 const touchMac = (): PlatformHelper => {
-  const h = new PlatformHelper({ platform: 'darwin', locate: () => ({ spec: { command: process.execPath, args: [FAKE], env: { ...process.env }, files: [] } }), idleMs: 30, touchTimeoutMs: 20_000 });
+  const h = new PlatformHelper({ platform: 'darwin', arch: 'arm64', locate: () => ({ spec: { command: process.execPath, args: [FAKE], env: { ...process.env }, files: [] } }), idleMs: 30, touchTimeoutMs: 20_000 });
   hosts.push(h);
   return h;
 };
@@ -151,7 +151,7 @@ describe('the provider: the password check key', () => {
     expect(await mac.kindForNew()).toBe('touch');
     const k = await mac.createKey();
     expect(isPasswordCheckKey(k)).toBe(false);
-    const broken = new PlatformHelper({ platform: 'darwin', locate: () => ({ unavailable: 'helper_modified' }) });
+    const broken = new PlatformHelper({ platform: 'darwin', arch: 'arm64', locate: () => ({ unavailable: 'helper_modified' }) });
     hosts.push(broken);
     const b = new PlatformChecks(broken, deps);
     expect(await b.kindForNew()).toBeNull();
