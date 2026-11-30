@@ -451,7 +451,10 @@ inside it afterwards does not (this is why the list of callers sits beside the `
 
 ## 8. Windows
 
-### 8.0 What is built (2026-11-21)
+**Current state: section 8.2** (owner decision 2026-11-30, "Option 1": Windows Hello for convenience). Sections 8.0 and 8.1 are the
+history: DEC-99 (no helper use on Windows) is replaced for Windows by 8.2; Route A (8.0's TPM keys) was measured unusable and removed.
+
+### 8.0 What was built (2026-11-21, superseded by 8.2)
 
 **DEC-99 (the maintainer, 2026-11-21): on Windows and Linux the computer has NO check key and no Hello/biometric
 unlock — password unlock, every grant via the phone — until S1** (the gateway under its own OS user). The control
@@ -559,6 +562,61 @@ line 26 says.
 To measure on one Windows 11 machine with Hello (a person with the machine, about half a day):
 Route A: does `NCryptSignHash` prompt Hello? Route B: can it hold P-256? Prompt wording and length. Remote
 desktop. A machine with Hello but without a TPM 2.0. Behaviour when the PIN is used instead of the face.
+
+### 8.2 Windows Hello for convenience (2026-11-30, "Option 1")
+
+**Decision (owner, 2026-11-30).** Windows Hello on Windows for CONVENIENCE: (a) unlock the gateway with Windows Hello instead of
+typing the unlock password; (b) every grant (give a mandate, add a phone, team signatures, connector-login change confirmation,
+dashboard-passkey approval, recovery steps) confirmed with Windows Hello instead of typing the unlock password again. Scope: Suveren
+protects against an AI that works through tools (MCP); an AI that controls the computer is out of scope. The password stays as the
+fallback ("Use my unlock password instead"). The device chain does not change: nothing changes for hap-core or the Authority Server.
+
+**Measured on Windows 11 (ARM64 VM, software TPM, Hello PIN), before this was built.**
+- Route A (8.0: Platform Crypto Provider + `NCRYPT_UI_POLICY`) shows a per-key "Create password" dialog, not Windows Hello:
+  unusable. Removed from the helper (`tpm_windows.go`, `-tags hellomeasured`); the bundle refuses a build that contains it.
+- Route B (Windows Hello keys, `Windows.Security.Credentials.KeyCredentialManager`): `IsSupportedAsync` true once a PIN exists;
+  `RequestCreateAsync` shows Hello; `RequestSignAsync` asked for the PIN at EVERY call (6 of 6, never silent); `OpenAsync` of an
+  existing key works. NOT measured: whether two signatures over the same data are the same bytes (see "Determinism").
+
+**Mechanism.** The Windows helper (`windows/internal/helper/hello.go`, `hello_windows.go`) holds only the UNLOCK wrap key:
+- Hello keys are RSA (no key agreement, and not the chain's P-256 `platform` check), so the helper keeps the macOS wrap format
+  (0x01, ECIES P-256, made by Node without a touch, 3.2) and puts a small software P-256 agreement key behind Hello:
+  `keyBlob = 0x01 || len(name) || name || nonce(32) || gcmNonce(12) || AES-256-GCM(scalar)`, the AES key
+  `HKDF-SHA256(HelloSign(name, nonce), salt = nonce, info = "suveren-hello-wrap-v1|" + name)`, aad = everything before `gcmNonce`.
+- `wrap.create`: create the Hello key (prompt 1), sign the nonce twice (prompts 2 and 3), refuse with `hello_not_deterministic`
+  and delete the key unless the two signatures are identical. The gateway's own test unwrap follows (prompt 4): turning it on asks
+  four times.
+- `unwrap`: one Hello signature per use (one prompt), never cached. Prompts off (`SUVEREN_HELPER_NO_PROMPT=1`): `interaction_required`
+  before anything is asked. `KeyCredentialStatus`: UserCanceled and UserPrefersPassword → `user_cancelled`; NotFound → `key_invalid`;
+  SecurityDeviceLocked → `biometry_locked`; anything else → `auth_failed`.
+- `check.create` / `check.sign`: refused (`no_biometry`). The computer's check key on Windows is the password check key
+  (gateway `lib/password-check.ts`).
+- Why KeyCredentialManager through WinRT and not NCrypt with the "Microsoft Passport Key Storage Provider": that provider is what
+  KeyCredentialManager uses underneath, but its key naming and UI are not documented for direct use; KeyCredentialManager is the
+  documented API and the one measured. It is called from Go without cgo: `RoGetActivationFactory`, vtable calls by index (interface
+  ids and method order from the Windows SDK metadata), `IAsyncInfo` polled until done, `CryptographicBuffer` for the bytes.
+
+**In the gateway.** `platformKeysAllowed` is true on win32 (unlock wrap only: `PlatformChecks.possible` refuses a helper check key
+off macOS before asking the helper). Unlock by Windows Hello uses the same routes as Touch ID unlock (12.1). For a grant, a page
+request with `withPlatform: true` lets `platformPresence` (lib/platform-checks.ts) stand in for the typed password: a FRESH Hello
+unwrap of the vault key (`Vault.verifyWithPlatform`) must equal the vault key in memory, then the password check key signs as after
+a typed password. Only on Windows, only while unlock by Windows Hello is on, one prompt at a time, under the platform unlock's limiter.
+MCP and /internal routes never build a check request, so they cannot trigger it. `/auth/platform/status` says the OS
+(`platform`), so the page says "Windows Hello"; capabilities carry `presenceForPassword`.
+
+**Determinism.** RSA PKCS#1 v1.5 signatures are deterministic by construction, so the same Hello key over the same nonce should give
+the same bytes every time. Not yet measured on a machine. The helper checks it at `wrap.create` (signs twice, compares) and refuses
+otherwise; an unwrap whose signature changed later fails with `unwrap_failed` (the password still opens the vault).
+
+**Honest limits.** The Hello key and the sealed scalar are usable by any program of the same Windows user that can show a Hello
+prompt and get the person to confirm it (the caller check adds nothing there, section 4). Windows Hello may be a PIN. That is the
+accepted scope above: the AI that works through MCP never reaches the helper.
+
+**Manual check (one exe, debug build).** `CONFIG=debug node windows/build.mjs dist-debug` (or the `windows-unlock-helper` artifact of
+the CI `windows-helper` job), copy `dist-debug/windows-<arch>/suveren-unlock-helper.exe` to the Windows machine and run
+`suveren-unlock-helper.exe measure` in a terminal. It makes a throw-away Hello key, prints each step with its time, asks the person to
+cancel one prompt, deletes the key, and runs the unlock wrap through the helper's own code (three prompts, then one). The last line
+is a `SUMMARY {…}` with `same_result` (determinism), `signature_length`, `cancel_maps_to`, `after_delete_maps_to`, `wrap_roundtrip`.
 
 ---
 
