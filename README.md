@@ -144,6 +144,18 @@ For laptops managed by a company's IT: no admin rights, no Node.js and no access
 
 Open `http://localhost:3400` (Start menu: *Suveren Gateway*). The MCP server is at `http://localhost:3430`. Other ports or another data folder: `msiexec /i suveren-gateway.msi PORT=3500 MCP_PORT=3530 DATA_DIR="D:\Suveren"`, or the "Gateway settings" page of a double-click install — see the [IT guide](docs/windows-it-guide.md#port-and-data-folder-optional).
 
+### First run
+
+On a new install (npm or the Windows installer) the page leads you through the set-up, once per computer:
+
+1. **Connect.** The button opens suveren.ai in your browser and links this computer's gateway to your Suveren account.
+2. **Set your unlock password.** After every restart the gateway is locked until you unlock it with this password; nothing stored on the computer can unlock it for you.
+3. **Write down your recovery code.** It is shown only once. It gets you back in if you lose this computer or forget your password.
+4. **Touch ID** (on a Mac, optional): unlock with your touch instead of the password.
+5. **The Suveren app** (optional): add your phone under **Devices**. The app at `https://app.suveren.ai` shows your AI's requests on your phone, and you approve or reject them there.
+
+The Docker image, and gateways installed before device keys, keep the sign-in with an API key.
+
 ### Ports and data folder
 
 npm and the Windows installer default to port 3400 (app), 3430 (AI assistants) and the data folder `~/.suveren`. To change them for good — kept across restarts, upgrades and autostart:

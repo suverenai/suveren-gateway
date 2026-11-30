@@ -60,7 +60,7 @@ These endpoints are restricted to `127.0.0.1` / `::1`. In Docker, both services 
 | Gate content (problem, objective, tradeoffs) | `~/.suveren/gates.json` or `gates.enc.json` | Yes (with vault key) | Yes |
 | Execution log (tool call history) | `~/.suveren/execution-log.json` or `.enc.json` | Yes (with vault key) | Yes |
 | Integration configs (Mollie, etc.) | `~/.suveren/integrations.json` | No | Yes |
-| Service credentials (API keys) | `~/.suveren/vault.enc.json` | Yes (PBKDF2 from SP API key) | Yes |
+| Service credentials (API keys) | `~/.suveren/vault.enc.json` | Yes (device-key gateways: vault key wrapped under the unlock password, Touch ID on macOS if turned on; older gateways: PBKDF2 from the API key) | Yes |
 | Attestation cache | In-memory | No | No (re-synced on login) |
 | Context content | In gate store | Yes (with vault key) | Yes |
 | Organization context | `~/.suveren/context.md` | No (user-maintained) | Yes |
