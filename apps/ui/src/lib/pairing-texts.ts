@@ -6,18 +6,19 @@
  * EVERY text here is `DRAFT`: no signed-off mockup has a sentence for these screens, and the wording is the maintainer's (O19).
  * Nothing here is final. Words follow DEC-78/79 (`temp/device-keys-mockup/terms.md`): "device" on list and approval screens, "computer" for
  * set-up and connecting (adding a computer is that), "phone" for the phone app, "your AI" and never "agent", suveren.ai and never
- * "Authority Server", an identity code and a recovery code always with their noun, "Nothing changed." where it is true. No gendered pronoun
+ * "Authority Server", an identity code and a master code always with their noun, "Nothing changed." where it is true. No gendered pronoun
  * anywhere. Where a sentence is the SAME as one of the phone app's (`apps/approve/src/texts.ts`) it says so: the two are to become one
  * string once the device texts move into the shared package (open question in the hand-over).
  *
  * Pure: no React, no network.
  */
-import { textForCode } from './device-texts';
+import { PW, textForCode } from './device-texts';
 import { SP, SHARED_ERRORS, whenText } from '@suveren/approval-card/lib/pairing-texts';
+import { liveTexts } from '@suveren/approval-card/lib/as-host';
 
 export { whenText };
 
-export const PT = {
+export const PT = liveTexts({
   // ─── The Devices page ─────────────────────────────────────────────────────────
   devicesTitle: SP.devicesTitle, // shared (approval-card pairing-texts)
   devicesBack: 'Back to settings', // DRAFT
@@ -42,9 +43,9 @@ export const PT = {
   // ─── Add a phone (this computer admits) ───────────────────────────────────────
   addPhoneTitle: 'Add a phone', // DRAFT
   // Changes when D2 ships (the phone approves): today the phone only reads, so "you approve or reject them here" is true; after D2 it is not.
-  addPhoneIntro: 'The Suveren app on your phone becomes one of your devices. For now you read requests there. You approve or reject them here.', // DRAFT (= P.joinIntro, from the other side)
+  addPhoneIntro: 'The Suveren app on your phone becomes one of your devices. You can read requests there and approve or reject them.', // approved 2026-11-30 (B1)
   addPhoneShow: 'Show the code', // DRAFT
-  addPhoneScan: 'On your phone, open the Suveren app, choose Add this phone to my account, and scan this code.', // DRAFT (= P.welcomeJoin)
+  addPhoneScan: 'On your phone, open the Suveren app, choose Add this phone to my account, and scan this code.', // DRAFT (= P.welcomeJoin); the sentence of a server that names no phone app address (see addPhoneScanText)
   addPhoneQrLabel: 'Code to add a phone', // DRAFT (the picture's text for a screen reader)
   addPhoneQrTime: 'The code works for 10 minutes. Show it to your own phone only.', // DRAFT
   addPhoneConnected: 'Your phone is connecting...', // DRAFT
@@ -94,10 +95,21 @@ export const PT = {
   back: SP.back, // shared (approval-card pairing-texts)
   startAgain: SP.startAgain, // shared (approval-card pairing-texts)
   tryAgain: SP.tryAgain, // shared (approval-card pairing-texts)
-} as const;
+} as const);
+
+/**
+ * "Add a phone": where the person opens the phone app. The address comes from the gateway (`appOrigin`: SUVEREN_APP_ORIGIN, or
+ * app.suveren.ai for suveren.ai), never from the Authority Server. Without one the sentence is `PT.addPhoneScan`.
+ * Outside `PT` on purpose: the host of the app is not the name of the Authority Server and must not be rewritten with it.
+ */
+export function addPhoneScanText(appOrigin: string | undefined): string {
+  let host = '';
+  try { host = appOrigin ? new URL(appOrigin).host : ''; } catch { host = ''; }
+  return host ? `On your phone, open ${host}, choose Add this phone to my account, and scan this code.` : PT.addPhoneScan;
+}
 
 /** The sentence for a pairing code. DRAFT, in the style of the phone app's `ERRORS`; a code nobody here knows falls to the device-key texts, then the generic one. */
-const ERRORS: Record<string, string> = {
+const ERRORS: Record<string, string> = liveTexts({
   ...SHARED_ERRORS, // the pairing sentences both apps say in the same words
   other_account: 'This phone belongs to another account than the one this computer is signed in to. Nothing was added.', // DRAFT (plan 20.2)
   sign_in_first: 'This computer holds logins for connected systems. Sign in to your account first, then add this computer.', // DRAFT (plan 20.2)
@@ -109,13 +121,17 @@ const ERRORS: Record<string, string> = {
   as_key_mismatch: 'The phone and this computer do not use the same suveren.ai. Nothing was added. Do not go on, and tell whoever runs your account.', // DRAFT
   check_cancelled: 'Cancelled on the phone. Nothing was added.', // DRAFT
   cancelled_by_phone: 'The phone ended this. Nothing was added.', // DRAFT
-  store_failed: 'suveren.ai has added this computer, but this computer could not keep the account. Use your recovery code to set it up again.', // DRAFT (= P.store_failed)
+  store_failed: 'suveren.ai has added this computer, but this computer could not keep the account. Use your master code to set it up again.', // DRAFT (= P.store_failed)
   passkey_required: 'suveren.ai did not accept the passkey of the phone. Nothing changed. Try again; if it repeats, tell support.', // DRAFT (= P.passkey_required)
   too_many_tries: 'Too many tries. Wait a few minutes, then try again.', // DRAFT
   no_user_verification: 'The phone did not ask for a touch. Nothing was added.', // DRAFT
   helper_unavailable: 'This computer cannot ask for your touch right now. Nothing changed.', // DRAFT
   no_biometry: 'This computer has no Touch ID. Nothing changed.', // DRAFT
-};
+  // A computer without Touch ID gives its check with the unlock password: the pairing stays in its step, so it can be typed again.
+  check_password_required: PW.required, // approved 2026-11-30
+  wrong_password: PW.wrong, // approved 2026-11-30
+  too_many_attempts: 'Too many tries. Wait a few minutes, then try again.', // approved 2026-11-30
+});
 
 export function pairingErrorText(code: string | undefined): string {
   const key = (code ?? '').toLowerCase();

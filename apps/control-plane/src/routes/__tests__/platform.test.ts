@@ -43,8 +43,8 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-const host = (spec: HelperSpec | Located): PlatformHelper => {
-  const h = new PlatformHelper({ platform: 'darwin',  locate: () => ('spec' in spec || 'unavailable' in spec ? spec : { spec }), idleMs: 30, touchTimeoutMs: 20_000 });
+const host = (spec: HelperSpec | Located, arch?: string): PlatformHelper => {
+  const h = new PlatformHelper({ platform: 'darwin', ...(arch ? { arch } : {}), locate: () => ('spec' in spec || 'unavailable' in spec ? spec : { spec }), idleMs: 30, touchTimeoutMs: 20_000 });
   hosts.push(h);
   return h;
 };
@@ -52,7 +52,8 @@ const host = (spec: HelperSpec | Located): PlatformHelper => {
 const softHost = () => host({ command: SOFT, args: ['serve', '--backend', 'software', '--allow-any-caller'], files: [] });
 /** The fake helper, with a behaviour switch (FAKE_TOUCH=cancel|slow|locked, FAKE_WRONG_SIGNATURE=1). */
 const fakeHost = (env: Record<string, string> = {}) => host({ command: process.execPath, args: [FAKE], env: { ...process.env, ...env }, files: [] });
-const noHelper = (code: 'unsupported_arch' | 'unsupported_platform' | 'helper_not_installed' = 'unsupported_arch') => host({ unavailable: code });
+// `unsupported_arch` is an Intel Mac: its CPU says so too (the password check key is decided by the OS and CPU, never by the helper's answer).
+const noHelper = (code: 'unsupported_arch' | 'unsupported_platform' | 'helper_not_installed' = 'unsupported_arch') => host({ unavailable: code }, code === 'unsupported_arch' ? 'x64' : undefined);
 
 async function world(o: { platform?: PlatformHelper; enabled?: boolean; dir?: string; fresh?: boolean; as?: StubAs } = {}) {
   const as = o.as ?? await new StubAs().listen();
@@ -490,7 +491,7 @@ describe('the helper itself: found, hashed, started', () => {
   it('a computer with no usable helper reports it, and everything else works with the password as before', async () => {
     const w = await world({ platform: noHelper('unsupported_arch') });
     const cap = await w.get('/auth/platform/capabilities');
-    expect(cap.body).toMatchObject({ ok: true, available: false, reason: 'unsupported_arch', unlockEnabled: false, checkKey: false });
+    expect(cap.body).toMatchObject({ ok: true, available: false, reason: 'unsupported_arch', unlockEnabled: false, checkKey: false, checkWith: null, newCheckWith: 'password' });
     const en = await w.post('/auth/platform/enable', { password: PW });
     expect(en.status).toBe(409);
     expect(en.body).toMatchObject({ code: 'helper_unavailable', reason: 'unsupported_arch' });
@@ -498,11 +499,16 @@ describe('the helper itself: found, hashed, started', () => {
     // set-up without a check key is the step-6 set-up, unchanged
     const start = await w.post('/auth/device/setup/start');
     expect(start.status).toBe(200);
-    // a check key was asked for and cannot be made: refused, not silently skipped
+    // a check key asked for on a computer without Touch ID is the password check key (owner decision 2026-11-30): it needs the
+    // unlock password typed for the set-up; without it nothing is started
     await w.post('/auth/device/setup/cancel');
     const asked = await w.post('/auth/device/setup/start', { checkKey: true });
-    expect(asked.status).toBe(409);
-    expect(asked.body).toMatchObject({ code: 'helper_unavailable' });
+    expect(asked.status).toBe(400);
+    expect(asked.body).toMatchObject({ code: 'check_password_required' });
+    expect((await w.get('/auth/device/status')).body).toMatchObject({ setupPending: false });
+    const withPw = await w.post('/auth/device/setup/start', { checkKey: true, password: PW });
+    expect(withPw.status).toBe(200);
+    await w.post('/auth/device/setup/cancel');
     // the password confirms a connector-login change, as before
     w.gw.vault.setCredential('gmail', { token: 'secret-token-1' });
     const req = await w.post('/auth/confirm/request', { kind: 'remove', name: 'gmail', change: { route: 'credentials', op: 'delete' } });

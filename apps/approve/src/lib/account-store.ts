@@ -1,6 +1,6 @@
 /**
  * The public facts of the paired account, kept in IndexedDB (plan 8, "Keys and storage"; DEC-16: the phone pins its own
- * identity). No secret is in here: no private key (key-store.ts keeps those), no recovery code, no token.
+ * identity). No secret is in here: no private key (key-store.ts keeps those), no master code, no token.
  *
  * The head only moves forward, exactly as on the computer (device-chain-store.ts): a lower head is a rollback, the same
  * number with another hash is a fork. Either is an alarm, never an update.

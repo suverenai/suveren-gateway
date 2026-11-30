@@ -1,5 +1,5 @@
 /**
- * Every word the person reads on the device-key screens (unlock password, Connect, recovery code, unlock,
+ * Every word the person reads on the device-key screens (unlock password, Connect, master code, unlock,
  * confirm a login change, errors). The texts are the maintainer's final choice
  * (temp/device-keys-mockup/wording-recommendation.md, DEC-70); the number in a comment is the item of that
  * file. A code the control plane sends is mapped to its text in {@link textForCode}; a code the
@@ -9,7 +9,9 @@
  * filled in by the functions here.
  */
 
-export const T = {
+import { liveTexts } from '@suveren/approval-card/lib/as-host';
+
+export const T = liveTexts({
   // Screen 1: password
   passwordTitle: 'Set an unlock password', // 1
   passwordWhy: 'You type it when the gateway starts and to open this page. Without it, your connector logins (for example Gmail) stay locked.', // 2 (+ confusion note 2)
@@ -40,7 +42,7 @@ export const T = {
   // Screen 2b-2f: Connect
   connectTitle: 'Connect this computer to your Suveren account', // 52
   connectWhy: 'This gateway is not yet connected to your account. This step connects it. You do it once on every computer.', // 106
-  connectHow: 'The button opens suveren.ai in your browser. Enter your email there and open the link we send you. Then come back to this page.', // 53
+  connectHow: 'The button opens suveren.ai in your browser. Enter your email there and open the link we send you. Then press Connect there and come back to this page.', // 53 (approved 2026-11-30, B5)
   connectButton: 'Connect', // 54
   connectBadStart: 'Connect does not work with the way this gateway was started. Ask whoever set it up.', // 56
   connectWaiting: 'Finish in the browser window that just opened. This page goes on by itself.', // 57
@@ -59,9 +61,9 @@ export const T = {
   connectWrongList: 'suveren.ai answered with a list of devices that is not this computer\'s. Nothing was saved. Try again; if it repeats, tell support.', // 69
   connectedContinue: 'Continue', // (button of the Connected screen, as item 31 / 48)
 
-  // Screen 3: recovery code
-  codeTitle: 'Your recovery code', // 39
-  codeWhy: 'This code gets you back in if you lose this computer or forget your password. Suveren cannot make it again.', // 40
+  // Screen 3: master code
+  codeTitle: 'Your master code', // 39
+  codeWhy: 'This code is the master key to your account. With it you add new devices and replace lost ones. Suveren cannot make it again.', // 40, approved 2026-11-30
   codeOnce: 'It is shown only once.', // 41
   codePaper: 'Write it on paper or print it. Do not take a screenshot or save it in a file on this computer.', // 42
   codeNever: 'Never give this code to your AI or anyone else. Enter it only on your gateway page.', // 43
@@ -76,8 +78,14 @@ export const T = {
 
   // Screen 4: unlock
   unlockTitle: 'Unlock the gateway', // 12
-  unlockWhy: 'The computer restarted, so the gateway is locked. Your AI cannot work until you open it. Type your password.', // 13
+  unlockWhy: 'The computer restarted, so the gateway is locked. Your AI cannot work until you unlock it.', // 13 (approved 2026-11-30, B3)
+  /** After a Logout or another lock while the gateway ran (approved 2026-11-30, B3). */
+  unlockWhyLocked: 'The gateway is locked. Your AI cannot work until you unlock it.',
   unlockButton: 'Unlock', // 14
+  /** The button after a failed device sign-in (approved 2026-11-30, B8). */
+  unlockRetry: 'Try again',
+  /** The account-key sign-in behind Connect, on a gateway with a password but no device key yet (approved 2026-11-30, B7; the same words as suveren.ai). */
+  useApiKeyInstead: 'Sign in with an API key instead',
   unlockSigningIn: 'Signing in to your account...', // 16
   unlockTouchButton: 'Unlock with Touch ID', // 18
   unlockOr: 'or', // 19
@@ -93,7 +101,7 @@ export const T = {
   confirmUseTouch: 'On this computer, use Touch ID to confirm.', // 80
   confirmCancelled: 'Cancelled. Nothing changed.', // 81
   confirmTouchFailed: 'Touch ID did not work this time. Nothing changed. Try again.', // 82
-  confirmTouchBroken: 'Touch ID no longer works for this computer. You can reset it with your password and your recovery code.', // 83
+  confirmTouchBroken: 'Touch ID no longer works for this computer. You can reset it with your password and your master code.', // 83
   confirmExpired: 'This confirmation has run out. Make the change again.', // 74
   // The phone path (plan 7, stage D3): on a computer without Touch ID the phone is asked first. All DRAFT.
   confirmOnPhone: 'Confirm this change on your phone.', // DRAFT new
@@ -117,7 +125,7 @@ export const T = {
   asProblem: 'suveren.ai had a problem. Nothing changed. Try again later.', // 94
   chainMismatch: 'Your list of devices of this account does not match what this computer remembers. The gateway is locked until this is checked. Contact support.', // 95 (+ confusion note 6)
   deviceRemoved: 'This computer was removed from your account on another device. The gateway is locked.', // 96
-  deviceCannotSignIn: 'This computer cannot sign in to your account. Use your recovery code to set it up again.', // 97
+  deviceCannotSignIn: 'This computer cannot sign in to your account. Use your master code to set it up again.', // 97
   deviceNotSetUp: 'This computer is not set up yet. Set it up first.', // 97 (split, confusion note 8)
   signinRefused: 'suveren.ai did not let this computer in. Try again; if it repeats, tell support.', // 98 (B)
   identityReset: (hours: number): string => `Someone asked to start your account again from scratch. Your mandates would have to be granted again. It takes effect in ${hours} ${hours === 1 ? 'hour' : 'hours'}. If this was not you, cancel it now.`, // 99
@@ -138,7 +146,7 @@ export const T = {
   // The Touch ID window's own sentences (sent by the helper; kept here so the screens and the helper agree)
   touchWindowReplace: (name: string): string => `replace the login of "${name}"`, // 78
   touchWindowRemove: (name: string): string => `remove the login of "${name}"`, // 79
-} as const;
+} as const);
 
 /** The card of screen 5 (item 71) and the done line (item 75). */
 export function changeSentence(kind: 'replace' | 'remove', name: string): string {
@@ -157,7 +165,7 @@ export function changeDone(kind: 'replace' | 'remove', name: string): string {
  * Texts the recommendation does not have: written in its style (what happened, then what to do, "Nothing
  * changed" only where it is true). Every one is listed in the hand-over report for the maintainer to confirm.
  */
-export const DRAFT = {
+export const DRAFT = liveTexts({
   connectChainExists: 'This account already has a device. Add this computer from a device you already have. Nothing changed.', // DRAFT (plan 20.18 point 6)
   loading: 'Loading…', // DRAFT
   connectWaitingWhat: 'Still missing: press Connect on the suveren.ai page in that tab.', // DRAFT
@@ -169,12 +177,11 @@ export const DRAFT = {
   // DEC-93: the first screen of a gateway nobody has used yet (no account key)
   startTitle: 'Connect to your Suveren account', // DRAFT
   startWhy: 'This gateway is new. Connect it to your Suveren account first; then you set an unlock password.', // DRAFT
-  startUseAccountKey: 'Sign in with an account key instead', // DRAFT
 
   touchSetupSkipped: 'Touch ID was not turned on. You can turn it on later under Settings.', // DRAFT
-  // Turn on Touch ID for approvals on a computer set up without it (a root-signed `set`): recovery code + email link, then two touches.
+  // Turn on Touch ID for approvals on a computer set up without it (a root-signed `set`): master code + email link, then two touches.
   addCheckTitle: 'Turn on Touch ID for approvals', // DRAFT
-  addCheckWhy: 'This computer was set up without Touch ID, so it cannot give mandates or confirm changes. Turn it on with your recovery code and an email link.', // DRAFT
+  addCheckWhy: 'This computer was set up without Touch ID, so it cannot give mandates or confirm changes. Turn it on with your master code and an email link.', // DRAFT
   addCheckPasswordHint: 'Your unlock password turns on unlocking with Touch ID in the same step.', // DRAFT
   addCheckButton: 'Turn on Touch ID', // DRAFT
   addCheckDone: 'Touch ID is on. This computer can now give mandates and confirm changes, and you open the gateway with Touch ID.', // DRAFT
@@ -185,14 +192,14 @@ export const DRAFT = {
   touchCardOn: 'Touch ID is on for this gateway.', // DRAFT
   touchCardButton: 'Turn on Touch ID', // DRAFT
   touchCardDone: 'Touch ID is on. Next time, unlock with your fingerprint.', // DRAFT
-  // Item 15 says "Your recovery code gets you back in" after a forgotten password. #217 has no route that
+  // Item 15 says "Your master code gets you back in" after a forgotten password. #217 has no route that
   // does that (recovery needs an unlocked gateway), so the line is not shown on the unlock screen.
-  unlockForgot: 'Forgot your password? Your recovery code gets you back in. You will have to type your connector logins again.', // 15, NOT SHOWN
-  // Recovery with the recovery code (a new computer, or one set up again)
-  recoverLink: 'Use your recovery code', // DRAFT
-  recoverTitle: 'Use your recovery code', // DRAFT
+  unlockForgot: 'Forgot your password? Your master code gets you back in. You will have to type your connector logins again.', // 15, NOT SHOWN
+  // Recovery with the master code (a new computer, or one set up again)
+  recoverLink: 'Use your master code', // DRAFT
+  recoverTitle: 'Use your master code', // DRAFT
   recoverWhy: 'Use this on a computer that is not set up yet. It connects this computer to your existing account and removes the devices you had before.', // DRAFT
-  recoverCodeLabel: 'Recovery code', // DRAFT
+  recoverCodeLabel: 'Master code', // DRAFT
   recoverButton: 'Continue', // DRAFT
   recoverBack: 'Back', // DRAFT
   recoverRemoves: 'This removes these devices from your account:', // DRAFT
@@ -203,34 +210,43 @@ export const DRAFT = {
   recoverDone: 'Done. This computer is set up and signed in.', // DRAFT
   recoverDoneNoSignin: 'Done. This computer is set up, but signing in did not work. Unlock the gateway again.', // DRAFT
   recoverPendingClosed: 'Your request for a new identity is closed by this recovery.', // DRAFT
-  // Replace the recovery code
-  rotateTitle: 'Replace your recovery code', // DRAFT
+  // Replace the master code
+  // An email-link flow is waiting while the person is elsewhere on the page (e.g. after an unlock): a notice with a link to it.
+  flowWaitingRotate: 'Replacing your master code is waiting for you.', // approved 2026-11-30
+  flowWaitingSet: 'Turning on Touch ID is waiting for you.', // approved 2026-11-30
+  // The same notice on a computer whose check is (or would be) the password check key.
+  flowWaitingSetPassword: 'Letting this computer give mandates is waiting for you.', // approved 2026-11-30
+  flowWaitingReset: 'A recovery is waiting for you.', // approved 2026-11-30
+  flowWaitingContinue: 'Continue', // approved 2026-11-30
+  // A flow of the master code driven from another open window of this gateway (connect_other_session on these screens).
+  recoverOtherWindow: 'This was started in another window of the gateway. Finish it there, or cancel it here.', // approved 2026-11-30
+  rotateTitle: 'Replace your master code', // DRAFT
   rotateWhy: 'Replace it if anyone could have seen your screen when you set up. The old code stops working.', // DRAFT (DEC-96)
   rotateStart: 'Make a new code', // DRAFT
-  rotateNewTitle: 'Your new recovery code', // DRAFT
-  rotateOldLabel: 'Old recovery code', // DRAFT
-  rotateNewLabel: 'New recovery code, typed again', // DRAFT
+  rotateNewTitle: 'Your new master code', // DRAFT
+  rotateOldLabel: 'Old master code', // DRAFT
+  rotateNewLabel: 'New master code, typed again', // DRAFT
   rotateSubmit: 'Replace code', // DRAFT
-  rotateDone: 'Done. Your new recovery code works. The old one does not.', // DRAFT
+  rotateDone: 'Done. Your new master code works. The old one does not.', // DRAFT
   oauthContinue: 'Continue to sign in', // DRAFT
   // Pending identity reset (item 99/100), cancelling
   cancelling: 'Cancelling...', // DRAFT
   // Settings entry
-  deviceKeysCardTitle: 'Devices and recovery code', // DRAFT (DEC-96)
-  deviceCardTitle: 'Recovery code', // DRAFT
-  deviceCardBody: 'This code gets you back in if you lose this computer.', // DRAFT
+  deviceKeysCardTitle: 'Devices and master code', // DRAFT (DEC-96)
+  deviceCardTitle: 'Master code', // DRAFT
+  deviceCardBody: 'This code is the master key to your account.', // approved 2026-11-30
   // Waiting-state messages (neutral)
   working: 'One moment...', // DRAFT
   tryAgain: 'Try again', // DRAFT
   // Signing in with the device key after an unlock
   signinFailedRetry: 'Signing in did not work. Try again.', // DRAFT
-} as const;
+} as const);
 
 /** Wording for codes the recommendation has no text for. DRAFT, same style. */
-const DRAFT_CODES: Record<string, string> = {
-  recovery_code_invalid: 'This is not a recovery code. Check it and try again.',
-  recovery_code_unknown: 'No account belongs to this recovery code. Check it and try again.',
-  recovery_code_wrong: 'This is not the current recovery code of this account. Use the newest one.',
+const DRAFT_CODES: Record<string, string> = liveTexts({
+  recovery_code_invalid: 'This is not a master code. Check it and try again.',
+  recovery_code_unknown: 'No account belongs to this master code. Check it and try again.',
+  recovery_code_wrong: 'This is not the current master code of this account. Use the newest one.',
   recovery_pending: 'A recovery was started and not finished. Cancel it, then start again.',
   recovery_unknown: 'This recovery is no longer open. Start again.',
   recovery_not_done: 'suveren.ai does not have the new entry yet. Finish in the browser, then try again.',
@@ -242,12 +258,13 @@ const DRAFT_CODES: Record<string, string> = {
   handoff_refused: 'The browser step was refused. Nothing changed. Start again.',
   handoff_failed: 'The browser step failed. Nothing changed. Start again.',
   handoff_timeout: 'Nothing came back from the browser in time. Start again.',
-  root_key_taken: 'This recovery code is already in use. Make another.',
+  root_key_taken: 'This master code is already in use. Make another.',
   mail_failed: 'The email with the link could not be sent. Try again.',
   rotate_unknown: 'This new code is no longer open. Make another.',
   rotate_expired: 'The new code was not used in time. Make another.',
   new_code_mismatch: 'The new code you typed is not the one shown. Check it and try again.',
-  granting_device_required: 'This computer needs Touch ID to replace the recovery code.',
+  granting_device_required: 'This computer needs Touch ID to replace the master code.',
+  password_check_not_offered: 'Touch ID works on this Mac now. Nothing changed. Try again.', // approved 2026-11-30
   check_key_present: 'Touch ID is already on for approvals on this computer.', // DRAFT
   check_unavailable: 'Touch ID is not available on this computer. Nothing changed.',
   not_signed_in: 'This computer is not signed in to your account. Unlock the gateway again.',
@@ -261,8 +278,8 @@ const DRAFT_CODES: Record<string, string> = {
   content_unreadable: 'This computer cannot show the details, so it cannot approve. Nothing changed.',
   facts_unavailable: 'The gateway could not tell which mandate this decision is for. Nothing changed. Try again.',
   gateway_unreachable: 'The gateway does not answer. Check that it is running, then try again.',
-  // Resetting this computer's Touch ID key (no screen yet; #217's route needs the password and the recovery code)
-  wrong_recovery_code: 'This is not the recovery code of this account. Check it and try again.',
+  // Resetting this computer's Touch ID key (no screen yet; #217's route needs the password and the master code)
+  wrong_recovery_code: 'This is not the master code of this account. Check it and try again.',
   no_check_key: 'This computer has no Touch ID key. Nothing changed.',
   key_not_reported_invalid: 'Touch ID still works here, so nothing was cleared.',
   // Touch ID turning on and off (no Settings screen yet)
@@ -270,7 +287,52 @@ const DRAFT_CODES: Record<string, string> = {
   not_enabled: 'Touch ID unlock is not on.',
   busy: 'Another Touch ID step is running. Wait a moment.',
   vault_changed: 'The gateway changed meanwhile. Try again.',
-};
+});
+
+/**
+ * A computer WITHOUT Touch ID gives every "grant" by typing the unlock password again (owner decision 2026-11-30). Wording approved 2026-11-30.
+ */
+export const PW = liveTexts({
+  fieldLabel: 'Unlock password', // approved 2026-11-30
+  giveHint: 'Type your unlock password to give this mandate.', // approved 2026-11-30
+  giveButton: 'Give this mandate', // approved 2026-11-30
+  giveBusy: 'Giving this mandate...', // approved 2026-11-30
+  changeHint: 'Type your unlock password to sign this change.', // approved 2026-11-30
+  addPhoneHint: 'Type your unlock password to add this phone.', // approved 2026-11-30
+  addComputerHint: 'Type your unlock password to add this computer.', // approved 2026-11-30
+  dashboardPasskeyHint: 'Type your unlock password to approve this passkey.', // approved 2026-11-30
+  setupHint: 'Type your unlock password to set up this computer.', // approved 2026-11-30
+  setupButton: 'Continue', // approved 2026-11-30
+  /** An Apple silicon Mac without Touch ID right now: the unlock password is offered as a choice, never by itself. */
+  noTouchChoice: 'This Mac has no Touch ID. Use your unlock password instead.', // approved 2026-11-30
+  noTouchChoiceButton: 'Use my unlock password', // approved 2026-11-30
+  addCheckTitle: 'Let this computer give mandates', // approved 2026-11-30
+  addCheckWhy: 'This computer cannot give mandates yet. Turn it on with your master code and an email link.', // approved 2026-11-30
+  addCheckPasswordHint: 'Type your unlock password. From now on you type it again to give a mandate on this computer.', // approved 2026-11-30
+  addCheckButton: 'Turn it on', // approved 2026-11-30
+  addCheckDone: 'Done. This computer gives mandates when you type your unlock password.', // approved 2026-11-30
+  addCheckCardBody: 'This computer cannot give mandates yet.', // approved 2026-11-30
+  teamHint: 'Type your unlock password to sign the team list.', // approved 2026-11-30
+  rotateHint: 'Type your unlock password to replace the master code.', // approved 2026-11-30
+  cancelResetHint: 'Type your unlock password to cancel this request.', // approved 2026-11-30
+  required: 'Type your unlock password first. Nothing changed.', // approved 2026-11-30
+  wrong: 'This is not your unlock password. Nothing changed. Try again.', // approved 2026-11-30
+  tooMany: (wait: string): string => `Too many tries. Try again in ${wait}.`, // approved 2026-11-30
+});
+
+/** The three codes a check by password can be refused with. */
+export const PASSWORD_CHECK_CODES: readonly string[] = ['check_password_required', 'wrong_password', 'too_many_attempts'];
+
+/**
+ * The words for a refusal of a request that carried the unlock password as a check (give, add a phone, approve a passkey, set-up…).
+ * Match on the body's `code`, never the HTTP status. Any other code falls to {@link textForCode}.
+ */
+export function passwordCheckText(code: string | undefined, retryAfterSeconds?: number, fallback?: (code: string | undefined) => string): string {
+  if (code === 'check_password_required') return PW.required;
+  if (code === 'wrong_password') return PW.wrong;
+  if (code === 'too_many_attempts') return PW.tooMany(minutesText(retryAfterSeconds));
+  return fallback ? fallback(code) : textForCode(code);
+}
 
 /** The codes with a DRAFT text (so a test can list them, and the report can). */
 export const DRAFT_CODE_LIST: readonly string[] = Object.keys(DRAFT_CODES);
@@ -281,6 +343,8 @@ export interface TextContext {
   retryAfterSeconds?: number;
   /** The Authority Server's own refusal code, where the control plane passed it on (Connect: `asCode`). */
   asCode?: string;
+  /** The request carried the unlock password as a check (a computer without Touch ID): the three password codes read as the PW texts. */
+  check?: 'password';
 }
 
 /** "10 minutes" for the wait the control plane named; at least one minute. */
@@ -298,6 +362,8 @@ export function textForCode(code: string | undefined, ctx: TextContext = {}): st
   // Plan 20.18 point 6: an account that already has a device chain gets no enrolment code. Trying again never helps,
   // so the generic "refused … Try again" would send the person round in circles.
   if (ctx.asCode === 'CHAIN_EXISTS') return DRAFT.connectChainExists;
+  if (code === 'check_password_required') return PW.required;
+  if (ctx.check === 'password' && PASSWORD_CHECK_CODES.includes(code ?? '')) return passwordCheckText(code, ctx.retryAfterSeconds);
   switch (code) {
     // The page session (DEC-47)
     case 'session_idle': return T.sessionIdle;
@@ -333,7 +399,8 @@ export function textForCode(code: string | undefined, ctx: TextContext = {}): st
     case 'head_mismatch': return T.connectWrongList;
     // Connect
     case 'connect_not_started': return T.setupGone;
-    case 'connect_other_session': return T.connectOtherWindow;
+    // On the master-code screens (recovery, replace, add the check key) it is their own flow, never Connect.
+    case 'connect_other_session': return screen === 'recover' ? DRAFT.recoverOtherWindow : T.connectOtherWindow;
     case 'connect_port_unsupported':
     case 'connect_loopback_unsupported': return T.connectBadStart;
     case 'connect_refused':
@@ -412,4 +479,13 @@ const DECISION_CODES: ReadonlySet<string> = new Set([
 
 export function isDecisionCode(code: string): boolean {
   return DECISION_CODES.has(code);
+}
+
+/**
+ * The sentence for a refused cancel of a started recovery: the existing text of the code, or the approved
+ * "suveren.ai refused the cancel" when the code has no text of its own.
+ */
+export function cancelRefusedText(code: string, retryAfterSeconds?: number): string {
+  const t = textForCode(code, { screen: 'recover', retryAfterSeconds });
+  return t === T.generic ? textForCode('cancel_refused', { screen: 'recover' }) : t;
 }

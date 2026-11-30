@@ -26,6 +26,8 @@ import { MandateChangeDiff } from '@suveren/approval-card/components/MandateChan
 import type { AgentProfile, AgentBoundsParams, AgentScopeParams } from '@hap/core';
 import { effectiveGrantors, MandateSignError, type ProfileConfig } from '../lib/sp-client';
 import { useDeviceChain } from '../lib/use-device-chain';
+import { useCheckModes } from '../lib/use-check-modes';
+import { GivePasswordFooter } from '../components/device/GivePasswordFooter';
 import {
   S13, GiveApprovers, giveBlocked, approverLines, limitRows, limitValueText, scopeLabel, durationText, endDateText, giveErrorText,
   GivePhoneFooter, giveSummaryLine, GiveTouchFooter,
@@ -76,6 +78,9 @@ export function AgentReviewPage() {
   const spUrl = useSpUrl();
   // Chain accounts only (device keys on, a set-up device): the review step gives the mandate with Touch ID (DEC-80). Everyone else sees today's page.
   const chain = useDeviceChain();
+  // A computer without Touch ID gives by typing the unlock password again (no touch note, a password field in the footer).
+  const checkModes = useCheckModes(undefined, chain);
+  const byPassword = chain && checkModes?.checkWith === 'password';
   const [adminName, setAdminName] = useState('');
   const [approverIds, setApproverIds] = useState<string[]>([]);
   // What the gateway checked (POST /api/mandate/prepare): the plan, the approvers with their confirmation, and any refusal before the touch.
@@ -346,14 +351,14 @@ export function AgentReviewPage() {
   const setPrepareTick = (_: unknown) => driver.recheck();
   const unconfirmedIds: Set<string> | null = prepared?.team ? new Set(prepared.team.approvers.filter(a => !a.isYou && !a.confirmed).map(a => a.userId)) : prepared ? new Set() : null;
 
-  const handleCommit = async () => {
+  const handleCommit = async (password?: string) => {
     if (!authData || !gateData || !profile || !user) return;
     if (!authData.groupId) {
       setError('No active group; cannot create mandate.');
       return;
     }
     // A chain gateway gives with the shared driver (Touch ID, progress, result) — the same as the approval card.
-    if (chain) { setError(''); await driver.give(); return; }
+    if (chain) { setError(''); await driver.give(password); return; }
     setSubmitting(true);
     setError('');
     try {
@@ -914,7 +919,7 @@ export function AgentReviewPage() {
           <p role="alert" data-testid="give-prepare-blocked" className="msg-error">{giveErrorText({ code: prepared.blocked.code })}</p>
         )}
         {chain && !prepared && prepareError && <p role="alert" data-testid="give-prepare-error" className="msg-error">{prepareError}</p>}
-        {chain && !phoneOffered && phoneGive.s === 'offered' && (
+        {chain && !phoneOffered && !byPassword && phoneGive.s === 'offered' && (
           <p className="cta-helper" data-testid="give-touch-note" style={{ marginBottom: '0.5rem' }}>
             {S13.giveTouchNote.replace('{area}', profileDisplayName(authData.profileId))}
             {approverBlocked && <> <button type="button" className="info-edit" onClick={() => setPrepareTick(0)}>{S13.heldCheckAgain}</button></>}
@@ -935,6 +940,17 @@ export function AgentReviewPage() {
               }}
             />
           </div>
+        ) : chain && byPassword ? (
+          <div className="card av3-card" style={{ position: 'relative' }}>
+            <GivePasswordFooter
+              view={touchView}
+              disabled={submitting || approverBlocked || !prepared || !!prepared.blocked || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || atLeastOneUnmet.length > 0}
+              // A refusal (a wrong password too) shows in the page's error line above, and the footer stays at its offer.
+              onGive={pw => { void handleCommit(pw); }}
+              onBack={() => navigate('/mandates/new/intent')}
+              onClose={() => {}}
+            />
+          </div>
         ) : chain ? (
           <div className="card av3-card" style={{ position: 'relative' }}>
             <GiveTouchFooter
@@ -951,7 +967,7 @@ export function AgentReviewPage() {
             <button
               className="btn btn-primary btn-lg"
               style={{ flex: 1 }}
-              onClick={handleCommit}
+              onClick={() => void handleCommit()}
               disabled={giveDisabled}
             >
               {chain ? (submitting ? S13.giveBusy : S13.giveButton) : submitting ? 'Signing...' : commitMode === 'immediate' ? 'Sign mandate' : 'Sign mandate (asks first)'}

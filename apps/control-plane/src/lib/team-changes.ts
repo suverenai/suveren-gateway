@@ -20,6 +20,7 @@ import { deviceKeys, isDeviceKeysError } from './device-keys-lazy';
 import { asErrorCode } from './device-as-client';
 import { GrantRefusal, type Session, TeamTrustUnavailable } from './mandate-grants';
 import { JoinRefusal, type TeamJoin } from './team-join';
+import type { CheckAuth } from './platform-checks';
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const DID = /^did:key:z[1-9A-HJ-NP-Za-km-z]{20,128}$/;
@@ -197,7 +198,7 @@ export class TeamListChanges {
   // ─── building and posting a list ─────────────────────────────────────────
 
   /** The next list on the verified head with `members` (entries as signed before, or a rebuilt one), signed by this computer's device. */
-  private async signNext(s: Session, head: { list: MemberList; hash: string }, members: TeamMember[], rest: { admin_did?: string; handover?: MemberList['handover']; signer?: Session } = {}): Promise<{ list: MemberList; sigs: unknown[] }> {
+  private async signNext(s: Session, head: { list: MemberList; hash: string }, members: TeamMember[], rest: { admin_did?: string; handover?: MemberList['handover']; signer?: Session } = {}, auth?: CheckAuth): Promise<{ list: MemberList; sigs: unknown[] }> {
     const dk = await deviceKeys();
     const sorted = [...members].sort((a, b) => (a.did < b.did ? -1 : a.did > b.did ? 1 : 0));
     const list = dk.buildMemberList({
@@ -207,7 +208,7 @@ export class TeamListChanges {
       created_at: this.now(), nonce: dk.b64uEncode(randomBytes(16)),
     });
     try { dk.validateMemberList(list); } catch { return refuse('list_invalid'); }
-    const { sig, check } = await this.join.signWithCheck(s, list, undefined, head.list);
+    const { sig, check } = await this.join.signWithCheck(s, list, undefined, head.list, auth);
     return { list, sigs: [{ key_id: s.stored.keyId, sig, check }] };
   }
 
@@ -218,14 +219,14 @@ export class TeamListChanges {
   }
 
   /** Remove one person from the list (they left, or the AS ended their membership). One touch. */
-  async removeMember(teamIdIn: unknown, didIn: unknown): Promise<{ version: number }> {
+  async removeMember(teamIdIn: unknown, didIn: unknown, auth?: CheckAuth): Promise<{ version: number }> {
     const teamId = this.join.teamId(teamIdIn);
     if (typeof didIn !== 'string' || !DID.test(didIn)) return refuse('bad_request', 400);
     const s = await this.join.session();
     const head = await this.adminHead(s, teamId);
     if (didIn === s.stored.rootDid) return refuse('bad_request', 400);
     if (!head.list.members.some(m => m.did === didIn)) return refuse('not_a_member', 409);
-    const next = await this.signNext(s, head, head.list.members.filter(m => m.did !== didIn));
+    const next = await this.signNext(s, head, head.list.members.filter(m => m.did !== didIn), {}, auth);
     await this.post(s, this.path(teamId, '/members/remove'), next);
     return { version: next.list.version };
   }
@@ -246,7 +247,7 @@ export class TeamListChanges {
   }
 
   /** Step 2: the touch signs the list that replaces the old DID by the new one. Needs the code to have matched AND the person's new anchor to verify. */
-  async replaceMember(teamIdIn: unknown, userIdIn: unknown, oldDidIn: unknown): Promise<{ version: number }> {
+  async replaceMember(teamIdIn: unknown, userIdIn: unknown, oldDidIn: unknown, auth?: CheckAuth): Promise<{ version: number }> {
     const teamId = this.join.teamId(teamIdIn);
     const userId = this.join.userId(userIdIn);
     if (typeof oldDidIn !== 'string' || !DID.test(oldDidIn)) return refuse('bad_request', 400);
@@ -264,20 +265,20 @@ export class TeamListChanges {
     if ((await this.join.anchorState(s, teamId, userId, o.new_did)) !== 'ok') return refuse('anchor_required', 409);
     let added: TeamMember;
     try { added = await dk.buildTeamMember(o.new_did, oldEntry.name); } catch { return refuse('list_invalid'); }
-    const next = await this.signNext(s, head, [...head.list.members.filter(m => m.did !== o.old_did), added]);
+    const next = await this.signNext(s, head, [...head.list.members.filter(m => m.did !== o.old_did), added], {}, auth);
     await this.post(s, this.path(teamId, '/members/replace'), next);
     this.join.adminGate.forget(this.replaceKey(teamId, userId, o.old_did, o.new_did));
     return { version: next.list.version };
   }
 
   /** Re-sign: the same members again, signed by a device that stays, once the signer of the current list is gone (checked HERE against the own chain). One touch. */
-  async resign(teamIdIn: unknown): Promise<{ version: number }> {
+  async resign(teamIdIn: unknown, auth?: CheckAuth): Promise<{ version: number }> {
     const teamId = this.join.teamId(teamIdIn);
     const dk = await deviceKeys();
     const s = await this.join.session();
     const head = await this.adminHead(s, teamId);
     if (dk.isActive(s.own, head.list.key_id)) return refuse('resign_not_needed', 409);
-    const next = await this.signNext(s, head, head.list.members);
+    const next = await this.signNext(s, head, head.list.members, {}, auth);
     await this.post(s, this.path(teamId, '/members/resign'), next);
     return { version: next.list.version };
   }
@@ -306,7 +307,7 @@ export class TeamListChanges {
   }
 
   /** The new admin builds the list with the device the old admin named and signs it (one touch). */
-  async handoverBuild(teamIdIn: unknown): Promise<{ version: number }> {
+  async handoverBuild(teamIdIn: unknown, auth?: CheckAuth): Promise<{ version: number }> {
     const teamId = this.join.teamId(teamIdIn);
     const s = await this.join.session();
     const head = await this.requireHead(s, teamId);
@@ -317,13 +318,13 @@ export class TeamListChanges {
     if (!isObj(hd) || typeof hd.key_id !== 'string' || typeof hd.chain_head !== 'string' || !Number.isSafeInteger(hd.chain_seq)) return refuse('as_answer_invalid', 502);
     const next = await this.signNext(s, head, head.list.members, {
       admin_did: s.stored.rootDid, handover: { admin_did: head.list.admin_did, key_id: hd.key_id, chain_seq: hd.chain_seq as number, chain_head: hd.chain_head },
-    });
+    }, auth);
     await this.post(s, this.path(teamId, '/handover/list'), next);
     return { version: next.list.version };
   }
 
   /** The old admin checks what the new admin signed, adds her signature (one touch); the Authority Server stores the list. */
-  async handoverSign(teamIdIn: unknown): Promise<{ version: number }> {
+  async handoverSign(teamIdIn: unknown, auth?: CheckAuth): Promise<{ version: number }> {
     const teamId = this.join.teamId(teamIdIn);
     const dk = await deviceKeys();
     const s = await this.join.session();
@@ -352,7 +353,7 @@ export class TeamListChanges {
     try { await verifyOneSigner(dk, list, theirs[0], theirChain); } catch (e) {
       return refuse(isDeviceKeysError(e) ? 'handover_invalid' : 'handover_mismatch', 409);
     }
-    const { sig, check } = await this.join.signWithCheck(s, list, undefined, head.list);
+    const { sig, check } = await this.join.signWithCheck(s, list, undefined, head.list, auth);
     const mine = { key_id: s.stored.keyId, sig, check };
     try {
       // both signatures once more, together, as the Authority Server and every member will

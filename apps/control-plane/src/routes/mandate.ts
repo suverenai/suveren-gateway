@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { createMandate, renewMandate, renewOnPhone, prepareMandate, planMandateChange, changeMandate, changeOnPhone, giveOnPhone, pollPhoneGive, cancelPhoneGive, dropProposalGive, noteProposalGiven, notePageWaiting, notePageDone, MandateRefused, type CeremonyDeps, type MandateRequest, type RenewRequest, type SignedMandate } from '../lib/mandate-ceremony';
 import { approvalCapsOf, limitsOf, memberLabel, type TeamTerms } from '../lib/mandate-change-view';
 import { GrantRefusal } from '../lib/mandate-grants';
+import { checkAuthFrom, type CheckAuth } from '../lib/platform-checks';
 import { eventBus } from '../lib/event-bus';
 
 function answerRefusal(res: Response, err: unknown): void {
@@ -41,8 +42,22 @@ function takeProposalId(body: unknown): string | undefined {
   return typeof id === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(id) ? id : undefined;
 }
 
+/**
+ * The unlock password the person typed for THIS give (a computer with the password check key): taken OUT of the body, so it is never
+ * part of the mandate request, its plan hash, anything stored or anything sent to the Authority Server. Only the signer reads it.
+ */
+function takeCheckAuth(body: unknown): CheckAuth | undefined {
+  if (!body || typeof body !== 'object') return undefined;
+  const auth = checkAuthFrom(body);
+  delete (body as { password?: unknown }).password;
+  return auth;
+}
+
 export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthorizationId'>, reads?: MandateReads): Router {
   const router = Router();
+  // Every request of this router: the password leaves the body before anything reads it (see takeCheckAuth).
+  router.use((req, res, next) => { res.locals.checkAuth = takeCheckAuth(req.body); next(); });
+  const authOf = (res: Response): { checkAuth?: CheckAuth } => (res.locals.checkAuth ? { checkAuth: res.locals.checkAuth as CheckAuth } : {});
   // ── Step 13 screens (page session only: this router sits behind it; a gateway with a device chain only) ──
 
   // The mandates this gateway holds back, with its own verdict code. Read-only: nothing is changed, signed or fetched for the AI.
@@ -143,7 +158,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       const got = await readOld(b.authorizationId);
       if (!changes || 'bad' in got || !b.sealedDiff || typeof b.sealedDiff !== 'object') { res.status(400).json({ error: 'bad_request', code: 'bad_request', message: 'Bad request.' }); return; }
       if ('refusal' in got) { res.status(422).json({ error: 'mandate_refused', code: 'mandate_not_active', message: got.refusal?.refusal }); return; }
-      const full: CeremonyDeps = { ...d, newAuthorizationId: () => `authz_${randomUUID()}` };
+      const full: CeremonyDeps = { ...d, newAuthorizationId: () => `authz_${randomUUID()}`, ...authOf(res) };
       const r = await changeMandate({ old: got.ok.old, changes: changes as never, sealedDiff: b.sealedDiff as never }, full);
       // Given here with Touch ID: the same proposal no longer waits on the phone (it would give it a second time).
       if (proposalId) { dropProposalGive(proposalId, full); noteProposalGiven(proposalId, r.authorizationId, 'change'); }
@@ -187,7 +202,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
     const request = (req.body ?? {}) as MandateRequest;
     try {
       // The page shows each step of a give with Touch ID (never a silent wait): the stage only, no content.
-      const d: CeremonyDeps = { ...deps(), newAuthorizationId: () => `authz_${randomUUID()}`, progress: (stage) => eventBus.emit('give-progress', { stage }) };
+      const d: CeremonyDeps = { ...deps(), newAuthorizationId: () => `authz_${randomUUID()}`, progress: (stage) => eventBus.emit('give-progress', { stage }), ...authOf(res) };
       // A chain gateway gives only what was prepared for this page: the request is prepared again here and must hash to what the page echoed.
       if (d.grants?.active()) {
         const echoed = (req.body as { planHash?: unknown } | undefined)?.planHash;
@@ -292,7 +307,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
   router.post('/renew', async (req, res) => {
     const request = (req.body ?? {}) as RenewRequest;
     try {
-      const d: CeremonyDeps = { ...deps(), newAuthorizationId: () => request.authorizationId };
+      const d: CeremonyDeps = { ...deps(), newAuthorizationId: () => request.authorizationId, ...authOf(res) };
       res.json({ ok: true, ...(await renewMandate(request, d)) });
     } catch (err) { answerRefusal(res, err); }
   });

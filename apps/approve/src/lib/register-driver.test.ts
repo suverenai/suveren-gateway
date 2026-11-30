@@ -9,7 +9,7 @@ const driverOf = (rt: TestRuntime) => new RegisterDriver({
 });
 
 describe('register this phone as the first device (genesis, step 11)', () => {
-  it('code, name, recovery code, kept, then the account exists on the server and on the phone', async () => {
+  it('code, name, master code, kept, then the account exists on the server and on the phone', async () => {
     const as = await FakeAs.create();
     const rt = testRuntime(as);
     const { driver, recoveryCode } = await registerPhone(rt, as, 'My iPhone');
@@ -42,7 +42,7 @@ describe('register this phone as the first device (genesis, step 11)', () => {
     expect((rt.check as FakePasskeys).proved).toEqual([await entryHash(entry)]);
   });
 
-  it('the recovery code is shown once and is NOT in the state, the store, or any request', async () => {
+  it('the master code is shown once and is NOT in the state, the store, or any request', async () => {
     const as = await FakeAs.create();
     const rt = testRuntime(as);
     const d = driverOf(rt);

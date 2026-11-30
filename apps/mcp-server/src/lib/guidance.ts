@@ -15,7 +15,7 @@
  */
 
 import { attachmentSourcesFieldDeclared, attachmentSourcesValue, isAttachmentSourceAllowed, type AttachmentPolicyProfileLike } from './attachment-policy';
-import { isDocumentSourcesField, atLeastOneGroups } from '@hap/core/scope-rules';
+import { isDocumentSourcesField, atLeastOneGroups, boundGovernsActions } from '@hap/core/scope-rules';
 import { classifyEnumSwitches } from './read-gate';
 
 // ─── Inputs (narrow views, so tests and callers need no full types) ─────────
@@ -138,22 +138,58 @@ function firstStepWords(card: string, area?: string): string {
  * the page shows on the mandate that lets the AI prepare other mandates; `form`
  * adds the form's steps (asked for by the Setup mandate's own area).
  */
-export function firstMandateText(opts: { card: string; area?: string; form?: boolean }): string {
+export function firstMandateText(opts: { card: string; area?: string; form?: boolean; signWay?: SignWay }): string {
   return [
     'No active mandate exists, so no tool works. An AI can never create the first one: a person signs it. This is the next step, whatever the person opens with.',
     firstStepWords(opts.card, opts.form ? undefined : opts.area),
-    ...(opts.form ? [SETUP_FORM] : []),
+    ...(opts.form ? [setupForm(opts.signWay ?? signWayFromEnv())] : []),
     'Once they have signed, call list-authorizations() for what comes next.',
   ].join('\n');
 }
 
+/**
+ * How this computer gives a mandate, for the button the AI names on the Sign step (approved copy A4):
+ *  - `legacy`: no device keys (or no device chain): the old **Sign mandate** button, unchanged.
+ *  - `device`: device keys: the button starts with **Give this mandate** and ends with "with Touch ID" or "on your phone".
+ *  - `password`: device keys, and this computer gives with its password check key (no Touch ID): the person types their
+ *    unlock password on the page and presses **Give this mandate** (approved 2026-11-30).
+ *  - `none`: device keys, but this computer has neither Touch ID nor a phone added: the give button cannot work until a
+ *    phone is added under **Devices** (the page itself only shows a refusal then).
+ * The caller asks the control plane (device-decisions.ts controlPlaneGiveWay); `signWayFromEnv` is the answer without asking.
+ */
+export type SignWay = 'legacy' | 'device' | 'password' | 'none';
+
+export function signWayFromEnv(env: NodeJS.ProcessEnv = process.env): SignWay {
+  return env.SUVEREN_DEVICE_KEYS === 'on' ? 'device' : 'legacy';
+}
+
+/** In every device-key Sign step, and only there: a text that holds it names the give button (see withSignWay). */
+export const GIVE_BUTTON_STEP = 'press the button that starts with **Give this mandate**';
+
+/** The press at the end of the Sign step, after "how it runs" (starts with ", then"). */
+function pressStep(way: SignWay, legacy: string): string {
+  if (way === 'legacy') return legacy;
+  const press = `, then ${GIVE_BUTTON_STEP}.`;
+  if (way === 'none') return `${press} This computer has neither Touch ID nor a phone added yet. TELL THE USER: add your phone under **Devices** first.`;
+  // approved 2026-11-30: a computer without Touch ID gives with the unlock password typed on the page.
+  if (way === 'password') return ', then type their unlock password on the page and press **Give this mandate**.';
+  return `${press} It ends with "with Touch ID" or "on your phone", depending on their computer.`;
+}
+
 /** The Setup mandate's form, given only when the person asks how to fill it in. */
-const SETUP_FORM =
-  'The form, if they ask: **Scope & Limits**: the areas you may prepare mandates for, the modes you may propose (review = they approve every action; automatic = it runs within the limits) and how many proposals a day. **Intent** is already filled in; they leave it as it is. **Sign**: a **Title** (required), how it runs and for how long, then **Sign mandate**. Ask them first whether it should run automatically or ask each time.';
+export function setupForm(way: SignWay = 'legacy'): string {
+  return 'The form, if they ask: **Scope & Limits**: the areas you may prepare mandates for, the modes you may propose (review = they approve every action; automatic = it runs within the limits) and how many proposals a day. **Intent** is already filled in; they leave it as it is. **Sign**: a **Title** (required), how it runs and for how long' +
+    pressStep(way, ', then **Sign mandate**.') + ' Ask them first whether it should run automatically or ask each time.';
+}
 
 /** The Sign step, as the AI tells it whenever a person signs a mandate themselves. */
-export const SIGN_STEP =
-  'Ask them first whether it should run automatically or ask each time. On the **Sign** step they give it a **Title** (required) and choose **Review Each Action** or **Automatic**, then press **Sign mandate**.';
+export function signStep(way: SignWay = 'legacy'): string {
+  return 'Ask them first whether it should run automatically or ask each time. On the **Sign** step they give it a **Title** (required) and choose **Review Each Action** or **Automatic**' +
+    pressStep(way, ', then press **Sign mandate**.');
+}
+
+/** The Sign step of a gateway without device keys (today's words). */
+export const SIGN_STEP = signStep('legacy');
 
 /** The name of the card the mandate picker shows: "Name — Area" when the connector serves several areas. */
 export function pickerCard(m: GuideManifest, area: string, areaName: (a: string) => string): string {
@@ -349,6 +385,8 @@ export interface OverviewInput {
   hadMandate?: (area: string) => boolean;
   /** The Authority Server's own answer for this area: the last mandate was revoked or expired. Undefined = no such answer. */
   endedMandate?: (area: string) => MandateEnded | undefined;
+  /** How this computer gives a mandate (the button the AI names on the Sign step); absent = decided from the environment. */
+  signWay?: SignWay;
   /** The newest known profile of an area, and the modes it may be signed with — for the field list. */
   profileOf?: (area: string) => { profile: ProfileFieldsLike; modes: readonly string[] } | undefined;
   /** The profile a held mandate is signed on (by its profile id) — where its attachment-source field is declared. */
@@ -364,7 +402,7 @@ function covering(auths: GuideAuth[], area: string): GuideAuth[] {
 export function howToGetMandate(
   area: string,
   card: string,
-  input: Pick<OverviewInput, 'areaName' | 'setup' | 'team' | 'detail' | 'profileOf'>,
+  input: Pick<OverviewInput, 'areaName' | 'setup' | 'team' | 'detail' | 'profileOf' | 'signWay'>,
   /** The attachment sources this gateway offers, for an area whose profile has an attachment-source field. */
   sources: readonly AttachSource[] = [],
 ): string {
@@ -385,7 +423,7 @@ export function howToGetMandate(
   };
   if (setup.tool && setup.held.length > 0) {
     if (listed(setup.fields.profile, shortOf(area)) === false) {
-      return `Not yours to propose: the person's ${setup.card} mandate does not list ${name}. Tell them either to sign it themselves (**Mandates → + New mandate →** card **${card}**; ${SIGN_STEP}) or to add ${name} to the ${setup.card} mandate (**Mandates**, open it, **Edit**); then you can propose it.`;
+      return `Not yours to propose: the person's ${setup.card} mandate does not list ${name}. Tell them either to sign it themselves (**Mandates → + New mandate →** card **${card}**; ${signStep(input.signWay ?? signWayFromEnv())}) or to add ${name} to the ${setup.card} mandate (**Mandates**, open it, **Edit**); then you can propose it.`;
     }
     const modes = [...new Set(setup.held.flatMap(h => csv(setup.fields.mode ? h.context?.[setup.fields.mode] : undefined)))];
     const modeNote = modes.length > 0 ? ` (modes you may propose: ${modes.join(', ')})` : '';
@@ -393,9 +431,9 @@ export function howToGetMandate(
     const fields = input.detail && known
       ? `\n      ${proposalFields(setup.tool, area, known.profile, known.modes, sources)}`
       : known ? ` Its fields: list-authorizations(domain: "${shortOf(area)}").` : '';
-    return `You can prepare this mandate yourself, so do not send the person to the form. Propose it with ${setup.tool}(profile: "${shortOf(area)}", ...)${modeNote}. ${BEFORE_PROPOSING} The person approves it in the gateway.${fields}`;
+    return `You can prepare this mandate yourself, so do not send the person to the form. Propose it with ${setup.tool}(profile: "${shortOf(area)}", ...)${modeNote}. ${BEFORE_PROPOSING} It waits until the person approves it under **Approvals** on the Suveren Gateway page, or in the Suveren app on their phone if they added one.${fields}`;
   }
-  return `A person signs it: **Mandates → + New mandate**, card **${card}**, **Give a mandate**. ${SIGN_STEP} (With a ${setup.card} mandate you could prepare it for them.)`;
+  return `A person signs it: **Mandates → + New mandate**, card **${card}**, **Give a mandate**. ${signStep(input.signWay ?? signWayFromEnv())} (With a ${setup.card} mandate you could prepare it for them.)`;
 }
 
 interface ConnectorLine {
@@ -674,7 +712,7 @@ export function factsLines(opts: { card: string; areas: string[]; port?: string;
 
 // ─── 4. The short answer to list-authorizations() with no argument ──────────
 
-export interface ShortAnswerInput extends Pick<OverviewInput, 'manifests' | 'facts' | 'auths' | 'areaName' | 'setup' | 'team'> {
+export interface ShortAnswerInput extends Pick<OverviewInput, 'manifests' | 'facts' | 'auths' | 'areaName' | 'setup' | 'team' | 'signWay'> {
 }
 
 /** One line: every area this gateway can work in, and which of them a mandate covers. */
@@ -757,12 +795,56 @@ export const BEFORE_PROPOSING =
 export const WHEN_TO_SUGGEST_A_CHANGE =
   'Suggest a change only when there is a reason: a limit was reached, the mandate is about to end, or the same refusal keeps coming back. Say the reason once and do not press. Ask for everything you need in one short bullet list, including any new limit the area asks for, and ask again only what is still open. Tell them in plain words what the change really allows.' + ' ' + INTENT_HAS_NO_LIMITS;
 
+/** The refused cumulative bound, as the refusal names it: the profile it belongs to, its field and its value. */
+export interface UsedUpLimit {
+  profile: { boundsSchema?: { fields?: Record<string, unknown> } } | undefined;
+  field: unknown;
+  value: unknown;
+}
+
+/**
+ * How each window counts at the Authority Server (bound-check.ts): daily and weekly are ROLLING (the last 24 hours / 7 days),
+ * monthly is the calendar month. `span` is set for a rolling window, so the text can say when earlier uses stop counting.
+ */
+const WINDOW_WORDS: Record<string, { adjective: string; span?: string; until: string }> = {
+  daily: { adjective: 'daily', span: '24 hours', until: 'until earlier ones are more than 24 hours old' },
+  weekly: { adjective: 'weekly', span: '7 days', until: 'until earlier ones are more than 7 days old' },
+  monthly: { adjective: 'monthly', until: 'until next month' },
+};
+
+/**
+ * "Nothing ran. The weekly send limit (30) is used up: 30 in the last 7 days. Tell the person; they can raise it, or wait until
+ * earlier ones are more than 7 days old." Generated from the bound that was hit: the window and the action types it
+ * governs come from the profile's bound schema, the value from the refusal. Undefined when the
+ * refusal does not name a cumulative bound the profile knows, so the caller keeps its general text.
+ */
+export function usedUpLimitText(limit: UsedUpLimit | undefined): string | undefined {
+  if (!limit || typeof limit.field !== 'string') return undefined;
+  const def = limit.profile?.boundsSchema?.fields?.[limit.field] as
+    | { boundType?: { kind?: string; window?: string; of?: string }; displayName?: string }
+    | undefined;
+  const bt = def?.boundType;
+  if (!bt || (bt.kind !== 'cumulative_count' && bt.kind !== 'cumulative_sum')) return undefined;
+  const words = bt.window ? WINDOW_WORDS[bt.window] : undefined;
+  const actions = boundGovernsActions(limit.field, def);
+  const plain = (w: string) => w.replace(/_/g, ' ');
+  // A sum limit is about what it adds up (the amount); a count limit about the actions it counts.
+  const label = bt.kind === 'cumulative_sum' && bt.of ? plain(bt.of)
+    : actions && actions.length > 0 ? actions.map(plain).join(' or ')
+    : undefined;
+  const n = typeof limit.value === 'number' && Number.isFinite(limit.value) ? limit.value : undefined;
+  const value = n !== undefined ? ` (${n})` : '';
+  const name = [words?.adjective, label, 'limit'].filter(Boolean).join(' ');
+  const how = words?.span && n !== undefined ? `: ${n} in the last ${words.span}` : bt.window === 'monthly' ? ' for this month' : '';
+  return `Nothing ran. The ${name}${value} is used up${how}. Tell the person; they can raise it, or wait ${words?.until ?? 'until the period ends'}. Do not retry the same call.`;
+}
+
 /**
  * The step for the person after the Authority Server (or the gate's own check) refused a call,
  * by its canonical code. Every refusal text ends with one, so nobody is left not knowing what to do.
  * `card` is the connector's card name when known.
  */
-export function refusalNextStep(code: unknown, card?: string): string {
+export function refusalNextStep(code: unknown, card?: string, limit?: UsedUpLimit): string {
   const c = typeof code === 'string' ? code : '';
   const sign = card ? `**Mandates → + New mandate →** card **${card}**` : '**Mandates → + New mandate**';
   switch (c) {
@@ -770,8 +852,10 @@ export function refusalNextStep(code: unknown, card?: string): string {
     case 'MANDATE_EXPIRED':
     case 'MANDATE_NOT_FOUND':
       return `Nothing ran. Tell the person this mandate is no longer valid. They give a new one (${sign}) or press **Sign again** on it under **Mandates**. Do not retry.`;
-    case 'BOUND_EXCEEDED':
     case 'CUMULATIVE_LIMIT_EXCEEDED':
+      if (usedUpLimitText(limit)) return usedUpLimitText(limit)!;
+    // falls through: no bound named, the general text
+    case 'BOUND_EXCEEDED':
       return 'Nothing ran. Tell the person a limit stopped it. They can raise it (**Mandates**, open the mandate, **Edit**, sign again) or wait until the period ends. Do not retry the same call.';
     case 'PROFILE_NOT_ENABLED_FOR_GROUP':
     case 'OWNER_NOT_APPROVER':

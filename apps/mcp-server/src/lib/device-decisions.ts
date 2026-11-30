@@ -170,6 +170,38 @@ function cpBase(): string {
 }
 
 /** The control plane over loopback with the shared internal secret. Env is read per call. */
+/**
+ * Whether the gateway has an unlock password, as the control plane says it (readable while locked): true or false only on a
+ * plain answer; undefined when the control plane did not answer (or answered something unreadable). The caller decides what an
+ * unanswered question means (locked-notice-now.ts: ask once more, then never the account key with device keys on).
+ */
+export async function controlPlaneHasPassword(): Promise<boolean | undefined> {
+  try {
+    const v = (await cpCall('GET', '/internal/unlock-password') as { hasPassword?: unknown }).hasPassword;
+    return typeof v === 'boolean' ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * How this computer gives a mandate, as the control plane says it: `legacy` (no device chain: the old **Sign mandate** button),
+ * `password` (this computer gives with the unlock password typed on the page), `device` (Touch ID here or a phone: a button that starts with **Give this mandate**), `none` (a chain, but neither Touch ID nor
+ * a phone added). Undefined when the control plane did not answer: the caller keeps the text device keys give anyway.
+ */
+export async function controlPlaneGiveWay(): Promise<'legacy' | 'device' | 'password' | 'none' | undefined> {
+  try {
+    const b = await cpCall('GET', '/internal/give-way') as { chain?: unknown; touch?: unknown; phone?: unknown; password?: unknown };
+    if (b.chain === false) return 'legacy';
+    if (b.chain !== true || typeof b.touch !== 'boolean' || typeof b.phone !== 'boolean') return undefined;
+    // `password`: a computer without Touch ID gives with the unlock password typed on the page (owner decision 2026-11-30).
+    if (b.password === true) return 'password';
+    return b.touch || b.phone ? 'device' : 'none';
+  } catch {
+    return undefined;
+  }
+}
+
 export const controlPlaneDevice: DeviceCpClient = {
   async chainState() {
     const body = await cpCall('GET', '/internal/device-chain');

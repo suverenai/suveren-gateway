@@ -2,7 +2,7 @@
  * The app's one small key-value store. IndexedDB in the phone (idb.ts); a Map in tests (the same interface).
  *
  * What goes in it: the device's key material as the platform keeps it (key-store.ts), the public facts of the account
- * (device-store.ts) and nothing else. Never a decrypted proposal, never a recovery code, never a session token
+ * (device-store.ts) and nothing else. Never a decrypted proposal, never a master code, never a session token
  * (plan 8: "The app never writes decrypted content to IndexedDB or the service-worker cache"; section 6.2: "the token is
  * kept in memory only").
  */

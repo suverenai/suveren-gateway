@@ -8,7 +8,7 @@
  */
 
 import type { SharedState, EnrichedAuthorization } from '../lib/shared-state';
-import { lockedNotice } from '../lib/locked-notice';
+import { lockedNoticeNow } from '../lib/locked-notice-now';
 import type { IntegrationManager } from '../lib/integration-manager';
 import { getProfile } from '@hap/core';
 import { getConsumptionState, formatConsumptionCompact, formatConsumptionFull } from '../lib/consumption';
@@ -16,7 +16,7 @@ import { readContextFile } from '../lib/context-loader';
 import { profileMatches, toolAlwaysListed, areaName } from '../lib/tool-proxy';
 import { isSimulationMode } from '../lib/simulation-mode';
 import { firstMandateText, connectorOverview, manifestAreas, shortAnswer, possibleAreas, CALL_THROUGH_RULE, type GuideManifest } from '../lib/guidance';
-import { overviewInput, guideManifests, setupMandateFacts } from '../lib/guidance-runtime';
+import { overviewInput, guideManifests, setupMandateFacts, withSignWay } from '../lib/guidance-runtime';
 import { agentVisibleAuthorizations } from '../lib/agent-visibility';
 import { AGENT_RULES } from '../lib/agent-rules';
 
@@ -177,7 +177,7 @@ async function connectorsSection(
     if (manifests.length === 0) return '';
     const input = await overviewInput(state, integrationManager, authorizations, { onlyManifests: manifests });
     // The documents another connector holds can be attached here too: an area's answer names them all.
-    return connectorOverview({ ...input, detail: !!domain, sourceManifests: everyManifest });
+    return await withSignWay(signWay => connectorOverview({ ...input, detail: !!domain, sourceManifests: everyManifest, signWay }));
   } catch (err) {
     // A guidance failure must never hide the mandates themselves.
     console.error('[Suveren MCP] connector overview failed:', err);
@@ -196,7 +196,7 @@ async function shortAnswerPart(
     // Only the step this answer names can be blocked by a team: the first mandate.
     const teamAreas = authorizations.length === 0 && setup.area ? [setup.area] : [];
     const input = await overviewInput(state, integrationManager, authorizations, { teamAreas });
-    return shortAnswer(input);
+    return await withSignWay(signWay => shortAnswer({ ...input, signWay }));
   } catch (err) {
     // A guidance failure must never hide the mandates themselves.
     console.error('[Suveren MCP] short answer failed:', err);
@@ -261,7 +261,7 @@ function listAuthorizations(
   return async (args?: { domain?: string }) => {
     // Running but locked reads as "no authorizations" unless we say so.
     if (!state.spClient.isUnlocked()) {
-      return { content: [{ type: 'text' as const, text: lockedNotice('list authorizations', state.spClient.getLockReason() ?? 'restart') }] };
+      return { content: [{ type: 'text' as const, text: await lockedNoticeNow('list authorizations', state.spClient.getLockReason() ?? 'restart', state.spClient.url) }] };
     }
     // In simulation mode, hide authorizations for profiles with no running
     // integration — see agent-visibility.ts. A no-op outside simulation.
@@ -286,7 +286,8 @@ function listAuthorizations(
       }
       // The form's steps only when the Setup mandate itself is asked for; any other area gets the one step.
       const setup = setupMandateFacts(integrationManager, authorizations);
-      text.push('', firstMandateText({ card: setup.card, area: setup.area, form: !!setup.area && domain === setup.area }));
+      const form = !!setup.area && domain === setup.area;
+      text.push('', await withSignWay(signWay => firstMandateText({ card: setup.card, area: setup.area, form, signWay })));
       const rows = rowsForDomain(notYet, domain, integrationManager);
       if (rows.length > 0) text.push('', LISTED_WITHOUT_MANDATE_HEADING, ...rows);
       for (const h of hints) text.push('', h);

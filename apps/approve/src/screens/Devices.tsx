@@ -27,7 +27,7 @@ export interface DevicesScreenProps {
   onRemove?: (keyId: string) => void;
   /** What the other devices did (mockup F1, F3), newest first. */
   notices?: string[];
-  /** Replacing the recovery code is offered until done (DEC-85, mockup D1): the label of the device the code was made on. */
+  /** Replacing the master code is offered until done (DEC-85, mockup D1): the label of the device the code was made on. */
   rotateOffer?: string | null;
   onRotate?: () => void;
   busy?: boolean;
@@ -68,7 +68,7 @@ export function DevicesScreen(p: DevicesScreenProps) {
       {p.identityCode && <CodeBlock label={P.devIdentity} code={p.identityCode} testid="identity-code" />}
       <button type="button" className="btn btn-primary btn-full btn-lg" onClick={p.onAddComputer} disabled={p.busy}>{P.devAddComputer}</button>
       <button type="button" className="btn btn-ghost btn-full" onClick={p.onRefresh} disabled={p.busy}>{P.devRefresh}</button>
-      {/* DEC-96: replacing the recovery code is a plain section here, not an offer after joining. */}
+      {/* DEC-96: replacing the master code is a plain section here, not an offer after joining. */}
       {p.onRotate && (
         <div data-testid="rotate-section">
           <h2 style={{ fontSize: 'var(--text-lead)' }}>{P.rotateTitle}</h2>

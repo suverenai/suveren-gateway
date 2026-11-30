@@ -13,7 +13,7 @@ describe('notices from the chain', () => {
     expect(n).toEqual([{ kind: 'touch-id', seq: 1, label: 'Office Mac', by: null, at: now - 60 }]);
   });
 
-  it('a device\'s own set (not by the recovery code) and a set that clears a key are not shown', () => {
+  it('a device\'s own set (not by the master code) and a set that clears a key are not shown', () => {
     expect(chainNotices([e(1, { signer: 'mac', target: 'mac', check: { type: 'platform', pub: 'x' } as never })], state, 'me', now)).toEqual([]);
     expect(chainNotices([e(1, { target: 'mac', check: null })], state, 'me', now)).toEqual([]);
   });

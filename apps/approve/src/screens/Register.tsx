@@ -8,7 +8,7 @@ import { ScanView } from './ScanView';
 
 export interface RegisterScreenProps {
   state: RegisterState;
-  /** The recovery code, for the one screen that shows it. */
+  /** The master code, for the one screen that shows it. */
   code: string | null;
   onCode: (text: string) => void;
   onName: (label: string) => void;
@@ -21,7 +21,7 @@ export interface RegisterScreenProps {
   scanning?: boolean;
 }
 
-/** The recovery code as a QR code (the shared component; a phone-specific test id and label). */
+/** The master code as a QR code (the shared component; a phone-specific test id and label). */
 export function RecoveryQr({ text }: { text: string }) {
   return <QrCode text={text} label={P.codeTitle} testid="recovery-qr" />;
 }
@@ -30,7 +30,7 @@ const DOING: Record<'keys' | 'passkey' | 'sign' | 'check' | 'send', string> = {
   keys: P.doKeys, passkey: P.doPasskey, sign: P.doSign, check: P.doCheck, send: P.doSend,
 };
 
-/** Register this phone as the first device of a new identity: code, name, recovery code, kept, working, done. */
+/** Register this phone as the first device of a new identity: code, name, master code, kept, working, done. */
 export function RegisterScreen(p: RegisterScreenProps) {
   const [typed, setTyped] = useState('');
   const [label, setLabel] = useState('');

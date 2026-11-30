@@ -85,6 +85,13 @@ describe('screen 4: unlock', () => {
     expect(t).not.toContain(T.unlockTouchButton);
     expect(t).toContain(T.sessionClosed);
   });
+  it('B3: the restart sentence, or after a lock while it ran the plain locked sentence (approved 2026-11-30)', () => {
+    expect(T.unlockWhy).toBe('The computer restarted, so the gateway is locked. Your AI cannot work until you unlock it.');
+    expect(T.unlockWhyLocked).toBe('The gateway is locked. Your AI cannot work until you unlock it.');
+    const after = text(render({ lockedThisRun: true }));
+    expect(after).toContain(T.unlockWhyLocked);
+    expect(after).not.toContain(T.unlockWhy);
+  });
   it('every reason the page closed is shown instead of the why', () => {
     for (const n of [T.sessionIdle, T.sessionLong, T.sessionClosed, T.locked]) {
       const t = text(render({ notice: n }));
@@ -104,8 +111,12 @@ describe('screen 4: unlock', () => {
     expect(s).not.toContain(T.unlockTitle);
     expect(s).not.toContain(T.unlockSigningIn);
     expect(s).not.toContain(T.passwordLabel);
-    const f = text(render({ phase: 'sign-in-failed', error: T.deviceRemoved }));
-    expect(f).toContain(T.deviceRemoved); expect(f).toContain(T.unlockButton);
+    const fh = render({ phase: 'sign-in-failed', error: T.deviceRemoved });
+    const f = text(fh);
+    // B8: after a failed device sign-in the button says what it does: try again (approved 2026-11-30).
+    expect(f).toContain(T.deviceRemoved);
+    expect(fh).toMatch(/<button[^>]*>Try again<\/button>/);
+    expect(fh).not.toMatch(/<button[^>]*>Unlock<\/button>/);
   });
 });
 
@@ -131,7 +142,7 @@ describe('screens 2 and 3: set up this computer', () => {
     expect(render({ step: 'start', busy: false })).not.toContain('<input');
     for (const e of [T.nameInvalid, T.setupPasswordFirst, T.setupAlreadyDone, T.setupUnfinished, T.setupBusy, T.setupGone, T.setupNotFinished]) expect(text(render({ step: 'start', busy: false, error: e }))).toContain(e);
   });
-  it('the start offers the recovery code only where a handler exists', () => {
+  it('the start offers the master code only where a handler exists', () => {
     expect(text(render({ step: 'start', busy: false }))).not.toContain(DRAFT.recoverLink);
     expect(text(render({ step: 'start', busy: false }, { onRecover: noop }))).toContain(DRAFT.recoverLink);
   });
@@ -208,10 +219,10 @@ describe('screen 5: confirm a change to a login', () => {
   });
 });
 
-describe('recovery and replacing the recovery code', () => {
+describe('recovery and replacing the master code', () => {
   const render = (state: RecoverState, newCode?: string) => html(<RecoverScreen state={state} newCode={newCode} onStart={noop} onCancel={noop} onRotateStart={noop} onRotateSubmit={noop} onDone={noop} />);
   it('recover: form, waiting with what it removes, done', () => {
-    expect(text(render({ kind: 'reset', step: 'form', busy: false, error: 'No account belongs to this recovery code. Check it and try again.' }))).toContain('No account belongs');
+    expect(text(render({ kind: 'reset', step: 'form', busy: false, error: 'No account belongs to this master code. Check it and try again.' }))).toContain('No account belongs');
     const w = text(render({ kind: 'reset', step: 'waiting', recoveryId: 'r', confirmCode: '4821', removes: [{ label: 'Old Mac', kind: 'device' }], hadPendingReset: true }));
     expect(w).toContain('4821'); expect(w).toContain('Old Mac'); expect(w).toContain(DRAFT.recoverPendingClosed); expect(w).toContain(DRAFT.recoverWaiting);
     expect(text(render({ kind: 'reset', step: 'done', signedIn: true }))).toContain(DRAFT.recoverDone);
@@ -226,7 +237,7 @@ describe('recovery and replacing the recovery code', () => {
     expect(s).toMatch(/<button[^>]*disabled=""[^>]*>Continue/);
     const e = render({ kind: 'rotate', step: 'enter', rotateId: 'n', busy: false }, 'SV1-NEW-CODE');
     expect(e).not.toContain('SV1-NEW-CODE'); expect(text(e)).toContain(DRAFT.rotateOldLabel); expect(text(e)).toContain(DRAFT.rotateNewLabel);
-    // recovery codes are plain text fields that password managers are told to leave alone
+    // master codes are plain text fields that password managers are told to leave alone
     expect(e).not.toContain('type="password"'); expect(e).toContain('data-1p-ignore'); expect(e).toContain('data-lpignore'); expect(e).toContain('spellCheck="false"'.replace('C','c'));
     expect(text(render({ kind: 'rotate', step: 'waiting', recoveryId: 'r', confirmCode: '77' }))).toContain('77');
     expect(text(render({ kind: 'rotate', step: 'done' }))).toContain(DRAFT.rotateDone);
@@ -266,7 +277,7 @@ describe('a gateway without an unlock password keeps today\'s sign-in page', () 
 
 describe('turn on Touch ID for approvals (a computer set up without it)', () => {
   const props = { onSubmit: noop, onCancel: noop, onBack: noop, onDone: noop };
-  it('the form asks for the recovery code and the unlock password; each touch says what it is for; the email step shows the code to compare', () => {
+  it('the form asks for the master code and the unlock password; each touch says what it is for; the email step shows the code to compare', () => {
     const f = text(html(<CheckKeyScreen {...props} state={{ step: 'form', busy: false }} />));
     expect(f).toContain(DRAFT.addCheckTitle);
     expect(f).toContain(DRAFT.addCheckWhy);

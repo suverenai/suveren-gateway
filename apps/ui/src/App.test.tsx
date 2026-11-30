@@ -145,9 +145,10 @@ describe('guards on the wiring (no DOM is available in this suite, so effects ca
     expect(src).toMatch(/if \(leaving\) return <ShellSkeleton page="dashboard" \/>;/);
     expect(src).not.toMatch(/void adoptSessionUser\(\); navigate\('\/'/);
   });
-  it('DEC-93: the ordinary sign-in stays reachable: the start page links to /login?account-key, which never moves to /start', () => {
+  it('B6 (2026-11-30): a new gateway\'s start page offers no account key; /login?account-key still never moves to /start', () => {
     const start = readFileSync(join(dir, 'StartScreens.tsx'), 'utf8');
-    expect(start).toMatch(/navigate\(`\/login\?\$\{ACCOUNT_KEY_PARAM\}`/);
+    expect(start).not.toMatch(/navigate\(`\/login\?\$\{ACCOUNT_KEY_PARAM\}`/);
+    expect(start).not.toMatch(/account key instead/);
     expect(start).toMatch(/if \(!switchOn \|\| wantsAccountKey\) \{ setDecided\(true\); return; \}/);
   });
   it('DEC-93: a new gateway starts at /start; set-up opens with the page session alone; the start token stays out of the page session', () => {

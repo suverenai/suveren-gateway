@@ -29,7 +29,8 @@ export class LoopbackHandoff {
 
   constructor(
     readonly port: number,
-    readonly sessionId: string,
+    /** The page session that drives this hand-off. Moved only by a take-over (lib/device-recovery.ts handoffStatus). */
+    public sessionId: string,
     /** Epoch ms. */
     public expiresAt: number,
   ) {}

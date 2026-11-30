@@ -157,9 +157,15 @@ it uses are already inside the `.msi`. Installing and running it needs:
 - **Access to your Authority Server's address only** — by default
   `https://www.suveren.ai`, or your own self-hosted Authority Server if your
   policy settings point there (see §5), reached either directly or through a
-  corporate proxy set via the `Proxy` policy key (§5) — nothing else is ever
-  contacted. Behind a TLS-inspecting proxy, point the gateway at your root
+  corporate proxy set via the `Proxy` policy key (§5) — the gateway contacts
+  nothing else. Behind a TLS-inspecting proxy, point the gateway at your root
   certificate via the same policy settings.
+- **The person's browser reaches the Authority Server too**, once per computer:
+  **Connect** opens the person's browser at your Authority Server's address to
+  link this computer's gateway to their Suveren account.
+- **The Suveren app** (optional, on the person's phone) lives at
+  `https://app.suveren.ai`. The phone reaches it directly; it does not go
+  through the gateway or this computer.
 
 ## 7. Updates
 

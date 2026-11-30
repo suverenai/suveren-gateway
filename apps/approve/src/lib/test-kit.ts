@@ -551,7 +551,7 @@ export class PeerComputer {
   }
 }
 
-/** A new account whose first device is `peer`: recovery code, root key, a `genesis` signed by root and the computer, stored in `as`. */
+/** A new account whose first device is `peer`: master code, root key, a `genesis` signed by root and the computer, stored in `as`. */
 export async function seedAccount(as: FakeAs, peer: PeerComputer): Promise<{ root: RootKey; recoveryCode: string }> {
   const { seed, code } = await generateRecoveryCode();
   const root = await deriveRootKey(seed);
@@ -563,7 +563,7 @@ export async function seedAccount(as: FakeAs, peer: PeerComputer): Promise<{ roo
   return { root, recoveryCode: code };
 }
 
-/** A root-signed `remove` of a device (what the recovery code can always do). */
+/** A root-signed `remove` of a device (what the master code can always do). */
 export async function removeWithRoot(as: FakeAs, root: RootKey, target: string): Promise<void> {
   const state = await as.state();
   const entry = buildEntry({ root_did: as.rootDid, seq: state.head.seq + 1, prev: state.head.hash, op: 'remove', target, created_at: as.now(), signer: 'root' });
@@ -571,7 +571,7 @@ export async function removeWithRoot(as: FakeAs, root: RootKey, target: string):
   await as.appendDirect(entry);
 }
 
-/** A root-signed `add` of a computer (what the recovery code can always do); stands in for a pairing where the test is about something else. */
+/** A root-signed `add` of a computer (what the master code can always do); stands in for a pairing where the test is about something else. */
 export async function addWithRoot(as: FakeAs, root: RootKey, peer: PeerComputer): Promise<ChainEntry> {
   const state = await as.state();
   const entry = buildEntry({ root_did: as.rootDid, seq: state.head.seq + 1, prev: state.head.hash, op: 'add', created_at: as.now(), signer: 'root', device: await peer.record() });
@@ -726,7 +726,7 @@ export function testRuntime(as: FakeAs, over: { passkeys?: FakePasskeys; kv?: Me
 }
 export type TestRuntime = ReturnType<typeof testRuntime>;
 
-/** Run the register flow to the end with a fresh enrolment code. Returns the driver (state `done`) and the recovery code the phone showed. */
+/** Run the register flow to the end with a fresh enrolment code. Returns the driver (state `done`) and the master code the phone showed. */
 export async function registerPhone(rt: TestRuntime, as: FakeAs, label = 'My iPhone'): Promise<{ driver: RegisterDriver; recoveryCode: string }> {
   const driver = new RegisterDriver({
     keys: rt.keys, check: rt.check, transport: rt.transport, api: rt.api, accounts: rt.accounts, asUrl: rt.asUrl, rpId: rt.rpId, now: rt.now,

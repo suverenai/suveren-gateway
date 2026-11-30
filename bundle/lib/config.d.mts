@@ -16,6 +16,8 @@ export interface SavedConfig {
   pinTlsExpectedFingerprint?: string;
   simulation?: boolean;
   proxyUrl?: string;
+  /** 'on' once a new gateway started with device keys on (see resolveDeviceKeys). */
+  deviceKeys?: 'on';
 }
 
 export declare function readConfig(dataDir: string): SavedConfig;
@@ -50,3 +52,5 @@ export declare function resolveCaFile(dataDir: string): string | undefined;
 export declare function resolveProxyUrl(dataDir: string): string | undefined;
 export declare function resolveSimulation(dataDir: string): boolean;
 export declare function resolveDeviceKeys(dataDir: string, env?: Record<string, string | undefined>): 'on' | 'off' | undefined;
+export declare function resolveDeviceKeysWithReason(dataDir: string, env?: Record<string, string | undefined>): { value: 'on' | 'off' | undefined; fresh: boolean };
+export declare function saveFreshDeviceKeys(dataDir: string): boolean;

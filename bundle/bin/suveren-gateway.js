@@ -17,7 +17,8 @@ import { homedir, platform, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildLaunchAgentPlist, buildMacLauncher, buildSystemdUnit, buildWindowsTaskXml, serviceOwnsInstall } from '../lib/autostart-templates.mjs';
-import { DEFAULT_AS_URL, readConfig, writeConfig, validateAsUrl, validateCaFile, validateProxyUrl, validatePinTls, resolveAsUrl, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation } from '../lib/config.mjs';
+import { DEFAULT_AS_URL, readConfig, writeConfig, validateAsUrl, validateCaFile, validateProxyUrl, validatePinTls, resolveAsUrl, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation, resolveDeviceKeys } from '../lib/config.mjs';
+import { unlockWith } from '../lib/unlock-words.mjs';
 import { createInterface } from 'node:readline/promises';
 import { readPairing as readAsPairing, recordTlsPin, formatFingerprint, normalizeFingerprint } from '../lib/as-pairing.mjs';
 import { unsupportedNodeReason } from '../lib/node-version.mjs';
@@ -1020,8 +1021,8 @@ async function simulation(args) {
 // ─── service: install autostart-on-login (survives reboot) ──────────────
 //
 // Keeps the gateway PROCESS always running (starts on login, restarts on
-// crash). It boots LOCKED — you still enter your Suveren API key once per
-// reboot; nothing is persisted. See doc/gateway-always-on.md.
+// crash). It boots LOCKED — the person still unlocks it once per reboot (unlock
+// password or Touch ID; the API key on an API-key gateway); nothing is persisted.
 // Implemented on all three: macOS LaunchAgent, Windows Task Scheduler (ONLOGON),
 // Linux systemd user unit. All USER-level — no admin, no root, no stored
 // password.
@@ -1211,8 +1212,7 @@ async function serviceInstallMac() {
     console.log(`  It starts automatically from your NEXT login, and restarts if it crashes.`);
     if (running) console.log(`  Your current gateway keeps running — nothing was interrupted.`);
   }
-  console.log(`  After a reboot it comes up LOCKED — open http://localhost:${SUVEREN_PORT} and`);
-  console.log(`  enter your Suveren API key once to unlock it (your key is never stored).`);
+  printAfterRestart();
   console.log(``);
   console.log(`  Plist:      ${plistPath}`);
   console.log(`  Status:     suveren-gateway service status`);
@@ -1326,8 +1326,7 @@ async function serviceInstallWindows() {
   console.log('');
   console.log('  It starts automatically from your NEXT logon, and restarts if it crashes.');
   console.log('  Your current gateway keeps running — nothing was interrupted.');
-  console.log(`  After a reboot it comes up LOCKED — open http://localhost:${SUVEREN_PORT} and`);
-  console.log('  enter your Suveren API key once to unlock it (your key is never stored).');
+  printAfterRestart();
   console.log('');
   console.log(`  Task:       ${WIN_TASK_NAME} (Task Scheduler, current user)`);
   console.log('  Status:     suveren-gateway service status');
@@ -1409,8 +1408,7 @@ async function serviceInstallLinux() {
   console.log('');
   console.log('  It starts automatically from your NEXT login, and restarts if it crashes.');
   console.log('  Your current gateway keeps running — nothing was interrupted.');
-  console.log(`  After a reboot it comes up LOCKED — open http://localhost:${SUVEREN_PORT} and`);
-  console.log('  enter your Suveren API key once to unlock it (your key is never stored).');
+  printAfterRestart();
   console.log('');
   console.log(`  Unit:       ${unitPath}`);
   console.log('  Status:     suveren-gateway service status');
@@ -1491,6 +1489,31 @@ function runQuiet(bin, args) {
   return { status: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 }
 
+/**
+ * What a restart means, after a service install. Device keys on (decided as bundle/server.js decides it): the unlock
+ * password, or Touch ID on a Mac (approved copy C3). Off: the account key, as before.
+ */
+function printAfterRestart() {
+  if (resolveDeviceKeys(DATA_DIR) === 'on') {
+    console.log(`  After a restart the gateway is locked. Open http://localhost:${SUVEREN_PORT} and unlock it with ${unlockWith(process.platform)}.`);
+    return;
+  }
+  console.log(`  After a reboot it comes up LOCKED — open http://localhost:${SUVEREN_PORT} and`);
+  console.log('  enter your Suveren API key once to unlock it (your key is never stored).');
+}
+
+/** The `service` help's paragraph on what a restart means (approved copy C3 with device keys on; the account key otherwise). */
+function serviceHelpLockText() {
+  if (resolveDeviceKeys(DATA_DIR) === 'on') {
+    return `After a restart the gateway is locked until you unlock it with your unlock password
+(or Touch ID on a Mac, if you turned it on). Autostart only starts the gateway
+again; it cannot unlock it for you.`;
+  }
+  return `The gateway boots LOCKED after a reboot: you enter your Suveren API key once to
+unlock it, and the key is never stored. Autostart keeps the PROCESS alive; it
+cannot unlock your credentials for you.`;
+}
+
 function printServiceHelp() {
   console.log(`suveren-gateway service — run the gateway as a login service (survives reboot)
 
@@ -1502,9 +1525,7 @@ Usage:
 Supported on macOS (LaunchAgent), Windows (Task Scheduler) and Linux (systemd
 user unit). All are USER-level — no admin rights, no root, no stored password.
 
-The gateway boots LOCKED after a reboot: you enter your Suveren API key once to
-unlock it, and the key is never stored. Autostart keeps the PROCESS alive; it
-cannot unlock your credentials for you.
+${serviceHelpLockText()}
 
 Linux: a user service starts at LOGIN. To run it from boot without logging in,
 enable lingering once:  loginctl enable-linger $USER

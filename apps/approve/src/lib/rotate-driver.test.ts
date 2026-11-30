@@ -8,7 +8,7 @@ import { FakeAs, FakePasskeys, PeerAdmitter, PeerComputer, seedAccount, testRunt
 const pk = (rt: TestRuntime) => rt.check as FakePasskeys;
 const driverOf = (rt: TestRuntime) => new RotateDriver({ keys: rt.keys, check: rt.check, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now });
 
-/** An identity made on a computer (its recovery code shown there), and this phone joined to it, with an open session. */
+/** An identity made on a computer (its master code shown there), and this phone joined to it, with an open session. */
 async function joined() {
   const as = await FakeAs.create();
   const mac = await PeerComputer.create('Office Mac');
@@ -27,7 +27,7 @@ async function joined() {
   return { as, rt, mac, recoveryCode, me: (await rt.accounts.read())!.key_id };
 }
 
-describe('replace the recovery code on the phone (DEC-85, mockup D1–D5)', () => {
+describe('replace the master code on the phone (DEC-85, mockup D1–D5)', () => {
   it('is offered to a phone that joined, says where the code was made, and goes away once this phone replaced it', async () => {
     const { as, rt, me, recoveryCode } = await joined();
     const s = rt.session.current()!;

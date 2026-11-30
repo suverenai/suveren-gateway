@@ -4,6 +4,7 @@
  *
  *   GET  /auth/device/devices                 the devices of this account, from the chain this computer verified
  *   GET  /auth/device/pairing/status          the pairing in progress (the mailbox is looked at once) or { flow: 'none' }
+ *   GET  /auth/device/pairing/app-origin      where the phone app is opened, held by the gateway: { ok, appOrigin? } (absent when it has none)
  *   POST /auth/device/pairing/admit/start     "Add a phone": the QR of an admitter (shown_by: admitter)
  *   POST /auth/device/pairing/admit/choose    { code } the tapped comparison code; the touch; the append
  *   POST /auth/device/pairing/join/start      "Add this computer": the QR of a joiner (shown_by: joiner)
@@ -18,6 +19,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import type { Vault } from '../lib/vault';
 import { pageSessionVerdict, type PageSessionDeps } from '../middleware/auth';
 import { DevicePairing, PairingRefusal } from '../lib/device-pairing';
+import { checkAuthFrom } from '../lib/platform-checks';
 
 function fail(res: Response, status: number, code: string, extra: Record<string, unknown> = {}): void {
   res.status(status).json({ error: code, code, message: code, ...extra });
@@ -56,10 +58,12 @@ export function createDevicePairingRouter(deps: DevicePairingRouterDeps): Router
 
   api.get('/devices', run(async (_req, res) => { res.json({ ok: true, ...(await pairing.devices()) }); }));
   api.get('/pairing/status', run(async (_req, res) => { res.json({ ok: true, view: await pairing.status() }); }));
+  api.get('/pairing/app-origin', run(async (_req, res) => { const appOrigin = await pairing.appOrigin(); res.json({ ok: true, ...(appOrigin ? { appOrigin } : {}) }); }));
   api.post('/pairing/admit/start', run(async (_req, res) => { res.json({ ok: true, view: await pairing.admitStart() }); }));
-  api.post('/pairing/admit/choose', run(async (req, res) => { res.json({ ok: true, view: await pairing.admitChoose(body(req).code) }); }));
+  // The signing steps pass on the unlock password typed for THIS step (a computer with the password check key, owner decision 2026-11-30).
+  api.post('/pairing/admit/choose', run(async (req, res) => { res.json({ ok: true, view: await pairing.admitChoose(body(req).code, checkAuthFrom(req.body)) }); }));
   api.post('/pairing/join/start', run(async (_req, res) => { res.json({ ok: true, view: await pairing.joinStart() }); }));
-  api.post('/pairing/join/confirm', run(async (req, res) => { res.json({ ok: true, view: await pairing.joinConfirm(body(req).label) }); }));
+  api.post('/pairing/join/confirm', run(async (req, res) => { res.json({ ok: true, view: await pairing.joinConfirm(body(req).label, checkAuthFrom(req.body)) }); }));
   api.post('/pairing/cancel', run(async (_req, res) => { res.json({ ok: true, view: await pairing.cancel() }); }));
 
   router.use('/device', api);

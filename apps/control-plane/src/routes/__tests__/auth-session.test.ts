@@ -161,7 +161,10 @@ describe('POST /auth/logout — signing out stops the agent too', () => {
     expect(res.status).toBe(200);
 
     const calls = fetchMock.mock.calls as Array<[string, RequestInit | undefined]>;
-    expect(calls.some(([u]) => u.includes('/internal/clear-session')), 'MCP kept its session').toBe(true);
+    const clear = calls.find(([u]) => u.includes('/internal/clear-session'));
+    expect(clear, 'MCP kept its session').toBeTruthy();
+    // The AI is told that Logout was pressed (approved copy A1), not that a sign-in ended.
+    expect(JSON.parse(String(clear![1]?.body))).toEqual({ reason: 'locked' });
     const asLogout = calls.find(([u]) => u.includes('/api/auth/logout'));
     expect(asLogout, 'the AS session was left alive').toBeTruthy();
     expect((asLogout![1]?.headers as Record<string, string>).cookie).toContain('hap-session=abc');

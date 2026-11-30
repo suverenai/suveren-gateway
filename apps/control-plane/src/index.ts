@@ -71,6 +71,8 @@ import { backfillReadPolicyDefaults } from './lib/read-policy-defaults';
 import { createMCPRouter } from './routes/mcp';
 import { createAutostartRouter } from './routes/autostart';
 import { notify, lockedNotification } from './lib/desktop-notify';
+import { discardReason, signInFailedReason } from './lib/session-reasons';
+import { trackLockedThisRun } from './lib/locked-this-run';
 import { createEncryptIntentRouter } from './routes/encrypt-intent';
 import { createEvidenceExportRouter } from './routes/evidence-export';
 import { createProposalStatusRouter } from './routes/proposal-preview';
@@ -158,6 +160,9 @@ const pageSessionDeps: PageSessionDeps = {
   listensOnLoopbackOnly: bindHost === '127.0.0.1' || bindHost === 'localhost' || bindHost === '::1',
 };
 vault.onLocked(() => pageSessionDeps.sessions.endAll());
+// Was the vault locked while this process ran (Logout, an ended session, ...)? The unlock page then says "the gateway is
+// locked", not "the computer restarted" (approved copy B3). A gateway that just started has never been locked by anyone.
+const lockedThisRun = trackLockedThisRun(vault);
 const unlockLimiter = new UnlockLimiter();
 // Step 5a (native helper: unlock by Touch ID, this computer's check key): only where the switch is on.
 const checkKeyStore = deviceKeys ? new CheckKeyStore(vault, new DeviceChainStore(vault)) : null;
@@ -165,7 +170,8 @@ const platformHelper = deviceKeys
   ? new PlatformHelper({ locate: () => locateHelper({ here: import.meta.dirname ?? __dirname }) })
   : null;
 const loginChangeConfirmations = new ChangeConfirmations({
-  ...(checkKeyStore ? { checkRequired: () => checkKeyStore.has() } : {}),
+  // Only a Touch ID check key replaces the password here; on a computer with the password check key the password IS the check.
+  ...(checkKeyStore ? { checkRequired: () => checkKeyStore.hasTouch() } : {}),
   // What the person's phone is shown of a change (plan 20.4): the connector's name and the fields it changes, no secret value.
   // Only a gateway with the switch on can send it to a phone; the description is built from the manifests read last.
   ...(deviceKeys ? { describe: (kind: ChangeKind, name: string, change: unknown) => describeChange(kind, name, change, manifestCache, (n) => vault.getCredential(n)) } : {}),
@@ -269,8 +275,9 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
   pageSession: pageSessionDeps,
   limiter: unlockLimiter,
   confirmations: loginChangeConfirmations,
-  // A computer has a check key once the native helper made one (step 5a); then the password is no confirmation.
-  hasCheckKey: checkKeyStore ? () => checkKeyStore.has() : () => false,
+  // A computer has a Touch ID check key once the native helper made one (step 5a); then the password is no confirmation.
+  // The password check key (computers without Touch ID) does not count: its check is the password (owner decision 2026-11-30).
+  hasCheckKey: checkKeyStore ? () => checkKeyStore.hasTouch() : () => false,
   platform: platformHelper && checkKeyStore ? { host: platformHelper, checkStore: checkKeyStore } : undefined,
   mcp: mcpRekeyClient,
   internalSecret: () => internalSecret,
@@ -288,7 +295,15 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
       sweep: createSignInSweep(vault, { getManifests, replaceIntegration, pushServiceCredentials, startPendingIntegrations, resyncGates }),
     }),
     onTlsMismatch: lockAsTlsMismatch,
-    discard: () => { vault.clearSpCookie(); return unconfigureSession(); },
+    // While the vault stays open the gateway signs in again by itself: the AI is told it is reconnecting, never to unlock.
+    // A discard after a lock (a sign-in that finished while locking) keeps the lock's own reason: Logout = `locked`.
+    discard: () => { vault.clearSpCookie(); return unconfigureSession(discardReason(vault)); },
+    reconnecting: () => unconfigureSession('reconnecting'),
+    // A sign-in that failed with no session held: `reconnecting` while it can still work by itself (the Authority Server
+    // unreachable, a 5xx, rate limited), `device-refused` when it will not (refused, chain invalid, device removed, ...).
+    onSignInFailed: (r) => {
+      void unconfigureSession(signInFailedReason(r)).catch(err => console.error('[Control Plane] Failed to tell the MCP server why the sign-in failed:', err));
+    },
     // A request for a new root DID is open (plan 10): tell the person once, the page shows the banner.
     notifyIdentityReset: (title, message) => notify(title, message, process.platform, `http://localhost:${port}`),
     // A decision on the gateway page is signed with this computer's device key (step 12). After the Authority
@@ -1384,6 +1399,8 @@ app.get('/health', async (req: Request, res: Response) => {
   res.json({
     status: 'ok',
     vaultUnlocked: vault.isUnlocked(),
+    // Only while locked, and only after a lock in this run: absent after a restart, so older pages answer as before.
+    ...lockedThisRun(),
     version: RUNNING_VERSION,
     latestVersion: update.latestVersion,
     updateAvailable: update.updateAvailable,
@@ -1451,7 +1468,7 @@ app.listen(port, bindHost, () => {
   // it reports being blocked, possibly hours later. Autostart made this failure
   // quieter, so it has to announce itself.
   if (process.env.SUVEREN_AUTOSTART === '1' && !vault.isUnlocked()) {
-    const { title, message, url } = lockedNotification(port);
+    const { title, message, url } = lockedNotification(port, process.env, vault.hasPassword());
     // Pass the URL so the notification is clickable where the platform allows
     // it — otherwise clicking the "unlock me" notice opens Finder.
     notify(title, message, process.platform, url);

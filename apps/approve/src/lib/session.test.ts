@@ -11,7 +11,7 @@ async function paired() {
   return { as, rt, reg, recoveryCode: reg.recoveryCode };
 }
 
-/** The root key of the account a phone registered (the test kept the recovery code the phone showed). */
+/** The root key of the account a phone registered (the test kept the master code the phone showed). */
 const codes = new WeakMap<TestRuntime, string>();
 async function rootOf(rt: TestRuntime) {
   return rootKeyFromRecoveryCode(codes.get(rt) as string);

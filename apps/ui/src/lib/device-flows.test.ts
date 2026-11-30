@@ -203,6 +203,15 @@ describe('unlock (screen 4)', () => {
     const u = new UnlockDriver(deps(client).d);
     await u.init();
     expect(u.get().notice).toBeUndefined();   // the screen then shows T.unlockWhy, the restart text
+    expect(u.get().lockedThisRun).toBeUndefined();
+  });
+
+  it('B3: a gateway locked while it ran (a Logout) says "the gateway is locked", not the restart', async () => {
+    const { client } = fakeClient({ '/auth/platform/status': { body: { unlockEnabled: false } }, '/health': { body: { status: 'ok', vaultUnlocked: false, lockedThisRun: true } } });
+    const u = new UnlockDriver(deps(client).d);
+    await u.init();
+    expect(u.get().notice).toBeUndefined();
+    expect(u.get().lockedThisRun).toBe(true);
   });
 
   it('DEC-95: a session-end reason (idle, lock, sleep) stays, even with the gateway still running', async () => {
@@ -450,7 +459,7 @@ describe('confirm a change to a login (screen 5)', () => {
   });
 });
 
-describe('recovery with the recovery code and replacing it', () => {
+describe('recovery with the master code and replacing it', () => {
   it('recover: code in, browser hand-off, poll, finish, signed in', async () => {
     const { client, calls } = fakeClient({
       '/auth/device/recover/start': { body: { recoveryId: 'r1', pageUrl: 'https://suveren.ai/recover?x', confirmCode: '4821', expiresAt: 1, removes: [{ label: 'Old Mac', kind: 'device' }], pendingIdentityReset: { id: 'p', effectiveAt: 1 } } },

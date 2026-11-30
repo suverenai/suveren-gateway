@@ -135,6 +135,56 @@ describe('1. the device token ending never locks the vault', () => {
   });
 });
 
+describe('what the MCP server is told while the vault is open but no session is held (review findings 2, 3)', () => {
+  it('after a Logout and an unlock: "reconnecting" reaches the MCP server BEFORE the sign-in hands its session over', async () => {
+    const w = await world();
+    await setUp(w);
+    await call(w.gw.port, 'POST', '/auth/logout', { headers: w.h, body: {} });
+    w.gw.mcpEvents.length = 0;
+    const before = w.gw.configured.length;
+    await w.gw.unlock();
+    await until(() => w.gw.configured.length > before);
+    const ev = w.gw.mcpEvents;
+    expect(ev.indexOf('reconnecting')).toBeGreaterThan(-1);
+    expect(ev.indexOf('reconnecting')).toBeLessThan(ev.indexOf('configure'));
+  });
+
+  it('the Authority Server unreachable (a 5xx) with no session held: "reconnecting", never "device-refused"', async () => {
+    const w = await world();
+    await setUp(w);
+    w.as.failChainGets = 1000;
+    w.clock.t += 3700;
+    w.gw.mcpEvents.length = 0;
+    await w.gw.timers.fire(() => w.gw.mcpEvents.length > 0);
+    expect(w.gw.vault.getSpCookie()).toBeNull();
+    expect(w.gw.mcpEvents).toContain('reconnecting');
+    expect(w.gw.mcpEvents).not.toContain('device-refused');
+  });
+
+  it('the Authority Server refuses this computer\'s sign-in for good: "device-refused", not "reconnecting" forever', async () => {
+    const w = await world();
+    await setUp(w);
+    w.as.audOverride = 'not-this-computer';
+    w.clock.t += 3700;
+    w.gw.mcpEvents.length = 0;
+    await w.gw.timers.fire(() => w.gw.mcpEvents.length > 0);
+    expect(w.gw.vault.isUnlocked()).toBe(true);
+    expect(w.gw.mcpEvents).toEqual(['device-refused']);
+  });
+
+  it('a renewal that fails while the old token still works tells the MCP server nothing (its session still works)', async () => {
+    const w = await world();
+    await setUp(w);
+    const token = w.gw.vault.getSpCookie();
+    w.as.audOverride = 'not-this-computer';
+    w.gw.mcpEvents.length = 0;
+    const r = await w.gw.signin!.signIn();
+    expect(r.ok).toBe(false);
+    expect(w.gw.vault.getSpCookie()).toBe(token);
+    expect(w.gw.mcpEvents).toEqual([]);
+  });
+});
+
 describe('2. a sign-in in flight across a lock and an unlock', () => {
   it('the unlock signs in as a first sign-in: the vault key goes to the MCP server, the person is known, the sweep runs', async () => {
     const w = await world();

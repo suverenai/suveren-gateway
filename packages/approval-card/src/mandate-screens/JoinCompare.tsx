@@ -47,9 +47,11 @@ export interface JoinCompareProps {
   onCheck: () => void;
   /** The touch: member signs the anchor, admin signs the list. */
   onSign: () => void;
+  /** This computer gives with the unlock password, not a touch: the notes and the busy line say so. */
+  byPassword?: boolean;
 }
 
-export function JoinCompare({ role, facts, state, typed, onType, onCheck, onSign }: JoinCompareProps) {
+export function JoinCompare({ role, facts, state, typed, onType, onCheck, onSign, byPassword }: JoinCompareProps) {
   const admin = role === 'admin';
   const other = admin ? facts.memberName : facts.adminName;
   if (state.phase === 'done') return <p role="status" data-testid="join-result" className="msg-success">{admin ? S13.joinAdminDone(facts.memberName) : S13.joinMemberDone(facts.teamName, facts.adminName)}</p>;
@@ -99,9 +101,9 @@ export function JoinCompare({ role, facts, state, typed, onType, onCheck, onSign
           )}
           {state.phase === 'error' && <p role="alert" data-testid="join-error" className="msg-error">{state.text}</p>}
           <button type="button" data-testid="join-sign" className="btn btn-primary btn-full" onClick={onSign} disabled={busy || !canAdd}>
-            {state.phase === 'touch' ? S13.giveBusy : admin ? S13.joinAddButton(other) : S13.joinMemberTrust(other)}
+            {state.phase === 'touch' ? (byPassword ? S13.joinBusyPassword : S13.giveBusy) : admin ? S13.joinAddButton(other) : S13.joinMemberTrust(other)}
           </button>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>{admin ? S13.joinAdminTouchNote(other) : S13.joinMemberTouchNote}</p>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>{admin ? (byPassword ? S13.joinAdminPasswordNote(other) : S13.joinAdminTouchNote(other)) : byPassword ? S13.joinMemberPasswordNote : S13.joinMemberTouchNote}</p>
         </div>
       )}
       {!matched && state.phase === 'error' && <p role="alert" data-testid="join-error" className="msg-error">{state.text}</p>}

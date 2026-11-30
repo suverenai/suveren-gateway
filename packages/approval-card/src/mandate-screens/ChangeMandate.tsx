@@ -72,6 +72,8 @@ export interface ChangeMandateProps {
   state: ChangeState;
   onChange: () => void;
   onCancel: () => void;
+  /** This computer gives with the unlock password, not a touch: the sentence about the touch says so. */
+  byPassword?: boolean;
 }
 
 /** Only the end date moves. */
@@ -79,7 +81,7 @@ export function isExtendOnly(diff: MandateDiff, team: TeamRow[]): boolean {
   return !!diff.lastsUntil && diff.rows.length === 0 && !diff.mode && !diff.intent && !diff.versionMove && team.length === 0;
 }
 
-export function ChangeMandate({ profileName, diff, team, intentByAi, names = {}, state, onChange, onCancel }: ChangeMandateProps) {
+export function ChangeMandate({ profileName, diff, team, intentByAi, names = {}, state, onChange, onCancel, byPassword }: ChangeMandateProps) {
   if (state.phase === 'done') return <p role="status" data-testid="change-done" className="msg-success">{S13.changeDone(profileName)}</p>;
   const extend = isExtendOnly(diff, team);
   const limits = diff.rows.filter(r => r.section === 'limit');
@@ -129,7 +131,7 @@ export function ChangeMandate({ profileName, diff, team, intentByAi, names = {},
       {extend ? <p>{S13.extendNothingElse}</p> : stays.length > 0 && (
         <Section title={S13.changeStays}><p data-testid="change-stays">{stays.join(' · ')}</p></Section>
       )}
-      <p style={{ marginTop: '1rem' }}>{S13.changeWhenTouch}</p>
+      <p style={{ marginTop: '1rem' }}>{byPassword ? S13.changeWhenPassword : S13.changeWhenTouch}</p>
       {state.phase === 'error' && <p role="alert" data-testid="change-error" className="msg-error">{changeErrorText(state.code)}</p>}
       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
         <button type="button" className="btn btn-primary" onClick={onChange} disabled={busy}>{extend ? S13.extendButton : S13.changeButton}</button>

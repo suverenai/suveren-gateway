@@ -1,10 +1,12 @@
 import { RecoveryCodeBox } from '@suveren/approval-card/components/DeviceFrame';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { DRAFT, T } from '../../lib/device-texts';
+import { DRAFT, PW, T } from '../../lib/device-texts';
 import { DeviceClient, deviceClient } from '../../lib/device-client';
 import { RecoverDriver, type RecoverState } from '../../lib/recover-driver';
 import { useAuth } from '../../contexts/AuthContext';
+import { PasswordField, usePasswordInput } from './PasswordField';
+import { useCheckModes } from '../../lib/use-check-modes';
 import { CodeInput, DeviceScreen, Notice, PrintScope, useDriver } from './DeviceScreen';
 
 export interface RecoverScreenProps {
@@ -16,15 +18,18 @@ export interface RecoverScreenProps {
   onRotateStart: () => void;
   onWritten?: (checked: boolean) => void;
   onWrittenContinue?: () => void;
-  onRotateSubmit: (oldCode: string, newCode: string) => void;
+  onRotateSubmit: (oldCode: string, newCode: string, password?: string) => void;
+  /** This computer's check is the unlock password: replacing the code asks for it. */
+  passwordCheck?: boolean;
   onBack?: () => void;
   onDone: () => void;
 }
 
-/** Recovery with the recovery code, and replacing the recovery code. */
+/** Recovery with the master code, and replacing the master code. */
 export function RecoverScreen(p: RecoverScreenProps) {
   const [code, setCode] = useState('');
   const [typed, setTyped] = useState('');
+  const pw = usePasswordInput();
   const st = p.state;
 
   if (st.kind === 'reset') {
@@ -40,15 +45,16 @@ export function RecoverScreen(p: RecoverScreenProps) {
               <div className="form-hint">{T.codeNever}</div>
             </div>
             <button className="btn btn-primary btn-full btn-lg" onClick={() => p.onStart(code)} disabled={st.busy || !code.trim()}>{DRAFT.recoverButton}</button>
+            {st.pending && <button className="btn btn-ghost btn-full" data-testid="recover-pending-cancel" onClick={p.onCancel}>{T.connectCancel}</button>}
             {p.onBack && <button className="btn btn-ghost btn-full" onClick={p.onBack}>{DRAFT.recoverBack}</button>}
           </DeviceScreen>
         );
       case 'waiting':
         return (
           <DeviceScreen title={DRAFT.recoverTitle}>
-            <Notice kind="info">{DRAFT.recoverWaiting}</Notice>
-            <p>{DRAFT.recoverMail}</p>
-            <p>{DRAFT.recoverCompare} <strong>{st.confirmCode}</strong></p>
+            {!st.stale && <Notice kind="info">{DRAFT.recoverWaiting}</Notice>}
+            {!st.stale && <p>{DRAFT.recoverMail}</p>}
+            {!st.stale && st.confirmCode && <p>{DRAFT.recoverCompare} <strong>{st.confirmCode}</strong></p>}
             {st.removes.length > 0 && (
               <>
                 <p>{DRAFT.recoverRemoves}</p>
@@ -79,6 +85,7 @@ export function RecoverScreen(p: RecoverScreenProps) {
           <p>{DRAFT.rotateWhy}</p>
           {st.error && <Notice kind="error">{st.error}</Notice>}
           <button className="btn btn-primary btn-full btn-lg" onClick={p.onRotateStart} disabled={st.busy}>{DRAFT.rotateStart}</button>
+          {st.pending && <button className="btn btn-ghost btn-full" data-testid="recover-pending-cancel" onClick={p.onCancel}>{T.connectCancel}</button>}
           {p.onBack && <button className="btn btn-ghost btn-full" onClick={p.onBack}>{DRAFT.recoverBack}</button>}
         </DeviceScreen>
       );
@@ -113,16 +120,17 @@ export function RecoverScreen(p: RecoverScreenProps) {
             <label className="form-label" htmlFor="rotate-new">{DRAFT.rotateNewLabel}</label>
             <CodeInput id="rotate-new" value={typed} onChange={setTyped} disabled={st.busy} />
           </div>
-          <button className="btn btn-primary btn-full btn-lg" onClick={() => p.onRotateSubmit(code, typed)} disabled={st.busy || !code.trim() || !typed.trim()}>{DRAFT.rotateSubmit}</button>
+          {p.passwordCheck && <PasswordField id="rotate-password" value={pw.value} onChange={pw.set} hint={PW.rotateHint} disabled={st.busy} />}
+          <button className="btn btn-primary btn-full btn-lg" onClick={() => p.onRotateSubmit(code, typed, p.passwordCheck ? pw.take() : undefined)} disabled={st.busy || !code.trim() || !typed.trim() || (p.passwordCheck === true && !pw.value)}>{DRAFT.rotateSubmit}</button>
           <button className="btn btn-ghost btn-full" onClick={p.onCancel}>{T.connectCancel}</button>
         </DeviceScreen>
       );
     case 'waiting':
       return (
         <DeviceScreen title={DRAFT.rotateTitle}>
-          <Notice kind="info">{DRAFT.recoverWaiting}</Notice>
-          <p>{DRAFT.recoverMail}</p>
-          <p>{DRAFT.recoverCompare} <strong>{st.confirmCode}</strong></p>
+          {!st.stale && <Notice kind="info">{DRAFT.recoverWaiting}</Notice>}
+          {!st.stale && <p>{DRAFT.recoverMail}</p>}
+          {!st.stale && st.confirmCode && <p>{DRAFT.recoverCompare} <strong>{st.confirmCode}</strong></p>}
           {st.error && <Notice kind="error">{st.error}</Notice>}
           <button className="btn btn-ghost btn-full" onClick={p.onCancel}>{T.connectCancel}</button>
         </DeviceScreen>
@@ -142,12 +150,27 @@ export function RecoverScreen(p: RecoverScreenProps) {
 export function RecoverPage({ kind, onBack, client = deviceClient }: { kind: 'reset' | 'rotate'; onBack?: () => void; client?: DeviceClient }) {
   const { adoptSessionUser } = useAuth();
   const navigate = useNavigate();
+  const modes = useCheckModes(client, kind === 'rotate');
+  const passwordCheck = kind === 'rotate' && modes?.checkWith === 'password';
+  // Read when the person submits, so the driver is not rebuilt (and a shown new code not lost) when the answer arrives.
+  const passwordCheckRef = useRef(false);
+  passwordCheckRef.current = passwordCheck;
   const driver = useMemo(() => new RecoverDriver({
     client,
+    get passwordCheck() { return passwordCheckRef.current; },
     open: url => { window.open(url, '_blank', 'noopener'); },
     onSignedIn: adoptSessionUser,
   }, kind), [client, kind, adoptSessionUser]);
   const state = useDriver(driver);
+  // Picks up a recovery that is already running (reload, the emailed link's callback). The page waits for the answer, so no start form flashes.
+  const [resumed, setResumed] = useState(false);
+  const resumeStarted = useRef<RecoverDriver | null>(null);
+  useEffect(() => {
+    if (kind === 'rotate' && !modes) return;
+    if (resumeStarted.current === driver) return;
+    resumeStarted.current = driver;
+    void driver.resume().catch(() => undefined).then(() => setResumed(true));
+  }, [driver, kind, modes]);
 
   useEffect(() => () => driver.dispose(), [driver]);
   useEffect(() => {
@@ -156,6 +179,7 @@ export function RecoverPage({ kind, onBack, client = deviceClient }: { kind: 're
     return () => clearInterval(t);
   }, [state.step, driver]);
 
+  if (!resumed) return <DeviceScreen title={kind === 'reset' ? DRAFT.recoverTitle : DRAFT.rotateTitle}><Notice kind="info">{DRAFT.loading}</Notice></DeviceScreen>;
   return (
     <RecoverScreen
       state={state}
@@ -163,7 +187,8 @@ export function RecoverPage({ kind, onBack, client = deviceClient }: { kind: 're
       onStart={c => void driver.start(c)}
       onCancel={() => void driver.cancel()}
       onRotateStart={() => void driver.rotateStart()}
-      onRotateSubmit={(o, n) => void driver.rotateSubmit(o, n)}
+      passwordCheck={passwordCheck}
+      onRotateSubmit={(o, n, pw) => void driver.rotateSubmit(o, n, pw)}
       onWritten={c => driver.toggleWritten(c)}
       onWrittenContinue={() => driver.writtenDown()}
       onBack={onBack}

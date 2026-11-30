@@ -20,6 +20,7 @@
 import { Router, type Response } from 'express';
 import { JoinRefusal } from '../lib/team-join';
 import type { TeamListChanges } from '../lib/team-changes';
+import { checkAuthFrom } from '../lib/platform-checks';
 
 function answer(res: Response, err: unknown): void {
   if (err instanceof JoinRefusal) { res.status(err.status).json({ ok: false, error: err.code, code: err.code, ...err.extra }); return; }
@@ -39,13 +40,14 @@ export function createTeamChangesRouter(c: TeamListChanges): Router {
     try { res.json({ ok: true, ...(await fn(req)) }); } catch (e) { answer(res, e); }
   };
   router.get('/:teamId', run(req => c.status(req.params.teamId)));
-  router.post('/:teamId/remove', run(req => c.removeMember(req.params.teamId, b(req).did)));
+  // The signing routes pass on the unlock password typed for THIS signature (a computer with the password check key, owner decision 2026-11-30).
+  router.post('/:teamId/remove', run(req => c.removeMember(req.params.teamId, b(req).did, checkAuthFrom(req.body))));
   router.post('/:teamId/replace/:userId/check', run(req => c.replaceCheck(req.params.teamId, req.params.userId, b(req).oldDid, b(req).code)));
-  router.post('/:teamId/replace/:userId', run(req => c.replaceMember(req.params.teamId, req.params.userId, b(req).oldDid)));
-  router.post('/:teamId/resign', run(req => c.resign(req.params.teamId)));
+  router.post('/:teamId/replace/:userId', run(req => c.replaceMember(req.params.teamId, req.params.userId, b(req).oldDid, checkAuthFrom(req.body))));
+  router.post('/:teamId/resign', run(req => c.resign(req.params.teamId, checkAuthFrom(req.body))));
   router.post('/:teamId/handover', run(req => c.handoverOffer(req.params.teamId, b(req).did)));
-  router.post('/:teamId/handover/build', run(req => c.handoverBuild(req.params.teamId)));
-  router.post('/:teamId/handover/sign', run(req => c.handoverSign(req.params.teamId)));
+  router.post('/:teamId/handover/build', run(req => c.handoverBuild(req.params.teamId, checkAuthFrom(req.body))));
+  router.post('/:teamId/handover/sign', run(req => c.handoverSign(req.params.teamId, checkAuthFrom(req.body))));
   router.delete('/:teamId/handover', run(req => c.handoverWithdraw(req.params.teamId)));
   return router;
 }

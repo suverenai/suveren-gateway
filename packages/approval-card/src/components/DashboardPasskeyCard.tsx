@@ -9,8 +9,9 @@
  * dashboard or an AI writes reaches this screen.
  */
 import { ResultStamp } from './ResultStamp';
+import { liveTexts } from '../lib/as-host';
 
-export const PASSKEY_TEXT = {
+export const PASSKEY_TEXT = liveTexts({
   // DRAFT
   title: 'Add a passkey for your dashboard',
   // DRAFT
@@ -21,8 +22,8 @@ export const PASSKEY_TEXT = {
   made: 'Made',
   // DRAFT
   before: 'Approve before',
-  // DRAFT
-  what: 'With this passkey you sign in to your dashboard without your API key. It works as long as this device stays one of your devices.',
+  // Approved by the owner word for word (2026-11-30).
+  what: 'With this passkey you sign in to your suveren.ai dashboard without typing a password. It works as long as the device that approved it stays one of your devices.',
   // DRAFT
   button: 'Approve with your touch',
   // DRAFT
@@ -47,7 +48,7 @@ export const PASSKEY_TEXT = {
   gone: 'This passkey request is no longer waiting. Make the passkey again on the dashboard.',
   touchFailed: 'Your touch did not work. Nothing changed. Try again.',
   failed: 'suveren.ai did not add the passkey. Nothing changed. Try again.',
-} as const;
+} as const);
 
 export interface PasskeyRequestView {
   code: string;

@@ -18,7 +18,7 @@ import { cpEncryptContent, type ProposalContentWire, type UnreadableReader, type
  *  boot-locked state from one that WAS active and ended, and carries the
  *  REAL reason (not always 'expired') so the agent is told the truth — see
  *  locked-notice.ts. */
-export type SPLockReason = 'expired' | 'as-key-mismatch' | 'as-tls-mismatch' | 'as-url-changed' | 'managed-wrong-team' | null;
+export type SPLockReason = 'expired' | 'locked' | 'reconnecting' | 'device-refused' | 'as-key-mismatch' | 'as-tls-mismatch' | 'as-url-changed' | 'managed-wrong-team' | null;
 
 export interface SPAttestationResponse {
   domain: string;
@@ -350,8 +350,11 @@ export class SPClient {
     // it can lock the whole gateway and tell the human. A network error or a
     // 5xx never reaches here as a 401 — those stay fail-closed but NOT locked.
     if (res.status === 401 && hadSession) {
+      // A device session (a bearer token) ending never locks the gateway: the control plane keeps the vault open and signs in
+      // again by its key (device-signin.ts sessionLost). Say that, not "sign-in ended", until the new token arrives.
+      const wasDeviceSession = this.sessionCookie.startsWith('Bearer ');
       this.sessionCookie = '';
-      this.lockReason = 'expired';
+      this.lockReason = wasDeviceSession ? 'reconnecting' : 'expired';
       if (!this.sessionExpiredNotified) {
         this.sessionExpiredNotified = true;
         void notifyControlPlane('session-expired');

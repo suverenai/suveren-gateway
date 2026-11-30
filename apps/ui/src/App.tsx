@@ -78,8 +78,8 @@ export function AppRoutes() {
   // already does for a plain logout, but without calling /auth/logout
   // (the session that call would use is the one that just ended).
   useSSEEvent('session-locked', (payload) => {
-    const message = (payload as { message?: string } | null)?.message;
-    handleSessionLocked(message);
+    const { message, reason } = (payload as { message?: string; reason?: string } | null) ?? {};
+    handleSessionLocked(message, reason);
   });
 
   // WS3 (work-plan "Added 2026-10-11 — an account is Personal OR in one

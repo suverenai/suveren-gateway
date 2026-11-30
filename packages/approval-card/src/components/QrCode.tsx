@@ -1,5 +1,5 @@
 /**
- * A QR code as SVG rects: no image, no inline style (CSP `style-src 'self'`). One component for the phone (its recovery code) and
+ * A QR code as SVG rects: no image, no inline style (CSP `style-src 'self'`). One component for the phone (its master code) and
  * the gateway page (the pairing QR of "Add a phone" and "Add this computer"). The class `device-qr` keeps it dark on light in
  * both themes (design-system.css).
  */

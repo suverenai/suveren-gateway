@@ -102,8 +102,14 @@ export function readAsConfig(dataDir: string): AsConfig {
 export function writeAsConfig(dataDir: string, patch: AsConfig): AsConfig {
   const merged = { ...readAsConfig(dataDir), ...patch };
   const path = configPath(dataDir);
+  // Keep the file's other settings (simulation, proxyUrl, deviceKeys, …): this writer owns only the AS fields.
+  let others: Record<string, unknown> = {};
+  try {
+    const raw = existsSync(path) ? JSON.parse(readFileSync(path, 'utf-8')) : {};
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) others = raw as Record<string, unknown>;
+  } catch { others = {}; }
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, JSON.stringify(merged, null, 2), { encoding: 'utf-8', mode: 0o600 });
+  writeFileSync(path, JSON.stringify({ ...others, ...merged }, null, 2), { encoding: 'utf-8', mode: 0o600 });
   return merged;
 }
 

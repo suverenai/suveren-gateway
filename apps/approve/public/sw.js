@@ -77,7 +77,7 @@ const PUSH_TEXT = {
   one: 'A request is waiting for you.',
   many: '{n} requests are waiting for you.',
   devicesChanged: 'Your devices changed. Open Suveren to see what changed.',
-  recoveryStarted: 'Someone started a change with your recovery code. If this was not you, open Suveren now.',
+  recoveryStarted: 'Someone started a change with your master code. If this was not you, open Suveren now.',
   identityReset: 'Someone asked for a new identity for your account. If this was not you, open Suveren now.',
 };
 // END PUSH TEXTS
@@ -137,7 +137,7 @@ function kvUpdate(key, fn) {
 
 const TAG = 'suveren-waiting';
 
-// A device notice (`{ "notice": <kind> }`): the device list changed, a recovery was started with the recovery code, or a
+// A device notice (`{ "notice": <kind> }`): the device list changed, a recovery was started with the master code, or a
 // new identity was asked for. Its own tag and a fixed text per kind; nothing from the message is shown. A tap opens Devices.
 const NOTICE_TAG = 'suveren-devices';
 const NOTICE_TEXT = { 'devices-changed': 'devicesChanged', 'recovery-started': 'recoveryStarted', 'identity-reset': 'identityReset' };

@@ -36,7 +36,7 @@ import type { DeviceChainStore } from './device-chain-store';
 import { DeviceAsClient, AsUnreachableError, asErrorCode } from './device-as-client';
 import { AsTlsMismatchError } from './as-tls-pin';
 import type { DeviceSignin, AsKeyCheck } from './device-signin';
-import { CheckKeyStore, CheckError, type PlatformChecks, type StoredCheckKey } from './platform-checks';
+import { CheckKeyStore, CheckError, passwordCheckRefusal, type CheckAuth, type PlatformChecks, type StoredCheckKey } from './platform-checks';
 
 export const DEFAULT_DEVICE_LABEL = 'This computer';
 
@@ -146,6 +146,11 @@ function isStoredCheckKey(v: unknown): v is StoredCheckKey {
 /** A failure of the check key, as a refusal with a neutral code. Never the helper's own message. */
 function checkRefusal(err: unknown): SetupRefusal {
   if (err instanceof SetupRefusal) return err;
+  // The password check key: the code as it is, so the page asks for the password again.
+  const pw = passwordCheckRefusal(err);
+  if (pw) return new SetupRefusal(pw.status, pw.code, pw.extra);
+  // The password was chosen where it is not offered (Touch ID usable now, or another helper answer than no_biometry).
+  if (err instanceof CheckError && err.code === 'password_check_not_offered') return new SetupRefusal(409, 'password_check_not_offered');
   if (err instanceof CheckError) {
     const h = err.helperCode;
     if (err.code === 'helper_failed') {
@@ -225,7 +230,7 @@ export class DeviceSetup {
    * Make the recovery code and the `genesis` entry. The code is in the return value
    * and nowhere else: not in the vault, not in a file, not in a log, not in a request.
    */
-  async start(input: { label?: unknown; checkKey?: unknown }): Promise<{ setupId: string; recoveryCode: string; rootDid: string; deviceKeyId: string; label: string }> {
+  async start(input: { label?: unknown; checkKey?: unknown; /** The unlock password typed for the genesis check (the password check key). */ auth?: CheckAuth; /** `'password'`: the person chose the password check key on a Mac without Touch ID. */ checkWith?: unknown }): Promise<{ setupId: string; recoveryCode: string; rootDid: string; deviceKeyId: string; label: string }> {
     this.requireVault();
     if (this.busy) throw new SetupRefusal(409, 'setup_busy');
     if (this.live()) throw new SetupRefusal(409, 'setup_pending');
@@ -237,11 +242,12 @@ export class DeviceSetup {
       const label = input.label === undefined ? (this.d.defaultLabel ?? systemComputerName)() : input.label;
       if (!dk.isValidLabel(label)) throw new SetupRefusal(400, 'label_invalid');
       if (input.checkKey !== undefined && typeof input.checkKey !== 'boolean') throw new SetupRefusal(400, 'bad_request');
-      // The computer's check key: only on request, never silently, and only where the helper can make one.
+      // The computer's check key: only on request, never silently. Touch ID where the helper can make one; on a computer without
+      // Touch ID the password check key (signs the genesis below only with the unlock password typed for it).
       let checkKey: StoredCheckKey | undefined;
       if (input.checkKey === true) {
         if (!this.d.checks) throw new SetupRefusal(409, 'helper_unavailable');
-        try { checkKey = await this.d.checks.createKey(); } catch (err) { throw checkRefusal(err); }
+        try { checkKey = await this.d.checks.createKey({ passwordChosen: input.checkWith === 'password' }); } catch (err) { throw checkRefusal(err); }
       }
       const { seed, code } = await dk.generateRecoveryCode();
       const root = await dk.deriveRootKey(seed);
@@ -266,7 +272,7 @@ export class DeviceSetup {
       if (checkKey) {
         // The device proves it holds its check key: its check over the same entry (3.2, genesis). One touch.
         let signed;
-        try { signed = await this.d.checks!.sign(checkKey, dk.entrySignedBytes(entry)); } catch (err) { throw checkRefusal(err); }
+        try { signed = await this.d.checks!.sign(checkKey, dk.entrySignedBytes(entry), undefined, undefined, input.auth); } catch (err) { throw checkRefusal(err); }
         entry.checks.push({ by: device.key_id, check: platformCheckProof(signed.signature) });
       }
       // Our own check: an entry the Authority Server would refuse is never offered to the person.

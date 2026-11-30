@@ -26,7 +26,7 @@ export function Notice({ kind, children }: { kind: 'error' | 'info' | 'success';
   return <div className={`alert alert-${kind}`} role={kind === 'error' ? 'alert' : 'status'}>{children}</div>;
 }
 
-/** While a recovery code is on screen, printing prints only the code. The class sits on `body` only for that time. */
+/** While a master code is on screen, printing prints only the code. The class sits on `body` only for that time. */
 export function PrintScope() {
   useEffect(() => {
     document.body.classList.add('print-recovery-code');
@@ -35,7 +35,7 @@ export function PrintScope() {
   return null;
 }
 
-/** An input for a recovery code: a plain text field that password managers are asked to leave alone. */
+/** An input for a master code: a plain text field that password managers are asked to leave alone. */
 export function CodeInput(props: { id: string; value: string; onChange: (v: string) => void; disabled?: boolean }) {
   return (
     <input id={props.id} className="form-input" type="text" autoComplete="off" spellCheck={false} autoCapitalize="off" autoCorrect="off"
@@ -44,7 +44,7 @@ export function CodeInput(props: { id: string; value: string; onChange: (v: stri
   );
 }
 
-/** The recovery code as the gateway shows it (and prints it): a boxed, monospaced line. `children` (a QR on the phone) prints with it. */
+/** The master code as the gateway shows it (and prints it): a boxed, monospaced line. `children` (a QR on the phone) prints with it. */
 export function RecoveryCodeBox({ code, testid = 'recovery-code', children }: { code: string; testid?: string; children?: ReactNode }) {
   return (
     <div className="recovery-code-print">

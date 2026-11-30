@@ -19,7 +19,7 @@ const K_ME = kid('m'), K_SIGNER = kid('s'), K_OLD = kid('o'), K_B = kid('b');
 
 async function did(): Promise<string> { return (await (await deviceKeys()).deriveRootKey(randomBytes(16))).did; }
 
-interface Rig { c: TeamListChanges; posts: Array<{ method: string; path: string; body: any }>; touches: number; head: { list: MemberList; hash: string }; people: Who }
+interface Rig { c: TeamListChanges; posts: Array<{ method: string; path: string; body: any }>; touches: number; auths: unknown[]; head: { list: MemberList; hash: string }; people: Who }
 
 /** `own` is this gateway's person; `members` the verified list (own first: the admin when `admin` is true). */
 type Who = Record<'own' | 'maria' | 'jonas' | 'other' | 'newMaria', string>;
@@ -33,7 +33,7 @@ async function rig(o: { admin: boolean; offers?: (w: Who) => Record<string, unkn
   const head = { list, hash: await dk.memberListHash(list) };
   const posts: Rig['posts'] = [];
   const people: Who = { own, maria, jonas, other, newMaria };
-  const out = { posts, touches: 0, head, people } as Rig;
+  const out = { posts, touches: 0, auths: [], head, people } as unknown as Rig;
   const gate = new CodeGate(() => 0);
   const asCall = async (method: string, path: string, body?: unknown) => {
     posts.push({ method, path, body });
@@ -49,7 +49,7 @@ async function rig(o: { admin: boolean; offers?: (w: Who) => Record<string, unkn
     userId: (v: unknown) => v as string,
     session: async () => ({ credential: 'x', stored: { rootDid: own, keyId: K_ME }, own: { devices: { [K_SIGNER]: { removed_seq: o.signerActive === false ? 2 : null }, [K_ME]: { removed_seq: null } }, head: { seq: 5, hash: 'sha256:' + 'c'.repeat(64) } } }),
     call: async (_s: unknown, m: string, p: string, b?: unknown) => asCall(m, p, b),
-    signWithCheck: async () => { out.touches++; return { sig: 'sig', check: { signature: 'chk' } }; },
+    signWithCheck: async (...a: unknown[]) => { out.touches++; out.auths.push(a[4]); return { sig: 'sig', check: { signature: 'chk' } }; },
     anchorState: async () => o.anchor ?? 'none',
     adminGate: gate,
     d: { trust: { head: async () => (o.withHead === false ? (() => { throw new TeamTrustUnavailable('stale'); })() : head) }, grants: { verifiedChainOf: async () => ({ devices: {}, root_did: 'x' }) } },
@@ -245,5 +245,44 @@ describe('hand-over: the old admin signs last, and only what she expected', () =
     });
     await expect(r.c.handoverSign(TEAM)).rejects.toMatchObject({ code: expect.stringMatching(/handover_not_chosen|handover_mismatch|list_invalid/) });
     expect(r.touches).toBe(0);
+  });
+});
+
+describe('a computer without Touch ID: every signing step passes on the unlock password typed for it', () => {
+  it('remove, re-sign and hand-over build hand the password to the check signer, and only for that one signature', async () => {
+    const pw = { password: 'typed for this step' };
+    const r = await rig({ admin: true });
+    await r.c.removeMember(TEAM, r.head.list.members.find(m => m.name === 'Maria')!.did, pw);
+    const g = await rig({ admin: true, signerActive: false });
+    await g.c.resign(TEAM, pw);
+    const n = await rig({ admin: false, handover: () => ({ you: 'new_admin', handover: { key_id: K_OLD, chain_seq: 9, chain_head: 'sha256:' + 'd'.repeat(64) }, list: null, sigs: null }) });
+    await n.c.handoverBuild(TEAM, pw);
+    expect([...r.auths, ...g.auths, ...n.auths]).toEqual([pw, pw, pw]);
+    // nothing of it goes to the Authority Server
+    for (const p of [...r.posts, ...g.posts, ...n.posts]) expect(JSON.stringify(p.body ?? null)).not.toContain(pw.password);
+    // and without it, nothing is passed (the signer then refuses a password check key)
+    const z = await rig({ admin: true });
+    await z.c.removeMember(TEAM, z.head.list.members.find(m => m.name === 'Maria')!.did);
+    expect(z.auths).toEqual([undefined]);
+  });
+
+  it('the routes read `password` from the page request\'s body and hand it on', async () => {
+    const express = (await import('express')).default;
+    const { createTeamChangesRouter } = await import('../routes/team-changes');
+    const { createTeamJoinRouter } = await import('../routes/team-join');
+    const seen: unknown[] = [];
+    const c = new Proxy({}, { get: (_t, k) => k === 'active' ? () => true : (...a: unknown[]) => { seen.push([k, a[a.length - 1]]); return Promise.resolve({ version: 1, stored: true }); } });
+    const app = express();
+    app.use('/tc', express.json(), createTeamChangesRouter(c as never));
+    app.use('/tj', express.json(), createTeamJoinRouter(c as never));
+    const srv = await new Promise<import('node:http').Server>(res => { const s = app.listen(0, '127.0.0.1', () => res(s)); });
+    const port = (srv.address() as { port: number }).port;
+    const post = (p: string, body: unknown) => fetch(`http://127.0.0.1:${port}${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    try {
+      for (const p of ['/tc/t1/remove', '/tc/t1/replace/u1', '/tc/t1/resign', '/tc/t1/handover/build', '/tc/t1/handover/sign', '/tj/member/t1/anchor', '/tj/admin/t1/u1/add']) {
+        expect((await post(p, { did: 'x', oldDid: 'y', password: 'pw-123' })).status, p).toBe(200);
+      }
+    } finally { srv.close(); }
+    expect(seen.map(x => (x as unknown[])[1])).toEqual(Array(7).fill({ password: 'pw-123' }));
   });
 });

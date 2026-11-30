@@ -244,7 +244,9 @@ describe('recovery on a fresh gateway: a reset with the recovery code', () => {
     expect(as.chainEntries()).toHaveLength(1);
 
     const b = await browser(as, fresh, start);
-    expect('callback' in b && b.callback.status).toBe(200);
+    expect('callback' in b && b.callback.status).toBe(303);
+    // the tab goes back to the gateway page of this flow (the link may have been opened in the page's own tab)
+    expect('callback' in b && b.callback.headers.location).toBe('/device-setup');
     const st = await fresh.get(`/auth/device/recover/status?recoveryId=${start.body.recoveryId}`);
     expect(st.body).toMatchObject({ ok: true, state: 'authorised' });
 
@@ -532,7 +534,7 @@ describe('the browser hand-off', () => {
     expect((await call(fresh.gw.port, 'GET', `/recover/callback?code=${code}`)).status).toBe(400);
     expect((await call(fresh.gw.port, 'GET', `/recover/callback?code=${code}&handoff=${state}`)).status).toBe(400);
 
-    expect((await call(fresh.gw.port, 'GET', cb.pathname + cb.search)).status).toBe(200);
+    expect((await call(fresh.gw.port, 'GET', cb.pathname + cb.search)).status).toBe(303);
     expect((await call(fresh.gw.port, 'GET', cb.pathname + cb.search)).status).toBe(400); // spent
     expect(as.requests.filter(x => x.path.endsWith('/redeem'))).toHaveLength(1);
     // the redeem carries the code and the verifier; the state went only to the page and the stage (as a hash)
@@ -672,7 +674,7 @@ describe('the browser hand-off', () => {
     const { as, fresh, start } = await started();
     as.lieAboutRedeem = true;
     const b = await browser(as, fresh, start);
-    expect('callback' in b && b.callback.status).toBe(200);
+    expect('callback' in b && b.callback.status).toBe(303);
     const st = await fresh.get(`/auth/device/recover/status?recoveryId=${start.body.recoveryId}`);
     expect(st.body).toMatchObject({ state: 'failed', code: 'head_mismatch' });
     // the chain DOES hold our entry (the AS lied only about the redeem): finish verifies it and completes
@@ -709,7 +711,7 @@ describe('the browser hand-off', () => {
     expect((await other.post('/auth/device/recover/finish', { recoveryId: s2.body.recoveryId })).status).toBe(200);
     as.revive(as.emails[0].handoff);
     const b = await browser(as, fresh, start, { cookie: cookie1, email: 0 });
-    expect('callback' in b && b.callback.status).toBe(200);
+    expect('callback' in b && b.callback.status).toBe(303);
     const st = await fresh.get(`/auth/device/recover/status?recoveryId=${start.body.recoveryId}`);
     expect(st.body).toMatchObject({ state: 'failed', code: 'handoff_refused', asCode: 'CHAIN_HEAD_MOVED' });
     const fin = await fresh.post('/auth/device/recover/finish', { recoveryId: start.body.recoveryId });
@@ -733,7 +735,7 @@ describe('the browser hand-off', () => {
     const { as, fresh, start } = await started();
     as.suspended = true;
     const b = await browser(as, fresh, start);
-    expect('callback' in b && b.callback.status).toBe(200);
+    expect('callback' in b && b.callback.status).toBe(303);
     expect((await fresh.get(`/auth/device/recover/status?recoveryId=${start.body.recoveryId}`)).body).toMatchObject({ state: 'failed', asCode: 'ACCOUNT_SUSPENDED' });
     expect(new DeviceChainStore(fresh.gw.vault).read()).toBeNull();
   });
@@ -959,7 +961,8 @@ describe('turning on Touch ID for approvals on a computer set up without it (a r
     expect(as.chainEntries()).toHaveLength(1); // staged, not appended
     expect(new CheckKeyStore(w.gw.vault).has()).toBe(false); // nothing stored before the chain holds it
     const b = await browser(as, w, sub);
-    expect('callback' in b && b.callback.status).toBe(200);
+    expect('callback' in b && b.callback.status).toBe(303);
+    expect('callback' in b && b.callback.headers.location).toBe('/device-check-key');
     const fin = await w.post('/auth/device/check-key/finish', { recoveryId: sub.body.recoveryId });
     expect(fin.status).toBe(200);
     expect(fin.body).toMatchObject({ ok: true, rootDid: acct.rootDid, head: { seq: 1 }, checkKey: true });
@@ -977,6 +980,35 @@ describe('turning on Touch ID for approvals on a computer set up without it (a r
     expect(stored && e.check && stored.publicKey).toBeTruthy();
     expect(new DeviceChainStore(w.gw.vault).read()).toMatchObject({ head: { seq: 1, hash: await entryHash(e) } });
     expect((await w.post('/auth/device/signin')).status).toBe(200);
+  });
+
+  it('a reloaded page finds the flow where it stands (GET /auth/device/status: kind, id, hand-off), continues after the link, and Cancel ends it', async () => {
+    const { as, w, acct } = await withoutCheckKey();
+    const sub = await w.post('/auth/device/check-key/submit', { code: acct.code });
+    expect(sub.status).toBe(200);
+    const recovery = async () => (await w.get('/auth/device/status')).body.recovery as Record<string, unknown>;
+    // the page was reloaded (or the link opened in its tab): no secret is needed to find the flow again
+    expect(await recovery()).toEqual({ recoveryPending: true, kind: 'set', recoveryId: sub.body.recoveryId, handoff: 'waiting', confirmCode: sub.body.confirmCode });
+    // a second start meanwhile is the dead end the person saw: refused with recovery_pending (the page now offers Cancel)
+    expect((await w.post('/auth/device/check-key/submit', { code: acct.code })).body.code).toBe('recovery_pending');
+    const b = await browser(as, w, sub);
+    expect('callback' in b && b.callback.headers.location).toBe('/device-check-key');
+    expect(await recovery()).toMatchObject({ kind: 'set', recoveryId: sub.body.recoveryId, handoff: 'authorised' });
+    // the page continues with the id it read from the status
+    const fin = await w.post('/auth/device/check-key/finish', { recoveryId: (await recovery()).recoveryId });
+    expect(fin.status, fin.text).toBe(200);
+    expect(await recovery()).toEqual({ recoveryPending: false });
+  });
+
+  it('Cancel from the waiting screen drops a staged add-check flow; the form works again', async () => {
+    const { w, acct } = await withoutCheckKey();
+    const sub = await w.post('/auth/device/check-key/submit', { code: acct.code });
+    expect(sub.status).toBe(200);
+    const c = await w.post('/auth/device/recover/cancel');
+    expect(c.status).toBe(200);
+    expect(c.body).toMatchObject({ cancelled: true });
+    expect((await w.get('/auth/device/status')).body.recovery).toEqual({ recoveryPending: false });
+    expect((await w.post('/auth/device/check-key/submit', { code: acct.code })).status).toBe(200);
   });
 
   it('refused without a usable result: a wrong code, a computer that already has its key, no helper, a cancelled touch; nothing is staged', async () => {
@@ -1040,6 +1072,47 @@ describe('replacing the recovery code (rotate-root)', () => {
     return { prep, newCode, sub };
   }
 
+  it('the page session ended while the person used the link (same tab): after an unlock the NEW page session takes the flow over and finishes it', async () => {
+    const { as, w, acct } = await granting();
+    const { sub } = await submit(w, acct.code);
+    expect(sub.status).toBe(200);
+    // the link is opened and confirmed while no page session is open (it went idle): the callback needs none
+    w.gw.sessions.endAll();
+    const b = await browser(as, w, sub);
+    expect('callback' in b && b.callback.headers.location).toBe('/device-recovery-code');
+    // the person unlocks again: a new page session, which finds the flow and its state
+    const fresh = sessionHeaders(await w.gw.unlock());
+    const get = (p: string) => call(w.gw.port, 'GET', p, { headers: fresh });
+    expect((await get('/auth/device/status')).body.recovery).toMatchObject({ kind: 'rotate', recoveryId: sub.body.recoveryId, handoff: 'authorised' });
+    // the per-flow status no longer answers connect_other_session: the new session took it over
+    const st = await get(`/auth/device/rotate-root/status?recoveryId=${sub.body.recoveryId}`);
+    expect(st.status, st.text).toBe(200);
+    expect(st.body).toMatchObject({ state: 'authorised' });
+    const fin = await call(w.gw.port, 'POST', '/auth/device/rotate-root/finish', { headers: fresh, body: { recoveryId: sub.body.recoveryId } });
+    expect(fin.status, fin.text).toBe(200);
+  });
+
+  it('a take-over only after the starting session ended: a second open window is refused; a request without a page session or on a locked gateway reaches nothing', async () => {
+    const { w, acct } = await granting();
+    const { sub } = await submit(w, acct.code);
+    // a second window while the first session is still open: refused as before
+    const second = sessionHeaders(await w.gw.unlock());
+    const other = await call(w.gw.port, 'GET', `/auth/device/rotate-root/status?recoveryId=${sub.body.recoveryId}`, { headers: second });
+    expect(other.status).toBe(403);
+    expect(other.body.code).toBe('connect_other_session');
+    // the starting window still drives it
+    expect((await w.get(`/auth/device/rotate-root/status?recoveryId=${sub.body.recoveryId}`)).status).toBe(200);
+    // no page session at all
+    expect((await call(w.gw.port, 'GET', `/auth/device/rotate-root/status?recoveryId=${sub.body.recoveryId}`)).status).toBe(401);
+    // the first session ends: the second one takes over, and from then on the first could not drive it either
+    w.gw.sessions.endAll();
+    const third = sessionHeaders(await w.gw.unlock());
+    expect((await call(w.gw.port, 'GET', `/auth/device/rotate-root/status?recoveryId=${sub.body.recoveryId}`, { headers: third })).status).toBe(200);
+    // a locked gateway: no page session can exist, nothing is reached
+    w.gw.vault.clearKey();
+    expect((await call(w.gw.port, 'GET', `/auth/device/rotate-root/status?recoveryId=${sub.body.recoveryId}`, { headers: third })).status).toBe(401);
+  });
+
   it('a new code signed by the old code and this computer\'s signature AND check; the identity stays; the stored head moves', async () => {
     const { as, w, acct } = await granting();
     const { newCode, sub } = await submit(w, acct.code);
@@ -1047,7 +1120,8 @@ describe('replacing the recovery code (rotate-root)', () => {
     expect(sub.body.confirmCode).toMatch(/^\d{6}$/);
     expect(as.chainEntries()).toHaveLength(1); // staged, not appended
     const b = await browser(as, w, sub);
-    expect('callback' in b && b.callback.status).toBe(200);
+    expect('callback' in b && b.callback.status).toBe(303);
+    expect('callback' in b && b.callback.headers.location).toBe('/device-recovery-code');
     const fin = await w.post('/auth/device/rotate-root/finish', { recoveryId: sub.body.recoveryId });
     expect(fin.status).toBe(200);
     expect(fin.body).toMatchObject({ ok: true, rootDid: acct.rootDid, head: { seq: 1 } });
@@ -1642,5 +1716,86 @@ describe('the contract module and its readers', () => {
     expect(emitted.at(-1)).toBe('identity-reset-cleared');
     a.observe(null);
     expect(emitted.filter(e => e === 'identity-reset-cleared')).toHaveLength(1);
+  });
+});
+
+describe('a computer without Touch ID (Linux): the password check key in recovery, add-the-check-key-later, rotate and cancel', () => {
+  const linuxHost = (): PlatformHelper => {
+    const h = new PlatformHelper({ platform: 'linux', locate: () => ({ unavailable: 'unsupported_platform' }) });
+    hosts.push(h);
+    return h;
+  };
+
+  it('a gateway set up with no check key adds the password check key through the existing root-signed `set` (recovery code + email link), only with the password', async () => {
+    const as = await newAs();
+    const w = await boot(as, { platform: linuxHost() });
+    const acct = await setUp(as, w, { checkKey: false });
+    expect((await w.get('/auth/platform/capabilities')).body).toMatchObject({ checkWith: null, newCheckWith: 'password' });
+    const none = await w.post('/auth/device/check-key/submit', { code: acct.code });
+    expect(none.status).toBe(400);
+    expect(none.body.code).toBe('check_password_required');
+    const wrong = await w.post('/auth/device/check-key/submit', { code: acct.code, password: 'not it, not it' });
+    expect(wrong.status).toBe(401);
+    expect(wrong.body.code).toBe('wrong_password');
+    expect(as.chainEntries()).toHaveLength(1);
+    const sub = await w.post('/auth/device/check-key/submit', { code: acct.code, password: PW });
+    expect(sub.status, sub.text).toBe(200);
+    const b = await browser(as, w, sub);
+    expect('callback' in b && b.callback.status).toBe(303);
+    const fin = await w.post('/auth/device/check-key/finish', { recoveryId: sub.body.recoveryId });
+    expect(fin.status, fin.text).toBe(200);
+    const entries = as.chainEntries() as ChainEntry[];
+    const state = await verifyChain({ expectedRootDid: acct.rootDid, entries });
+    const stored = new CheckKeyStore(w.gw.vault).read()!;
+    expect(stored.backend).toBe('password');
+    expect(state.devices[acct.keyId].check).toEqual({ type: 'platform', pub: stored.publicKey });
+    expect((await w.get('/auth/platform/capabilities')).body).toMatchObject({ checkWith: 'password', checkKey: false });
+  });
+
+  it('a Mac without the sensor adds the password check key later only when the page sends the explicit choice', async () => {
+    const as = await newAs();
+    // an Apple silicon Mac (stated, so the test means the same on an x64 CI runner) whose helper says it has no Touch ID
+    const mac = new PlatformHelper({ platform: 'darwin', arch: 'arm64', idleMs: 30, locate: () => ({ spec: { command: process.execPath, args: [FAKE], env: { ...process.env, FAKE_BIOMETRY: '0' }, files: [] } }) });
+    hosts.push(mac);
+    const w = await boot(as, { platform: mac });
+    const acct = await setUp(as, w, { checkKey: false });
+    expect((await w.get('/auth/platform/capabilities')).body).toMatchObject({ checkWith: null, newCheckWith: null, passwordChoice: true });
+    const plain = await w.post('/auth/device/check-key/submit', { code: acct.code, password: PW });
+    expect(plain.status).toBe(409);
+    expect(plain.body).toMatchObject({ code: 'no_biometry' });
+    const sub = await w.post('/auth/device/check-key/submit', { code: acct.code, checkWith: 'password', password: PW });
+    expect(sub.status, sub.text).toBe(200);
+    const b = await browser(as, w, sub);
+    expect('callback' in b && b.callback.status).toBe(303);
+    expect((await w.post('/auth/device/check-key/finish', { recoveryId: sub.body.recoveryId })).status).toBe(200);
+    expect(new CheckKeyStore(w.gw.vault).read()!.backend).toBe('password');
+  });
+
+  it('rotate-root and the identity-reset cancel are checked with the password check key: refused without the password, verified by the Authority Server with it', async () => {
+    // set-up with the password check key from the start
+    const as2 = await newAs();
+    const w2 = await boot(as2, { platform: linuxHost() });
+    const start = await w2.post('/auth/device/setup/start', { checkKey: true, password: PW });
+    expect(start.status, start.text).toBe(200);
+    expect((await w2.post('/auth/device/setup/finish', { setupId: start.body.setupId, enrolmentCode: as2.issueEnrolmentCode() })).status).toBe(200);
+
+    const prep = await w2.post('/auth/device/rotate-root/start');
+    const noPw = await w2.post('/auth/device/rotate-root/submit', { rotateId: prep.body.rotateId, oldCode: start.body.recoveryCode, newCode: prep.body.recoveryCode });
+    expect(noPw.status).toBe(400);
+    expect(noPw.body.code).toBe('check_password_required');
+    const prep2 = await w2.post('/auth/device/rotate-root/start');
+    const ok = await w2.post('/auth/device/rotate-root/submit', { rotateId: prep2.body.rotateId, oldCode: start.body.recoveryCode, newCode: prep2.body.recoveryCode, password: PW });
+    expect(ok.status, ok.text).toBe(200);
+    await w2.post('/auth/device/recover/cancel');
+
+    const o = as2.openReset();
+    await w2.post('/auth/device/signin');
+    const cNo = await w2.post('/auth/device/identity-reset/cancel', { requestId: o.id });
+    expect(cNo.status).toBe(400);
+    expect(cNo.body.code).toBe('check_password_required');
+    const c = await w2.post('/auth/device/identity-reset/cancel', { requestId: o.id, password: PW });
+    expect(c.status, c.text).toBe(200);
+    expect(as2.cancelled).toHaveLength(1);
+    expect(as2.cancelled[0].check).toBe(true);
   });
 });

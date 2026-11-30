@@ -15,6 +15,7 @@
  */
 import { Router, type Response } from 'express';
 import { JoinRefusal, type TeamJoin } from '../lib/team-join';
+import { checkAuthFrom } from '../lib/platform-checks';
 
 function answer(res: Response, err: unknown): void {
   if (err instanceof JoinRefusal) {
@@ -41,7 +42,7 @@ export function createTeamJoinRouter(join: TeamJoin): Router {
     try { res.json({ ok: true, ...(await join.memberCheck(req.params.teamId, body(req).code)) }); } catch (e) { answer(res, e); }
   });
   router.post('/member/:teamId/anchor', async (req, res) => {
-    try { res.json({ ok: true, ...(await join.memberAnchor(req.params.teamId)) }); } catch (e) { answer(res, e); }
+    try { res.json({ ok: true, ...(await join.memberAnchor(req.params.teamId, checkAuthFrom(req.body))) }); } catch (e) { answer(res, e); }
   });
   router.get('/admin/:teamId', async (req, res) => {
     try { res.json({ ok: true, ...(await join.adminView(req.params.teamId)) }); } catch (e) { answer(res, e); }
@@ -50,7 +51,7 @@ export function createTeamJoinRouter(join: TeamJoin): Router {
     try { res.json({ ok: true, ...(await join.adminCheck(req.params.teamId, req.params.userId, body(req).code)) }); } catch (e) { answer(res, e); }
   });
   router.post('/admin/:teamId/:userId/add', async (req, res) => {
-    try { res.json({ ok: true, ...(await join.adminAdd(req.params.teamId, req.params.userId)) }); } catch (e) { answer(res, e); }
+    try { res.json({ ok: true, ...(await join.adminAdd(req.params.teamId, req.params.userId, checkAuthFrom(req.body))) }); } catch (e) { answer(res, e); }
   });
   return router;
 }

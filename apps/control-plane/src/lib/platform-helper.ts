@@ -172,6 +172,8 @@ export interface HostOptions {
   touchTimeoutMs?: number;
   /** Tests: the OS this gateway runs on (default `process.platform`); DEC-99 refuses every helper use off macOS. */
   platform?: NodeJS.Platform;
+  /** Tests: the CPU of this computer (default `process.arch`); the Mac helper exists for Apple silicon only. */
+  arch?: string;
   /** Tests: make the client another way. */
   startClient?: (spec: HelperSpec) => Promise<UnlockHelperClient>;
 }
@@ -207,6 +209,10 @@ export class PlatformHelper {
   constructor(private readonly o: HostOptions) {
     this.idleMs = o.idleMs ?? 60_000;
   }
+
+  /** The OS and CPU this gateway runs on: stable facts, never what a helper says about itself. */
+  get osPlatform(): NodeJS.Platform { return this.o.platform ?? process.platform; }
+  get osArch(): string { return this.o.arch ?? process.arch; }
 
   /** What this computer can do. Starts the helper (no touch) when there is one. Never throws. */
   async status(): Promise<PlatformStatus> {

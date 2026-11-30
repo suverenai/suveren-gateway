@@ -17,6 +17,8 @@ import { spClient } from './sp-client';
 import { useAuth } from '../contexts/AuthContext';
 import { useDeviceChain } from './use-device-chain';
 import { useGive, type GiveRequest } from './use-give';
+import { useCheckModes } from './use-check-modes';
+import { GivePasswordFooter } from '../components/device/GivePasswordFooter';
 
 /** The give request for an AI proposal's arguments, as the give page would send it for the same values. Null when it cannot be built. */
 export async function giveRequestFromProposal(args: Record<string, unknown>, team: { groupId: string; isPersonal: boolean }): Promise<GiveRequest | null> {
@@ -66,15 +68,18 @@ export function useCardMandateGive(proposal: { id: string; tool: string }, args:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chain, argsKey, groupId, group?.isPersonal]);
   const driver = useGive(request, { chain, fromProposal: proposal.id, userId: user?.id ?? '', onGiven: o.onGiven });
+  // A computer without Touch ID gives by typing the unlock password again: the footer asks for it, nothing starts by itself.
+  const modes = useCheckModes(undefined, chain);
+  const byPassword = modes?.checkWith === 'password';
   // Pressed before the plan was checked: the give starts the moment it is (never a silent click, never a give of an unchecked plan).
   const fired = useRef(false);
   useEffect(() => {
-    if (!started || fired.current || !driver.prepared) return;
+    if (!started || fired.current || !driver.prepared || modes === undefined || byPassword) return;
     fired.current = true;
     if (driver.phoneOffered) void driver.giveOnPhone();
     else void driver.give();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [started, driver.prepared]);
+  }, [started, driver.prepared, modes, byPassword]);
   if (!chain || !args) return null;
 
   const onPhone = driver.phoneOffered || driver.phoneGive.s !== 'offered';
@@ -84,7 +89,7 @@ export function useCardMandateGive(proposal: { id: string; tool: string }, args:
   const active = started;
   // It did not go through: the reason sits at the top of the card (the card renders `problem`), the mandate stays readable, and the
   // footer is ONE full-width pinned button that goes back to the card's buttons (DEC-88, as after a refused decision).
-  const problem = giveProblemText({ given: !!driver.givenId, phone: driver.phoneGive, onPhone, error: driver.error, touch: driver.touchView.s, tried: fired.current });
+  const problem = giveProblemText({ given: !!driver.givenId, phone: driver.phoneGive, onPhone, error: driver.error, touch: driver.touchView.s, tried: fired.current && !byPassword });
   // One result screen after a give, however it was given (DEC-86/88): the gateway's stamp — check mark, "Signed", "Recorded", Close.
   const footer = driver.givenId
     ? createElement(GiveTouchFooter, { view: { s: 'given' }, onGive: () => {}, onBack: () => {}, onClose: o.onClose })
@@ -98,6 +103,16 @@ export function useCardMandateGive(proposal: { id: string; tool: string }, args:
         onStop: driver.stopPhone,
         onClose: back,
       })
+    : byPassword
+    ? createElement(GivePasswordFooter, {
+        view: !driver.prepared ? { s: 'touch' } : driver.touchView,
+        disabled: !driver.prepared || !!driver.prepared.blocked || driver.busy,
+        // A refusal (a wrong password too) stays in the footer, so the password can be typed again.
+        error: driver.error || undefined,
+        onGive: pw => { void driver.give(pw); },
+        onBack: back,
+        onClose: o.onClose,
+      })
     : createElement(GiveTouchFooter, {
         view: !driver.prepared ? { s: 'touch' } : driver.touchView,
         disabled: !driver.prepared || !!driver.prepared.blocked || driver.busy,
@@ -105,6 +120,6 @@ export function useCardMandateGive(proposal: { id: string; tool: string }, args:
         onBack: back,
         onClose: o.onClose,
       });
-  const via = driver.prepared ? (driver.phoneOffered ? 'phone' as const : 'touch' as const) : null;
+  const via = driver.prepared && !byPassword ? (driver.phoneOffered ? 'phone' as const : 'touch' as const) : null;
   return { start, active, footer, problem, via };
 }

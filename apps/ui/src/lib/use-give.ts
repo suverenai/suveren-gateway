@@ -14,6 +14,7 @@ import { afterProgress, giveErrorText, givePhoneRefusalText, S13, type GiveTouch
 import { phoneGiveOffered, afterPoll, afterRefusal, phoneGiveBusy, waitExpired, GIVE_PHONE_POLL_MS, type GivePhoneState } from './give-on-phone-flow';
 import { replacedOutcomeArgs, replacedWithdrawRoute } from '@suveren/approval-card/lib/reject-outcome';
 import { replacedRevokeProblem } from './mandate-replace';
+import { giveRefusalText } from './give-error-text';
 
 export interface GiveRequest {
   team: string;
@@ -42,7 +43,8 @@ export interface GiveDriver {
   givenId: string | null;
   error: string;
   busy: boolean;
-  give: () => Promise<void>;
+  /** `password`: only where this computer's check is the unlock password; it goes in this one request and is not kept. */
+  give: (password?: string) => Promise<void>;
   giveOnPhone: () => Promise<void>;
   stopPhone: () => void;
   /** Back from a stopped or refused phone give to the offer. */
@@ -98,13 +100,13 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
   }, [o.chain, key, tick]);
   const recheck = useCallback(() => setTick(t => t + 1), []);
 
-  const give = async () => {
+  const give = async (password?: string) => {
     if (!request || !prepared || busy) return;
     setBusy(true);
     setError('');
     setTouchView({ s: 'touch' });
     try {
-      const { authorizationId, revokeError } = await spClient.signMandate({ ...request, planHash: prepared.planHash, ...(o.fromProposal ? { fromProposal: o.fromProposal } : {}) });
+      const { authorizationId, revokeError } = await spClient.signMandate({ ...request, planHash: prepared.planHash, ...(o.fromProposal ? { fromProposal: o.fromProposal } : {}), ...(password ? { password } : {}) });
       const revokeProblem = replacedRevokeProblem(revokeError);
       // The mandate is live: say so first (the card stays on screen with the stamp), then close the proposal it was for.
       setGivenId(authorizationId);
@@ -117,7 +119,7 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
       setTouchView({ s: 'offered' });
       if (e instanceof MandateSignError) {
         if (e.code === 'approver_identity_unconfirmed' || e.code === 'changed_since_prepare' || e.code === 'prepare_required') recheck();
-        if (e.code !== 'approver_identity_unconfirmed') setError(giveErrorText({ code: e.code, reason: e.reason }));
+        if (e.code !== 'approver_identity_unconfirmed') setError(giveRefusalText(e));
       } else {
         setError(e instanceof Error ? e.message : S13.giveErrNotAccepted);
       }

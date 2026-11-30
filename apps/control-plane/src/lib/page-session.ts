@@ -140,6 +140,15 @@ export class PageSessions {
     return { ok: true };
   }
 
+  /**
+   * Is the session with this id (see {@link idOf}) still open and within its time limits? Changes nothing (no idle restart, no end).
+   * For a flow bound to one page session: when that session is gone, a NEW page session of the same gateway may take it over.
+   */
+  isLive(id: string): boolean {
+    const e = this.entries.get(id);
+    return !!e && this.elapsed(e.checkedAt) < MAX_LIFETIME_MS && this.elapsed(e.lastUseAt) < IDLE_LIMIT_MS;
+  }
+
   /** A verified check happened on this session: the 12-hour limit restarts. */
   recordCheck(cookie: string): void {
     const e = this.entries.get(sha(cookie).toString('hex'));

@@ -6,7 +6,7 @@
  * builders the same way.
  */
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -21,6 +21,8 @@ import {
   resolveProxyUrl,
   resolveSimulation,
   resolveDeviceKeys,
+  resolveDeviceKeysWithReason,
+  saveFreshDeviceKeys,
 } from '../../../../bundle/lib/config.mjs';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'cli-config-'));
@@ -154,10 +156,44 @@ describe('bundle/lib/config.mjs — resolveDeviceKeys (the switch survives a dro
   it('a vault with an unlock-password header means ON, with no env var at all', () => {
     expect(resolveDeviceKeys(withVault({ v: 1, password: { salt: 'x' } }), {})).toBe('on');
   });
-  it('a gateway never set up with device keys is never switched on: no vault, or a vault without the header', () => {
+  it('a NEW gateway on this computer (no vault yet) starts ON, and says to save that', () => {
     const empty = tmp(); dirs.push(empty);
-    expect(resolveDeviceKeys(empty, {})).toBeUndefined();
+    expect(resolveDeviceKeys(empty, {})).toBe('on');
+    expect(resolveDeviceKeysWithReason(empty, {})).toEqual({ value: 'on', fresh: true });
+    expect(resolveDeviceKeysWithReason(empty, { SUVEREN_BIND_HOST: '127.0.0.1' }).value).toBe('on');
+  });
+  it('the saved choice holds once the vault file exists, before the password header is written', () => {
+    const dir = withVault({ v: 1, entries: {} });
+    writeConfig(dir, { deviceKeys: 'on' });
+    expect(resolveDeviceKeysWithReason(dir, {})).toEqual({ value: 'on', fresh: false });
+  });
+  it('an existing gateway set up with the API key stays as it was: a vault without the header, nothing saved', () => {
     expect(resolveDeviceKeys(withVault({ v: 1, entries: {} }), {})).toBeUndefined();
+  });
+  it('a container or a gateway bound beyond this computer is never switched on (device keys refuse to run there)', () => {
+    const a = tmp(); dirs.push(a);
+    expect(resolveDeviceKeys(a, { SUVEREN_CONTAINER: '1' })).toBeUndefined();
+    expect(resolveDeviceKeys(a, { SUVEREN_BIND_HOST: '0.0.0.0' })).toBeUndefined();
+  });
+  it('a saved "on" counts only on this computer: not in a container, not bound beyond loopback (with or without a vault file)', () => {
+    const fresh = tmp(); dirs.push(fresh);
+    writeConfig(fresh, { deviceKeys: 'on' });
+    expect(resolveDeviceKeys(fresh, {})).toBe('on');
+    expect(resolveDeviceKeys(fresh, { SUVEREN_CONTAINER: '1' })).toBeUndefined();
+    expect(resolveDeviceKeys(fresh, { SUVEREN_BIND_HOST: '0.0.0.0' })).toBeUndefined();
+    const withFile = withVault({ v: 1, entries: {} });
+    writeConfig(withFile, { deviceKeys: 'on' });
+    expect(resolveDeviceKeys(withFile, {})).toBe('on');
+    expect(resolveDeviceKeys(withFile, { SUVEREN_CONTAINER: '1' })).toBeUndefined();
+    expect(resolveDeviceKeys(withFile, { SUVEREN_BIND_HOST: '0.0.0.0' })).toBeUndefined();
+  });
+  it('a password header still means ON anywhere (a dropped env var must not lock the owner out)', () => {
+    expect(resolveDeviceKeys(withVault({ v: 1, password: { salt: 'x' } }), { SUVEREN_BIND_HOST: '0.0.0.0' })).toBe('on');
+  });
+  it('an unparsable vault file stays off, even with a saved "on"', () => {
+    const dir = withVault('{ not json');
+    writeConfig(dir, { deviceKeys: 'on' });
+    expect(resolveDeviceKeysWithReason(dir, {})).toEqual({ value: undefined, fresh: false });
   });
   it('an unreadable vault file switches nothing on', () => {
     expect(resolveDeviceKeys(withVault('{ not json'), {})).toBeUndefined();
@@ -171,5 +207,43 @@ describe('bundle/lib/config.mjs — resolveDeviceKeys (the switch survives a dro
   });
   it('any other value is ignored, as the apps ignore it', () => {
     expect(resolveDeviceKeys(withVault({ password: {} }), { SUVEREN_DEVICE_KEYS: '1' })).toBe('on');
+  });
+});
+
+describe('bundle/lib/config.mjs — saving the new gateway\'s device keys (bundle/server.js)', () => {
+  const dir = () => { const d = tmp(); dirs.push(d); return d; };
+  it('no config.json: saves deviceKeys "on", and the next start reads it back', () => {
+    const d = dir();
+    expect(saveFreshDeviceKeys(d)).toBe(true);
+    expect(JSON.parse(readFileSync(join(d, 'config.json'), 'utf8'))).toEqual({ deviceKeys: 'on' });
+    expect(resolveDeviceKeysWithReason(d, {})).toEqual({ value: 'on', fresh: false });
+  });
+  it('a good config.json: adds deviceKeys and keeps every other field', () => {
+    const d = dir();
+    writeFileSync(join(d, 'config.json'), JSON.stringify({ asUrl: 'https://as.example.com', somethingNew: 1 }));
+    expect(saveFreshDeviceKeys(d)).toBe(true);
+    expect(JSON.parse(readFileSync(join(d, 'config.json'), 'utf8'))).toEqual({ asUrl: 'https://as.example.com', somethingNew: 1, deviceKeys: 'on' });
+  });
+  it('a hand-broken config.json is left exactly as it is (the start refuses it as before)', () => {
+    for (const broken of ['{ "asUrl": ', '[1,2]', 'null']) {
+      const d = dir();
+      writeFileSync(join(d, 'config.json'), broken);
+      expect(saveFreshDeviceKeys(d)).toBe(false);
+      expect(readFileSync(join(d, 'config.json'), 'utf8')).toBe(broken);
+    }
+  });
+  it('writeConfig keeps fields it does not know', () => {
+    const d = dir();
+    writeFileSync(join(d, 'config.json'), JSON.stringify({ somethingNew: 1, simulation: true }));
+    writeConfig(d, { asUrl: 'https://as.example.com' });
+    expect(JSON.parse(readFileSync(join(d, 'config.json'), 'utf8'))).toEqual({ somethingNew: 1, simulation: true, asUrl: 'https://as.example.com' });
+  });
+});
+
+describe('bundle/server.js — the new gateway\'s choice is saved through saveFreshDeviceKeys', () => {
+  it('saves only when resolveDeviceKeysWithReason says fresh, never by writing config.json directly', () => {
+    const src = readFileSync(join(import.meta.dirname, '..', '..', '..', '..', 'bundle', 'server.js'), 'utf8');
+    expect(src).toMatch(/const r = resolveDeviceKeysWithReason\(DATA_DIR\);\s*if \(r\.fresh\) \{[\s\S]{0,300}saveFreshDeviceKeys\(DATA_DIR\)/);
+    expect(src).not.toMatch(/writeConfig\(DATA_DIR, \{ deviceKeys/);
   });
 });

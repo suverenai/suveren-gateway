@@ -77,7 +77,13 @@ Stored on disk at `~/.suveren/` (or `$SUVEREN_DATA_DIR`), encrypted with vault k
 - Execution log (tool call history for cumulative tracking)
 - Service credentials (Mollie access token, etc.)
 
-The vault key is derived from the human's SP API key via PBKDF2 (100,000 iterations, SHA-256). It exists in memory only while the session is active.
+How the vault key is protected depends on how the person opens the gateway (see *Authentication* below):
+
+- **Gateways with device keys** (`SUVEREN_DEVICE_KEYS=on`): the vault key is not derived from anything the person types. It is wrapped (AES-256-GCM) by a key that scrypt derives from the person's unlock password. On macOS a second wrap of the same key can sit behind Touch ID, if the person turned it on (the native unlock helper, `packages/unlock-helper`).
+- **The check key on a computer without Touch ID** (Windows, Linux, a Mac without the sensor): giving a mandate, adding a device and the other signed steps need this computer's check key. Where there is no Touch ID it is a software P-256 key whose private half is sealed in the vault. The gateway signs with it only inside a page request that carries the unlock password, checked against the vault with scrypt under the unlock's attempt limit (`apps/control-plane/src/lib/password-check.ts`). This protects against an AI that works through tools (MCP): it never has the password. It does not protect against an AI or program that controls the computer (screen, keyboard, terminal); that is the responsibility of the customer's IT. On a Mac with Touch ID the check key stays in the Secure Enclave.
+- **Older gateways** (device keys off): the vault key is derived from the person's Authority Server API key via PBKDF2 (100,000 iterations, SHA-256).
+
+Either way the vault key exists in memory only while the gateway is unlocked.
 
 ## Encryption at Rest
 
@@ -85,7 +91,7 @@ The vault key is derived from the human's SP API key via PBKDF2 (100,000 iterati
 |------|----------|------------|
 | `gates.json` / `gates.enc.json` | Gate content + context | AES-256-GCM (with vault key) |
 | `execution-log.json` / `.enc.json` | Execution history | AES-256-GCM (with vault key) |
-| `vault.enc.json` | Service credentials (API keys) | AES-256-GCM (PBKDF2 derived key) |
+| `vault.enc.json` | Service credentials (API keys) | AES-256-GCM (vault key: wrapped under the unlock password, or PBKDF2 from the API key on older gateways) |
 | `integrations.json` | Integration configs (no secrets) | Plaintext |
 | `context.md` | Organization context (human-maintained) | Plaintext |
 
@@ -127,15 +133,24 @@ A connector starts with a minimal environment: what the operating system needs t
 
 ## Authentication
 
-The gateway does not authenticate agents directly (beyond the agent port rules above). Authentication flows through the SP:
+The gateway does not authenticate agents directly (beyond the agent port rules above). There are two ways in for the person.
 
-1. Human enters SP API key in the control-plane UI
-2. Control-plane validates key against SP, gets session cookie
-3. Control-plane derives vault key from API key (PBKDF2)
+**Gateways with device keys** (`SUVEREN_DEVICE_KEYS=on`):
+
+1. **Connect**, once per computer: the page opens the Authority Server in the person's browser, which links this computer's gateway to the person's Suveren account. The person then sets an unlock password and writes down a master code; this computer gets its own device key.
+2. **Unlock**, after every restart: the person unlocks the gateway with the unlock password, or with Touch ID on macOS if they turned it on. The control plane unwraps the vault key.
+3. The control plane signs in to the Authority Server with this computer's device key and gets a session token. The token is pushed to the MCP server via `/internal/configure`; the MCP server uses it for Authority Server calls (mandate sync, tickets). When the token ends, the control plane signs in again by the device key; the vault stays unlocked.
+4. **Master code**, the fallback: if the computer or the unlock password is lost, the master code connects a new computer to the same account and removes the devices the person had before. It is never stored on the computer.
+
+**Older gateways** (device keys off):
+
+1. Human enters the Authority Server API key in the control-plane UI
+2. Control-plane validates the key against the Authority Server, gets a session cookie
+3. Control-plane derives the vault key from the API key (PBKDF2)
 4. Session cookie + vault key pushed to MCP server via `/internal/configure`
-5. MCP server uses session cookie for SP API calls (attestation sync, receipts)
+5. MCP server uses the session cookie for Authority Server calls (mandate sync, tickets)
 
-The SP API key never reaches the browser after login. The control-plane holds it server-side.
+The API key never reaches the browser after login. The control-plane holds it server-side.
 
 ## Fail-Closed Design
 

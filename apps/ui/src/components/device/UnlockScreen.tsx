@@ -38,7 +38,7 @@ export function UnlockScreen({ state, onPassword, onTouch, onRetry }: UnlockScre
     return (
       <DeviceScreen title={T.unlockTitle}>
         {state.error && <Notice kind="error">{state.error}</Notice>}
-        <button className="btn btn-primary btn-full btn-lg" onClick={onRetry}>{T.unlockButton}</button>
+        <button className="btn btn-primary btn-full btn-lg" onClick={onRetry}>{T.unlockRetry}</button>
       </DeviceScreen>
     );
   }
@@ -53,7 +53,7 @@ export function UnlockScreen({ state, onPassword, onTouch, onRetry }: UnlockScre
   writeTouchHint(showTouch);
   return (
     <DeviceScreen title={T.unlockTitle}>
-      {state.notice ? <Notice kind="info">{state.notice}</Notice> : <p>{T.unlockWhy}</p>}
+      {state.notice ? <Notice kind="info">{state.notice}</Notice> : <p>{state.lockedThisRun ? T.unlockWhyLocked : T.unlockWhy}</p>}
       {state.error && <Notice kind="error">{state.error}</Notice>}
       {showTouch && (
         <>

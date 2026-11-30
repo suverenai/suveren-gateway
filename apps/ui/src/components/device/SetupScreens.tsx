@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { T, DRAFT } from '../../lib/device-texts';
+import { T, DRAFT, PW } from '../../lib/device-texts';
 import { DeviceClient, deviceClient } from '../../lib/device-client';
 import { SetupDriver, type SetupState } from '../../lib/setup-driver';
 import { spClient } from '../../lib/sp-client';
@@ -13,13 +13,18 @@ import { RecoverPage } from './RecoverScreens';
 import { AddThisComputer } from './PairingPages';
 import { PT } from '../../lib/pairing-texts';
 import { ShellSkeleton } from './NextPageSkeleton';
+import { checkModesOf, passwordChoiceOf } from '../../lib/check-modes';
+import { PasswordField, usePasswordInput } from './PasswordField';
 
 export interface SetupScreenProps {
   state: SetupState;
-  /** The recovery code, for the one screen that shows it. */
+  /** The master code, for the one screen that shows it. */
   code: string | null;
   /** Begin the set-up again (after a cancel or a failed start). */
-  onBegin: () => void;
+  /** `password`: only on a computer whose check is the unlock password. */
+  onBegin: (password?: string) => void;
+  /** "Use my unlock password" on a Mac without Touch ID: only this press continues as a password computer. */
+  onChoosePassword?: () => void;
   onConnect: () => void;
   onCancel: () => void;
   onKept: (checked: boolean) => void;
@@ -31,9 +36,10 @@ export interface SetupScreenProps {
   touchForCheckKey?: boolean;
 }
 
-/** DEC-91: Connect, the recovery code with its tick and the one condition on one screen, Connected. No name screen. */
+/** DEC-91: Connect, the master code with its tick and the one condition on one screen, Connected. No name screen. */
 export function SetupScreen(p: SetupScreenProps) {
   const st = p.state;
+  const pw = usePasswordInput();
 
   switch (st.step) {
     case 'start':
@@ -41,7 +47,21 @@ export function SetupScreen(p: SetupScreenProps) {
         <DeviceScreen title={T.nameTitle}>
           {st.busy && p.touchForCheckKey && <Notice kind="info">{DRAFT.touchCheckKeyWaiting}</Notice>}
           {st.error && <Notice kind="error">{st.error}</Notice>}
-          <button className="btn btn-primary btn-full btn-lg" onClick={p.onBegin} disabled={st.busy}>{T.nameTitle}</button>
+          {st.offerPasswordChoice && (
+            <>
+              <p data-testid="setup-password-choice-line">{PW.noTouchChoice}</p>
+              <button className="btn btn-primary btn-full btn-lg" data-testid="setup-password-choice" onClick={p.onChoosePassword}>{PW.noTouchChoiceButton}</button>
+            </>
+          )}
+          {st.offerPasswordChoice ? null : st.needsPassword ? (
+            <>
+              <PasswordField id="setup-password" value={pw.value} onChange={pw.set} hint={PW.setupHint} disabled={st.busy}
+                onEnter={() => { if (pw.value && !st.busy) p.onBegin(pw.take()); }} />
+              <button className="btn btn-primary btn-full btn-lg" data-testid="setup-begin-password" onClick={() => p.onBegin(pw.take())} disabled={st.busy || !pw.value}>{PW.setupButton}</button>
+            </>
+          ) : (
+            <button className="btn btn-primary btn-full btn-lg" onClick={() => p.onBegin()} disabled={st.busy}>{T.nameTitle}</button>
+          )}
           {p.onRecover && <button className="btn btn-ghost btn-full" onClick={p.onRecover}>{DRAFT.recoverLink}</button>}
         </DeviceScreen>
       );
@@ -111,7 +131,11 @@ export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) 
   const [leaving, setLeaving] = useState(false);
   // Read when the set-up begins: the driver is built once, so a started set-up is never dropped when this resolves.
   const wantCheckKey = useRef(false);
-  const driver = useMemo(() => new SetupDriver({ client, open: url => { window.open(url, '_blank', 'noopener'); }, wantCheckKey: () => wantCheckKey.current }), [client]);
+  // A computer without Touch ID gives its check with the unlock password: asked first, sent with the start.
+  const passwordCheck = useRef(false);
+  // An Apple silicon Mac without Touch ID right now: offered, never begun by itself.
+  const passwordChoice = useRef(false);
+  const driver = useMemo(() => new SetupDriver({ client, open: url => { window.open(url, '_blank', 'noopener'); }, passwordCheck: () => passwordCheck.current, passwordChoice: () => passwordChoice.current, wantCheckKey: () => wantCheckKey.current }), [client]);
   const state = useDriver(driver);
 
   // The set-up begins by itself (DEC-91), but only once the gateway has said whether this computer can make a
@@ -123,9 +147,16 @@ export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) 
       // only the second run may begin the set-up (the first one's clean-up would drop the code it was shown).
       await Promise.resolve();
       if (!live) return;
+      // A recovery on this fresh gateway is already running (the emailed link's callback lands here): its page carries on, set-up does not begin.
+      const st = await client.status();
+      if (!live) return;
+      if (st.ok && st.data.recovery?.recoveryPending && st.data.recovery.kind === 'reset') { setRecover(true); return; }
       if (pageSessionOpen) {
         const r = await client.platformCapabilities();
-        wantCheckKey.current = r.ok && (r.data as { available?: boolean }).available === true;
+        const m = checkModesOf(r.ok ? r.data : null);
+        passwordCheck.current = m.newCheckWith === 'password';
+        passwordChoice.current = r.ok && passwordChoiceOf(r.data);
+        wantCheckKey.current = r.ok && (r.data as { available?: boolean }).available === true && !passwordCheck.current;
       }
       if (live) await driver.resume();
     })();
@@ -146,7 +177,8 @@ export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) 
     <SetupScreen
       state={state}
       code={driver.recoveryCode()}
-      onBegin={() => void driver.begin()}
+      onBegin={pw => void driver.begin(pw)}
+      onChoosePassword={() => driver.choosePassword()}
       onConnect={() => void driver.connect()}
       onCancel={() => void driver.cancel()}
       onKept={c => driver.toggleKept(c)}
@@ -169,20 +201,23 @@ export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) 
 }
 
 /**
- * A password gateway whose computer has no device key yet, after the unlock: the person signs in with the account
- * key (today's sign-in, inside the page session) or, on a computer that is not set up, uses the recovery code.
+ * A password gateway whose computer has no device key yet, after the unlock: the person connects it to the account
+ * (the set-up of this computer, Connect first), or adds it from a device they have, or uses the master code. The
+ * account-key sign-in (today's, inside the page session) stays behind "Sign in with an API key instead" (approved copy B7).
  */
 export function NotSetUpScreen() {
-  const [view, setView] = useState<'choose' | 'key' | 'recover' | 'add'>('choose');
+  const [view, setView] = useState<'choose' | 'connect' | 'key' | 'recover' | 'add'>('choose');
+  if (view === 'connect') return <SetupPage />;
   if (view === 'key') return <LoginPage />;
   if (view === 'recover') return <RecoverPage kind="reset" onBack={() => setView('choose')} />;
   if (view === 'add') return <AddThisComputer onBack={() => setView('choose')} />;
   return (
     <DeviceScreen title={T.unlockTitle}>
       <Notice kind="info">{T.deviceNotSetUp}</Notice>
-      <button className="btn btn-primary btn-full btn-lg" onClick={() => setView('key')}>Sign In</button>
+      <button className="btn btn-primary btn-full btn-lg" onClick={() => setView('connect')}>{T.connectButton}</button>
       <button className="btn btn-secondary btn-full" onClick={() => setView('add')}>{PT.addComputerLink}</button>
       <button className="btn btn-ghost btn-full" onClick={() => setView('recover')}>{DRAFT.recoverLink}</button>
+      <button className="btn btn-ghost btn-full" onClick={() => setView('key')}>{T.useApiKeyInstead}</button>
     </DeviceScreen>
   );
 }

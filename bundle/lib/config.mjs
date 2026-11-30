@@ -36,6 +36,7 @@ export function readConfig(dataDir) {
     if (typeof data.pinTlsExpectedFingerprint === 'string') out.pinTlsExpectedFingerprint = data.pinTlsExpectedFingerprint;
     if (typeof data.simulation === 'boolean') out.simulation = data.simulation;
     if (typeof data.proxyUrl === 'string') out.proxyUrl = data.proxyUrl;
+    if (data.deviceKeys === 'on') out.deviceKeys = 'on';
     return out;
   } catch {
     return {};
@@ -70,8 +71,14 @@ function readConfigStrict(dataDir) {
 export function writeConfig(dataDir, patch) {
   const merged = { ...readConfig(dataDir), ...patch };
   const path = configPath(dataDir);
+  // Keep the file's other settings (fields another writer owns): this writer only changes what `patch` names.
+  let others = {};
+  try {
+    const raw = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) others = raw;
+  } catch { others = {}; }
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, JSON.stringify(merged, null, 2), { encoding: 'utf8', mode: 0o600 });
+  writeFileSync(path, JSON.stringify({ ...others, ...merged }, null, 2), { encoding: 'utf8', mode: 0o600 });
   return merged;
 }
 
@@ -279,21 +286,61 @@ export function resolveSimulation(dataDir) {
  * the MCP server. Both read only that one variable, and an autostart launcher carries no environment, so a switch set
  * only by hand ("export SUVEREN_DEVICE_KEYS=on" in the launcher) is lost the next time the launcher is rewritten.
  *   - the variable says 'on' or 'off': that stands (a deliberate setting);
- *   - otherwise: 'on' when the vault file already has an unlock-password header. The password routes exist only
- *     with the switch on, so a header in the data dir means this gateway was set up with device keys;
- *   - otherwise undefined: nothing is set and the gateway behaves as before. A gateway that was never set up
- *     with device keys is never switched on by this.
+ *   - otherwise 'on' when the vault file already has an unlock-password header (this gateway was set up with device
+ *     keys), or config.json says `deviceKeys: 'on'` (a NEW gateway, see below);
+ *   - otherwise 'on' for a NEW gateway: no vault file yet and listening on this computer only. New installs start
+ *     with the unlock password and Connect, never with the API key (owner decision, 2026-11-30). `fresh: true` tells the
+ *     caller to save that choice in config.json, so it holds once the vault file exists;
+ *   - otherwise undefined: an existing gateway set up with the API key keeps working as before, and a container or a
+ *     gateway bound beyond this computer stays off (device keys refuse to run there: `not_local`).
  * Reads the vault file only to look for the header key; nothing in it is used or logged.
  */
 export function resolveDeviceKeys(dataDir, env = process.env) {
+  return resolveDeviceKeysWithReason(dataDir, env).value;
+}
+
+/** `resolveDeviceKeys`, plus `fresh: true` when the 'on' comes from this being a new gateway (save it). */
+export function resolveDeviceKeysWithReason(dataDir, env = process.env) {
   const v = env.SUVEREN_DEVICE_KEYS;
-  if (v === 'on' || v === 'off') return v;
-  try {
-    const path = join(dataDir, 'vault.enc.json');
-    if (!existsSync(path)) return undefined;
-    const parsed = JSON.parse(readFileSync(path, 'utf8'));
-    return parsed && typeof parsed === 'object' && 'password' in parsed ? 'on' : undefined;
-  } catch {
-    return undefined;
+  if (v === 'on' || v === 'off') return { value: v, fresh: false };
+  const path = join(dataDir, 'vault.enc.json');
+  if (existsSync(path)) {
+    try {
+      const parsed = JSON.parse(readFileSync(path, 'utf8'));
+      if (parsed && typeof parsed === 'object' && 'password' in parsed) return { value: 'on', fresh: false };
+    } catch {
+      return { value: undefined, fresh: false };
+    }
+    // A saved 'on' counts only where device keys can run: never in a container or bound beyond this computer.
+    return { value: localOnly(env) ? readConfig(dataDir).deviceKeys : undefined, fresh: false };
   }
+  if (!localOnly(env)) return { value: undefined, fresh: false };
+  if (readConfig(dataDir).deviceKeys === 'on') return { value: 'on', fresh: false };
+  return { value: 'on', fresh: true };
+}
+
+/**
+ * Save `deviceKeys: 'on'` for a new gateway (bundle/server.js, when resolveDeviceKeysWithReason says `fresh`). Only when
+ * config.json is absent or parses as a JSON object: a hand-broken file is left exactly as it is, so resolveAsUrl still
+ * refuses it with its own message instead of the file being silently replaced. Returns whether it saved.
+ */
+export function saveFreshDeviceKeys(dataDir) {
+  const path = configPath(dataDir);
+  if (existsSync(path)) {
+    try {
+      const raw = JSON.parse(readFileSync(path, 'utf8'));
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+    } catch {
+      return false;
+    }
+  }
+  writeConfig(dataDir, { deviceKeys: 'on' });
+  return true;
+}
+
+/** A gateway that listens on this computer only: not in a container, no bind host beyond loopback. */
+function localOnly(env) {
+  if (env.SUVEREN_CONTAINER === '1') return false;
+  const host = env.SUVEREN_BIND_HOST;
+  return host === undefined || host === '' || host === '127.0.0.1' || host === 'localhost' || host === '::1';
 }

@@ -8,7 +8,7 @@
  * localhost) from ever becoming "the server that issues tickets".
  */
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -173,6 +173,13 @@ describe('readAsConfig / writeAsConfig', () => {
     writeAsConfig(dir, { caFile: '/etc/ssl/company-ca.pem' });
     expect(readAsConfig(dir)).toEqual({ asUrl: 'https://a.example.com', caFile: '/etc/ssl/company-ca.pem' });
     expect(resolveCaFile(dir)).toBe('/etc/ssl/company-ca.pem');
+  });
+
+  it('keeps the settings it does not own (simulation, proxyUrl, deviceKeys, …)', () => {
+    const dir = dataDir();
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ simulation: true, proxyUrl: 'http://proxy:8080', deviceKeys: 'on', somethingNew: 1 }));
+    writeAsConfig(dir, { asUrl: 'https://a.example.com' });
+    expect(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf-8'))).toEqual({ simulation: true, proxyUrl: 'http://proxy:8080', deviceKeys: 'on', somethingNew: 1, asUrl: 'https://a.example.com' });
   });
 
   it('tolerates a missing file', () => {

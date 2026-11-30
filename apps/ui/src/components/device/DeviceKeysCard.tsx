@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { deviceClient } from '../../lib/device-client';
-import { DRAFT, T, textForCode } from '../../lib/device-texts';
+import { DRAFT, PW, T, textForCode } from '../../lib/device-texts';
+import { canAddCheckKey, checkModesOf, passwordChoiceOf } from '../../lib/check-modes';
 import { PT } from '../../lib/pairing-texts';
 import { useAuth } from '../../contexts/AuthContext';
 import { Notice } from '@suveren/approval-card/components/DeviceFrame';
 
 /**
  * Settings: this computer's device keys. With the switch on there is always a way to the next step:
- * no unlock password yet → set it; password but this computer not set up → set it up; set up → recovery code and devices.
+ * no unlock password yet → set it; password but this computer not set up → set it up; set up → master code and devices.
  * Touch ID unlock (DEC-92) wherever the computer can do it, once there is an unlock password.
  */
 export function DeviceKeysCard() {
@@ -45,7 +46,7 @@ export function DeviceKeysCard() {
   // The same card as its siblings on Settings (ob-card su-card: title, one muted line, grey buttons at the side).
   return (
     <article className="ob-card su-card" data-testid="device-keys-card">
-      {/* DEC-96: the card is about devices first (it was titled only "Recovery code"); Devices also has its own menu entry. */}
+      {/* DEC-96: the card is about devices first (it was titled only "Master code"); Devices also has its own menu entry. */}
       <AddCheckKeySection />
       <div className="ob-part su-row">
         <div>
@@ -115,20 +116,24 @@ function TouchUnlockSection() {
   );
 }
 
-/** A computer set up without Touch ID cannot give mandates: offer to turn Touch ID on for approvals (recovery code + email link). */
+/** A computer set up without Touch ID cannot give mandates: offer to turn Touch ID on for approvals (master code + email link). */
 function AddCheckKeySection() {
   const [show, setShow] = useState(false);
+  const [byPassword, setByPassword] = useState(false);
   useEffect(() => {
-    void deviceClient.platformCapabilities().then(r => setShow(r.ok && r.data.available === true && r.data.checkKey === false));
+    void deviceClient.platformCapabilities().then(r => {
+      setShow(r.ok && canAddCheckKey(r.data));
+      setByPassword(r.ok && (checkModesOf(r.data).newCheckWith === 'password' || passwordChoiceOf(r.data)));
+    });
   }, []);
   if (!show) return null;
   return (
     <div className="ob-part su-row" data-testid="addcheck-section">
       <div>
-        <h3 className="ob-title">{DRAFT.addCheckTitle}</h3>
-        <p className="ob-one">{DRAFT.addCheckCardBody}</p>
+        <h3 className="ob-title">{byPassword ? PW.addCheckTitle : DRAFT.addCheckTitle}</h3>
+        <p className="ob-one">{byPassword ? PW.addCheckCardBody : DRAFT.addCheckCardBody}</p>
       </div>
-      <div className="ob-btns"><Link className="ob-btn is-solid" to="/device-check-key">{DRAFT.addCheckButton}</Link></div>
+      <div className="ob-btns"><Link className="ob-btn is-solid" to="/device-check-key">{byPassword ? PW.addCheckButton : DRAFT.addCheckButton}</Link></div>
     </div>
   );
 }

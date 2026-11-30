@@ -66,7 +66,7 @@ const AUTH: CachedAuthorization = {
  * does internally the moment it sees the 401, before the rejection even
  * reaches this handler's catch block.
  */
-function buildState(postReceiptError: unknown) {
+function buildState(postReceiptError: unknown, reason: 'expired' | 'reconnecting' = 'expired') {
   let unlocked = true;
   const postReceipt = vi.fn().mockImplementation(async () => {
     unlocked = false;
@@ -75,7 +75,7 @@ function buildState(postReceiptError: unknown) {
   const enriched: EnrichedAuthorization[] = [{ ...AUTH, gateContent: null } as EnrichedAuthorization];
   const state = {
     getEnrichedAuthorizations: () => enriched,
-    spClient: { postReceipt, isUnlocked: () => unlocked, getLockReason: () => (unlocked ? null : 'expired') },
+    spClient: { postReceipt, isUnlocked: () => unlocked, getLockReason: () => (unlocked ? null : reason), url: 'https://www.suveren.ai' },
     cache: { getAllAuthorizations: () => [AUTH], invalidate: vi.fn() },
     gatekeeper: {
       verifyExecution: vi.fn().mockResolvedValue({ result: { approved: true, errors: [] }, authorization: AUTH }),
@@ -110,6 +110,22 @@ describe('gated write tool — the AS session ending mid-call', () => {
     expect(text).not.toContain('Authentication required');
     // The lock is real by the time the agent reads the notice — no execution.
     expect(state.spClient.isUnlocked()).toBe(false);
+    expect(callTool).not.toHaveBeenCalled();
+  });
+
+  it('a 401 on a device session (vault still open, reconnecting): the reconnecting notice, never LOCKED or a sign-in (approved copy A2)', async () => {
+    const err = new SPReceiptError('Authentication required', 401, { error: 'Authentication required' });
+    const { state } = buildState(err, 'reconnecting');
+    const { integrationManager, callTool } = buildIntegrationManager();
+
+    const result = await createGatedToolHandler(TOOL, integrationManager, state)({ amount: 10 });
+
+    expect(result.isError).toBe(true);
+    const text = result.content[0].text;
+    expect(text).toBe(
+      'Cannot use charge__create_charge: the Suveren gateway cannot reach suveren.ai right now and is reconnecting by itself. Nothing ran. Try again in a minute. ' +
+      'If it still fails, tell the user that Suveren cannot reach suveren.ai and ask them to check their internet connection. There is nothing to unlock.',
+    );
     expect(callTool).not.toHaveBeenCalled();
   });
 

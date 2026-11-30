@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { S13, TeamChangesPanel, joinErrorText, type JoinCheck, type JoinResult, type TeamChangesApi, type TeamChangesView } from '@suveren/approval-card/mandate-screens';
-import { spClient } from '../../lib/sp-client';
+import { spClient, type TeamChangesPasswordApi } from '../../lib/sp-client';
+import { useCheckModes } from '../../lib/use-check-modes';
+import { teamRefusalText } from '../../lib/give-error-text';
+import { PW } from '../../lib/device-texts';
+import { PasswordField, usePasswordInput } from './PasswordField';
 import { JoinMemberHost } from './JoinHosts';
 
 const POLL_MS = 10_000;
@@ -10,7 +14,9 @@ const POLL_MS = 10_000;
  * (a reload asks again); the host owns only what is typed and whether a touch is open. The gateway builds and signs every list from the
  * list it verified itself: nothing here decides what is signed. Wording: the maintainer's (all texts are DRAFT in the texts module).
  */
-export function TeamChangesHost({ teamId, teamName, api = spClient.teamChanges, onChanged }: { teamId: string; teamName: string; api?: TeamChangesApi; onChanged?: () => void }) {
+export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.teamChanges, onChanged }: { teamId: string; teamName: string; api?: TeamChangesApi; onChanged?: () => void }) {
+  // The signing calls take the unlock password too (an api without it ignores the extra argument).
+  const api = apiProp as TeamChangesPasswordApi;
   const [changes, setChanges] = useState<TeamChangesView | null>(null);
   const [busy, setBusy] = useState(false);
   const [typed, setTyped] = useState<Record<string, string>>({});
@@ -19,6 +25,9 @@ export function TeamChangesHost({ teamId, teamName, api = spClient.teamChanges, 
   const [result, setResult] = useState<{ text: string; ok: boolean } | null>(null);
   const live = useRef(true);
   useEffect(() => () => { live.current = false; }, []);
+  // A computer without Touch ID signs the team list with the unlock password typed again (one field, cleared after every try).
+  const byPassword = useCheckModes()?.checkWith === 'password';
+  const pw = usePasswordInput();
 
   const load = useCallback(async () => {
     const r = await api.view(teamId);
@@ -33,11 +42,13 @@ export function TeamChangesHost({ teamId, teamName, api = spClient.teamChanges, 
   }, [busy, load]);
 
   /** One touch (or one step): shows the plain success text or the refusal's sentence, then asks the gateway again. */
-  const run = async (step: () => Promise<JoinResult<object>>, done: string, name?: string) => {
+  const run = async (step: (password?: string) => Promise<JoinResult<object>>, done: string, name?: string, signs = true) => {
+    const password = byPassword && signs ? pw.take() : undefined;   // cleared whether it works or not
+    if (byPassword && signs && !password) { setResult({ text: PW.required, ok: false }); return; }
     setBusy(true); setResult(null);
-    const r = await step();
+    const r = await step(password);
     setBusy(false);
-    setResult(r.ok ? { text: done, ok: true } : { text: joinErrorText(r.code, name), ok: false });
+    setResult(r.ok ? { text: done, ok: true } : { text: teamRefusalText(r, c => joinErrorText(c, name)), ok: false });
     await load();
     if (r.ok) onChanged?.();
   };
@@ -55,10 +66,12 @@ export function TeamChangesHost({ teamId, teamName, api = spClient.teamChanges, 
     );
   }
   return (
+    <>
+    {byPassword && <PasswordField id="team-changes-password" value={pw.value} onChange={pw.set} hint={PW.teamHint} disabled={busy} />}
     <TeamChangesPanel
       changes={changes} busy={busy} typed={typed} chosen={chosen} result={result} wrong={wrong}
       actions={{
-        remove: did => { const n = nameOf(did); void run(() => api.remove(teamId, did), S13.changesRemoveDone(n), n); },
+        remove: did => { const n = nameOf(did); void run(p => api.remove(teamId, did, p), S13.changesRemoveDone(n), n); },
         replaceType: (userId, v) => setTyped(t => ({ ...t, [userId]: v })),
         replaceCheck: (userId, oldDid) => {
           void (async () => {
@@ -72,14 +85,15 @@ export function TeamChangesHost({ teamId, teamName, api = spClient.teamChanges, 
             await load();
           })();
         },
-        replace: (userId, oldDid) => { const n = changes.role === 'admin' ? changes.replace.find(o => o.userId === userId)?.name ?? '' : ''; void run(() => api.replace(teamId, userId, oldDid), S13.changesNewIdentityDone(n), n); },
-        resign: () => { void run(() => api.resign(teamId), S13.changesResignDone); },
+        replace: (userId, oldDid) => { const n = changes.role === 'admin' ? changes.replace.find(o => o.userId === userId)?.name ?? '' : ''; void run(p => api.replace(teamId, userId, oldDid, p), S13.changesNewIdentityDone(n), n); },
+        resign: () => { void run(p => api.resign(teamId, p), S13.changesResignDone); },
         handoverChoose: setChosen,
-        handoverOffer: () => { void run(() => api.handoverOffer(teamId, chosen), S13.changesHandoverWaitingNew); },
-        handoverBuild: () => { void run(() => api.handoverBuild(teamId), S13.changesHandoverWaitingOld); },
-        handoverSign: () => { void run(() => api.handoverSign(teamId), S13.changesHandoverDone); },
-        handoverWithdraw: () => { void run(() => api.handoverWithdraw(teamId), S13.changesNone); },
+        handoverOffer: () => { void run(() => api.handoverOffer(teamId, chosen), S13.changesHandoverWaitingNew, undefined, false); },
+        handoverBuild: () => { void run(p => api.handoverBuild(teamId, p), S13.changesHandoverWaitingOld); },
+        handoverSign: () => { void run(p => api.handoverSign(teamId, p), S13.changesHandoverDone); },
+        handoverWithdraw: () => { void run(() => api.handoverWithdraw(teamId), S13.changesNone, undefined, false); },
       }}
     />
+    </>
   );
 }

@@ -185,7 +185,7 @@ export function AuthorizePicker({ onDismiss, preselectProfileId }: Props) {
             No integrations set up yet. Connect a service first.
           </p>
           <Link to="/integrations" className="btn btn-primary btn-sm" onClick={() => onDismiss?.()}>
-            Go to Integrations
+            Go to Connectors
           </Link>
         </div>
       ) : (

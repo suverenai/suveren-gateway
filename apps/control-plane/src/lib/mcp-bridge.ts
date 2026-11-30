@@ -7,6 +7,7 @@
  * Each request includes an X-Internal-Secret header for authentication.
  */
 
+import type { McpSessionReason } from './session-reasons';
 import type { InternalPreviewResult } from './preview-types';
 import type { RequestContextResult } from './request-context-types';
 import type { AttachmentPreviewResult, SealedAttachmentRef } from './attachment-preview-types';
@@ -93,7 +94,12 @@ export async function mcpKeyState(oldKeyHex: string, newKeyHex: string): Promise
 
 export const mcpRekeyClient = { state: mcpKeyState, rekey: rekeyMcp };
 
-export async function unconfigureSession(reason?: 'as-key-mismatch' | 'as-tls-mismatch' | 'as-url-changed' | 'managed-wrong-team'): Promise<void> {
+/**
+ * Drop the Authority Server session in the MCP server, with the reason the AI is told: `locked` = Logout on the page,
+ * `reconnecting` = a device session dropped while the vault stays open, `device-refused` = the Authority Server refused
+ * this computer's sign-in for good, none = the session ended (the default there). See session-reasons.ts.
+ */
+export async function unconfigureSession(reason?: McpSessionReason): Promise<void> {
   const res = await fetch(`${MCP_BASE}/internal/clear-session`, {
     method: 'POST',
     headers: internalHeaders(),

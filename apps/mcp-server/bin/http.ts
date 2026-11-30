@@ -290,11 +290,14 @@ app.post('/internal/key-state', internalOnly, (req: Request, res: Response) => {
  * session-lock.ts) — carried through so the agent is told the truth instead
  * of always hearing "your sign-in ended" (sp-client.ts's clearSession()
  * default), which for an AS key mismatch or URL change would send it toward
- * a sign-in that is itself refused.
+ * a sign-in that is itself refused. `locked` = Logout on the page; `reconnecting` = a device session
+ * dropped while the vault stays open (the control plane signs in again by its key); `device-refused` = the vault is
+ * open but the Authority Server refused this computer's sign-in for good.
  */
 app.post('/internal/clear-session', internalOnly, (req: Request, res: Response) => {
   const reason = (req.body as { reason?: unknown })?.reason;
   const validReason =
+    reason === 'locked' || reason === 'reconnecting' || reason === 'device-refused' ||
     reason === 'as-key-mismatch' || reason === 'as-tls-mismatch' || reason === 'as-url-changed' || reason === 'managed-wrong-team'
       ? reason
       : undefined;

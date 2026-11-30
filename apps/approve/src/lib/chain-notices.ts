@@ -1,6 +1,6 @@
 /**
  * The notices every other device shows (plan 20.17 "honest record", step 14; mockup F1–F3): a device was added or removed, the
- * recovery code was replaced. Computed from the chain this phone verified itself, never from a server message: every entry of the
+ * master code was replaced. Computed from the chain this phone verified itself, never from a server message: every entry of the
  * last 14 days (the same window as the "added in the last 14 days" mark, RECENT_SECONDS) that this phone did not make. Nothing is
  * stored: a notice goes away when its entry is older than 14 days.
  */
@@ -14,8 +14,8 @@ export type ChainNotice =
   | { kind: 'touch-id'; seq: number; label: string; by: null; at: number };
 
 /**
- * `by`: the label of the device that signed the entry; null when the recovery code signed it (`signer: "root"`).
- * Newest first. A `set` by the recovery code that ADDS a computer's Touch ID key ("touch-id") is shown: only the recovery code and
+ * `by`: the label of the device that signed the entry; null when the master code signed it (`signer: "root"`).
+ * Newest first. A `set` by the master code that ADDS a computer's Touch ID key ("touch-id") is shown: only the master code and
  * the email link can make one, so the person should hear of it on every device. The genesis, a device's own `set` and a `reset`
  * are left out: a reset removes this phone, which then sees "removed elsewhere" instead.
  */

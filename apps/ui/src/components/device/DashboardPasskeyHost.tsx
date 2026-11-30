@@ -6,6 +6,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { DashboardPasskeyCard, PASSKEY_TEXT, passkeyRefusalText, type PasskeyCardView } from '@suveren/approval-card/components/DashboardPasskeyCard';
 import { DeviceClient, deviceClient, type DashboardPasskeysAnswer } from '../../lib/device-client';
 import { DeviceFrame } from '@suveren/approval-card/components/DeviceFrame';
+import { PW, PASSWORD_CHECK_CODES, passwordCheckText } from '../../lib/device-texts';
+import { useCheckModes } from '../../lib/use-check-modes';
+import { PasswordField, usePasswordInput } from './PasswordField';
 
 /** The waiting passkeys, read when the page opens and again on demand. */
 export function useDashboardPasskeys(client: DeviceClient = deviceClient) {
@@ -34,9 +37,23 @@ export function DashboardPasskeyScreen({ answer, client = deviceClient, onDone }
   const item = answer.pending[0];
   const [view, setView] = useState<PasskeyCardView>({ s: 'offered' });
   const gen = useRef(0);
+  // A computer without Touch ID approves by typing the unlock password again, above the card.
+  const modes = useCheckModes(client);
+  const byPassword = modes?.checkWith === 'password';
+  const pw = usePasswordInput();
   if (!item) return null;
   const approve = async () => {
     const g = ++gen.current;
+    if (byPassword) {
+      const typed = pw.take();   // cleared whether it works or not
+      if (!typed) { setView({ s: 'offered', error: PW.required }); return; }
+      setView({ s: 'touch' });
+      const r = await client.approveDashboardPasskey(item.requestId, typed);
+      if (g !== gen.current) return;
+      // A refused password keeps the card at its offer, so it can be typed again.
+      setView(r.ok ? { s: 'added' } : { s: 'offered', error: PASSWORD_CHECK_CODES.includes(r.code ?? '') ? passwordCheckText(r.code, r.retryAfterSeconds) : passkeyRefusalText(r.code ?? '') });
+      return;
+    }
     setView({ s: 'touch' });
     const r = await client.approveDashboardPasskey(item.requestId);
     if (g !== gen.current) return;
@@ -44,6 +61,9 @@ export function DashboardPasskeyScreen({ answer, client = deviceClient, onDone }
   };
   return (
     <DeviceFrame>
+      {byPassword && view.s === 'offered' && answer.canApprove && (
+        <PasswordField id="passkey-password" value={pw.value} onChange={pw.set} hint={PW.dashboardPasskeyHint} onEnter={() => void approve()} />
+      )}
       <DashboardPasskeyCard
         request={{ code: item.code, email: item.account.email, credentialAt: item.credentialAt, expiresAt: item.expiresAt }}
         view={view} canApprove={answer.canApprove}
