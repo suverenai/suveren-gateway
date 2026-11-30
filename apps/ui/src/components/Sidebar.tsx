@@ -20,7 +20,6 @@ export interface NavItem {
   icon: NavIconName;
   label: string;
   statusKey?: 'integrations' | 'assistant' | 'authorizations' | 'proposals' | 'brief' | 'blocked' | 'report' | 'tickets';
-  teamOnly?: boolean;
   /** Only with device keys on (SUVEREN_DEVICE_KEYS): the Devices page exists only there. */
   deviceKeysOnly?: boolean;
   /** UI spec §12.1: 'core' = the unlabelled main group; 'setup' = the quieter group below. */
@@ -42,12 +41,18 @@ export const NAV_ITEMS: NavItem[] = [
   // A report is a result to read, not setup (reports mockup, 2026-10-16).
   { to: '/reports', icon: 'reports', label: 'Reports', statusKey: 'report', newLabel: true, group: 'core' },
   { to: '/blocked', icon: 'blocked', label: 'Blocked', statusKey: 'blocked', group: 'core' },
-  { to: '/team', icon: 'team', label: 'Team', teamOnly: true, group: 'setup' },
+  // Always shown, as in the mobile menu: a personal account finds "Join or create a team" there.
+  { to: '/team', icon: 'team', label: 'Team', group: 'setup' },
   { to: '/devices', icon: 'devices', label: 'Devices', deviceKeysOnly: true, group: 'setup' },
   { to: '/agent-brief', icon: 'brief', label: 'Agent Brief', statusKey: 'brief', group: 'setup' },
   { to: '/integrations', icon: 'integrations', label: 'Connectors', statusKey: 'integrations', group: 'setup' },
   { to: '/settings', icon: 'settings', label: 'Settings', statusKey: 'assistant', group: 'setup' },
 ];
+
+/** The entries the desktop menu shows. Only the Devices page depends on the gateway (the device-keys switch). */
+export function visibleNavItems(deviceKeysSwitch: boolean): NavItem[] {
+  return NAV_ITEMS.filter(item => !item.deviceKeysOnly || deviceKeysSwitch);
+}
 
 /**
  * Non-integration badge counts (AI config, authorizations, proposals).
@@ -177,7 +182,7 @@ export function Sidebar() {
   if (attentionCount > 0) counts.integrations = attentionCount;
   if (waiting > 0) counts.proposals = waiting;
 
-  const visibleItems = NAV_ITEMS.filter(item => (!item.teamOnly || mode === 'team') && (!item.deviceKeysOnly || deviceKeysSwitch));
+  const visibleItems = visibleNavItems(deviceKeysSwitch);
 
   // Mode-flip toast — fires when mode changes after the initial render.
   // Dismissed automatically on next navigation (location change).
