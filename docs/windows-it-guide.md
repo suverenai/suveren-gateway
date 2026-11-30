@@ -61,7 +61,11 @@ Run, with your code-signing certificate's thumbprint:
 This signs every `.exe`, `.dll` and `.node` file inside `payload\` (strict
 policies such as WDAC or AppLocker check every loaded binary, not just the
 installer), rebuilds the `.msi` from the now-signed payload, signs the `.msi`
-itself, and writes a fresh `SHA256SUMS` for what it produced. Needs
+itself, and writes a fresh `SHA256SUMS` for what it produced. One of the signed
+files is the gateway's unlock helper (`gateway\helper\windows-<arch>\suveren-unlock-helper.exe`,
+used for Windows Hello). The gateway checks its SHA-256 before every start, so the script
+writes the helper's hash lists again for the signed file; without that, Windows
+Hello stays off and the unlock password is the only way in. Needs
 `signtool.exe` (from the Windows SDK) and the WiX CLI with its UI extension
 (`dotnet tool install --global wix --version 5.0.2` then `wix extension add -g
 WixToolset.UI.wixext/5.0.2`) on the machine you run it on.

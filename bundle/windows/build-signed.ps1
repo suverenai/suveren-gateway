@@ -12,9 +12,11 @@
   into something your own systems trust:
 
     1. Sign every .exe / .dll / .node file in the unpacked payload — the
-       Node.js runtime, and every connector's native modules (e.g.
-       better-sqlite3's prebuilt binary). Strict policies (WDAC, AppLocker)
-       check every loaded binary, not just the installer.
+       Node.js runtime, the unlock helper (Windows Hello), and every
+       connector's native modules (e.g. better-sqlite3's prebuilt binary).
+       Strict policies (WDAC, AppLocker) check every loaded binary, not just
+       the installer. The unlock helper's hash lists are then written again
+       for the signed files (signing changes a file; the gateway checks them).
     2. Build the .msi from the (now-signed) payload + the WiX source.
     3. Sign the .msi itself.
     4. Write SHA256SUMS for everything produced.
@@ -165,6 +167,30 @@ for ($i = 0; $i -lt $binaries.Count; $i += $batchSize) {
   Invoke-Sign -Paths $batch
 }
 Write-Host "[build-signed] payload binaries signed."
+
+# ─── 1b. The unlock helper's hash lists ───────────────────────────────────
+#
+# The gateway hashes its unlock helper (Windows Hello) before every start and compares the
+# hash with a list it carries (gateway\dist\control-plane\helper-manifest-windows-<arch>.json).
+# Signing changed the .exe, so the shipped list no longer matches and the gateway would report
+# `helper_modified` (Windows Hello off, the password only). Write each list again from the
+# signed file. The list sits next to the gateway's own code, which you signed and ship
+# together, so this trusts nothing you did not just sign yourself.
+
+$helperRoot = Join-Path $PayloadDir 'gateway\helper'
+$listDir = Join-Path $PayloadDir 'gateway\dist\control-plane'
+foreach ($arch in @('x64', 'arm64')) {
+  $exe = Join-Path $helperRoot "windows-$arch\suveren-unlock-helper.exe"
+  $list = Join-Path $listDir "helper-manifest-windows-$arch.json"
+  $hasExe = Test-Path $exe
+  $hasList = Test-Path $list
+  if (-not $hasExe -and -not $hasList) { continue }
+  if ($hasExe -ne $hasList) { throw "Unlock helper ($arch): the .exe and its hash list must both be in the payload ($exe, $list)." }
+  $hash = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash.ToLowerInvariant()
+  $json = '{' + "`n" + '  "v": 1,' + "`n" + '  "files": {' + "`n" + '    "suveren-unlock-helper.exe": "' + $hash + '"' + "`n" + '  }' + "`n" + '}' + "`n"
+  [System.IO.File]::WriteAllText($list, $json, [System.Text.Encoding]::ASCII)
+  Write-Host "[build-signed]   unlock helper ($arch): hash list written for the signed file ($hash)"
+}
 
 # ─── 2. Build the .msi from the (now-signed) payload ─────────────────────
 
