@@ -10,11 +10,11 @@
 
 import { Driver } from './driver';
 import { DeviceClient, type ConnectAccount, type Result } from './device-client';
-import { T, textForCode } from './device-texts';
+import { PW, T, textForCode } from './device-texts';
 
 export type SetupState =
   /** Before the set-up has begun (or after a cancel): the gateway is asked to begin it. */
-  | { step: 'start'; busy: boolean; error?: string }
+  | { step: 'start'; busy: boolean; error?: string; /** A computer without Touch ID: the person types the unlock password first; nothing begins before it. */ needsPassword?: boolean }
   /** A set-up was started earlier and its recovery code is gone (shown once): it can only be cancelled. */
   | { step: 'stuck'; busy: boolean; error?: string }
   | { step: 'connect'; busy: boolean; error?: string; setupId: string }
@@ -29,6 +29,8 @@ export interface SetupDeps {
   open: (url: string) => void;
   /** Whether this computer can make a check key (Touch ID). Asked of the gateway, never guessed; read when Continue is pressed. */
   wantCheckKey?: () => boolean;
+  /** Whether the check key made here will be a password check (`newCheckWith === 'password'`): the unlock password is typed first and sent. */
+  passwordCheck?: () => boolean;
 }
 
 export class SetupDriver extends Driver<SetupState> {
@@ -48,9 +50,9 @@ export class SetupDriver extends Driver<SetupState> {
   /** Drop the code (the flow ended or the page is left). */
   dispose(): void { this.code = null; }
 
-  private fail<T>(r: Result<T>, screen: 'setup' | 'connect'): string {
+  private fail<T>(r: Result<T>, screen: 'setup' | 'connect', check?: 'password'): string {
     if (r.ok) return '';
-    return textForCode(r.code, { screen, retryAfterSeconds: r.retryAfterSeconds });
+    return textForCode(r.code, { screen, retryAfterSeconds: r.retryAfterSeconds, ...(check ? { check } : {}) });
   }
 
   /** Mount: a set-up the gateway still holds from before (its code is not recoverable). */
@@ -59,17 +61,27 @@ export class SetupDriver extends Driver<SetupState> {
     if (s.ok && s.data.setupPending) { this.set({ step: 'stuck', busy: false, error: T.setupUnfinished }); return; }
     if (s.ok) this.preConnected = s.data.preConnected;
     // Nothing started: begin at once, so the first thing the person sees is Connect (DEC-91).
-    if (s.ok && !s.data.setUp) await this.begin();
+    if (s.ok && !s.data.setUp) {
+      // A computer whose check is the unlock password: ask for it first, begin once it is typed (never on mount).
+      if (this.d.passwordCheck?.()) { this.set({ step: 'start', busy: false, needsPassword: true }); return; }
+      await this.begin();
+    }
   }
 
   /** Begin the set-up: the gateway makes the keys and the recovery code (kept unseen) and names the device itself. */
-  async begin(): Promise<void> {
+  async begin(password?: string): Promise<void> {
     const st = this.state;
     if (st.step !== 'start' || st.busy) return;
-    this.set({ step: 'start', busy: true });
-    const r = await this.d.client.setupStart(undefined, this.d.wantCheckKey?.() ? true : undefined);
+    const byPassword = this.d.passwordCheck?.() === true;
+    const needsPassword = byPassword ? { needsPassword: true as const } : {};
+    if (byPassword && !password) { this.set({ step: 'start', busy: false, ...needsPassword, error: PW.required }); return; }
+    this.set({ step: 'start', busy: true, ...needsPassword });
+    // The password goes in this one request body and is not kept here.
+    const r = byPassword
+      ? await this.d.client.setupStart(undefined, true, password)
+      : await this.d.client.setupStart(undefined, this.d.wantCheckKey?.() ? true : undefined);
     if (!r.ok) {
-      this.set({ step: 'start', busy: false, error: this.fail(r, 'setup') });
+      this.set({ step: 'start', busy: false, ...needsPassword, error: this.fail(r, 'setup', byPassword ? 'password' : undefined) });
       return;
     }
     this.code = r.data.recoveryCode;
@@ -130,7 +142,7 @@ export class SetupDriver extends Driver<SetupState> {
       return;
     }
     this.code = null;
-    this.set({ step: 'start', busy: false });
+    this.set({ step: 'start', busy: false, ...(this.d.passwordCheck?.() ? { needsPassword: true } : {}) });
   }
 
   // Screen 3: the code stays on screen; the tick unlocks the finish button.

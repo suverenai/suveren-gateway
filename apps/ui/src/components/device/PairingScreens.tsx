@@ -5,6 +5,8 @@
  * Pure: a screen is its props, so a test renders every state. Words: lib/pairing-texts.ts (all DRAFT).
  */
 import { useState } from 'react';
+import { PasswordField, usePasswordInput } from './PasswordField';
+import { PW } from '../../lib/device-texts';
 import { CodeBlock, DeviceFrame, Notice } from '@suveren/approval-card/components/DeviceFrame';
 import { CodeChoices } from '@suveren/approval-card/components/CodeChoices';
 import { QrCode } from '@suveren/approval-card/components/QrCode';
@@ -57,7 +59,9 @@ export interface AddPhoneScreenProps {
   state: PairingUiState;
   nowSeconds: number;
   onStart: () => void;
-  onChoose: (code: string) => void;
+  onChoose: (code: string, password?: string) => void;
+  /** This computer's check is the unlock password: it is typed in the same step as the tap. */
+  passwordCheck?: boolean;
   onCancel: () => void;
   onDone: () => void;
 }
@@ -65,6 +69,7 @@ export interface AddPhoneScreenProps {
 /** This computer adds the phone app: the code to scan, the code the phone shows (tapped among three), the touch, the new list. */
 export function AddPhoneScreen(p: AddPhoneScreenProps) {
   const { view, busy, error, loading } = p.state;
+  const pw = usePasswordInput();
   const err = error && <Notice kind="error">{error}</Notice>;
   if (view.flow !== 'admit') {
     return (
@@ -101,7 +106,8 @@ export function AddPhoneScreen(p: AddPhoneScreenProps) {
           {err}
           <div data-testid="other-ready"><Notice kind="success">{PT.otherReady}</Notice></div>
           <p>{PT.addPhoneChooseBody}</p>
-          <CodeChoices codes={view.codes} onChoose={p.onChoose} disabled={busy} />
+          {p.passwordCheck && <PasswordField id="addphone-password" value={pw.value} onChange={pw.set} hint={PW.addPhoneHint} disabled={busy} />}
+          <CodeChoices codes={view.codes} onChoose={c => p.onChoose(c, p.passwordCheck ? pw.take() : undefined)} disabled={busy || (p.passwordCheck === true && !pw.value)} />
           <p>{PT.addPhoneListTitle}</p>
           <DeviceList rows={view.rows} nowSeconds={p.nowSeconds} />
           <button type="button" className="btn btn-ghost btn-full" onClick={p.onCancel} disabled={busy}>{PT.cancel}</button>
@@ -139,7 +145,9 @@ export interface AddComputerScreenProps {
   state: PairingUiState;
   nowSeconds: number;
   onStart: () => void;
-  onConfirm: (label: string) => void;
+  onConfirm: (label: string, password?: string) => void;
+  /** The join will make a password check key here: the unlock password is typed with the name. */
+  passwordCheck?: boolean;
   onCancel: () => void;
   onDone: () => void;
   onRetrySignIn: () => void;
@@ -151,6 +159,7 @@ export interface AddComputerScreenProps {
 export function AddComputerScreen(p: AddComputerScreenProps) {
   const { view, busy, error, loading } = p.state;
   const [label, setLabel] = useState('');
+  const pw = usePasswordInput();
   const err = error && <Notice kind="error">{error}</Notice>;
   if (view.flow !== 'join') {
     return (
@@ -177,6 +186,7 @@ export function AddComputerScreen(p: AddComputerScreenProps) {
       );
     case 'review': {
       const name = label === '' ? view.suggestedLabel : label;
+      const byPw = p.passwordCheck === true && view.canGrant;
       const reviewError = view.error ? pairingErrorText(view.error) : undefined;
       return (
         <DeviceFrame title={PT.reviewTitle}>
@@ -190,11 +200,12 @@ export function AddComputerScreen(p: AddComputerScreenProps) {
           <div className="form-group" style={{ marginBottom: 'var(--space-6)' }}>
             <label className="form-label" htmlFor="join-name">{PT.reviewNameLabel}</label>
             <input id="join-name" className="form-input" value={name} maxLength={64} onChange={e => setLabel(e.target.value)} disabled={busy}
-              onKeyDown={e => { if (e.key === 'Enter' && name.trim()) p.onConfirm(name); }} />
+              onKeyDown={e => { if (e.key === 'Enter' && name.trim() && !byPw) p.onConfirm(name); }} />
             <div className="form-hint">{PT.reviewNameHint}</div>
           </div>
+          {byPw && <PasswordField id="join-password" value={pw.value} onChange={pw.set} hint={PW.addComputerHint} disabled={busy} />}
           {!view.canGrant && <Notice kind="info">{PT.addComputerNoTouch}</Notice>}
-          <button type="button" className="btn btn-primary btn-full btn-lg" onClick={() => p.onConfirm(name)} disabled={busy || !name.trim()}>{PT.reviewButton}</button>
+          <button type="button" className="btn btn-primary btn-full btn-lg" onClick={() => p.onConfirm(name, byPw ? pw.take() : undefined)} disabled={busy || !name.trim() || (byPw && !pw.value)}>{PT.reviewButton}</button>
           <button type="button" className="btn btn-ghost btn-full" onClick={p.onCancel} disabled={busy}>{PT.reviewNotMine}</button>
         </DeviceFrame>
       );

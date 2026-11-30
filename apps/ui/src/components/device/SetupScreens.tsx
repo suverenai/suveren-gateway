@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { T, DRAFT } from '../../lib/device-texts';
+import { T, DRAFT, PW } from '../../lib/device-texts';
 import { DeviceClient, deviceClient } from '../../lib/device-client';
 import { SetupDriver, type SetupState } from '../../lib/setup-driver';
 import { spClient } from '../../lib/sp-client';
@@ -13,13 +13,16 @@ import { RecoverPage } from './RecoverScreens';
 import { AddThisComputer } from './PairingPages';
 import { PT } from '../../lib/pairing-texts';
 import { ShellSkeleton } from './NextPageSkeleton';
+import { checkModesOf } from '../../lib/check-modes';
+import { PasswordField, usePasswordInput } from './PasswordField';
 
 export interface SetupScreenProps {
   state: SetupState;
   /** The recovery code, for the one screen that shows it. */
   code: string | null;
   /** Begin the set-up again (after a cancel or a failed start). */
-  onBegin: () => void;
+  /** `password`: only on a computer whose check is the unlock password. */
+  onBegin: (password?: string) => void;
   onConnect: () => void;
   onCancel: () => void;
   onKept: (checked: boolean) => void;
@@ -34,6 +37,7 @@ export interface SetupScreenProps {
 /** DEC-91: Connect, the recovery code with its tick and the one condition on one screen, Connected. No name screen. */
 export function SetupScreen(p: SetupScreenProps) {
   const st = p.state;
+  const pw = usePasswordInput();
 
   switch (st.step) {
     case 'start':
@@ -41,7 +45,15 @@ export function SetupScreen(p: SetupScreenProps) {
         <DeviceScreen title={T.nameTitle}>
           {st.busy && p.touchForCheckKey && <Notice kind="info">{DRAFT.touchCheckKeyWaiting}</Notice>}
           {st.error && <Notice kind="error">{st.error}</Notice>}
-          <button className="btn btn-primary btn-full btn-lg" onClick={p.onBegin} disabled={st.busy}>{T.nameTitle}</button>
+          {st.needsPassword ? (
+            <>
+              <PasswordField id="setup-password" value={pw.value} onChange={pw.set} hint={PW.setupHint} disabled={st.busy}
+                onEnter={() => { if (pw.value && !st.busy) p.onBegin(pw.take()); }} />
+              <button className="btn btn-primary btn-full btn-lg" data-testid="setup-begin-password" onClick={() => p.onBegin(pw.take())} disabled={st.busy || !pw.value}>{PW.setupButton}</button>
+            </>
+          ) : (
+            <button className="btn btn-primary btn-full btn-lg" onClick={() => p.onBegin()} disabled={st.busy}>{T.nameTitle}</button>
+          )}
           {p.onRecover && <button className="btn btn-ghost btn-full" onClick={p.onRecover}>{DRAFT.recoverLink}</button>}
         </DeviceScreen>
       );
@@ -111,7 +123,9 @@ export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) 
   const [leaving, setLeaving] = useState(false);
   // Read when the set-up begins: the driver is built once, so a started set-up is never dropped when this resolves.
   const wantCheckKey = useRef(false);
-  const driver = useMemo(() => new SetupDriver({ client, open: url => { window.open(url, '_blank', 'noopener'); }, wantCheckKey: () => wantCheckKey.current }), [client]);
+  // A computer without Touch ID gives its check with the unlock password: asked first, sent with the start.
+  const passwordCheck = useRef(false);
+  const driver = useMemo(() => new SetupDriver({ client, open: url => { window.open(url, '_blank', 'noopener'); }, passwordCheck: () => passwordCheck.current, wantCheckKey: () => wantCheckKey.current }), [client]);
   const state = useDriver(driver);
 
   // The set-up begins by itself (DEC-91), but only once the gateway has said whether this computer can make a
@@ -125,7 +139,9 @@ export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) 
       if (!live) return;
       if (pageSessionOpen) {
         const r = await client.platformCapabilities();
-        wantCheckKey.current = r.ok && (r.data as { available?: boolean }).available === true;
+        const m = checkModesOf(r.ok ? r.data : null);
+        passwordCheck.current = m.newCheckWith === 'password';
+        wantCheckKey.current = r.ok && (r.data as { available?: boolean }).available === true && !passwordCheck.current;
       }
       if (live) await driver.resume();
     })();
@@ -146,7 +162,7 @@ export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) 
     <SetupScreen
       state={state}
       code={driver.recoveryCode()}
-      onBegin={() => void driver.begin()}
+      onBegin={pw => void driver.begin(pw)}
       onConnect={() => void driver.connect()}
       onCancel={() => void driver.cancel()}
       onKept={c => driver.toggleKept(c)}

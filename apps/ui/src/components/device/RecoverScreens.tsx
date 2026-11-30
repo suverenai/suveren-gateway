@@ -1,10 +1,12 @@
 import { RecoveryCodeBox } from '@suveren/approval-card/components/DeviceFrame';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { DRAFT, T } from '../../lib/device-texts';
+import { DRAFT, PW, T } from '../../lib/device-texts';
 import { DeviceClient, deviceClient } from '../../lib/device-client';
 import { RecoverDriver, type RecoverState } from '../../lib/recover-driver';
 import { useAuth } from '../../contexts/AuthContext';
+import { PasswordField, usePasswordInput } from './PasswordField';
+import { useCheckModes } from '../../lib/use-check-modes';
 import { CodeInput, DeviceScreen, Notice, PrintScope, useDriver } from './DeviceScreen';
 
 export interface RecoverScreenProps {
@@ -16,7 +18,9 @@ export interface RecoverScreenProps {
   onRotateStart: () => void;
   onWritten?: (checked: boolean) => void;
   onWrittenContinue?: () => void;
-  onRotateSubmit: (oldCode: string, newCode: string) => void;
+  onRotateSubmit: (oldCode: string, newCode: string, password?: string) => void;
+  /** This computer's check is the unlock password: replacing the code asks for it. */
+  passwordCheck?: boolean;
   onBack?: () => void;
   onDone: () => void;
 }
@@ -25,6 +29,7 @@ export interface RecoverScreenProps {
 export function RecoverScreen(p: RecoverScreenProps) {
   const [code, setCode] = useState('');
   const [typed, setTyped] = useState('');
+  const pw = usePasswordInput();
   const st = p.state;
 
   if (st.kind === 'reset') {
@@ -113,7 +118,8 @@ export function RecoverScreen(p: RecoverScreenProps) {
             <label className="form-label" htmlFor="rotate-new">{DRAFT.rotateNewLabel}</label>
             <CodeInput id="rotate-new" value={typed} onChange={setTyped} disabled={st.busy} />
           </div>
-          <button className="btn btn-primary btn-full btn-lg" onClick={() => p.onRotateSubmit(code, typed)} disabled={st.busy || !code.trim() || !typed.trim()}>{DRAFT.rotateSubmit}</button>
+          {p.passwordCheck && <PasswordField id="rotate-password" value={pw.value} onChange={pw.set} hint={PW.rotateHint} disabled={st.busy} />}
+          <button className="btn btn-primary btn-full btn-lg" onClick={() => p.onRotateSubmit(code, typed, p.passwordCheck ? pw.take() : undefined)} disabled={st.busy || !code.trim() || !typed.trim() || (p.passwordCheck === true && !pw.value)}>{DRAFT.rotateSubmit}</button>
           <button className="btn btn-ghost btn-full" onClick={p.onCancel}>{T.connectCancel}</button>
         </DeviceScreen>
       );
@@ -142,8 +148,14 @@ export function RecoverScreen(p: RecoverScreenProps) {
 export function RecoverPage({ kind, onBack, client = deviceClient }: { kind: 'reset' | 'rotate'; onBack?: () => void; client?: DeviceClient }) {
   const { adoptSessionUser } = useAuth();
   const navigate = useNavigate();
+  const modes = useCheckModes(client, kind === 'rotate');
+  const passwordCheck = kind === 'rotate' && modes?.checkWith === 'password';
+  // Read when the person submits, so the driver is not rebuilt (and a shown new code not lost) when the answer arrives.
+  const passwordCheckRef = useRef(false);
+  passwordCheckRef.current = passwordCheck;
   const driver = useMemo(() => new RecoverDriver({
     client,
+    get passwordCheck() { return passwordCheckRef.current; },
     open: url => { window.open(url, '_blank', 'noopener'); },
     onSignedIn: adoptSessionUser,
   }, kind), [client, kind, adoptSessionUser]);
@@ -163,7 +175,8 @@ export function RecoverPage({ kind, onBack, client = deviceClient }: { kind: 're
       onStart={c => void driver.start(c)}
       onCancel={() => void driver.cancel()}
       onRotateStart={() => void driver.rotateStart()}
-      onRotateSubmit={(o, n) => void driver.rotateSubmit(o, n)}
+      passwordCheck={passwordCheck}
+      onRotateSubmit={(o, n, pw) => void driver.rotateSubmit(o, n, pw)}
       onWritten={c => driver.toggleWritten(c)}
       onWrittenContinue={() => driver.writtenDown()}
       onBack={onBack}

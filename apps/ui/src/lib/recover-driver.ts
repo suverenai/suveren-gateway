@@ -7,7 +7,7 @@
 
 import { Driver } from './driver';
 import type { DeviceClient, HandoffStarted, Result } from './device-client';
-import { DRAFT, textForCode } from './device-texts';
+import { DRAFT, PW, textForCode } from './device-texts';
 
 export type RecoverState =
   | { kind: 'reset'; step: 'form'; busy: boolean; error?: string }
@@ -26,6 +26,8 @@ export interface RecoverDeps {
   open: (url: string) => void;
   /** After a recovery that signed in: read the person and enter the app. */
   onSignedIn?: () => Promise<boolean>;
+  /** This computer's check is the unlock password typed again: replacing the recovery code carries it. */
+  passwordCheck?: boolean;
 }
 
 export class RecoverDriver extends Driver<RecoverState> {
@@ -42,7 +44,7 @@ export class RecoverDriver extends Driver<RecoverState> {
   dispose(): void { this.newCode = null; }
 
   private text(r: Result<unknown>): string {
-    return r.ok ? '' : textForCode(r.code, { screen: 'recover', retryAfterSeconds: r.retryAfterSeconds });
+    return r.ok ? '' : textForCode(r.code, { screen: 'recover', retryAfterSeconds: r.retryAfterSeconds, ...(this.d.passwordCheck ? { check: 'password' as const } : {}) });
   }
 
   // ─── Recovery with the code ───────────────────────────────────────────────
@@ -143,11 +145,15 @@ export class RecoverDriver extends Driver<RecoverState> {
     this.set({ kind: 'rotate', step: 'enter', rotateId: st.rotateId, busy: false });
   }
 
-  async rotateSubmit(oldCode: string, newCodeTyped: string): Promise<void> {
+  async rotateSubmit(oldCode: string, newCodeTyped: string, password?: string): Promise<void> {
     const st = this.state;
     if (st.kind !== 'rotate' || st.step !== 'enter' || st.busy || !oldCode.trim() || !newCodeTyped.trim()) return;
+    if (this.d.passwordCheck && !password) { this.set({ ...st, error: PW.required }); return; }
     this.set({ ...st, busy: true, error: undefined });
-    const r = await this.d.client.rotateSubmit(st.rotateId, oldCode.trim(), newCodeTyped.trim());
+    // The password goes in this one request body; a wrong one keeps this step so it can be typed again.
+    const r = this.d.passwordCheck
+      ? await this.d.client.rotateSubmit(st.rotateId, oldCode.trim(), newCodeTyped.trim(), password)
+      : await this.d.client.rotateSubmit(st.rotateId, oldCode.trim(), newCodeTyped.trim());
     if (!r.ok) {
       // A prepared code that ran out or is unknown cannot be tried again: back to the start.
       if (r.code === 'rotate_expired' || r.code === 'rotate_unknown') { this.newCode = null; this.set({ kind: 'rotate', step: 'intro', busy: false, error: this.text(r) }); return; }

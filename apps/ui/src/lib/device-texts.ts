@@ -279,6 +279,49 @@ const DRAFT_CODES: Record<string, string> = liveTexts({
   vault_changed: 'The gateway changed meanwhile. Try again.',
 });
 
+/**
+ * A computer WITHOUT Touch ID gives every "grant" by typing the unlock password again (owner decision 2026-11-30). EVERY text here is
+ * a PLACEHOLDER: the owner approves the wording separately. Marked `// TEXT PENDING`.
+ */
+export const PW = liveTexts({
+  fieldLabel: 'Unlock password', // TEXT PENDING
+  giveHint: 'Type your unlock password to give this mandate.', // TEXT PENDING
+  giveButton: 'Give this mandate', // TEXT PENDING
+  giveBusy: 'Giving this mandate...', // TEXT PENDING
+  changeHint: 'Type your unlock password to sign this change.', // TEXT PENDING
+  addPhoneHint: 'Type your unlock password to add this phone.', // TEXT PENDING
+  addComputerHint: 'Type your unlock password to add this computer.', // TEXT PENDING
+  dashboardPasskeyHint: 'Type your unlock password to approve this passkey.', // TEXT PENDING
+  setupHint: 'Type your unlock password to set up this computer.', // TEXT PENDING
+  setupButton: 'Continue', // TEXT PENDING
+  addCheckTitle: 'Add your password check to this computer', // TEXT PENDING
+  addCheckWhy: 'This computer cannot give mandates or confirm changes yet. Add the check with your recovery code and an email link.', // TEXT PENDING
+  addCheckPasswordHint: 'Type your unlock password. From now on you type it again to give a mandate on this computer.', // TEXT PENDING
+  addCheckButton: 'Add the check', // TEXT PENDING
+  addCheckDone: 'The check is on. This computer can now give mandates and confirm changes with your unlock password.', // TEXT PENDING
+  addCheckCardBody: 'This computer cannot give mandates yet: it has no check.', // TEXT PENDING
+  teamHint: 'Type your unlock password to sign the team list.', // TEXT PENDING
+  rotateHint: 'Type your unlock password to replace the recovery code.', // TEXT PENDING
+  cancelResetHint: 'Type your unlock password to cancel this request.', // TEXT PENDING
+  required: 'Type your unlock password first. Nothing changed.', // TEXT PENDING
+  wrong: 'This is not your unlock password. Nothing changed. Try again.', // TEXT PENDING
+  tooMany: (wait: string): string => `Too many tries. Try again in ${wait}.`, // TEXT PENDING
+});
+
+/** The three codes a check by password can be refused with. */
+export const PASSWORD_CHECK_CODES: readonly string[] = ['check_password_required', 'wrong_password', 'too_many_attempts'];
+
+/**
+ * The words for a refusal of a request that carried the unlock password as a check (give, add a phone, approve a passkey, set-up…).
+ * Match on the body's `code`, never the HTTP status. Any other code falls to {@link textForCode}.
+ */
+export function passwordCheckText(code: string | undefined, retryAfterSeconds?: number, fallback?: (code: string | undefined) => string): string {
+  if (code === 'check_password_required') return PW.required;
+  if (code === 'wrong_password') return PW.wrong;
+  if (code === 'too_many_attempts') return PW.tooMany(minutesText(retryAfterSeconds));
+  return fallback ? fallback(code) : textForCode(code);
+}
+
 /** The codes with a DRAFT text (so a test can list them, and the report can). */
 export const DRAFT_CODE_LIST: readonly string[] = Object.keys(DRAFT_CODES);
 
@@ -288,6 +331,8 @@ export interface TextContext {
   retryAfterSeconds?: number;
   /** The Authority Server's own refusal code, where the control plane passed it on (Connect: `asCode`). */
   asCode?: string;
+  /** The request carried the unlock password as a check (a computer without Touch ID): the three password codes read as the PW texts. */
+  check?: 'password';
 }
 
 /** "10 minutes" for the wait the control plane named; at least one minute. */
@@ -305,6 +350,8 @@ export function textForCode(code: string | undefined, ctx: TextContext = {}): st
   // Plan 20.18 point 6: an account that already has a device chain gets no enrolment code. Trying again never helps,
   // so the generic "refused … Try again" would send the person round in circles.
   if (ctx.asCode === 'CHAIN_EXISTS') return DRAFT.connectChainExists;
+  if (code === 'check_password_required') return PW.required;
+  if (ctx.check === 'password' && PASSWORD_CHECK_CODES.includes(code ?? '')) return passwordCheckText(code, ctx.retryAfterSeconds);
   switch (code) {
     // The page session (DEC-47)
     case 'session_idle': return T.sessionIdle;

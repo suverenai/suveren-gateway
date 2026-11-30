@@ -18,6 +18,9 @@ import { deviceClient } from './device-client';
 import { useAuth } from '../contexts/AuthContext';
 import { useDeviceChain } from './use-device-chain';
 import { closeReplacedProposal } from './use-give';
+import { checkModesOf } from './check-modes';
+import { isPasswordRefusal, passwordRefusalText } from './give-error-text';
+import { GivePasswordFooter } from '../components/device/GivePasswordFooter';
 import { afterPoll, afterRefusal, waitExpired, GIVE_PHONE_POLL_MS, type GivePhoneState } from './give-on-phone-flow';
 
 /** The change a proposal's arguments ask for, in the shape the Change screen sends (limits, scope, mode, durationHours, intent). */
@@ -35,6 +38,8 @@ export function useCardChangeGive(proposal: { id: string; tool: string }, args: 
   const chain = useDeviceChain();
   const { user } = useAuth();
   const [touchHere, setTouchHere] = useState<boolean | null>(null);
+  // This computer gives by typing the unlock password again (no Touch ID): nothing starts by itself, the footer asks for it.
+  const [byPassword, setByPassword] = useState(false);
   const [started, setStarted] = useState(false);
   const [touch, setTouch] = useState<GiveTouchView>({ s: 'offered' });
   const [phone, setPhone] = useState<GivePhoneState>({ s: 'offered' });
@@ -49,7 +54,10 @@ export function useCardChangeGive(proposal: { id: string; tool: string }, args: 
   useEffect(() => {
     if (!chain) return;
     let live = true;
-    void deviceClient.platformCapabilities().then(r => { if (live) setTouchHere(r.ok ? r.data.checkKey === true : false); }, () => { if (live) setTouchHere(false); });
+    void deviceClient.platformCapabilities().then(
+      r => { if (live) { setByPassword(r.ok && checkModesOf(r.data).checkWith === 'password'); setTouchHere(r.ok ? r.data.checkKey === true : false); } },
+      () => { if (live) setTouchHere(false); },
+    );
     return () => { live = false; };
   }, [chain]);
 
@@ -72,17 +80,19 @@ export function useCardChangeGive(proposal: { id: string; tool: string }, args: 
     }
   };
 
-  const giveHere = async () => {
+  const giveHere = async (password?: string) => {
     if (!changes || !mandateId || !sealedDiff || busy.current) return;
     busy.current = true;
     setError('');
     setTouch({ s: 'touch' });
     try {
-      const r = await spClient.changeMandate(mandateId, changes, sealedDiff, proposal.id);
+      const r = await spClient.changeMandate(mandateId, changes, sealedDiff, proposal.id, password);
       if (r.ok) { setTouch({ s: 'given' }); given(mandateId); return; }
       setTouch({ s: 'offered' });
       // No check key on this computer after all: the person's phone gives it (DEC-90), as on the Change screen.
-      if (r.code === 'no_check_key') { void sendToPhone(); return; }
+      if (r.code === 'no_check_key') { if (!password) void sendToPhone(); else setError(changeErrorText('other')); return; }
+      // A refused password stays at the offer with its words, so it can be typed again.
+      if (isPasswordRefusal(r.code)) { setError(passwordRefusalText(r.code, r.retryAfterSeconds) ?? ''); return; }
       setError(changeErrorText(r.code === 'cancelled' ? 'cancelled' : r.code));
     } finally {
       busy.current = false;
@@ -91,11 +101,11 @@ export function useCardChangeGive(proposal: { id: string; tool: string }, args: 
 
   const fired = useRef(false);
   useEffect(() => {
-    if (!started || fired.current || touchHere === null) return;
+    if (!started || fired.current || touchHere === null || byPassword) return;
     fired.current = true;
     if (touchHere) void giveHere(); else void sendToPhone();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [started, touchHere]);
+  }, [started, touchHere, byPassword]);
 
   const waitingId = phone.s === 'waiting' ? phone.mandateId : '';
   const phoneRef = useRef(phone);
@@ -121,7 +131,7 @@ export function useCardChangeGive(proposal: { id: string; tool: string }, args: 
   if (!chain || !args || !mandateId || !sealedDiff) return null;
 
   const back = () => { fired.current = false; setStarted(false); setOnPhone(false); setPhone({ s: 'offered' }); setTouch({ s: 'offered' }); setError(''); };
-  const problem = givenId ? null
+  const problem = givenId || byPassword ? null
     : phone.s === 'refused' ? phone.message || S13.giveErrNotAccepted
     : phone.s === 'stopped' ? S13.givePhoneStopped
     : !onPhone && error ? error
@@ -137,12 +147,14 @@ export function useCardChangeGive(proposal: { id: string; tool: string }, args: 
         onStop: () => { if (phone.s === 'waiting') void spClient.cancelGiveOnPhone(phone.mandateId); setPhone({ s: 'stopped' }); },
         onClose: back,
       })
+    : byPassword
+    ? createElement(GivePasswordFooter, { view: touch, error: error || undefined, onGive: pw => { void giveHere(pw); }, onBack: back, onClose: o.onClose })
     : createElement(GiveTouchFooter, { view: touch, disabled: touchHere === null, onGive: () => { void giveHere(); }, onBack: back, onClose: o.onClose });
   return {
     start: () => { fired.current = false; setStarted(true); },
     active: started,
     footer,
     problem,
-    via: touchHere === null ? null : touchHere ? 'touch' : 'phone',
+    via: touchHere === null || byPassword ? null : touchHere ? 'touch' : 'phone',
   };
 }

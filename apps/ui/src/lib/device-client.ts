@@ -19,6 +19,9 @@ export type Transport = (path: string, init?: RequestInit) => Promise<Response>;
 
 const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body ?? {}) });
 
+/** The unlock password typed again for a check by password (a body field only; never a URL, never kept). */
+const withPassword = (password: string | undefined): { password?: string } => (password ? { password } : {});
+
 async function read<T>(res: Response): Promise<Result<T>> {
   let body: Record<string, unknown> | null = null;
   try { body = await res.json() as Record<string, unknown>; } catch { body = null; }
@@ -47,7 +50,18 @@ export interface PasswordStatus { passwordSet: boolean }
 export interface UnlockAnswer { ok: true; rekeyPending?: boolean; sessionToken: string }
 export interface PlatformStatus { unlockEnabled: boolean }
 export interface PlatformUnlockAnswer { unlocked: true; sessionOpened: boolean; sessionToken?: string }
-export interface PlatformCapabilities { unlockEnabled: boolean; checkKey: boolean; available?: boolean }
+/** How a computer gives a check: `touch` (Touch ID), `password` (the unlock password typed again), `null` (it has none). */
+export type CheckWith = 'touch' | 'password' | null;
+export interface PlatformCapabilities {
+  unlockEnabled: boolean;
+  /** True only for a Touch ID check key (it chooses the Touch ID confirmation route). Not changed by the password check. */
+  checkKey: boolean;
+  available?: boolean;
+  /** How THIS computer gives a check now; `null` = it has no check key. An older gateway does not send it. */
+  checkWith?: CheckWith;
+  /** What a check key made here now would be; `null` = none can be made right now. An older gateway does not send it. */
+  newCheckWith?: CheckWith;
+}
 
 export interface PendingIdentityReset { id: string; effectiveAt: number; raisedAt?: number }
 export interface RecoveryStatus { recoveryPending: boolean; kind?: 'reset' | 'rotate' | 'set'; handoff?: 'waiting' | 'authorised' | 'failed' | 'expired'; confirmCode?: string }
@@ -152,40 +166,40 @@ export class DeviceClient {
 
   // Set-up
   /** No label: the gateway names the device after this computer (DEC-91). */
-  setupStart(label?: string, checkKey?: boolean) { return this.go<SetupStarted>('/auth/device/setup/start', json({ ...(label !== undefined ? { label } : {}), ...(checkKey !== undefined ? { checkKey } : {}) })); }
+  setupStart(label?: string, checkKey?: boolean, password?: string) { return this.go<SetupStarted>('/auth/device/setup/start', json({ ...(label !== undefined ? { label } : {}), ...(checkKey !== undefined ? { checkKey } : {}), ...withPassword(password) })); }
   setupCancel() { return this.go<Record<string, never>>('/auth/device/setup/cancel', json({})); }
   connectStart(setupId: string) { return this.go<ConnectStarted>('/auth/device/setup/connect', json({ setupId })); }
   connectStatus(setupId: string) { return this.go<ConnectStatus>(`/auth/device/setup/connect/status?setupId=${encodeURIComponent(setupId)}`); }
   setupFinish(setupId: string) { return this.go<SetupFinished>('/auth/device/setup/finish', json({ setupId })); }
 
   // Recovery with the recovery code, replacing it, cancelling a request for a new identity
-  recoverStart(code: string, label?: string) { return this.go<HandoffStarted>('/auth/device/recover/start', json({ code, ...(label ? { label } : {}) })); }
+  recoverStart(code: string, label?: string, checkKey?: boolean, password?: string) { return this.go<HandoffStarted>('/auth/device/recover/start', json({ code, ...(label ? { label } : {}), ...(checkKey !== undefined ? { checkKey } : {}), ...withPassword(password) })); }
   recoverStatus(recoveryId: string) { return this.go<HandoffStatus>(`/auth/device/recover/status?recoveryId=${encodeURIComponent(recoveryId)}`); }
   recoverFinish(recoveryId: string) { return this.go<RecoverFinished>('/auth/device/recover/finish', json({ recoveryId })); }
   recoverCancel() { return this.go<{ cancelled?: true }>('/auth/device/recover/cancel', json({})); }
   rotateStart() { return this.go<RotateStarted>('/auth/device/rotate-root/start', json({})); }
-  rotateSubmit(rotateId: string, oldCode: string, newCode: string) { return this.go<HandoffStarted>('/auth/device/rotate-root/submit', json({ rotateId, oldCode, newCode })); }
+  rotateSubmit(rotateId: string, oldCode: string, newCode: string, password?: string) { return this.go<HandoffStarted>('/auth/device/rotate-root/submit', json({ rotateId, oldCode, newCode, ...withPassword(password) })); }
   rotateStatus(recoveryId: string) { return this.go<HandoffStatus>(`/auth/device/rotate-root/status?recoveryId=${encodeURIComponent(recoveryId)}`); }
   rotateFinish(recoveryId: string) { return this.go<{ rootDid: string }>('/auth/device/rotate-root/finish', json({ recoveryId })); }
   // A computer set up without Touch ID gets its check key (a root-signed `set`, recovery code + email link).
-  checkKeySubmit(code: string) { return this.go<HandoffStarted>('/auth/device/check-key/submit', json({ code })); }
+  checkKeySubmit(code: string, password?: string) { return this.go<HandoffStarted>('/auth/device/check-key/submit', json({ code, ...withPassword(password) })); }
   checkKeyStatus(recoveryId: string) { return this.go<HandoffStatus>(`/auth/device/check-key/status?recoveryId=${encodeURIComponent(recoveryId)}`); }
   checkKeyFinish(recoveryId: string) { return this.go<{ rootDid: string; checkKey: true }>('/auth/device/check-key/finish', json({ recoveryId })); }
-  identityResetCancel(requestId: string) { return this.go<{ cancelled: true; requestId: string }>('/auth/device/identity-reset/cancel', json({ requestId })); }
+  identityResetCancel(requestId: string, password?: string) { return this.go<{ cancelled: true; requestId: string }>('/auth/device/identity-reset/cancel', json({ requestId, ...withPassword(password) })); }
 
   // Pairing with the phone app: the list, "Add a phone" (admit), "Add this computer" (join)
   devices() { return this.go<DevicesAnswer>('/auth/device/devices'); }
   /** The dashboard passkeys waiting for one of this person's devices (AS step 17, the device side), and whether this computer can approve. */
   dashboardPasskeys() { return this.go<DashboardPasskeysAnswer>('/auth/device/dashboard-passkeys'); }
   /** Approve one with this computer's key and its check (one touch). */
-  approveDashboardPasskey(requestId: string) { return this.go<{ registered: true; credId: string; code: string }>(`/auth/device/dashboard-passkeys/${encodeURIComponent(requestId)}/approve`, json({})); }
+  approveDashboardPasskey(requestId: string, password?: string) { return this.go<{ registered: true; credId: string; code: string }>(`/auth/device/dashboard-passkeys/${encodeURIComponent(requestId)}/approve`, json({ ...withPassword(password) })); }
   pairingStatus() { return this.go<{ view: PairingView }>('/auth/device/pairing/status'); }
   /** Where the phone app is opened, as the gateway holds it; no `appOrigin` when it has none. */
   pairingAppOrigin() { return this.go<{ appOrigin?: string }>('/auth/device/pairing/app-origin'); }
   admitStart() { return this.go<{ view: PairingView }>('/auth/device/pairing/admit/start', json({})); }
-  admitChoose(code: string) { return this.go<{ view: PairingView }>('/auth/device/pairing/admit/choose', json({ code })); }
+  admitChoose(code: string, password?: string) { return this.go<{ view: PairingView }>('/auth/device/pairing/admit/choose', json({ code, ...withPassword(password) })); }
   joinStart() { return this.go<{ view: PairingView }>('/auth/device/pairing/join/start', json({})); }
-  joinConfirm(label: string) { return this.go<{ view: PairingView }>('/auth/device/pairing/join/confirm', json({ label })); }
+  joinConfirm(label: string, password?: string) { return this.go<{ view: PairingView }>('/auth/device/pairing/join/confirm', json({ label, ...withPassword(password) })); }
   pairingCancel() { return this.go<{ view: PairingView }>('/auth/device/pairing/cancel', json({})); }
 
   // Confirming a change to a stored login

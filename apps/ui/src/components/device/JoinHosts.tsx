@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { JoinCompare, joinErrorText, S13, type AdminJoinApi, type JoinCheck, type JoinRequestView, type JoinResult, type JoinState, type MemberJoinApi } from '@suveren/approval-card/mandate-screens';
 import { spClient } from '../../lib/sp-client';
+import { useCheckModes } from '../../lib/use-check-modes';
+import { teamRefusalText } from '../../lib/give-error-text';
+import { PW } from '../../lib/device-texts';
+import { PasswordField, usePasswordInput } from './PasswordField';
 
 /** What the screen does with a check answer: the same for both sides. */
 function afterCheck(r: JoinResult<JoinCheck>): JoinState {
@@ -29,6 +33,9 @@ export function JoinMemberHost({ teamId, teamName, adminName, memberName, api = 
   const [typed, setTyped] = useState('');
   const [loadError, setLoadError] = useState<string | null>(null);
   const locked = useRef(false);
+  // A computer without Touch ID signs the anchor with the unlock password typed again.
+  const byPassword = useCheckModes()?.checkWith === 'password';
+  const pw = usePasswordInput();
 
   const lock = useCallback(() => { if (!locked.current) { locked.current = true; onLocked(); } }, [onLocked]);
 
@@ -57,14 +64,22 @@ export function JoinMemberHost({ teamId, teamName, adminName, memberName, api = 
     if (next.phase === 'matched' || next.phase === 'locked') setTyped('');
   };
   const sign = async () => {
+    const typed = byPassword ? pw.take() : undefined;   // cleared whether it works or not
+    if (byPassword && !typed) { setState({ phase: 'error', text: PW.required, matched: true }); return; }
     setState({ phase: 'touch' });
-    const r = await api.anchor(teamId);
-    setState(r.ok ? { phase: 'waiting' } : { phase: 'error', text: joinErrorText(r.code), matched: r.code !== 'not_compared' });
+    const r = await (api.anchor as (teamId: string, password?: string) => ReturnType<MemberJoinApi['anchor']>)(teamId, typed);
+    // A refused password keeps the matched step with its words, so it can be typed again.
+    setState(r.ok ? { phase: 'waiting' } : { phase: 'error', text: teamRefusalText(r, c => joinErrorText(c)), matched: r.code !== 'not_compared' });
   };
   const admin = adminName ?? S13.heldAdminUnknown;
   return (
-    <JoinCompare role="member" facts={{ memberName: memberName ?? '', adminName: admin, teamName, yourCode }} state={state}
-      typed={typed} onType={setTyped} onCheck={() => void check()} onSign={() => void sign()} />
+    <>
+      {byPassword && (state.phase === 'matched' || state.phase === 'touch' || (state.phase === 'error' && state.matched === true)) && (
+        <PasswordField id="join-member-password" value={pw.value} onChange={pw.set} hint={PW.teamHint} disabled={state.phase === 'touch'} />
+      )}
+      <JoinCompare role="member" facts={{ memberName: memberName ?? '', adminName: admin, teamName, yourCode }} state={state}
+        typed={typed} onType={setTyped} onCheck={() => void check()} onSign={() => void sign()} />
+    </>
   );
 }
 
@@ -76,6 +91,8 @@ function AdminRequestRow({ teamId, teamName, yourCode, request, api, onChanged, 
   const [typed, setTyped] = useState('');
   const [state, setState] = useState<JoinState>(request.triesLeft === 0 && request.hasDid ? { phase: 'locked' } : request.compared ? { phase: 'matched' } : { phase: 'compare' });
   const name = request.memberName;
+  const byPassword = useCheckModes()?.checkWith === 'password';
+  const pw = usePasswordInput();
 
   if (!request.hasDid) {
     return <div className="card" data-testid="join-request"><div>{name}</div><p className="msg-error" role="alert">{joinErrorText('member_has_no_chain', name)}</p></div>;
@@ -95,15 +112,22 @@ function AdminRequestRow({ teamId, teamName, yourCode, request, api, onChanged, 
     if (next.phase === 'matched') { setTyped(''); onChanged(); }
   };
   const add = async () => {
+    const password = byPassword ? pw.take() : undefined;   // cleared whether it works or not
+    if (byPassword && !password) { setState({ phase: 'error', text: PW.required, matched: true }); return; }
     setState({ phase: 'touch' });
-    const r = await api.add(teamId, request.userId);
+    const r = await (api.add as (teamId: string, userId: string, password?: string) => ReturnType<AdminJoinApi['add']>)(teamId, request.userId, password);
     if (r.ok) { setState({ phase: 'done' }); onAdded(name); onChanged(); return; }
-    setState({ phase: 'error', text: joinErrorText(r.code, name), matched: r.code !== 'not_compared' });
+    setState({ phase: 'error', text: teamRefusalText(r, c => joinErrorText(c, name)), matched: r.code !== 'not_compared' });
     onChanged();
   };
   return (
-    <JoinCompare role="admin" facts={{ memberName: name, adminName: '', teamName, yourCode, anchor: request.anchor }} state={state}
-      typed={typed} onType={setTyped} onCheck={() => void check()} onSign={() => void add()} />
+    <>
+      {byPassword && (state.phase === 'matched' || state.phase === 'touch' || (state.phase === 'error' && state.matched === true)) && (
+        <PasswordField id={`join-admin-password-${request.userId}`} value={pw.value} onChange={pw.set} hint={PW.teamHint} disabled={state.phase === 'touch'} />
+      )}
+      <JoinCompare role="admin" facts={{ memberName: name, adminName: '', teamName, yourCode, anchor: request.anchor }} state={state}
+        typed={typed} onType={setTyped} onCheck={() => void check()} onSign={() => void add()} />
+    </>
   );
 }
 

@@ -10,6 +10,7 @@ import { DeviceClient, deviceClient, type DevicesAnswer } from '../../lib/device
 import { PairingDriver, isWaiting, type PairingFlow } from '../../lib/pairing-driver';
 import { textForCode } from '../../lib/device-texts';
 import { pairingErrorText } from '../../lib/pairing-texts';
+import { useCheckModes } from '../../lib/use-check-modes';
 import { spClient } from '../../lib/sp-client';
 import { useAuth } from '../../contexts/AuthContext';
 import { TopNav } from '../TopNav';
@@ -96,11 +97,12 @@ export function AddPhonePage({ client = deviceClient }: { client?: DeviceClient 
   const { deviceKeysSwitch } = useAuth();
   const navigate = useNavigate();
   const { driver, state } = usePairingDriver(client, 'admit');
+  const modes = useCheckModes(client);
   if (!deviceKeysSwitch) return <Navigate to="/" replace />;
   const leave = () => { void driver.cancel().then(() => navigate('/devices')); };
   return (
     <AddPhoneScreen state={state} nowSeconds={nowSeconds()}
-      onStart={() => void driver.start()} onChoose={c => void driver.choose(c)}
+      onStart={() => void driver.start()} passwordCheck={modes?.checkWith === 'password'} onChoose={(c, pw) => void driver.choose(c, pw)}
       onCancel={() => void driver.cancel()}
       onDone={() => (state.view.flow === 'admit' && state.view.step === 'done' ? navigate('/devices') : leave())} />
   );
@@ -119,13 +121,14 @@ export function AddThisComputer({ client = deviceClient, onBack }: { client?: De
   const { adoptSessionUser } = useAuth();
   const navigate = useNavigate();
   const { driver, state } = usePairingDriver(client, 'join');
+  const modes = useCheckModes(client);
   // The person leaves in the middle of a ceremony: the control plane is told, so the phone stops too.
   const live = useRef(state.view);
   live.current = state.view;
   return (
     <Standalone>
       <AddComputerScreen state={state} nowSeconds={nowSeconds()}
-        onStart={() => void driver.start()} onConfirm={l => void driver.confirm(l)}
+        onStart={() => void driver.start()} passwordCheck={modes?.newCheckWith === 'password'} onConfirm={(l, pw) => void driver.confirm(l, pw)}
         onCancel={() => void driver.cancel()}
         onBack={() => { if (live.current.flow !== 'none') void driver.cancel(); onBack(); }}
         onRetrySignIn={() => void driver.retrySignIn()}

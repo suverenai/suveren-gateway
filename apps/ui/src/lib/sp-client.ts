@@ -561,7 +561,7 @@ function approverIdsOf(body: unknown): string[] | undefined {
 }
 
 export class MandateSignError extends Error {
-  constructor(message: string, readonly code: string | undefined, readonly status: number, readonly approvers?: Array<{ userId: string; did: string; identityCode: string }>, readonly reason?: string, readonly approverIds?: string[]) { super(message); this.name = 'MandateSignError'; }
+  constructor(message: string, readonly code: string | undefined, readonly status: number, readonly approvers?: Array<{ userId: string; did: string; identityCode: string }>, readonly reason?: string, readonly approverIds?: string[], readonly retryAfterSeconds?: number) { super(message); this.name = 'MandateSignError'; }
 }
 
 export function asErrorMessage(body: unknown, fallback: string): string {
@@ -591,6 +591,23 @@ export interface GatewaySettings {
 export function deviceDecisionsFromHealth(health: unknown): boolean {
   return (health as { deviceKeys?: unknown } | null | undefined)?.deviceKeys === true;
 }
+
+/** The team-list calls that sign, with the optional unlock password of a computer whose check is a password. */
+export type TeamChangesPasswordApi = TeamChangesApi & {
+  remove(teamId: string, did: string, password?: string): ReturnType<TeamChangesApi['remove']>;
+  replace(teamId: string, userId: string, oldDid: string, password?: string): ReturnType<TeamChangesApi['replace']>;
+  resign(teamId: string, password?: string): ReturnType<TeamChangesApi['resign']>;
+  handoverBuild(teamId: string, password?: string): ReturnType<TeamChangesApi['handoverBuild']>;
+  handoverSign(teamId: string, password?: string): ReturnType<TeamChangesApi['handoverSign']>;
+};
+
+/** The body of a request that carries the unlock password as the check (a computer without Touch ID); empty without one. */
+function passwordBody(password: string | undefined): { password?: string } {
+  return password ? { password } : {};
+}
+
+/** The three refusals of a check by password. On the mandate routes they arrive as the answer's `grantCode` (its `code` is `grant_refused`). */
+export type PasswordRefusal = 'check_password_required' | 'wrong_password' | 'too_many_attempts';
 
 class SPClient {
   private apiKey: string | null = null;
@@ -1125,23 +1142,24 @@ class SPClient {
     try {
       res = await this.fetch(`/api/team-join${path}`, { method, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
     } catch { return { ok: false, code: 'as_unreachable' }; }
-    const data = await res.json().catch(() => null) as ({ ok?: boolean; code?: string; triesLeft?: number } & Record<string, unknown>) | null;
+    const data = await res.json().catch(() => null) as ({ ok?: boolean; code?: string; triesLeft?: number; retryAfterSeconds?: number } & Record<string, unknown>) | null;
     if (data && data.ok === true) return data as unknown as JoinResult<T>;
-    return { ok: false, code: typeof data?.code === 'string' ? data.code : 'other', ...(typeof data?.triesLeft === 'number' ? { triesLeft: data.triesLeft } : {}) };
+    // `retryAfterSeconds` (too_many_attempts of a check by password) rides along for the screen that names the wait.
+    return { ok: false, code: typeof data?.code === 'string' ? data.code : 'other', ...(typeof data?.triesLeft === 'number' ? { triesLeft: data.triesLeft } : {}), ...(typeof data?.retryAfterSeconds === 'number' ? { retryAfterSeconds: data.retryAfterSeconds } : {}) } as JoinResult<T>;
   }
 
   /** The member's column of the join (the person who asked to join). */
-  readonly memberJoin: MemberJoinApi = {
+  readonly memberJoin: MemberJoinApi & { anchor(teamId: string, password?: string): ReturnType<MemberJoinApi['anchor']> } = {
     view: (teamId) => this.joinCall('GET', `/member/${encodeURIComponent(teamId)}`),
     check: (teamId, code) => this.joinCall('POST', `/member/${encodeURIComponent(teamId)}/check`, { code }),
-    anchor: (teamId) => this.joinCall('POST', `/member/${encodeURIComponent(teamId)}/anchor`, {}),
+    anchor: (teamId: string, password?: string) => this.joinCall('POST', `/member/${encodeURIComponent(teamId)}/anchor`, passwordBody(password)),
   };
 
   /** The admin's column of the join. */
-  readonly adminJoin: AdminJoinApi = {
+  readonly adminJoin: AdminJoinApi & { add(teamId: string, userId: string, password?: string): ReturnType<AdminJoinApi['add']> } = {
     view: (teamId) => this.joinCall('GET', `/admin/${encodeURIComponent(teamId)}`),
     check: (teamId, userId, code) => this.joinCall('POST', `/admin/${encodeURIComponent(teamId)}/${encodeURIComponent(userId)}/check`, { code }),
-    add: (teamId, userId) => this.joinCall('POST', `/admin/${encodeURIComponent(teamId)}/${encodeURIComponent(userId)}/add`, {}),
+    add: (teamId: string, userId: string, password?: string) => this.joinCall('POST', `/admin/${encodeURIComponent(teamId)}/${encodeURIComponent(userId)}/add`, passwordBody(password)),
   };
 
   private async changesCall<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<JoinResult<T>> {
@@ -1149,26 +1167,26 @@ class SPClient {
     try {
       res = await this.fetch(`/api/team-changes${path}`, { method, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
     } catch { return { ok: false, code: 'as_unreachable' }; }
-    const data = await res.json().catch(() => null) as ({ ok?: boolean; code?: string; triesLeft?: number } & Record<string, unknown>) | null;
+    const data = await res.json().catch(() => null) as ({ ok?: boolean; code?: string; triesLeft?: number; retryAfterSeconds?: number } & Record<string, unknown>) | null;
     if (data && data.ok === true) return data as unknown as JoinResult<T>;
-    return { ok: false, code: typeof data?.code === 'string' ? data.code : 'other', ...(typeof data?.triesLeft === 'number' ? { triesLeft: data.triesLeft } : {}) };
+    return { ok: false, code: typeof data?.code === 'string' ? data.code : 'other', ...(typeof data?.triesLeft === 'number' ? { triesLeft: data.triesLeft } : {}), ...(typeof data?.retryAfterSeconds === 'number' ? { retryAfterSeconds: data.retryAfterSeconds } : {}) } as JoinResult<T>;
   }
 
   /** Changes of the team's member list after the join (DEC-73 step 5): remove, new identity, re-sign, hand-over. */
-  readonly teamChanges: TeamChangesApi = {
+  readonly teamChanges: TeamChangesPasswordApi = {
     view: async (teamId) => {
       const r = await this.changesCall<Record<string, unknown>>('GET', `/${encodeURIComponent(teamId)}`);
       if (!r.ok) return r;
       const { ok: _ok, ...rest } = r as Record<string, unknown>;
       return { ok: true, changes: rest as unknown as TeamChangesView };
     },
-    remove: (teamId, did) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/remove`, { did }),
+    remove: (teamId: string, did: string, password?: string) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/remove`, { did, ...passwordBody(password) }),
     replaceCheck: (teamId, userId, oldDid, code) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/replace/${encodeURIComponent(userId)}/check`, { oldDid, code }),
-    replace: (teamId, userId, oldDid) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/replace/${encodeURIComponent(userId)}`, { oldDid }),
-    resign: (teamId) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/resign`, {}),
+    replace: (teamId: string, userId: string, oldDid: string, password?: string) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/replace/${encodeURIComponent(userId)}`, { oldDid, ...passwordBody(password) }),
+    resign: (teamId: string, password?: string) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/resign`, passwordBody(password)),
     handoverOffer: (teamId, did) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/handover`, { did }),
-    handoverBuild: (teamId) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/handover/build`, {}),
-    handoverSign: (teamId) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/handover/sign`, {}),
+    handoverBuild: (teamId: string, password?: string) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/handover/build`, passwordBody(password)),
+    handoverSign: (teamId: string, password?: string) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/handover/sign`, passwordBody(password)),
     handoverWithdraw: (teamId) => this.changesCall('DELETE', `/${encodeURIComponent(teamId)}/handover`),
   };
 
@@ -1197,11 +1215,15 @@ class SPClient {
   }
 
   /** Sign the change with this computer's check (Touch ID). `sealedDiff` is the diff that was shown: a different change is refused. */
-  async changeMandate(authorizationId: string, changes: Record<string, unknown>, sealedDiff: unknown, fromProposal?: string): Promise<{ ok: true } | { ok: false; code: 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'no_check_key' | 'other' }> {
+  async changeMandate(authorizationId: string, changes: Record<string, unknown>, sealedDiff: unknown, fromProposal?: string, password?: string): Promise<{ ok: true } | { ok: false; code: 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'no_check_key' | PasswordRefusal | 'other'; retryAfterSeconds?: number }> {
     let res: Response;
-    try { res = await this.fetch('/api/mandate/change', { method: 'POST', body: JSON.stringify({ authorizationId, changes, sealedDiff, ...(fromProposal ? { fromProposal } : {}) }) }); } catch { return { ok: false, code: 'other' }; }
+    try { res = await this.fetch('/api/mandate/change', { method: 'POST', body: JSON.stringify({ authorizationId, changes, sealedDiff, ...(fromProposal ? { fromProposal } : {}), ...passwordBody(password) }) }); } catch { return { ok: false, code: 'other' }; }
     if (res.ok) return { ok: true };
-    const body = await res.json().catch(() => ({})) as { code?: string; grantCode?: string };
+    const body = await res.json().catch(() => ({})) as { code?: string; grantCode?: string; retryAfterSeconds?: number };
+    // The password refusals are the answer's `grantCode` (its `code` is `grant_refused`): matched on the code, not the status.
+    if (body.grantCode === 'check_password_required' || body.grantCode === 'wrong_password' || body.grantCode === 'too_many_attempts') {
+      return { ok: false, code: body.grantCode, ...(typeof body.retryAfterSeconds === 'number' ? { retryAfterSeconds: body.retryAfterSeconds } : {}) };
+    }
     if (body.grantCode === 'check_failed') return { ok: false, code: 'cancelled' };
     if (body.grantCode === 'no_check_key') return { ok: false, code: 'no_check_key' };
     const c = body.code;
@@ -2488,6 +2510,8 @@ class SPClient {
     title: string;
     discloseIdentity: boolean;
     replaces?: string;
+    /** A computer whose check is the unlock password: it is typed again for the give and travels in this body only. */
+    password?: string;
     /** A chain gateway: the hash of the plan `prepareMandate` returned for this request. */
     planHash?: string;
     /** The AI proposal this give carries out: its give waiting on the phone is dropped (given here instead). */
@@ -2496,8 +2520,8 @@ class SPClient {
     const res = await this.fetch('/api/mandate/sign', { method: 'POST', body: JSON.stringify(request) });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const b = body as { code?: string; grantCode?: string; approvers?: unknown; reason?: string };
-      throw new MandateSignError(asErrorMessage(body, `Signing failed: ${res.status}`), b.grantCode ?? b.code, res.status, Array.isArray(b.approvers) ? b.approvers as MandateSignError['approvers'] : undefined, b.reason, approverIdsOf(body));
+      const b = body as { code?: string; grantCode?: string; approvers?: unknown; reason?: string; retryAfterSeconds?: number };
+      throw new MandateSignError(asErrorMessage(body, `Signing failed: ${res.status}`), b.grantCode ?? b.code, res.status, Array.isArray(b.approvers) ? b.approvers as MandateSignError['approvers'] : undefined, b.reason, approverIdsOf(body), typeof b.retryAfterSeconds === 'number' ? b.retryAfterSeconds : undefined);
     }
     return body as { authorizationId: string; revokeError?: string };
   }
@@ -2545,9 +2569,14 @@ class SPClient {
     domain: string;
     ttlSeconds: number;
     path?: string;
+    /** A computer whose check is the unlock password. */
+    password?: string;
   }): Promise<void> {
     const res = await this.fetch('/api/mandate/renew', { method: 'POST', body: JSON.stringify(request) });
-    if (!res.ok) throw new Error(asErrorMessage(await res.json().catch(() => ({})), `Extending failed: ${res.status}`));
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({})) as { code?: string; grantCode?: string; retryAfterSeconds?: number };
+      throw new MandateSignError(asErrorMessage(body, `Extending failed: ${res.status}`), body.grantCode ?? body.code, res.status, undefined, undefined, undefined, typeof body.retryAfterSeconds === 'number' ? body.retryAfterSeconds : undefined);
+    }
   }
 
   async pushGateContent(data: {

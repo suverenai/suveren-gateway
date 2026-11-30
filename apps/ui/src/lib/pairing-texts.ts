@@ -12,7 +12,7 @@
  *
  * Pure: no React, no network.
  */
-import { textForCode } from './device-texts';
+import { PW, textForCode } from './device-texts';
 import { SP, SHARED_ERRORS, whenText } from '@suveren/approval-card/lib/pairing-texts';
 import { liveTexts } from '@suveren/approval-card/lib/as-host';
 
@@ -127,6 +127,10 @@ const ERRORS: Record<string, string> = liveTexts({
   no_user_verification: 'The phone did not ask for a touch. Nothing was added.', // DRAFT
   helper_unavailable: 'This computer cannot ask for your touch right now. Nothing changed.', // DRAFT
   no_biometry: 'This computer has no Touch ID. Nothing changed.', // DRAFT
+  // A computer without Touch ID gives its check with the unlock password: the pairing stays in its step, so it can be typed again.
+  check_password_required: PW.required, // TEXT PENDING
+  wrong_password: PW.wrong, // TEXT PENDING
+  too_many_attempts: 'Too many tries. Wait a few minutes, then try again.', // TEXT PENDING
 });
 
 export function pairingErrorText(code: string | undefined): string {

@@ -7,7 +7,7 @@
 
 import { Driver } from './driver';
 import type { DeviceClient } from './device-client';
-import { textForCode } from './device-texts';
+import { PW, textForCode } from './device-texts';
 
 export interface ResetState {
   pending: { id: string; effectiveAt: number } | null;
@@ -30,13 +30,15 @@ export class ResetDriver extends Driver<ResetState> {
     this.set({ ...this.state, pending: p ? { id: p.id, effectiveAt: p.effectiveAt } : null, ...(p ? { cancelled: false } : {}) });
   }
 
-  async cancel(): Promise<void> {
+  /** `password`: only where this computer's check is the unlock password; the alarm then stays, with the reason, when it is refused. */
+  async cancel(password?: string): Promise<void> {
     const p = this.state.pending;
     if (!p || this.state.busy) return;
+    if (password !== undefined && !password) { this.set({ ...this.state, error: PW.required }); return; }
     this.set({ ...this.state, busy: true, error: undefined });
-    const r = await this.client.identityResetCancel(p.id);
+    const r = await this.client.identityResetCancel(p.id, password);
     if (!r.ok) {
-      this.set({ ...this.state, busy: false, error: textForCode(r.code, { screen: 'general', retryAfterSeconds: r.retryAfterSeconds }) });
+      this.set({ ...this.state, busy: false, error: textForCode(r.code, { screen: 'general', retryAfterSeconds: r.retryAfterSeconds, ...(password !== undefined ? { check: 'password' as const } : {}) }) });
       return;
     }
     this.set({ pending: null, busy: false, cancelled: true });

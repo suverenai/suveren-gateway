@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { deviceClient } from '../../lib/device-client';
-import { DRAFT, T, textForCode } from '../../lib/device-texts';
+import { DRAFT, PW, T, textForCode } from '../../lib/device-texts';
+import { canAddCheckKey, checkModesOf } from '../../lib/check-modes';
 import { PT } from '../../lib/pairing-texts';
 import { useAuth } from '../../contexts/AuthContext';
 import { Notice } from '@suveren/approval-card/components/DeviceFrame';
@@ -118,17 +119,21 @@ function TouchUnlockSection() {
 /** A computer set up without Touch ID cannot give mandates: offer to turn Touch ID on for approvals (recovery code + email link). */
 function AddCheckKeySection() {
   const [show, setShow] = useState(false);
+  const [byPassword, setByPassword] = useState(false);
   useEffect(() => {
-    void deviceClient.platformCapabilities().then(r => setShow(r.ok && r.data.available === true && r.data.checkKey === false));
+    void deviceClient.platformCapabilities().then(r => {
+      setShow(r.ok && canAddCheckKey(r.data));
+      setByPassword(r.ok && checkModesOf(r.data).newCheckWith === 'password');
+    });
   }, []);
   if (!show) return null;
   return (
     <div className="ob-part su-row" data-testid="addcheck-section">
       <div>
-        <h3 className="ob-title">{DRAFT.addCheckTitle}</h3>
-        <p className="ob-one">{DRAFT.addCheckCardBody}</p>
+        <h3 className="ob-title">{byPassword ? PW.addCheckTitle : DRAFT.addCheckTitle}</h3>
+        <p className="ob-one">{byPassword ? PW.addCheckCardBody : DRAFT.addCheckCardBody}</p>
       </div>
-      <div className="ob-btns"><Link className="ob-btn is-solid" to="/device-check-key">{DRAFT.addCheckButton}</Link></div>
+      <div className="ob-btns"><Link className="ob-btn is-solid" to="/device-check-key">{byPassword ? PW.addCheckButton : DRAFT.addCheckButton}</Link></div>
     </div>
   );
 }

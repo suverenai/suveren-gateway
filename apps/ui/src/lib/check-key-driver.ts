@@ -11,6 +11,8 @@ import { textForCode } from './device-texts';
 export type CheckKeyState =
   | { step: 'form'; busy: boolean; error?: string }
   | { step: 'touch-key' }
+  /** A password check: the request is on its way (no touch to wait for). */
+  | { step: 'waiting-start' }
   | { step: 'waiting'; recoveryId: string; confirmCode: string; error?: string }
   | { step: 'finishing' }
   | { step: 'touch-unlock' }
@@ -19,6 +21,8 @@ export type CheckKeyState =
 export interface CheckKeyDeps {
   client: Pick<DeviceClient, 'checkKeySubmit' | 'checkKeyStatus' | 'checkKeyFinish' | 'recoverCancel' | 'platformCapabilities' | 'enablePlatform'>;
   open: (url: string) => void;
+  /** The check made here is the unlock password typed again (`newCheckWith === 'password'`): it is sent with the recovery code, and no Touch ID unlock follows. */
+  passwordCheck?: boolean;
 }
 
 export class CheckKeyDriver extends Driver<CheckKeyState> {
@@ -33,15 +37,16 @@ export class CheckKeyDriver extends Driver<CheckKeyState> {
   dispose(): void { this.password = null; }
 
   private text(r: Result<unknown>): string {
-    return r.ok ? '' : textForCode(r.code, { screen: 'recover', retryAfterSeconds: r.retryAfterSeconds });
+    return r.ok ? '' : textForCode(r.code, { screen: 'recover', retryAfterSeconds: r.retryAfterSeconds, ...(this.d.passwordCheck ? { check: 'password' as const } : {}) });
   }
 
   async submit(code: string, password: string): Promise<void> {
     const st = this.state;
     if (st.step !== 'form' || st.busy || !code.trim() || !password) return;
     this.password = password;
-    this.set({ step: 'touch-key' });
-    const r = await this.d.client.checkKeySubmit(code.trim());
+    this.set({ step: this.d.passwordCheck ? 'waiting-start' : 'touch-key' });
+    // The password check carries the password in this one request; the Touch ID path sends the code alone, as before.
+    const r = this.d.passwordCheck ? await this.d.client.checkKeySubmit(code.trim(), password) : await this.d.client.checkKeySubmit(code.trim());
     if (!r.ok) { this.password = null; this.set({ step: 'form', busy: false, error: this.text(r) }); return; }
     this.handedOff(r.data);
   }
@@ -86,7 +91,7 @@ export class CheckKeyDriver extends Driver<CheckKeyState> {
     const password = this.password;
     this.password = null;
     let unlockOn = false;
-    if (password) {
+    if (password && !this.d.passwordCheck) {
       const caps = await this.d.client.platformCapabilities();
       if (caps.ok && caps.data.unlockEnabled) unlockOn = true;
       else if (caps.ok && caps.data.available === true) {

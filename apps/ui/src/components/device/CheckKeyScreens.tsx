@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { DRAFT, T } from '../../lib/device-texts';
+import { DRAFT, PW, T } from '../../lib/device-texts';
 import { deviceClient, type DeviceClient } from '../../lib/device-client';
 import { CheckKeyDriver, type CheckKeyState } from '../../lib/check-key-driver';
 import { CodeInput, DeviceScreen, Notice, useDriver } from './DeviceScreen';
 import { ShellSkeleton } from './NextPageSkeleton';
+import { useCheckModes } from '../../lib/use-check-modes';
+import { usePasswordInput } from './PasswordField';
 
 export interface CheckKeyScreenProps {
   state: CheckKeyState;
@@ -12,18 +14,21 @@ export interface CheckKeyScreenProps {
   onCancel: () => void;
   onBack: () => void;
   onDone: () => void;
+  /** This computer's check is the unlock password typed again (no Touch ID): other words, no touch steps. */
+  passwordCheck?: boolean;
 }
 
 /** Turn on Touch ID for approvals on a computer set up without it: recovery code + unlock password, touch, email link, touch. */
 export function CheckKeyScreen(p: CheckKeyScreenProps) {
   const [code, setCode] = useState('');
-  const [password, setPassword] = useState('');
+  const pw = usePasswordInput();
   const st = p.state;
+  const byPw = p.passwordCheck === true;
   switch (st.step) {
     case 'form':
       return (
-        <DeviceScreen title={DRAFT.addCheckTitle}>
-          <p>{DRAFT.addCheckWhy}</p>
+        <DeviceScreen title={byPw ? PW.addCheckTitle : DRAFT.addCheckTitle}>
+          <p>{byPw ? PW.addCheckWhy : DRAFT.addCheckWhy}</p>
           {st.error && <Notice kind="error">{st.error}</Notice>}
           <div className="form-group">
             <label className="form-label" htmlFor="addcheck-code">{DRAFT.recoverCodeLabel}</label>
@@ -33,14 +38,16 @@ export function CheckKeyScreen(p: CheckKeyScreenProps) {
           <div className="form-group" style={{ marginBottom: '1.5rem' }}>
             <label className="form-label" htmlFor="addcheck-password">{T.passwordLabel}</label>
             <input id="addcheck-password" className="form-input" type="password" autoComplete="current-password"
-              value={password} onChange={e => setPassword(e.target.value)} disabled={st.busy} />
-            <div className="form-hint">{DRAFT.addCheckPasswordHint}</div>
+              value={pw.value} onChange={e => pw.set(e.target.value)} disabled={st.busy} />
+            <div className="form-hint">{byPw ? PW.addCheckPasswordHint : DRAFT.addCheckPasswordHint}</div>
           </div>
           <button className="btn btn-primary btn-full btn-lg" data-testid="addcheck-submit"
-            onClick={() => p.onSubmit(code, password)} disabled={st.busy || !code.trim() || !password}>{DRAFT.addCheckButton}</button>
+            onClick={() => p.onSubmit(code, pw.take())} disabled={st.busy || !code.trim() || !pw.value}>{byPw ? PW.addCheckButton : DRAFT.addCheckButton}</button>
           <button className="btn btn-ghost btn-full" onClick={p.onBack}>{DRAFT.recoverBack}</button>
         </DeviceScreen>
       );
+    case 'waiting-start':
+      return <DeviceScreen title={PW.addCheckTitle}><Notice kind="info">{DRAFT.loading}</Notice></DeviceScreen>;
     case 'touch-key':
       return <DeviceScreen title={DRAFT.addCheckTitle}><Notice kind="info">{DRAFT.touchCheckKeyWaiting}</Notice></DeviceScreen>;
     case 'waiting':
@@ -61,7 +68,7 @@ export function CheckKeyScreen(p: CheckKeyScreenProps) {
     case 'done':
       return (
         <DeviceScreen title={DRAFT.addCheckTitle}>
-          <Notice kind="success">{st.unlockOn ? DRAFT.addCheckDone : DRAFT.addCheckDoneNoUnlock}</Notice>
+          <Notice kind="success">{byPw ? PW.addCheckDone : st.unlockOn ? DRAFT.addCheckDone : DRAFT.addCheckDoneNoUnlock}</Notice>
           <button className="btn btn-primary btn-full btn-lg" data-testid="addcheck-done" onClick={p.onDone}>{T.connectedContinue}</button>
         </DeviceScreen>
       );
@@ -70,7 +77,10 @@ export function CheckKeyScreen(p: CheckKeyScreenProps) {
 
 export function CheckKeyPage({ client = deviceClient }: { client?: DeviceClient }) {
   const navigate = useNavigate();
-  const driver = useMemo(() => new CheckKeyDriver({ client, open: url => { window.open(url, '_blank', 'noopener'); } }), [client]);
+  // Asked of the gateway before the form can be used: a password computer's driver sends the password with the code.
+  const modes = useCheckModes(client);
+  const passwordCheck = modes?.newCheckWith === 'password';
+  const driver = useMemo(() => new CheckKeyDriver({ client, passwordCheck, open: url => { window.open(url, '_blank', 'noopener'); } }), [client, passwordCheck]);
   const state = useDriver(driver);
   useEffect(() => () => driver.dispose(), [driver]);
   useEffect(() => {
@@ -80,7 +90,8 @@ export function CheckKeyPage({ client = deviceClient }: { client?: DeviceClient 
   }, [state.step, driver]);
   return (
     <CheckKeyScreen
-      state={state}
+      state={modes ? state : { step: 'finishing' }}
+      passwordCheck={passwordCheck}
       onSubmit={(c, pw) => void driver.submit(c, pw)}
       onCancel={() => void driver.cancel()}
       // In the app, not a page load: a load would drop the page session held in memory.

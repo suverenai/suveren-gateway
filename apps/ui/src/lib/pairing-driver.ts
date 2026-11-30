@@ -10,7 +10,7 @@
 import { Driver } from './driver';
 import { DeviceClient, type PairingView, type Result } from './device-client';
 import { pairingErrorText } from './pairing-texts';
-import { textForCode } from './device-texts';
+import { PASSWORD_CHECK_CODES, passwordCheckText, textForCode } from './device-texts';
 
 export type PairingFlow = 'admit' | 'join';
 
@@ -45,6 +45,8 @@ export class PairingDriver extends Driver<PairingUiState> {
   }
 
   private words(code: string, retryAfterSeconds?: number): string {
+    // The three codes of a check by password carry the wait the gateway named.
+    if (PASSWORD_CHECK_CODES.includes(code)) return passwordCheckText(code, retryAfterSeconds);
     // Pairing codes have their own words; the rest are the device-key texts' (locked, session closed, Touch ID, suveren.ai).
     const own = pairingErrorText(code);
     return own === textForCode(undefined) ? textForCode(code, { screen: 'general', retryAfterSeconds }) : own;
@@ -102,17 +104,18 @@ export class PairingDriver extends Driver<PairingUiState> {
   }
 
   /** "Add a phone": the person tapped a code. The control plane asks for the touch before it answers. */
-  async choose(code: string): Promise<void> {
+  async choose(code: string, password?: string): Promise<void> {
     if (this.state.busy) return;
     this.set({ ...this.state, busy: true, error: undefined });
-    this.take(await this.d.client.admitChoose(code));
+    // A refused password comes back as an error and the view stays at `choose`, so the person can retype it.
+    this.take(await this.d.client.admitChoose(code, password));
   }
 
   /** "Add this computer": the person read the account and named this computer. */
-  async confirm(label: string): Promise<void> {
+  async confirm(label: string, password?: string): Promise<void> {
     if (this.state.busy) return;
     this.set({ ...this.state, busy: true, error: undefined });
-    this.take(await this.d.client.joinConfirm(label));
+    this.take(await this.d.client.joinConfirm(label, password));
   }
 
   /** Cancelled only once the control plane says so: it forgets the pairing and, for an admitter, tells the phone. */
