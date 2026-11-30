@@ -5,6 +5,7 @@
 //
 // Debug builds only (`go build -tags debug`; tests, never shipped): --backend software, --allow-any-caller,
 // --allowed-callers <file>. A release build reads allowed-callers.json beside its own .exe and nothing else.
+// Debug builds for Windows also have `measure` (measure_windows.go): a step-by-step check of Windows Hello keys.
 // SUVEREN_HELPER_NO_PROMPT=1 makes every person-check fail with interaction_required (it only restricts).
 package main
 
@@ -36,6 +37,9 @@ func emit(w *bufio.Writer, o map[string]any) {
 
 func main() {
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "measure" {
+		os.Exit(runMeasure(args[1:])) // DEBUG builds for Windows only (measure_windows.go)
+	}
 	if len(args) == 0 || args[0] != "serve" {
 		logf("usage: suveren-unlock-helper serve")
 		os.Exit(64)

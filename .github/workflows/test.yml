@@ -145,8 +145,9 @@ jobs:
   #   - the control plane's route tests with the real debug helper in place of the Swift one,
   #   - the RELEASE helper started by the control plane's own code with the real hash check and caller check
   #     (platform-release-helper-windows.test.ts), and the bundle's refusal of a debug helper.
-  # Windows Hello is NOT tested: a runner has no Hello and no usable TPM, and the release helper keeps the TPM path
-  # switched off until it is measured on real hardware. It must say "no secure hardware" here, and that is checked.
+  # Windows Hello is NOT tested: a runner has no Hello PIN. The release helper (Windows Hello keys, DESIGN.md 8.2) must
+  # say "no secure hardware" here, and that is checked. The helpers built here are uploaded (artifact
+  # `windows-unlock-helper`, 7 days) so the debug build's `measure` command can be run on a real Windows machine.
   windows-helper:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -192,6 +193,16 @@ jobs:
         run: |
           node build.mjs dist
           CONFIG=debug node build.mjs dist-debug
+
+      - name: Upload the helpers (release, and debug with `measure`) for a run on a real Windows machine
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-unlock-helper
+          path: |
+            suveren-gateway/packages/unlock-helper/windows/dist
+            suveren-gateway/packages/unlock-helper/windows/dist-debug
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Helper client tests (real debug helper)
         working-directory: suveren-gateway/packages/unlock-helper

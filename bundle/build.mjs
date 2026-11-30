@@ -119,7 +119,7 @@ if (withHelper) {
   console.log('[bundle] ✓ native helper (Suveren.app) included');
 }
 // Windows: helper/windows-<arch>/suveren-unlock-helper.exe, its hashes in the control plane's folder (not beside it).
-// Until Windows Hello is measured (DESIGN.md section 8) this helper says "no secure hardware" and the password stays.
+// It holds the unlock wrap key behind Windows Hello (DESIGN.md section 8.2); a computer without Hello keeps the password.
 if (withWindowsHelper) {
   for (const arch of WINDOWS_ARCHS) {
     cpSync(join(WINDOWS_HELPER_BUILT, `windows-${arch}`, 'suveren-unlock-helper.exe'), join(OUT, 'helper', `windows-${arch}`, 'suveren-unlock-helper.exe'));
