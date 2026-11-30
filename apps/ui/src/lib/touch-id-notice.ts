@@ -12,7 +12,7 @@ import type { PlatformCapabilities } from './device-client';
 export const BROKEN_HELPER_REASONS: ReadonlySet<string> = new Set(['helper_not_installed', 'helper_modified', 'helper_failed']);
 
 export const TOUCH_ID_HELPER_MISSING =
-  'Touch ID is not available: the Suveren Touch ID program is missing or damaged. Reinstall the Suveren Gateway to use it.'; // DRAFT 2026-11-30
+  'Touch ID is not available: the Suveren Touch ID program is missing or damaged. Reinstall the Suveren Gateway to use it.'; // approved 2026-11-30
 
 /**
  * Is this page on a Mac? The gateway page is served on this computer's loopback only, so the browser runs on the same

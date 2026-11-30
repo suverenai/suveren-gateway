@@ -5,10 +5,10 @@
  */
 
 export const TEAM_INVITE = {
-  label: 'Invite code', // DRAFT 2026-11-30
-  hint: 'Give this code to a person who should join this team.', // DRAFT 2026-11-30
-  copy: 'Copy', // DRAFT 2026-11-30
-  copied: 'Copied', // DRAFT 2026-11-30
+  label: 'Invite code', // approved 2026-11-30
+  hint: 'Give this code to a person who should join this team.', // approved 2026-11-30
+  copy: 'Copy', // approved 2026-11-30
+  copied: 'Copied', // approved 2026-11-30
 } as const;
 
 /**
