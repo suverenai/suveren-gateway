@@ -124,7 +124,7 @@ export class DeviceClient {
   passwordStatus() { return this.go<PasswordStatus>('/auth/password/status'); }
   platformStatus() { return this.go<PlatformStatus>('/auth/platform/status'); }
   /** Is the gateway itself (its vault) open? `/health` answers without a session (DEC-95: the unlock screen's reason). */
-  vaultState() { return this.go<{ vaultUnlocked?: boolean }>('/health'); }
+  vaultState() { return this.go<{ vaultUnlocked?: boolean; lockedThisRun?: boolean }>('/health'); }
 
   // Password and unlock
   setPassword(apiKey: string, password: string) {

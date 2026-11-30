@@ -99,8 +99,9 @@ export function StartPage() {
       <p>{T.connectHow}</p>
       {st.error && <Notice kind="error">{st.error}</Notice>}
       <button className="btn btn-primary btn-full btn-lg" onClick={() => void connect()} disabled={st.busy}>{T.connectButton}</button>
-      {/* The ordinary sign-in stays reachable (a gateway being moved over, or a set-up that was cut short). */}
-      <button className="btn btn-ghost btn-full" onClick={() => navigate(`/login?${ACCOUNT_KEY_PARAM}`, { replace: true })} disabled={st.busy}>{DRAFT.startUseAccountKey}</button>
+      {/* No account-key link here (approved copy B6): this page is offered only on a pristine vault (vault.isPristine:
+          no unlock password, no API-key verifier, nothing stored). A gateway from before device keys has a vault with a
+          verifier and no password, so it never comes here: it goes straight to the account-key sign-in (LoginOrStart). */}
     </DeviceScreen>
   );
 }
@@ -113,7 +114,7 @@ export function StartPage() {
  */
 export function LoginOrStart({ switchOn, children }: { switchOn: boolean; children: ReactNode }) {
   const navigate = useNavigate();
-  // `/login?account-key` (the start page's "Sign in with an account key instead") stays on the ordinary sign-in.
+  // `/login?account-key` stays on the ordinary sign-in (a typed address; the start page no longer links to it).
   const wantsAccountKey = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has(ACCOUNT_KEY_PARAM);
   const [decided, setDecided] = useState(!switchOn || wantsAccountKey);
   useEffect(() => {

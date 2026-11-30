@@ -184,11 +184,14 @@ describe('where "Add this computer" is offered', () => {
     activeGroup: null, activeDomain: '', groups: [], setActiveContext: () => {}, refreshGroups: async () => {},
   });
 
-  it('on the screen of a computer that is not set up, between Sign In and the recovery code', () => {
+  it('on the screen of a computer that is not set up: Connect first, then add this computer, the recovery code, and the API key last (B7)', () => {
     const h = renderToStaticMarkup(<MemoryRouter><AuthContext.Provider value={auth()}><NotSetUpScreen /></AuthContext.Provider></MemoryRouter>);
     const t = text(h);
     expect(t).toContain(PT.addComputerLink);
-    expect(h.indexOf('Sign In')).toBeLessThan(h.indexOf(PT.addComputerLink));
+    expect(h).toMatch(/class="btn btn-primary btn-full btn-lg"[^>]*>Connect</);
+    expect(h.indexOf('>Connect<')).toBeLessThan(h.indexOf(PT.addComputerLink));
+    expect(h.indexOf(PT.addComputerLink)).toBeLessThan(h.indexOf('Sign in with an API key instead'));
+    expect(t).not.toContain('Sign In');
   });
 });
 

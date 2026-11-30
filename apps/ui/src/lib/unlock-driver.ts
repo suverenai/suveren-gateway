@@ -27,6 +27,8 @@ export interface UnlockState {
   /** DEC-98: the screen knows whether Touch ID is on and why the page is locked. Until then it shows its skeleton, so
    *  the Touch ID button and the reason never pop in after the first paint. */
   ready: boolean;
+  /** The gateway was locked while it ran (a Logout, an ended session), not just started: "the gateway is locked", not "the computer restarted". */
+  lockedThisRun?: boolean;
 }
 
 export interface UnlockDeps {
@@ -50,7 +52,9 @@ export class UnlockDriver extends Driver<UnlockState> {
     // one, an OPEN vault means only this page lost its session (a reload, a new tab), never "the computer restarted";
     // a locked vault (or no answer) keeps the restart text.
     const pageOnly = !this.state.notice && v.ok && v.data?.vaultUnlocked === true;
-    this.set({ ...this.state, ready: true, touchAvailable: r.ok && r.data.unlockEnabled === true, ...(pageOnly ? { notice: T.pageNeedsUnlock } : {}) });
+    // Approved copy B3: the restart sentence only when the gateway has not been locked since it started.
+    const lockedThisRun = v.ok && v.data?.vaultUnlocked === false && v.data.lockedThisRun === true;
+    this.set({ ...this.state, ready: true, touchAvailable: r.ok && r.data.unlockEnabled === true, ...(pageOnly ? { notice: T.pageNeedsUnlock } : {}), ...(lockedThisRun ? { lockedThisRun } : {}) });
   }
 
   async withPassword(password: string): Promise<void> {

@@ -203,6 +203,15 @@ describe('unlock (screen 4)', () => {
     const u = new UnlockDriver(deps(client).d);
     await u.init();
     expect(u.get().notice).toBeUndefined();   // the screen then shows T.unlockWhy, the restart text
+    expect(u.get().lockedThisRun).toBeUndefined();
+  });
+
+  it('B3: a gateway locked while it ran (a Logout) says "the gateway is locked", not the restart', async () => {
+    const { client } = fakeClient({ '/auth/platform/status': { body: { unlockEnabled: false } }, '/health': { body: { status: 'ok', vaultUnlocked: false, lockedThisRun: true } } });
+    const u = new UnlockDriver(deps(client).d);
+    await u.init();
+    expect(u.get().notice).toBeUndefined();
+    expect(u.get().lockedThisRun).toBe(true);
   });
 
   it('DEC-95: a session-end reason (idle, lock, sleep) stays, even with the gateway still running', async () => {

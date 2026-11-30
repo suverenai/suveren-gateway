@@ -23,7 +23,7 @@ export const PASSKEY_TEXT = liveTexts({
   // DRAFT
   before: 'Approve before',
   // DRAFT
-  what: 'With this passkey you sign in to your dashboard without your API key. It works as long as this device stays one of your devices.',
+  what: 'With this passkey you sign in to your suveren.ai dashboard without typing a password. It works as long as this device stays one of your devices.',
   // DRAFT
   button: 'Approve with your touch',
   // DRAFT

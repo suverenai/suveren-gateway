@@ -2,7 +2,7 @@ import { createContext, useContext, useState, useCallback, useEffect, useRef, ty
 import { setAsHost } from '@suveren/approval-card/lib/as-host';
 import { spClient, deviceDecisionsFromHealth, SESSION_GONE_EVENT, sessionEvents, type SessionGoneDetail, type SPUser, type SPGroup, type GroupMember, type PendingJoinRequest } from '../lib/sp-client';
 import { deviceClient } from '../lib/device-client';
-import { accessFromProbe, LEGACY, type Access, type AccessState } from '../lib/access';
+import { accessFromProbe, LEGACY, sessionLockedText, RESTARTED_OR_ENDED, type Access, type AccessState } from '../lib/access';
 
 export type GatewayMode = 'personal' | 'team';
 
@@ -69,7 +69,7 @@ export interface AuthContextValue {
    * would use is itself now invalid) and surfaces `message` as the reason
    * so the sign-in screen can explain why the user landed there.
    */
-  handleSessionLocked: (message?: string) => void;
+  handleSessionLocked: (message?: string, reason?: string) => void;
 
   // Kept for backward compat — components that haven't been updated yet
   /** @deprecated Use group */
@@ -264,7 +264,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setError('');
   }, []);
 
-  const handleSessionLocked = useCallback((message?: string) => {
+  // Read when the lock arrives, not when the callback was made (the access probe answers after mount).
+  const deviceKeysOn = useRef(LEGACY.switchOn);
+  deviceKeysOn.current = accessState?.switchOn ?? LEGACY.switchOn;
+  const handleSessionLocked = useCallback((message?: string, reason?: string) => {
     spClient.clearApiKey();
     spClient.setSessionToken(null);
     setPageSessionOpen(false);
@@ -277,7 +280,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setActiveMembership(null);
     setPendingRequest(null);
     setMode('personal');
-    setError(message ?? 'Your sign-in ended after 30 days or was revoked. Sign in again.');
+    setError(sessionLockedText(deviceKeysOn.current, message, reason));
   }, []);
 
   // The gateway stopped accepting this tab's session (restart → vault locked,
@@ -305,7 +308,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (!hasApiKey.current) return;
-      handleSessionLocked('The gateway restarted or your sign-in ended. Sign in to unlock it.');
+      handleSessionLocked(RESTARTED_OR_ENDED);
     };
     sessionEvents.addEventListener(SESSION_GONE_EVENT, onGone);
     return () => sessionEvents.removeEventListener(SESSION_GONE_EVENT, onGone);

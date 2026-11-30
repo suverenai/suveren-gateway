@@ -43,7 +43,7 @@ export const PT = liveTexts({
   // ─── Add a phone (this computer admits) ───────────────────────────────────────
   addPhoneTitle: 'Add a phone', // DRAFT
   // Changes when D2 ships (the phone approves): today the phone only reads, so "you approve or reject them here" is true; after D2 it is not.
-  addPhoneIntro: 'The Suveren app on your phone becomes one of your devices. For now you read requests there. You approve or reject them here.', // DRAFT (= P.joinIntro, from the other side)
+  addPhoneIntro: 'The Suveren app on your phone becomes one of your devices. You can read requests there and approve or reject them.', // approved 2026-11-30 (B1)
   addPhoneShow: 'Show the code', // DRAFT
   addPhoneScan: 'On your phone, open the Suveren app, choose Add this phone to my account, and scan this code.', // DRAFT (= P.welcomeJoin); the sentence of a server that names no phone app address (see addPhoneScanText)
   addPhoneQrLabel: 'Code to add a phone', // DRAFT (the picture's text for a screen reader)

@@ -13,13 +13,15 @@
  *
  *  2. Overpromise. Autostart keeps the PROCESS alive; it cannot unlock the
  *     vault. After a reboot the gateway comes back LOCKED and the agent has no
- *     authority until someone enters their API key. If the switch does not say
+ *     authority until someone unlocks it. If the switch does not say
  *     that plainly it becomes a promise the product does not keep — worse than
  *     not offering it.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { spClient } from '../lib/sp-client';
 import { ObTypeLine, ObFold } from './ObjectCard';
+import { useAuth } from '../contexts/AuthContext';
+import { unlockWith } from '../../../../bundle/lib/unlock-words.mjs';
 
 interface AutostartState {
   supported: boolean;
@@ -36,6 +38,8 @@ const PLATFORM_MECHANISM: Record<string, string> = {
 };
 
 export function AutostartToggle() {
+  // Device keys with an unlock password: the person unlocks with it (or Touch ID on a Mac); otherwise the API key, as before.
+  const { deviceKeysSwitch, passwordSet } = useAuth();
   const [state, setState] = useState<AutostartState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -124,11 +128,19 @@ export function AutostartToggle() {
         // credentials — saying so here is what stops "keep running" from
         // reading as "keep working".
         <ObFold title="What happens after a restart" summary="takes effect at your next login">
-          <p>
-            Turning this on doesn't interrupt the gateway you're using — it takes effect at your
-            next login. After any restart Suveren comes back <strong>locked</strong>: you enter your
-            API key once to unlock it, because nothing stored on this machine can unlock it for you.
-          </p>
+          {deviceKeysSwitch && passwordSet ? (
+            <p>
+              Turning this on doesn't interrupt the gateway you're using — it takes effect at your
+              next login. After any restart the Suveren Gateway comes back <strong>locked</strong>: you
+              unlock it with {unlockWith(state.platform)}, because nothing stored on this computer can unlock it for you.
+            </p>
+          ) : (
+            <p>
+              Turning this on doesn't interrupt the gateway you're using — it takes effect at your
+              next login. After any restart Suveren comes back <strong>locked</strong>: you enter your
+              API key once to unlock it, because nothing stored on this machine can unlock it for you.
+            </p>
+          )}
         </ObFold>
       )}
 

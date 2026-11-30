@@ -169,20 +169,23 @@ export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) 
 }
 
 /**
- * A password gateway whose computer has no device key yet, after the unlock: the person signs in with the account
- * key (today's sign-in, inside the page session) or, on a computer that is not set up, uses the recovery code.
+ * A password gateway whose computer has no device key yet, after the unlock: the person connects it to the account
+ * (the set-up of this computer, Connect first), or adds it from a device they have, or uses the recovery code. The
+ * account-key sign-in (today's, inside the page session) stays behind "Sign in with an API key instead" (approved copy B7).
  */
 export function NotSetUpScreen() {
-  const [view, setView] = useState<'choose' | 'key' | 'recover' | 'add'>('choose');
+  const [view, setView] = useState<'choose' | 'connect' | 'key' | 'recover' | 'add'>('choose');
+  if (view === 'connect') return <SetupPage />;
   if (view === 'key') return <LoginPage />;
   if (view === 'recover') return <RecoverPage kind="reset" onBack={() => setView('choose')} />;
   if (view === 'add') return <AddThisComputer onBack={() => setView('choose')} />;
   return (
     <DeviceScreen title={T.unlockTitle}>
       <Notice kind="info">{T.deviceNotSetUp}</Notice>
-      <button className="btn btn-primary btn-full btn-lg" onClick={() => setView('key')}>Sign In</button>
+      <button className="btn btn-primary btn-full btn-lg" onClick={() => setView('connect')}>{T.connectButton}</button>
       <button className="btn btn-secondary btn-full" onClick={() => setView('add')}>{PT.addComputerLink}</button>
       <button className="btn btn-ghost btn-full" onClick={() => setView('recover')}>{DRAFT.recoverLink}</button>
+      <button className="btn btn-ghost btn-full" onClick={() => setView('key')}>{T.useApiKeyInstead}</button>
     </DeviceScreen>
   );
 }

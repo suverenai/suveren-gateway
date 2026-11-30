@@ -229,3 +229,23 @@ describe('access: which way in', () => {
     expect(sessionEndText(null)).toBeNull();
   });
 });
+
+describe('B4: the sign-in page line after the gateway locked itself (approved 2026-11-30)', () => {
+  it('device keys on: the existing T.locked instead of "sign in again"', async () => {
+    const { sessionLockedText, SIGN_IN_ENDED, RESTARTED_OR_ENDED } = await import('./access');
+    expect(sessionLockedText(true, SIGN_IN_ENDED, 'expired')).toBe(T.locked);
+    expect(sessionLockedText(true, undefined)).toBe(T.locked);
+    expect(sessionLockedText(true, RESTARTED_OR_ENDED)).toBe(T.locked);
+  });
+  it('device keys on, another reason (a key mismatch): the gateway\'s own message stays', async () => {
+    const { sessionLockedText } = await import('./access');
+    expect(sessionLockedText(true, 'The Authority Server key changed.', 'as-key-mismatch')).toBe('The Authority Server key changed.');
+  });
+  it('device keys off: unchanged', async () => {
+    const { sessionLockedText, SIGN_IN_ENDED, RESTARTED_OR_ENDED } = await import('./access');
+    expect(SIGN_IN_ENDED).toBe('Your sign-in ended after 30 days or was revoked. Sign in again.');
+    expect(sessionLockedText(false, undefined)).toBe(SIGN_IN_ENDED);
+    expect(sessionLockedText(false, SIGN_IN_ENDED, 'expired')).toBe(SIGN_IN_ENDED);
+    expect(sessionLockedText(false, RESTARTED_OR_ENDED)).toBe('The gateway restarted or your sign-in ended. Sign in to unlock it.');
+  });
+});

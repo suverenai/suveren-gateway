@@ -42,7 +42,7 @@ export const T = liveTexts({
   // Screen 2b-2f: Connect
   connectTitle: 'Connect this computer to your Suveren account', // 52
   connectWhy: 'This gateway is not yet connected to your account. This step connects it. You do it once on every computer.', // 106
-  connectHow: 'The button opens suveren.ai in your browser. Enter your email there and open the link we send you. Then come back to this page.', // 53
+  connectHow: 'The button opens suveren.ai in your browser. Enter your email there and open the link we send you. Then press Connect there and come back to this page.', // 53 (approved 2026-11-30, B5)
   connectButton: 'Connect', // 54
   connectBadStart: 'Connect does not work with the way this gateway was started. Ask whoever set it up.', // 56
   connectWaiting: 'Finish in the browser window that just opened. This page goes on by itself.', // 57
@@ -78,8 +78,14 @@ export const T = liveTexts({
 
   // Screen 4: unlock
   unlockTitle: 'Unlock the gateway', // 12
-  unlockWhy: 'The computer restarted, so the gateway is locked. Your AI cannot work until you open it. Type your password.', // 13
+  unlockWhy: 'The computer restarted, so the gateway is locked. Your AI cannot work until you unlock it.', // 13 (approved 2026-11-30, B3)
+  /** After a Logout or another lock while the gateway ran (approved 2026-11-30, B3). */
+  unlockWhyLocked: 'The gateway is locked. Your AI cannot work until you unlock it.',
   unlockButton: 'Unlock', // 14
+  /** The button after a failed device sign-in (approved 2026-11-30, B8). */
+  unlockRetry: 'Try again',
+  /** The account-key sign-in behind Connect, on a gateway with a password but no device key yet (approved 2026-11-30, B7; the same words as suveren.ai). */
+  useApiKeyInstead: 'Sign in with an API key instead',
   unlockSigningIn: 'Signing in to your account...', // 16
   unlockTouchButton: 'Unlock with Touch ID', // 18
   unlockOr: 'or', // 19
@@ -171,7 +177,6 @@ export const DRAFT = liveTexts({
   // DEC-93: the first screen of a gateway nobody has used yet (no account key)
   startTitle: 'Connect to your Suveren account', // DRAFT
   startWhy: 'This gateway is new. Connect it to your Suveren account first; then you set an unlock password.', // DRAFT
-  startUseAccountKey: 'Sign in with an account key instead', // DRAFT
 
   touchSetupSkipped: 'Touch ID was not turned on. You can turn it on later under Settings.', // DRAFT
   // Turn on Touch ID for approvals on a computer set up without it (a root-signed `set`): recovery code + email link, then two touches.

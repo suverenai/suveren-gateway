@@ -85,6 +85,13 @@ describe('screen 4: unlock', () => {
     expect(t).not.toContain(T.unlockTouchButton);
     expect(t).toContain(T.sessionClosed);
   });
+  it('B3: the restart sentence, or after a lock while it ran the plain locked sentence (approved 2026-11-30)', () => {
+    expect(T.unlockWhy).toBe('The computer restarted, so the gateway is locked. Your AI cannot work until you unlock it.');
+    expect(T.unlockWhyLocked).toBe('The gateway is locked. Your AI cannot work until you unlock it.');
+    const after = text(render({ lockedThisRun: true }));
+    expect(after).toContain(T.unlockWhyLocked);
+    expect(after).not.toContain(T.unlockWhy);
+  });
   it('every reason the page closed is shown instead of the why', () => {
     for (const n of [T.sessionIdle, T.sessionLong, T.sessionClosed, T.locked]) {
       const t = text(render({ notice: n }));
@@ -104,8 +111,12 @@ describe('screen 4: unlock', () => {
     expect(s).not.toContain(T.unlockTitle);
     expect(s).not.toContain(T.unlockSigningIn);
     expect(s).not.toContain(T.passwordLabel);
-    const f = text(render({ phase: 'sign-in-failed', error: T.deviceRemoved }));
-    expect(f).toContain(T.deviceRemoved); expect(f).toContain(T.unlockButton);
+    const fh = render({ phase: 'sign-in-failed', error: T.deviceRemoved });
+    const f = text(fh);
+    // B8: after a failed device sign-in the button says what it does: try again (approved 2026-11-30).
+    expect(f).toContain(T.deviceRemoved);
+    expect(fh).toMatch(/<button[^>]*>Try again<\/button>/);
+    expect(fh).not.toMatch(/<button[^>]*>Unlock<\/button>/);
   });
 });
 

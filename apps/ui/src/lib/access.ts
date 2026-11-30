@@ -10,7 +10,22 @@
  */
 
 import type { Result, PasswordStatus } from './device-client';
-import { textForCode } from './device-texts';
+import { T, textForCode } from './device-texts';
+
+/** What the page says when the gateway's sign-in ended (30 days, revoked) or it restarted, with device keys off (unchanged). */
+export const SIGN_IN_ENDED = 'Your sign-in ended after 30 days or was revoked. Sign in again.';
+export const RESTARTED_OR_ENDED = 'The gateway restarted or your sign-in ended. Sign in to unlock it.';
+
+/**
+ * The line on the sign-in page after the gateway locked itself. With device keys on there is no sign-in step: the
+ * existing `T.locked` (approved copy B4) replaces the sign-in-ended sentences. Any other reason (a key or TLS mismatch, a
+ * team change) keeps the gateway's own message; with device keys off everything stays as it was.
+ */
+export function sessionLockedText(deviceKeysOn: boolean, message: string | undefined, reason?: string): string {
+  const signInEnded = !message || reason === 'expired' || message === SIGN_IN_ENDED || message === RESTARTED_OR_ENDED;
+  if (deviceKeysOn && signInEnded) return T.locked;
+  return message ?? SIGN_IN_ENDED;
+}
 
 export type Access = 'legacy' | 'password';
 

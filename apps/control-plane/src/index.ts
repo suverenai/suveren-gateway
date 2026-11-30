@@ -158,6 +158,10 @@ const pageSessionDeps: PageSessionDeps = {
   listensOnLoopbackOnly: bindHost === '127.0.0.1' || bindHost === 'localhost' || bindHost === '::1',
 };
 vault.onLocked(() => pageSessionDeps.sessions.endAll());
+// Was the vault locked while this process ran (Logout, an ended session, ...)? The unlock page then says "the gateway is
+// locked", not "the computer restarted" (approved copy B3). A gateway that just started has never been locked by anyone.
+let lockedThisRun = false;
+vault.onLocked(() => { lockedThisRun = true; });
 const unlockLimiter = new UnlockLimiter();
 // Step 5a (native helper: unlock by Touch ID, this computer's check key): only where the switch is on.
 const checkKeyStore = deviceKeys ? new CheckKeyStore(vault, new DeviceChainStore(vault)) : null;
@@ -1386,6 +1390,8 @@ app.get('/health', async (req: Request, res: Response) => {
   res.json({
     status: 'ok',
     vaultUnlocked: vault.isUnlocked(),
+    // Only while locked, and only after a lock in this run: absent after a restart, so older pages answer as before.
+    ...(!vault.isUnlocked() && lockedThisRun ? { lockedThisRun: true } : {}),
     version: RUNNING_VERSION,
     latestVersion: update.latestVersion,
     updateAvailable: update.updateAvailable,

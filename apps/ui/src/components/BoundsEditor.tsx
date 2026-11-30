@@ -1202,7 +1202,7 @@ export function BoundsEditor({
               {localBoundNames.join(', ')}{' '}
               {localBoundNames.length === 1 ? 'is' : 'are'} set on the integration, not here — reads are
               checked on this device, so the limit applies immediately and can be changed any time under{' '}
-              <Link to="/integrations">Integrations</Link>.
+              <Link to="/integrations">Connectors</Link>.
             </div>
           )}
         </div>
