@@ -45,15 +45,16 @@ export function RecoverScreen(p: RecoverScreenProps) {
               <div className="form-hint">{T.codeNever}</div>
             </div>
             <button className="btn btn-primary btn-full btn-lg" onClick={() => p.onStart(code)} disabled={st.busy || !code.trim()}>{DRAFT.recoverButton}</button>
+            {st.pending && <button className="btn btn-ghost btn-full" data-testid="recover-pending-cancel" onClick={p.onCancel}>{T.connectCancel}</button>}
             {p.onBack && <button className="btn btn-ghost btn-full" onClick={p.onBack}>{DRAFT.recoverBack}</button>}
           </DeviceScreen>
         );
       case 'waiting':
         return (
           <DeviceScreen title={DRAFT.recoverTitle}>
-            <Notice kind="info">{DRAFT.recoverWaiting}</Notice>
-            <p>{DRAFT.recoverMail}</p>
-            <p>{DRAFT.recoverCompare} <strong>{st.confirmCode}</strong></p>
+            {!st.stale && <Notice kind="info">{DRAFT.recoverWaiting}</Notice>}
+            {!st.stale && <p>{DRAFT.recoverMail}</p>}
+            {!st.stale && st.confirmCode && <p>{DRAFT.recoverCompare} <strong>{st.confirmCode}</strong></p>}
             {st.removes.length > 0 && (
               <>
                 <p>{DRAFT.recoverRemoves}</p>
@@ -84,6 +85,7 @@ export function RecoverScreen(p: RecoverScreenProps) {
           <p>{DRAFT.rotateWhy}</p>
           {st.error && <Notice kind="error">{st.error}</Notice>}
           <button className="btn btn-primary btn-full btn-lg" onClick={p.onRotateStart} disabled={st.busy}>{DRAFT.rotateStart}</button>
+          {st.pending && <button className="btn btn-ghost btn-full" data-testid="recover-pending-cancel" onClick={p.onCancel}>{T.connectCancel}</button>}
           {p.onBack && <button className="btn btn-ghost btn-full" onClick={p.onBack}>{DRAFT.recoverBack}</button>}
         </DeviceScreen>
       );
@@ -126,9 +128,9 @@ export function RecoverScreen(p: RecoverScreenProps) {
     case 'waiting':
       return (
         <DeviceScreen title={DRAFT.rotateTitle}>
-          <Notice kind="info">{DRAFT.recoverWaiting}</Notice>
-          <p>{DRAFT.recoverMail}</p>
-          <p>{DRAFT.recoverCompare} <strong>{st.confirmCode}</strong></p>
+          {!st.stale && <Notice kind="info">{DRAFT.recoverWaiting}</Notice>}
+          {!st.stale && <p>{DRAFT.recoverMail}</p>}
+          {!st.stale && st.confirmCode && <p>{DRAFT.recoverCompare} <strong>{st.confirmCode}</strong></p>}
           {st.error && <Notice kind="error">{st.error}</Notice>}
           <button className="btn btn-ghost btn-full" onClick={p.onCancel}>{T.connectCancel}</button>
         </DeviceScreen>
@@ -160,6 +162,15 @@ export function RecoverPage({ kind, onBack, client = deviceClient }: { kind: 're
     onSignedIn: adoptSessionUser,
   }, kind), [client, kind, adoptSessionUser]);
   const state = useDriver(driver);
+  // Picks up a recovery that is already running (reload, the emailed link's callback). The page waits for the answer, so no start form flashes.
+  const [resumed, setResumed] = useState(false);
+  const resumeStarted = useRef<RecoverDriver | null>(null);
+  useEffect(() => {
+    if (kind === 'rotate' && !modes) return;
+    if (resumeStarted.current === driver) return;
+    resumeStarted.current = driver;
+    void driver.resume().catch(() => undefined).then(() => setResumed(true));
+  }, [driver, kind, modes]);
 
   useEffect(() => () => driver.dispose(), [driver]);
   useEffect(() => {
@@ -168,6 +179,7 @@ export function RecoverPage({ kind, onBack, client = deviceClient }: { kind: 're
     return () => clearInterval(t);
   }, [state.step, driver]);
 
+  if (!resumed) return <DeviceScreen title={kind === 'reset' ? DRAFT.recoverTitle : DRAFT.rotateTitle}><Notice kind="info">{DRAFT.loading}</Notice></DeviceScreen>;
   return (
     <RecoverScreen
       state={state}

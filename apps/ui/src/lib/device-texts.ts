@@ -470,3 +470,12 @@ const DECISION_CODES: ReadonlySet<string> = new Set([
 export function isDecisionCode(code: string): boolean {
   return DECISION_CODES.has(code);
 }
+
+/**
+ * The sentence for a refused cancel of a started recovery: the existing text of the code, or the approved
+ * "suveren.ai refused the cancel" when the code has no text of its own.
+ */
+export function cancelRefusedText(code: string, retryAfterSeconds?: number): string {
+  const t = textForCode(code, { screen: 'recover', retryAfterSeconds });
+  return t === T.generic ? textForCode('cancel_refused', { screen: 'recover' }) : t;
+}

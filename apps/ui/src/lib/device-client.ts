@@ -66,7 +66,7 @@ export interface PlatformCapabilities {
 }
 
 export interface PendingIdentityReset { id: string; effectiveAt: number; raisedAt?: number }
-export interface RecoveryStatus { recoveryPending: boolean; kind?: 'reset' | 'rotate' | 'set'; handoff?: 'waiting' | 'authorised' | 'failed' | 'expired'; confirmCode?: string }
+export interface RecoveryStatus { recoveryPending: boolean; kind?: 'reset' | 'rotate' | 'set'; recoveryId?: string; handoff?: 'waiting' | 'authorised' | 'failed' | 'expired'; confirmCode?: string }
 export interface DeviceStatus {
   setUp: boolean;
   setupPending: boolean;

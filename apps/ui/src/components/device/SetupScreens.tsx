@@ -147,6 +147,10 @@ export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) 
       // only the second run may begin the set-up (the first one's clean-up would drop the code it was shown).
       await Promise.resolve();
       if (!live) return;
+      // A recovery on this fresh gateway is already running (the emailed link's callback lands here): its page carries on, set-up does not begin.
+      const st = await client.status();
+      if (!live) return;
+      if (st.ok && st.data.recovery?.recoveryPending && st.data.recovery.kind === 'reset') { setRecover(true); return; }
       if (pageSessionOpen) {
         const r = await client.platformCapabilities();
         const m = checkModesOf(r.ok ? r.data : null);

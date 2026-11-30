@@ -6,18 +6,18 @@
  */
 
 import { Driver } from './driver';
-import type { DeviceClient, HandoffStarted, Result } from './device-client';
-import { DRAFT, PW, textForCode } from './device-texts';
+import type { DeviceClient, HandoffStarted, RecoveryStatus, Result } from './device-client';
+import { DRAFT, PW, cancelRefusedText, textForCode } from './device-texts';
 
 export type RecoverState =
-  | { kind: 'reset'; step: 'form'; busy: boolean; error?: string }
-  | { kind: 'reset'; step: 'waiting'; recoveryId: string; confirmCode: string; removes: Array<{ label: string; kind: string }>; hadPendingReset: boolean; error?: string }
+  | { kind: 'reset'; step: 'form'; busy: boolean; error?: string; /** The error is `recovery_pending`: a Cancel button goes with it. */ pending?: boolean }
+  | { kind: 'reset'; step: 'waiting'; recoveryId: string; confirmCode: string; removes: Array<{ label: string; kind: string }>; hadPendingReset: boolean; error?: string; /** Picked up after a reload with no hand-off known (the gateway restarted): nothing to poll, only Cancel. */ stale?: boolean }
   | { kind: 'reset'; step: 'finishing' }
   | { kind: 'reset'; step: 'done'; signedIn: boolean; error?: string }
-  | { kind: 'rotate'; step: 'intro'; busy: boolean; error?: string }
+  | { kind: 'rotate'; step: 'intro'; busy: boolean; error?: string; pending?: boolean }
   | { kind: 'rotate'; step: 'show'; rotateId: string; checked: boolean; error?: string }
-  | { kind: 'rotate'; step: 'enter'; rotateId: string; busy: boolean; error?: string }
-  | { kind: 'rotate'; step: 'waiting'; recoveryId: string; confirmCode: string; error?: string }
+  | { kind: 'rotate'; step: 'enter'; rotateId: string; busy: boolean; error?: string; pending?: boolean }
+  | { kind: 'rotate'; step: 'waiting'; recoveryId: string; confirmCode: string; error?: string; stale?: boolean }
   | { kind: 'rotate'; step: 'finishing' }
   | { kind: 'rotate'; step: 'done' };
 
@@ -47,6 +47,48 @@ export class RecoverDriver extends Driver<RecoverState> {
     return r.ok ? '' : textForCode(r.code, { screen: 'recover', retryAfterSeconds: r.retryAfterSeconds, ...(this.d.passwordCheck ? { check: 'password' as const } : {}) });
   }
 
+  /**
+   * On mount (reload, the emailed link's callback, opening the screen from Settings): when the gateway has a live recovery of THIS
+   * kind, go straight to where it stands; a live one of another kind shows the start form with its error and a Cancel.
+   * Nothing secret is needed: the status carries the hand-off state and the confirm code, never a password or a code.
+   */
+  async resume(): Promise<void> {
+    const st = this.state;
+    if (!(st.step === 'form' || st.step === 'intro') || st.busy) return;
+    const s = await this.d.client.status();
+    const rec: RecoveryStatus | undefined = s.ok ? s.data.recovery : undefined;
+    if (!rec || !rec.recoveryPending || this.state !== st) return;
+    const mine = rec.kind === this.state.kind;
+    if (!mine) {
+      const error = textForCode('recovery_pending', { screen: 'recover' });
+      this.set(st.kind === 'reset' ? { kind: 'reset', step: 'form', busy: false, error, pending: true } : { kind: 'rotate', step: 'intro', busy: false, error, pending: true });
+      return;
+    }
+    const id = rec.recoveryId;
+    if (rec.handoff === 'authorised' && id) {
+      if (st.kind === 'reset') await this.finishReset(id); else await this.finishRotate(id);
+      return;
+    }
+    if (rec.handoff === 'expired' || rec.handoff === 'failed') {
+      const code = rec.handoff === 'expired' ? 'handoff_timeout' : 'handoff_failed';
+      await this.d.client.recoverCancel();
+      const error = textForCode(code, { screen: 'recover' });
+      this.set(st.kind === 'reset' ? { kind: 'reset', step: 'form', busy: false, error } : { kind: 'rotate', step: 'intro', busy: false, error });
+      return;
+    }
+    if (rec.handoff === 'waiting' && id) {
+      this.set(st.kind === 'reset'
+        ? { kind: 'reset', step: 'waiting', recoveryId: id, confirmCode: rec.confirmCode ?? '', removes: [], hadPendingReset: false }
+        : { kind: 'rotate', step: 'waiting', recoveryId: id, confirmCode: rec.confirmCode ?? '' });
+      return;
+    }
+    // No hand-off known (the gateway restarted since the flow began): the link can no longer be used. Only Cancel.
+    const error = textForCode('handoff_not_started', { screen: 'recover' });
+    this.set(st.kind === 'reset'
+      ? { kind: 'reset', step: 'waiting', recoveryId: '', confirmCode: '', removes: [], hadPendingReset: false, stale: true, error }
+      : { kind: 'rotate', step: 'waiting', recoveryId: '', confirmCode: '', stale: true, error });
+  }
+
   // ─── Recovery with the code ───────────────────────────────────────────────
 
   async start(code: string, label?: string): Promise<void> {
@@ -54,7 +96,7 @@ export class RecoverDriver extends Driver<RecoverState> {
     if (st.kind !== 'reset' || st.step !== 'form' || st.busy || !code.trim()) return;
     this.set({ kind: 'reset', step: 'form', busy: true });
     const r = await this.d.client.recoverStart(code.trim(), label?.trim() || undefined);
-    if (!r.ok) { this.set({ kind: 'reset', step: 'form', busy: false, error: this.text(r) }); return; }
+    if (!r.ok) { this.set({ kind: 'reset', step: 'form', busy: false, error: this.text(r), ...(r.code === 'recovery_pending' ? { pending: true } : {}) }); return; }
     if (r.data.adopted) { await this.finishReset(r.data.recoveryId); return; }
     this.handedOff(r.data);
   }
@@ -73,7 +115,8 @@ export class RecoverDriver extends Driver<RecoverState> {
     const r = await this.d.client.recoverCancel();
     const st = this.state;
     if (!r.ok) {
-      if ('error' in st || st.step === 'waiting' || st.step === 'show' || st.step === 'enter') this.set({ ...st, error: this.text(r) } as RecoverState);
+      const shown = st.step === 'waiting' || st.step === 'show' || st.step === 'enter' || ((st.step === 'form' || st.step === 'intro') && st.pending);
+      if (shown) this.set({ ...st, error: cancelRefusedText(r.code, r.retryAfterSeconds) } as RecoverState);
       return;
     }
     const completed = (r.data as { completed?: { signedIn?: boolean } }).completed;
@@ -90,7 +133,7 @@ export class RecoverDriver extends Driver<RecoverState> {
 
   async poll(): Promise<void> {
     const st = this.state;
-    if (st.step !== 'waiting' || this.polling) return;
+    if (st.step !== 'waiting' || st.stale || this.polling) return;
     this.polling = true;
     try {
       const r = st.kind === 'reset' ? await this.d.client.recoverStatus(st.recoveryId) : await this.d.client.rotateStatus(st.recoveryId);
@@ -127,7 +170,7 @@ export class RecoverDriver extends Driver<RecoverState> {
     if (st.kind !== 'rotate' || st.step !== 'intro' || st.busy) return;
     this.set({ kind: 'rotate', step: 'intro', busy: true });
     const r = await this.d.client.rotateStart();
-    if (!r.ok) { this.set({ kind: 'rotate', step: 'intro', busy: false, error: this.text(r) }); return; }
+    if (!r.ok) { this.set({ kind: 'rotate', step: 'intro', busy: false, error: this.text(r), ...(r.code === 'recovery_pending' ? { pending: true } : {}) }); return; }
     this.newCode = r.data.recoveryCode;
     this.set({ kind: 'rotate', step: 'show', rotateId: r.data.rotateId, checked: false });
   }
@@ -157,7 +200,7 @@ export class RecoverDriver extends Driver<RecoverState> {
     if (!r.ok) {
       // A prepared code that ran out or is unknown cannot be tried again: back to the start.
       if (r.code === 'rotate_expired' || r.code === 'rotate_unknown') { this.newCode = null; this.set({ kind: 'rotate', step: 'intro', busy: false, error: this.text(r) }); return; }
-      this.set({ ...st, busy: false, error: this.text(r) });
+      this.set({ ...st, busy: false, error: this.text(r), ...(r.code === 'recovery_pending' ? { pending: true } : {}) });
       return;
     }
     this.newCode = null;
