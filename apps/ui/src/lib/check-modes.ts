@@ -7,7 +7,8 @@
  */
 import type { CheckWith, PlatformCapabilities } from './device-client';
 
-export interface CheckModes { checkWith: CheckWith; newCheckWith: CheckWith }
+/** `passwordChoice` is present (true) only where the person may CHOOSE the unlock password; see {@link passwordChoiceOf}. */
+export interface CheckModes { checkWith: CheckWith; newCheckWith: CheckWith; passwordChoice?: true }
 
 /** What the gateway said, with the older answer read as Touch ID or nothing. */
 export function checkModesOf(caps: PlatformCapabilities | null | undefined): CheckModes {
@@ -15,7 +16,18 @@ export function checkModesOf(caps: PlatformCapabilities | null | undefined): Che
   return {
     checkWith: caps.checkWith !== undefined ? caps.checkWith : caps.checkKey === true ? 'touch' : null,
     newCheckWith: caps.newCheckWith !== undefined ? caps.newCheckWith : caps.available === true ? 'touch' : null,
+    ...(passwordChoiceOf(caps) ? { passwordChoice: true as const } : {}),
   };
+}
+
+/**
+ * An Apple silicon Mac whose helper says it has no Touch ID right now: the gateway offers the unlock password as an explicit CHOICE
+ * (`passwordChoice`), never by itself. Only the person's press on "Use my unlock password" starts it (`checkWith: 'password'`).
+ */
+export function passwordChoiceOf(caps: PlatformCapabilities | null | undefined): boolean {
+  if (!caps || caps.passwordChoice !== true) return false;
+  const newCheckWith = caps.newCheckWith !== undefined ? caps.newCheckWith : caps.available === true ? 'touch' : null;
+  return newCheckWith === null;
 }
 
 /**
@@ -27,7 +39,7 @@ export function canAddCheckKey(caps: PlatformCapabilities | null | undefined): b
   if (!caps) return false;
   const m = checkModesOf(caps);
   if (m.checkWith !== null) return false;
-  if (m.newCheckWith === 'password') return true;
+  if (m.newCheckWith === 'password' || passwordChoiceOf(caps)) return true;
   return caps.available === true && caps.checkKey === false;
 }
 

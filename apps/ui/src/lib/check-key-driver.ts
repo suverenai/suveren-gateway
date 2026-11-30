@@ -1,7 +1,7 @@
 /**
  * Turn on Touch ID for approvals on a computer that was set up without it (device-keys plan 3.2, DEC-15, DEC-92, DEC-94).
- * The recovery code signs a root-signed `set` that names this computer and a NEW Touch ID key; touch 1 makes that key and
- * checks the entry; the person confirms by the email link in the same browser (like replacing the recovery code); then
+ * The master code signs a root-signed `set` that names this computer and a NEW Touch ID key; touch 1 makes that key and
+ * checks the entry; the person confirms by the email link in the same browser (like replacing the master code); then
  * touch 2 turns on unlocking with Touch ID with the unlock password. The codes are sent once and never kept here.
  */
 import { Driver } from './driver';
@@ -21,8 +21,10 @@ export type CheckKeyState =
 export interface CheckKeyDeps {
   client: Pick<DeviceClient, 'checkKeySubmit' | 'checkKeyStatus' | 'checkKeyFinish' | 'recoverCancel' | 'platformCapabilities' | 'enablePlatform'>;
   open: (url: string) => void;
-  /** The check made here is the unlock password typed again (`newCheckWith === 'password'`): it is sent with the recovery code, and no Touch ID unlock follows. */
+  /** The check made here is the unlock password typed again (`newCheckWith === 'password'`): it is sent with the master code, and no Touch ID unlock follows. */
   passwordCheck?: boolean;
+  /** The person chose the unlock password on a Mac without Touch ID (`passwordChoice`): sent as `checkWith: 'password'`. Implies `passwordCheck`. */
+  chose?: boolean;
 }
 
 export class CheckKeyDriver extends Driver<CheckKeyState> {
@@ -48,7 +50,7 @@ export class CheckKeyDriver extends Driver<CheckKeyState> {
     if (!this.d.passwordCheck) this.password = password;
     this.set({ step: this.d.passwordCheck ? 'waiting-start' : 'touch-key' });
     // The password check carries the password in this one request; the Touch ID path sends the code alone, as before.
-    const r = this.d.passwordCheck ? await this.d.client.checkKeySubmit(code.trim(), password) : await this.d.client.checkKeySubmit(code.trim());
+    const r = this.d.passwordCheck ? (this.d.chose ? await this.d.client.checkKeySubmit(code.trim(), password, 'password') : await this.d.client.checkKeySubmit(code.trim(), password)) : await this.d.client.checkKeySubmit(code.trim());
     if (!r.ok) { this.password = null; this.set({ step: 'form', busy: false, error: this.text(r) }); return; }
     this.handedOff(r.data);
   }

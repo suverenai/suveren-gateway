@@ -61,6 +61,8 @@ export interface PlatformCapabilities {
   checkWith?: CheckWith;
   /** What a check key made here now would be; `null` = none can be made right now. An older gateway does not send it. */
   newCheckWith?: CheckWith;
+  /** True on an Apple silicon Mac whose helper says it has no Touch ID right now: the person may CHOOSE the unlock password as the check (then `newCheckWith` is null). */
+  passwordChoice?: boolean;
 }
 
 export interface PendingIdentityReset { id: string; effectiveAt: number; raisedAt?: number }
@@ -166,13 +168,13 @@ export class DeviceClient {
 
   // Set-up
   /** No label: the gateway names the device after this computer (DEC-91). */
-  setupStart(label?: string, checkKey?: boolean, password?: string) { return this.go<SetupStarted>('/auth/device/setup/start', json({ ...(label !== undefined ? { label } : {}), ...(checkKey !== undefined ? { checkKey } : {}), ...withPassword(password) })); }
+  setupStart(label?: string, checkKey?: boolean, password?: string, checkWith?: 'password') { return this.go<SetupStarted>('/auth/device/setup/start', json({ ...(label !== undefined ? { label } : {}), ...(checkKey !== undefined ? { checkKey } : {}), ...(checkWith ? { checkWith } : {}), ...withPassword(password) })); }
   setupCancel() { return this.go<Record<string, never>>('/auth/device/setup/cancel', json({})); }
   connectStart(setupId: string) { return this.go<ConnectStarted>('/auth/device/setup/connect', json({ setupId })); }
   connectStatus(setupId: string) { return this.go<ConnectStatus>(`/auth/device/setup/connect/status?setupId=${encodeURIComponent(setupId)}`); }
   setupFinish(setupId: string) { return this.go<SetupFinished>('/auth/device/setup/finish', json({ setupId })); }
 
-  // Recovery with the recovery code, replacing it, cancelling a request for a new identity
+  // Recovery with the master code, replacing it, cancelling a request for a new identity
   recoverStart(code: string, label?: string, checkKey?: boolean, password?: string) { return this.go<HandoffStarted>('/auth/device/recover/start', json({ code, ...(label ? { label } : {}), ...(checkKey !== undefined ? { checkKey } : {}), ...withPassword(password) })); }
   recoverStatus(recoveryId: string) { return this.go<HandoffStatus>(`/auth/device/recover/status?recoveryId=${encodeURIComponent(recoveryId)}`); }
   recoverFinish(recoveryId: string) { return this.go<RecoverFinished>('/auth/device/recover/finish', json({ recoveryId })); }
@@ -181,8 +183,8 @@ export class DeviceClient {
   rotateSubmit(rotateId: string, oldCode: string, newCode: string, password?: string) { return this.go<HandoffStarted>('/auth/device/rotate-root/submit', json({ rotateId, oldCode, newCode, ...withPassword(password) })); }
   rotateStatus(recoveryId: string) { return this.go<HandoffStatus>(`/auth/device/rotate-root/status?recoveryId=${encodeURIComponent(recoveryId)}`); }
   rotateFinish(recoveryId: string) { return this.go<{ rootDid: string }>('/auth/device/rotate-root/finish', json({ recoveryId })); }
-  // A computer set up without Touch ID gets its check key (a root-signed `set`, recovery code + email link).
-  checkKeySubmit(code: string, password?: string) { return this.go<HandoffStarted>('/auth/device/check-key/submit', json({ code, ...withPassword(password) })); }
+  // A computer set up without Touch ID gets its check key (a root-signed `set`, master code + email link).
+  checkKeySubmit(code: string, password?: string, checkWith?: 'password') { return this.go<HandoffStarted>('/auth/device/check-key/submit', json({ code, ...(checkWith ? { checkWith } : {}), ...withPassword(password) })); }
   checkKeyStatus(recoveryId: string) { return this.go<HandoffStatus>(`/auth/device/check-key/status?recoveryId=${encodeURIComponent(recoveryId)}`); }
   checkKeyFinish(recoveryId: string) { return this.go<{ rootDid: string; checkKey: true }>('/auth/device/check-key/finish', json({ recoveryId })); }
   identityResetCancel(requestId: string, password?: string) { return this.go<{ cancelled: true; requestId: string }>('/auth/device/identity-reset/cancel', json({ requestId, ...withPassword(password) })); }

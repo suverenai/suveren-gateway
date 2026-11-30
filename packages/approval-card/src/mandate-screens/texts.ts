@@ -125,6 +125,8 @@ export const S13 = liveTexts({
   changeWhy: 'Why', // 296
   changeStays: 'Stays the same', // 297
   changeWhenTouch: 'When you touch, the new mandate starts and the old one ends.', // 298
+  /** The same sentence on a computer that gives with the unlock password (owner decision 2026-11-30). */
+  changeWhenPassword: 'When you type your unlock password, the new mandate starts and the old one ends.', // DRAFT 2026-11-30
   changeButton: 'Change with Touch ID', // 299
   changeCancel: 'Cancel', // 213
   changeFromAi: 'The AI wrote these words.', // DRAFT: amber marker of the why (open Q5 of the mockup)
@@ -182,6 +184,7 @@ export const S13 = liveTexts({
   /** DRAFT: the admin's button (design: "Add Maria"); the touch follows. */
   joinAddButton: (member: string): string => `Add ${member} with Touch ID`,
   /** DRAFT: names what the system window will say, as step 13 screen 1 does (212). */
+  joinAdminPasswordNote: (member: string): string => `Your device asks for your unlock password. It says you add ${member} and shows the code.`, // DRAFT 2026-11-30 (password computers)
   joinAdminTouchNote: (member: string): string => `Your device asks for your touch. It says you add ${member} and shows the code.`,
   joinMemberTitle: (admin: string): string => `Compare identity codes with ${admin}`, // 320 (+ "identity")
   joinMemberIntro: (team: string, admin: string): string => `You asked to join ${team}. ${admin} confirms it. Compare identity codes with them first. You do this once.`, // 321 (+ "identity")
@@ -192,6 +195,7 @@ export const S13 = liveTexts({
   /** DRAFT: the button after the right code; the touch follows. */
   joinMemberTrust: (admin: string): string => `Trust ${admin} with Touch ID`,
   /** DRAFT: names what the system window will say. */
+  joinMemberPasswordNote: 'Your device asks for your unlock password. It says you trust the admin of the team you asked to join.', // DRAFT 2026-11-30 (password computers)
   joinMemberTouchNote: 'Your device asks for your touch. It says you trust the admin of the team you asked to join.',
   joinMemberMatched: (admin: string): string => `The identity code is ${admin}'s.`, // DRAFT
   joinWaiting: (admin: string): string => `Waiting for ${admin} to confirm.`, // 327
@@ -199,6 +203,7 @@ export const S13 = liveTexts({
   joinDifferResult: (member: string): string => `${member} is not added. Nothing changed. Do not go on until you know why the codes differ: suveren.ai may have shown one of you the wrong code.`, // 318
   joinMemberDone: (team: string, admin: string): string => `You have joined ${team}. You trust the members ${admin} confirmed.`, // 328
   joinMemberDifferResult: 'Nothing changed. Do not go on until you know why the codes differ. Tell whoever runs your team.', // 329
+  joinBusyPassword: 'Waiting for your unlock password...', // DRAFT 2026-11-30 (password computers; the touch version is giveBusy)
   joinErrTouch: 'Touch ID did not work this time. Nothing changed. Try again.', // 222
   joinErrOffline: 'Cannot reach suveren.ai. Nothing changed. Check your internet connection and try again.', // 279
   /** DRAFT: the list moved while the admin looked (409 LIST_HEAD_MOVED). */

@@ -6,7 +6,7 @@
  * EVERY text here is `DRAFT`: no signed-off mockup has a sentence for these screens, and the wording is the maintainer's (O19).
  * Nothing here is final. Words follow DEC-78/79 (`temp/device-keys-mockup/terms.md`): "device" on list and approval screens, "computer" for
  * set-up and connecting (adding a computer is that), "phone" for the phone app, "your AI" and never "agent", suveren.ai and never
- * "Authority Server", an identity code and a recovery code always with their noun, "Nothing changed." where it is true. No gendered pronoun
+ * "Authority Server", an identity code and a master code always with their noun, "Nothing changed." where it is true. No gendered pronoun
  * anywhere. Where a sentence is the SAME as one of the phone app's (`apps/approve/src/texts.ts`) it says so: the two are to become one
  * string once the device texts move into the shared package (open question in the hand-over).
  *
@@ -121,16 +121,16 @@ const ERRORS: Record<string, string> = liveTexts({
   as_key_mismatch: 'The phone and this computer do not use the same suveren.ai. Nothing was added. Do not go on, and tell whoever runs your account.', // DRAFT
   check_cancelled: 'Cancelled on the phone. Nothing was added.', // DRAFT
   cancelled_by_phone: 'The phone ended this. Nothing was added.', // DRAFT
-  store_failed: 'suveren.ai has added this computer, but this computer could not keep the account. Use your recovery code to set it up again.', // DRAFT (= P.store_failed)
+  store_failed: 'suveren.ai has added this computer, but this computer could not keep the account. Use your master code to set it up again.', // DRAFT (= P.store_failed)
   passkey_required: 'suveren.ai did not accept the passkey of the phone. Nothing changed. Try again; if it repeats, tell support.', // DRAFT (= P.passkey_required)
   too_many_tries: 'Too many tries. Wait a few minutes, then try again.', // DRAFT
   no_user_verification: 'The phone did not ask for a touch. Nothing was added.', // DRAFT
   helper_unavailable: 'This computer cannot ask for your touch right now. Nothing changed.', // DRAFT
   no_biometry: 'This computer has no Touch ID. Nothing changed.', // DRAFT
   // A computer without Touch ID gives its check with the unlock password: the pairing stays in its step, so it can be typed again.
-  check_password_required: PW.required, // TEXT PENDING
-  wrong_password: PW.wrong, // TEXT PENDING
-  too_many_attempts: 'Too many tries. Wait a few minutes, then try again.', // TEXT PENDING
+  check_password_required: PW.required, // approved 2026-11-30
+  wrong_password: PW.wrong, // approved 2026-11-30
+  too_many_attempts: 'Too many tries. Wait a few minutes, then try again.', // approved 2026-11-30
 });
 
 export function pairingErrorText(code: string | undefined): string {

@@ -4,7 +4,7 @@
  *
  *   code     the one-time enrolment code (scanned or typed); the app asks the server for its key and makes it prove it holds it
  *   name     what this phone is called in the device list
- *   sheet    the recovery code, shown ONCE (the phone makes it; the server never sees it)
+ *   sheet    the master code, shown ONCE (the phone makes it; the server never sees it)
  *   kept     "I wrote it down"
  *   working  keys, passkey (Face ID: asked twice, once to make it and once to check the entry), the signed `genesis`, the
  *            server's answer checked against the entry the phone built, the account stored
@@ -38,7 +38,7 @@ export type RegisterState =
   | { step: 'sheet'; error?: string }
   | { step: 'kept'; checked: boolean; error?: string }
   | { step: 'working'; /** what is being done, for the one-line progress */ doing: 'keys' | 'passkey' | 'sign' | 'check' | 'send' }
-  | { step: 'failed'; error: string; /** the recovery code is still on this phone's screen flow: the person can try again */ canRetry: boolean }
+  | { step: 'failed'; error: string; /** the master code is still on this phone's screen flow: the person can try again */ canRetry: boolean }
   | { step: 'done' };
 
 export interface RegisterDeps {
@@ -64,7 +64,7 @@ export function cleanLabel(raw: string): string {
 }
 
 export class RegisterDriver extends Driver<RegisterState> {
-  /** The recovery code. Never in the state, never stored, never sent. */
+  /** The master code. Never in the state, never stored, never sent. */
   private code: string | null = null;
   private enrolment: string | null = null;
   private asKey: string | null = null;
@@ -174,7 +174,7 @@ export class RegisterDriver extends Driver<RegisterState> {
           head: { seq: 0, hash }, check: { rp_id: reg.rp_id, cred_id: reg.cred_id }, paired_at: d.now(),
         });
       } catch {
-        // The server holds the identity but this phone could not store it. The recovery code on paper is the way back.
+        // The server holds the identity but this phone could not store it. The master code on paper is the way back.
         this.set({ step: 'failed', error: errorText('store_failed'), canRetry: false });
         return;
       }

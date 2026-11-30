@@ -45,7 +45,7 @@ wording); texts that already exist in the shared package (`S8`, `S13`) are impor
   private key is in page memory once, at creation. The same code runs on Android and on a computer.
 - A write is trusted only after it was read back and used; a store that cannot keep keys fails visibly.
 - Stored in the clear: the public facts of the account (root DID, key id, head, the pinned server key).
-  Never stored: the recovery code, a token (memory only), decrypted content.
+  Never stored: the master code, a token (memory only), decrypted content.
 - The app asks the browser to keep its storage (`navigator.storage.persist()`) and shows the answer.
 
 ## Security notes

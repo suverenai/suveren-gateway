@@ -21,7 +21,7 @@ type Step =
 /**
  * DEC-93 + DEC-91: the set-up of a gateway nobody has used, without an account key. Connect first (the one-time
  * start session), then the unlock password (the vault is created bound to the connected account; Touch ID is turned
- * on where this computer has it, DEC-92), then set-up continues with the recovery code. The start token lives only in
+ * on where this computer has it, DEC-92), then set-up continues with the master code. The start token lives only in
  * this component's memory.
  */
 export function StartPage() {

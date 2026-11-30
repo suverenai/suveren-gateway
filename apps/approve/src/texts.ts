@@ -5,7 +5,7 @@
  * EVERY text here is `DRAFT`: no signed-off mockup has a sentence for the phone yet, and the wording is the maintainer's
  * (O19). Nothing here is final. Words follow DEC-75/78/79 (`temp/device-keys-mockup/terms.md`): mandate, device (on approval and
  * list screens), computer only for set-up and connecting (adding a computer is that), member, "your AI" and never "agent", suveren.ai
- * and never "Authority Server", an identity code and a recovery code always with their noun, "Nothing changed." where it is true.
+ * and never "Authority Server", an identity code and a master code always with their noun, "Nothing changed." where it is true.
  * Where a sentence is the SAME as a gateway-page sentence it says so; the two are to be one string once the device texts move
  * into the shared package (open question in the hand-over).
  *
@@ -61,9 +61,9 @@ export const P = liveTexts({
   nameHint: 'For example: My iPhone. You will see it in your list of devices.', // DRAFT
   nameButton: 'Continue', // DRAFT
 
-  // Recovery code: the same sentences as the gateway page's `T.code*` (device-texts.ts 39-45), "computer" changed to "phone".
-  codeTitle: 'Your recovery code', // = T.codeTitle (39)
-  codeWhy: 'This code gets you back in if you lose this phone. Suveren cannot make it again.', // DRAFT (T.codeWhy 40 says "this computer or forget your password")
+  // Master code: the same sentences as the gateway page's `T.code*` (device-texts.ts 39-45), "computer" changed to "phone".
+  codeTitle: 'Your master code', // = T.codeTitle (39)
+  codeWhy: 'This code is the master key to your account. With it you add new devices and replace lost ones. Suveren cannot make it again.', // = T.codeWhy (40), approved 2026-11-30
   codeOnce: 'It is shown only once.', // = T.codeOnce (41)
   codePaper: 'Write it on paper or print it. Do not take a screenshot or save it in a file on this phone.', // DRAFT (T.codePaper 42 says "computer")
   codeNever: 'Never give this code to your AI or anyone else. You type it only in this app.', // DRAFT (T.codeNever 43 names the gateway page; DEC-16)
@@ -170,7 +170,7 @@ export const P = liveTexts({
   pushOne: 'A request is waiting for you.', // DRAFT
   pushMany: (n: number) => `${n} requests are waiting for you.`, // DRAFT
   pushDevicesChanged: 'Your devices changed. Open Suveren to see what changed.', // DRAFT
-  pushRecoveryStarted: 'Someone started a change with your recovery code. If this was not you, open Suveren now.', // DRAFT
+  pushRecoveryStarted: 'Someone started a change with your master code. If this was not you, open Suveren now.', // DRAFT
   pushIdentityReset: 'Someone asked for a new identity for your account. If this was not you, open Suveren now.', // DRAFT
   pushOfferTitle: 'Get a notice when something waits for you', // DRAFT
   pushOfferBody: 'The notice says only that a request is waiting. What it is about you see here, after you open the app.', // DRAFT
@@ -218,34 +218,34 @@ export const P = liveTexts({
   removeListNow: SP.admitDoneList, // shared (approval-card pairing-texts): "Your devices now:"
   removedSelf: 'This phone was removed from your account.', // DRAFT new
 
-  // ─── Replace the recovery code after joining (DEC-85, mockup D1–D5) ───────────
-  rotateOfferTitle: 'Replace your recovery code', // DRAFT
-  rotateOfferBody: (label: string): string => `Your recovery code was made on ${label}. Replace it now on this phone, so only the new code works.`, // DRAFT new
+  // ─── Replace the master code after joining (DEC-85, mockup D1–D5) ───────────
+  rotateOfferTitle: 'Replace your master code', // DRAFT
+  rotateOfferBody: (label: string): string => `Your master code was made on ${label}. Replace it now on this phone, so only the new code works.`, // DRAFT new
   rotateNeedPaper: 'You need the paper with your old code.', // DRAFT new
-  rotateOfferJoined: 'Your recovery code was made on another of your devices. Replace it now on this phone, so only the new code works.', // DRAFT new (the join knows no label yet)
+  rotateOfferJoined: 'Your master code was made on another of your devices. Replace it now on this phone, so only the new code works.', // DRAFT new (the join knows no label yet)
   rotateStart: 'Make a new code', // DRAFT
   rotateLater: 'Later', // DRAFT new
-  rotateTitle: 'Replace your recovery code', // DRAFT
-  rotateOldScan: 'Scan the code on your recovery paper.', // DRAFT new
+  rotateTitle: 'Replace your master code', // DRAFT
+  rotateOldScan: 'Scan the code on your master code paper.', // DRAFT new
   rotateTypeInstead: 'Type it instead', // DRAFT new
-  rotateOldLabel: 'Old recovery code', // DRAFT new
-  rotateNewTitle: 'Your new recovery code', // DRAFT
+  rotateOldLabel: 'Old master code', // DRAFT new
+  rotateNewTitle: 'Your new master code', // DRAFT
   rotateNewPaper: 'Write it on paper. Do not take a screenshot or save it in a file on this phone.', // DRAFT (DEC-85: paper only, no print)
-  rotateNewAgain: 'New recovery code, typed again', // DRAFT new
+  rotateNewAgain: 'New master code, typed again', // DRAFT new
   rotateButton: 'Replace code with your touch', // DRAFT new (DEC-85: "... with your touch")
   rotateEmail: (to: string | null): string => (to ? `We sent an email to ${to}. Open the link in it on this phone.` : 'We sent an email to the address of your account. Open the link in it on this phone.'), // DRAFT new
   rotateCompare: 'Check that the page from the email shows this number:', // DRAFT
   rotateWaiting: 'Waiting for the email link...', // DRAFT
-  rotateDone: 'Done. Your new recovery code works. The old one does not.', // DRAFT
+  rotateDone: 'Done. Your new master code works. The old one does not.', // DRAFT
   rotateThrowAway: 'Throw away the paper with the old code.', // DRAFT new
   rotateGoDevices: 'Go to your devices', // DRAFT
 
   // ─── Notices from the other devices (mockup F1–F3, plan 20.17) ────────────────
   noticeAdded: (label: string, when: string, by: string): string => `${label} was added to your account ${when} on ${by}. If this was not you, remove it.`, // DRAFT new
   noticeRemoved: (label: string, by: string): string => `${label} was removed from your account on ${by}.`, // DRAFT new
-  noticeRotated: (by: string): string => `${by} replaced your recovery code. The old code no longer works. If this was not you, contact support.`, // DRAFT new
-  noticeTouchId: (label: string, when: string): string => `Touch ID was turned on for ${label} ${when}, with your recovery code. If this was not you, someone has your recovery code: replace it.`, // DRAFT new
-  noticeByCode: 'your recovery code', // DRAFT new (who signed: the recovery code, not a device)
+  noticeRotated: (by: string): string => `${by} replaced your master code. The old code no longer works. If this was not you, contact support.`, // DRAFT new
+  noticeTouchId: (label: string, when: string): string => `Touch ID was turned on for ${label} ${when}, with your master code. If this was not you, someone has your master code: replace it.`, // DRAFT new
+  noticeByCode: 'your master code', // DRAFT new (who signed: the master code, not a device)
 
   // ─── Navigation ───────────────────────────────────────────────────────────────
   navRequests: 'Requests', // DRAFT
@@ -357,7 +357,7 @@ const ERRORS: Record<string, string> = liveTexts({
   not_paired: 'This phone is not set up yet.', // DRAFT
   keys_missing: 'This phone no longer has its keys. Add this phone to your account again.', // DRAFT
   already_paired: 'This phone is already set up. Remove it from your account first to set it up again.', // DRAFT (plan 4.3 rules)
-  store_failed: 'suveren.ai has your account, but this phone could not keep it. Use your recovery code to add this phone again.', // DRAFT
+  store_failed: 'suveren.ai has your account, but this phone could not keep it. Use your master code to add this phone again.', // DRAFT
   // Names
   // Enrolment code and genesis (suveren-as codes, lower-cased)
   enrolment_code_invalid: 'The code does not work. Go back to suveren.ai and get a new one.', // = T.connectCodeBad (68)
@@ -365,7 +365,7 @@ const ERRORS: Record<string, string> = liveTexts({
   enrolment_code_expired: 'This code has run out. Go back to suveren.ai and get a new one.', // DRAFT
   enrolment_key_mismatch: 'This code belongs to another device. Go back to suveren.ai and get a new one.', // DRAFT
   chain_exists: 'This account already has devices. Add this phone from one of them instead.', // DRAFT
-  root_key_taken: 'This recovery code is already in use. Start again.', // = DRAFT_CODES.root_key_taken
+  root_key_taken: 'This master code is already in use. Start again.', // = DRAFT_CODES.root_key_taken
   passkey_required: 'suveren.ai did not accept the passkey of this phone. Nothing changed. Try again; if it repeats, tell support.', // DRAFT
   account_suspended: 'This account is suspended. Contact support.', // DRAFT
   // QR codes and pairing
@@ -407,8 +407,8 @@ const ERRORS: Record<string, string> = liveTexts({
   last_granting: 'Then none of your devices could confirm changes. Add a device that can first. Nothing changed.', // DRAFT new
   no_granting_device: 'Then none of your devices could confirm changes. Add a device that can first. Nothing changed.', // DRAFT new (the AS code NO_GRANTING_DEVICE)
   bad_target: 'This device is no longer in your list. Nothing changed.', // DRAFT new (BAD_TARGET)
-  recovery_code_invalid: 'This is not a recovery code. Check each character and try again.', // DRAFT new
-  recovery_code_wrong: 'This is not the recovery code of your account. Nothing changed.', // DRAFT new
+  recovery_code_invalid: 'This is not a master code. Check each character and try again.', // DRAFT new
+  recovery_code_wrong: 'This is not the master code of your account. Nothing changed.', // DRAFT new
   new_code_mismatch: 'What you typed is not the new code. Look at it again.', // DRAFT new
   handoff_expired: 'The email link ran out. Nothing changed. Start again.', // DRAFT new
   handoff_used: 'This replacement was already used. Nothing changed. Start again.', // DRAFT new

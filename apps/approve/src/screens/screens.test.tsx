@@ -65,7 +65,7 @@ describe('the phone screens (both widths use the same markup and the same tokens
       expect(t).toContain(P.setupCodeLabel);
     });
 
-    it('the recovery code is on the sheet, as text and as a QR of rects, and print is offered', () => {
+    it('the master code is on the sheet, as text and as a QR of rects, and print is offered', () => {
       const code = 'SV1-ABCD-EFGH-JKMN-PQRS-TVWX-YZ12-3';
       const m = reg({ step: 'sheet' }, { code });
       expect(m).toContain(code);
@@ -79,7 +79,7 @@ describe('the phone screens (both widths use the same markup and the same tokens
       expect(m.slice(m.indexOf('<svg'), m.indexOf('</svg>'))).not.toContain('style=');
     });
 
-    it('no other step shows the recovery code, even when it is passed', () => {
+    it('no other step shows the master code, even when it is passed', () => {
       const code = 'SV1-ABCD-EFGH-JKMN-PQRS-TVWX-YZ12-3';
       for (const state of [
         { step: 'code', busy: false }, { step: 'name', busy: false }, { step: 'kept', checked: false },
@@ -418,10 +418,10 @@ describe('the phone screens (both widths use the same markup and the same tokens
     });
   });
 
-  describe('replacing the recovery code (DEC-85, mockup D1–D5)', () => {
+  describe('replacing the master code (DEC-85, mockup D1–D5)', () => {
     const rot = (state: Parameters<typeof RotateScreen>[0]['state']) => html(<RotateScreen state={state} onOld={noop} onNew={noop} onCancel={noop} onCancelTouch={noop} onRetryTouch={noop} onDone={noop} />);
 
-    it('DEC-96: the join\'s done screen offers nothing about the recovery code, only Continue', () => {
+    it('DEC-96: the join\'s done screen offers nothing about the master code, only Continue', () => {
       const m = html(<JoinScreen state={{ step: 'done' }} nowSeconds={NOW} onScanned={noop} onReviewConfirm={noop} onName={noop} onCancel={noop} onDone={noop} />);
       expect(m).not.toContain('rotate-offer');
       expect(text(m)).not.toContain(P.rotateStart);

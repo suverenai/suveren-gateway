@@ -127,7 +127,7 @@ export class DeviceKeyStore {
     return cek;
   }
 
-  /** Forget this device's keys (unpairing). The recovery code and the chain are not touched. */
+  /** Forget this device's keys (unpairing). The master code and the chain are not touched. */
   async deleteAll(): Promise<void> {
     for (const k of [K_META, K_SIGN, K_SIGN_PUB, K_WRAP, K_READER]) await this.kv.delete(k);
   }

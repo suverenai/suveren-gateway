@@ -10,7 +10,7 @@ import { rootKeyFromRecoveryCode } from '@hap/core/device-keys';
 
 const driverOf = (rt: TestRuntime) => new RemoveDriver({ keys: rt.keys, check: rt.check, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now });
 
-/** A phone that registered an account (it can grant), plus two computers added with the recovery code, and an open session. */
+/** A phone that registered an account (it can grant), plus two computers added with the master code, and an open session. */
 async function world(macCheck = true) {
   const as = await FakeAs.create();
   const rt = testRuntime(as);
@@ -184,7 +184,7 @@ describe('notices from the other devices (mockup F1, F3)', () => {
     await d.confirm();
     const s = rt.session.current()!;
     const n = chainNotices(s.entries, s.chain, me, as.now());
-    // Both computers were added with the recovery code (signer root); the remove was this phone's own.
+    // Both computers were added with the master code (signer root); the remove was this phone's own.
     expect(n.map((x) => [x.kind, 'label' in x ? x.label : null, x.by])).toEqual([['added', 'Home Mac', null], ['added', 'Office Mac', null]]);
   });
 

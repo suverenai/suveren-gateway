@@ -1,8 +1,8 @@
 /**
  * A computer WITHOUT Touch ID gives every "grant" by typing the unlock password again (owner decision 2026-11-30). These tests pin: the
  * field appears where `checkWith === 'password'` (and not on a Touch ID computer), the request carries the password, the field is
- * cleared after a try, and a refused password shows its (placeholder) text and keeps the step. Texts here are PLACEHOLDERS: the tests
- * compare against the text maps, never against a wording.
+ * cleared after a try, and a refused password shows its text and keeps the step. The tests here
+ * compare against the text maps; the wording itself is pinned in device-texts.test.ts.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import type { ReactElement } from 'react';
@@ -134,7 +134,7 @@ describe('add the check key later (a password check)', () => {
     enablePlatform: vi.fn(async () => ok({ backend: 'x', policy: 'p' })),
     ...over,
   } as unknown as CheckKeyDeps['client']);
-  it('sends the password with the recovery code, then asks for no Touch ID unlock', async () => {
+  it('sends the password with the master code, then asks for no Touch ID unlock', async () => {
     const c = client();
     const d = new CheckKeyDriver({ client: c, open: noop, passwordCheck: true });
     await d.submit(' CODE ', 'pw-1234567');
@@ -156,7 +156,7 @@ describe('add the check key later (a password check)', () => {
   });
 });
 
-describe('replace the recovery code (a password check)', () => {
+describe('replace the master code (a password check)', () => {
   const enter = { kind: 'rotate' as const, step: 'enter' as const, rotateId: 'rot1', busy: false };
   const handoff = { body: { ok: true, recoveryId: 'r', pageUrl: 'http://as/x', confirmCode: '1', expiresAt: 1 } };
   it('the submit carries the password; a wrong one keeps the step', async () => {

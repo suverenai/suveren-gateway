@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { T, DRAFT, DRAFT_CODE_LIST, textForCode, minutesText, hoursLeft, identityResetText, changeSentence, changeButton, changeDone, isSilentCode, isDecisionCode } from './device-texts';
+import { T, DRAFT, PW, DRAFT_CODE_LIST, textForCode, minutesText, hoursLeft, identityResetText, changeSentence, changeButton, changeDone, isSilentCode, isDecisionCode } from './device-texts';
 import { DEVICE_MESSAGES } from '../../../control-plane/src/routes/device-setup';
 import { PASSWORD_MESSAGES } from '../../../control-plane/src/routes/password';
 import { PLATFORM_MESSAGES } from '../../../control-plane/src/routes/platform';
@@ -68,7 +68,7 @@ describe('the final texts, exactly (wording-recommendation.md, DEC-70)', () => {
     expect(T.connectWaiting).toBe('Finish in the browser window that just opened. This page goes on by itself.');
     expect(T.connectTimeout).toBe('Nothing came back from the browser in time. Press Connect to try again.');
     expect(T.connectedAs('Anna Muster', 'anna@example.com')).toBe('Connected as Anna Muster (anna@example.com). You are signed in.');
-    expect(T.codeTitle).toBe('Your recovery code');
+    expect(T.codeTitle).toBe('Your master code');
     expect(T.codeOnce).toBe('It is shown only once.');
     expect(T.codePrint).toBe('Print the code');
     expect(T.codeCancel).toBe('Cancel set-up. This code stops working.');
@@ -114,5 +114,35 @@ describe('the final texts, exactly (wording-recommendation.md, DEC-70)', () => {
   it('decision codes are recognised', () => {
     expect(isDecisionCode('content_mismatch')).toBe(true);
     expect(isDecisionCode('wrong_password')).toBe(false);
+  });
+});
+
+describe('the unlock password texts and the master code, as the owner approved them on 2026-11-30', () => {
+  it('the password texts, word for word', () => {
+    expect(PW.fieldLabel).toBe('Unlock password');
+    expect(PW.giveHint).toBe('Type your unlock password to give this mandate.');
+    expect(PW.changeHint).toBe('Type your unlock password to sign this change.');
+    expect(PW.addPhoneHint).toBe('Type your unlock password to add this phone.');
+    expect(PW.addComputerHint).toBe('Type your unlock password to add this computer.');
+    expect(PW.dashboardPasskeyHint).toBe('Type your unlock password to approve this passkey.');
+    expect(PW.setupHint).toBe('Type your unlock password to set up this computer.');
+    expect(PW.teamHint).toBe('Type your unlock password to sign the team list.');
+    expect(PW.rotateHint).toBe('Type your unlock password to replace the master code.');
+    expect(PW.cancelResetHint).toBe('Type your unlock password to cancel this request.');
+    expect(PW.giveButton).toBe('Give this mandate');
+    expect(PW.giveBusy).toBe('Giving this mandate...');
+    expect(PW.wrong).toBe('This is not your unlock password. Nothing changed. Try again.');
+    expect(PW.tooMany('10 minutes')).toBe('Too many tries. Try again in 10 minutes.');
+    expect(PW.required).toBe('Type your unlock password first. Nothing changed.');
+    expect(PW.setupButton).toBe('Continue');
+    expect(PW.addCheckTitle).toBe('Let this computer give mandates');
+    expect(PW.addCheckWhy).toBe('This computer cannot give mandates yet. Turn it on with your master code and an email link.');
+    expect(PW.addCheckDone).toBe('Done. This computer gives mandates when you type your unlock password.');
+    expect(PW.addCheckCardBody).toBe('This computer cannot give mandates yet.');
+    expect(PW.addCheckPasswordHint).toBe('Type your unlock password. From now on you type it again to give a mandate on this computer.');
+  });
+  it('the master code reasons', () => {
+    expect(T.codeWhy).toBe('This code is the master key to your account. With it you add new devices and replace lost ones. Suveren cannot make it again.');
+    expect(DRAFT.deviceCardBody).toBe('This code is the master key to your account.');
   });
 });

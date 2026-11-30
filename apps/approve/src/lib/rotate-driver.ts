@@ -1,14 +1,14 @@
 /**
- * Replace the recovery code on this phone (`rotate-root`; plan 10 "Recovery code exposed or to be replaced", DEC-37, 20.17;
+ * Replace the master code on this phone (`rotate-root`; plan 10 "Master code exposed or to be replaced", DEC-37, 20.17;
  * DEC-85: offered once after the phone joined, with "Later", and kept under Devices until done; mockup D1–D5).
  *
- * The recovery code of an identity made on a computer was shown on that computer, where an AI may have seen it. Replacing it on
+ * The master code of an identity made on a computer was shown on that computer, where an AI may have seen it. Replacing it on
  * the phone needs three things (3.2): the OLD code (its root key signs the entry), this phone as a granting device (its
  * signature AND its touch over the entry), and the account's email (DEC-15): the Authority Server appends a root-signed entry
  * only after the person confirmed the mailed link (the hand-off, `return: "app"`: the link page on this phone confirms, and
  * this phone then finds its entry in the chain it reads with its own session).
  *
- *   old       the old code, typed or scanned from the recovery paper; it must derive the root key IN FORCE at the head
+ *   old       the old code, typed or scanned from the master code paper; it must derive the root key IN FORCE at the head
  *   new       the new code, shown ONCE ("Write it on paper", DEC-85) and typed again
  *   checking  the phone's touch over the entry (Cancel possible: nothing has left the phone)
  *   sending   the touch was given: the whole chain verified locally with the entry, the hand-off staged. No Cancel any more

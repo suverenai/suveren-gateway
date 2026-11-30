@@ -7,6 +7,7 @@ import { CodeInput, DeviceScreen, Notice, useDriver } from './DeviceScreen';
 import { ShellSkeleton } from './NextPageSkeleton';
 import { useCheckModes } from '../../lib/use-check-modes';
 import { usePasswordInput } from './PasswordField';
+import { passwordChoiceOf } from '../../lib/check-modes';
 
 export interface CheckKeyScreenProps {
   state: CheckKeyState;
@@ -16,9 +17,12 @@ export interface CheckKeyScreenProps {
   onDone: () => void;
   /** This computer's check is the unlock password typed again (no Touch ID): other words, no touch steps. */
   passwordCheck?: boolean;
+  /** An Apple silicon Mac without Touch ID right now: the unlock password is offered; the form waits for the press. */
+  offerPasswordChoice?: boolean;
+  onChoosePassword?: () => void;
 }
 
-/** Turn on Touch ID for approvals on a computer set up without it: recovery code + unlock password, touch, email link, touch. */
+/** Turn on Touch ID for approvals on a computer set up without it: master code + unlock password, touch, email link, touch. */
 export function CheckKeyScreen(p: CheckKeyScreenProps) {
   const [code, setCode] = useState('');
   const pw = usePasswordInput();
@@ -26,6 +30,15 @@ export function CheckKeyScreen(p: CheckKeyScreenProps) {
   const byPw = p.passwordCheck === true;
   switch (st.step) {
     case 'form':
+      if (p.offerPasswordChoice && !byPw) {
+        return (
+          <DeviceScreen title={PW.addCheckTitle}>
+            <p data-testid="addcheck-password-choice-line">{PW.noTouchChoice}</p>
+            <button className="btn btn-primary btn-full btn-lg" data-testid="addcheck-password-choice" onClick={p.onChoosePassword}>{PW.noTouchChoiceButton}</button>
+            <button className="btn btn-ghost btn-full" onClick={p.onBack}>{DRAFT.recoverBack}</button>
+          </DeviceScreen>
+        );
+      }
       return (
         <DeviceScreen title={byPw ? PW.addCheckTitle : DRAFT.addCheckTitle}>
           <p>{byPw ? PW.addCheckWhy : DRAFT.addCheckWhy}</p>
@@ -79,8 +92,10 @@ export function CheckKeyPage({ client = deviceClient }: { client?: DeviceClient 
   const navigate = useNavigate();
   // Asked of the gateway before the form can be used: a password computer's driver sends the password with the code.
   const modes = useCheckModes(client);
-  const passwordCheck = modes?.newCheckWith === 'password';
-  const driver = useMemo(() => new CheckKeyDriver({ client, passwordCheck, open: url => { window.open(url, '_blank', 'noopener'); } }), [client, passwordCheck]);
+  const [chose, setChose] = useState(false);
+  const offerPasswordChoice = !!modes && modes.newCheckWith === null && modes.passwordChoice === true;
+  const passwordCheck = modes?.newCheckWith === 'password' || (offerPasswordChoice && chose);
+  const driver = useMemo(() => new CheckKeyDriver({ client, passwordCheck, chose: offerPasswordChoice && chose, open: url => { window.open(url, '_blank', 'noopener'); } }), [client, passwordCheck, offerPasswordChoice, chose]);
   const state = useDriver(driver);
   useEffect(() => () => driver.dispose(), [driver]);
   useEffect(() => {
@@ -92,6 +107,8 @@ export function CheckKeyPage({ client = deviceClient }: { client?: DeviceClient 
     <CheckKeyScreen
       state={modes ? state : { step: 'finishing' }}
       passwordCheck={passwordCheck}
+      offerPasswordChoice={offerPasswordChoice}
+      onChoosePassword={() => setChose(true)}
       onSubmit={(c, pw) => void driver.submit(c, pw)}
       onCancel={() => void driver.cancel()}
       // In the app, not a page load: a load would drop the page session held in memory.

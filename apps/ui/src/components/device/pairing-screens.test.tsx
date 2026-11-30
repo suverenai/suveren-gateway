@@ -184,7 +184,7 @@ describe('where "Add this computer" is offered', () => {
     activeGroup: null, activeDomain: '', groups: [], setActiveContext: () => {}, refreshGroups: async () => {},
   });
 
-  it('on the screen of a computer that is not set up: Connect first, then add this computer, the recovery code, and the API key last (B7)', () => {
+  it('on the screen of a computer that is not set up: Connect first, then add this computer, the master code, and the API key last (B7)', () => {
     const h = renderToStaticMarkup(<MemoryRouter><AuthContext.Provider value={auth()}><NotSetUpScreen /></AuthContext.Provider></MemoryRouter>);
     const t = text(h);
     expect(t).toContain(PT.addComputerLink);

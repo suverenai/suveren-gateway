@@ -77,7 +77,7 @@ export function JoinMemberHost({ teamId, teamName, adminName, memberName, api = 
       {byPassword && (state.phase === 'matched' || state.phase === 'touch' || (state.phase === 'error' && state.matched === true)) && (
         <PasswordField id="join-member-password" value={pw.value} onChange={pw.set} hint={PW.teamHint} disabled={state.phase === 'touch'} />
       )}
-      <JoinCompare role="member" facts={{ memberName: memberName ?? '', adminName: admin, teamName, yourCode }} state={state}
+      <JoinCompare role="member" byPassword={byPassword} facts={{ memberName: memberName ?? '', adminName: admin, teamName, yourCode }} state={state}
         typed={typed} onType={setTyped} onCheck={() => void check()} onSign={() => void sign()} />
     </>
   );
@@ -125,7 +125,7 @@ function AdminRequestRow({ teamId, teamName, yourCode, request, api, onChanged, 
       {byPassword && (state.phase === 'matched' || state.phase === 'touch' || (state.phase === 'error' && state.matched === true)) && (
         <PasswordField id={`join-admin-password-${request.userId}`} value={pw.value} onChange={pw.set} hint={PW.teamHint} disabled={state.phase === 'touch'} />
       )}
-      <JoinCompare role="admin" facts={{ memberName: name, adminName: '', teamName, yourCode, anchor: request.anchor }} state={state}
+      <JoinCompare role="admin" byPassword={byPassword} facts={{ memberName: name, adminName: '', teamName, yourCode, anchor: request.anchor }} state={state}
         typed={typed} onType={setTyped} onCheck={() => void check()} onSign={() => void add()} />
     </>
   );

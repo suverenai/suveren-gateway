@@ -459,7 +459,7 @@ describe('confirm a change to a login (screen 5)', () => {
   });
 });
 
-describe('recovery with the recovery code and replacing it', () => {
+describe('recovery with the master code and replacing it', () => {
   it('recover: code in, browser hand-off, poll, finish, signed in', async () => {
     const { client, calls } = fakeClient({
       '/auth/device/recover/start': { body: { recoveryId: 'r1', pageUrl: 'https://suveren.ai/recover?x', confirmCode: '4821', expiresAt: 1, removes: [{ label: 'Old Mac', kind: 'device' }], pendingIdentityReset: { id: 'p', effectiveAt: 1 } } },

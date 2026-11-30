@@ -25,7 +25,7 @@ export interface RecoverScreenProps {
   onDone: () => void;
 }
 
-/** Recovery with the recovery code, and replacing the recovery code. */
+/** Recovery with the master code, and replacing the master code. */
 export function RecoverScreen(p: RecoverScreenProps) {
   const [code, setCode] = useState('');
   const [typed, setTyped] = useState('');

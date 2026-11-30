@@ -6,7 +6,7 @@
  *   review    BEFORE this phone makes any key: who it would join. The chain in the mailbox is verified from the genesis on,
  *             the admitter must be a granting device, and the person sees the identity code, where and when the identity was
  *             made and every active device. (This is the part of the joining ceremony of 20.17 that D1 carries; the offer to
- *             replace the recovery code is D3.)
+ *             replace the master code is D3.)
  *   name      what this phone is called
  *   working   keys, passkey, the `add` entry signed by this phone and checked with its passkey, then the COMMITMENT (message
  *             2) so nobody can search for an entry with a chosen comparison code (D19)

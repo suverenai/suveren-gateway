@@ -1,5 +1,5 @@
 /**
- * Every word the person reads on the device-key screens (unlock password, Connect, recovery code, unlock,
+ * Every word the person reads on the device-key screens (unlock password, Connect, master code, unlock,
  * confirm a login change, errors). The texts are the maintainer's final choice
  * (temp/device-keys-mockup/wording-recommendation.md, DEC-70); the number in a comment is the item of that
  * file. A code the control plane sends is mapped to its text in {@link textForCode}; a code the
@@ -61,9 +61,9 @@ export const T = liveTexts({
   connectWrongList: 'suveren.ai answered with a list of devices that is not this computer\'s. Nothing was saved. Try again; if it repeats, tell support.', // 69
   connectedContinue: 'Continue', // (button of the Connected screen, as item 31 / 48)
 
-  // Screen 3: recovery code
-  codeTitle: 'Your recovery code', // 39
-  codeWhy: 'This code gets you back in if you lose this computer or forget your password. Suveren cannot make it again.', // 40
+  // Screen 3: master code
+  codeTitle: 'Your master code', // 39
+  codeWhy: 'This code is the master key to your account. With it you add new devices and replace lost ones. Suveren cannot make it again.', // 40, approved 2026-11-30
   codeOnce: 'It is shown only once.', // 41
   codePaper: 'Write it on paper or print it. Do not take a screenshot or save it in a file on this computer.', // 42
   codeNever: 'Never give this code to your AI or anyone else. Enter it only on your gateway page.', // 43
@@ -101,7 +101,7 @@ export const T = liveTexts({
   confirmUseTouch: 'On this computer, use Touch ID to confirm.', // 80
   confirmCancelled: 'Cancelled. Nothing changed.', // 81
   confirmTouchFailed: 'Touch ID did not work this time. Nothing changed. Try again.', // 82
-  confirmTouchBroken: 'Touch ID no longer works for this computer. You can reset it with your password and your recovery code.', // 83
+  confirmTouchBroken: 'Touch ID no longer works for this computer. You can reset it with your password and your master code.', // 83
   confirmExpired: 'This confirmation has run out. Make the change again.', // 74
   // The phone path (plan 7, stage D3): on a computer without Touch ID the phone is asked first. All DRAFT.
   confirmOnPhone: 'Confirm this change on your phone.', // DRAFT new
@@ -125,7 +125,7 @@ export const T = liveTexts({
   asProblem: 'suveren.ai had a problem. Nothing changed. Try again later.', // 94
   chainMismatch: 'Your list of devices of this account does not match what this computer remembers. The gateway is locked until this is checked. Contact support.', // 95 (+ confusion note 6)
   deviceRemoved: 'This computer was removed from your account on another device. The gateway is locked.', // 96
-  deviceCannotSignIn: 'This computer cannot sign in to your account. Use your recovery code to set it up again.', // 97
+  deviceCannotSignIn: 'This computer cannot sign in to your account. Use your master code to set it up again.', // 97
   deviceNotSetUp: 'This computer is not set up yet. Set it up first.', // 97 (split, confusion note 8)
   signinRefused: 'suveren.ai did not let this computer in. Try again; if it repeats, tell support.', // 98 (B)
   identityReset: (hours: number): string => `Someone asked to start your account again from scratch. Your mandates would have to be granted again. It takes effect in ${hours} ${hours === 1 ? 'hour' : 'hours'}. If this was not you, cancel it now.`, // 99
@@ -179,9 +179,9 @@ export const DRAFT = liveTexts({
   startWhy: 'This gateway is new. Connect it to your Suveren account first; then you set an unlock password.', // DRAFT
 
   touchSetupSkipped: 'Touch ID was not turned on. You can turn it on later under Settings.', // DRAFT
-  // Turn on Touch ID for approvals on a computer set up without it (a root-signed `set`): recovery code + email link, then two touches.
+  // Turn on Touch ID for approvals on a computer set up without it (a root-signed `set`): master code + email link, then two touches.
   addCheckTitle: 'Turn on Touch ID for approvals', // DRAFT
-  addCheckWhy: 'This computer was set up without Touch ID, so it cannot give mandates or confirm changes. Turn it on with your recovery code and an email link.', // DRAFT
+  addCheckWhy: 'This computer was set up without Touch ID, so it cannot give mandates or confirm changes. Turn it on with your master code and an email link.', // DRAFT
   addCheckPasswordHint: 'Your unlock password turns on unlocking with Touch ID in the same step.', // DRAFT
   addCheckButton: 'Turn on Touch ID', // DRAFT
   addCheckDone: 'Touch ID is on. This computer can now give mandates and confirm changes, and you open the gateway with Touch ID.', // DRAFT
@@ -192,14 +192,14 @@ export const DRAFT = liveTexts({
   touchCardOn: 'Touch ID is on for this gateway.', // DRAFT
   touchCardButton: 'Turn on Touch ID', // DRAFT
   touchCardDone: 'Touch ID is on. Next time, unlock with your fingerprint.', // DRAFT
-  // Item 15 says "Your recovery code gets you back in" after a forgotten password. #217 has no route that
+  // Item 15 says "Your master code gets you back in" after a forgotten password. #217 has no route that
   // does that (recovery needs an unlocked gateway), so the line is not shown on the unlock screen.
-  unlockForgot: 'Forgot your password? Your recovery code gets you back in. You will have to type your connector logins again.', // 15, NOT SHOWN
-  // Recovery with the recovery code (a new computer, or one set up again)
-  recoverLink: 'Use your recovery code', // DRAFT
-  recoverTitle: 'Use your recovery code', // DRAFT
+  unlockForgot: 'Forgot your password? Your master code gets you back in. You will have to type your connector logins again.', // 15, NOT SHOWN
+  // Recovery with the master code (a new computer, or one set up again)
+  recoverLink: 'Use your master code', // DRAFT
+  recoverTitle: 'Use your master code', // DRAFT
   recoverWhy: 'Use this on a computer that is not set up yet. It connects this computer to your existing account and removes the devices you had before.', // DRAFT
-  recoverCodeLabel: 'Recovery code', // DRAFT
+  recoverCodeLabel: 'Master code', // DRAFT
   recoverButton: 'Continue', // DRAFT
   recoverBack: 'Back', // DRAFT
   recoverRemoves: 'This removes these devices from your account:', // DRAFT
@@ -210,22 +210,22 @@ export const DRAFT = liveTexts({
   recoverDone: 'Done. This computer is set up and signed in.', // DRAFT
   recoverDoneNoSignin: 'Done. This computer is set up, but signing in did not work. Unlock the gateway again.', // DRAFT
   recoverPendingClosed: 'Your request for a new identity is closed by this recovery.', // DRAFT
-  // Replace the recovery code
-  rotateTitle: 'Replace your recovery code', // DRAFT
+  // Replace the master code
+  rotateTitle: 'Replace your master code', // DRAFT
   rotateWhy: 'Replace it if anyone could have seen your screen when you set up. The old code stops working.', // DRAFT (DEC-96)
   rotateStart: 'Make a new code', // DRAFT
-  rotateNewTitle: 'Your new recovery code', // DRAFT
-  rotateOldLabel: 'Old recovery code', // DRAFT
-  rotateNewLabel: 'New recovery code, typed again', // DRAFT
+  rotateNewTitle: 'Your new master code', // DRAFT
+  rotateOldLabel: 'Old master code', // DRAFT
+  rotateNewLabel: 'New master code, typed again', // DRAFT
   rotateSubmit: 'Replace code', // DRAFT
-  rotateDone: 'Done. Your new recovery code works. The old one does not.', // DRAFT
+  rotateDone: 'Done. Your new master code works. The old one does not.', // DRAFT
   oauthContinue: 'Continue to sign in', // DRAFT
   // Pending identity reset (item 99/100), cancelling
   cancelling: 'Cancelling...', // DRAFT
   // Settings entry
-  deviceKeysCardTitle: 'Devices and recovery code', // DRAFT (DEC-96)
-  deviceCardTitle: 'Recovery code', // DRAFT
-  deviceCardBody: 'This code gets you back in if you lose this computer.', // DRAFT
+  deviceKeysCardTitle: 'Devices and master code', // DRAFT (DEC-96)
+  deviceCardTitle: 'Master code', // DRAFT
+  deviceCardBody: 'This code is the master key to your account.', // approved 2026-11-30
   // Waiting-state messages (neutral)
   working: 'One moment...', // DRAFT
   tryAgain: 'Try again', // DRAFT
@@ -235,9 +235,9 @@ export const DRAFT = liveTexts({
 
 /** Wording for codes the recommendation has no text for. DRAFT, same style. */
 const DRAFT_CODES: Record<string, string> = liveTexts({
-  recovery_code_invalid: 'This is not a recovery code. Check it and try again.',
-  recovery_code_unknown: 'No account belongs to this recovery code. Check it and try again.',
-  recovery_code_wrong: 'This is not the current recovery code of this account. Use the newest one.',
+  recovery_code_invalid: 'This is not a master code. Check it and try again.',
+  recovery_code_unknown: 'No account belongs to this master code. Check it and try again.',
+  recovery_code_wrong: 'This is not the current master code of this account. Use the newest one.',
   recovery_pending: 'A recovery was started and not finished. Cancel it, then start again.',
   recovery_unknown: 'This recovery is no longer open. Start again.',
   recovery_not_done: 'suveren.ai does not have the new entry yet. Finish in the browser, then try again.',
@@ -249,12 +249,13 @@ const DRAFT_CODES: Record<string, string> = liveTexts({
   handoff_refused: 'The browser step was refused. Nothing changed. Start again.',
   handoff_failed: 'The browser step failed. Nothing changed. Start again.',
   handoff_timeout: 'Nothing came back from the browser in time. Start again.',
-  root_key_taken: 'This recovery code is already in use. Make another.',
+  root_key_taken: 'This master code is already in use. Make another.',
   mail_failed: 'The email with the link could not be sent. Try again.',
   rotate_unknown: 'This new code is no longer open. Make another.',
   rotate_expired: 'The new code was not used in time. Make another.',
   new_code_mismatch: 'The new code you typed is not the one shown. Check it and try again.',
-  granting_device_required: 'This computer needs Touch ID to replace the recovery code.',
+  granting_device_required: 'This computer needs Touch ID to replace the master code.',
+  password_check_not_offered: 'Touch ID works on this Mac now. Nothing changed. Try again.', // DRAFT 2026-11-30
   check_key_present: 'Touch ID is already on for approvals on this computer.', // DRAFT
   check_unavailable: 'Touch ID is not available on this computer. Nothing changed.',
   not_signed_in: 'This computer is not signed in to your account. Unlock the gateway again.',
@@ -268,8 +269,8 @@ const DRAFT_CODES: Record<string, string> = liveTexts({
   content_unreadable: 'This computer cannot show the details, so it cannot approve. Nothing changed.',
   facts_unavailable: 'The gateway could not tell which mandate this decision is for. Nothing changed. Try again.',
   gateway_unreachable: 'The gateway does not answer. Check that it is running, then try again.',
-  // Resetting this computer's Touch ID key (no screen yet; #217's route needs the password and the recovery code)
-  wrong_recovery_code: 'This is not the recovery code of this account. Check it and try again.',
+  // Resetting this computer's Touch ID key (no screen yet; #217's route needs the password and the master code)
+  wrong_recovery_code: 'This is not the master code of this account. Check it and try again.',
   no_check_key: 'This computer has no Touch ID key. Nothing changed.',
   key_not_reported_invalid: 'Touch ID still works here, so nothing was cleared.',
   // Touch ID turning on and off (no Settings screen yet)
@@ -280,32 +281,34 @@ const DRAFT_CODES: Record<string, string> = liveTexts({
 });
 
 /**
- * A computer WITHOUT Touch ID gives every "grant" by typing the unlock password again (owner decision 2026-11-30). EVERY text here is
- * a PLACEHOLDER: the owner approves the wording separately. Marked `// TEXT PENDING`.
+ * A computer WITHOUT Touch ID gives every "grant" by typing the unlock password again (owner decision 2026-11-30). Wording approved 2026-11-30.
  */
 export const PW = liveTexts({
-  fieldLabel: 'Unlock password', // TEXT PENDING
-  giveHint: 'Type your unlock password to give this mandate.', // TEXT PENDING
-  giveButton: 'Give this mandate', // TEXT PENDING
-  giveBusy: 'Giving this mandate...', // TEXT PENDING
-  changeHint: 'Type your unlock password to sign this change.', // TEXT PENDING
-  addPhoneHint: 'Type your unlock password to add this phone.', // TEXT PENDING
-  addComputerHint: 'Type your unlock password to add this computer.', // TEXT PENDING
-  dashboardPasskeyHint: 'Type your unlock password to approve this passkey.', // TEXT PENDING
-  setupHint: 'Type your unlock password to set up this computer.', // TEXT PENDING
-  setupButton: 'Continue', // TEXT PENDING
-  addCheckTitle: 'Add your password check to this computer', // TEXT PENDING
-  addCheckWhy: 'This computer cannot give mandates or confirm changes yet. Add the check with your recovery code and an email link.', // TEXT PENDING
-  addCheckPasswordHint: 'Type your unlock password. From now on you type it again to give a mandate on this computer.', // TEXT PENDING
-  addCheckButton: 'Add the check', // TEXT PENDING
-  addCheckDone: 'The check is on. This computer can now give mandates and confirm changes with your unlock password.', // TEXT PENDING
-  addCheckCardBody: 'This computer cannot give mandates yet: it has no check.', // TEXT PENDING
-  teamHint: 'Type your unlock password to sign the team list.', // TEXT PENDING
-  rotateHint: 'Type your unlock password to replace the recovery code.', // TEXT PENDING
-  cancelResetHint: 'Type your unlock password to cancel this request.', // TEXT PENDING
-  required: 'Type your unlock password first. Nothing changed.', // TEXT PENDING
-  wrong: 'This is not your unlock password. Nothing changed. Try again.', // TEXT PENDING
-  tooMany: (wait: string): string => `Too many tries. Try again in ${wait}.`, // TEXT PENDING
+  fieldLabel: 'Unlock password', // approved 2026-11-30
+  giveHint: 'Type your unlock password to give this mandate.', // approved 2026-11-30
+  giveButton: 'Give this mandate', // approved 2026-11-30
+  giveBusy: 'Giving this mandate...', // approved 2026-11-30
+  changeHint: 'Type your unlock password to sign this change.', // approved 2026-11-30
+  addPhoneHint: 'Type your unlock password to add this phone.', // approved 2026-11-30
+  addComputerHint: 'Type your unlock password to add this computer.', // approved 2026-11-30
+  dashboardPasskeyHint: 'Type your unlock password to approve this passkey.', // approved 2026-11-30
+  setupHint: 'Type your unlock password to set up this computer.', // approved 2026-11-30
+  setupButton: 'Continue', // approved 2026-11-30
+  /** An Apple silicon Mac without Touch ID right now: the unlock password is offered as a choice, never by itself. */
+  noTouchChoice: 'This Mac has no Touch ID. Use your unlock password instead.', // DRAFT 2026-11-30
+  noTouchChoiceButton: 'Use my unlock password', // DRAFT 2026-11-30
+  addCheckTitle: 'Let this computer give mandates', // approved 2026-11-30
+  addCheckWhy: 'This computer cannot give mandates yet. Turn it on with your master code and an email link.', // approved 2026-11-30
+  addCheckPasswordHint: 'Type your unlock password. From now on you type it again to give a mandate on this computer.', // approved 2026-11-30
+  addCheckButton: 'Add the check', // DRAFT 2026-11-30 (no wording was approved for this button)
+  addCheckDone: 'Done. This computer gives mandates when you type your unlock password.', // approved 2026-11-30
+  addCheckCardBody: 'This computer cannot give mandates yet.', // approved 2026-11-30
+  teamHint: 'Type your unlock password to sign the team list.', // approved 2026-11-30
+  rotateHint: 'Type your unlock password to replace the master code.', // approved 2026-11-30
+  cancelResetHint: 'Type your unlock password to cancel this request.', // approved 2026-11-30
+  required: 'Type your unlock password first. Nothing changed.', // approved 2026-11-30
+  wrong: 'This is not your unlock password. Nothing changed. Try again.', // approved 2026-11-30
+  tooMany: (wait: string): string => `Too many tries. Try again in ${wait}.`, // approved 2026-11-30
 });
 
 /** The three codes a check by password can be refused with. */

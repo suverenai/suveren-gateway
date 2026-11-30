@@ -43,7 +43,8 @@ describe('the phone app\'s words (DEC-75, 78, 79; all DRAFT)', () => {
 
   it('names a code with its noun: no sentence says a bare "the code" without recovery, identity, setup or the screen\'s own', () => {
     // "Scan the code" / "Type the code instead" are about the one code on the screen in front of the person; the sensitive ones carry their noun.
-    expect(P.codeTitle).toBe('Your recovery code');
+    expect(P.codeTitle).toBe('Your master code');
+    expect(P.codeWhy).toBe('This code is the master key to your account. With it you add new devices and replace lost ones. Suveren cannot make it again.');
     expect(P.devIdentity).toContain('identity code');
     expect(P.reviewIdentity).toBe('Identity code');
   });
@@ -51,7 +52,7 @@ describe('the phone app\'s words (DEC-75, 78, 79; all DRAFT)', () => {
   it('says what happened and what to do, and says "Nothing changed" only for refusals', () => {
     expect(errorText('as_unreachable')).toMatch(/internet/i);
     expect(errorText('wrong_code')).toMatch(/Nothing was added/);
-    expect(errorText('store_failed')).toMatch(/recovery code/);
+    expect(errorText('store_failed')).toMatch(/master code/);
   });
 
   it('is plain text: no markup and no inline code', () => {

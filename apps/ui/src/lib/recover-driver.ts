@@ -1,5 +1,5 @@
 /**
- * Recovery with the recovery code, and replacing the recovery code (device-keys plan 10 / 3.2, gateway side of
+ * Recovery with the master code, and replacing the master code (device-keys plan 10 / 3.2, gateway side of
  * step 7). Both hand the person to suveren.ai in the SAME browser: the page opens the address, the person opens
  * the link we email, the control plane's callback ends the hand-off, and the page finishes with its own session.
  * The codes the person types are sent once and never kept here: the driver holds no code after the call.
@@ -26,7 +26,7 @@ export interface RecoverDeps {
   open: (url: string) => void;
   /** After a recovery that signed in: read the person and enter the app. */
   onSignedIn?: () => Promise<boolean>;
-  /** This computer's check is the unlock password typed again: replacing the recovery code carries it. */
+  /** This computer's check is the unlock password typed again: replacing the master code carries it. */
   passwordCheck?: boolean;
 }
 
@@ -120,7 +120,7 @@ export class RecoverDriver extends Driver<RecoverState> {
     this.set({ kind: 'reset', step: 'done', signedIn, ...(signedIn ? {} : { error: DRAFT.recoverDoneNoSignin }) });
   }
 
-  // ─── Replacing the recovery code ──────────────────────────────────────────
+  // ─── Replacing the master code ──────────────────────────────────────────
 
   async rotateStart(): Promise<void> {
     const st = this.state;

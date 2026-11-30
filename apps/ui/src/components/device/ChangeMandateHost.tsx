@@ -83,7 +83,7 @@ export function ChangeMandateHost({ authorizationId, changes, onChanged, onClose
           </div>
         )}
         {phone?.s === 'given' ? null : prepared
-          ? <ChangeMandate profileName={prepared.profileName} diff={prepared.diff} team={teamDiff(prepared.before, prepared.after)} state={state} onChange={() => void change()} onCancel={onClose} />
+          ? <ChangeMandate profileName={prepared.profileName} diff={prepared.diff} team={teamDiff(prepared.before, prepared.after)} state={state} onChange={() => void change()} onCancel={onClose} byPassword={byPassword} />
           : state.phase === 'error'
             ? <div className="card"><p role="alert" className="msg-error">{changeErrorText(state.code)}</p><button type="button" className="btn btn-ghost" onClick={onClose}>{S13.changeCancel}</button></div>
             : <p>…</p>}
