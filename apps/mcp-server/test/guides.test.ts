@@ -104,7 +104,7 @@ describe('guideHeader', () => {
     expect(h).toMatch(/Never open or operate the Suveren Gateway's web page/);
     expect(h).toMatch(/never claim to be human/);
     expect(h).toMatch(/do the task this way instead and tell them why/);
-    expect(h).toContain("Never ask for, read or type the person's unlock password, recovery code, API key or any other password.");
+    expect(h).toContain("Never ask for, read or type the person's unlock password, master code, API key or any other password.");
     expect(h).toMatch(/Never approve a proposal/);
     expect(h).toMatch(/No terminal, HTTP or browser calls to the gateway's ports/);
   });

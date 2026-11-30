@@ -37,9 +37,9 @@ import { checkAuthFrom } from '../lib/platform-checks';
 
 /** Placeholder messages, by code (O19). */
 export const RECOVERY_MESSAGES: Record<string, string> = {
-  recovery_code_invalid: 'That is not a recovery code.',
-  recovery_code_unknown: 'No account belongs to this recovery code.',
-  recovery_code_wrong: 'This is not the current recovery code of this account.',
+  recovery_code_invalid: 'That is not a master code.',
+  recovery_code_unknown: 'No account belongs to this master code.',
+  recovery_code_wrong: 'This is not the current master code of this account.',
   recovery_pending: 'A recovery was started and not finished.',
   recovery_unknown: 'No such recovery.',
   recovery_not_done: 'The Authority Server does not hold the new entry yet.',
@@ -51,13 +51,13 @@ export const RECOVERY_MESSAGES: Record<string, string> = {
   handoff_refused: 'The browser step was refused.',
   handoff_failed: 'The browser step failed.',
   handoff_timeout: 'The browser did not come back.',
-  root_key_taken: 'This recovery code is already in use. Make another.',
+  root_key_taken: 'This master code is already in use. Make another.',
   mail_failed: 'The email with the link could not be sent. Try again.',
   rotate_unknown: 'No such new code.',
   rotate_expired: 'The new code was not used in time. Make another.',
   new_code_mismatch: 'The new code typed again is not the one shown.',
   check_key_present: 'This computer already has its check key.',
-  granting_device_required: 'This computer needs its check key to replace the recovery code.',
+  granting_device_required: 'This computer needs its check key to replace the master code.',
   check_unavailable: 'This computer\'s check key is not available.',
   not_signed_in: 'This computer is not signed in to the Authority Server.',
   reset_unknown: 'No such request for a new identity.',
@@ -109,7 +109,7 @@ export function createDeviceRecoveryRouter(deps: DeviceRecoveryRouterDeps): Rout
   api.post('/recover/start', run(async (req, res) => {
     const b = body(req);
     const out = await recovery.recoverStart({
-      code: b.code, label: b.label, checkKey: b.checkKey, auth: checkAuthFrom(b),
+      code: b.code, label: b.label, checkKey: b.checkKey, checkWith: b.checkWith, auth: checkAuthFrom(b),
       port: req.socket.localPort ?? 0, sessionId: sessionIdOf(req), localAddress: req.socket.localAddress,
     });
     delete b.code; // the text of the code is not kept by the request object
@@ -166,7 +166,7 @@ export function createDeviceRecoveryRouter(deps: DeviceRecoveryRouterDeps): Rout
   api.post('/check-key/submit', run(async (req, res) => {
     const b = body(req);
     const out = await recovery.checkKeySubmit({
-      code: b.code, auth: checkAuthFrom(b), port: req.socket.localPort ?? 0, sessionId: sessionIdOf(req), localAddress: req.socket.localAddress,
+      code: b.code, checkWith: b.checkWith, auth: checkAuthFrom(b), port: req.socket.localPort ?? 0, sessionId: sessionIdOf(req), localAddress: req.socket.localAddress,
     });
     delete b.code; delete b.password;
     noStore(res);

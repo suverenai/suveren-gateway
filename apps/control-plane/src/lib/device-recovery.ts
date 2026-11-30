@@ -117,6 +117,8 @@ function checkRefusal(err: unknown): SetupRefusal {
   // The password check key: the code as it is, so the page asks for the password again.
   const pw = passwordCheckRefusal(err);
   if (pw) return new SetupRefusal(pw.status, pw.code, pw.extra);
+  // The password was chosen where it is not offered (Touch ID usable now, or another helper answer than no_biometry).
+  if (err instanceof CheckError && err.code === 'password_check_not_offered') return new SetupRefusal(409, 'password_check_not_offered');
   if (err instanceof CheckError) {
     const h = err.helperCode;
     if (err.code === 'helper_failed') {
@@ -199,7 +201,7 @@ export class DeviceRecovery {
 
   // ─── 1. recover: a `reset` from a fresh gateway ──────────────────────────
 
-  async recoverStart(input: { code: unknown; label?: unknown; checkKey?: unknown; port: number; sessionId: string; localAddress?: string; auth?: CheckAuth }): Promise<{
+  async recoverStart(input: { code: unknown; label?: unknown; checkKey?: unknown; port: number; sessionId: string; localAddress?: string; auth?: CheckAuth; /** `'password'`: the person chose the password check key on a Mac without Touch ID. */ checkWith?: unknown }): Promise<{
     recoveryId: string; pageUrl: string; checkEmail: true; sameBrowser: true; confirmCode: string; expiresAt: number; rootDid: string;
     /** The devices this will remove, from the VERIFIED chain, as plain text. */
     removes: Array<{ label: string; kind: string }>;
@@ -265,7 +267,7 @@ export class DeviceRecovery {
       // This computer's check key: only on request, never silently.
       let checkKey: StoredCheckKey | undefined;
       if (input.checkKey === true) {
-        try { checkKey = await this.d.checks!.createKey(); } catch (err) { throw checkRefusal(err); }
+        try { checkKey = await this.d.checks!.createKey({ passwordChosen: input.checkWith === 'password' }); } catch (err) { throw checkRefusal(err); }
       }
       const device = await dk.buildDeviceRecord({
         sign_pub: signPub, read_pub: readPub, kind: 'gateway', label, keystore: 'software',
@@ -649,7 +651,7 @@ export class DeviceRecovery {
    * THIS computer and a NEW platform check key; the new key checks the entry (the one touch of this step). The Authority
    * Server appends it only with the person's email link (DEC-15), exactly as a `rotate-root`.
    */
-  async checkKeySubmit(input: { code: unknown; port: number; sessionId: string; localAddress?: string; auth?: CheckAuth }): Promise<{
+  async checkKeySubmit(input: { code: unknown; port: number; sessionId: string; localAddress?: string; auth?: CheckAuth; /** `'password'`: the person chose the password check key on a Mac without Touch ID. */ checkWith?: unknown }): Promise<{
     recoveryId: string; pageUrl: string; checkEmail: true; sameBrowser: true; confirmCode: string; expiresAt: number;
   }> {
     this.requireUnlocked();
@@ -672,7 +674,7 @@ export class DeviceRecovery {
       if (!dk.isActive(state, stored.keyId)) throw new SetupRefusal(409, 'device_removed');
       if (state.devices[stored.keyId].check) throw new SetupRefusal(409, 'check_key_present');
       let made: StoredCheckKey;
-      try { made = await this.d.checks.createKey(); } catch (err) { throw checkRefusal(err); }
+      try { made = await this.d.checks.createKey({ passwordChosen: input.checkWith === 'password' }); } catch (err) { throw checkRefusal(err); }
 
       const entry = dk.buildEntry({
         root_did: stored.rootDid, seq: state.head.seq + 1, prev: state.head.hash, op: 'set',

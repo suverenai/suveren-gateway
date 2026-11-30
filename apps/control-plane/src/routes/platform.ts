@@ -59,7 +59,7 @@ export const PLATFORM_MESSAGES: Record<string, string> = {
   wrap_mismatch: 'Touch ID did not open this vault. Use the password.',
   too_many_attempts: 'Too many attempts. Try again later.',
   wrong_password: 'Wrong password.',
-  wrong_recovery_code: 'That is not this account\'s recovery code.',
+  wrong_recovery_code: 'That is not this account\'s master code.',
   key_not_reported_invalid: 'The check key still works, or was not tried. Nothing was cleared.',
   no_check_key: 'This computer has no check key.',
   cancelled: 'Cancelled.',
@@ -192,8 +192,9 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
     const s = await host.status();
     res.setHeader('Cache-Control', 'no-store');
     // `checkKey`: a TOUCH ID check key (unchanged meaning). `checkWith`: how this computer's check is given now (null: none).
-    // `newCheckWith`: what a check key made here now would be (null: none can be made now).
-    res.json({ ok: true, ...s, unlockEnabled: vault.hasPlatformUnlock(), checkKey: checkStore.hasTouch(), checkWith: checkStore.kind(), newCheckWith: await checks.kindForNew() });
+    // `newCheckWith`: what a check key made here now would be (null: none can be made now). `passwordChoice`: an Apple silicon Mac
+    // whose helper says it has no Touch ID now: the page may OFFER the password check key; it is made only when the person picks it.
+    res.json({ ok: true, ...s, unlockEnabled: vault.hasPlatformUnlock(), checkKey: checkStore.hasTouch(), checkWith: checkStore.kind(), newCheckWith: await checks.kindForNew(), passwordChoice: await checks.passwordChoice() });
   });
 
   const withPassword = async (req: Request, res: Response, go: (password: string) => Promise<void>): Promise<void> => {

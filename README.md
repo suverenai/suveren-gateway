@@ -150,7 +150,7 @@ On a new install (npm or the Windows installer) the page leads you through the s
 
 1. **Connect.** The button opens suveren.ai in your browser and links this computer's gateway to your Suveren account.
 2. **Set your unlock password.** After every restart the gateway is locked until you unlock it with this password; nothing stored on the computer can unlock it for you.
-3. **Write down your recovery code.** It is shown only once. It gets you back in if you lose this computer or forget your password.
+3. **Write down your master code.** It is shown only once. It gets you back in if you lose this computer or forget your password.
 4. **Touch ID** (on a Mac, optional): unlock with your touch instead of the password.
 5. **The Suveren app** (optional): add your phone under **Devices**. The app at `https://app.suveren.ai` shows your AI's requests on your phone, and you approve or reject them there.
 

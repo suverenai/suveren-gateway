@@ -137,10 +137,10 @@ The gateway does not authenticate agents directly (beyond the agent port rules a
 
 **Gateways with device keys** (`SUVEREN_DEVICE_KEYS=on`):
 
-1. **Connect**, once per computer: the page opens the Authority Server in the person's browser, which links this computer's gateway to the person's Suveren account. The person then sets an unlock password and writes down a recovery code; this computer gets its own device key.
+1. **Connect**, once per computer: the page opens the Authority Server in the person's browser, which links this computer's gateway to the person's Suveren account. The person then sets an unlock password and writes down a master code; this computer gets its own device key.
 2. **Unlock**, after every restart: the person unlocks the gateway with the unlock password, or with Touch ID on macOS if they turned it on. The control plane unwraps the vault key.
 3. The control plane signs in to the Authority Server with this computer's device key and gets a session token. The token is pushed to the MCP server via `/internal/configure`; the MCP server uses it for Authority Server calls (mandate sync, tickets). When the token ends, the control plane signs in again by the device key; the vault stays unlocked.
-4. **Recovery code**, the fallback: if the computer or the unlock password is lost, the recovery code connects a new computer to the same account and removes the devices the person had before. It is never stored on the computer.
+4. **Master code**, the fallback: if the computer or the unlock password is lost, the master code connects a new computer to the same account and removes the devices the person had before. It is never stored on the computer.
 
 **Older gateways** (device keys off):
 

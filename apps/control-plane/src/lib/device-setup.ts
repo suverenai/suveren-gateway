@@ -149,6 +149,8 @@ function checkRefusal(err: unknown): SetupRefusal {
   // The password check key: the code as it is, so the page asks for the password again.
   const pw = passwordCheckRefusal(err);
   if (pw) return new SetupRefusal(pw.status, pw.code, pw.extra);
+  // The password was chosen where it is not offered (Touch ID usable now, or another helper answer than no_biometry).
+  if (err instanceof CheckError && err.code === 'password_check_not_offered') return new SetupRefusal(409, 'password_check_not_offered');
   if (err instanceof CheckError) {
     const h = err.helperCode;
     if (err.code === 'helper_failed') {
@@ -228,7 +230,7 @@ export class DeviceSetup {
    * Make the recovery code and the `genesis` entry. The code is in the return value
    * and nowhere else: not in the vault, not in a file, not in a log, not in a request.
    */
-  async start(input: { label?: unknown; checkKey?: unknown; /** The unlock password typed for the genesis check (the password check key). */ auth?: CheckAuth }): Promise<{ setupId: string; recoveryCode: string; rootDid: string; deviceKeyId: string; label: string }> {
+  async start(input: { label?: unknown; checkKey?: unknown; /** The unlock password typed for the genesis check (the password check key). */ auth?: CheckAuth; /** `'password'`: the person chose the password check key on a Mac without Touch ID. */ checkWith?: unknown }): Promise<{ setupId: string; recoveryCode: string; rootDid: string; deviceKeyId: string; label: string }> {
     this.requireVault();
     if (this.busy) throw new SetupRefusal(409, 'setup_busy');
     if (this.live()) throw new SetupRefusal(409, 'setup_pending');
@@ -245,7 +247,7 @@ export class DeviceSetup {
       let checkKey: StoredCheckKey | undefined;
       if (input.checkKey === true) {
         if (!this.d.checks) throw new SetupRefusal(409, 'helper_unavailable');
-        try { checkKey = await this.d.checks.createKey(); } catch (err) { throw checkRefusal(err); }
+        try { checkKey = await this.d.checks.createKey({ passwordChosen: input.checkWith === 'password' }); } catch (err) { throw checkRefusal(err); }
       }
       const { seed, code } = await dk.generateRecoveryCode();
       const root = await dk.deriveRootKey(seed);

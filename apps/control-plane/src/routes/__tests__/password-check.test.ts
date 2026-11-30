@@ -186,6 +186,62 @@ describe('the provider: the password check key', () => {
     }
   });
 
+  it('an Apple silicon Mac whose helper says no_biometry: the password key only when the person chose it, and only while the helper says so', async () => {
+    const vault = new Vault(tmpDir(), FAST);
+    await vault.createWithPassword(PW, 'u1');
+    const deps = { verifyPassword: (pw: string) => vault.verifyPassword(pw), limiter: new UnlockLimiter() };
+    const env: Record<string, string> = { FAKE_BIOMETRY: '0' };
+    const h = new PlatformHelper({ platform: 'darwin', arch: 'arm64', idleMs: 30, locate: () => ({ spec: { command: process.execPath, args: [FAKE], env: { ...process.env, ...env }, files: [] } }) });
+    hosts.push(h);
+    const c = new PlatformChecks(h, deps);
+    expect(await c.passwordChoice()).toBe(true);
+    expect(await c.kindForNew()).toBeNull();
+    // never automatically
+    expect(await refusal(c.createKey())).toBe('no_biometry');
+    // chosen: the password key
+    expect((await c.createKey({ passwordChosen: true })).backend).toBe(PASSWORD_CHECK_BACKEND);
+    // Touch ID usable at that moment: the choice is refused (and a Touch ID key is made only without it)
+    env.FAKE_BIOMETRY = '1';
+    h.close();
+    expect(await c.passwordChoice()).toBe(false);
+    expect(await refusal(c.createKey({ passwordChosen: true }))).toBe('password_check_not_offered');
+    // any other helper answer on Apple silicon: no choice, and the choice is refused
+    for (const code of ['helper_not_installed', 'helper_modified', 'unsupported_arch', 'caller_refused'] as const) {
+      const b = new PlatformHelper({ platform: 'darwin', arch: 'arm64', locate: () => ({ unavailable: code }) });
+      hosts.push(b);
+      const bc = new PlatformChecks(b, deps);
+      expect(await bc.passwordChoice(), code).toBe(false);
+      expect(await refusal(bc.createKey({ passwordChosen: true })), code).toBe('password_check_not_offered');
+    }
+    // off Apple silicon the password key needs no choice, and the choice changes nothing
+    const lx = new PlatformChecks(linuxHost(), deps);
+    expect(await lx.passwordChoice()).toBe(false);
+    expect((await lx.createKey({ passwordChosen: true })).backend).toBe(PASSWORD_CHECK_BACKEND);
+  });
+
+  it('set-up on a Mac without the sensor: the page is offered the choice; without `checkWith: password` it is refused as before, with it the genesis carries the password key', async () => {
+    const as = await new StubAs().listen();
+    open.push(as);
+    const host = new PlatformHelper({ platform: 'darwin', arch: 'arm64', idleMs: 30, locate: () => ({ spec: { command: process.execPath, args: [FAKE], env: { ...process.env, FAKE_BIOMETRY: '0' }, files: [] } }) });
+    hosts.push(host);
+    const gw = await bootGateway({ as, platform: host });
+    open.push(gw);
+    const h = sessionHeaders(await gw.unlock());
+    const post = (path: string, body: unknown = {}) => call(gw.port, 'POST', path, { headers: h, body });
+    const cap = await call(gw.port, 'GET', '/auth/platform/capabilities', { headers: h });
+    expect(cap.body).toMatchObject({ checkWith: null, newCheckWith: null, passwordChoice: true });
+    const plain = await post('/auth/device/setup/start', { checkKey: true, password: PW });
+    expect(plain.status).toBe(409);
+    expect(plain.body.code).toBe('no_biometry');
+    const chosen = await post('/auth/device/setup/start', { checkKey: true, checkWith: 'password', password: PW });
+    expect(chosen.status, chosen.text).toBe(200);
+    const fin = await post('/auth/device/setup/finish', { setupId: chosen.body.setupId, enrolmentCode: as.issueEnrolmentCode() });
+    expect(fin.status, fin.text).toBe(200);
+    expect(gw.checkStore.kind()).toBe('password');
+    const state = await dk.verifyChain({ expectedRootDid: String(chosen.body.rootDid), entries: as.chainEntries() });
+    expect(state.devices[String(chosen.body.deviceKeyId)].check).toEqual({ type: 'platform', pub: gw.checkStore.read()!.publicKey });
+  });
+
   it('the helper\'s object rules run before the password is even checked: an unknown kind, a member list without the list it follows, a wrong `prev`, a wrong focus or a mixed change is refused', async () => {
     const { checks, verify } = await lib();
     const key = await checks.createKey();

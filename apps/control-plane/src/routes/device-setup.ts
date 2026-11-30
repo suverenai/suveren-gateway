@@ -151,9 +151,9 @@ export function createDeviceSetupRouter(deps: DeviceSetupRouterDeps): Router {
   }));
 
   api.post('/setup/start', run(async (req, res) => {
-    const { label, checkKey } = (req.body ?? {}) as { label?: unknown; checkKey?: unknown };
+    const { label, checkKey, checkWith } = (req.body ?? {}) as { label?: unknown; checkKey?: unknown; checkWith?: unknown };
     // `password`: the unlock password typed for the genesis check where this computer's check key is the password check key.
-    const started = await setup.start({ label, checkKey, auth: checkAuthFrom(req.body) });
+    const started = await setup.start({ label, checkKey, checkWith, auth: checkAuthFrom(req.body) });
     // The one place the recovery code is ever sent. It must not be cached or kept by anything between.
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, ...started });

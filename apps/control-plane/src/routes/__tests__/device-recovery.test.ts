@@ -1678,6 +1678,25 @@ describe('a computer without Touch ID (Linux): the password check key in recover
     expect((await w.get('/auth/platform/capabilities')).body).toMatchObject({ checkWith: 'password', checkKey: false });
   });
 
+  it('a Mac without the sensor adds the password check key later only when the page sends the explicit choice', async () => {
+    const as = await newAs();
+    // an Apple silicon Mac (stated, so the test means the same on an x64 CI runner) whose helper says it has no Touch ID
+    const mac = new PlatformHelper({ platform: 'darwin', arch: 'arm64', idleMs: 30, locate: () => ({ spec: { command: process.execPath, args: [FAKE], env: { ...process.env, FAKE_BIOMETRY: '0' }, files: [] } }) });
+    hosts.push(mac);
+    const w = await boot(as, { platform: mac });
+    const acct = await setUp(as, w, { checkKey: false });
+    expect((await w.get('/auth/platform/capabilities')).body).toMatchObject({ checkWith: null, newCheckWith: null, passwordChoice: true });
+    const plain = await w.post('/auth/device/check-key/submit', { code: acct.code, password: PW });
+    expect(plain.status).toBe(409);
+    expect(plain.body).toMatchObject({ code: 'no_biometry' });
+    const sub = await w.post('/auth/device/check-key/submit', { code: acct.code, checkWith: 'password', password: PW });
+    expect(sub.status, sub.text).toBe(200);
+    const b = await browser(as, w, sub);
+    expect('callback' in b && b.callback.status).toBe(200);
+    expect((await w.post('/auth/device/check-key/finish', { recoveryId: sub.body.recoveryId })).status).toBe(200);
+    expect(new CheckKeyStore(w.gw.vault).read()!.backend).toBe('password');
+  });
+
   it('rotate-root and the identity-reset cancel are checked with the password check key: refused without the password, verified by the Authority Server with it', async () => {
     // set-up with the password check key from the start
     const as2 = await newAs();

@@ -198,16 +198,36 @@ export class PlatformChecks {
     return this.password && noTouchHere(this.host.osPlatform, this.host.osArch) ? 'password' : null;
   }
 
-  /** Make the key: in the helper (no touch), or the password check key where this computer has no Touch ID. Nothing is signed. */
-  async createKey(): Promise<StoredCheckKey> {
+  /**
+   * An Apple silicon Mac whose helper says, right now, that it has no Touch ID (`no_biometry`: a Mac without the sensor, or one
+   * whose sensor cannot be used now). The page then offers the password check key as an EXPLICIT choice (owner decision
+   * 2026-11-30); it is never made without that choice, and never for any other helper answer.
+   */
+  async passwordChoice(): Promise<boolean> {
+    if (!this.password || noTouchHere(this.host.osPlatform, this.host.osArch)) return false;
     const p = await this.possible();
-    if (!p.ok) {
-      if (this.password && noTouchHere(this.host.osPlatform, this.host.osArch)) {
-        const k = createPasswordCheckKey();
-        return { v: 1, backend: PASSWORD_CHECK_BACKEND, policy: PASSWORD_CHECK_POLICY, keyBlob: k.keyBlob, publicKey: k.publicKey };
-      }
-      throw new CheckError(p.code);
+    return !p.ok && p.code === 'no_biometry';
+  }
+
+  /**
+   * Make the key: in the helper (no touch), or the password check key where this computer has no Touch ID. Nothing is signed.
+   * `passwordChosen`: the person chose the password on the page (an Apple silicon Mac whose helper says `no_biometry`, see
+   * {@link passwordChoice}). Checked again here, at this moment: on Apple silicon the choice is honoured only while the helper says
+   * `no_biometry`; with Touch ID usable or any other helper answer it is refused (`password_check_not_offered`).
+   */
+  async createKey(opts: { passwordChosen?: boolean } = {}): Promise<StoredCheckKey> {
+    const makePassword = (): StoredCheckKey => {
+      const k = createPasswordCheckKey();
+      return { v: 1, backend: PASSWORD_CHECK_BACKEND, policy: PASSWORD_CHECK_POLICY, keyBlob: k.keyBlob, publicKey: k.publicKey };
+    };
+    const p = await this.possible();
+    // No Touch ID by OS and CPU (not macOS, not Apple silicon): the password key, chosen or not.
+    if (!p.ok && this.password && noTouchHere(this.host.osPlatform, this.host.osArch)) return makePassword();
+    if (opts.passwordChosen === true) {
+      if (!p.ok && this.password && p.code === 'no_biometry') return makePassword();
+      throw new CheckError('password_check_not_offered');
     }
+    if (!p.ok) throw new CheckError(p.code);
     try {
       return await this.host.use(async (c, info) => {
         const k = await c.createCheckKey(checkPolicyFor());

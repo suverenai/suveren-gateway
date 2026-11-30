@@ -186,16 +186,17 @@ export async function controlPlaneHasPassword(): Promise<boolean | undefined> {
 
 /**
  * How this computer gives a mandate, as the control plane says it: `legacy` (no device chain: the old **Sign mandate** button),
- * `device` (Touch ID or the unlock password here, or a phone: a button that starts with **Give this mandate**), `none` (a chain, but neither Touch ID nor
+ * `password` (this computer gives with the unlock password typed on the page), `device` (Touch ID here or a phone: a button that starts with **Give this mandate**), `none` (a chain, but neither Touch ID nor
  * a phone added). Undefined when the control plane did not answer: the caller keeps the text device keys give anyway.
  */
-export async function controlPlaneGiveWay(): Promise<'legacy' | 'device' | 'none' | undefined> {
+export async function controlPlaneGiveWay(): Promise<'legacy' | 'device' | 'password' | 'none' | undefined> {
   try {
     const b = await cpCall('GET', '/internal/give-way') as { chain?: unknown; touch?: unknown; phone?: unknown; password?: unknown };
     if (b.chain === false) return 'legacy';
     if (b.chain !== true || typeof b.touch !== 'boolean' || typeof b.phone !== 'boolean') return undefined;
     // `password`: a computer without Touch ID gives with the unlock password typed on the page (owner decision 2026-11-30).
-    return b.touch || b.phone || b.password === true ? 'device' : 'none';
+    if (b.password === true) return 'password';
+    return b.touch || b.phone ? 'device' : 'none';
   } catch {
     return undefined;
   }

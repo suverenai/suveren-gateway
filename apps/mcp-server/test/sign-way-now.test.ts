@@ -27,6 +27,19 @@ describe('signWayNow', () => {
     cp(() => json({ chain: true, touch: false, phone: true }));
     expect(await signWayNow()).toBe('device');
   });
+  it('a password check key here: the password button, with or without a phone', async () => {
+    on();
+    cp(() => json({ chain: true, touch: false, phone: false, password: true }));
+    expect(await signWayNow()).toBe('password');
+    cp(() => json({ chain: true, touch: false, phone: true, password: true }));
+    expect(await signWayNow()).toBe('password');
+  });
+  it('a Sign step on a password computer is rebuilt with the password words', async () => {
+    on();
+    cp(() => json({ chain: true, touch: false, phone: false, password: true }));
+    const text = await withSignWay(way => signStep(way));
+    expect(text).toContain('then type their unlock password on the page and press **Give this mandate**.');
+  });
   it('neither Touch ID nor a phone: none', async () => {
     on();
     cp(() => json({ chain: true, touch: false, phone: false }));
