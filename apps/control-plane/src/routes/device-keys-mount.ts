@@ -74,6 +74,13 @@ export interface DeviceSetupOptions {
   onAlarm?: (code: 'chain_rollback' | 'chain_fork' | 'device_removed') => void;
   /** Drop the Authority Server credential (vault and MCP server) without locking: see DeviceSigninDeps.discard. */
   discard?: () => void | Promise<void>;
+  /** A failed sign-in (DeviceSigninDeps.onSignInFailed): the reason the MCP server gives the AI. */
+  onSignInFailed?: (r: { code: string; transient: boolean }) => void;
+  /**
+   * Tell the MCP server the gateway is open and signing in by its key (`reconnecting`), right after an unlock and BEFORE
+   * the sign-in starts, so the AI is not told to unlock an open gateway while the sign-in runs. Resolves when told.
+   */
+  reconnecting?: () => Promise<void>;
   /** A desktop notification for a pending request for a new root DID (once per request). Unset: none. */
   notifyIdentityReset?: (title: string, message: string) => void;
   now?: () => number;
@@ -169,7 +176,8 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
     };
     const signin = new DeviceSignin({
       vault: o.vault, store, client, checkAs: o.device.checkAs, establish,
-      onAlarm: o.device.onAlarm, onPendingReset: p => alarm.observe(p), discard: o.device.discard, now: o.device.now, timers: o.device.timers,
+      onAlarm: o.device.onAlarm, onPendingReset: p => alarm.observe(p), discard: o.device.discard, onSignInFailed: o.device.onSignInFailed,
+      now: o.device.now, timers: o.device.timers,
     });
     // `setup` and `recovery` refuse to start while the other is running; each asks the other through a late-bound closure.
     let recovery!: DeviceRecovery;
@@ -208,6 +216,12 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
     if (!err) { next(); return; }
     res.status(400).json({ error: 'bad_request', code: 'bad_request', message: 'Bad request.' });
   });
+  // After an unlock: the MCP server first hears `reconnecting` (it may still hold `restart` or `locked`), then the sign-in
+  // starts. In this order, so the "reconnecting" push can never clear the session the sign-in hands over.
+  const signInAfterUnlock = (dev: NonNullable<typeof device>): void => {
+    if (!dev.store.exists()) return;
+    void Promise.resolve(o.device?.reconnecting?.()).catch(() => { /* the sign-in still runs */ }).finally(() => dev.signin.signInInBackground());
+  };
   app.use('/auth', json, createPasswordRouter({
     vault: o.vault,
     pageSession: o.pageSession,
@@ -216,7 +230,7 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
     hasCheckKey: o.hasCheckKey,
     mcp: o.mcp,
     // Only a gateway that set up device keys signs in by its device key after an unlock.
-    afterUnlock: device ? () => { if (device!.store.exists()) device!.signin.signInInBackground(); } : undefined,
+    afterUnlock: device ? () => signInAfterUnlock(device!) : undefined,
   }));
   if (o.platform && checks) {
     o.vault.setPlatformService(unlockKeyService(o.platform.host), platformGate(checks, o.platform.checkStore));
@@ -232,7 +246,7 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
       chain: new DeviceChainStore(o.vault),
       mcp: o.mcp,
       opensPageSession: o.platform.opensPageSession,
-      afterUnlock: device ? () => { if (device!.store.exists()) device!.signin.signInInBackground(); } : undefined,
+      afterUnlock: device ? () => signInAfterUnlock(device!) : undefined,
     }));
   }
   if (device) {

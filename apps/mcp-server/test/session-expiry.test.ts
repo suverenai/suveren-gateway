@@ -84,6 +84,8 @@ describe('SPClient — session-end detection', () => {
     expect(client.getLockReason()).toBe('locked');
     client.clearSession('reconnecting');
     expect(client.getLockReason()).toBe('reconnecting');
+    client.clearSession('device-refused');
+    expect(client.getLockReason()).toBe('device-refused');
   });
 
   it('notifies the control plane exactly once for several concurrent 401s', async () => {

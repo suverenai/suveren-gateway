@@ -26,6 +26,8 @@ import {
   type SetupMandateFacts,
   type ProfileFieldsLike,
   type SignWay,
+  signWayFromEnv,
+  GIVE_BUTTON_STEP,
 } from './guidance';
 
 /** The tool name an AI calls: `<connector>__<tool>`. */
@@ -129,6 +131,18 @@ export async function signWayNow(env: NodeJS.ProcessEnv = process.env): Promise<
   return (await controlPlaneGiveWay()) ?? 'device';
 }
 
+/**
+ * A text with the Sign step in it, asking the control plane how this computer gives a mandate ONLY when the text names
+ * the give button: built first from the environment alone (no call), and built again only when the answer differs. So
+ * a mandate list or a refusal without a Sign step never waits on the control plane (or, through it, the Authority Server).
+ */
+export async function withSignWay(build: (way: SignWay) => string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  const first = build(signWayFromEnv(env));
+  if (!first.includes(GIVE_BUTTON_STEP)) return first;
+  const way = await signWayNow(env);
+  return way === 'device' ? first : build(way);
+}
+
 /** Everything `connectorOverview` needs, from live state. */
 export async function overviewInput(
   state: SharedState | undefined,
@@ -176,5 +190,5 @@ export async function overviewInput(
     return newest?.status === 'revoked' || newest?.status === 'expired' ? newest.status : undefined;
   };
   return { manifests, facts, auths, areaName, setup, team, toolName: toolNameOf, simulation: isSimulationMode(), hadMandate, endedMandate, profileOf: newestProfileOf,
-    mandateProfileOf: (id) => getProfile(id) as never, signWay: await signWayNow() };
+    mandateProfileOf: (id) => getProfile(id) as never };
 }

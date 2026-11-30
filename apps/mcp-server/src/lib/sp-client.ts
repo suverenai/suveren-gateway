@@ -18,7 +18,7 @@ import { cpEncryptContent, type ProposalContentWire, type UnreadableReader, type
  *  boot-locked state from one that WAS active and ended, and carries the
  *  REAL reason (not always 'expired') so the agent is told the truth — see
  *  locked-notice.ts. */
-export type SPLockReason = 'expired' | 'locked' | 'reconnecting' | 'as-key-mismatch' | 'as-tls-mismatch' | 'as-url-changed' | 'managed-wrong-team' | null;
+export type SPLockReason = 'expired' | 'locked' | 'reconnecting' | 'device-refused' | 'as-key-mismatch' | 'as-tls-mismatch' | 'as-url-changed' | 'managed-wrong-team' | null;
 
 export interface SPAttestationResponse {
   domain: string;

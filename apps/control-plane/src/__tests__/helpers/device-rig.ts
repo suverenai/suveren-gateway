@@ -32,6 +32,7 @@ import { asAuthHeaders } from '../../lib/as-credential';
 import { computeIntentDisclosureHash } from '@hap/core';
 import type { CeremonyDeps } from '../../lib/mandate-ceremony';
 import type { MandateGrants } from '../../lib/mandate-grants';
+import { signInFailedReason } from '../../lib/session-reasons';
 
 export const FAST = { scrypt: { N: 1024, r: 8, p: 1 } };
 export const PW = 'correct horse battery';
@@ -111,6 +112,8 @@ export interface GatewayRig {
   configured: Array<{ credential: string; keyHex?: string }>;
   alarms: string[];
   discards: { count: number };
+  /** What the MCP server was told, in order: `reconnecting` / `device-refused` (as index.ts sends them) and `configure` (a hand-over). */
+  mcpEvents: string[];
   /** Set `wait` to hold every MCP hand-over until it resolves. */
   configureGate: { wait: Promise<void> | null };
   /** The sign-in object, for the 401 path (what the session lock calls). */
@@ -176,6 +179,7 @@ export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
   const sweeps = { count: 0 };
   const alarms: string[] = [];
   const discards = { count: 0 };
+  const mcpEvents: string[] = [];
   const configureGate: { wait: Promise<void> | null } = { wait: null };
   const timers = fakeTimers();
   const app = express();
@@ -195,7 +199,7 @@ export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
       checkAs: createAsKeyCheck(o.as.url, dir, checkAsKeyBeforeLogin, () => {}),
       establish: createEstablish({
         vault,
-        configure: async (credential, keyHex) => { configured.push({ credential, keyHex }); await configureGate.wait; },
+        configure: async (credential, keyHex) => { mcpEvents.push('configure'); configured.push({ credential, keyHex }); await configureGate.wait; },
         sweep: async () => { sweeps.count++; },
         log: () => {},
       }),
@@ -204,6 +208,8 @@ export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
       onAlarm: c => { alarms.push(c); },
       notifyIdentityReset: o.notifyIdentityReset,
       discard: () => { vault.clearSpCookie(); discards.count++; },
+      reconnecting: async () => { mcpEvents.push('reconnecting'); },
+      onSignInFailed: r => { mcpEvents.push(signInFailedReason(r)); },
       decision: o.decision,
     },
   });
@@ -243,7 +249,7 @@ export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
   const ceremony = ceremonyOut;
   const port = (server.address() as { port: number }).port;
   return {
-    port, dir, vault, sessions, deps, configured, alarms, discards, configureGate, signin, sweeps, timers, clock,
+    port, dir, vault, sessions, deps, configured, alarms, discards, mcpEvents, configureGate, signin, sweeps, timers, clock,
     settled: () => rewrap?.settled() ?? Promise.resolve(), confirmations, checkStore, grants, delivered, resynced,
     /** The ceremony's deps as the routers get them (undefined without `mandate`): what index.ts's background completion runs with. */
     ceremony,

@@ -36,6 +36,10 @@
  *    Authority Server ended (a 401, or the token ran out while it could not
  *    renew), but the vault is still OPEN and the gateway signs in again by its
  *    own key. Nothing is locked, so the AI must not send the person to unlock.
+ *  - **'device-refused'** — device keys: the vault is open, but the Authority
+ *    Server refused this computer's sign-in for good (refused, chain invalid,
+ *    device removed) or the sign-in cannot work (key or chain does not fit).
+ *    It will not come back by itself; the page shows what to do.
  *  - **'managed-wrong-team'** — WS4 (work-plan "Added 2026-10-11 — an
  *    account is Personal OR in one team"): IT policy locks this gateway to
  *    one team, and the signed-in account's active workspace is no longer
@@ -58,7 +62,7 @@
 import { unlockWith } from '../../../../bundle/lib/unlock-words.mjs';
 
 /** Why the gateway is locked right now. */
-export type LockedReason = 'restart' | 'expired' | 'locked' | 'reconnecting' | 'as-key-mismatch' | 'as-tls-mismatch' | 'as-url-changed' | 'managed-wrong-team';
+export type LockedReason = 'restart' | 'expired' | 'locked' | 'reconnecting' | 'device-refused' | 'as-key-mismatch' | 'as-tls-mismatch' | 'as-url-changed' | 'managed-wrong-team';
 
 /** Where the notice is read: the OS (for `[unlock]`) and the Authority Server's address (for its host). */
 export interface NoticeContext {
@@ -137,6 +141,22 @@ function expiredSessionNotice(what: string): string {
   );
 }
 
+// PENDING APPROVAL (review finding 3, 2026-11-30): not yet approved by the owner word for word.
+function deviceRefusedNotice(action: string | undefined, host: string): string {
+  return (
+    `${action ? `Cannot ${action}: ` : ''}${host} no longer accepts this computer's sign-in. Nothing ran. ` +
+    `TELL THE USER: open the Suveren Gateway page in your own browser; it shows what to do.`
+  );
+}
+
+// PENDING APPROVAL (review finding 7, 2026-11-30): the ended sign-in on a gateway with device keys.
+function expiredDeviceKeysNotice(what: string, host: string, platform: string): string {
+  return (
+    `${what} Suveren gateway's sign-in to ${host} has ended. Nothing ran and the mandates are safe. ` +
+    `TELL THE USER: open the Suveren Gateway page in your own browser, unlock it with ${unlockWith(platform)}, then press **Connect**.`
+  );
+}
+
 function asKeyMismatchNotice(what: string): string {
   return (
     `${what} Suveren gateway is LOCKED because the Authority Server it is ` +
@@ -200,7 +220,8 @@ export function lockedNotice(
   const platform = ctx.platform ?? process.platform;
   const way: UnlockWay = env.SUVEREN_DEVICE_KEYS !== 'on' ? 'api-key' : hasPassword ? 'password' : 'not-set-up';
   switch (reason) {
-    case 'expired': return expiredSessionNotice(what);
+    case 'expired': return way === 'api-key' ? expiredSessionNotice(what) : expiredDeviceKeysNotice(what, asHostOf(ctx.asUrl), platform);
+    case 'device-refused': return deviceRefusedNotice(action, asHostOf(ctx.asUrl));
     case 'locked':
       if (way === 'api-key') return expiredSessionNotice(what);
       return way === 'password' ? logoutNotice(what, platform) : bootLockedNotice(what, way, platform);

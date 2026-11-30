@@ -43,3 +43,37 @@ describe('signWayNow', () => {
     expect(await signWayNow()).toBe('device');
   });
 });
+
+import { withSignWay } from '../src/lib/guidance-runtime';
+import { signStep } from '../src/lib/guidance';
+
+describe('withSignWay — the control plane is asked only for a text that names the give button', () => {
+  it('a text without a Sign step: built once, the control plane is not asked', async () => {
+    on();
+    const f = cp(() => json({ chain: true, touch: false, phone: false }));
+    expect(await withSignWay(() => 'Your mandates: Email, Calendar.')).toBe('Your mandates: Email, Calendar.');
+    expect(f).not.toHaveBeenCalled();
+  });
+  it('a Sign step: asked, and rebuilt when the computer has neither Touch ID nor a phone', async () => {
+    on();
+    const f = cp(() => json({ chain: true, touch: false, phone: false }));
+    const ways: string[] = [];
+    const out = await withSignWay(way => { ways.push(way); return signStep(way); });
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(ways).toEqual(['device', 'none']);
+    expect(out).toContain('add your phone under **Devices** first');
+  });
+  it('a Sign step with Touch ID or a phone: built once', async () => {
+    on();
+    cp(() => json({ chain: true, touch: true, phone: false }));
+    const ways: string[] = [];
+    await withSignWay(way => { ways.push(way); return signStep(way); });
+    expect(ways).toEqual(['device']);
+  });
+  it('device keys off: "Sign mandate", never asked', async () => {
+    vi.stubEnv('SUVEREN_DEVICE_KEYS', 'off');
+    const f = cp(() => json({ chain: true, touch: false, phone: false }));
+    expect(await withSignWay(signStep)).toContain('**Sign mandate**');
+    expect(f).not.toHaveBeenCalled();
+  });
+});

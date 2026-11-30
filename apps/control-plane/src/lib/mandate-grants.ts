@@ -173,6 +173,9 @@ export interface Session { credential: string; stored: StoredDeviceChain; own: C
 
 type CapShape = { enforcedBy?: string; boundType?: { kind?: string } };
 
+/** How long the answer of {@link MandateGrants.giveWay} is kept. */
+export const GIVE_WAY_TTL_SECONDS = 60;
+
 export class MandateGrants {
   private readonly now: () => number;
 
@@ -251,8 +254,38 @@ export class MandateGrants {
    * How this computer gives a mandate, as the give page decides it (`prepare`): `touch` = this computer has a check key its chain
    * names (Touch ID), `phone` = another active device of the chain names a check key (the person's phone). For the AI's words on
    * the Sign step (mcp-server guidance.ts). Throws {@link GrantRefusal} when it cannot be known (locked, not signed in, ...).
+   *
+   * Kept for {@link GIVE_WAY_TTL_SECONDS} so the AI's texts do not cost an Authority Server round trip each time. The answer is
+   * keyed by this computer's stored chain head and whether it holds a check key, so a device added or removed through this
+   * computer (the head moves) or a check key made or dropped here asks again at once; a lock forgets it.
    */
   async giveWay(): Promise<{ touch: boolean; phone: boolean }> {
+    const key = this.giveWayKey();
+    const hit = this.giveWayCache;
+    if (key !== null && hit && hit.key === key && this.now() - hit.at < GIVE_WAY_TTL_SECONDS) return hit.value;
+    const value = await this.giveWayNow();
+    if (key !== null) this.giveWayCache = { key, at: this.now(), value };
+    return value;
+  }
+  private giveWayCache: { key: string; at: number; value: { touch: boolean; phone: boolean } } | null = null;
+  private giveWayWatching = false;
+
+  /** What the cached answer depends on here; null = cannot be read now (then nothing is cached). */
+  private giveWayKey(): string | null {
+    if (!this.giveWayWatching) {
+      this.giveWayWatching = true;
+      this.d.vault.onLocked?.(() => { this.giveWayCache = null; });
+    }
+    try {
+      const stored = this.d.store.read();
+      if (!stored) return null;
+      return `${stored.keyId}|${stored.head.seq}|${stored.head.hash}|${this.d.checkStore?.has() ? 'check' : 'none'}`;
+    } catch {
+      return null;
+    }
+  }
+
+  private async giveWayNow(): Promise<{ touch: boolean; phone: boolean }> {
     const { d } = this;
     const s = await this.session();
     const dk = await deviceKeys();

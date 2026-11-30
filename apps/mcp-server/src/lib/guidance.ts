@@ -161,10 +161,13 @@ export function signWayFromEnv(env: NodeJS.ProcessEnv = process.env): SignWay {
   return env.SUVEREN_DEVICE_KEYS === 'on' ? 'device' : 'legacy';
 }
 
+/** In every device-key Sign step, and only there: a text that holds it names the give button (see withSignWay). */
+export const GIVE_BUTTON_STEP = 'press the button that starts with **Give this mandate**';
+
 /** The press at the end of the Sign step, after "how it runs" (starts with ", then"). */
 function pressStep(way: SignWay, legacy: string): string {
   if (way === 'legacy') return legacy;
-  const press = ', then press the button that starts with **Give this mandate**.';
+  const press = `, then ${GIVE_BUTTON_STEP}.`;
   if (way === 'none') return `${press} This computer has neither Touch ID nor a phone added yet. TELL THE USER: add your phone under **Devices** first.`;
   return `${press} It ends with "with Touch ID" or "on your phone", depending on their computer.`;
 }

@@ -74,6 +74,12 @@ export interface DeviceSigninDeps {
    * fallback. It does NOT lock the vault.
    */
   discard?: () => void | Promise<void>;
+  /**
+   * A sign-in did not succeed while the vault is unlocked and no session is held: what the AI is told until the next
+   * one works. Not called for a lock (`locked`) or a TLS pin mismatch (that locks the gateway with its own reason), and
+   * not while an older token still works (a failed renewal of a live session changes nothing yet).
+   */
+  onSignInFailed?: (r: Extract<SignInResult, { ok: false }>) => void;
   /** A chain alarm (rollback, fork, device removed): the seam for session-lock reasons of step 14. */
   onAlarm?: (code: 'chain_rollback' | 'chain_fork' | 'device_removed') => void;
   /**
@@ -155,7 +161,13 @@ export class DeviceSignin {
   /** Sign in with the chain this gateway stored. One at a time: a second call shares the first. */
   signIn(): Promise<SignInResult> {
     if (this.inflight) return this.inflight;
-    const run = this.run();
+    const gen = this.gen;
+    const run = this.run().then(r => {
+      if (!r.ok && gen === this.gen && this.current === null && this.d.vault.isUnlocked() && r.code !== 'locked' && r.code !== 'as_tls_mismatch') {
+        try { this.d.onSignInFailed?.(r); } catch { /* telling the MCP server never fails a sign-in */ }
+      }
+      return r;
+    });
     this.inflight = run;
     void run.finally(() => { if (this.inflight === run) this.inflight = null; });
     return run;

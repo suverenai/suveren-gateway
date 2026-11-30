@@ -33,7 +33,7 @@ import {
 } from './attachment-resolution';
 import { validateDocumentReferences, validateInsertReferences } from './attachment-reference';
 import { attachmentNotAllowedText, refusalNextStep, usedUpLimitText, pickerCard, howToGetMandate } from './guidance';
-import { setupMandateFacts, newestProfileOf, signWayNow } from './guidance-runtime';
+import { setupMandateFacts, newestProfileOf, withSignWay } from './guidance-runtime';
 import { verifyTicket, TicketBindingMismatchError, mandateForTicket } from './ticket-verify';
 import { wireExecutionContext as hapWireExecutionContext, checkExecutionValues, missingSumFields } from '@hap/core';
 import { notifyControlPlane } from './cp-notify';
@@ -971,7 +971,7 @@ function createGatedToolHandlerInner(
   const setupWay = async (): Promise<string | undefined> => {
     const setup = setupMandateFacts(integrationManager, state.getEnrichedAuthorizations());
     if (!setup.tool) return undefined;
-    return howToGetMandate(profile!, cardNameOf(tool) ?? areaName(profile!), { setup, areaName, profileOf: newestProfileOf, signWay: await signWayNow() });
+    return withSignWay(signWay => howToGetMandate(profile!, cardNameOf(tool) ?? areaName(profile!), { setup, areaName, profileOf: newestProfileOf, signWay }));
   };
   const noEligibleMandate = async (refusals: string[]): Promise<ToolResult> => {
     const reasons = [...new Set(refusals)].join(' ');

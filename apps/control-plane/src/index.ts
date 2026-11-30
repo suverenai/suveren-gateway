@@ -71,6 +71,8 @@ import { backfillReadPolicyDefaults } from './lib/read-policy-defaults';
 import { createMCPRouter } from './routes/mcp';
 import { createAutostartRouter } from './routes/autostart';
 import { notify, lockedNotification } from './lib/desktop-notify';
+import { discardReason, signInFailedReason } from './lib/session-reasons';
+import { trackLockedThisRun } from './lib/locked-this-run';
 import { createEncryptIntentRouter } from './routes/encrypt-intent';
 import { createEvidenceExportRouter } from './routes/evidence-export';
 import { createProposalStatusRouter } from './routes/proposal-preview';
@@ -160,8 +162,7 @@ const pageSessionDeps: PageSessionDeps = {
 vault.onLocked(() => pageSessionDeps.sessions.endAll());
 // Was the vault locked while this process ran (Logout, an ended session, ...)? The unlock page then says "the gateway is
 // locked", not "the computer restarted" (approved copy B3). A gateway that just started has never been locked by anyone.
-let lockedThisRun = false;
-vault.onLocked(() => { lockedThisRun = true; });
+const lockedThisRun = trackLockedThisRun(vault);
 const unlockLimiter = new UnlockLimiter();
 // Step 5a (native helper: unlock by Touch ID, this computer's check key): only where the switch is on.
 const checkKeyStore = deviceKeys ? new CheckKeyStore(vault, new DeviceChainStore(vault)) : null;
@@ -293,8 +294,14 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
     }),
     onTlsMismatch: lockAsTlsMismatch,
     // While the vault stays open the gateway signs in again by itself: the AI is told it is reconnecting, never to unlock.
-    // A discard after a lock (a sign-in that finished while locking) keeps today's push without a reason.
-    discard: () => { vault.clearSpCookie(); return unconfigureSession(vault.isUnlocked() ? 'reconnecting' : undefined); },
+    // A discard after a lock (a sign-in that finished while locking) keeps the lock's own reason: Logout = `locked`.
+    discard: () => { vault.clearSpCookie(); return unconfigureSession(discardReason(vault)); },
+    reconnecting: () => unconfigureSession('reconnecting'),
+    // A sign-in that failed with no session held: `reconnecting` while it can still work by itself (the Authority Server
+    // unreachable, a 5xx, rate limited), `device-refused` when it will not (refused, chain invalid, device removed, ...).
+    onSignInFailed: (r) => {
+      void unconfigureSession(signInFailedReason(r)).catch(err => console.error('[Control Plane] Failed to tell the MCP server why the sign-in failed:', err));
+    },
     // A request for a new root DID is open (plan 10): tell the person once, the page shows the banner.
     notifyIdentityReset: (title, message) => notify(title, message, process.platform, `http://localhost:${port}`),
     // A decision on the gateway page is signed with this computer's device key (step 12). After the Authority
@@ -1391,7 +1398,7 @@ app.get('/health', async (req: Request, res: Response) => {
     status: 'ok',
     vaultUnlocked: vault.isUnlocked(),
     // Only while locked, and only after a lock in this run: absent after a restart, so older pages answer as before.
-    ...(!vault.isUnlocked() && lockedThisRun ? { lockedThisRun: true } : {}),
+    ...lockedThisRun(),
     version: RUNNING_VERSION,
     latestVersion: update.latestVersion,
     updateAvailable: update.updateAvailable,

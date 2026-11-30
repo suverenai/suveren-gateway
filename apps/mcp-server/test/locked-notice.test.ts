@@ -172,3 +172,26 @@ describe('lockedNotice(action, "reconnecting") — a device session renews while
     expect(notice).not.toMatch(/LOCKED|sign-in|sign in/);
   });
 });
+
+describe('lockedNotice(action, "device-refused") — the Authority Server refused this computer for good (PENDING APPROVAL)', () => {
+  it('names the server, says nothing ran, sends the person to the page', () => {
+    expect(lockedNotice('use gmail__send_message', 'device-refused', { SUVEREN_DEVICE_KEYS: 'on' }, true, { asUrl: 'https://www.suveren.ai' })).toBe(
+      "Cannot use gmail__send_message: suveren.ai no longer accepts this computer's sign-in. Nothing ran. " +
+      'TELL THE USER: open the Suveren Gateway page in your own browser; it shows what to do.',
+    );
+    expect(lockedNotice('use x', 'device-refused', { SUVEREN_DEVICE_KEYS: 'on' }, true, { asUrl: 'https://as.example.com' })).toContain('as.example.com no longer accepts');
+  });
+});
+
+describe('lockedNotice(action, "expired") with device keys on (PENDING APPROVAL)', () => {
+  it('unlock, then Connect; no "30 days", no "sign in again"', () => {
+    expect(lockedNotice('use x', 'expired', { SUVEREN_DEVICE_KEYS: 'on' }, false, { asUrl: 'https://suveren.ai', platform: 'darwin' })).toBe(
+      "Cannot use x: the Suveren gateway's sign-in to suveren.ai has ended. Nothing ran and the mandates are safe. " +
+      'TELL THE USER: open the Suveren Gateway page in your own browser, unlock it with your unlock password, or Touch ID if you turned it on, then press **Connect**.',
+    );
+    expect(lockedNotice('use x', 'expired', { SUVEREN_DEVICE_KEYS: 'on' }, true, { platform: 'linux' })).toContain('unlock it with your unlock password, then press **Connect**.');
+  });
+  it('device keys off: unchanged', () => {
+    expect(lockedNotice('use x', 'expired', {})).toContain("Suveren gateway's sign-in has ended (sign-ins last 30 days");
+  });
+});
