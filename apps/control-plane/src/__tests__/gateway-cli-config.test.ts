@@ -21,6 +21,7 @@ import {
   resolveProxyUrl,
   resolveSimulation,
   resolveDeviceKeys,
+  resolveDeviceKeysWithReason,
 } from '../../../../bundle/lib/config.mjs';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'cli-config-'));
@@ -154,10 +155,24 @@ describe('bundle/lib/config.mjs — resolveDeviceKeys (the switch survives a dro
   it('a vault with an unlock-password header means ON, with no env var at all', () => {
     expect(resolveDeviceKeys(withVault({ v: 1, password: { salt: 'x' } }), {})).toBe('on');
   });
-  it('a gateway never set up with device keys is never switched on: no vault, or a vault without the header', () => {
+  it('a NEW gateway on this computer (no vault yet) starts ON, and says to save that', () => {
     const empty = tmp(); dirs.push(empty);
-    expect(resolveDeviceKeys(empty, {})).toBeUndefined();
+    expect(resolveDeviceKeys(empty, {})).toBe('on');
+    expect(resolveDeviceKeysWithReason(empty, {})).toEqual({ value: 'on', fresh: true });
+    expect(resolveDeviceKeysWithReason(empty, { SUVEREN_BIND_HOST: '127.0.0.1' }).value).toBe('on');
+  });
+  it('the saved choice holds once the vault file exists, before the password header is written', () => {
+    const dir = withVault({ v: 1, entries: {} });
+    writeConfig(dir, { deviceKeys: 'on' });
+    expect(resolveDeviceKeysWithReason(dir, {})).toEqual({ value: 'on', fresh: false });
+  });
+  it('an existing gateway set up with the API key stays as it was: a vault without the header, nothing saved', () => {
     expect(resolveDeviceKeys(withVault({ v: 1, entries: {} }), {})).toBeUndefined();
+  });
+  it('a container or a gateway bound beyond this computer is never switched on (device keys refuse to run there)', () => {
+    const a = tmp(); dirs.push(a);
+    expect(resolveDeviceKeys(a, { SUVEREN_CONTAINER: '1' })).toBeUndefined();
+    expect(resolveDeviceKeys(a, { SUVEREN_BIND_HOST: '0.0.0.0' })).toBeUndefined();
   });
   it('an unreadable vault file switches nothing on', () => {
     expect(resolveDeviceKeys(withVault('{ not json'), {})).toBeUndefined();

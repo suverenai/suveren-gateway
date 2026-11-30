@@ -36,6 +36,7 @@ export function readConfig(dataDir) {
     if (typeof data.pinTlsExpectedFingerprint === 'string') out.pinTlsExpectedFingerprint = data.pinTlsExpectedFingerprint;
     if (typeof data.simulation === 'boolean') out.simulation = data.simulation;
     if (typeof data.proxyUrl === 'string') out.proxyUrl = data.proxyUrl;
+    if (data.deviceKeys === 'on') out.deviceKeys = 'on';
     return out;
   } catch {
     return {};
@@ -279,21 +280,40 @@ export function resolveSimulation(dataDir) {
  * the MCP server. Both read only that one variable, and an autostart launcher carries no environment, so a switch set
  * only by hand ("export SUVEREN_DEVICE_KEYS=on" in the launcher) is lost the next time the launcher is rewritten.
  *   - the variable says 'on' or 'off': that stands (a deliberate setting);
- *   - otherwise: 'on' when the vault file already has an unlock-password header. The password routes exist only
- *     with the switch on, so a header in the data dir means this gateway was set up with device keys;
- *   - otherwise undefined: nothing is set and the gateway behaves as before. A gateway that was never set up
- *     with device keys is never switched on by this.
+ *   - otherwise 'on' when the vault file already has an unlock-password header (this gateway was set up with device
+ *     keys), or config.json says `deviceKeys: 'on'` (a NEW gateway, see below);
+ *   - otherwise 'on' for a NEW gateway: no vault file yet and listening on this computer only. New installs start
+ *     with the unlock password and Connect, never with the API key (Andreas, 2026-11-30). `fresh: true` tells the
+ *     caller to save that choice in config.json, so it holds once the vault file exists;
+ *   - otherwise undefined: an existing gateway set up with the API key keeps working as before, and a container or a
+ *     gateway bound beyond this computer stays off (device keys refuse to run there: `not_local`).
  * Reads the vault file only to look for the header key; nothing in it is used or logged.
  */
 export function resolveDeviceKeys(dataDir, env = process.env) {
+  return resolveDeviceKeysWithReason(dataDir, env).value;
+}
+
+/** `resolveDeviceKeys`, plus `fresh: true` when the 'on' comes from this being a new gateway (save it). */
+export function resolveDeviceKeysWithReason(dataDir, env = process.env) {
   const v = env.SUVEREN_DEVICE_KEYS;
-  if (v === 'on' || v === 'off') return v;
-  try {
-    const path = join(dataDir, 'vault.enc.json');
-    if (!existsSync(path)) return undefined;
-    const parsed = JSON.parse(readFileSync(path, 'utf8'));
-    return parsed && typeof parsed === 'object' && 'password' in parsed ? 'on' : undefined;
-  } catch {
-    return undefined;
+  if (v === 'on' || v === 'off') return { value: v, fresh: false };
+  const path = join(dataDir, 'vault.enc.json');
+  if (existsSync(path)) {
+    try {
+      const parsed = JSON.parse(readFileSync(path, 'utf8'));
+      if (parsed && typeof parsed === 'object' && 'password' in parsed) return { value: 'on', fresh: false };
+    } catch {
+      return { value: undefined, fresh: false };
+    }
+    return { value: readConfig(dataDir).deviceKeys, fresh: false };
   }
+  if (readConfig(dataDir).deviceKeys === 'on') return { value: 'on', fresh: false };
+  return localOnly(env) ? { value: 'on', fresh: true } : { value: undefined, fresh: false };
+}
+
+/** A gateway that listens on this computer only: not in a container, no bind host beyond loopback. */
+function localOnly(env) {
+  if (env.SUVEREN_CONTAINER === '1') return false;
+  const host = env.SUVEREN_BIND_HOST;
+  return host === undefined || host === '' || host === '127.0.0.1' || host === 'localhost' || host === '::1';
 }
