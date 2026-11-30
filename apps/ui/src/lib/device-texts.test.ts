@@ -120,6 +120,10 @@ describe('the final texts, exactly (wording-recommendation.md, DEC-70)', () => {
 describe('the unlock password texts and the master code, as the owner approved them on 2026-11-30', () => {
   it('the password texts, word for word', () => {
     expect(PW.fieldLabel).toBe('Unlock password');
+    expect(PW.noTouchChoice).toBe('This Mac has no Touch ID. Use your unlock password instead.');
+    expect(PW.noTouchChoiceButton).toBe('Use my unlock password');
+    expect(PW.addCheckButton).toBe('Turn it on');
+    expect(textForCode('password_check_not_offered')).toBe('Touch ID works on this Mac now. Nothing changed. Try again.');
     expect(PW.giveHint).toBe('Type your unlock password to give this mandate.');
     expect(PW.changeHint).toBe('Type your unlock password to sign this change.');
     expect(PW.addPhoneHint).toBe('Type your unlock password to add this phone.');

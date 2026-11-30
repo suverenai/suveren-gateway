@@ -255,7 +255,7 @@ const DRAFT_CODES: Record<string, string> = liveTexts({
   rotate_expired: 'The new code was not used in time. Make another.',
   new_code_mismatch: 'The new code you typed is not the one shown. Check it and try again.',
   granting_device_required: 'This computer needs Touch ID to replace the master code.',
-  password_check_not_offered: 'Touch ID works on this Mac now. Nothing changed. Try again.', // DRAFT 2026-11-30
+  password_check_not_offered: 'Touch ID works on this Mac now. Nothing changed. Try again.', // approved 2026-11-30
   check_key_present: 'Touch ID is already on for approvals on this computer.', // DRAFT
   check_unavailable: 'Touch ID is not available on this computer. Nothing changed.',
   not_signed_in: 'This computer is not signed in to your account. Unlock the gateway again.',
@@ -295,12 +295,12 @@ export const PW = liveTexts({
   setupHint: 'Type your unlock password to set up this computer.', // approved 2026-11-30
   setupButton: 'Continue', // approved 2026-11-30
   /** An Apple silicon Mac without Touch ID right now: the unlock password is offered as a choice, never by itself. */
-  noTouchChoice: 'This Mac has no Touch ID. Use your unlock password instead.', // DRAFT 2026-11-30
-  noTouchChoiceButton: 'Use my unlock password', // DRAFT 2026-11-30
+  noTouchChoice: 'This Mac has no Touch ID. Use your unlock password instead.', // approved 2026-11-30
+  noTouchChoiceButton: 'Use my unlock password', // approved 2026-11-30
   addCheckTitle: 'Let this computer give mandates', // approved 2026-11-30
   addCheckWhy: 'This computer cannot give mandates yet. Turn it on with your master code and an email link.', // approved 2026-11-30
   addCheckPasswordHint: 'Type your unlock password. From now on you type it again to give a mandate on this computer.', // approved 2026-11-30
-  addCheckButton: 'Add the check', // DRAFT 2026-11-30 (no wording was approved for this button)
+  addCheckButton: 'Turn it on', // approved 2026-11-30
   addCheckDone: 'Done. This computer gives mandates when you type your unlock password.', // approved 2026-11-30
   addCheckCardBody: 'This computer cannot give mandates yet.', // approved 2026-11-30
   teamHint: 'Type your unlock password to sign the team list.', // approved 2026-11-30
