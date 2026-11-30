@@ -169,6 +169,8 @@ function pressStep(way: SignWay, legacy: string): string {
   if (way === 'legacy') return legacy;
   const press = `, then ${GIVE_BUTTON_STEP}.`;
   if (way === 'none') return `${press} This computer has neither Touch ID nor a phone added yet. TELL THE USER: add your phone under **Devices** first.`;
+  // TEXT PENDING: a computer without Touch ID gives with the unlock password typed on the page (owner decision 2026-11-30); the
+  // approved sentence below (A4) names only Touch ID and the phone. The owner words the password variant.
   return `${press} It ends with "with Touch ID" or "on your phone", depending on their computer.`;
 }
 

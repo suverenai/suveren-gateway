@@ -19,6 +19,7 @@ import { Vault } from '../lib/vault';
 import { DeviceChainStore } from '../lib/device-chain-store';
 import { CheckKeyStore, PlatformChecks } from '../lib/platform-checks';
 import { PlatformHelper } from '../lib/platform-helper';
+import { UnlockLimiter } from '../lib/unlock-limiter';
 import { loadOrGenerateDeviceSigningKey, loadOrGenerateKeyPair } from '../lib/e2e-key-manager';
 import { DevicePairing, PairingRefusal, type PairingView } from '../lib/device-pairing';
 import { FakeAs, registerPhone, testRuntime, AS_URL } from '../../../approve/src/lib/test-kit';
@@ -40,15 +41,23 @@ const fakeHost = (): PlatformHelper => {
   return h;
 };
 
+/** A computer without Touch ID (Linux here): no helper at all, so its check key is the password check key. */
+const linuxHost = (): PlatformHelper => {
+  const h = new PlatformHelper({ platform: 'linux', locate: () => ({ unavailable: 'unsupported_platform' }) });
+  hosts.push(h);
+  return h;
+};
+
 /** A gateway process: a real vault and chain store, the helper's checks, a signin that records, and the pairing under test. */
-async function gateway(as: FakeAs, o: { helper?: boolean; dir?: string } = {}) {
+async function gateway(as: FakeAs, o: { helper?: boolean; dir?: string; linux?: boolean } = {}) {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), 'device-pairing-'));
   const vault = new Vault(dir, FAST);
   // `dir`: the same computer after a restart (a new process, the vault opened again with the password).
   if (o.dir) { if (!(await vault.unlockWithPassword(PW))) throw new Error('unlock'); } else await vault.createWithPassword(PW, 'u1');
   const store = new DeviceChainStore(vault);
-  const host = fakeHost();
-  const checks = o.helper === false ? undefined : new PlatformChecks(host);
+  const host = o.linux ? linuxHost() : fakeHost();
+  // Wired as the mount does: the password check key is checked against this vault under one limiter.
+  const checks = o.helper === false ? undefined : new PlatformChecks(host, { verifyPassword: (pw) => vault.verifyPassword(pw), limiter: new UnlockLimiter() });
   const checkStore = new CheckKeyStore(vault, store);
   const signIns: Array<{ probe: boolean }> = [];
   const probe = { ok: false, transient: false };
@@ -75,7 +84,7 @@ async function setUp(as: FakeAs, g: Awaited<ReturnType<typeof gateway>>, label =
   }, signing.publicKey);
   const entry = dk.buildEntry({ root_did: root.did, seq: 0, prev: null, op: 'genesis', created_at: as.now() - 3600, signer: 'root', device });
   entry.sigs.push(await dk.signEntry(entry, 'root', root.privateSeed), await dk.signEntry(entry, device.key_id, signing.privateSeed));
-  entry.checks.push({ by: device.key_id, check: platformCheckProof((await g.checks!.sign(checkKey, dk.entrySignedBytes(entry))).signature) });
+  entry.checks.push({ by: device.key_id, check: platformCheckProof((await g.checks!.sign(checkKey, dk.entrySignedBytes(entry), undefined, undefined, { password: PW })).signature) });
   await as.appendDirect(entry);
   g.checkStore.write(checkKey);
   g.store.create({ v: 1, rootDid: root.did, keyId: device.key_id, head: { seq: 0, hash: await dk.entryHash(entry) }, asUrl: AS_URL, label, setUpAt: entry.created_at });
@@ -682,5 +691,70 @@ describe('review round: the join side proves before it keeps, and the account ru
     expect(w.g.pairing.view()).toEqual({ flow: 'none' });
     expect(w.g.checkStore.has()).toBe(false);
     expect(JSON.stringify(w.g.pairing.view())).not.toContain(qr.secret);
+  });
+});
+
+describe('a computer without Touch ID (Linux): the password check key, typed for each step', () => {
+  it('"Add a phone": the right tap with no password or a wrong one adds nothing and keeps the codes; with the password the entry is appended and verifies', async () => {
+    const as = await FakeAs.create();
+    const g = await gateway(as, { linux: true });
+    const acct = await setUp(as, g);
+    expect(g.checkStore.kind()).toBe('password');
+    const rt = testRuntime(as);
+    const join = new JoinDriver({ keys: rt.keys, check: rt.check, transport: rt.transport, api: rt.api, accounts: rt.accounts, asUrl: rt.asUrl, now: rt.now });
+    const v0 = await g.pairing.admitStart();
+    if (v0.flow !== 'admit' || v0.step !== 'qr') throw new Error('qr');
+    await join.scanned(v0.qr);
+    join.confirmReview();
+    await join.submitName('My iPhone');
+    await g.pairing.status();
+    await join.poll();
+    const choose = await g.pairing.status();
+    const compare = join.get();
+    if (choose.flow !== 'admit' || choose.step !== 'choose' || compare.step !== 'compare') throw new Error('not at the codes');
+
+    expect(await refusalOf(g.pairing.admitChoose(compare.code))).toBe('check_password_required');
+    expect(await refusalOf(g.pairing.admitChoose(compare.code, { password: 'not the password' }))).toBe('wrong_password');
+    expect(as.entries).toHaveLength(1);
+    expect(g.pairing.view()).toMatchObject({ flow: 'admit', step: 'choose' });
+
+    const done = await g.pairing.admitChoose(compare.code, { password: PW });
+    expect(done).toMatchObject({ flow: 'admit', step: 'done', label: 'My iPhone' });
+    expect(as.entries).toHaveLength(2);
+    expect(as.entries[1].checks.map(c => c.by)).toContain(acct.keyId);
+    // hap-core verifies the whole chain, this computer's password check included
+    await dk.verifyChain({ expectedRootDid: acct.root.did, entries: as.entries });
+  });
+
+  it('"Add this computer": the joiner makes a password check key; the confirm needs the password and keeps the review on a wrong one', async () => {
+    const as = await FakeAs.create();
+    const rt = testRuntime(as);
+    await registerPhone(rt, as, 'My iPhone');
+    const opened = await rt.session.open();
+    if (!opened.ok) throw new Error('session');
+    const admit = new AdmitDriver({ keys: rt.keys, check: rt.check, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now });
+    const g = await gateway(as, { linux: true });
+    const v0 = await g.pairing.joinStart();
+    if (v0.flow !== 'join' || v0.step !== 'qr') throw new Error('qr');
+    await admit.scanned(v0.qr);
+    const review = await until(g, v => v.flow === 'join' && v.step === 'review');
+    expect(review.flow === 'join' && review.step === 'review' && review.canGrant).toBe(true);
+
+    expect(await refusalOf(g.pairing.joinConfirm('Office PC'))).toBe('check_password_required');
+    expect(await refusalOf(g.pairing.joinConfirm('Office PC', { password: 'nope nope nope' }))).toBe('wrong_password');
+    expect(g.pairing.view()).toMatchObject({ flow: 'join', step: 'review' });
+
+    await g.pairing.joinConfirm('Office PC', { password: PW });
+    await admit.poll();
+    const compare = await until(g, v => v.flow === 'join' && v.step === 'compare');
+    await admit.poll();
+    if (compare.flow !== 'join' || compare.step !== 'compare') throw new Error('compare');
+    await admit.choose(compare.code);
+    await until(g, v => v.flow === 'join' && v.step === 'done');
+    const stored = g.store.read()!;
+    const state = await dk.verifyChain({ expectedRootDid: as.rootDid, entries: as.entries });
+    const me = state.devices[stored.keyId];
+    expect(me.check?.type).toBe('platform');
+    expect(g.checkStore.read()).toMatchObject({ backend: 'password', publicKey: (me.check as { pub: string }).pub });
   });
 });

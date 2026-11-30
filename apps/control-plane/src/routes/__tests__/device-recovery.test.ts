@@ -1644,3 +1644,65 @@ describe('the contract module and its readers', () => {
     expect(emitted.filter(e => e === 'identity-reset-cleared')).toHaveLength(1);
   });
 });
+
+describe('a computer without Touch ID (Linux): the password check key in recovery, add-the-check-key-later, rotate and cancel', () => {
+  const linuxHost = (): PlatformHelper => {
+    const h = new PlatformHelper({ platform: 'linux', locate: () => ({ unavailable: 'unsupported_platform' }) });
+    hosts.push(h);
+    return h;
+  };
+
+  it('a gateway set up with no check key adds the password check key through the existing root-signed `set` (recovery code + email link), only with the password', async () => {
+    const as = await newAs();
+    const w = await boot(as, { platform: linuxHost() });
+    const acct = await setUp(as, w, { checkKey: false });
+    expect((await w.get('/auth/platform/capabilities')).body).toMatchObject({ checkWith: null, newCheckWith: 'password' });
+    const none = await w.post('/auth/device/check-key/submit', { code: acct.code });
+    expect(none.status).toBe(400);
+    expect(none.body.code).toBe('check_password_required');
+    const wrong = await w.post('/auth/device/check-key/submit', { code: acct.code, password: 'not it, not it' });
+    expect(wrong.status).toBe(401);
+    expect(wrong.body.code).toBe('wrong_password');
+    expect(as.chainEntries()).toHaveLength(1);
+    const sub = await w.post('/auth/device/check-key/submit', { code: acct.code, password: PW });
+    expect(sub.status, sub.text).toBe(200);
+    const b = await browser(as, w, sub);
+    expect('callback' in b && b.callback.status).toBe(200);
+    const fin = await w.post('/auth/device/check-key/finish', { recoveryId: sub.body.recoveryId });
+    expect(fin.status, fin.text).toBe(200);
+    const entries = as.chainEntries() as ChainEntry[];
+    const state = await verifyChain({ expectedRootDid: acct.rootDid, entries });
+    const stored = new CheckKeyStore(w.gw.vault).read()!;
+    expect(stored.backend).toBe('password');
+    expect(state.devices[acct.keyId].check).toEqual({ type: 'platform', pub: stored.publicKey });
+    expect((await w.get('/auth/platform/capabilities')).body).toMatchObject({ checkWith: 'password', checkKey: false });
+  });
+
+  it('rotate-root and the identity-reset cancel are checked with the password check key: refused without the password, verified by the Authority Server with it', async () => {
+    // set-up with the password check key from the start
+    const as2 = await newAs();
+    const w2 = await boot(as2, { platform: linuxHost() });
+    const start = await w2.post('/auth/device/setup/start', { checkKey: true, password: PW });
+    expect(start.status, start.text).toBe(200);
+    expect((await w2.post('/auth/device/setup/finish', { setupId: start.body.setupId, enrolmentCode: as2.issueEnrolmentCode() })).status).toBe(200);
+
+    const prep = await w2.post('/auth/device/rotate-root/start');
+    const noPw = await w2.post('/auth/device/rotate-root/submit', { rotateId: prep.body.rotateId, oldCode: start.body.recoveryCode, newCode: prep.body.recoveryCode });
+    expect(noPw.status).toBe(400);
+    expect(noPw.body.code).toBe('check_password_required');
+    const prep2 = await w2.post('/auth/device/rotate-root/start');
+    const ok = await w2.post('/auth/device/rotate-root/submit', { rotateId: prep2.body.rotateId, oldCode: start.body.recoveryCode, newCode: prep2.body.recoveryCode, password: PW });
+    expect(ok.status, ok.text).toBe(200);
+    await w2.post('/auth/device/recover/cancel');
+
+    const o = as2.openReset();
+    await w2.post('/auth/device/signin');
+    const cNo = await w2.post('/auth/device/identity-reset/cancel', { requestId: o.id });
+    expect(cNo.status).toBe(400);
+    expect(cNo.body.code).toBe('check_password_required');
+    const c = await w2.post('/auth/device/identity-reset/cancel', { requestId: o.id, password: PW });
+    expect(c.status, c.text).toBe(200);
+    expect(as2.cancelled).toHaveLength(1);
+    expect(as2.cancelled[0].check).toBe(true);
+  });
+});

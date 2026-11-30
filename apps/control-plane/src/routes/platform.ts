@@ -5,7 +5,8 @@
  *
  *   GET  /auth/platform/status         is unlock by Touch ID enabled (no page session, starts nothing)
  *   POST /auth/unlock/platform         unlock the vault with a touch and open a page session (PLATFORM_UNLOCK_OPENS_PAGE_SESSION, DEC-92)
- *   GET  /auth/platform/capabilities   what this computer can do (page session; starts the helper, no touch)
+ *   GET  /auth/platform/capabilities   what this computer can do (page session; starts the helper, no touch), incl. how its check
+ *                                      is given (`checkWith`: touch | password | null) and what a new one would be (`newCheckWith`)
  *   POST /auth/platform/enable         { password } turn unlock by Touch ID on (page session; the password, a fresh check where there is
  *                                      a check key, and one touch for the test unwrap)
  *   POST /auth/platform/disable        { password } turn it off AND re-key the vault key (page session; the password, a fresh check)
@@ -27,7 +28,7 @@ import type { DeviceChainStore } from '../lib/device-chain-store';
 import { deviceKeys } from '../lib/device-keys-lazy';
 import { pageSessionVerdict, type PageSessionDeps } from '../middleware/auth';
 import type { PlatformHelper } from '../lib/platform-helper';
-import { CheckError, type CheckKeyStore, type PlatformChecks } from '../lib/platform-checks';
+import { CheckError, isPasswordCheckKey, type CheckKeyStore, type PlatformChecks } from '../lib/platform-checks';
 
 /**
  * Does a Touch ID unlock also open a PAGE SESSION (the browser's way into the gateway's own routes)? YES.
@@ -190,7 +191,9 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
   router.get('/platform/capabilities', sameOrigin, withSession, async (_req, res) => {
     const s = await host.status();
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true, ...s, unlockEnabled: vault.hasPlatformUnlock(), checkKey: checkStore.has() });
+    // `checkKey`: a TOUCH ID check key (unchanged meaning). `checkWith`: how this computer's check is given now (null: none).
+    // `newCheckWith`: what a check key made here now would be (null: none can be made now).
+    res.json({ ok: true, ...s, unlockEnabled: vault.hasPlatformUnlock(), checkKey: checkStore.hasTouch(), checkWith: checkStore.kind(), newCheckWith: await checks.kindForNew() });
   });
 
   const withPassword = async (req: Request, res: Response, go: (password: string) => Promise<void>): Promise<void> => {
@@ -272,7 +275,8 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
     try {
       let key;
       try { key = checkStore.read(); } catch { fail(res, 500, 'bad_request'); return; }
-      if (!key) { fail(res, 409, 'no_check_key'); return; }
+      // The password check key confirms through the password route (/auth/confirm): this route is the touch.
+      if (!key || isPasswordCheckKey(key)) { fail(res, 409, 'no_check_key'); return; }
       const sessionId = sessionIdOf(req);
       const request = confirmations.openRequest(sessionId, requestId);
       if (!request) { fail(res, 404, 'request_unknown'); return; }

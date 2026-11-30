@@ -14,9 +14,10 @@ import type { Vault } from '../lib/vault';
 import { pageSessionVerdict, type PageSessionDeps } from '../middleware/auth';
 import { DashboardPasskeys, PasskeyApprovalRefusal } from '../lib/dashboard-passkeys';
 import { eventBus } from '../lib/event-bus';
+import { checkAuthFrom } from '../lib/platform-checks';
 
-function fail(res: Response, status: number, code: string): void {
-  res.status(status).json({ error: code, code, message: code });
+function fail(res: Response, status: number, code: string, extra: Record<string, unknown> = {}): void {
+  res.status(status).json({ error: code, code, message: code, ...extra });
 }
 
 export interface DashboardPasskeyRouterDeps {
@@ -40,7 +41,7 @@ export function createDashboardPasskeyRouter(deps: DashboardPasskeyRouterDeps): 
     try {
       await handler(req, res);
     } catch (err) {
-      if (err instanceof PasskeyApprovalRefusal) { fail(res, err.status, err.code); return; }
+      if (err instanceof PasskeyApprovalRefusal) { fail(res, err.status, err.code, err.extra); return; }
       console.error('[Control Plane] Dashboard passkey error:', err instanceof Error ? err.name : 'error');
       fail(res, 500, 'bad_request');
     }
@@ -50,7 +51,8 @@ export function createDashboardPasskeyRouter(deps: DashboardPasskeyRouterDeps): 
     res.json({ ok: true, canApprove, pending });
   }));
   api.post('/dashboard-passkeys/:requestId/approve', run(async (req, res) => {
-    const out = await passkeys.approve(req.params.requestId, { onTouched: () => eventBus.emit('give-progress', { stage: 'touched' }) });
+    // `auth`: the unlock password typed for this approval, where this computer's check is the password check key.
+    const out = await passkeys.approve(req.params.requestId, { onTouched: () => eventBus.emit('give-progress', { stage: 'touched' }), auth: checkAuthFrom(req.body) });
     res.json({ ok: true, ...out });
   }));
   router.use('/device', api);

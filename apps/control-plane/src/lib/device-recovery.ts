@@ -46,7 +46,7 @@ import { type DeviceChainStore, type StoredDeviceChain, ChainHeadRefusedError } 
 import { DeviceAsClient, AsUnreachableError, asErrorCode, type AsReply } from './device-as-client';
 import { AsTlsMismatchError } from './as-tls-pin';
 import type { DeviceSignin, AsKeyCheck } from './device-signin';
-import { CheckKeyStore, CheckError, type PlatformChecks, type StoredCheckKey } from './platform-checks';
+import { CheckKeyStore, CheckError, passwordCheckRefusal, type CheckAuth, type PlatformChecks, type StoredCheckKey } from './platform-checks';
 import { isBearerCredential } from './as-credential';
 import { SetupRefusal } from './device-setup';
 import { LoopbackHandoff } from './loopback-handoff';
@@ -114,6 +114,9 @@ function isStoredCheckKey(v: unknown): v is StoredCheckKey {
 /** A failure of the check key, as a refusal with a neutral code. Never the helper's own message. */
 function checkRefusal(err: unknown): SetupRefusal {
   if (err instanceof SetupRefusal) return err;
+  // The password check key: the code as it is, so the page asks for the password again.
+  const pw = passwordCheckRefusal(err);
+  if (pw) return new SetupRefusal(pw.status, pw.code, pw.extra);
   if (err instanceof CheckError) {
     const h = err.helperCode;
     if (err.code === 'helper_failed') {
@@ -196,7 +199,7 @@ export class DeviceRecovery {
 
   // ─── 1. recover: a `reset` from a fresh gateway ──────────────────────────
 
-  async recoverStart(input: { code: unknown; label?: unknown; checkKey?: unknown; port: number; sessionId: string; localAddress?: string }): Promise<{
+  async recoverStart(input: { code: unknown; label?: unknown; checkKey?: unknown; port: number; sessionId: string; localAddress?: string; auth?: CheckAuth }): Promise<{
     recoveryId: string; pageUrl: string; checkEmail: true; sameBrowser: true; confirmCode: string; expiresAt: number; rootDid: string;
     /** The devices this will remove, from the VERIFIED chain, as plain text. */
     removes: Array<{ label: string; kind: string }>;
@@ -278,7 +281,7 @@ export class DeviceRecovery {
       if (checkKey) {
         // The device proves it holds its check key: its check over the same entry (3.2, reset). One touch.
         let signed;
-        try { signed = await this.d.checks!.sign(checkKey, dk.entrySignedBytes(entry)); } catch (err) { throw checkRefusal(err); }
+        try { signed = await this.d.checks!.sign(checkKey, dk.entrySignedBytes(entry), undefined, undefined, input.auth); } catch (err) { throw checkRefusal(err); }
         entry.checks.push({ by: device.key_id, check: platformCheckProof(signed.signature) });
       }
       // Our own check, exactly the Authority Server's: an entry it would refuse is never offered to the person.
@@ -407,7 +410,7 @@ export class DeviceRecovery {
     }
   }
 
-  async rotateSubmit(input: { rotateId: unknown; oldCode: unknown; newCode: unknown; port: number; sessionId: string; localAddress?: string }): Promise<{
+  async rotateSubmit(input: { rotateId: unknown; oldCode: unknown; newCode: unknown; port: number; sessionId: string; localAddress?: string; auth?: CheckAuth }): Promise<{
     recoveryId: string; pageUrl: string; checkEmail: true; sameBrowser: true; confirmCode: string; expiresAt: number;
   }> {
     this.requireUnlocked();
@@ -451,7 +454,7 @@ export class DeviceRecovery {
       entry.sigs.push(await dk.signEntry(entry, stored.keyId, signing.privateSeed));
       oldSeed.fill(0);
       let signed;
-      try { signed = await this.d.checks.sign(checkKey, dk.entrySignedBytes(entry)); } catch (err) { throw checkRefusal(err); }
+      try { signed = await this.d.checks.sign(checkKey, dk.entrySignedBytes(entry), undefined, undefined, input.auth); } catch (err) { throw checkRefusal(err); }
       entry.checks.push({ by: stored.keyId, check: platformCheckProof(signed.signature) });
       try {
         await dk.verifyChain({ expectedRootDid: stored.rootDid, entries: [...entries, entry] });
@@ -646,7 +649,7 @@ export class DeviceRecovery {
    * THIS computer and a NEW platform check key; the new key checks the entry (the one touch of this step). The Authority
    * Server appends it only with the person's email link (DEC-15), exactly as a `rotate-root`.
    */
-  async checkKeySubmit(input: { code: unknown; port: number; sessionId: string; localAddress?: string }): Promise<{
+  async checkKeySubmit(input: { code: unknown; port: number; sessionId: string; localAddress?: string; auth?: CheckAuth }): Promise<{
     recoveryId: string; pageUrl: string; checkEmail: true; sameBrowser: true; confirmCode: string; expiresAt: number;
   }> {
     this.requireUnlocked();
@@ -678,7 +681,7 @@ export class DeviceRecovery {
       entry.sigs.push(await dk.signEntry(entry, 'root', root.privateSeed));
       rootSeed.fill(0);
       let signed;
-      try { signed = await this.d.checks.sign(made, dk.entrySignedBytes(entry)); } catch (err) { throw checkRefusal(err); }
+      try { signed = await this.d.checks.sign(made, dk.entrySignedBytes(entry), undefined, undefined, input.auth); } catch (err) { throw checkRefusal(err); }
       entry.checks.push({ by: stored.keyId, check: platformCheckProof(signed.signature) });
       try {
         await dk.verifyChain({ expectedRootDid: stored.rootDid, entries: [...entries, entry] });
@@ -787,7 +790,7 @@ export class DeviceRecovery {
 
   // ─── cancel a request for a new identity ─────────────────────────────────
 
-  async cancelIdentityReset(input: { requestId: unknown }): Promise<{ cancelled: true; requestId: string }> {
+  async cancelIdentityReset(input: { requestId: unknown; auth?: CheckAuth }): Promise<{ cancelled: true; requestId: string }> {
     this.requireUnlocked();
     const stored = this.storedChain();
     if (this.busy) throw new SetupRefusal(409, 'setup_busy');
@@ -817,7 +820,7 @@ export class DeviceRecovery {
         if (!this.d.checks || !this.d.checkStore) throw new SetupRefusal(409, 'helper_unavailable');
         const local = this.localCheckKeyFor(dk, named);
         let signed;
-        try { signed = await this.d.checks.sign(local, dk.signedBytes(cancel)); } catch (err) { throw checkRefusal(err); }
+        try { signed = await this.d.checks.sign(local, dk.signedBytes(cancel), undefined, undefined, input.auth); } catch (err) { throw checkRefusal(err); }
         check = platformCheckProof(signed.signature);
       }
       // Our own check, the Authority Server's: a cancel it would refuse is not sent.

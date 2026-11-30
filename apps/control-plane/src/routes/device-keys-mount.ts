@@ -147,7 +147,11 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
   let decisions: DeviceDecisions | undefined;
   let device: { signin: DeviceSignin; setup: DeviceSetup; store: DeviceChainStore; client: DeviceAsClient; recovery: DeviceRecovery; alarm: IdentityResetAlarm; pins: DevicePinStore; grantStore: MandateGrantStore; grants: MandateGrants; teamJoin: TeamJoin; teamChanges: TeamListChanges; readers: DeviceReaders; rewrap: ProposalRewrap; pairing: DevicePairing; firstStart: FirstStart } | undefined;
   // One PlatformChecks for set-up, the confirmation route and the turn-on/off gate: they share what the helper last said about the key.
-  const checks = o.platform ? new PlatformChecks(o.platform.host) : undefined;
+  // A computer without Touch ID gets the password check key: it signs only with the unlock password, checked by the vault under
+  // the SAME limiter as the unlock (owner decision 2026-11-30; lib/password-check.ts).
+  const checks = o.platform
+    ? new PlatformChecks(o.platform.host, { verifyPassword: (pw) => o.vault.verifyPassword(pw), limiter: o.limiter })
+    : undefined;
   if (o.device) {
     const store = new DeviceChainStore(o.vault);
     const client = new DeviceAsClient({ asUrl: o.device.asUrl, pinning: o.device.pinning, onTlsMismatch: o.device.onTlsMismatch });

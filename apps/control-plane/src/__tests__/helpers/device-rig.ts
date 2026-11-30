@@ -187,10 +187,10 @@ export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
   const guard = requireAuth(vault, deps);
   // Wired like index.ts: with the helper, the check key's slot decides whether the password still confirms.
   const checkStore = new CheckKeyStore(vault, new DeviceChainStore(vault));
-  const confirmations = new ChangeConfirmations(o.platform ? { checkRequired: () => checkStore.has() } : {});
+  const confirmations = new ChangeConfirmations(o.platform ? { checkRequired: () => checkStore.hasTouch() } : {});
   const { deviceChainState, signin, loginChangeGate, grants, rewrap } = mountDeviceKeyRoutes(app, {
     enabled, vault, pageSession: deps, limiter: new UnlockLimiter(), confirmations,
-    hasCheckKey: o.platform ? () => checkStore.has() : () => false, internalSecret: () => 'sekret', jsonParser: json,
+    hasCheckKey: o.platform ? () => checkStore.hasTouch() : () => false, internalSecret: () => 'sekret', jsonParser: json,
     platform: o.platform ? { host: o.platform, checkStore, opensPageSession: o.opensPageSession } : undefined,
     mcp: o.mcp,
     device: {

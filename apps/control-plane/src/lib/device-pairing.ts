@@ -40,7 +40,7 @@ import { AsUnreachableError, asErrorCode, type DeviceAsClient } from './device-a
 import { AsTlsMismatchError } from './as-tls-pin';
 import type { AsKeyCheck, DeviceSignin } from './device-signin';
 import { loadDeviceSigningKey, loadOrGenerateDeviceSigningKey, loadOrGenerateKeyPair } from './e2e-key-manager';
-import { CheckError, type CheckKeyStore, type PlatformChecks, type StoredCheckKey } from './platform-checks';
+import { CheckError, passwordCheckRefusal, PASSWORD_CHECK_CODES, type CheckAuth, type CheckKeyStore, type PlatformChecks, type StoredCheckKey } from './platform-checks';
 import { isBearerCredential } from './as-credential';
 import { DEFAULT_DEVICE_LABEL } from './device-setup';
 
@@ -535,7 +535,7 @@ export class DevicePairing {
    * The person tapped a code. A wrong one ends the pairing and adds nothing. The right one asks for the Touch ID check over THIS
    * entry, signs, verifies the whole chain, appends with the pairing id, and tells the phone.
    */
-  async admitChoose(code: unknown): Promise<PairingView> {
+  async admitChoose(code: unknown, auth?: CheckAuth): Promise<PairingView> {
     this.requireVault();
     const h = this.h;
     if (this.busy) refuse(409, 'pairing_busy');
@@ -550,8 +550,14 @@ export class DevicePairing {
       if (this.now() > h.qr.expires_at) { await this.stop(h, 'qr_expired'); return this.view(); }
       if (!lib.sameCode(code, h.code as string)) { await this.stop(h, 'wrong_code', 'CODE_MISMATCH'); return this.view(); }
       h.step = 'checking';
-      await this.sealAndAppend(h);
+      await this.sealAndAppend(h, auth);
     } catch (e) {
+      const pw = passwordCheckRefusal(e);
+      if (pw && this.h === h && h.step === 'checking') {
+        // The password check key: a missing or mistyped password ends nothing. The person is back at the codes and types it again.
+        h.step = 'choose';
+        throw new PairingRefusal(pw.status, pw.code, pw.extra);
+      }
       if (e instanceof CheckError) await this.stop(h, checkCode(e), 'CHECK_CANCELLED');
       else if (e instanceof PairingRefusal) await this.stop(h, e.code);
       else { await this.stop(h, 'generic'); console.error('[Control Plane] Pairing error:', e instanceof Error ? e.name : 'error'); }
@@ -561,7 +567,7 @@ export class DevicePairing {
     return this.view();
   }
 
-  private async sealAndAppend(h: AdmitHeld): Promise<void> {
+  private async sealAndAppend(h: AdmitHeld, auth?: CheckAuth): Promise<void> {
     const dk = await deviceKeys();
     const opened = h.opened as OpenedEntry;
     const checks = this.d.checks;
@@ -578,7 +584,7 @@ export class DevicePairing {
     const hash = await dk.entryHash(entry);
     const mine = await dk.signEntry(entry, now.stored.keyId, signing.privateSeed);
     // The touch: one check over exactly these bytes (the helper words the prompt from them).
-    const signed = await checks.sign(checkKey, dk.entrySignedBytes(entry));
+    const signed = await checks.sign(checkKey, dk.entrySignedBytes(entry), undefined, undefined, auth);
     const final: ChainEntry = {
       ...entry,
       sigs: [mine, { by: dev.key_id, sig: opened.joinerSig }],
@@ -625,11 +631,12 @@ export class DevicePairing {
       await loadOrGenerateKeyPair(this.d.vault);
       // A reading key that THIS pairing made is no account context on a later try; one that was already there is.
       if (!hadReadingKey) this.d.vault.setSecretSlot(PAIRING_KEY_FLAG, true);
-      // A check key where this computer can have one (Touch ID, no touch to make it): a joiner brings its own (plan 4.3 rules).
+      // A check key where this computer can have one (Touch ID, no touch to make it; or, without Touch ID, the password check key,
+      // which signs at the confirm with the unlock password): a joiner brings its own (plan 4.3 rules).
       let checkKey: StoredCheckKey | undefined;
       if (this.d.checks && this.d.checkStore) {
         try {
-          if ((await this.d.checks.possible()).ok) checkKey = await this.d.checks.createKey();
+          if ((await this.d.checks.kindForNew()) !== null) checkKey = await this.d.checks.createKey();
         } catch { checkKey = undefined; }   // no check key: this computer approves and does not grant
       }
       const qr: PairingQr = {
@@ -723,7 +730,7 @@ export class DevicePairing {
   }
 
   /** The person read who this computer would join and chose a name. Builds the entry, signs it (its own touch where it has a check key), commits. */
-  async joinConfirm(rawLabel: unknown): Promise<PairingView> {
+  async joinConfirm(rawLabel: unknown, auth?: CheckAuth): Promise<PairingView> {
     this.requireVault();
     const h = this.h;
     if (this.busy) refuse(409, 'pairing_busy');
@@ -760,7 +767,17 @@ export class DevicePairing {
         // Its own check over the same entry: it proves this computer holds the check key it names. One touch.
         h.step = 'working';
         h.doing = 'check';
-        const signed = await this.d.checks.sign(h.checkKey, dk.entrySignedBytes(entry));
+        let signed;
+        try {
+          signed = await this.d.checks.sign(h.checkKey, dk.entrySignedBytes(entry), undefined, undefined, auth);
+        } catch (e) {
+          const pw = passwordCheckRefusal(e);
+          if (!pw) throw e;
+          // The password check key: a missing or mistyped password ends nothing; the review stays and the person types it again.
+          h.step = 'review';
+          h.doing = undefined;
+          throw new PairingRefusal(pw.status, pw.code, pw.extra);
+        }
         entry.checks = [{ by: device.key_id, check: platformCheckProof(signed.signature) }];
       }
       h.step = 'working';
@@ -776,6 +793,7 @@ export class DevicePairing {
       h.rJ = rJ;
       h.step = 'waiting';
     } catch (e) {
+      if (e instanceof PairingRefusal && e.code in PASSWORD_CHECK_CODES) throw e;
       if (e instanceof CheckError) this.fail(h, checkCode(e));
       else { this.fail(h, 'generic'); console.error('[Control Plane] Pairing error:', e instanceof Error ? e.name : 'error'); }
     } finally {

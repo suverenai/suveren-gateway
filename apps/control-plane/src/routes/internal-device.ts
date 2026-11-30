@@ -6,7 +6,7 @@
  *
  *   GET  /internal/device-chain          { state: 'none' | 'present' | 'unreadable', rootDid? }
  *                                        does this gateway have a device chain, and whose
- *   GET  /internal/give-way              { chain: false } | { chain: true, touch, phone }: how this computer gives a mandate
+ *   GET  /internal/give-way              { chain: false } | { chain: true, touch, phone, password }: how this computer gives a mandate
  *   POST /internal/device-pin/get        { did }        -> { head: { seq, hash } | null }
  *   POST /internal/device-pin/advance    { did, head, keep? } -> { head } | 409 { code: 'rollback' | 'fork' | 'own_chain' | 'full' }
  *                                        never moves THIS computer's own head (only sign-in does)
@@ -38,7 +38,7 @@ function secretMatches(provided: string | undefined, expected: string): boolean 
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export function createInternalDeviceRouter(getSecret: () => string, store: DeviceChainStore, pins: DevicePinStore, mandates?: { store: MandateGrantStore; grants: MandateGrants; account?: () => { signedIn: boolean; did: string | null } }, hasPassword?: () => boolean, giveWay?: () => Promise<{ touch: boolean; phone: boolean }>): Router {
+export function createInternalDeviceRouter(getSecret: () => string, store: DeviceChainStore, pins: DevicePinStore, mandates?: { store: MandateGrantStore; grants: MandateGrants; account?: () => { signedIn: boolean; did: string | null } }, hasPassword?: () => boolean, giveWay?: () => Promise<{ touch: boolean; phone: boolean; password?: boolean }>): Router {
   const router = Router();
   const guarded = (handler: (req: Request, res: Response) => void) => (req: Request, res: Response): void => {
     if (!secretMatches(req.header('X-Internal-Secret') ?? undefined, getSecret())) {
@@ -83,7 +83,7 @@ export function createInternalDeviceRouter(getSecret: () => string, store: Devic
     if (state === 'none') { res.json({ chain: false }); return; }
     if (state !== 'present' || !giveWay) { res.status(503).json({ error: 'unavailable' }); return; }
     giveWay().then(
-      w => { res.json({ chain: true, touch: w.touch, phone: w.phone }); },
+      w => { res.json({ chain: true, touch: w.touch, phone: w.phone, password: w.password === true }); },
       () => { res.status(503).json({ error: 'unavailable' }); },
     );
   });

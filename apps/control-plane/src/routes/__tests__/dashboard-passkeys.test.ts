@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import * as dk from '@hap/core/device-keys';
 import { StubAs } from '../../__tests__/helpers/stub-as';
-import { bootGateway, call, sessionHeaders, type GatewayRig } from '../../__tests__/helpers/device-rig';
+import { bootGateway, call, sessionHeaders, PW, type GatewayRig } from '../../__tests__/helpers/device-rig';
 import { PlatformHelper } from '../../lib/platform-helper';
 import { PlatformChecks } from '../../lib/platform-checks';
 
@@ -33,7 +33,7 @@ const RP = 'suveren.ai';
 
 interface Pending { request_id: string; cred_id: string; rp_id: string; code: string; created_at: number; credential_at: number; expires_at: number; account: { email: string; name: string } }
 
-async function world(o: { checkKey?: boolean } = {}) {
+async function world(o: { checkKey?: boolean; linux?: boolean } = {}) {
   const as = await new StubAs().listen();
   open.push(as);
   const now = () => Math.floor(Date.now() / 1000);
@@ -65,14 +65,15 @@ async function world(o: { checkKey?: boolean } = {}) {
     return false;
   };
   const helperEnv: Record<string, string> = {};
-  const helper = fakeHost(helperEnv);
+  // `linux`: a computer without Touch ID; its check key is the password check key.
+  const helper = o.linux ? new PlatformHelper({ platform: 'linux', locate: () => ({ unavailable: 'unsupported_platform' }) }) : fakeHost(helperEnv);
   const gw: GatewayRig = await bootGateway({ as, platform: helper });
   open.push(gw);
   const session = await gw.unlock();
   const h = sessionHeaders(session);
   const post = (path: string, body: unknown = {}) => call(gw.port, 'POST', path, { headers: h, body });
   const get = (path: string) => call(gw.port, 'GET', path, { headers: h });
-  const start = await post('/auth/device/setup/start', o.checkKey === false ? {} : { checkKey: true });
+  const start = await post('/auth/device/setup/start', o.checkKey === false ? {} : { checkKey: true, ...(o.linux ? { password: PW } : {}) });
   expect(start.status, start.text).toBe(200);
   const fin = await post('/auth/device/setup/finish', { setupId: start.body.setupId, enrolmentCode: as.issueEnrolmentCode() });
   expect(fin.status, fin.text).toBe(200);
@@ -151,5 +152,23 @@ describe('dashboard passkey: approved on this computer', () => {
     expect((await call(w.gw.port, 'GET', '/auth/device/dashboard-passkeys', {})).status).toBe(401);
     expect((await call(w.gw.port, 'POST', `/auth/device/dashboard-passkeys/${p.request_id}/approve`, { body: {} })).status).toBe(401);
     expect(w.received).toEqual([]);
+  });
+});
+
+describe('dashboard passkey on a computer without Touch ID (the password check key)', () => {
+  it('approves only with the unlock password; the Authority Server verifies the check with hap-core', async () => {
+    const w = await world({ linux: true });
+    const p = w.add();
+    expect((await w.get('/auth/device/dashboard-passkeys')).body.canApprove).toBe(true);
+    const none = await w.post(`/auth/device/dashboard-passkeys/${p.request_id}/approve`);
+    expect(none.status).toBe(400);
+    expect(none.body.code).toBe('check_password_required');
+    const wrong = await w.post(`/auth/device/dashboard-passkeys/${p.request_id}/approve`, { password: 'not the password' });
+    expect(wrong.status).toBe(401);
+    expect(wrong.body.code).toBe('wrong_password');
+    expect(w.received).toHaveLength(0);
+    const ok = await w.post(`/auth/device/dashboard-passkeys/${p.request_id}/approve`, { password: PW });
+    expect(ok.status, ok.text).toBe(200);
+    expect(w.verdict()?.ok, w.verdict()?.why).toBe(true);
   });
 });

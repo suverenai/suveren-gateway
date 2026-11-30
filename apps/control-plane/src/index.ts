@@ -170,7 +170,8 @@ const platformHelper = deviceKeys
   ? new PlatformHelper({ locate: () => locateHelper({ here: import.meta.dirname ?? __dirname }) })
   : null;
 const loginChangeConfirmations = new ChangeConfirmations({
-  ...(checkKeyStore ? { checkRequired: () => checkKeyStore.has() } : {}),
+  // Only a Touch ID check key replaces the password here; on a computer with the password check key the password IS the check.
+  ...(checkKeyStore ? { checkRequired: () => checkKeyStore.hasTouch() } : {}),
   // What the person's phone is shown of a change (plan 20.4): the connector's name and the fields it changes, no secret value.
   // Only a gateway with the switch on can send it to a phone; the description is built from the manifests read last.
   ...(deviceKeys ? { describe: (kind: ChangeKind, name: string, change: unknown) => describeChange(kind, name, change, manifestCache, (n) => vault.getCredential(n)) } : {}),
@@ -274,8 +275,9 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
   pageSession: pageSessionDeps,
   limiter: unlockLimiter,
   confirmations: loginChangeConfirmations,
-  // A computer has a check key once the native helper made one (step 5a); then the password is no confirmation.
-  hasCheckKey: checkKeyStore ? () => checkKeyStore.has() : () => false,
+  // A computer has a Touch ID check key once the native helper made one (step 5a); then the password is no confirmation.
+  // The password check key (computers without Touch ID) does not count: its check is the password (owner decision 2026-11-30).
+  hasCheckKey: checkKeyStore ? () => checkKeyStore.hasTouch() : () => false,
   platform: platformHelper && checkKeyStore ? { host: platformHelper, checkStore: checkKeyStore } : undefined,
   mcp: mcpRekeyClient,
   internalSecret: () => internalSecret,

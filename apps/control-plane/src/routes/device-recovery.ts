@@ -33,6 +33,7 @@ import { pageSessionVerdict, type PageSessionDeps } from '../middleware/auth';
 import { SetupRefusal } from '../lib/device-setup';
 import type { DeviceRecovery } from '../lib/device-recovery';
 import { DEVICE_MESSAGES } from './device-setup';
+import { checkAuthFrom } from '../lib/platform-checks';
 
 /** Placeholder messages, by code (O19). */
 export const RECOVERY_MESSAGES: Record<string, string> = {
@@ -108,10 +109,11 @@ export function createDeviceRecoveryRouter(deps: DeviceRecoveryRouterDeps): Rout
   api.post('/recover/start', run(async (req, res) => {
     const b = body(req);
     const out = await recovery.recoverStart({
-      code: b.code, label: b.label, checkKey: b.checkKey,
+      code: b.code, label: b.label, checkKey: b.checkKey, auth: checkAuthFrom(b),
       port: req.socket.localPort ?? 0, sessionId: sessionIdOf(req), localAddress: req.socket.localAddress,
     });
     delete b.code; // the text of the code is not kept by the request object
+    delete b.password;
     noStore(res);
     res.json({ ok: true, ...out });
   }));
@@ -142,10 +144,10 @@ export function createDeviceRecoveryRouter(deps: DeviceRecoveryRouterDeps): Rout
   api.post('/rotate-root/submit', run(async (req, res) => {
     const b = body(req);
     const out = await recovery.rotateSubmit({
-      rotateId: b.rotateId, oldCode: b.oldCode, newCode: b.newCode,
+      rotateId: b.rotateId, oldCode: b.oldCode, newCode: b.newCode, auth: checkAuthFrom(b),
       port: req.socket.localPort ?? 0, sessionId: sessionIdOf(req), localAddress: req.socket.localAddress,
     });
-    delete b.oldCode; delete b.newCode;
+    delete b.oldCode; delete b.newCode; delete b.password;
     noStore(res);
     res.json({ ok: true, ...out });
   }));
@@ -164,9 +166,9 @@ export function createDeviceRecoveryRouter(deps: DeviceRecoveryRouterDeps): Rout
   api.post('/check-key/submit', run(async (req, res) => {
     const b = body(req);
     const out = await recovery.checkKeySubmit({
-      code: b.code, port: req.socket.localPort ?? 0, sessionId: sessionIdOf(req), localAddress: req.socket.localAddress,
+      code: b.code, auth: checkAuthFrom(b), port: req.socket.localPort ?? 0, sessionId: sessionIdOf(req), localAddress: req.socket.localAddress,
     });
-    delete b.code;
+    delete b.code; delete b.password;
     noStore(res);
     res.json({ ok: true, ...out });
   }));
@@ -183,7 +185,7 @@ export function createDeviceRecoveryRouter(deps: DeviceRecoveryRouterDeps): Rout
   }));
 
   api.post('/identity-reset/cancel', run(async (req, res) => {
-    const done = await recovery.cancelIdentityReset({ requestId: body(req).requestId });
+    const done = await recovery.cancelIdentityReset({ requestId: body(req).requestId, auth: checkAuthFrom(req.body) });
     noStore(res);
     res.json({ ok: true, ...done });
   }));

@@ -14,7 +14,7 @@ import { platformCheckKey, platformCheckProof } from '@suveren/unlock-helper';
 import { deviceKeys } from './device-keys-lazy';
 import { loadDeviceSigningKey } from './e2e-key-manager';
 import { asErrorCode } from './device-as-client';
-import { CheckError, type CheckKeyStore, type PlatformChecks } from './platform-checks';
+import { CheckError, passwordCheckRefusal, type CheckAuth, type CheckKeyStore, type PlatformChecks } from './platform-checks';
 import { GrantRefusal, type MandateGrants } from './mandate-grants';
 import type { Vault } from './vault';
 
@@ -34,7 +34,7 @@ export interface PendingPasskey {
 }
 
 export class PasskeyApprovalRefusal extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) {
+  constructor(readonly status: number, readonly code: string, message: string, readonly extra: Record<string, unknown> = {}) {
     super(message);
     this.name = 'PasskeyApprovalRefusal';
   }
@@ -116,7 +116,7 @@ export class DashboardPasskeys {
    * Approve the waiting request `requestId`: only one the Authority Server lists for this account right now; signed with this
    * computer's key and its check (one touch). `onTouched` fires once the touch is given (the page then shows the work).
    */
-  async approve(requestId: unknown, opts: { onTouched?: () => void } = {}): Promise<{ registered: true; credId: string; code: string }> {
+  async approve(requestId: unknown, opts: { onTouched?: () => void; /** The unlock password typed for this approval (the password check key). */ auth?: CheckAuth } = {}): Promise<{ registered: true; credId: string; code: string }> {
     if (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(requestId)) throw new PasskeyApprovalRefusal(400, 'bad_request', 'No such passkey request.');
     const { d } = this;
     if (!d.checks || !d.checkStore) throw new PasskeyApprovalRefusal(409, 'no_check_key', 'This computer has no check key, so it cannot approve a passkey.');
@@ -146,7 +146,9 @@ export class DashboardPasskeys {
     };
     const sig = await dk.signObject(register as never, signing.privateSeed);
     let check;
-    try { check = await d.checks.sign(checkKey, dk.signedBytes(register as never)); } catch (e) {
+    try { check = await d.checks.sign(checkKey, dk.signedBytes(register as never), undefined, undefined, opts.auth); } catch (e) {
+      const pw = passwordCheckRefusal(e);
+      if (pw) throw new PasskeyApprovalRefusal(pw.status, pw.code, 'The unlock password was not given or not right.', pw.extra);
       if (e instanceof CheckError) throw new PasskeyApprovalRefusal(409, 'check_failed', 'The check on this computer was not given.');
       throw e;
     }

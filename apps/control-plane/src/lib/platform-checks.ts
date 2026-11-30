@@ -1,8 +1,11 @@
 /**
- * This computer's check key (device-keys plan 3.1 `device.check` of type `platform`, DEC-47, 5a): a P-256
- * key in the Secure Enclave that signs the hash of ONE object, only after a touch. The key blob sits in a
- * sealed vault slot; the public key is in the device's chain entry. The helper builds the prompt text from
- * the object, so nothing here can choose what the person reads.
+ * This computer's check key (device-keys plan 3.1 `device.check` of type `platform`, DEC-47, 5a). Two kinds:
+ *  - Touch ID (a Mac with the sensor): a P-256 key in the Secure Enclave that signs the hash of ONE object, only after a
+ *    touch. The key blob sits in a sealed vault slot; the public key is in the device's chain entry. The helper builds the
+ *    prompt text from the object, so nothing here can choose what the person reads.
+ *  - The password check key (owner decision 2026-11-30; every computer without Touch ID): a software P-256 key whose private
+ *    half is in the same sealed vault slot and which signs only inside a call that brings the unlock password
+ *    (lib/password-check.ts). The chain names it as the same `platform` type; hap-core and the Authority Server verify it alike.
  */
 
 import { type UnlockHelperClient, platformCheckKey, platformCheckProof, sha256Hash } from '@suveren/unlock-helper';
@@ -12,6 +15,34 @@ import type { Vault, PlatformGate } from './vault';
 import type { DeviceChainStore } from './device-chain-store';
 import { canonicalJson } from './change-confirmation';
 import { checkPolicyFor, type PlatformHelper } from './platform-helper';
+import {
+  PASSWORD_CHECK_BACKEND, PASSWORD_CHECK_POLICY, PasswordCheckError, createPasswordCheckKey, requireUnlockPassword,
+  signWithPasswordCheckKey, type PasswordCheckDeps, MAX_CHECK_PASSWORD_LENGTH,
+} from './password-check';
+
+/** How a check key is given: a touch (Touch ID) or the unlock password typed for that one action. */
+export type CheckWith = 'touch' | 'password';
+
+/**
+ * What a page request brings for ONE check: the unlock password the person typed for it. Only page routes build this, from
+ * their own request body ({@link checkAuthFrom}); MCP and /internal routes never do, so a password check key cannot sign there.
+ * A Touch ID key ignores it.
+ */
+export interface CheckAuth { password?: string }
+
+/** The `password` member of a page request's body, or nothing. Never logged; the value is checked by the signer. */
+export function checkAuthFrom(body: unknown): CheckAuth | undefined {
+  const p = (body as { password?: unknown } | null | undefined)?.password;
+  return typeof p === 'string' && p.length > 0 && p.length <= MAX_CHECK_PASSWORD_LENGTH ? { password: p } : undefined;
+}
+
+/** Is this stored key the password check key? */
+export function isPasswordCheckKey(key: Pick<StoredCheckKey, 'backend'>): boolean {
+  return key.backend === PASSWORD_CHECK_BACKEND;
+}
+
+/** Why a helper cannot make a Touch ID key that means "this computer has no Touch ID" (then the password key), not "it failed". */
+const NO_TOUCH_HERE = new Set(['unsupported_platform', 'unsupported_arch', 'no_secure_hardware', 'no_biometry', 'helper_not_installed']);
 
 const SLOT = 'deviceCheckKey';
 
@@ -68,6 +99,32 @@ export class CheckKeyStore {
     }
   }
 
+  /**
+   * Does this computer have a TOUCH ID check key? What the connector-login confirmations ask (plan 7): where it is true the
+   * password is no confirmation (DEC-47). A password check key is not one: its check IS the password, so the password route
+   * confirms there. Fails CLOSED like {@link has}: a slot that cannot be read counts as a Touch ID key.
+   */
+  hasTouch(): boolean {
+    if (!this.has()) return false;
+    try {
+      const k = this.read();
+      return k === null ? true : !isPasswordCheckKey(k);
+    } catch {
+      return true;
+    }
+  }
+
+  /** How this computer's check is given now, for the page; null = none (or it cannot be read). */
+  kind(): CheckWith | null {
+    try {
+      const k = this.read();
+      if (!k) return null;
+      return isPasswordCheckKey(k) ? 'password' : 'touch';
+    } catch {
+      return null;
+    }
+  }
+
   write(key: StoredCheckKey | null): void {
     this.vault.setSecretSlot(SLOT, key);
   }
@@ -75,14 +132,31 @@ export class CheckKeyStore {
 
 /** A refusal of a check, with a neutral code (and the helper's code when it came from there). */
 export class CheckError extends Error {
-  constructor(readonly code: string, readonly helperCode?: string) {
+  constructor(readonly code: string, readonly helperCode?: string, readonly retryAfterSeconds?: number) {
     super(code);
     this.name = 'CheckError';
   }
 }
 
+/** The refusal codes of the password check key, as every call site answers them. */
+export const PASSWORD_CHECK_CODES: Readonly<Record<string, number>> = { check_password_required: 400, wrong_password: 401, too_many_attempts: 429 };
+
+/**
+ * A refusal of the password check key as a call site answers it: the code unchanged (`check_password_required`, `wrong_password`,
+ * `too_many_attempts` with `retryAfterSeconds`), so the page can ask again. Null for every other error.
+ */
+export function passwordCheckRefusal(err: unknown): { status: number; code: string; extra: Record<string, unknown> } | null {
+  if (!(err instanceof CheckError) || !(err.code in PASSWORD_CHECK_CODES)) return null;
+  return {
+    status: PASSWORD_CHECK_CODES[err.code],
+    code: err.code,
+    extra: err.retryAfterSeconds !== undefined ? { retryAfterSeconds: err.retryAfterSeconds } : {},
+  };
+}
+
 function failure(err: unknown): CheckError {
   if (err instanceof CheckError) return err;
+  if (err instanceof PasswordCheckError) return new CheckError(err.code, undefined, err.retryAfterSeconds);
   const code = typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : 'internal';
   return new CheckError('helper_failed', /^[a-z_]{1,40}$/.test(code) ? code : 'internal');
 }
@@ -91,9 +165,13 @@ export class PlatformChecks {
   /** The helper said `key_invalid` since the last clear: a fingerprint change, or a blob that no longer loads (routes/platform.ts check-key/reset). */
   invalidSeen = false;
 
-  constructor(private readonly host: PlatformHelper) {}
+  /**
+   * `password`: where given, a computer without Touch ID gets the password check key (lib/password-check.ts). Without it
+   * (tests of the Touch ID path only) such a computer has no check key, as before.
+   */
+  constructor(private readonly host: PlatformHelper, private readonly password?: PasswordCheckDeps) {}
 
-  /** Is a check key possible here? Only macOS with Touch ID (`biometry-current-set`); never on Windows or Linux (DEC-99). */
+  /** Is a TOUCH ID check key possible here? Only macOS with Touch ID (`biometry-current-set`); never on Windows or Linux (DEC-99). */
   async possible(): Promise<{ ok: true } | { ok: false; code: string }> {
     const s = await this.host.status();
     if (!s.available) return { ok: false, code: s.reason ?? 'helper_failed' };
@@ -101,10 +179,27 @@ export class PlatformChecks {
     return { ok: true };
   }
 
-  /** Make the key in the helper. No touch. */
+  /**
+   * What a check key made here now would be: `touch` where the helper can make a Touch ID key; `password` where this computer
+   * HAS no Touch ID (not macOS, an Intel Mac, no sensor, no helper installed); null where a Touch ID Mac's helper failed now
+   * (a broken or swapped helper is never quietly replaced by the password).
+   */
+  async kindForNew(): Promise<CheckWith | null> {
+    const p = await this.possible();
+    if (p.ok) return 'touch';
+    return this.password && NO_TOUCH_HERE.has(p.code) ? 'password' : null;
+  }
+
+  /** Make the key: in the helper (no touch), or the password check key where this computer has no Touch ID. Nothing is signed. */
   async createKey(): Promise<StoredCheckKey> {
     const p = await this.possible();
-    if (!p.ok) throw new CheckError(p.code);
+    if (!p.ok) {
+      if (this.password && NO_TOUCH_HERE.has(p.code)) {
+        const k = createPasswordCheckKey();
+        return { v: 1, backend: PASSWORD_CHECK_BACKEND, policy: PASSWORD_CHECK_POLICY, keyBlob: k.keyBlob, publicKey: k.publicKey };
+      }
+      throw new CheckError(p.code);
+    }
     try {
       return await this.host.use(async (c, info) => {
         const k = await c.createCheckKey(checkPolicyFor());
@@ -125,8 +220,25 @@ export class PlatformChecks {
    * re-sign, hand-over) the helper checks sha256(previous) equals the list's `prev` and derives what the touch is for by comparing the two, so the person is
    * told the truth. Mixed or unknown differences are refused by the helper.
    */
-  async sign(key: StoredCheckKey, object: Uint8Array, focus?: string, previous?: Uint8Array): Promise<{ signature: string; reason: string }> {
+  /**
+   * `auth`: the unlock password typed for THIS action. Required by the password check key (checked against the vault under the
+   * password limiter before anything is signed); ignored by a Touch ID key.
+   */
+  async sign(key: StoredCheckKey, object: Uint8Array, focus?: string, previous?: Uint8Array, auth?: CheckAuth): Promise<{ signature: string; reason: string }> {
     const digest = sha256Hash(object);
+    if (isPasswordCheckKey(key)) {
+      if (!this.password) throw new CheckError('no_check_key');
+      let signature: string;
+      try {
+        await requireUnlockPassword(this.password, auth?.password);
+        signature = signWithPasswordCheckKey(key.keyBlob, object);
+      } catch (err) {
+        throw failure(err);
+      }
+      const dk = await deviceKeys();
+      if (!await dk.verifyCheck(platformCheckKey(key.publicKey), digest, platformCheckProof(signature))) throw new CheckError('check_invalid');
+      return { signature, reason: 'password' };
+    }
     let signed;
     try {
       signed = await this.host.use((c: UnlockHelperClient) => c.signCheck({ keyBlob: key.keyBlob, digest, object, ...(focus !== undefined ? { focus } : {}), ...(previous !== undefined ? { previous } : {}) }));
@@ -150,11 +262,13 @@ export class PlatformChecks {
  */
 export function platformGate(checks: PlatformChecks, store: CheckKeyStore, now: () => number = () => Date.now()): PlatformGate {
   return {
-    hasCheckKey: () => store.has(),
+    // A password check key adds nothing here: turning Touch ID unlock on or off already takes the unlock password in the same call.
+    hasCheckKey: () => store.hasTouch(),
     async check(action) {
       let key: StoredCheckKey | null;
       try { key = store.read(); } catch { throw new CheckError('check_invalid'); }   // unreadable: refuse, never skip
       if (!key) throw new CheckError('no_check_key');
+      if (isPasswordCheckKey(key)) throw new CheckError('no_check_key');
       const object = { typ: 'suveren-platform-unlock', v: 1, action, nonce: randomBytes(16).toString('base64url'), issued_at: Math.floor(now() / 1000) };
       await checks.sign(key, new TextEncoder().encode(canonicalJson(object)));
     },

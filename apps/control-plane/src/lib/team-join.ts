@@ -29,7 +29,7 @@ import type { DeviceChainStore } from './device-chain-store';
 import { asErrorCode } from './device-as-client';
 import { loadDeviceSigningKey } from './e2e-key-manager';
 import { GrantRefusal, type MandateGrants, type Session, type TeamTrustPort, TeamTrustUnavailable } from './mandate-grants';
-import { CheckError, type CheckKeyStore, type PlatformChecks } from './platform-checks';
+import { CheckError, passwordCheckRefusal, type CheckAuth, type CheckKeyStore, type PlatformChecks } from './platform-checks';
 
 export const MAX_TRIES = 3;
 /** A matched comparison stays good this long (epoch ms), then the code is asked again. */
@@ -167,8 +167,11 @@ export class TeamJoin {
     return v;
   }
 
-  /** Sign `object` with this computer's device key and its check: one touch. `focus` picks the member a list's prompt names. */
-  async signWithCheck(s: Session, object: object, focus?: string, previous?: object): Promise<{ sig: string; check: { signature: string } }> {
+  /**
+   * Sign `object` with this computer's device key and its check: one touch. `focus` picks the member a list's prompt names.
+   * `auth`: the unlock password typed for this signature (the password check key); a Touch ID key ignores it.
+   */
+  async signWithCheck(s: Session, object: object, focus?: string, previous?: object, auth?: CheckAuth): Promise<{ sig: string; check: { signature: string } }> {
     const { d } = this;
     const dk = await deviceKeys();
     if (!d.checks || !d.checkStore) return refuse('no_check_key');
@@ -180,9 +183,11 @@ export class TeamJoin {
     if (!signing || (await dk.keyIdOf(signing.publicKey)) !== s.stored.keyId) return refuse('key_mismatch');
     const sig = await dk.signObject(object, signing.privateSeed);
     try {
-      const check = await d.checks.sign(checkKey, dk.signedBytes(object), focus, previous ? dk.signedBytes(previous) : undefined);
+      const check = await d.checks.sign(checkKey, dk.signedBytes(object), focus, previous ? dk.signedBytes(previous) : undefined, auth);
       return { sig, check: platformCheckProof(check.signature) };
     } catch (e) {
+      const pw = passwordCheckRefusal(e);
+      if (pw) return refuse(pw.code, pw.status, pw.extra);
       if (e instanceof CheckError) return refuse('check_failed', 422, { reason: e.helperCode ?? e.code });
       throw e;
     }
@@ -238,7 +243,7 @@ export class TeamJoin {
   }
 
   /** Step 3: the touch signs the anchor. Refused until the admin's code matched. */
-  async memberAnchor(teamIdIn: unknown): Promise<{ stored: true }> {
+  async memberAnchor(teamIdIn: unknown, auth?: CheckAuth): Promise<{ stored: true }> {
     const teamId = this.teamId(teamIdIn);
     const dk = await deviceKeys();
     const s = await this.session();
@@ -255,7 +260,7 @@ export class TeamJoin {
       key_id: s.stored.keyId, chain_seq: s.own.head.seq, chain_head: s.own.head.hash,
       created_at: this.now(), nonce: dk.b64uEncode(randomBytes(16)),
     });
-    const { sig, check } = await this.signWithCheck(s, anchor);
+    const { sig, check } = await this.signWithCheck(s, anchor, undefined, undefined, auth);
     const body = { anchor, sig, check };
     let r = await this.call(s, 'POST', `/api/teams/${encodeURIComponent(teamId)}/anchor`, body);
     if (r.status === 409 && asErrorCode(r.body) === 'CHAIN_HEAD_MOVED') r = await this.call(s, 'POST', `/api/teams/${encodeURIComponent(teamId)}/anchor`, body);
@@ -357,7 +362,7 @@ export class TeamJoin {
   }
 
   /** Step 5: the touch signs list version n+1. Refused until the code matched and the member's anchor verifies. */
-  async adminAdd(teamIdIn: unknown, userIdIn: unknown): Promise<{ version: number }> {
+  async adminAdd(teamIdIn: unknown, userIdIn: unknown, auth?: CheckAuth): Promise<{ version: number }> {
     const teamId = this.teamId(teamIdIn);
     const userId = this.userId(userIdIn);
     const dk = await deviceKeys();
@@ -378,7 +383,7 @@ export class TeamJoin {
       created_at: this.now(), nonce: dk.b64uEncode(randomBytes(16)),
     });
     try { dk.validateMemberList(list); } catch { return refuse('list_invalid'); }
-    const { sig, check } = await this.signWithCheck(s, list, q.memberDid, prev.list);
+    const { sig, check } = await this.signWithCheck(s, list, q.memberDid, prev.list, auth);
     const body = { list, sigs: [{ key_id: s.stored.keyId, sig, check }], request_user_id: userId };
     let r = await this.call(s, 'POST', `/api/teams/${encodeURIComponent(teamId)}/members`, body);
     if (r.status === 409 && asErrorCode(r.body) === 'CHAIN_HEAD_MOVED') r = await this.call(s, 'POST', `/api/teams/${encodeURIComponent(teamId)}/members`, body);

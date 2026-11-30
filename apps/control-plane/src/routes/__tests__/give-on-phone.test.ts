@@ -156,13 +156,13 @@ describe('give on the phone', () => {
     const ask = () => call(w.gw.port, 'GET', '/internal/give-way', { headers: { 'X-Internal-Secret': 'sekret' } });
     const none = await ask();
     expect(none.status, none.text).toBe(200);
-    expect(none.body).toEqual({ chain: true, touch: false, phone: false });
+    expect(none.body).toEqual({ chain: true, touch: false, phone: false, password: false });
     await w.addPhone(await makePhone());
     // Kept briefly (60 s): a phone added elsewhere is not asked for again on every AI text...
-    expect((await ask()).body).toEqual({ chain: true, touch: false, phone: false });
+    expect((await ask()).body).toEqual({ chain: true, touch: false, phone: false, password: false });
     // ...but as soon as this computer learns the new chain head (its next sign-in), the answer is fresh.
     expect((await w.gw.signin!.signIn()).ok).toBe(true);
-    expect((await ask()).body).toEqual({ chain: true, touch: false, phone: true });
+    expect((await ask()).body).toEqual({ chain: true, touch: false, phone: true, password: false });
   });
 
   it('/internal/give-way: the kept answer runs out after 60 seconds', async () => {

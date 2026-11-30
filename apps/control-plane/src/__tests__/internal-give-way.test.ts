@@ -25,8 +25,10 @@ describe('GET /internal/give-way', () => {
     expect(await ask('none', async () => ({ touch: true, phone: true }))).toEqual({ status: 200, body: { chain: false } });
   });
   it('a chain: Touch ID here and/or a phone, as the give page decides it', async () => {
-    expect(await ask('present', async () => ({ touch: true, phone: false }))).toEqual({ status: 200, body: { chain: true, touch: true, phone: false } });
-    expect(await ask('present', async () => ({ touch: false, phone: false }))).toEqual({ status: 200, body: { chain: true, touch: false, phone: false } });
+    expect(await ask('present', async () => ({ touch: true, phone: false }))).toEqual({ status: 200, body: { chain: true, touch: true, phone: false, password: false } });
+    expect(await ask('present', async () => ({ touch: false, phone: false }))).toEqual({ status: 200, body: { chain: true, touch: false, phone: false, password: false } });
+    // a computer without Touch ID gives with its password check key (the unlock password typed on the page)
+    expect(await ask('present', async () => ({ touch: false, phone: false, password: true }))).toEqual({ status: 200, body: { chain: true, touch: false, phone: false, password: true } });
   });
   it('cannot be known now (not signed in, unreachable, unreadable chain): 503, never a guess', async () => {
     expect((await ask('present', async () => { throw new Error('not_signed_in'); })).status).toBe(503);

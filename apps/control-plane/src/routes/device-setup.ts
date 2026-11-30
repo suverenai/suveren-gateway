@@ -27,6 +27,7 @@ import { DeviceSetup, SetupRefusal } from '../lib/device-setup';
 import type { DeviceSignin } from '../lib/device-signin';
 import type { IdentityResetAlarm } from '../lib/identity-reset-alarm';
 import type { DeviceRecovery } from '../lib/device-recovery';
+import { checkAuthFrom } from '../lib/platform-checks';
 
 /** Placeholder messages, by code. Wording is the maintainer's (O19, O26). */
 export const DEVICE_MESSAGES: Record<string, string> = {
@@ -151,7 +152,8 @@ export function createDeviceSetupRouter(deps: DeviceSetupRouterDeps): Router {
 
   api.post('/setup/start', run(async (req, res) => {
     const { label, checkKey } = (req.body ?? {}) as { label?: unknown; checkKey?: unknown };
-    const started = await setup.start({ label, checkKey });
+    // `password`: the unlock password typed for the genesis check where this computer's check key is the password check key.
+    const started = await setup.start({ label, checkKey, auth: checkAuthFrom(req.body) });
     // The one place the recovery code is ever sent. It must not be cached or kept by anything between.
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, ...started });

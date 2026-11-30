@@ -37,6 +37,7 @@ import type { MandateGrants, Issued, IssueInput, PreparedGrant, PhoneGive, Phone
 import { createHash } from 'node:crypto';
 import { canonicalize } from '@hap/core';
 import { GrantRefusal } from './mandate-grants';
+import type { CheckAuth } from './platform-checks';
 
 export interface MandateRequest {
   /**
@@ -117,6 +118,12 @@ export interface CeremonyDeps {
    * the steps below are exactly the ones of every earlier release.
    */
   grants?: MandateGrants;
+  /**
+   * The unlock password the person typed on the gateway page for THIS give (a computer with the password check key, owner decision
+   * 2026-11-30). Only the page routes set it, from their own request body (routes/mandate.ts); the /internal routes never do, so a
+   * password check key cannot sign a grant there. A Touch ID key ignores it.
+   */
+  checkAuth?: CheckAuth;
   /**
    * Where a give on this computer is (device-chain ceremony only), so the page never waits in silence: `touched` once the person's touch
    * was given, `requesting` while the Authority Server is asked, `delivering` while the gate content reaches this gateway. No content.
@@ -576,7 +583,7 @@ async function createGranted(req: MandateRequest, plan: MandatePlan, deps: Cerem
   const ctx = await grantedContext(req, plan, deps);
   let issued: Issued;
   try {
-    issued = await deps.grants!.issue(ctx.issueInput, { onTouched: () => deps.progress?.('touched') });
+    issued = await deps.grants!.issue(ctx.issueInput, { onTouched: () => deps.progress?.('touched'), ...(deps.checkAuth ? { auth: deps.checkAuth } : {}) });
   } catch (err) { return grantRefused(err); }
   return requestGranted(ctx, issued, deps);
 }
@@ -1006,7 +1013,7 @@ async function renewGranted(req: RenewRequest, profile: AgentProfile, boundsHash
   const plan = await planRenewal(req, profile, boundsHash, scopeHash, deps);
   let issued: Issued;
   try {
-    issued = await deps.grants!.issue(plan.input);
+    issued = await deps.grants!.issue(plan.input, deps.checkAuth ? { auth: deps.checkAuth } : {});
   } catch (err) { return grantRefused(err); }
   return requestRenewal(req, plan.asBody, boundsHash, scopeHash, issued, deps);
 }

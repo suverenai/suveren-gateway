@@ -35,7 +35,7 @@ import { MandateGrantStore } from './mandate-grant-store';
 import { PhoneGiveStore } from './phone-give-store';
 import type { TeamTrustStore, TeamTrustCode, VerifiedTeam } from './team-trust-store';
 import { ensureTeamTrust, refreshTeamTrust, honouredTeam, teamTrustFresh, type TeamTrustEnv } from './team-trust';
-import { CheckError, type CheckKeyStore, type PlatformChecks } from './platform-checks';
+import { CheckError, passwordCheckRefusal, isPasswordCheckKey, type CheckAuth, type CheckKeyStore, type PlatformChecks } from './platform-checks';
 
 /** Trust in the team's list is refused, blocked, or older than the grace window: the join screens do not build on it. `code` is a TeamTrustCode or 'stale'. */
 export class TeamTrustUnavailable extends Error {
@@ -252,14 +252,15 @@ export class MandateGrants {
 
   /**
    * How this computer gives a mandate, as the give page decides it (`prepare`): `touch` = this computer has a check key its chain
-   * names (Touch ID), `phone` = another active device of the chain names a check key (the person's phone). For the AI's words on
+   * names (Touch ID), `password` = it has its password check key the chain names (the unlock password typed on the page),
+   * `phone` = another active device of the chain names a check key (the person's phone). For the AI's words on
    * the Sign step (mcp-server guidance.ts). Throws {@link GrantRefusal} when it cannot be known (locked, not signed in, ...).
    *
    * Kept for {@link GIVE_WAY_TTL_SECONDS} so the AI's texts do not cost an Authority Server round trip each time. The answer is
    * keyed by this computer's stored chain head and whether it holds a check key, so a device added or removed through this
    * computer (the head moves) or a check key made or dropped here asks again at once; a lock forgets it.
    */
-  async giveWay(): Promise<{ touch: boolean; phone: boolean }> {
+  async giveWay(): Promise<{ touch: boolean; phone: boolean; password: boolean }> {
     const key = this.giveWayKey();
     const hit = this.giveWayCache;
     if (key !== null && hit && hit.key === key && this.now() - hit.at < GIVE_WAY_TTL_SECONDS) return hit.value;
@@ -267,7 +268,7 @@ export class MandateGrants {
     if (key !== null) this.giveWayCache = { key, at: this.now(), value };
     return value;
   }
-  private giveWayCache: { key: string; at: number; value: { touch: boolean; phone: boolean } } | null = null;
+  private giveWayCache: { key: string; at: number; value: { touch: boolean; phone: boolean; password: boolean } } | null = null;
   private giveWayWatching = false;
 
   /** What the cached answer depends on here; null = cannot be read now (then nothing is cached). */
@@ -279,13 +280,13 @@ export class MandateGrants {
     try {
       const stored = this.d.store.read();
       if (!stored) return null;
-      return `${stored.keyId}|${stored.head.seq}|${stored.head.hash}|${this.d.checkStore?.has() ? 'check' : 'none'}`;
+      return `${stored.keyId}|${stored.head.seq}|${stored.head.hash}|${this.d.checkStore?.has() ? `check:${this.d.checkStore.kind() ?? '?'}` : 'none'}`;
     } catch {
       return null;
     }
   }
 
-  private async giveWayNow(): Promise<{ touch: boolean; phone: boolean }> {
+  private async giveWayNow(): Promise<{ touch: boolean; phone: boolean; password: boolean }> {
     const { d } = this;
     const s = await this.session();
     const dk = await deviceKeys();
@@ -293,8 +294,10 @@ export class MandateGrants {
     let checkKey;
     try { checkKey = d.checkStore?.read(); } catch { checkKey = undefined; }
     const device = s.own.devices[s.stored.keyId];
-    const touch = !!d.checks && !!checkKey && !!device?.check && dk.checkKeysEqual(device.check, platformCheckKey(checkKey.publicKey));
-    return { touch, phone };
+    const here = !!d.checks && !!checkKey && !!device?.check && dk.checkKeysEqual(device.check, platformCheckKey(checkKey.publicKey));
+    // `password`: this computer gives with its password check key (the unlock password typed on the page), not a touch.
+    const password = here && isPasswordCheckKey(checkKey!);
+    return { touch: here && !password, phone, password };
   }
 
   /** The mandate id of the mandate an authorization was granted as, read from the Authority Server and verified against this person's chain. */
@@ -579,7 +582,7 @@ export class MandateGrants {
    * Prepare, sign and store the grant for this mandate and store its sealed body. Returns what the ceremony adds
    * to its own request to the Authority Server. Throws {@link GrantRefusal}.
    */
-  async issue(i: IssueInput, opts: { onTouched?: () => void } = {}): Promise<Issued> {
+  async issue(i: IssueInput, opts: { onTouched?: () => void; /** The unlock password typed for this give (the password check key). */ auth?: CheckAuth } = {}): Promise<Issued> {
     const { d } = this;
     const dk = await deviceKeys();
     const s = await this.session();
@@ -605,7 +608,9 @@ export class MandateGrants {
     }, members) as MandateGrant;
     const sig = await dk.signObject(grant, signing.privateSeed);
     let check;
-    try { check = await d.checks.sign(checkKey, dk.signedBytes(grant)); } catch (e) {
+    try { check = await d.checks.sign(checkKey, dk.signedBytes(grant), undefined, undefined, opts.auth); } catch (e) {
+      const pw = passwordCheckRefusal(e);
+      if (pw) return refuse(pw.code, pw.code === 'wrong_password' ? 'That is not the unlock password.' : pw.code === 'too_many_attempts' ? 'Too many attempts. Try again later.' : 'The unlock password is needed to give this mandate here.', pw.extra);
       if (e instanceof CheckError) return refuse('check_failed', 'The check on this computer was not given.', { reason: e.helperCode ?? e.code });
       throw e;
     }
