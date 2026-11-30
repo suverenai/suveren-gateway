@@ -43,7 +43,9 @@ export class CheckKeyDriver extends Driver<CheckKeyState> {
   async submit(code: string, password: string): Promise<void> {
     const st = this.state;
     if (st.step !== 'form' || st.busy || !code.trim() || !password) return;
-    this.password = password;
+    // Only the Touch ID path needs the password later (turning on Touch ID unlock after the email link). A password check sends it
+    // with the code below and never keeps it through the email-link wait.
+    if (!this.d.passwordCheck) this.password = password;
     this.set({ step: this.d.passwordCheck ? 'waiting-start' : 'touch-key' });
     // The password check carries the password in this one request; the Touch ID path sends the code alone, as before.
     const r = this.d.passwordCheck ? await this.d.client.checkKeySubmit(code.trim(), password) : await this.d.client.checkKeySubmit(code.trim());

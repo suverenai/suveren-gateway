@@ -56,6 +56,10 @@ describe('how this computer gives a check', () => {
     expect(canAddCheckKey({ unlockEnabled: false, checkKey: false, checkWith: null, newCheckWith: 'password' })).toBe(true);
     expect(canAddCheckKey({ unlockEnabled: false, checkKey: false, checkWith: 'password', newCheckWith: 'password' })).toBe(false);
     expect(canAddCheckKey({ unlockEnabled: false, checkKey: false, checkWith: null, newCheckWith: null })).toBe(false);
+    // a Mac whose check key is the password key is never offered "add Touch ID" (the gateway refuses: check_key_present)
+    expect(canAddCheckKey({ unlockEnabled: false, checkKey: false, available: true, checkWith: 'password', newCheckWith: 'touch' })).toBe(false);
+    expect(canAddCheckKey({ unlockEnabled: false, checkKey: false, available: true, checkWith: 'password', newCheckWith: null })).toBe(false);
+    expect(canAddCheckKey({ unlockEnabled: false, checkKey: false, available: true, checkWith: null, newCheckWith: 'touch' })).toBe(true);
   });
   it('the password is taken out of its field: the value is returned and the field cleared at once', () => {
     const clear = vi.fn();
@@ -135,6 +139,10 @@ describe('add the check key later (a password check)', () => {
     const d = new CheckKeyDriver({ client: c, open: noop, passwordCheck: true });
     await d.submit(' CODE ', 'pw-1234567');
     expect(c.checkKeySubmit).toHaveBeenCalledWith('CODE', 'pw-1234567');
+    // through the email-link wait the password is not kept anywhere in the driver
+    expect(d.get().step).toBe('waiting');
+    expect((d as unknown as { password: string | null }).password).toBeNull();
+    expect(JSON.stringify(d.get())).not.toContain('pw-1234567');
     await d.poll();
     expect(c.enablePlatform).not.toHaveBeenCalled();
     expect(d.get().step).toBe('done');

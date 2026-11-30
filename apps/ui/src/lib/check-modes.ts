@@ -18,11 +18,16 @@ export function checkModesOf(caps: PlatformCapabilities | null | undefined): Che
   };
 }
 
-/** The "add a check key later" offer: Touch ID where it can be made and none exists (as before), or a password check where none exists yet. */
+/**
+ * The "add a check key later" offer: only where this computer has NO check key of either kind (a computer that has one, a password
+ * check key included, is refused by the gateway: `check_key_present`). Then Touch ID where it can be made (as before), or a password
+ * check where this computer has no Touch ID.
+ */
 export function canAddCheckKey(caps: PlatformCapabilities | null | undefined): boolean {
   if (!caps) return false;
   const m = checkModesOf(caps);
-  if (m.newCheckWith === 'password') return m.checkWith === null;
+  if (m.checkWith !== null) return false;
+  if (m.newCheckWith === 'password') return true;
   return caps.available === true && caps.checkKey === false;
 }
 

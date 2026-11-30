@@ -43,8 +43,8 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-const host = (spec: HelperSpec | Located): PlatformHelper => {
-  const h = new PlatformHelper({ platform: 'darwin',  locate: () => ('spec' in spec || 'unavailable' in spec ? spec : { spec }), idleMs: 30, touchTimeoutMs: 20_000 });
+const host = (spec: HelperSpec | Located, arch?: string): PlatformHelper => {
+  const h = new PlatformHelper({ platform: 'darwin', ...(arch ? { arch } : {}), locate: () => ('spec' in spec || 'unavailable' in spec ? spec : { spec }), idleMs: 30, touchTimeoutMs: 20_000 });
   hosts.push(h);
   return h;
 };
@@ -52,7 +52,8 @@ const host = (spec: HelperSpec | Located): PlatformHelper => {
 const softHost = () => host({ command: SOFT, args: ['serve', '--backend', 'software', '--allow-any-caller'], files: [] });
 /** The fake helper, with a behaviour switch (FAKE_TOUCH=cancel|slow|locked, FAKE_WRONG_SIGNATURE=1). */
 const fakeHost = (env: Record<string, string> = {}) => host({ command: process.execPath, args: [FAKE], env: { ...process.env, ...env }, files: [] });
-const noHelper = (code: 'unsupported_arch' | 'unsupported_platform' | 'helper_not_installed' = 'unsupported_arch') => host({ unavailable: code });
+// `unsupported_arch` is an Intel Mac: its CPU says so too (the password check key is decided by the OS and CPU, never by the helper's answer).
+const noHelper = (code: 'unsupported_arch' | 'unsupported_platform' | 'helper_not_installed' = 'unsupported_arch') => host({ unavailable: code }, code === 'unsupported_arch' ? 'x64' : undefined);
 
 async function world(o: { platform?: PlatformHelper; enabled?: boolean; dir?: string; fresh?: boolean; as?: StubAs } = {}) {
   const as = o.as ?? await new StubAs().listen();

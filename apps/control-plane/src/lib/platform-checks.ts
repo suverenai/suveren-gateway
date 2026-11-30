@@ -15,6 +15,7 @@ import type { Vault, PlatformGate } from './vault';
 import type { DeviceChainStore } from './device-chain-store';
 import { canonicalJson } from './change-confirmation';
 import { checkPolicyFor, type PlatformHelper } from './platform-helper';
+import { checkReasonFor, CheckObjectRefusal } from './check-object-rules';
 import {
   PASSWORD_CHECK_BACKEND, PASSWORD_CHECK_POLICY, PasswordCheckError, createPasswordCheckKey, requireUnlockPassword,
   signWithPasswordCheckKey, type PasswordCheckDeps, MAX_CHECK_PASSWORD_LENGTH,
@@ -41,8 +42,15 @@ export function isPasswordCheckKey(key: Pick<StoredCheckKey, 'backend'>): boolea
   return key.backend === PASSWORD_CHECK_BACKEND;
 }
 
-/** Why a helper cannot make a Touch ID key that means "this computer has no Touch ID" (then the password key), not "it failed". */
-const NO_TOUCH_HERE = new Set(['unsupported_platform', 'unsupported_arch', 'no_secure_hardware', 'no_biometry', 'helper_not_installed']);
+/**
+ * Does this computer have NO usable Touch ID, by stable facts only? Not macOS (DEC-99), or a Mac that is not Apple silicon (the
+ * helper is built for arm64 only; an Intel Mac, T2 included, has no usable Touch ID here — accepted by the owner). On an Apple
+ * silicon Mac every helper answer (`no_biometry` with the lid closed or Touch ID locked, a missing or broken helper, ...) is a
+ * refusal that can pass, never a reason to make the password key: that key would stay in the chain for good.
+ */
+function noTouchHere(platform: NodeJS.Platform, arch: string): boolean {
+  return platform !== 'darwin' || arch !== 'arm64';
+}
 
 const SLOT = 'deviceCheckKey';
 
@@ -181,20 +189,20 @@ export class PlatformChecks {
 
   /**
    * What a check key made here now would be: `touch` where the helper can make a Touch ID key; `password` where this computer
-   * HAS no Touch ID (not macOS, an Intel Mac, no sensor, no helper installed); null where a Touch ID Mac's helper failed now
-   * (a broken or swapped helper is never quietly replaced by the password).
+   * HAS no Touch ID by stable facts (not macOS, or not Apple silicon); null on an Apple silicon Mac whose helper cannot make one
+   * now, whatever the reason (a locked or closed sensor, a missing or swapped helper is never quietly replaced by the password).
    */
   async kindForNew(): Promise<CheckWith | null> {
     const p = await this.possible();
     if (p.ok) return 'touch';
-    return this.password && NO_TOUCH_HERE.has(p.code) ? 'password' : null;
+    return this.password && noTouchHere(this.host.osPlatform, this.host.osArch) ? 'password' : null;
   }
 
   /** Make the key: in the helper (no touch), or the password check key where this computer has no Touch ID. Nothing is signed. */
   async createKey(): Promise<StoredCheckKey> {
     const p = await this.possible();
     if (!p.ok) {
-      if (this.password && NO_TOUCH_HERE.has(p.code)) {
+      if (this.password && noTouchHere(this.host.osPlatform, this.host.osArch)) {
         const k = createPasswordCheckKey();
         return { v: 1, backend: PASSWORD_CHECK_BACKEND, policy: PASSWORD_CHECK_POLICY, keyBlob: k.keyBlob, publicKey: k.publicKey };
       }
@@ -229,7 +237,14 @@ export class PlatformChecks {
     if (isPasswordCheckKey(key)) {
       if (!this.password) throw new CheckError('no_check_key');
       let signature: string;
+      let reason: string;
       try {
+        // The helper's own rules for what may be checked, run here because no helper stands in front of this key: a known kind of
+        // object, and a member list that follows `previous` by hash and differs from it in one describable way (focus included).
+        try { reason = checkReasonFor(object, focus, previous); } catch (e) {
+          if (e instanceof CheckObjectRefusal) throw new CheckError('helper_failed', 'bad_request');
+          throw e;
+        }
         await requireUnlockPassword(this.password, auth?.password);
         signature = signWithPasswordCheckKey(key.keyBlob, object);
       } catch (err) {
@@ -237,7 +252,7 @@ export class PlatformChecks {
       }
       const dk = await deviceKeys();
       if (!await dk.verifyCheck(platformCheckKey(key.publicKey), digest, platformCheckProof(signature))) throw new CheckError('check_invalid');
-      return { signature, reason: 'password' };
+      return { signature, reason };
     }
     let signed;
     try {

@@ -8,7 +8,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type KeyObject, createPrivateKey, createPublicKey, generateKeyPairSync } from 'node:crypto';
+import { type KeyObject, createHash, createPrivateKey, createPublicKey, generateKeyPairSync } from 'node:crypto';
 import * as dk from '@hap/core/device-keys';
 import { platformCheckKey, platformCheckProof, sha256Hash } from '@suveren/unlock-helper';
 import { StubAs } from '../../__tests__/helpers/stub-as';
@@ -52,6 +52,10 @@ const touchMac = (): PlatformHelper => {
   return h;
 };
 
+/** An object of a kind a check may be given for (the helper's rules, lib/check-object-rules.ts): a dashboard passkey request. */
+const PASSKEY_OBJ = { typ: 'suveren-passkey-register', v: 1, root_did: 'did:key:zX', key_id: 'k1', chain_seq: 0, chain_head: 'sha256:' + '0'.repeat(64), request_id: 'r1', cred_id: 'c1', rp_id: 'suveren.ai', issued_at: 1 };
+const enc = (o: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(o));
+
 async function lib(o: { now?: () => number } = {}) {
   const vault = new Vault(tmpDir(), FAST);
   await vault.createWithPassword(PW, 'u1');
@@ -88,7 +92,7 @@ describe('the provider: the password check key', () => {
   it('signs only with the right unlock password, and the signature verifies with hap-core verifyCheck (not mocked)', async () => {
     const { checks, verify, begin } = await lib();
     const key = await checks.createKey();
-    const object = new TextEncoder().encode('{"typ":"anything","v":1}');
+    const object = enc(PASSKEY_OBJ);
 
     expect(await refusal(checks.sign(key, object))).toBe('check_password_required');
     expect(await refusal(checks.sign(key, object, undefined, undefined, {}))).toBe('check_password_required');
@@ -99,7 +103,7 @@ describe('the provider: the password check key', () => {
 
     expect(await refusal(checks.sign(key, object, undefined, undefined, { password: 'not the password' }))).toBe('wrong_password');
     const signed = await checks.sign(key, object, undefined, undefined, { password: PW });
-    expect(signed.reason).toBe('password');
+    expect(signed.reason).toBe('add a passkey for your Suveren dashboard');
     expect(await dk.verifyCheck(platformCheckKey(key.publicKey), sha256Hash(object), platformCheckProof(signed.signature))).toBe(true);
     // over these bytes only
     expect(await dk.verifyCheck(platformCheckKey(key.publicKey), sha256Hash(new TextEncoder().encode('other')), platformCheckProof(signed.signature))).toBe(false);
@@ -109,7 +113,7 @@ describe('the provider: the password check key', () => {
     let t = 1_000_000;
     const { checks, verify } = await lib({ now: () => t });
     const key = await checks.createKey();
-    const object = new Uint8Array([1, 2, 3]);
+    const object = enc(PASSKEY_OBJ);
     for (let i = 0; i < FREE_ATTEMPTS; i++) expect(await refusal(checks.sign(key, object, undefined, undefined, { password: `wrong ${i}` }))).toBe('wrong_password');
     const calls = verify.mock.calls.length;
     let err: unknown;
@@ -119,7 +123,7 @@ describe('the provider: the password check key', () => {
     expect((err as CheckError).retryAfterSeconds).toBeGreaterThan(0);
     expect(verify.mock.calls.length).toBe(calls);   // refused without even checking it
     t += 31 * 60_000;
-    await expect(checks.sign(key, object, undefined, undefined, { password: PW })).resolves.toMatchObject({ reason: 'password' });
+    await expect(checks.sign(key, object, undefined, undefined, { password: PW })).resolves.toMatchObject({ signature: expect.any(String) });
   });
 
   it('the decoded key bytes are zeroed after each use (signing and making the key)', async () => {
@@ -152,10 +156,65 @@ describe('the provider: the password check key', () => {
     const b = new PlatformChecks(broken, deps);
     expect(await b.kindForNew()).toBeNull();
     expect(await refusal(b.createKey())).toBe('helper_modified');
-    // an Intel Mac, or a Mac without the sensor: the password key
-    const intel = new PlatformHelper({ platform: 'darwin', locate: () => ({ unavailable: 'unsupported_arch' }) });
-    hosts.push(intel);
-    expect(await new PlatformChecks(intel, deps).kindForNew()).toBe('password');
+  });
+
+  it('"no Touch ID here" is decided by the OS and CPU only: on Apple silicon every helper failure is a refusal with its own code; Linux, Windows and Intel Macs get the password key', async () => {
+    const vault = new Vault(tmpDir(), FAST);
+    await vault.createWithPassword(PW, 'u1');
+    const deps = { verifyPassword: (pw: string) => vault.verifyPassword(pw), limiter: new UnlockLimiter() };
+    const on = (platform: NodeJS.Platform, arch: string, locate: () => import('../../lib/platform-helper').Located): PlatformChecks => {
+      const h = new PlatformHelper({ platform, arch, locate, idleMs: 30 });
+      hosts.push(h);
+      return new PlatformChecks(h, deps);
+    };
+    const fakeSpec = (env: Record<string, string>) => () => ({ spec: { command: process.execPath, args: [FAKE], env: { ...process.env, ...env }, files: [] } });
+    // Apple silicon: Touch ID locked / lid closed / no reader answering (no_biometry), a missing helper, a mis-reported arch
+    for (const [why, locate, code] of [
+      ['no_biometry', fakeSpec({ FAKE_BIOMETRY: '0' }), 'no_biometry'],
+      ['helper_not_installed', () => ({ unavailable: 'helper_not_installed' as const }), 'helper_not_installed'],
+      ['unsupported_arch', () => ({ unavailable: 'unsupported_arch' as const }), 'unsupported_arch'],
+      ['helper_modified', () => ({ unavailable: 'helper_modified' as const }), 'helper_modified'],
+    ] as const) {
+      const c = on('darwin', 'arm64', locate as never);
+      expect(await c.kindForNew(), why).toBeNull();
+      expect(await refusal(c.createKey()), why).toBe(code);
+    }
+    for (const [platform, arch] of [['linux', 'x64'], ['linux', 'arm64'], ['win32', 'x64'], ['win32', 'arm64'], ['darwin', 'x64']] as const) {
+      const c = on(platform, arch, () => ({ unavailable: platform === 'darwin' ? 'unsupported_arch' : 'unsupported_platform' }));
+      expect(await c.kindForNew(), `${platform}/${arch}`).toBe('password');
+      expect((await c.createKey()).backend, `${platform}/${arch}`).toBe(PASSWORD_CHECK_BACKEND);
+    }
+  });
+
+  it('the helper\'s object rules run before the password is even checked: an unknown kind, a member list without the list it follows, a wrong `prev`, a wrong focus or a mixed change is refused', async () => {
+    const { checks, verify } = await lib();
+    const key = await checks.createKey();
+    const code = (n: number) => Array(6).fill(String(1000 + n)).join(' ');
+    const m = (n: number) => ({ did: `did:key:z${n}`, name: `Person ${n}`, code: code(n) });
+    const list = (version: number, prev: string | null, members: unknown[], extra: Record<string, unknown> = {}) => ({
+      typ: 'suveren-team-members', v: 1, team_id: 'g1', version, prev, admin_did: 'did:key:z1', members, handover: null,
+      key_id: 'k1', chain_seq: 0, chain_head: 'sha256:' + '0'.repeat(64), created_at: 1, nonce: 'n', ...extra,
+    });
+    const v1 = enc(list(1, null, [m(1), m(2), m(3)]));
+    const hashOf = (b: Uint8Array) => 'sha256:' + createHash('sha256').update(b).digest('hex');
+    const pw = { password: PW };
+    const bad = async (object: Uint8Array, focus?: string, previous?: Uint8Array) => {
+      try { await checks.sign(key, object, focus, previous, pw); return 'signed'; } catch (e) { return e instanceof CheckError ? `${e.code}/${e.helperCode}` : String(e); }
+    };
+    expect(await bad(enc({ typ: 'anything', v: 1 }))).toBe('helper_failed/bad_request');
+    // version 1 needs a focus naming a member
+    expect(await bad(v1)).toBe('helper_failed/bad_request');
+    // version 2 without `previous`, with a previous that is not the one it follows, with a mixed change
+    const removal = enc(list(2, hashOf(v1), [m(1), m(2)]));
+    expect(await bad(removal)).toBe('helper_failed/bad_request');
+    expect(await bad(enc(list(2, 'sha256:' + 'f'.repeat(64), [m(1), m(2)])), undefined, v1)).toBe('helper_failed/bad_request');
+    expect(await bad(enc(list(2, hashOf(v1), [m(1), m(4)])), undefined, v1)).toBe('helper_failed/bad_request');   // removes 2 and 3, adds 4
+    expect(await bad(enc(list(2, hashOf(v1), [m(1), m(2), m(3), m(4)])), 'did:key:z9', v1)).toBe('helper_failed/bad_request');   // focus is not the added one
+    expect(verify).not.toHaveBeenCalled();
+    // the plain ones sign, with the helper's words
+    expect((await checks.sign(key, v1, 'did:key:z2', undefined, pw)).reason).toBe(`add "Person 2" to the team, code ${code(2)}`);
+    expect((await checks.sign(key, removal, undefined, v1, pw)).reason).toBe(`remove "Person 3" from the team, code ${code(3).split(' ').slice(0, 4).join(' ')}`);
+    expect((await checks.sign(key, enc(list(2, hashOf(v1), [m(1), m(2), m(3)])), undefined, v1, pw)).reason).toBe('sign the team list again');
   });
 
   it('a page request\'s `password` is taken only as a string of 1 to 256 characters', () => {
@@ -305,6 +364,22 @@ describe('a gateway without Touch ID: set-up, give, and what can never sign', ()
     expect(way.body).toEqual({ chain: true, touch: false, phone: false, password: true });
   });
 
+  it('one limiter for the unlock and the check: five wrong unlock passwords make the next signing request answer too_many_attempts', async () => {
+    const w = await world();
+    await setUp(w);
+    for (let i = 0; i < FREE_ATTEMPTS; i++) {
+      const r = await call(w.gw.port, 'POST', '/auth/unlock', { body: { password: `wrong ${i}` } });
+      expect(r.status, `attempt ${i}`).toBe(401);
+    }
+    const sign = vi.spyOn(PlatformChecks.prototype, 'sign');
+    const p = await w.post('/api/mandate/prepare', REQ);
+    const r = await w.post('/api/mandate/sign', { planHash: p.body.planHash, ...REQ, password: PW });
+    expect(r.status).toBe(422);
+    expect(r.body).toMatchObject({ grantCode: 'too_many_attempts', retryAfterSeconds: expect.any(Number) });
+    expect(sign).toHaveBeenCalledTimes(1);
+    expect(w.mandates.rows).toHaveLength(0);
+  });
+
   it('a connector-login change on this computer is confirmed with the unlock password (as before); the Touch ID route refuses', async () => {
     const w = await world();
     await setUp(w);
@@ -330,7 +405,7 @@ describe('team list signatures on a computer without Touch ID (TeamJoin.signWith
     const keyId = await dk.keyIdOf(signing.publicKey);
     const s = { credential: 'x', stored: { keyId, rootDid: 'did:key:z' }, own: { devices: { [keyId]: { check: platformCheckKey(key.publicKey) } }, head: { seq: 0, hash: 'sha256:' + '0'.repeat(64) } } };
     const join = new TeamJoin({ vault, store: {} as never, grants: {} as never, trust: {} as never, checks, checkStore });
-    const obj = { typ: 'suveren-team-anchor', v: 1, x: 1 };
+    const obj = { typ: 'suveren-team-anchor', v: 1, member_did: 'did:key:zM', team_id: 'g1', admin_did: 'did:key:zA', version: 1, prev: null, key_id: keyId, chain_seq: 0, chain_head: 'sha256:' + '0'.repeat(64), created_at: 1, nonce: 'n' };
     const codeOf = async (p: Promise<unknown>) => { try { await p; return 'none'; } catch (e) { return e instanceof JoinRefusal ? `${e.code}/${e.status}` : String(e); } };
     expect(await codeOf(join.signWithCheck(s as never, obj))).toBe('check_password_required/400');
     expect(await codeOf(join.signWithCheck(s as never, obj, undefined, undefined, { password: 'wrong wrong' }))).toBe('wrong_password/401');
