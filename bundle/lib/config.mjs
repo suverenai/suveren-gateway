@@ -289,7 +289,7 @@ export function resolveSimulation(dataDir) {
  *   - otherwise 'on' when the vault file already has an unlock-password header (this gateway was set up with device
  *     keys), or config.json says `deviceKeys: 'on'` (a NEW gateway, see below);
  *   - otherwise 'on' for a NEW gateway: no vault file yet and listening on this computer only. New installs start
- *     with the unlock password and Connect, never with the API key (Andreas, 2026-11-30). `fresh: true` tells the
+ *     with the unlock password and Connect, never with the API key (owner decision, 2026-11-30). `fresh: true` tells the
  *     caller to save that choice in config.json, so it holds once the vault file exists;
  *   - otherwise undefined: an existing gateway set up with the API key keeps working as before, and a container or a
  *     gateway bound beyond this computer stays off (device keys refuse to run there: `not_local`).
