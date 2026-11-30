@@ -28,6 +28,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { ensureNotifierIcon } from './notifier-icon';
+import { unlockWith } from '../../../../bundle/lib/unlock-words.mjs';
 
 export interface NotifyCommand {
   cmd: string;
@@ -175,21 +176,31 @@ export function buildNotifyCommand(
   }
 }
 
+/** One title for both lock notices of a gateway with device keys (approved copy C). */
+const LOCKED_TITLE = 'Suveren Gateway locked';
+
 /** The message itself — one place, so the agent notice and this one agree. */
 export function lockedNotification(
   port: string | number,
   env: NodeJS.ProcessEnv = process.env,
-  /** The vault has an unlock password. Without one the gateway still opens with the account key, device keys on or not. */
+  /** The vault has an unlock password. With device keys off it changes nothing: the account key, as before. */
   hasPassword = false,
+  platform: string = process.platform,
 ): { title: string; message: string; url: string } {
   const url = `http://localhost:${port}`;
-  // With device keys on and an unlock password set, the person unlocks with it or Touch ID; otherwise the account key.
-  const how = env.SUVEREN_DEVICE_KEYS === 'on' && hasPassword
-    ? 'Open the Suveren Gateway page and unlock it with your password or Touch ID.'
-    : `Open ${url} and enter your API key.`;
+  if (env.SUVEREN_DEVICE_KEYS === 'on') {
+    // Device keys on (approved copy C1/C1b): the unlock password (or Touch ID on a Mac); no password yet: finish the set-up.
+    return {
+      title: LOCKED_TITLE,
+      message: hasPassword
+        ? `Your AI cannot work until you unlock the Suveren Gateway. Open ${url} and unlock it with ${unlockWith(platform)}.`
+        : `Open ${url} and finish setting up the Suveren Gateway.`,
+      url,
+    };
+  }
   return {
     title: 'Suveren is running but locked',
-    message: `Your agent has no authority until you unlock it. ${how}`,
+    message: `Your agent has no authority until you unlock it. Open ${url} and enter your API key.`,
     url,
   };
 }
@@ -198,13 +209,20 @@ export function lockedNotification(
  * The OTHER lock case: a session that WAS active ended (30-day expiry, or
  * revoked server-side) rather than the gateway simply having just booted.
  * Distinct copy on purpose — "is running but locked" reads as the normal
- * boot state; this one has to say something changed.
+ * boot state; this one has to say something changed. With device keys on the
+ * person unlocks with the unlock password (approved copy C2).
  */
-export function sessionExpiredNotification(port: string | number): { title: string; message: string; url: string } {
+export function sessionExpiredNotification(
+  port: string | number,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: string = process.platform,
+): { title: string; message: string; url: string } {
   const url = `http://localhost:${port}`;
   return {
-    title: 'Suveren Gateway locked',
-    message: 'Your sign-in has ended. Sign in again so your agents can act.',
+    title: LOCKED_TITLE,
+    message: env.SUVEREN_DEVICE_KEYS === 'on'
+      ? `Open ${url} and unlock it with ${unlockWith(platform)} so your AI can work.`
+      : 'Your sign-in has ended. Sign in again so your agents can act.',
     url,
   };
 }

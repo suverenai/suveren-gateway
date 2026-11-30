@@ -16,7 +16,7 @@ import { readContextFile } from '../lib/context-loader';
 import { profileMatches, toolAlwaysListed, areaName } from '../lib/tool-proxy';
 import { isSimulationMode } from '../lib/simulation-mode';
 import { firstMandateText, connectorOverview, manifestAreas, shortAnswer, possibleAreas, CALL_THROUGH_RULE, type GuideManifest } from '../lib/guidance';
-import { overviewInput, guideManifests, setupMandateFacts } from '../lib/guidance-runtime';
+import { overviewInput, guideManifests, setupMandateFacts, signWayNow } from '../lib/guidance-runtime';
 import { agentVisibleAuthorizations } from '../lib/agent-visibility';
 import { AGENT_RULES } from '../lib/agent-rules';
 
@@ -261,7 +261,7 @@ function listAuthorizations(
   return async (args?: { domain?: string }) => {
     // Running but locked reads as "no authorizations" unless we say so.
     if (!state.spClient.isUnlocked()) {
-      return { content: [{ type: 'text' as const, text: await lockedNoticeNow('list authorizations', state.spClient.getLockReason() ?? 'restart') }] };
+      return { content: [{ type: 'text' as const, text: await lockedNoticeNow('list authorizations', state.spClient.getLockReason() ?? 'restart', state.spClient.url) }] };
     }
     // In simulation mode, hide authorizations for profiles with no running
     // integration — see agent-visibility.ts. A no-op outside simulation.
@@ -286,7 +286,8 @@ function listAuthorizations(
       }
       // The form's steps only when the Setup mandate itself is asked for; any other area gets the one step.
       const setup = setupMandateFacts(integrationManager, authorizations);
-      text.push('', firstMandateText({ card: setup.card, area: setup.area, form: !!setup.area && domain === setup.area }));
+      const form = !!setup.area && domain === setup.area;
+      text.push('', firstMandateText({ card: setup.card, area: setup.area, form, ...(form ? { signWay: await signWayNow() } : {}) }));
       const rows = rowsForDomain(notYet, domain, integrationManager);
       if (rows.length > 0) text.push('', LISTED_WITHOUT_MANDATE_HEADING, ...rows);
       for (const h of hints) text.push('', h);

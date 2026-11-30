@@ -41,15 +41,26 @@ describe('lockedNotice', () => {
     expect(notice).toMatch(/API key/i);
   });
 
-  it('with device keys on AND an unlock password, tells the person to unlock with password or Touch ID, never the API key', () => {
-    const notice = lockedNotice(undefined, 'restart', { SUVEREN_DEVICE_KEYS: 'on' }, true);
-    expect(notice).toContain('TELL THE USER: open the Suveren Gateway page in your own browser and unlock it with your password or Touch ID.');
+  it('with device keys on AND an unlock password, tells the person to unlock with the unlock password (approved copy A3), never the API key', () => {
+    const notice = lockedNotice(undefined, 'restart', { SUVEREN_DEVICE_KEYS: 'on' }, true, { platform: 'darwin' });
+    expect(notice).toMatch(/^The Suveren gateway is running but LOCKED/);
+    expect(notice).toContain('TELL THE USER: open the Suveren Gateway page in your own browser and unlock it with your unlock password, or Touch ID if you turned it on. It starts locked after every restart; only the person can unlock it.');
     expect(notice).not.toMatch(/API key/i);
     expect(notice).not.toMatch(/localhost|http/);
   });
 
-  it('with device keys on but no unlock password yet, still the API key text', () => {
-    expect(lockedNotice(undefined, 'restart', { SUVEREN_DEVICE_KEYS: 'on' }, false)).toMatch(/enter your Suveren API key/);
+  it('[unlock] follows the OS: no Touch ID off a Mac', () => {
+    for (const platform of ['win32', 'linux']) {
+      const notice = lockedNotice(undefined, 'restart', { SUVEREN_DEVICE_KEYS: 'on' }, true, { platform });
+      expect(notice).toContain('unlock it with your unlock password. It starts locked after every restart; only the person can unlock it.');
+      expect(notice).not.toContain('Touch ID');
+    }
+  });
+
+  it('with device keys on but no unlock password yet: finish setting it up (approved copy A3b), never the API key', () => {
+    const notice = lockedNotice(undefined, 'restart', { SUVEREN_DEVICE_KEYS: 'on' }, false);
+    expect(notice).toMatch(/TELL THE USER: open the Suveren Gateway page in your own browser and finish setting it up there\.$/);
+    expect(notice).not.toMatch(/API key/i);
   });
 
   it('with device keys off, the API key text, whatever the vault has', () => {
@@ -126,5 +137,38 @@ describe('lockedNotice(action, "expired")', () => {
 
   it('defaults to the restart notice when no reason is given', () => {
     expect(lockedNotice()).toBe(lockedNotice(undefined, 'restart'));
+  });
+});
+
+describe('lockedNotice(action, "locked") — Logout was pressed on the page', () => {
+  it('device keys on: says Logout, not an ended sign-in (approved copy A1)', () => {
+    expect(lockedNotice('use gmail__send_message', 'locked', { SUVEREN_DEVICE_KEYS: 'on' }, true, { platform: 'darwin' })).toBe(
+      'Cannot use gmail__send_message: the Suveren gateway is locked because Logout was pressed on its page. Nothing ran and the mandates are safe. ' +
+      'TELL THE USER: open the Suveren Gateway page in your own browser and unlock it with your unlock password, or Touch ID if you turned it on.',
+    );
+    expect(lockedNotice('use x', 'locked', { SUVEREN_DEVICE_KEYS: 'on' }, true, { platform: 'linux' })).toMatch(/unlock it with your unlock password\.$/);
+  });
+
+  it('device keys on, no unlock password: finish setting it up', () => {
+    expect(lockedNotice(undefined, 'locked', { SUVEREN_DEVICE_KEYS: 'on' }, false)).toMatch(/finish setting it up there\.$/);
+  });
+
+  it('device keys off: exactly what an API-key gateway said after a Logout before', () => {
+    expect(lockedNotice('use x', 'locked', {}, true)).toBe(lockedNotice('use x', 'expired', {}, true));
+  });
+});
+
+describe('lockedNotice(action, "reconnecting") — a device session renews while the vault stays open', () => {
+  it('says the gateway is reconnecting and that there is nothing to unlock (approved copy A2)', () => {
+    expect(lockedNotice('use gmail__send_message', 'reconnecting', { SUVEREN_DEVICE_KEYS: 'on' }, true, { asUrl: 'https://www.suveren.ai' })).toBe(
+      'Cannot use gmail__send_message: the Suveren gateway cannot reach suveren.ai right now and is reconnecting by itself. Nothing ran. Try again in a minute. ' +
+      'If it still fails, tell the user that Suveren cannot reach suveren.ai and ask them to check their internet connection. There is nothing to unlock.',
+    );
+  });
+
+  it('names the Authority Server in use, and never LOCKED or a sign-in', () => {
+    const notice = lockedNotice('use x', 'reconnecting', { SUVEREN_DEVICE_KEYS: 'on' }, true, { asUrl: 'http://localhost:4100' });
+    expect(notice).toContain('cannot reach localhost:4100 right now');
+    expect(notice).not.toMatch(/LOCKED|sign-in|sign in/);
   });
 });

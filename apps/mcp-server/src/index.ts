@@ -147,7 +147,7 @@ export function createMcpServer(
     {
       description: 'Check status of pending proposals awaiting domain owner commitment. Call with a proposal_id to check a specific proposal, or without to see all. ' +
         'With a proposal_id you may also pass wait_seconds (max 50): the gateway then waits until the person decides and answers at once — ' +
-        'first tell the person what you proposed and that it waits for their approval in the gateway.',
+        'first tell the person what you proposed and that it waits until the person approves it under **Approvals** on the Suveren Gateway page, or in the Suveren app on their phone if they added one.',
       inputSchema: {
         proposal_id: z.string().optional().describe('Specific proposal ID to check. Omit to see all.'),
         wait_seconds: z.number().int().min(0).max(50).optional()

@@ -138,22 +138,51 @@ function firstStepWords(card: string, area?: string): string {
  * the page shows on the mandate that lets the AI prepare other mandates; `form`
  * adds the form's steps (asked for by the Setup mandate's own area).
  */
-export function firstMandateText(opts: { card: string; area?: string; form?: boolean }): string {
+export function firstMandateText(opts: { card: string; area?: string; form?: boolean; signWay?: SignWay }): string {
   return [
     'No active mandate exists, so no tool works. An AI can never create the first one: a person signs it. This is the next step, whatever the person opens with.',
     firstStepWords(opts.card, opts.form ? undefined : opts.area),
-    ...(opts.form ? [SETUP_FORM] : []),
+    ...(opts.form ? [setupForm(opts.signWay ?? signWayFromEnv())] : []),
     'Once they have signed, call list-authorizations() for what comes next.',
   ].join('\n');
 }
 
+/**
+ * How this computer gives a mandate, for the button the AI names on the Sign step (approved copy A4):
+ *  - `legacy`: no device keys (or no device chain): the old **Sign mandate** button, unchanged.
+ *  - `device`: device keys: the button starts with **Give this mandate** and ends with "with Touch ID" or "on your phone".
+ *  - `none`: device keys, but this computer has neither Touch ID nor a phone added: the give button cannot work until a
+ *    phone is added under **Devices** (the page itself only shows a refusal then).
+ * The caller asks the control plane (device-decisions.ts controlPlaneGiveWay); `signWayFromEnv` is the answer without asking.
+ */
+export type SignWay = 'legacy' | 'device' | 'none';
+
+export function signWayFromEnv(env: NodeJS.ProcessEnv = process.env): SignWay {
+  return env.SUVEREN_DEVICE_KEYS === 'on' ? 'device' : 'legacy';
+}
+
+/** The press at the end of the Sign step, after "how it runs" (starts with ", then"). */
+function pressStep(way: SignWay, legacy: string): string {
+  if (way === 'legacy') return legacy;
+  const press = ', then press the button that starts with **Give this mandate**.';
+  if (way === 'none') return `${press} This computer has neither Touch ID nor a phone added yet. TELL THE USER: add your phone under **Devices** first.`;
+  return `${press} It ends with "with Touch ID" or "on your phone", depending on their computer.`;
+}
+
 /** The Setup mandate's form, given only when the person asks how to fill it in. */
-const SETUP_FORM =
-  'The form, if they ask: **Scope & Limits**: the areas you may prepare mandates for, the modes you may propose (review = they approve every action; automatic = it runs within the limits) and how many proposals a day. **Intent** is already filled in; they leave it as it is. **Sign**: a **Title** (required), how it runs and for how long, then **Sign mandate**. Ask them first whether it should run automatically or ask each time.';
+export function setupForm(way: SignWay = 'legacy'): string {
+  return 'The form, if they ask: **Scope & Limits**: the areas you may prepare mandates for, the modes you may propose (review = they approve every action; automatic = it runs within the limits) and how many proposals a day. **Intent** is already filled in; they leave it as it is. **Sign**: a **Title** (required), how it runs and for how long' +
+    pressStep(way, ', then **Sign mandate**.') + ' Ask them first whether it should run automatically or ask each time.';
+}
 
 /** The Sign step, as the AI tells it whenever a person signs a mandate themselves. */
-export const SIGN_STEP =
-  'Ask them first whether it should run automatically or ask each time. On the **Sign** step they give it a **Title** (required) and choose **Review Each Action** or **Automatic**, then press **Sign mandate**.';
+export function signStep(way: SignWay = 'legacy'): string {
+  return 'Ask them first whether it should run automatically or ask each time. On the **Sign** step they give it a **Title** (required) and choose **Review Each Action** or **Automatic**' +
+    pressStep(way, ', then press **Sign mandate**.');
+}
+
+/** The Sign step of a gateway without device keys (today's words). */
+export const SIGN_STEP = signStep('legacy');
 
 /** The name of the card the mandate picker shows: "Name — Area" when the connector serves several areas. */
 export function pickerCard(m: GuideManifest, area: string, areaName: (a: string) => string): string {
@@ -349,6 +378,8 @@ export interface OverviewInput {
   hadMandate?: (area: string) => boolean;
   /** The Authority Server's own answer for this area: the last mandate was revoked or expired. Undefined = no such answer. */
   endedMandate?: (area: string) => MandateEnded | undefined;
+  /** How this computer gives a mandate (the button the AI names on the Sign step); absent = decided from the environment. */
+  signWay?: SignWay;
   /** The newest known profile of an area, and the modes it may be signed with — for the field list. */
   profileOf?: (area: string) => { profile: ProfileFieldsLike; modes: readonly string[] } | undefined;
   /** The profile a held mandate is signed on (by its profile id) — where its attachment-source field is declared. */
@@ -364,7 +395,7 @@ function covering(auths: GuideAuth[], area: string): GuideAuth[] {
 export function howToGetMandate(
   area: string,
   card: string,
-  input: Pick<OverviewInput, 'areaName' | 'setup' | 'team' | 'detail' | 'profileOf'>,
+  input: Pick<OverviewInput, 'areaName' | 'setup' | 'team' | 'detail' | 'profileOf' | 'signWay'>,
   /** The attachment sources this gateway offers, for an area whose profile has an attachment-source field. */
   sources: readonly AttachSource[] = [],
 ): string {
@@ -385,7 +416,7 @@ export function howToGetMandate(
   };
   if (setup.tool && setup.held.length > 0) {
     if (listed(setup.fields.profile, shortOf(area)) === false) {
-      return `Not yours to propose: the person's ${setup.card} mandate does not list ${name}. Tell them either to sign it themselves (**Mandates → + New mandate →** card **${card}**; ${SIGN_STEP}) or to add ${name} to the ${setup.card} mandate (**Mandates**, open it, **Edit**); then you can propose it.`;
+      return `Not yours to propose: the person's ${setup.card} mandate does not list ${name}. Tell them either to sign it themselves (**Mandates → + New mandate →** card **${card}**; ${signStep(input.signWay ?? signWayFromEnv())}) or to add ${name} to the ${setup.card} mandate (**Mandates**, open it, **Edit**); then you can propose it.`;
     }
     const modes = [...new Set(setup.held.flatMap(h => csv(setup.fields.mode ? h.context?.[setup.fields.mode] : undefined)))];
     const modeNote = modes.length > 0 ? ` (modes you may propose: ${modes.join(', ')})` : '';
@@ -393,9 +424,9 @@ export function howToGetMandate(
     const fields = input.detail && known
       ? `\n      ${proposalFields(setup.tool, area, known.profile, known.modes, sources)}`
       : known ? ` Its fields: list-authorizations(domain: "${shortOf(area)}").` : '';
-    return `You can prepare this mandate yourself, so do not send the person to the form. Propose it with ${setup.tool}(profile: "${shortOf(area)}", ...)${modeNote}. ${BEFORE_PROPOSING} The person approves it in the gateway.${fields}`;
+    return `You can prepare this mandate yourself, so do not send the person to the form. Propose it with ${setup.tool}(profile: "${shortOf(area)}", ...)${modeNote}. ${BEFORE_PROPOSING} It waits until the person approves it under **Approvals** on the Suveren Gateway page, or in the Suveren app on their phone if they added one.${fields}`;
   }
-  return `A person signs it: **Mandates → + New mandate**, card **${card}**, **Give a mandate**. ${SIGN_STEP} (With a ${setup.card} mandate you could prepare it for them.)`;
+  return `A person signs it: **Mandates → + New mandate**, card **${card}**, **Give a mandate**. ${signStep(input.signWay ?? signWayFromEnv())} (With a ${setup.card} mandate you could prepare it for them.)`;
 }
 
 interface ConnectorLine {
@@ -674,7 +705,7 @@ export function factsLines(opts: { card: string; areas: string[]; port?: string;
 
 // ─── 4. The short answer to list-authorizations() with no argument ──────────
 
-export interface ShortAnswerInput extends Pick<OverviewInput, 'manifests' | 'facts' | 'auths' | 'areaName' | 'setup' | 'team'> {
+export interface ShortAnswerInput extends Pick<OverviewInput, 'manifests' | 'facts' | 'auths' | 'areaName' | 'setup' | 'team' | 'signWay'> {
 }
 
 /** One line: every area this gateway can work in, and which of them a mandate covers. */

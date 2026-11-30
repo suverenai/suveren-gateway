@@ -151,6 +151,16 @@ describe('give on the phone', () => {
     expect(w.mandates.bodies).toHaveLength(0);
   });
 
+  it('/internal/give-way says what the give page offers: no Touch ID and no phone, then a phone (the AI names the button by it)', async () => {
+    const w = await world();
+    const ask = () => call(w.gw.port, 'GET', '/internal/give-way', { headers: { 'X-Internal-Secret': 'sekret' } });
+    const none = await ask();
+    expect(none.status, none.text).toBe(200);
+    expect(none.body).toEqual({ chain: true, touch: false, phone: false });
+    await w.addPhone(await makePhone());
+    expect((await ask()).body).toEqual({ chain: true, touch: false, phone: true });
+  });
+
   it('with a phone: the request is sealed to every device, nothing is requested until the phone gives it, then the mandate is issued', async () => {
     const w = await world();
     const phone = await makePhone();

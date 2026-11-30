@@ -26,6 +26,9 @@ import {
   pickerCard,
   proposalFields,
   SIGN_STEP,
+  signStep,
+  setupForm,
+  signWayFromEnv,
   mandateEndedProposalText,
   endedFromRefusal,
   productionBlockedSteps,
@@ -375,6 +378,27 @@ describe('7 more cases from the real-AI test', () => {
   it('the signing person is asked the automatic-or-review question first', () => {
     expect(SIGN_STEP).toMatch(/^Ask them first whether it should run automatically or ask each time\./);
     expect(SIGN_STEP).toContain('**Title** (required)');
+  });
+  it('device keys: the button that starts with "Give this mandate", Touch ID or phone (approved copy A4)', () => {
+    const device = signStep('device');
+    expect(device).toBe('Ask them first whether it should run automatically or ask each time. On the **Sign** step they give it a **Title** (required) and choose **Review Each Action** or **Automatic**, then press the button that starts with **Give this mandate**. It ends with "with Touch ID" or "on your phone", depending on their computer.');
+    expect(device).not.toContain('Sign mandate');
+    expect(setupForm('device')).toContain('**Sign**: a **Title** (required), how it runs and for how long, then press the button that starts with **Give this mandate**. It ends with "with Touch ID" or "on your phone", depending on their computer. Ask them first');
+  });
+  it('device keys, neither Touch ID nor a phone: add the phone under Devices first', () => {
+    expect(signStep('none')).toMatch(/then press the button that starts with \*\*Give this mandate\*\*\. This computer has neither Touch ID nor a phone added yet\. TELL THE USER: add your phone under \*\*Devices\*\* first\.$/);
+    expect(setupForm('none')).toContain('TELL THE USER: add your phone under **Devices** first.');
+  });
+  it('device keys off: "Sign mandate", unchanged', () => {
+    expect(signStep('legacy')).toBe(SIGN_STEP);
+    expect(SIGN_STEP).toMatch(/then press \*\*Sign mandate\*\*\.$/);
+    expect(setupForm('legacy')).toContain('then **Sign mandate**.');
+    expect(signWayFromEnv({})).toBe('legacy');
+    expect(signWayFromEnv({ SUVEREN_DEVICE_KEYS: 'on' })).toBe('device');
+  });
+  it('the way reaches every Sign step: the first-mandate form and a missing mandate', () => {
+    expect(firstMandateText({ card: 'Setup', area: 'delegation', form: true, signWay: 'device' })).toContain('starts with **Give this mandate**');
+    expect(firstMandateText({ card: 'Setup', area: 'delegation', form: true, signWay: 'legacy' })).toContain('then **Sign mandate**');
   });
 
   describe('the field list for proposing, from the profile schema', () => {

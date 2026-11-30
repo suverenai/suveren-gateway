@@ -288,7 +288,9 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
       sweep: createSignInSweep(vault, { getManifests, replaceIntegration, pushServiceCredentials, startPendingIntegrations, resyncGates }),
     }),
     onTlsMismatch: lockAsTlsMismatch,
-    discard: () => { vault.clearSpCookie(); return unconfigureSession(); },
+    // While the vault stays open the gateway signs in again by itself: the AI is told it is reconnecting, never to unlock.
+    // A discard after a lock (a sign-in that finished while locking) keeps today's push without a reason.
+    discard: () => { vault.clearSpCookie(); return unconfigureSession(vault.isUnlocked() ? 'reconnecting' : undefined); },
     // A request for a new root DID is open (plan 10): tell the person once, the page shows the banner.
     notifyIdentityReset: (title, message) => notify(title, message, process.platform, `http://localhost:${port}`),
     // A decision on the gateway page is signed with this computer's device key (step 12). After the Authority

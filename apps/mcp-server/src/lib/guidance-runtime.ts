@@ -13,6 +13,7 @@ import type { SharedState } from './shared-state';
 import { getAllManifests } from './manifest-loader';
 import { isSimulationMode } from './simulation-mode';
 import { controlPlaneMandate } from './cp-mandate';
+import { controlPlaneGiveWay, deviceKeysEnabled } from './device-decisions';
 import { profileMatches, areaName } from './tool-proxy';
 import { getProfile, listProfiles, allowedCommitmentModes } from '@hap/core';
 import {
@@ -24,6 +25,7 @@ import {
   type OverviewInput,
   type SetupMandateFacts,
   type ProfileFieldsLike,
+  type SignWay,
 } from './guidance';
 
 /** The tool name an AI calls: `<connector>__<tool>`. */
@@ -118,6 +120,15 @@ function teamNameFrom(message: string | undefined): string | undefined {
   return message?.match(/"([^"]+)"/)?.[1];
 }
 
+/**
+ * How this computer gives a mandate, for the button the AI names (guidance.ts SignWay). Device keys off: the old button, and
+ * the control plane is not asked. On: as the control plane says it; when it does not answer, the device-key text.
+ */
+export async function signWayNow(env: NodeJS.ProcessEnv = process.env): Promise<SignWay> {
+  if (!deviceKeysEnabled(env)) return 'legacy';
+  return (await controlPlaneGiveWay()) ?? 'device';
+}
+
 /** Everything `connectorOverview` needs, from live state. */
 export async function overviewInput(
   state: SharedState | undefined,
@@ -165,5 +176,5 @@ export async function overviewInput(
     return newest?.status === 'revoked' || newest?.status === 'expired' ? newest.status : undefined;
   };
   return { manifests, facts, auths, areaName, setup, team, toolName: toolNameOf, simulation: isSimulationMode(), hadMandate, endedMandate, profileOf: newestProfileOf,
-    mandateProfileOf: (id) => getProfile(id) as never };
+    mandateProfileOf: (id) => getProfile(id) as never, signWay: await signWayNow() };
 }

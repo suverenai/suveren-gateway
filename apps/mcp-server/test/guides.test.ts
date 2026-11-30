@@ -104,14 +104,14 @@ describe('guideHeader', () => {
     expect(h).toMatch(/Never open or operate the Suveren Gateway's web page/);
     expect(h).toMatch(/never claim to be human/);
     expect(h).toMatch(/do the task this way instead and tell them why/);
-    expect(h).toMatch(/Never ask for, read or type the person's API key/);
+    expect(h).toContain("Never ask for, read or type the person's unlock password, recovery code, API key or any other password.");
     expect(h).toMatch(/Never approve a proposal/);
     expect(h).toMatch(/No terminal, HTTP or browser calls to the gateway's ports/);
   });
   it('tells the AI where the person approves its proposals', () => {
     process.env.SUVEREN_CP_PORT = '3500';
     try {
-      expect(guideHeader([])).toContain('under **Approvals** on the Suveren Gateway page');
+      expect(guideHeader([])).toContain('waits until the person approves it under **Approvals** on the Suveren Gateway page, or in the Suveren app on their phone if they added one');
     } finally { delete process.env.SUVEREN_CP_PORT; }
   });
 });

@@ -11,7 +11,6 @@
 
 import type { IntegrationManager, DiscoveredTool } from './integration-manager';
 import type { SharedState, EnrichedAuthorization } from './shared-state';
-import { lockedNotice } from './locked-notice';
 import { lockedNoticeNow } from './locked-notice-now';
 import type { DenialReason, DenialKind } from './denial-log';
 import { SPReceiptError, SPProposalError } from './sp-client';
@@ -34,7 +33,7 @@ import {
 } from './attachment-resolution';
 import { validateDocumentReferences, validateInsertReferences } from './attachment-reference';
 import { attachmentNotAllowedText, refusalNextStep, usedUpLimitText, pickerCard, howToGetMandate } from './guidance';
-import { setupMandateFacts, newestProfileOf } from './guidance-runtime';
+import { setupMandateFacts, newestProfileOf, signWayNow } from './guidance-runtime';
 import { verifyTicket, TicketBindingMismatchError, mandateForTicket } from './ticket-verify';
 import { wireExecutionContext as hapWireExecutionContext, checkExecutionValues, missingSumFields } from '@hap/core';
 import { notifyControlPlane } from './cp-notify';
@@ -969,12 +968,12 @@ function createGatedToolHandlerInner(
     return { matching, refusals };
   };
   // With a Setup mandate the AI prepares the missing mandate itself, from the chat: the refusal says so.
-  const setupWay = (): string | undefined => {
+  const setupWay = async (): Promise<string | undefined> => {
     const setup = setupMandateFacts(integrationManager, state.getEnrichedAuthorizations());
     if (!setup.tool) return undefined;
-    return howToGetMandate(profile!, cardNameOf(tool) ?? areaName(profile!), { setup, areaName, profileOf: newestProfileOf });
+    return howToGetMandate(profile!, cardNameOf(tool) ?? areaName(profile!), { setup, areaName, profileOf: newestProfileOf, signWay: await signWayNow() });
   };
-  const noEligibleMandate = (refusals: string[]): ToolResult => {
+  const noEligibleMandate = async (refusals: string[]): Promise<ToolResult> => {
     const reasons = [...new Set(refusals)].join(' ');
     recordBlocked(state, tool, {
       kind: 'not_authorized',
@@ -990,7 +989,7 @@ function createGatedToolHandlerInner(
         type: 'text',
         text: refusals.length > 0
           ? `Refused: ${reasons.charAt(0).toUpperCase() + reasons.slice(1)} No ticket was requested.`
-          : noMandateRefusal(tool.namespacedName, profile!, integrationManager.noMandateText?.(tool.integrationId), cardNameOf(tool), profile!, setupWay()),
+          : noMandateRefusal(tool.namespacedName, profile!, integrationManager.noMandateText?.(tool.integrationId), cardNameOf(tool), profile!, await setupWay()),
       }],
       isError: true,
     };
@@ -1003,7 +1002,7 @@ function createGatedToolHandlerInner(
     async (args: Record<string, unknown>): Promise<ToolResult> => {
       if (!state.spClient.isUnlocked()) {
         return {
-          content: [{ type: 'text', text: await lockedNoticeNow(`use ${tool.namespacedName}`, state.spClient.getLockReason() ?? 'restart') }],
+          content: [{ type: 'text', text: await lockedNoticeNow(`use ${tool.namespacedName}`, state.spClient.getLockReason() ?? 'restart', state.spClient.url) }],
           isError: true,
         };
       }
@@ -2013,7 +2012,7 @@ function createGatedToolHandlerInner(
                   (await unreadableForNote(unreadableFor ?? [], state)) +
                   unreadableReadersNote(unreadableReaders) +
                   // Optional wait (2026-10-19): the AI can stay on the line instead of ending its turn.
-                  `\nTell the person what you proposed and that it waits for their approval in the gateway; ` +
+                  `\nTell the person what you proposed and that it waits until the person approves it under **Approvals** on the Suveren Gateway page, or in the Suveren app on their phone if they added one; ` +
                   `then you may wait for the decision: check-pending-commitments(proposal_id: "${proposal.id}", wait_seconds: 50).`,
               }],
             };
@@ -2025,7 +2024,7 @@ function createGatedToolHandlerInner(
             if (refusedNote) return retryWithoutThisMandate(refusedNote);
             if (!state.spClient.isUnlocked()) {
               return {
-                content: [{ type: 'text', text: lockedNotice(`use ${tool.namespacedName}`, 'expired') }],
+                content: [{ type: 'text', text: await lockedNoticeNow(`use ${tool.namespacedName}`, state.spClient.getLockReason() ?? 'expired', state.spClient.url) }],
                 isError: true,
               };
             }
@@ -2500,7 +2499,7 @@ function createGatedToolHandlerInner(
               if (refusedNote) return retryWithoutThisMandate(refusedNote);
               if (!state.spClient.isUnlocked()) {
                 return {
-                  content: [{ type: 'text', text: lockedNotice(`use ${tool.namespacedName}`, 'expired') }],
+                  content: [{ type: 'text', text: await lockedNoticeNow(`use ${tool.namespacedName}`, state.spClient.getLockReason() ?? 'expired', state.spClient.url) }],
                   isError: true,
                 };
               }
@@ -2541,7 +2540,7 @@ function createGatedToolHandlerInner(
           // required" that reads like a transient SP fault.
           if (!state.spClient.isUnlocked()) {
             return {
-              content: [{ type: 'text', text: lockedNotice(`use ${tool.namespacedName}`, 'expired') }],
+              content: [{ type: 'text', text: await lockedNoticeNow(`use ${tool.namespacedName}`, state.spClient.getLockReason() ?? 'expired', state.spClient.url) }],
               isError: true,
             };
           }

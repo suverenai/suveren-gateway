@@ -66,6 +66,26 @@ describe('SPClient — session-end detection', () => {
     expect(client.getLockReason()).toBe('expired');
   });
 
+  it('a 401 on a device session (a bearer token) reports "reconnecting": the vault stays open, the gateway signs in again by its key', async () => {
+    const client = new SPClient(BASE);
+    client.setSessionCookie('Bearer dev-token');
+    mockAsCall('/api/mandates?authorization_id=x', jsonResponse(401, { error: 'Authentication required' }));
+    await expect(client.getAttestations('x')).rejects.toThrow();
+    expect(client.isUnlocked()).toBe(false);
+    expect(client.getLockReason()).toBe('reconnecting');
+    // The control plane is still told, so it starts the new device sign-in.
+    await vi.waitFor(() => expect(notifyCalls).toHaveLength(1));
+  });
+
+  it('the control plane can name Logout or a reconnect as the reason', () => {
+    const client = new SPClient(BASE);
+    client.setSessionCookie('Bearer dev-token');
+    client.clearSession('locked');
+    expect(client.getLockReason()).toBe('locked');
+    client.clearSession('reconnecting');
+    expect(client.getLockReason()).toBe('reconnecting');
+  });
+
   it('notifies the control plane exactly once for several concurrent 401s', async () => {
     const client = new SPClient(BASE);
     client.setSessionCookie('hap-session=abc');

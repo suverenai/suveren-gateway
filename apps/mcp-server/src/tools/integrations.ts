@@ -24,7 +24,7 @@ export function listIntegrationsHandler(
 ) {
   return async () => {
     if (!state.spClient.isUnlocked()) {
-      return { content: [{ type: 'text' as const, text: await lockedNoticeNow('list integrations', state.spClient.getLockReason() ?? 'restart') }] };
+      return { content: [{ type: 'text' as const, text: await lockedNoticeNow('list integrations', state.spClient.getLockReason() ?? 'restart', state.spClient.url) }] };
     }
     if (!integrationManager) {
       return { content: [{ type: 'text' as const, text: 'No integration manager available.' }] };

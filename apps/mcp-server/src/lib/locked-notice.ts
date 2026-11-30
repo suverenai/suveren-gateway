@@ -30,6 +30,12 @@
  *    matches the one this gateway was paired with; re-pairing (a fresh
  *    sign-in against the new server) is exactly what's needed here, unlike
  *    the key-mismatch case.
+ *  - **'locked'** — Logout was pressed on the gateway page (control plane
+ *    POST /auth/logout). Nothing ended on its own; the person locked it.
+ *  - **'reconnecting'** — device keys: the gateway's device session at the
+ *    Authority Server ended (a 401, or the token ran out while it could not
+ *    renew), but the vault is still OPEN and the gateway signs in again by its
+ *    own key. Nothing is locked, so the AI must not send the person to unlock.
  *  - **'managed-wrong-team'** — WS4 (work-plan "Added 2026-10-11 — an
  *    account is Personal OR in one team"): IT policy locks this gateway to
  *    one team, and the signed-in account's active workspace is no longer
@@ -49,8 +55,27 @@
  * explanation and the fix.
  */
 
+import { unlockWith } from '../../../../bundle/lib/unlock-words.mjs';
+
 /** Why the gateway is locked right now. */
-export type LockedReason = 'restart' | 'expired' | 'as-key-mismatch' | 'as-tls-mismatch' | 'as-url-changed' | 'managed-wrong-team';
+export type LockedReason = 'restart' | 'expired' | 'locked' | 'reconnecting' | 'as-key-mismatch' | 'as-tls-mismatch' | 'as-url-changed' | 'managed-wrong-team';
+
+/** Where the notice is read: the OS (for `[unlock]`) and the Authority Server's address (for its host). */
+export interface NoticeContext {
+  platform?: string;
+  asUrl?: string;
+}
+
+/** The Authority Server's host as the person knows it: `suveren.ai` for the hosted server however it is written. */
+export function asHostOf(url: string | undefined): string {
+  if (!url) return 'suveren.ai';
+  try {
+    const h = new URL(url).host.toLowerCase();
+    return !h || h === 'suveren.ai' || h === 'www.suveren.ai' ? 'suveren.ai' : h;
+  } catch {
+    return 'suveren.ai';
+  }
+}
 
 /** The page's port, for a person who cannot find it. The AI never gets the page's address. */
 export function uiPort(): string {
@@ -58,26 +83,48 @@ export function uiPort(): string {
   return process.env.SUVEREN_UI_PORT ?? process.env.SUVEREN_CP_PORT ?? '3400';
 }
 
-function bootLockedNotice(what: string, byPassword: boolean): string {
-  if (byPassword) {
-    // Device keys on: the person unlocks with their password or Touch ID, not the account key.
+/** How the gateway can be opened, as far as the notice needs it. */
+type UnlockWay = 'api-key' | 'password' | 'not-set-up';
+
+const LOCKED_LEAD =
+  ` Suveren gateway is running but LOCKED, so it cannot read any ` +
+  `mandates or credentials.\n\n` +
+  `This is not the same as having no mandates — yours are on disk, ` +
+  `encrypted, and unreadable until someone unlocks them.\n\n`;
+
+function bootLockedNotice(what: string, way: UnlockWay, platform: string): string {
+  if (way === 'password') {
+    // Device keys on: the person unlocks with the unlock password (or Touch ID on a Mac), never the account key.
     return (
-      `${what} Suveren gateway is running but LOCKED, so it cannot read any ` +
-      `mandates or credentials.\n\n` +
-      `This is not the same as having no mandates — yours are on disk, ` +
-      `encrypted, and unreadable until someone unlocks them.\n\n` +
-      `TELL THE USER: open the Suveren Gateway page in your own browser and unlock it with your password or Touch ID. ` +
-      `It boots locked by design after every restart.`
+      `${what}${LOCKED_LEAD}` +
+      `TELL THE USER: open the Suveren Gateway page in your own browser and unlock it with ${unlockWith(platform)}. ` +
+      `It starts locked after every restart; only the person can unlock it.`
     );
   }
+  if (way === 'not-set-up') {
+    // Device keys on, no unlock password yet: the page leads the person through the set-up.
+    return `${what}${LOCKED_LEAD}TELL THE USER: open the Suveren Gateway page in your own browser and finish setting it up there.`;
+  }
   return (
-    `${what} Suveren gateway is running but LOCKED, so it cannot read any ` +
-    `mandates or credentials.\n\n` +
-    `This is not the same as having no mandates — yours are on disk, ` +
-    `encrypted, and unreadable until someone unlocks them.\n\n` +
+    `${what}${LOCKED_LEAD}` +
     `TELL THE USER: open the Suveren Gateway page in your own browser and enter your Suveren API key to unlock ` +
     `the gateway. It boots locked by design after every restart; the key is ` +
     `never stored.`
+  );
+}
+
+function logoutNotice(what: string, platform: string): string {
+  return (
+    `${what} Suveren gateway is locked because Logout was pressed on its page. Nothing ran and the mandates are safe. ` +
+    `TELL THE USER: open the Suveren Gateway page in your own browser and unlock it with ${unlockWith(platform)}.`
+  );
+}
+
+function reconnectingNotice(what: string, host: string): string {
+  return (
+    `${what} Suveren gateway cannot reach ${host} right now and is reconnecting by itself. Nothing ran. Try again in a minute. ` +
+    `If it still fails, tell the user that Suveren cannot reach ${host} and ask them to check their internet connection. ` +
+    `There is nothing to unlock.`
   );
 }
 
@@ -138,15 +185,30 @@ function managedWrongTeamNotice(what: string): string {
  * The notice, addressed to the AGENT but written to be relayed verbatim to the
  * person — the agent is the only thing that can see this state, and the person
  * is the only one who can fix it.
+ *
+ * `hasPassword`: the vault has an unlock password. With device keys off it changes nothing: an API-key gateway keeps
+ * its texts exactly, a Logout included (it says what it said before `locked` existed).
  */
-export function lockedNotice(action?: string, reason: LockedReason = 'restart', env: NodeJS.ProcessEnv = process.env, hasPassword = false): string {
+export function lockedNotice(
+  action?: string,
+  reason: LockedReason = 'restart',
+  env: NodeJS.ProcessEnv = process.env,
+  hasPassword = false,
+  ctx: NoticeContext = {},
+): string {
   const what = action ? `Cannot ${action}: the` : 'The';
+  const platform = ctx.platform ?? process.platform;
+  const way: UnlockWay = env.SUVEREN_DEVICE_KEYS !== 'on' ? 'api-key' : hasPassword ? 'password' : 'not-set-up';
   switch (reason) {
     case 'expired': return expiredSessionNotice(what);
+    case 'locked':
+      if (way === 'api-key') return expiredSessionNotice(what);
+      return way === 'password' ? logoutNotice(what, platform) : bootLockedNotice(what, way, platform);
+    case 'reconnecting': return reconnectingNotice(what, asHostOf(ctx.asUrl));
     case 'as-key-mismatch': return asKeyMismatchNotice(what);
     case 'as-tls-mismatch': return asTlsMismatchNotice(what);
     case 'as-url-changed': return asUrlChangedNotice(what);
     case 'managed-wrong-team': return managedWrongTeamNotice(what);
-    default: return bootLockedNotice(what, env.SUVEREN_DEVICE_KEYS === 'on' && hasPassword);
+    default: return bootLockedNotice(what, way, platform);
   }
 }

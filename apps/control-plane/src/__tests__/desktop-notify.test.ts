@@ -6,7 +6,7 @@
  * assertions here are deliberately strict about the full command.
  */
 import { describe, it, expect } from 'vitest';
-import { buildNotifyCommand, lockedNotification, WINDOWS_AUMID, notifySpawnOptions } from '../lib/desktop-notify';
+import { buildNotifyCommand, lockedNotification, sessionExpiredNotification, WINDOWS_AUMID, notifySpawnOptions } from '../lib/desktop-notify';
 
 describe('buildNotifyCommand — macOS', () => {
   it('uses osascript with both strings quoted and an audible sound', () => {
@@ -115,16 +115,43 @@ describe('lockedNotification', () => {
     expect(n.message).toContain('enter your API key');
   });
 
-  it('with device keys on AND an unlock password, asks for the password or Touch ID, not the API key', () => {
-    const n = lockedNotification(3400, { SUVEREN_DEVICE_KEYS: 'on' }, true);
-    expect(n.message).toContain('Open the Suveren Gateway page and unlock it with your password or Touch ID.');
-    expect(n.message).not.toMatch(/API key/);
+  it('with device keys on AND an unlock password: the unlock password, at the page address (approved copy C1)', () => {
+    const n = lockedNotification(3400, { SUVEREN_DEVICE_KEYS: 'on' }, true, 'darwin');
+    expect(n.title).toBe('Suveren Gateway locked');
+    expect(n.message).toBe('Your AI cannot work until you unlock the Suveren Gateway. Open http://localhost:3400 and unlock it with your unlock password, or Touch ID if you turned it on.');
     expect(n.url).toBe('http://localhost:3400');
+    expect(lockedNotification(3400, { SUVEREN_DEVICE_KEYS: 'on' }, true, 'win32').message)
+      .toBe('Your AI cannot work until you unlock the Suveren Gateway. Open http://localhost:3400 and unlock it with your unlock password.');
   });
 
-  it('with device keys on but no unlock password, or with device keys off, still the API key', () => {
-    expect(lockedNotification(3400, { SUVEREN_DEVICE_KEYS: 'on' }, false).message).toContain('enter your API key');
-    expect(lockedNotification(3400, {}, true).message).toContain('enter your API key');
+  it('with device keys on but no unlock password yet: finish setting it up (approved copy C1b), never the API key', () => {
+    const n = lockedNotification(3400, { SUVEREN_DEVICE_KEYS: 'on' }, false, 'linux');
+    expect(n.title).toBe('Suveren Gateway locked');
+    expect(n.message).toBe('Open http://localhost:3400 and finish setting up the Suveren Gateway.');
+  });
+
+  it('with device keys off: exactly the API-key text as before, whatever the vault has', () => {
+    for (const hasPassword of [true, false]) {
+      const n = lockedNotification(3400, {}, hasPassword, 'darwin');
+      expect(n.title).toBe('Suveren is running but locked');
+      expect(n.message).toBe('Your agent has no authority until you unlock it. Open http://localhost:3400 and enter your API key.');
+    }
+  });
+});
+
+describe('sessionExpiredNotification', () => {
+  it('device keys on: unlock with the unlock password so the AI can work (approved copy C2)', () => {
+    expect(sessionExpiredNotification(3400, { SUVEREN_DEVICE_KEYS: 'on' }, 'darwin')).toEqual({
+      title: 'Suveren Gateway locked',
+      message: 'Open http://localhost:3400 and unlock it with your unlock password, or Touch ID if you turned it on so your AI can work.',
+      url: 'http://localhost:3400',
+    });
+    expect(sessionExpiredNotification(3400, { SUVEREN_DEVICE_KEYS: 'on' }, 'win32').message)
+      .toBe('Open http://localhost:3400 and unlock it with your unlock password so your AI can work.');
+  });
+
+  it('device keys off: unchanged', () => {
+    expect(sessionExpiredNotification(3400, {}, 'darwin').message).toBe('Your sign-in has ended. Sign in again so your agents can act.');
   });
 });
 

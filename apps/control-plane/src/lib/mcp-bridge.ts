@@ -93,7 +93,11 @@ export async function mcpKeyState(oldKeyHex: string, newKeyHex: string): Promise
 
 export const mcpRekeyClient = { state: mcpKeyState, rekey: rekeyMcp };
 
-export async function unconfigureSession(reason?: 'as-key-mismatch' | 'as-tls-mismatch' | 'as-url-changed' | 'managed-wrong-team'): Promise<void> {
+/**
+ * Drop the Authority Server session in the MCP server, with the reason the AI is told: `locked` = Logout on the page,
+ * `reconnecting` = a device session dropped while the vault stays open, none = the session ended (the default there).
+ */
+export async function unconfigureSession(reason?: 'locked' | 'reconnecting' | 'as-key-mismatch' | 'as-tls-mismatch' | 'as-url-changed' | 'managed-wrong-team'): Promise<void> {
   const res = await fetch(`${MCP_BASE}/internal/clear-session`, {
     method: 'POST',
     headers: internalHeaders(),

@@ -247,6 +247,23 @@ export class MandateGrants {
     return this.session();
   }
 
+  /**
+   * How this computer gives a mandate, as the give page decides it (`prepare`): `touch` = this computer has a check key its chain
+   * names (Touch ID), `phone` = another active device of the chain names a check key (the person's phone). For the AI's words on
+   * the Sign step (mcp-server guidance.ts). Throws {@link GrantRefusal} when it cannot be known (locked, not signed in, ...).
+   */
+  async giveWay(): Promise<{ touch: boolean; phone: boolean }> {
+    const { d } = this;
+    const s = await this.session();
+    const dk = await deviceKeys();
+    const phone = dk.activeDevices(s.own).some(x => x.key_id !== s.stored.keyId && !!x.check);
+    let checkKey;
+    try { checkKey = d.checkStore?.read(); } catch { checkKey = undefined; }
+    const device = s.own.devices[s.stored.keyId];
+    const touch = !!d.checks && !!checkKey && !!device?.check && dk.checkKeysEqual(device.check, platformCheckKey(checkKey.publicKey));
+    return { touch, phone };
+  }
+
   /** The mandate id of the mandate an authorization was granted as, read from the Authority Server and verified against this person's chain. */
   async mandateIdFor(authorizationId: string): Promise<string> {
     const s = await this.session();

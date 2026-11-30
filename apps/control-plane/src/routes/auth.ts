@@ -741,7 +741,8 @@ export function createAuthRouter(
       ? { enforce: resolvePinTls(pairing.dataDir), pinnedSpkiHex: readPairing(pairing.dataDir)?.tlsSpkiPinHex }
       : { enforce: false };
     await Promise.allSettled([
-      unconfigureSession(),
+      // `locked`: the AI is told that Logout was pressed, not that a sign-in ended.
+      unconfigureSession('locked'),
       cookie
         ? fetchAs(
             // A device session ends where it was opened; a cookie session ends at /api/auth/logout, as before.
