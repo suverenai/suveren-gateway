@@ -23,6 +23,7 @@ import { PlatformChecks, CheckKeyStore, CheckError, checkAuthFrom, platformGate,
 import { PASSWORD_CHECK_BACKEND } from '../../lib/password-check';
 import { UnlockLimiter, FREE_ATTEMPTS } from '../../lib/unlock-limiter';
 import { Vault, PlatformUnlockError } from '../../lib/vault';
+import { CONFIRMATION_HEADER } from '../../lib/change-confirmation';
 
 const FAKE = fileURLToPath(new URL('../../../../../packages/unlock-helper/test/fake-helper.mjs', import.meta.url));
 const profilesDir = process.env.SUVEREN_PROFILES_DIR ?? join(import.meta.dirname, '..', '..', '..', '..', '..', '..', 'hap-profiles');
@@ -208,7 +209,7 @@ async function world(mode = { touch: 'ok' }) {
     expect(p.status, p.text).toBe(200);
     return post('/api/mandate/sign', { planHash: p.body.planHash, ...REQ, ...extra });
   };
-  return { as, mandates, gw, host, mode, post, get, internal, setUp, give };
+  return { as, mandates, gw, host, mode, h, post, get, internal, setUp, give };
 }
 
 describe('a Windows gateway with Windows Hello, through the routes', () => {
@@ -293,6 +294,33 @@ describe('a Windows gateway with Windows Hello, through the routes', () => {
     expect(un.status, un.text).toBe(200);
     expect(un.body).toMatchObject({ ok: true, unlocked: true, sessionOpened: true });
     expect(gw3.vault.getVaultKeyHex()).toBe(keyHex);
+  });
+
+  it('a connector-login change is confirmed with Windows Hello on /auth/confirm/check (withPlatform), and the change goes through', async () => {
+    const w = await world();
+    await w.setUp();
+    w.gw.vault.setCredential('gmail', { token: 'secret-token-1' });
+    const ask = async () => {
+      const req = await w.post('/auth/confirm/request', { kind: 'remove', name: 'gmail', change: { route: 'credentials', op: 'delete' } });
+      return (req.body.request as { request_id: string }).request_id;
+    };
+    // without withPlatform the touch route still refuses a password check key; before unlock by Hello is on, withPlatform is refused
+    const id0 = await ask();
+    expect((await w.post('/auth/confirm/check', { request_id: id0 })).body).toMatchObject({ code: 'no_check_key' });
+    expect((await w.post('/auth/confirm/check', { request_id: id0, withPlatform: true })).body).toMatchObject({ code: 'platform_presence_unavailable' });
+    expect((await w.post('/auth/platform/enable', { password: PW })).status).toBe(200);
+    // a cancelled prompt confirms nothing
+    w.mode.touch = 'cancel';
+    w.host.close();
+    const id1 = await ask();
+    expect((await w.post('/auth/confirm/check', { request_id: id1, withPlatform: true })).body).toMatchObject({ code: 'cancelled' });
+    w.mode.touch = 'ok';
+    w.host.close();
+    const ok = await w.post('/auth/confirm/check', { request_id: id1, withPlatform: true });
+    expect(ok.status, ok.text).toBe(200);
+    const del = await call(w.gw.port, 'DELETE', '/vault/credentials/gmail', { headers: { ...w.h, [CONFIRMATION_HEADER]: id1 } });
+    expect(del.status, del.text).toBe(200);
+    expect(w.gw.vault.getCredential('gmail')).toBeFalsy();
   });
 
   it('turning unlock by Hello off takes the password, re-keys, and Hello no longer stands in', async () => {

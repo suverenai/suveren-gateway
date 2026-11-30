@@ -13,7 +13,8 @@
  *                                      a check key, and one touch for the test unwrap)
  *   POST /auth/platform/disable        { password } turn it off AND re-key the vault key (page session; the password, a fresh check)
  *   POST /auth/platform/check-key/reset  { password, recoveryCode } clear a check key the helper reported invalid (page session)
- *   POST /auth/confirm/check           confirm ONE change request with the check key (page session; one touch)
+ *   POST /auth/confirm/check           confirm ONE change request with the check key (page session; one touch); on Windows with the
+ *                                      password check key, `{ withPlatform: true }` confirms it with Windows Hello instead of the password
  *
  * Every code is neutral; the messages are placeholders. The words the person reads are the maintainer's (O19).
  * No response and no log line carries a key, a wrap, a key blob or the helper's own message.
@@ -30,7 +31,7 @@ import type { DeviceChainStore } from '../lib/device-chain-store';
 import { deviceKeys } from '../lib/device-keys-lazy';
 import { pageSessionVerdict, type PageSessionDeps } from '../middleware/auth';
 import type { PlatformHelper } from '../lib/platform-helper';
-import { CheckError, isPasswordCheckKey, type CheckKeyStore, type PlatformChecks } from '../lib/platform-checks';
+import { CheckError, checkAuthFrom, isPasswordCheckKey, type CheckKeyStore, type PlatformChecks } from '../lib/platform-checks';
 
 /**
  * Does a Touch ID unlock also open a PAGE SESSION (the browser's way into the gateway's own routes)? YES.
@@ -60,6 +61,7 @@ export const PLATFORM_MESSAGES: Record<string, string> = {
   vault_changed: 'The vault changed meanwhile. Try again.',
   wrap_mismatch: 'Touch ID did not open this vault. Use the password.',
   hello_not_deterministic: 'Windows Hello cannot hold the unlock key on this computer. Use the password.',
+  platform_presence_unavailable: 'Windows Hello is not on for this gateway. Use the password.',
   too_many_attempts: 'Too many attempts. Try again later.',
   wrong_password: 'Wrong password.',
   wrong_recovery_code: 'That is not this account\'s master code.',
@@ -282,9 +284,25 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
     try {
       let key;
       try { key = checkStore.read(); } catch { fail(res, 500, 'bad_request'); return; }
-      // The password check key confirms through the password route (/auth/confirm): this route is the touch.
-      if (!key || isPasswordCheckKey(key)) { fail(res, 409, 'no_check_key'); return; }
+      if (!key) { fail(res, 409, 'no_check_key'); return; }
       const sessionId = sessionIdOf(req);
+      if (isPasswordCheckKey(key)) {
+        // The password check key confirms through the password route (/auth/confirm). On Windows, where unlock by Windows Hello is
+        // on, `withPlatform: true` confirms here with Windows Hello instead of the typed password (owner decision 2026-11-30): the
+        // same confirmation the password gives, after a fresh Hello unwrap of the vault key (lib/platform-checks.ts platformPresence).
+        if (checkAuthFrom(req.body)?.withPlatform !== true) { fail(res, 409, 'no_check_key'); return; }
+        if (!confirmations.openRequest(sessionId, requestId)) { fail(res, 404, 'request_unknown'); return; }
+        try { await checks.confirmPresence(); } catch (err) {
+          if (err instanceof CheckError && err.code === 'too_many_attempts') { fail(res, 429, 'too_many_attempts', { retryAfterSeconds: err.retryAfterSeconds }); return; }
+          if (err instanceof CheckError && err.code === 'platform_presence_unavailable') { fail(res, 409, 'platform_presence_unavailable'); return; }
+          refusal(res, err);
+          return;
+        }
+        if (!confirmations.confirm(sessionId, requestId, 'password')) { fail(res, 404, 'request_unknown'); return; }
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true, confirmation: requestId });
+        return;
+      }
       const request = confirmations.openRequest(sessionId, requestId);
       if (!request) { fail(res, 404, 'request_unknown'); return; }
       try {

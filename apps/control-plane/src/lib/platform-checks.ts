@@ -252,6 +252,15 @@ export class PlatformChecks {
     return this.presence?.available() === true;
   }
 
+  /**
+   * Windows Hello in place of the typed password where nothing is signed (a connector-login change confirmation on a computer whose
+   * check is the password: the password route only checks the password). One prompt; throws {@link CheckError} otherwise.
+   */
+  async confirmPresence(): Promise<void> {
+    if (!this.presence) throw new CheckError('platform_presence_unavailable');
+    await this.presence.confirm();
+  }
+
   /** Is a TOUCH ID check key possible here? Only macOS with Touch ID (`biometry-current-set`); never on Windows or Linux. */
   async possible(): Promise<{ ok: true } | { ok: false; code: string }> {
     // Never off macOS, whatever a helper says: the Windows helper holds the unlock wrap only (Windows Hello), never a check key.
