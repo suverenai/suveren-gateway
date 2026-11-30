@@ -43,13 +43,16 @@ function takeProposalId(body: unknown): string | undefined {
 }
 
 /**
- * The unlock password the person typed for THIS give (a computer with the password check key): taken OUT of the body, so it is never
+ * The unlock password the person typed for THIS give, or `withPlatform: true` (Windows Hello instead; a computer with the password
+ * check key): taken OUT of the body, so it is never
  * part of the mandate request, its plan hash, anything stored or anything sent to the Authority Server. Only the signer reads it.
  */
 function takeCheckAuth(body: unknown): CheckAuth | undefined {
   if (!body || typeof body !== 'object') return undefined;
   const auth = checkAuthFrom(body);
   delete (body as { password?: unknown }).password;
+  // Windows Hello in place of the password (lib/platform-checks.ts platformPresence): a choice for this one give, never part of the request.
+  delete (body as { withPlatform?: unknown }).withPlatform;
   return auth;
 }
 

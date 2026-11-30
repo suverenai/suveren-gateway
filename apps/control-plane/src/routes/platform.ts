@@ -3,10 +3,12 @@
  * no screens. Mounted at /auth, behind SUVEREN_DEVICE_KEYS=on, and only where the control plane
  * was given the native helper (lib/platform-helper.ts):
  *
- *   GET  /auth/platform/status         is unlock by Touch ID enabled (no page session, starts nothing)
+ *   GET  /auth/platform/status         is unlock by Touch ID / Windows Hello enabled, and on which OS (`platform`: macos | windows
+ *                                      | null, from the gateway's own OS, so the page can name the right one; no page session, starts nothing)
  *   POST /auth/unlock/platform         unlock the vault with a touch and open a page session (PLATFORM_UNLOCK_OPENS_PAGE_SESSION, DEC-92)
  *   GET  /auth/platform/capabilities   what this computer can do (page session; starts the helper, no touch), incl. how its check
- *                                      is given (`checkWith`: touch | password | null) and what a new one would be (`newCheckWith`)
+ *                                      is given (`checkWith`: touch | password | null) and what a new one would be (`newCheckWith`), and
+ *                                      whether Windows Hello may stand in for the typed password at a check (`presenceForPassword`)
  *   POST /auth/platform/enable         { password } turn unlock by Touch ID on (page session; the password, a fresh check where there is
  *                                      a check key, and one touch for the test unwrap)
  *   POST /auth/platform/disable        { password } turn it off AND re-key the vault key (page session; the password, a fresh check)
@@ -57,6 +59,7 @@ export const PLATFORM_MESSAGES: Record<string, string> = {
   busy: 'Another Touch ID step is running.',
   vault_changed: 'The vault changed meanwhile. Try again.',
   wrap_mismatch: 'Touch ID did not open this vault. Use the password.',
+  hello_not_deterministic: 'Windows Hello cannot hold the unlock key on this computer. Use the password.',
   too_many_attempts: 'Too many attempts. Try again later.',
   wrong_password: 'Wrong password.',
   wrong_recovery_code: 'That is not this account\'s master code.',
@@ -77,11 +80,12 @@ export const PLATFORM_MESSAGES: Record<string, string> = {
 
 const HELPER_STATUS: Record<string, number> = {
   user_cancelled: 409, auth_failed: 401, check_invalid: 502, biometry_locked: 409, no_biometry: 409, interaction_required: 409,
-  key_invalid: 409, unwrap_failed: 409, no_secure_hardware: 409,
+  key_invalid: 409, unwrap_failed: 409, no_secure_hardware: 409, hello_not_deterministic: 409,
 };
 const HELPER_CODE: Record<string, string> = {
   user_cancelled: 'cancelled', check_invalid: 'check_invalid', auth_failed: 'not_recognised', biometry_locked: 'biometry_locked', no_biometry: 'no_biometry',
   interaction_required: 'interaction_required', key_invalid: 'key_invalid', unwrap_failed: 'wrap_mismatch', no_secure_hardware: 'helper_unavailable',
+  hello_not_deterministic: 'hello_not_deterministic',
 };
 
 /** Why there is no usable helper here (lib/platform-helper.ts HelperUnavailable): the password path is the answer. */
@@ -154,7 +158,9 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
 
   router.get('/platform/status', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true, unlockEnabled: vault.hasPlatformUnlock() });
+    // `platform`: the OS this gateway runs on (never the browser's user agent), so the page says "Touch ID" or "Windows Hello".
+    const os = host.osPlatform;
+    res.json({ ok: true, unlockEnabled: vault.hasPlatformUnlock(), platform: os === 'darwin' ? 'macos' : os === 'win32' ? 'windows' : null });
   });
 
   router.post('/unlock/platform', sameOrigin, async (_req, res) => {
@@ -194,7 +200,7 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
     // `checkKey`: a TOUCH ID check key (unchanged meaning). `checkWith`: how this computer's check is given now (null: none).
     // `newCheckWith`: what a check key made here now would be (null: none can be made now). `passwordChoice`: an Apple silicon Mac
     // whose helper says it has no Touch ID now: the page may OFFER the password check key; it is made only when the person picks it.
-    res.json({ ok: true, ...s, unlockEnabled: vault.hasPlatformUnlock(), checkKey: checkStore.hasTouch(), checkWith: checkStore.kind(), newCheckWith: await checks.kindForNew(), passwordChoice: await checks.passwordChoice() });
+    res.json({ ok: true, ...s, unlockEnabled: vault.hasPlatformUnlock(), checkKey: checkStore.hasTouch(), checkWith: checkStore.kind(), newCheckWith: await checks.kindForNew(), passwordChoice: await checks.passwordChoice(), presenceForPassword: checks.presenceForPassword() });
   });
 
   const withPassword = async (req: Request, res: Response, go: (password: string) => Promise<void>): Promise<void> => {
