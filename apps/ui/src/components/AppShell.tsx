@@ -13,6 +13,7 @@ import { ApprovalPanelHost } from './ApprovalPanelHost';
 import { ConnectionNotice } from './ConnectionNotice';
 
 import { IdentityResetBanner } from './device/IdentityResetBanner';
+import { FlowWaitingBanner } from './device/FlowWaitingBanner';
 
 export function AppShell() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -30,6 +31,7 @@ export function AppShell() {
         <div className="main-content">
           <div className="page-inner">
             <IdentityResetBanner />
+            <FlowWaitingBanner />
             <DockBadgePrompt />
             <Outlet />
           </div>
