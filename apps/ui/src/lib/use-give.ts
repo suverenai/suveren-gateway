@@ -15,6 +15,7 @@ import { phoneGiveOffered, afterPoll, afterRefusal, phoneGiveBusy, waitExpired, 
 import { replacedOutcomeArgs, replacedWithdrawRoute } from '@suveren/approval-card/lib/reject-outcome';
 import { replacedRevokeProblem } from './mandate-replace';
 import { giveRefusalText } from './give-error-text';
+import { checkBody, type CheckSecret } from './check-secret';
 
 export interface GiveRequest {
   team: string;
@@ -43,8 +44,11 @@ export interface GiveDriver {
   givenId: string | null;
   error: string;
   busy: boolean;
-  /** `password`: only where this computer's check is the unlock password; it goes in this one request and is not kept. */
-  give: (password?: string) => Promise<void>;
+  /**
+   * `password`: only where this computer's check is the unlock password; it goes in this one request and is not kept. `WITH_HELLO`
+   * instead: Windows Hello confirms in its place (Windows, unlock by Windows Hello on).
+   */
+  give: (password?: CheckSecret) => Promise<void>;
   giveOnPhone: () => Promise<void>;
   stopPhone: () => void;
   /** Back from a stopped or refused phone give to the offer. */
@@ -100,13 +104,13 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
   }, [o.chain, key, tick]);
   const recheck = useCallback(() => setTick(t => t + 1), []);
 
-  const give = async (password?: string) => {
+  const give = async (password?: CheckSecret) => {
     if (!request || !prepared || busy) return;
     setBusy(true);
     setError('');
     setTouchView({ s: 'touch' });
     try {
-      const { authorizationId, revokeError } = await spClient.signMandate({ ...request, planHash: prepared.planHash, ...(o.fromProposal ? { fromProposal: o.fromProposal } : {}), ...(password ? { password } : {}) });
+      const { authorizationId, revokeError } = await spClient.signMandate({ ...request, planHash: prepared.planHash, ...(o.fromProposal ? { fromProposal: o.fromProposal } : {}), ...checkBody(password) });
       const revokeProblem = replacedRevokeProblem(revokeError);
       // The mandate is live: say so first (the card stays on screen with the stamp), then close the proposal it was for.
       setGivenId(authorizationId);

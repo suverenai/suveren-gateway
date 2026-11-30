@@ -10,6 +10,7 @@ import { Driver } from './driver';
 import type { DeviceClient } from './device-client';
 import { afterUnlock } from './access';
 import { T, textForCode, isSilentCode } from './device-texts';
+import { setHelperPlatform } from '@suveren/approval-card/lib/platform-words';
 
 export type UnlockPhase = 'form' | 'signing-in' | 'sign-in-failed' | 'account-key' | 'done';
 
@@ -54,6 +55,8 @@ export class UnlockDriver extends Driver<UnlockState> {
     const pageOnly = !this.state.notice && v.ok && v.data?.vaultUnlocked === true;
     // Approved copy B3: the restart sentence only when the gateway has not been locked since it started.
     const lockedThisRun = v.ok && v.data?.vaultUnlocked === false && v.data.lockedThisRun === true;
+    // The gateway's own OS names the button ("Unlock with Touch ID" or "with Windows Hello"), never the browser's user agent.
+    if (r.ok) setHelperPlatform((r.data as { platform?: unknown }).platform);
     this.set({ ...this.state, ready: true, touchAvailable: r.ok && r.data.unlockEnabled === true, ...(pageOnly ? { notice: T.pageNeedsUnlock } : {}), ...(lockedThisRun ? { lockedThisRun } : {}) });
   }
 

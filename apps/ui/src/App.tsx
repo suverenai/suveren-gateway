@@ -5,7 +5,9 @@ function Forward({ to }: { to: string }) {
   const { search, hash } = useLocation();
   return <Navigate to={`${to}${search}${hash}`} replace />;
 }
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { deviceClient } from './lib/device-client';
+import { setHelperPlatform } from '@suveren/approval-card/lib/platform-words';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { useUpdateCheck } from './hooks/useUpdateCheck';
 import { shouldReloadAfterUpdate } from './lib/reload-after-update';
@@ -144,7 +146,23 @@ export function AppRoutes() {
   );
 }
 
+/**
+ * The gateway's platform (macOS or Windows) names this computer's own confirmation on every screen: "Touch ID" or "Windows Hello"
+ * (lib/platform-words.ts). Asked once, of the gateway (no session needed), never of the browser; the app renders again when it is known.
+ */
+function useHelperPlatform(): void {
+  const [, setKnown] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void deviceClient.platformStatus().then(r => {
+      if (live && r.ok && setHelperPlatform((r.data as { platform?: unknown }).platform)) setKnown(true);
+    }, () => { /* an older gateway or none: the Mac words stay */ });
+    return () => { live = false; };
+  }, []);
+}
+
 export default function App() {
+  useHelperPlatform();
   return (
     <BrowserRouter>
       <AuthProvider>

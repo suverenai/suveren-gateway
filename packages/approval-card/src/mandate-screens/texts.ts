@@ -8,8 +8,35 @@
  */
 
 import { liveTexts } from '../lib/as-host';
+import { onWindows } from '../lib/platform-words';
 
-export const S13 = liveTexts({
+/**
+ * On a Windows gateway (lib/platform-words.ts, set by the gateway page only; the phone app never sets it) the sentences that name
+ * Touch ID name Windows Hello: there it stands in for typing the unlock password (owner decision 2026-11-30).
+ */
+const S13_WINDOWS = liveTexts({
+  giveButton: 'Give this mandate with Windows Hello', // DRAFT 2026-11-30
+  giveBusy: 'Waiting for Windows Hello...', // DRAFT 2026-11-30
+  giveTouchNote: 'Windows Hello asks you to confirm. It does not show the mandate ({area}); the details are on this page.', // DRAFT 2026-11-30
+  giveErrTouch: 'Windows Hello did not work this time. Nothing changed. Try again, or use your unlock password.', // DRAFT 2026-11-30
+  changeWhenTouch: 'When you confirm with Windows Hello, the new mandate starts and the old one ends.', // DRAFT 2026-11-30
+  changeButton: 'Change with Windows Hello', // DRAFT 2026-11-30
+  extendButton: 'Extend with Windows Hello', // DRAFT 2026-11-30
+  endNoTouch: 'You do not need Windows Hello to end a mandate.', // DRAFT 2026-11-30
+  joinAddButton: (member: string): string => `Add ${member} with Windows Hello`, // DRAFT 2026-11-30
+  joinAdminTouchNote: (member: string): string => `Windows Hello asks you to confirm that you add ${member}. Check the code first.`, // DRAFT 2026-11-30
+  joinMemberTrust: (admin: string): string => `Trust ${admin} with Windows Hello`, // DRAFT 2026-11-30
+  joinMemberTouchNote: 'Windows Hello asks you to confirm that you trust the admin of the team you asked to join. Check the code first.', // DRAFT 2026-11-30
+  joinErrTouch: 'Windows Hello did not work this time. Nothing changed. Try again, or use your unlock password.', // DRAFT 2026-11-30
+  changesRemoveButton: (name: string): string => `Remove ${name} with Windows Hello`, // DRAFT 2026-11-30
+  changesNewIdentityButton: (name: string): string => `Confirm ${name}'s new identity with Windows Hello`, // DRAFT 2026-11-30
+  changesResignButton: 'Sign the list again with Windows Hello', // DRAFT 2026-11-30
+  changesHandoverIntro: 'Choose who becomes the admin. You and they both confirm on your own devices. Your members do not need to do anything.', // DRAFT 2026-11-30
+  changesHandoverSignOld: 'Hand over with Windows Hello', // DRAFT 2026-11-30
+  changesHandoverBuild: 'Take over with Windows Hello', // DRAFT 2026-11-30
+});
+
+const S13_BASE = liveTexts({
   // Screen 1: give a mandate (step 13; today's review step, changed in place: DEC-80)
   giveButton: 'Give this mandate with Touch ID', // 211
   /** DRAFT: while the touch is asked for. */
@@ -276,6 +303,8 @@ export const S13 = liveTexts({
   changesErrAnchor: 'This person has not compared your identity code yet. Nothing changed.',
   changesErrMismatch: 'What the new admin signed is not what you expected. Nothing was signed.',
 } as const);
+
+export const S13 = onWindows(S13_BASE, S13_WINDOWS as unknown as Partial<typeof S13_BASE>);
 
 /** Never a gendered pronoun for a named person: "them", "their". */
 

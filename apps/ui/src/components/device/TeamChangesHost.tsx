@@ -5,6 +5,8 @@ import { useCheckModes } from '../../lib/use-check-modes';
 import { teamRefusalText } from '../../lib/give-error-text';
 import { PW } from '../../lib/device-texts';
 import { PasswordField, usePasswordInput } from './PasswordField';
+import { HelloSwitch, useHelloChoice } from './HelloChoice';
+import { WITH_HELLO, type CheckSecret } from '../../lib/check-secret';
 import { JoinMemberHost } from './JoinHosts';
 
 const POLL_MS = 10_000;
@@ -26,7 +28,10 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
   const live = useRef(true);
   useEffect(() => () => { live.current = false; }, []);
   // A computer without Touch ID signs the team list with the unlock password typed again (one field, cleared after every try).
-  const byPassword = useCheckModes()?.checkWith === 'password';
+  const modes = useCheckModes();
+  const byPassword = modes?.checkWith === 'password';
+  // Windows, unlock by Windows Hello on: Windows Hello in place of the typed password, the password below it.
+  const hello = useHelloChoice(modes);
   const pw = usePasswordInput();
 
   const load = useCallback(async () => {
@@ -42,8 +47,8 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
   }, [busy, load]);
 
   /** One touch (or one step): shows the plain success text or the refusal's sentence, then asks the gateway again. */
-  const run = async (step: (password?: string) => Promise<JoinResult<object>>, done: string, name?: string, signs = true) => {
-    const password = byPassword && signs ? pw.take() : undefined;   // cleared whether it works or not
+  const run = async (step: (password?: CheckSecret) => Promise<JoinResult<object>>, done: string, name?: string, signs = true) => {
+    const password = byPassword && signs ? (hello.hello ? WITH_HELLO : pw.take()) : undefined;   // a typed one is cleared whether it works or not
     if (byPassword && signs && !password) { setResult({ text: PW.required, ok: false }); return; }
     setBusy(true); setResult(null);
     const r = await step(password);
@@ -67,7 +72,8 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
   }
   return (
     <>
-    {byPassword && <PasswordField id="team-changes-password" value={pw.value} onChange={pw.set} hint={PW.teamHint} disabled={busy} />}
+    {byPassword && !hello.hello && <PasswordField id="team-changes-password" value={pw.value} onChange={pw.set} hint={PW.teamHint} disabled={busy} />}
+    {byPassword && <HelloSwitch choice={hello} disabled={busy} />}
     <TeamChangesPanel
       changes={changes} busy={busy} typed={typed} chosen={chosen} result={result} wrong={wrong}
       actions={{

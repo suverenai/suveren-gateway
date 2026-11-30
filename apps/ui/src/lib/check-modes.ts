@@ -7,8 +7,12 @@
  */
 import type { CheckWith, PlatformCapabilities } from './device-client';
 
-/** `passwordChoice` is present (true) only where the person may CHOOSE the unlock password; see {@link passwordChoiceOf}. */
-export interface CheckModes { checkWith: CheckWith; newCheckWith: CheckWith; passwordChoice?: true }
+/**
+ * `passwordChoice` is present (true) only where the person may CHOOSE the unlock password; see {@link passwordChoiceOf}.
+ * `presenceForPassword` is present (true) where Windows Hello may stand in for typing the unlock password at a check (Windows, with
+ * unlock by Windows Hello on); the password stays as the choice below it.
+ */
+export interface CheckModes { checkWith: CheckWith; newCheckWith: CheckWith; passwordChoice?: true; presenceForPassword?: true }
 
 /** What the gateway said, with the older answer read as Touch ID or nothing. */
 export function checkModesOf(caps: PlatformCapabilities | null | undefined): CheckModes {
@@ -17,6 +21,8 @@ export function checkModesOf(caps: PlatformCapabilities | null | undefined): Che
     checkWith: caps.checkWith !== undefined ? caps.checkWith : caps.checkKey === true ? 'touch' : null,
     newCheckWith: caps.newCheckWith !== undefined ? caps.newCheckWith : caps.available === true ? 'touch' : null,
     ...(passwordChoiceOf(caps) ? { passwordChoice: true as const } : {}),
+    // An older gateway does not send it: no Windows Hello offer.
+    ...((caps as { presenceForPassword?: unknown }).presenceForPassword === true ? { presenceForPassword: true as const } : {}),
   };
 }
 

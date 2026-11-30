@@ -112,6 +112,8 @@ export function useCardMandateGive(proposal: { id: string; tool: string }, args:
         onGive: pw => { void driver.give(pw); },
         onBack: back,
         onClose: o.onClose,
+        // Windows, unlock by Windows Hello on: Windows Hello first, the password as the choice below it (owner decision 2026-11-30).
+        helloOffered: modes?.presenceForPassword === true,
       })
     : createElement(GiveTouchFooter, {
         view: !driver.prepared ? { s: 'touch' } : driver.touchView,

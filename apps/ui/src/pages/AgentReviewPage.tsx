@@ -28,6 +28,7 @@ import { effectiveGrantors, MandateSignError, type ProfileConfig } from '../lib/
 import { useDeviceChain } from '../lib/use-device-chain';
 import { useCheckModes } from '../lib/use-check-modes';
 import { GivePasswordFooter } from '../components/device/GivePasswordFooter';
+import type { CheckSecret } from '../lib/check-secret';
 import {
   S13, GiveApprovers, giveBlocked, approverLines, limitRows, limitValueText, scopeLabel, durationText, endDateText, giveErrorText,
   GivePhoneFooter, giveSummaryLine, GiveTouchFooter,
@@ -351,7 +352,7 @@ export function AgentReviewPage() {
   const setPrepareTick = (_: unknown) => driver.recheck();
   const unconfirmedIds: Set<string> | null = prepared?.team ? new Set(prepared.team.approvers.filter(a => !a.isYou && !a.confirmed).map(a => a.userId)) : prepared ? new Set() : null;
 
-  const handleCommit = async (password?: string) => {
+  const handleCommit = async (password?: CheckSecret) => {
     if (!authData || !gateData || !profile || !user) return;
     if (!authData.groupId) {
       setError('No active group; cannot create mandate.');
@@ -949,6 +950,7 @@ export function AgentReviewPage() {
               onGive={pw => { void handleCommit(pw); }}
               onBack={() => navigate('/mandates/new/intent')}
               onClose={() => {}}
+              helloOffered={checkModes?.presenceForPassword === true}
             />
           </div>
         ) : chain ? (

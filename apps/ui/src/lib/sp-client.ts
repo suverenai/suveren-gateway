@@ -10,6 +10,7 @@ import { readRefusal } from '@hap/core/refusal';
 import { isRetriableRead, unreachableRetry } from './unreachable-retry';
 import { T, textForCode, isDecisionCode } from './device-texts';
 import { queueDomains, mergeProposals } from './my-queue';
+import { checkBody, type CheckSecret } from './check-secret';
 import type { MemberJoinApi, AdminJoinApi, JoinResult, TeamChangesApi, TeamChangesView } from '@suveren/approval-card/mandate-screens';
 import type { AttachmentPreviewResult } from '@suveren/approval-card/lib/attachment-sealed';
 import type { ProfileSummary, PreviewBody, PreviewVersionInfo, PreviewReadOutcome, ToolDisplayHints, CheckStatus, CheckResult, PreviewReadSection, PreviewResponse, OutcomeResponse, RequestChainItem, RequestResult, HistoryItem, ConnectorHistoryMatch, HistoryResult, RequestContextResponse, ShownSnapshotPayload, ShownHashEntry, ShownHashes, AuthTemplate, ModeOptionDecl, SignInGroup, IntegrationManifest, GateContentEntry, EnrichedAuthorizationEntry, ProposalOutcome, ProposalContentWire, NoteEncryptedWire, Proposal, CumulativeUsageEntry, ExecutionReceipt, ReceiptPage, CapKind, ProfileConfig } from '@suveren/approval-card/types';
@@ -594,16 +595,19 @@ export function deviceDecisionsFromHealth(health: unknown): boolean {
 
 /** The team-list calls that sign, with the optional unlock password of a computer whose check is a password. */
 export type TeamChangesPasswordApi = TeamChangesApi & {
-  remove(teamId: string, did: string, password?: string): ReturnType<TeamChangesApi['remove']>;
-  replace(teamId: string, userId: string, oldDid: string, password?: string): ReturnType<TeamChangesApi['replace']>;
-  resign(teamId: string, password?: string): ReturnType<TeamChangesApi['resign']>;
-  handoverBuild(teamId: string, password?: string): ReturnType<TeamChangesApi['handoverBuild']>;
-  handoverSign(teamId: string, password?: string): ReturnType<TeamChangesApi['handoverSign']>;
+  remove(teamId: string, did: string, password?: CheckSecret): ReturnType<TeamChangesApi['remove']>;
+  replace(teamId: string, userId: string, oldDid: string, password?: CheckSecret): ReturnType<TeamChangesApi['replace']>;
+  resign(teamId: string, password?: CheckSecret): ReturnType<TeamChangesApi['resign']>;
+  handoverBuild(teamId: string, password?: CheckSecret): ReturnType<TeamChangesApi['handoverBuild']>;
+  handoverSign(teamId: string, password?: CheckSecret): ReturnType<TeamChangesApi['handoverSign']>;
 };
 
-/** The body of a request that carries the unlock password as the check (a computer without Touch ID); empty without one. */
-function passwordBody(password: string | undefined): { password?: string } {
-  return password ? { password } : {};
+/**
+ * The body of a request that carries the check of a computer without Touch ID: the unlock password, or Windows Hello instead
+ * (`withPlatform: true`, lib/check-secret.ts); empty without one.
+ */
+function passwordBody(password: CheckSecret | undefined): { password?: string; withPlatform?: true } {
+  return checkBody(password);
 }
 
 /** The three refusals of a check by password. On the mandate routes they arrive as the answer's `grantCode` (its `code` is `grant_refused`). */
@@ -1149,17 +1153,17 @@ class SPClient {
   }
 
   /** The member's column of the join (the person who asked to join). */
-  readonly memberJoin: MemberJoinApi & { anchor(teamId: string, password?: string): ReturnType<MemberJoinApi['anchor']> } = {
+  readonly memberJoin: MemberJoinApi & { anchor(teamId: string, password?: CheckSecret): ReturnType<MemberJoinApi['anchor']> } = {
     view: (teamId) => this.joinCall('GET', `/member/${encodeURIComponent(teamId)}`),
     check: (teamId, code) => this.joinCall('POST', `/member/${encodeURIComponent(teamId)}/check`, { code }),
-    anchor: (teamId: string, password?: string) => this.joinCall('POST', `/member/${encodeURIComponent(teamId)}/anchor`, passwordBody(password)),
+    anchor: (teamId: string, password?: CheckSecret) => this.joinCall('POST', `/member/${encodeURIComponent(teamId)}/anchor`, passwordBody(password)),
   };
 
   /** The admin's column of the join. */
-  readonly adminJoin: AdminJoinApi & { add(teamId: string, userId: string, password?: string): ReturnType<AdminJoinApi['add']> } = {
+  readonly adminJoin: AdminJoinApi & { add(teamId: string, userId: string, password?: CheckSecret): ReturnType<AdminJoinApi['add']> } = {
     view: (teamId) => this.joinCall('GET', `/admin/${encodeURIComponent(teamId)}`),
     check: (teamId, userId, code) => this.joinCall('POST', `/admin/${encodeURIComponent(teamId)}/${encodeURIComponent(userId)}/check`, { code }),
-    add: (teamId: string, userId: string, password?: string) => this.joinCall('POST', `/admin/${encodeURIComponent(teamId)}/${encodeURIComponent(userId)}/add`, passwordBody(password)),
+    add: (teamId: string, userId: string, password?: CheckSecret) => this.joinCall('POST', `/admin/${encodeURIComponent(teamId)}/${encodeURIComponent(userId)}/add`, passwordBody(password)),
   };
 
   private async changesCall<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<JoinResult<T>> {
@@ -1180,13 +1184,13 @@ class SPClient {
       const { ok: _ok, ...rest } = r as Record<string, unknown>;
       return { ok: true, changes: rest as unknown as TeamChangesView };
     },
-    remove: (teamId: string, did: string, password?: string) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/remove`, { did, ...passwordBody(password) }),
+    remove: (teamId: string, did: string, password?: CheckSecret) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/remove`, { did, ...passwordBody(password) }),
     replaceCheck: (teamId, userId, oldDid, code) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/replace/${encodeURIComponent(userId)}/check`, { oldDid, code }),
-    replace: (teamId: string, userId: string, oldDid: string, password?: string) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/replace/${encodeURIComponent(userId)}`, { oldDid, ...passwordBody(password) }),
-    resign: (teamId: string, password?: string) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/resign`, passwordBody(password)),
+    replace: (teamId: string, userId: string, oldDid: string, password?: CheckSecret) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/replace/${encodeURIComponent(userId)}`, { oldDid, ...passwordBody(password) }),
+    resign: (teamId: string, password?: CheckSecret) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/resign`, passwordBody(password)),
     handoverOffer: (teamId, did) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/handover`, { did }),
-    handoverBuild: (teamId: string, password?: string) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/handover/build`, passwordBody(password)),
-    handoverSign: (teamId: string, password?: string) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/handover/sign`, passwordBody(password)),
+    handoverBuild: (teamId: string, password?: CheckSecret) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/handover/build`, passwordBody(password)),
+    handoverSign: (teamId: string, password?: CheckSecret) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/handover/sign`, passwordBody(password)),
     handoverWithdraw: (teamId) => this.changesCall('DELETE', `/${encodeURIComponent(teamId)}/handover`),
   };
 
@@ -1215,7 +1219,7 @@ class SPClient {
   }
 
   /** Sign the change with this computer's check (Touch ID). `sealedDiff` is the diff that was shown: a different change is refused. */
-  async changeMandate(authorizationId: string, changes: Record<string, unknown>, sealedDiff: unknown, fromProposal?: string, password?: string): Promise<{ ok: true } | { ok: false; code: 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'no_check_key' | PasswordRefusal | 'other'; retryAfterSeconds?: number }> {
+  async changeMandate(authorizationId: string, changes: Record<string, unknown>, sealedDiff: unknown, fromProposal?: string, password?: CheckSecret): Promise<{ ok: true } | { ok: false; code: 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'no_check_key' | PasswordRefusal | 'other'; retryAfterSeconds?: number }> {
     let res: Response;
     try { res = await this.fetch('/api/mandate/change', { method: 'POST', body: JSON.stringify({ authorizationId, changes, sealedDiff, ...(fromProposal ? { fromProposal } : {}), ...passwordBody(password) }) }); } catch { return { ok: false, code: 'other' }; }
     if (res.ok) return { ok: true };
@@ -2512,6 +2516,8 @@ class SPClient {
     replaces?: string;
     /** A computer whose check is the unlock password: it is typed again for the give and travels in this body only. */
     password?: string;
+    /** Windows: Windows Hello in place of the typed password (lib/check-secret.ts); never with `password`. */
+    withPlatform?: true;
     /** A chain gateway: the hash of the plan `prepareMandate` returned for this request. */
     planHash?: string;
     /** The AI proposal this give carries out: its give waiting on the phone is dropped (given here instead). */
