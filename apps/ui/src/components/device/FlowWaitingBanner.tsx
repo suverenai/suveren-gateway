@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { DRAFT } from '../../lib/device-texts';
 import { DeviceClient, deviceClient } from '../../lib/device-client';
 import { useAuth } from '../../contexts/AuthContext';
+import { useCheckModes } from '../../lib/use-check-modes';
 
 export type FlowKind = 'reset' | 'rotate' | 'set';
 
@@ -19,12 +20,16 @@ const FLOW_TEXT: Record<FlowKind, string> = {
   set: DRAFT.flowWaitingSet,
 };
 
-/** The notice itself: what is waiting, and a link to its page. */
-export function FlowWaitingNotice({ kind }: { kind: FlowKind | null }) {
+/**
+ * The notice itself: what is waiting, and a link to its page. `passwordCheck`: this computer's check is (or would be) the password check
+ * key, so adding it is not "turning on Touch ID".
+ */
+export function FlowWaitingNotice({ kind, passwordCheck }: { kind: FlowKind | null; passwordCheck?: boolean }) {
   if (!kind) return null;
+  const text = kind === 'set' && passwordCheck ? DRAFT.flowWaitingSetPassword : FLOW_TEXT[kind];
   return (
     <div className="alert alert-info" role="status" data-testid="flow-waiting">
-      <span>{FLOW_TEXT[kind]}</span>{' '}
+      <span>{text}</span>{' '}
       <Link className="btn btn-primary btn-sm" to={FLOW_PAGE[kind]}>{DRAFT.flowWaitingContinue}</Link>
     </div>
   );
@@ -46,6 +51,8 @@ export function FlowWaitingBanner({ client = deviceClient }: { client?: DeviceCl
   const { access, user } = useAuth();
   const active = access === 'password' && Boolean(user);
   const [kind, setKind] = useState<FlowKind | null>(null);
+  // Asked only when an add-check flow waits: which words fit this computer.
+  const modes = useCheckModes(client, active && kind === 'set');
   useEffect(() => {
     if (!active) { setKind(null); return; }
     let live = true;
@@ -53,5 +60,5 @@ export function FlowWaitingBanner({ client = deviceClient }: { client?: DeviceCl
     return () => { live = false; };
   }, [active, client]);
   if (!active) return null;
-  return <FlowWaitingNotice kind={kind} />;
+  return <FlowWaitingNotice kind={kind} passwordCheck={modes?.newCheckWith === 'password' || modes?.checkWith === 'password'} />;
 }

@@ -212,12 +212,14 @@ export const DRAFT = liveTexts({
   recoverPendingClosed: 'Your request for a new identity is closed by this recovery.', // DRAFT
   // Replace the master code
   // An email-link flow is waiting while the person is elsewhere on the page (e.g. after an unlock): a notice with a link to it.
-  flowWaitingRotate: 'Replacing your master code is waiting for you.', // DRAFT 2026-11-30
-  flowWaitingSet: 'Turning on Touch ID is waiting for you.', // DRAFT 2026-11-30
-  flowWaitingReset: 'A recovery is waiting for you.', // DRAFT 2026-11-30
-  flowWaitingContinue: 'Continue', // DRAFT 2026-11-30
+  flowWaitingRotate: 'Replacing your master code is waiting for you.', // approved 2026-11-30
+  flowWaitingSet: 'Turning on Touch ID is waiting for you.', // approved 2026-11-30
+  // The same notice on a computer whose check is (or would be) the password check key.
+  flowWaitingSetPassword: 'Letting this computer give mandates is waiting for you.', // approved 2026-11-30
+  flowWaitingReset: 'A recovery is waiting for you.', // approved 2026-11-30
+  flowWaitingContinue: 'Continue', // approved 2026-11-30
   // A flow of the master code driven from another open window of this gateway (connect_other_session on these screens).
-  recoverOtherWindow: 'This was started in another window of the gateway. Finish it there, or cancel it here.', // DRAFT 2026-11-30
+  recoverOtherWindow: 'This was started in another window of the gateway. Finish it there, or cancel it here.', // approved 2026-11-30
   rotateTitle: 'Replace your master code', // DRAFT
   rotateWhy: 'Replace it if anyone could have seen your screen when you set up. The old code stops working.', // DRAFT (DEC-96)
   rotateStart: 'Make a new code', // DRAFT

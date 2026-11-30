@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { fakeClient } from './device-test-kit';
@@ -29,7 +30,24 @@ describe('an email-link flow waiting while the person is elsewhere (after an unl
     expect(html(<FlowWaitingNotice kind={null} />)).toBe('');
   });
 
-  it('the draft texts, word for word', () => {
+  it('on a computer whose check is the password key, the add-check notice does not speak of Touch ID', () => {
+    const h = html(<FlowWaitingNotice kind="set" passwordCheck />);
+    expect(h).toContain('Letting this computer give mandates is waiting for you.');
+    expect(h).not.toContain('Touch ID');
+    expect(h).toContain('href="/device-check-key"');
+    // the other flows keep their words
+    expect(html(<FlowWaitingNotice kind="rotate" passwordCheck />)).toContain(DRAFT.flowWaitingRotate);
+    expect(html(<FlowWaitingNotice kind="set" />)).toContain('Turning on Touch ID is waiting for you.');
+  });
+
+  it('the approved texts, word for word, each marked approved', () => {
+    const src = readFileSync(new URL('./device-texts.ts', import.meta.url), 'utf8');
+    for (const key of ['flowWaitingRotate', 'flowWaitingSet', 'flowWaitingSetPassword', 'flowWaitingReset', 'flowWaitingContinue', 'recoverOtherWindow']) {
+      const line = src.split('\n').find(l => l.trimStart().startsWith(`${key}:`));
+      expect(line, key).toMatch(/\/\/ approved 2026-11-30/);
+    }
+    expect(DRAFT.flowWaitingSetPassword).toBe('Letting this computer give mandates is waiting for you.');
+    expect(DRAFT.recoverOtherWindow).toBe('This was started in another window of the gateway. Finish it there, or cancel it here.');
     expect(DRAFT.flowWaitingRotate).toBe('Replacing your master code is waiting for you.');
     expect(DRAFT.flowWaitingSet).toBe('Turning on Touch ID is waiting for you.');
     expect(DRAFT.flowWaitingReset).toBe('A recovery is waiting for you.');
