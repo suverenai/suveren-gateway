@@ -141,7 +141,7 @@ function expiredSessionNotice(what: string): string {
   );
 }
 
-// PENDING APPROVAL (review finding 3, 2026-11-30): not yet approved by the owner word for word.
+// Approved by the owner word for word (review finding 3, 2026-11-30).
 function deviceRefusedNotice(action: string | undefined, host: string): string {
   return (
     `${action ? `Cannot ${action}: ` : ''}${host} no longer accepts this computer's sign-in. Nothing ran. ` +
@@ -149,7 +149,7 @@ function deviceRefusedNotice(action: string | undefined, host: string): string {
   );
 }
 
-// PENDING APPROVAL (review finding 7, 2026-11-30): the ended sign-in on a gateway with device keys.
+// The ended sign-in on a gateway with device keys; approved by the owner word for word (review finding 7, 2026-11-30).
 function expiredDeviceKeysNotice(what: string, host: string, platform: string): string {
   return (
     `${what} Suveren gateway's sign-in to ${host} has ended. Nothing ran and the mandates are safe. ` +

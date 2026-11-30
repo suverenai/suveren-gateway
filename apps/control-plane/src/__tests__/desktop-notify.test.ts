@@ -143,11 +143,11 @@ describe('sessionExpiredNotification', () => {
   it('device keys on: unlock with the unlock password so the AI can work (approved copy C2)', () => {
     expect(sessionExpiredNotification(3400, { SUVEREN_DEVICE_KEYS: 'on' }, 'darwin')).toEqual({
       title: 'Suveren Gateway locked',
-      message: 'Open http://localhost:3400 and unlock it with your unlock password, or Touch ID if you turned it on so your AI can work.',
+      message: 'Your AI cannot work until you unlock the Suveren Gateway. Open http://localhost:3400 and unlock it with your unlock password, or Touch ID if you turned it on.',
       url: 'http://localhost:3400',
     });
     expect(sessionExpiredNotification(3400, { SUVEREN_DEVICE_KEYS: 'on' }, 'win32').message)
-      .toBe('Open http://localhost:3400 and unlock it with your unlock password so your AI can work.');
+      .toBe('Your AI cannot work until you unlock the Suveren Gateway. Open http://localhost:3400 and unlock it with your unlock password.');
   });
 
   it('device keys off: unchanged', () => {

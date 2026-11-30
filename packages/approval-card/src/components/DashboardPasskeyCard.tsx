@@ -22,8 +22,8 @@ export const PASSKEY_TEXT = liveTexts({
   made: 'Made',
   // DRAFT
   before: 'Approve before',
-  // DRAFT
-  what: 'With this passkey you sign in to your suveren.ai dashboard without typing a password. It works as long as this device stays one of your devices.',
+  // Approved by the owner word for word (2026-11-30).
+  what: 'With this passkey you sign in to your suveren.ai dashboard without typing a password. It works as long as the device that approved it stays one of your devices.',
   // DRAFT
   button: 'Approve with your touch',
   // DRAFT

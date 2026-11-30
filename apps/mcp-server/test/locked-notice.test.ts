@@ -173,7 +173,7 @@ describe('lockedNotice(action, "reconnecting") — a device session renews while
   });
 });
 
-describe('lockedNotice(action, "device-refused") — the Authority Server refused this computer for good (PENDING APPROVAL)', () => {
+describe('lockedNotice(action, "device-refused") — the Authority Server refused this computer for good (approved 2026-11-30)', () => {
   it('names the server, says nothing ran, sends the person to the page', () => {
     expect(lockedNotice('use gmail__send_message', 'device-refused', { SUVEREN_DEVICE_KEYS: 'on' }, true, { asUrl: 'https://www.suveren.ai' })).toBe(
       "Cannot use gmail__send_message: suveren.ai no longer accepts this computer's sign-in. Nothing ran. " +
@@ -183,7 +183,7 @@ describe('lockedNotice(action, "device-refused") — the Authority Server refuse
   });
 });
 
-describe('lockedNotice(action, "expired") with device keys on (PENDING APPROVAL)', () => {
+describe('lockedNotice(action, "expired") with device keys on (approved 2026-11-30)', () => {
   it('unlock, then Connect; no "30 days", no "sign in again"', () => {
     expect(lockedNotice('use x', 'expired', { SUVEREN_DEVICE_KEYS: 'on' }, false, { asUrl: 'https://suveren.ai', platform: 'darwin' })).toBe(
       "Cannot use x: the Suveren gateway's sign-in to suveren.ai has ended. Nothing ran and the mandates are safe. " +

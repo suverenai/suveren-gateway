@@ -19,7 +19,7 @@ describe('approved page texts (B)', () => {
   });
   it('B9 the dashboard passkey: no API key, no password typed', () => {
     setAsHost(undefined);
-    expect(PASSKEY_TEXT.what).toBe('With this passkey you sign in to your suveren.ai dashboard without typing a password. It works as long as this device stays one of your devices.');
+    expect(PASSKEY_TEXT.what).toBe('With this passkey you sign in to your suveren.ai dashboard without typing a password. It works as long as the device that approved it stays one of your devices.');
   });
   it('B10 the menu is called Connectors', () => {
     expect(readFileSync(join(components, 'BoundsEditor.tsx'), 'utf8')).toContain('<Link to="/integrations">Connectors</Link>.');

@@ -221,7 +221,7 @@ export function sessionExpiredNotification(
   return {
     title: LOCKED_TITLE,
     message: env.SUVEREN_DEVICE_KEYS === 'on'
-      ? `Open ${url} and unlock it with ${unlockWith(platform)} so your AI can work.`
+      ? `Your AI cannot work until you unlock the Suveren Gateway. Open ${url} and unlock it with ${unlockWith(platform)}.`
       : 'Your sign-in has ended. Sign in again so your agents can act.',
     url,
   };
