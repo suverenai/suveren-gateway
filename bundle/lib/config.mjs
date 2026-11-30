@@ -71,8 +71,14 @@ function readConfigStrict(dataDir) {
 export function writeConfig(dataDir, patch) {
   const merged = { ...readConfig(dataDir), ...patch };
   const path = configPath(dataDir);
+  // Keep the file's other settings (fields another writer owns): this writer only changes what `patch` names.
+  let others = {};
+  try {
+    const raw = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) others = raw;
+  } catch { others = {}; }
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, JSON.stringify(merged, null, 2), { encoding: 'utf8', mode: 0o600 });
+  writeFileSync(path, JSON.stringify({ ...others, ...merged }, null, 2), { encoding: 'utf8', mode: 0o600 });
   return merged;
 }
 
@@ -305,10 +311,31 @@ export function resolveDeviceKeysWithReason(dataDir, env = process.env) {
     } catch {
       return { value: undefined, fresh: false };
     }
-    return { value: readConfig(dataDir).deviceKeys, fresh: false };
+    // A saved 'on' counts only where device keys can run: never in a container or bound beyond this computer.
+    return { value: localOnly(env) ? readConfig(dataDir).deviceKeys : undefined, fresh: false };
   }
+  if (!localOnly(env)) return { value: undefined, fresh: false };
   if (readConfig(dataDir).deviceKeys === 'on') return { value: 'on', fresh: false };
-  return localOnly(env) ? { value: 'on', fresh: true } : { value: undefined, fresh: false };
+  return { value: 'on', fresh: true };
+}
+
+/**
+ * Save `deviceKeys: 'on'` for a new gateway (bundle/server.js, when resolveDeviceKeysWithReason says `fresh`). Only when
+ * config.json is absent or parses as a JSON object: a hand-broken file is left exactly as it is, so resolveAsUrl still
+ * refuses it with its own message instead of the file being silently replaced. Returns whether it saved.
+ */
+export function saveFreshDeviceKeys(dataDir) {
+  const path = configPath(dataDir);
+  if (existsSync(path)) {
+    try {
+      const raw = JSON.parse(readFileSync(path, 'utf8'));
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+    } catch {
+      return false;
+    }
+  }
+  writeConfig(dataDir, { deviceKeys: 'on' });
+  return true;
 }
 
 /** A gateway that listens on this computer only: not in a container, no bind host beyond loopback. */

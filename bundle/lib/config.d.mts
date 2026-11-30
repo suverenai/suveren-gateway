@@ -53,3 +53,4 @@ export declare function resolveProxyUrl(dataDir: string): string | undefined;
 export declare function resolveSimulation(dataDir: string): boolean;
 export declare function resolveDeviceKeys(dataDir: string, env?: Record<string, string | undefined>): 'on' | 'off' | undefined;
 export declare function resolveDeviceKeysWithReason(dataDir: string, env?: Record<string, string | undefined>): { value: 'on' | 'off' | undefined; fresh: boolean };
+export declare function saveFreshDeviceKeys(dataDir: string): boolean;

@@ -6,7 +6,7 @@
  * a test instead.
  */
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_AS_URL, writeAsConfig, validateAsUrl, resolveAsUrl, resolveCaFile, resolvePinTls } from '../lib/as-config';
@@ -65,6 +65,12 @@ describe('control-plane as-config — IT policy locking', () => {
 });
 
 describe('control-plane as-config (mirror)', () => {
+  it('keeps the settings it does not own (simulation, proxyUrl, deviceKeys, …)', () => {
+    const dir = (() => { const d = tmp(); dirs.push(d); return d; })();
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ simulation: true, proxyUrl: 'http://proxy:8080', deviceKeys: 'on', somethingNew: 1 }));
+    writeAsConfig(dir, { asUrl: 'https://a.example.com' });
+    expect(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf-8'))).toEqual({ simulation: true, proxyUrl: 'http://proxy:8080', deviceKeys: 'on', somethingNew: 1, asUrl: 'https://a.example.com' });
+  });
   it('defaults to suveren.ai', () => {
     const dir = tmp(); dirs.push(dir);
     expect(resolveAsUrl(dir)).toBe(DEFAULT_AS_URL);

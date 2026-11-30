@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir, constants as osConstants } from 'node:os';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { resolveCaFile, resolveProxyUrl, resolveSimulation, resolveDeviceKeysWithReason, writeConfig } from './lib/config.mjs';
+import { resolveCaFile, resolveProxyUrl, resolveSimulation, resolveDeviceKeysWithReason, saveFreshDeviceKeys } from './lib/config.mjs';
 import { readPolicy, isPolicyLocked } from './lib/policy.mjs';
 import { unsupportedNodeReason } from './lib/node-version.mjs';
 import { resolveInstallSettings } from './lib/install-settings.mjs';
@@ -83,7 +83,8 @@ const DATA_DIR = INSTALL.dataDir;
 const DEVICE_KEYS = (() => {
   const r = resolveDeviceKeysWithReason(DATA_DIR);
   if (r.fresh) {
-    try { writeConfig(DATA_DIR, { deviceKeys: 'on' }); } catch (e) { console.error(`[Suveren] could not save the device-keys setting: ${e?.message ?? e}`); }
+    // A hand-broken config.json is never overwritten here: the control plane and the MCP server still refuse it at start (resolveAsUrl), as before.
+    try { saveFreshDeviceKeys(DATA_DIR); } catch (e) { console.error(`[Suveren] could not save the device-keys setting: ${e?.message ?? e}`); }
   }
   return r.value;
 })();
