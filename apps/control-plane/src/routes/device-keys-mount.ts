@@ -195,6 +195,7 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
       otherFlowPending: () => recovery.status().recoveryPending,
     });
     recovery = new DeviceRecovery({
+      sessionLive: (id) => o.pageSession.sessions.isLive(id),
       vault: o.vault, store, client, signin, checkAs: o.device.checkAs, alarm,
       setupPending: () => setup.status().setupPending || setup.isBusy(),
       now: o.device.now ? () => o.device!.now!() * 1000 : undefined,

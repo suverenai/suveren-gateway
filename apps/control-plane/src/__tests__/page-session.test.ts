@@ -40,6 +40,24 @@ describe('PageSessions', () => {
     expect(s.validate(cookie, token, true)).toMatchObject({ ok: false });
   });
 
+  it('isLive: an open session within its limits; an idle one, an ended one or an unknown id is not (and asking changes nothing)', () => {
+    const c = clock();
+    const s = new PageSessions({ now: c.now });
+    const { cookie, token } = s.open();
+    const id = s.idOf(cookie)!;
+    expect(s.isLive(id)).toBe(true);
+    c.advance(IDLE_LIMIT_MS - MIN);
+    expect(s.isLive(id)).toBe(true);
+    c.advance(2 * MIN);
+    expect(s.isLive(id)).toBe(false);
+    expect(s.isLive('no such id')).toBe(false);
+    const other = s.open();
+    const otherId = s.idOf(other.cookie)!;
+    s.endAll();
+    expect(s.isLive(otherId)).toBe(false);
+    void token;
+  });
+
   it('polling for an hour does not keep it open', () => {
     const c = clock();
     const s = new PageSessions({ now: c.now });

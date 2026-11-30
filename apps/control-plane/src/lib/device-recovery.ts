@@ -97,6 +97,11 @@ export interface DeviceRecoveryDeps {
   now?: () => number;
   checks?: PlatformChecks;
   checkStore?: CheckKeyStore;
+  /**
+   * Is the page session with this id still open? An email-link flow belongs to the page session that started it; once that session
+   * has ended (idle, 12 hours, a lock) a new page session of this gateway takes it over. Unset: no take-over (the old behaviour).
+   */
+  sessionLive?: (sessionId: string) => boolean;
 }
 
 interface Completed {
@@ -559,7 +564,15 @@ export class DeviceRecovery {
     const f = this.flowFor(id);
     const h = f.handoff;
     if (!h) throw new SetupRefusal(404, 'handoff_not_started');
-    if (h.sessionId !== sessionId) throw new SetupRefusal(403, 'connect_other_session');
+    if (h.sessionId !== sessionId) {
+      // The session that started it has ended (owner walkthrough 2026-11-30: the link opened in the page's own tab, the page
+      // session went idle meanwhile, the person unlocked again). Only a page-session request reaches this (the route's guard,
+      // which also needs the gateway unlocked), so the new session is the person's: it takes the flow over, and the old one can
+      // no longer drive it. While the old session is still open (another window), it is refused as before. The callback's own
+      // checks (loopback, port, single-use state) are not touched.
+      if (!sessionId || !this.d.sessionLive || this.d.sessionLive(h.sessionId)) throw new SetupRefusal(403, 'connect_other_session');
+      h.sessionId = sessionId;
+    }
     if (h.expired(this.now())) return { state: 'expired', code: 'handoff_timeout' };
     if (h.status === 'failed') return { state: 'failed', code: h.failure!.code, ...(h.failure!.asCode ? { asCode: h.failure!.asCode } : {}) };
     return { state: h.status };

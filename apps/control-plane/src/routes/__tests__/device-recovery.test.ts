@@ -1072,6 +1072,47 @@ describe('replacing the recovery code (rotate-root)', () => {
     return { prep, newCode, sub };
   }
 
+  it('the page session ended while the person used the link (same tab): after an unlock the NEW page session takes the flow over and finishes it', async () => {
+    const { as, w, acct } = await granting();
+    const { sub } = await submit(w, acct.code);
+    expect(sub.status).toBe(200);
+    // the link is opened and confirmed while no page session is open (it went idle): the callback needs none
+    w.gw.sessions.endAll();
+    const b = await browser(as, w, sub);
+    expect('callback' in b && b.callback.headers.location).toBe('/device-recovery-code');
+    // the person unlocks again: a new page session, which finds the flow and its state
+    const fresh = sessionHeaders(await w.gw.unlock());
+    const get = (p: string) => call(w.gw.port, 'GET', p, { headers: fresh });
+    expect((await get('/auth/device/status')).body.recovery).toMatchObject({ kind: 'rotate', recoveryId: sub.body.recoveryId, handoff: 'authorised' });
+    // the per-flow status no longer answers connect_other_session: the new session took it over
+    const st = await get(`/auth/device/rotate-root/status?recoveryId=${sub.body.recoveryId}`);
+    expect(st.status, st.text).toBe(200);
+    expect(st.body).toMatchObject({ state: 'authorised' });
+    const fin = await call(w.gw.port, 'POST', '/auth/device/rotate-root/finish', { headers: fresh, body: { recoveryId: sub.body.recoveryId } });
+    expect(fin.status, fin.text).toBe(200);
+  });
+
+  it('a take-over only after the starting session ended: a second open window is refused; a request without a page session or on a locked gateway reaches nothing', async () => {
+    const { w, acct } = await granting();
+    const { sub } = await submit(w, acct.code);
+    // a second window while the first session is still open: refused as before
+    const second = sessionHeaders(await w.gw.unlock());
+    const other = await call(w.gw.port, 'GET', `/auth/device/rotate-root/status?recoveryId=${sub.body.recoveryId}`, { headers: second });
+    expect(other.status).toBe(403);
+    expect(other.body.code).toBe('connect_other_session');
+    // the starting window still drives it
+    expect((await w.get(`/auth/device/rotate-root/status?recoveryId=${sub.body.recoveryId}`)).status).toBe(200);
+    // no page session at all
+    expect((await call(w.gw.port, 'GET', `/auth/device/rotate-root/status?recoveryId=${sub.body.recoveryId}`)).status).toBe(401);
+    // the first session ends: the second one takes over, and from then on the first could not drive it either
+    w.gw.sessions.endAll();
+    const third = sessionHeaders(await w.gw.unlock());
+    expect((await call(w.gw.port, 'GET', `/auth/device/rotate-root/status?recoveryId=${sub.body.recoveryId}`, { headers: third })).status).toBe(200);
+    // a locked gateway: no page session can exist, nothing is reached
+    w.gw.vault.clearKey();
+    expect((await call(w.gw.port, 'GET', `/auth/device/rotate-root/status?recoveryId=${sub.body.recoveryId}`, { headers: third })).status).toBe(401);
+  });
+
   it('a new code signed by the old code and this computer\'s signature AND check; the identity stays; the stored head moves', async () => {
     const { as, w, acct } = await granting();
     const { newCode, sub } = await submit(w, acct.code);
