@@ -517,6 +517,14 @@ describe('the helper itself: found, hashed, started', () => {
     expect((await call(w.gw.port, 'DELETE', '/vault/credentials/gmail', { headers: { ...w.h, [CONFIRMATION_HEADER]: id } })).status).toBe(200);
   });
 
+  it('a Mac whose Touch ID helper is missing or damaged says why in the capabilities (the page shows a notice from it)', async () => {
+    for (const reason of ['helper_not_installed', 'helper_modified'] as const) {
+      const w = await world({ platform: host({ unavailable: reason }) });
+      const cap = await w.get('/auth/platform/capabilities');
+      expect(cap.body).toMatchObject({ ok: true, available: false, reason, unlockEnabled: false, checkKey: false });
+    }
+  });
+
   it('with the switch off none of it exists', async () => {
     const as = await new StubAs().listen();
     open.push(as);

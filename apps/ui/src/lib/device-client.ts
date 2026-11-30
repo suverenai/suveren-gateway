@@ -57,6 +57,8 @@ export interface PlatformCapabilities {
   /** True only for a Touch ID check key (it chooses the Touch ID confirmation route). Not changed by the password check. */
   checkKey: boolean;
   available?: boolean;
+  /** Why the helper is not available (with `available: false`), e.g. `helper_not_installed`, `helper_modified`, `helper_failed`. */
+  reason?: string;
   /** How THIS computer gives a check now; `null` = it has no check key. An older gateway does not send it. */
   checkWith?: CheckWith;
   /** What a check key made here now would be; `null` = none can be made right now. An older gateway does not send it. */

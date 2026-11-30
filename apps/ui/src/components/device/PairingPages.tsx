@@ -18,6 +18,7 @@ import { UpdateBanner } from '../UpdateBanner';
 import { useDriver } from './DeviceScreen';
 import { AddComputerScreen, AddPhoneScreen, DevicesScreen } from './PairingScreens';
 import { DashboardPasskeyRow, DashboardPasskeyScreen, useDashboardPasskeys } from './DashboardPasskeyHost';
+import { TouchIdHelperNotice } from './TouchIdHelperNotice';
 
 const nowSeconds = (): number => Math.floor(Date.now() / 1000);
 
@@ -58,6 +59,7 @@ export function DevicesPage({ client = deviceClient }: { client?: DeviceClient }
     <LoadGate parts={['devices']}>
       <DevicesGated ready={devices !== null || error !== undefined}>
         <div style={{ maxWidth: '28rem', margin: '1rem auto 0', padding: '0 1rem' }}>
+          <TouchIdHelperNotice client={client} />
           <DashboardPasskeyRow count={passkeys.answer?.pending.length ?? 0} onOpen={() => setPasskeyOpen(true)} />
         </div>
         <DevicesScreen devices={devices} nowSeconds={nowSeconds()} error={error}
