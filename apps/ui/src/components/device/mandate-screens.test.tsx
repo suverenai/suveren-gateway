@@ -362,6 +362,9 @@ describe('screen 1: give a mandate (review step, chain accounts)', () => {
   it('refusals map to the mockup texts 218 to 224', () => {
     expect(giveErrorText({ code: 'cap_exceeded' })).toBe(S13.giveErrCap);
     expect(giveErrorText({ code: 'approvers_unavailable' })).toBe(S13.giveErrApprovers);
+    // The gateway's own member-list refusals (mandate-grants.ts) have their own words, never the generic "did not accept".
+    expect(giveErrorText({ code: 'approver_not_in_team_list' })).toBe('An approver is not confirmed in your team yet. Nothing changed. Ask your admin to confirm them.');
+    expect(giveErrorText({ code: 'team_list_unavailable' })).toBe("Your team's member list could not be checked. Nothing changed. Try again in a moment.");
     expect(giveErrorText({ code: 'as_unreachable' })).toBe(S13.endOffline);
     expect(giveErrorText({ code: 'approver_has_no_chain' })).toBe(S13.giveErrNoChain);
     // the approvers are named when the page knows them

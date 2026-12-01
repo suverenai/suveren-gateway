@@ -76,6 +76,8 @@ const S13_BASE = liveTexts({
   giveErrTouch: 'Touch ID did not work this time. Nothing changed. Try again.', // 222
   giveErrChanged: 'What would be granted changed since you looked. Look at it again.', // DRAFT
   giveErrNotAccepted: 'suveren.ai did not accept the mandate. Try again.', // 223
+  giveErrApproverNotInList: 'An approver is not confirmed in your team yet. Nothing changed. Ask your admin to confirm them.', // approved 2026-12-01
+  giveErrTeamListUnavailable: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // approved 2026-12-01
   giveErrNotDelivered: 'The mandate could not reach the gateway, so it was ended again. Give it again.', // 224
   giveAnyDevice: 'You can do this on any of your devices. The mandate then holds for all of them.', // 225
   // "Give on your phone" on a computer without Touch ID (DEC-90, mockup phone-d3-live.html v7, Gateway view). All DRAFT.
