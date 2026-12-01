@@ -5,7 +5,7 @@ import { spClient, type PendingItem, type GateContentEntry, type ProfileConfig, 
 import { profileIdentity, shortProfileId } from '@suveren/approval-card/lib/profile-identity';
 import { resolveAreaName, areaIcon, type AreaIconName } from '@suveren/approval-card/lib/area';
 import { AreaIcon } from '@suveren/approval-card/components/AreaIcon';
-import { AreaFilterPills, type AreaFilterOption } from '../components/AreaFilterPills';
+import { AreaFilterPills, type AreaFilterOption } from '@suveren/approval-card/components/AreaFilterPills';
 import { AuthorizePicker } from '../components/AuthorizePicker';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
@@ -16,7 +16,7 @@ import { heldReason } from '@suveren/approval-card/mandate-screens';
 import { endIsDeviceSigned } from '../lib/end-mandate';
 import { deviceClient } from '../lib/device-client';
 import { DomainBadge } from '../components/DomainBadge';
-import { ObTypeLine, ObFold, ObLock, useFoldAccordion } from '../components/ObjectCard';
+import { ObTypeLine, ObFold, ObLock, useFoldAccordion } from '@suveren/approval-card/components/ObjectCard';
 import { COMMITMENT_REVIEW, COMMITMENT_AUTOMATIC } from '@suveren/approval-card/lib/commitment-words';
 import { ModeBadge } from '@suveren/approval-card/components/MandateProposalCard';
 import { shortSummaryText, type FactSchema } from '@suveren/approval-card/lib/mandate-facts';
@@ -26,7 +26,7 @@ import { useCumulativeUsage, usageEntryFor } from '@suveren/approval-card/lib/cu
 import { cumulativeBound, sharedLimitLabel, limitWordsForProfile } from '@suveren/approval-card/lib/limit-words';
 import { actionLabel } from '@suveren/approval-card/lib/receipt-summary';
 import { isToday, ticketTime } from '@suveren/approval-card/lib/core-objects';
-import { EmptyState } from '../components/EmptyState';
+import { EmptyState } from '@suveren/approval-card/components/EmptyState';
 import { ExtendAuthModal } from '../components/ExtendAuthModal';
 import { formatScopeFieldValue } from '../lib/scope-labels';
 import { useVisiblePolling } from '@suveren/approval-card/hooks/useVisiblePolling';

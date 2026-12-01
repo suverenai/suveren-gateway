@@ -28,7 +28,7 @@ import { profileIdentity, isTestSetupAction } from '@suveren/approval-card/lib/p
 import { useProfile } from '@suveren/approval-card/lib/profile-cache';
 import { useSourceManifests } from '@suveren/approval-card/lib/source-manifests';
 import { useAreaCatalog } from '@suveren/approval-card/lib/area-catalog';
-import { ObTypeLine, ObFold, useFoldAccordion } from './ObjectCard';
+import { ObTypeLine, ObFold, useFoldAccordion } from '@suveren/approval-card/components/ObjectCard';
 import { TicketHeadline } from './TicketHeadline';
 import { areaName, systemName, shortTicketId, ticketTime } from '@suveren/approval-card/lib/core-objects';
 import { TicketWhatWasDone } from './TicketWhatWasDone';

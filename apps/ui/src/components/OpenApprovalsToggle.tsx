@@ -7,7 +7,7 @@
  */
 import { useState } from 'react';
 import { useApprovalQueue } from '../contexts/ApprovalQueueContext';
-import { ObTypeLine } from './ObjectCard';
+import { ObTypeLine } from '@suveren/approval-card/components/ObjectCard';
 
 export function OpenApprovalsToggle() {
   const { autoOpen, settingRead, autoOpenError, setAutoOpen } = useApprovalQueue();

@@ -29,7 +29,7 @@ import { RequestContextBoxBody } from '@suveren/approval-card/components/Request
 import { systemDisplayName, splitTool } from '@suveren/approval-card/lib/approval-view';
 import { matchShownHashEntry, shownStatus, otherApproversNote, formatReadAt } from '../lib/au10-shown-view';
 import { useAuth } from '../contexts/AuthContext';
-import { ObFold } from './ObjectCard';
+import { ObFold } from '@suveren/approval-card/components/ObjectCard';
 
 interface Props {
   proposalId: string;

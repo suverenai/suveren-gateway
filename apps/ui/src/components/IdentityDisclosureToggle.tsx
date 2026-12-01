@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { spClient, type IdentityDisclosure } from '../lib/sp-client';
-import { ObTypeLine } from './ObjectCard';
+import { ObTypeLine } from '@suveren/approval-card/components/ObjectCard';
 
 const METHOD_LABEL: Record<string, string> = {
   as_vouched: 'verified by',

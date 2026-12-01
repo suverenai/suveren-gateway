@@ -16,6 +16,9 @@ import { configureApprovalHost, type ApprovalHost, type SealedWire } from '@suve
 import type { DeviceKeyStore } from './key-store';
 import type { ProposalReader } from './proposals';
 import { openContent, type ContentWire } from './content';
+import type { AsApi } from './as-api';
+import { phonePages } from './page-host';
+import { setPageBound } from './page-host/bound';
 
 /** What the host needs once the phone has a session. Set by the app after sign-in, cleared when the session ends. */
 export interface Bound {
@@ -23,12 +26,15 @@ export interface Bound {
   keys: DeviceKeyStore;
   ownKeyId: string;
   userId: string;
+  /** The Authority Server client of this session: what the shared pages read (lib/page-host). */
+  api?: AsApi;
 }
 
 let bound: Bound | null = null;
 
 export function bindPhoneHost(b: Bound | null): void {
   bound = b;
+  setPageBound(b);
 }
 
 function live(): Bound {
@@ -81,6 +87,7 @@ export const phoneHost: ApprovalHost = {
   useSimulationMode: () => null,
   useOpenMandateScreen: () => null,
   Link: PhoneLink,
+  pages: phonePages,
 };
 
 /** Call once, before the first render. */

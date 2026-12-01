@@ -19,7 +19,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { spClient } from '../lib/sp-client';
-import { ObTypeLine, ObFold } from './ObjectCard';
+import { ObTypeLine, ObFold } from '@suveren/approval-card/components/ObjectCard';
 import { useAuth } from '../contexts/AuthContext';
 import { unlockWith } from '../../../../bundle/lib/unlock-words.mjs';
 

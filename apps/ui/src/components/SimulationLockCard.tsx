@@ -13,7 +13,7 @@
  */
 import { useSimulationPolicy } from '../hooks/useSimulationPolicy';
 import { LockedByItBadge } from './LockedByItBadge';
-import { ObTypeLine } from './ObjectCard';
+import { ObTypeLine } from '@suveren/approval-card/components/ObjectCard';
 
 export function SimulationLockCard() {
   const { simulation, locked } = useSimulationPolicy();

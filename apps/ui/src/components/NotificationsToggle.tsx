@@ -11,7 +11,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { spClient } from '../lib/sp-client';
-import { ObTypeLine } from './ObjectCard';
+import { ObTypeLine } from '@suveren/approval-card/components/ObjectCard';
 
 export function NotificationsToggle() {
   const [enabled, setEnabled] = useState<boolean | null>(null);

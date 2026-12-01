@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
 import { reportPeriod, writtenLabel } from '../lib/report-news';
 import { useSearchParams } from 'react-router-dom';
 import { spClient, type ReportModel, type ReportElement, type ReportProof, type ReportCoverage, type TicketDetail } from '../lib/sp-client';
-import { EmptyState } from '../components/EmptyState';
+import { EmptyState } from '@suveren/approval-card/components/EmptyState';
 import { SkelLine, SkelBlock, SkelArea, SkelTitle } from '@suveren/approval-card/components/LoadGate';
 
 // ─── Pure helpers (exported for unit tests — see ReportsPage.test.ts) ──────

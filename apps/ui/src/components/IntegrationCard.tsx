@@ -9,7 +9,7 @@ import {
   modeOptions as modeOptionsOf, currentOption, oauthAppliesTo, choiceFieldKeys, optionValues, splitFields, pausedTag,
   hasNoRealMode, NO_REAL_MODE_LINE,
 } from '../lib/mode-choice';
-import { ObTypeLine, ObFold, ObChev, useFoldAccordion } from './ObjectCard';
+import { ObTypeLine, ObFold, ObChev, useFoldAccordion } from '@suveren/approval-card/components/ObjectCard';
 import {
   statusWord, authWord, startsOpen, readsPhrase, connectorOneLine,
   type CardState,

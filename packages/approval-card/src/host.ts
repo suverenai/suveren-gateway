@@ -33,6 +33,10 @@ import type {
   SignInGroup,
 } from './types';
 import type { AttachmentPreviewResult } from './lib/attachment-sealed';
+import type { HostRoute } from './pages/route';
+import type { TicketsHost } from './pages/tickets/host';
+import type { MandatesHost } from './pages/mandates/host';
+import type { ApprovalsHost } from './pages/approvals/host';
 
 /** A sealed payload as it travels on the wire (proposal `content`, a change-needed note). */
 export interface SealedWire {
@@ -100,6 +104,31 @@ export interface ApprovalHost {
   useMandateGive?(proposal: { id: string; tool: string }, args: Record<string, unknown> | null, o: { onClose: () => void; onGiven: () => void }): MandateGive | null;
   /** A link to a page of the host (`to` is a host path). */
   Link: ComponentType<{ to: string; className?: string; children?: ReactNode }>;
+  /**
+   * The shared pages (Tickets, Mandates, Approvals): one implementation for the gateway page and the phone app (one UI for all
+   * devices). Absent on a host that renders no pages (the card fixture).
+   */
+  pages?: PageHost;
+}
+
+/** What every shared page needs, plus one section per page. */
+export interface PageHost {
+  /** The page's route (filters in the query); a hook, called during render. */
+  useRoute(): HostRoute;
+  /** Who is looking: the signed-in account id (to tell "mine" from a colleague's). Null while unknown. */
+  useViewerId(): string | null;
+  /** 'computer' = the gateway page (has this computer's local archive); 'phone' = the phone app (Authority Server only). */
+  surface: 'computer' | 'phone';
+  tickets: TicketsHost;
+  mandates: MandatesHost;
+  approvals: ApprovalsHost;
+}
+
+/** The configured page host. Throws when none was set: fail visibly. */
+export function pageHost(): PageHost {
+  const p = approvalHost().pages;
+  if (!p) throw new Error('approval-card: this host renders no pages (configureApprovalHost without `pages`)');
+  return p;
 }
 
 /** A give the card runs in place (see `useMandateGive`). */

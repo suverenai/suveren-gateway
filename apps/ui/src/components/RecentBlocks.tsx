@@ -7,7 +7,7 @@ import { useVisiblePolling } from '@suveren/approval-card/hooks/useVisiblePollin
 import { useAreaCatalog } from '@suveren/approval-card/lib/area-catalog';
 import { resolveAreaName } from '@suveren/approval-card/lib/area';
 import { blockedView, formatBlockedWhen, plainTitle, reasonLead } from '../lib/blocked-view';
-import { ObTypeLine } from './ObjectCard';
+import { ObTypeLine } from '@suveren/approval-card/components/ObjectCard';
 import { connectorName, useLabelManifests } from '@suveren/approval-card/lib/display-names';
 import type { SourceManifestLike } from '@suveren/approval-card/lib/attachment-sources';
 

@@ -13,6 +13,7 @@ import { useSimulationMode } from '../hooks/useSimulationMode';
 import { useDeviceChain } from './use-device-chain';
 import { useCardMandateGive } from './card-give';
 import { useCardChangeGive } from './card-change-give';
+import { gatewayPages } from './page-host';
 
 function HostLink(props: { to: string; className?: string; children?: ReactNode }) {
   return createElement(Link, props);
@@ -63,4 +64,5 @@ configureApprovalHost({
     };
   },
   Link: HostLink,
+  pages: gatewayPages,
 });

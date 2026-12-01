@@ -15,7 +15,7 @@ import { useEffect, useState } from 'react';
 import { spClient } from '../lib/sp-client';
 import { LockedByItBadge } from './LockedByItBadge';
 import { isPolicyLocked } from '../lib/policy-lock';
-import { ObTypeLine, ObFold } from './ObjectCard';
+import { ObTypeLine, ObFold } from '@suveren/approval-card/components/ObjectCard';
 
 interface AsPairing {
   asUrl: string;

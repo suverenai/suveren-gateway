@@ -23,7 +23,7 @@ import { computeContentHashBrowser } from '@suveren/approval-card/lib/content-ha
 import { sentView, sentRows, resultBody, type SentView } from '../lib/ticket-what-was-done';
 import { splitTool, systemDisplayName, type ToolDisplay } from '@suveren/approval-card/lib/approval-view';
 import { ArgValue } from '@suveren/approval-card/components/ProposalArgs';
-import { ObFold, ObLock } from './ObjectCard';
+import { ObFold, ObLock } from '@suveren/approval-card/components/ObjectCard';
 import { AttachmentsSealedBox } from '@suveren/approval-card/components/AttachmentsSealedBox';
 import { extractAttachmentsSealed } from '@suveren/approval-card/lib/attachment-sealed';
 import { SkelLine } from '@suveren/approval-card/components/LoadGate';

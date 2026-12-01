@@ -8,7 +8,7 @@
  * look; /health carried the answer and nothing showed it.
  */
 import { useUpdateCheck } from '../hooks/useUpdateCheck';
-import { ObTypeLine } from './ObjectCard';
+import { ObTypeLine } from '@suveren/approval-card/components/ObjectCard';
 
 const HOW_WE_CHECK: Record<string, string> = {
   npm: 'Checking npm for new releases',
