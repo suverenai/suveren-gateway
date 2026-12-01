@@ -24,7 +24,8 @@
 import { compactValue } from '@suveren/approval-card/lib/preview-render';
 import { argRows, humanizeKey, type ArgRow, type ExecutionMappingValue, type ToolDisplay } from '@suveren/approval-card/lib/approval-view';
 import { sealedSummary } from '@suveren/approval-card/lib/approval-summary';
-import type { IntegrationManifest, SentArgsCheck, TicketResult } from './sp-client';
+import type { IntegrationManifest } from '../types';
+import type { SentArgsCheck, TicketResult } from '../pages/tickets/types';
 
 // ─── Headline (§13.4) ────────────────────────────────────────────────────────
 

@@ -17,12 +17,9 @@
  */
 
 import { useEffect, useState } from 'react';
-import {
-  spClient,
-  type ExecutionReceipt,
-  type LocalReceiptEntry,
-  type SignatureStatus,
-} from '../lib/sp-client';
+import type { ExecutionReceipt } from '../types';
+import type { LocalReceiptEntry, SignatureStatus } from '../pages/tickets/types';
+import { ticketsHost } from '../pages/tickets/tickets-host';
 
 interface Props {
   receipt: ExecutionReceipt;
@@ -41,8 +38,7 @@ export function ReceiptCompleteDialog({ receipt, onClose }: Props) {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    spClient
-      .getArchivedReceipt(receipt.id)
+    (ticketsHost().getArchivedReceipt?.(receipt.id) ?? Promise.resolve(null))
       .then(found => {
         if (cancelled) return;
         setEntry(found);

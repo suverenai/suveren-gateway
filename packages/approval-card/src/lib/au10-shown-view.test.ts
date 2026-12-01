@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { matchShownHashEntry, shownStatus, otherApproversNote, formatReadAt } from './au10-shown-view';
-import type { ShownHashes } from './sp-client';
+import type { ShownHashes } from '../types';
 
 describe('matchShownHashEntry', () => {
   it('matches by "by" regardless of key shape', () => {

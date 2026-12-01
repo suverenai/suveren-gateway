@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
-import { spClient, type IntegrationManifest, type Proposal, type TicketHeadlineMaps } from '../lib/sp-client';
-import { useProposalContent } from '@suveren/approval-card/lib/use-proposal-content';
+import type { IntegrationManifest, Proposal } from '../types';
+import type { TicketHeadlineMaps } from '../pages/tickets/types';
+import { hostData } from '../host';
+import { ticketsHost } from '../pages/tickets/tickets-host';
+import { useProposalContent } from '../lib/use-proposal-content';
 import { ticketHeadline } from '../lib/ticket-what-was-done';
 import { headlineSourceFor } from '../lib/ticket-headline-source';
 
@@ -9,7 +12,7 @@ const proposals = new Map<string, Promise<Proposal | null>>();
 function loadProposal(id: string): Promise<Proposal | null> {
   let p = proposals.get(id);
   if (!p) {
-    p = spClient.getProposal(id).catch(() => null);
+    p = hostData().getProposal(id).catch(() => null);
     proposals.set(id, p);
   }
   return p;
@@ -31,7 +34,7 @@ function loadHeadlines(ticketTimestampSec: number): Promise<TicketHeadlineMaps> 
   if (!headlines || ticketTimestampSec * 1000 > headlines.fetchedAtMs) {
     const entry = {
       fetchedAtMs: Date.now(),
-      maps: spClient.getTicketHeadlines().catch(() => {
+      maps: ticketsHost().getTicketHeadlines!().catch(() => {
         if (headlines === entry) headlines = null;
         return EMPTY;
       }),

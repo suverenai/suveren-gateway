@@ -13,7 +13,7 @@
  *    local snapshot's hash — absent entirely on an older AS, or on a row
  *    decided before this feature shipped.
  */
-import type { ShownHashEntry, ShownHashes } from './sp-client';
+import type { ShownHashEntry, ShownHashes } from '../types';
 
 export type ShownStatus = 'off-device' | 'unchecked' | 'verified' | 'mismatch';
 

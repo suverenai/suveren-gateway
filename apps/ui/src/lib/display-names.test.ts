@@ -9,7 +9,7 @@ import type { ChangeRow, MandateDiff } from '@hap/core/mandate-change';
 import { connectorName, scopeValueName, scopeValueNames } from '@suveren/approval-card/lib/display-names';
 import { blockedView, sourceLineText } from './blocked-view';
 import { valueName, rowMeaning, staysLines } from '@suveren/approval-card/lib/mandate-change-view';
-import { inTicket } from './ticket-what-was-done';
+import { inTicket } from '@suveren/approval-card/lib/ticket-what-was-done';
 import type { DenialRecord } from './sp-client';
 
 const MANIFESTS = [
