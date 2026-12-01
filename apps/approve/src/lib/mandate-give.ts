@@ -88,7 +88,8 @@ export interface GiveItem {
 export type GiveCode =
   | 'give_unreadable' | 'give_not_own' | 'give_from_unknown_device' | 'give_hash_mismatch' | 'give_place_invalid'
   | 'give_expired' | 'give_version_invalid' | 'give_change_unsupported' | 'give_previous_mismatch' | 'give_renewal_is_a_change';
-export type GiveCheck = { ok: true; item: GiveItem } | { ok: false; code: GiveCode; mandateId?: string };
+/** A refused give. `alreadyGiven` + `proposalId`: it was refused only because this person's own grant for it is already stored (the AI request it carries out is given). */
+export type GiveCheck = { ok: true; item: GiveItem } | { ok: false; code: GiveCode; mandateId?: string; proposalId?: string; alreadyGiven?: boolean };
 
 /** A row of `GET /api/mandates/prepared`, as far as the phone reads it. */
 export interface PreparedRow { mandate_id?: unknown; mandate_version?: unknown; submitted_by_key_id?: unknown; ciphertext?: unknown; device_key?: unknown }
@@ -100,7 +101,7 @@ export interface GrantRowLike { mandate_version?: unknown; op?: unknown; grant?:
  * `grants`: the grants already stored under that mandate id (the version rule).
  */
 export async function checkGive(content: Record<string, unknown>, row: PreparedRow, ctx: { chain: ChainState; ownKeyId: string; now: number; grants: GrantRowLike[] }): Promise<GiveCheck> {
-  const bad = (code: GiveCode): GiveCheck => ({ ok: false, code, ...(typeof row.mandate_id === 'string' ? { mandateId: row.mandate_id } : {}) });
+  const bad = (code: GiveCode, extra: { proposalId?: string; alreadyGiven?: boolean } = {}): GiveCheck => ({ ok: false, code, ...(typeof row.mandate_id === 'string' ? { mandateId: row.mandate_id } : {}), ...extra });
   const g = content.give;
   if (content.v !== 2 || !isObj(g) || content.mandate_id !== row.mandate_id || content.mandate_version !== row.mandate_version
     || typeof content.mandate_id !== 'string' || !MANDATE_ID.test(content.mandate_id) || !Number.isSafeInteger(content.mandate_version) || (content.mandate_version as number) < 1
@@ -143,10 +144,15 @@ export async function checkGive(content: Record<string, unknown>, row: PreparedR
 
   // version: a first give is v1 under an unused id; a change is shown only from a give that names the previous one (not built yet)
   const stored = ctx.grants.filter((r) => r.op === 'grant' || r.op === 'change' || r.op === 'revoke');
+  // Past every check above, so the give is this person's own: when a grant of exactly this version is stored, the request it carries out is given.
+  const givenAlready = (): GiveCheck => bad('give_version_invalid', {
+    alreadyGiven: stored.some((r) => r.mandate_version === version && (r.op === 'grant' || r.op === 'change')),
+    ...(typeof g.proposal_id === 'string' && PROPOSAL_ID.test(g.proposal_id) ? { proposalId: g.proposal_id } : {}),
+  });
   let previous: GiveItem['previous'];
   let diff: MandateDiff | undefined;
   if (g.op === 'grant') {
-    if (version !== 1 || stored.length > 0) return bad('give_version_invalid');
+    if (version !== 1 || stored.length > 0) return givenAlready();
   } else {
     // A change: shown only with the version it continues, and only when that version's grant verifies against THIS phone's chain
     // and carries exactly the hashes recomputed here from the previous values the computer sent (what is crossed out is what was signed).
@@ -158,7 +164,7 @@ export async function checkGive(content: Record<string, unknown>, row: PreparedR
     if (stored.some((r) => r.op === 'revoke')) return bad('give_version_invalid');
     const live = stored.filter((r) => typeof r.mandate_version === 'number' && isObj(r.grant));
     const newest = live.reduce<GrantRowLike | null>((a, r) => (!a || (r.mandate_version as number) > (a.mandate_version as number) ? r : a), null);
-    if (!newest || newest.mandate_version !== version - 1) return bad('give_version_invalid');
+    if (!newest || newest.mandate_version !== version - 1) return givenAlready();
     const pg = newest.grant as Record<string, unknown>;
     const fixed = new Set(GRANT_FIXED_MEMBERS);
     const fields: Record<string, unknown> = {};
@@ -224,6 +230,8 @@ export interface GiveDeps {
   receiptPoll?: { tries: number; everyMs: number };
   /** After "not received": asking on by itself (tests set it short). */
   receiptLater?: { tries: number; everyMs: number };
+  /** The Authority Server stored the phone's grant (its real answer, 200/201): called before the wait for the computer's receipt. */
+  onGranted?: (item: GiveItem) => void;
 }
 
 /** The gives waiting for this phone, each checked; the ones that fail a check come back with their code (never shown as a give). */
@@ -335,6 +343,8 @@ export class GiveDriver extends Driver<GiveState> {
       await verifyGrant({ grant, sig, check: proof }, { chain: s.chain, mandateFields: item.members, expect: { ops: [item.op], mandate_id: item.mandateId, mandate_version: item.version } });
       const res = await d.api.postGrant(item.mandateId, { grant, sig, check: proof }, bearer);
       d.session.noteUse();
+      // The server's answer is a fact whatever the view did meanwhile (another card opened, closed): the app is told whenever it stored the grant.
+      if (res.ok) { try { d.onGranted?.(item); } catch { /* a listener never breaks the give */ } }
       if (gen !== this.gen) return;
       if (!res.ok) {
         this.set({ step: 'failed', item, error: errorText(res.status === 0 ? 'as_unreachable' : res.code) });

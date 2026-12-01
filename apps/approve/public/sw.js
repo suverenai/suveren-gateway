@@ -137,6 +137,25 @@ function kvUpdate(key, fn) {
 
 const TAG = 'suveren-waiting';
 
+// The notice must never wait for the app's store: a read or write that fails or hangs is given up after a second.
+const KV_WAIT_MS = 1000;
+function within(promise, fallback) {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve(fallback), KV_WAIT_MS);
+    Promise.resolve(promise).then((v) => { clearTimeout(t); resolve(v); }, () => { clearTimeout(t); resolve(fallback); });
+  });
+}
+
+// Badging API (iOS 16.4+ installed web apps with notification permission, Chrome on Android, desktop Chromium): feature-detected, failures ignored.
+async function setBadge(n) {
+  try {
+    const nav = self.navigator;
+    if (nav && typeof nav.setAppBadge === 'function') await (n > 0 ? nav.setAppBadge(n) : nav.setAppBadge()); // no ids readable: the generic dot
+  } catch {
+    // no badge
+  }
+}
+
 // A device notice (`{ "notice": <kind> }`): the device list changed, a recovery was started with the master code, or a
 // new identity was asked for. Its own tag and a fixed text per kind; nothing from the message is shown. A tap opens Devices.
 const NOTICE_TAG = 'suveren-devices';
@@ -184,7 +203,7 @@ self.addEventListener('push', (event) => {
     // Ids the app found no longer waiting (decided, ended) are left out: the count names only what still waits.
     let done = [];
     try {
-      const d = await kvGet(DONE_KEY);
+      const d = await within(kvGet(DONE_KEY), undefined);
       done = Array.isArray(d) ? d : [];
     } catch {
       done = [];
@@ -195,10 +214,13 @@ self.addEventListener('push', (event) => {
     // A push without a notice is not allowed (userVisibleOnly): even an unreadable message shows the generic one.
     const body = all.length > 1 ? PUSH_TEXT.many.replace('{n}', String(all.length)) : PUSH_TEXT.one;
     await Promise.all([
-      kvUpdate(SEEN_KEY, (old) => [...(Array.isArray(old) ? old : []).filter((x) => !ids.includes(x)), ...ids].slice(-SEEN_MAX)),
+      within(kvUpdate(SEEN_KEY, (old) => [...(Array.isArray(old) ? old : []).filter((x) => !ids.includes(x)), ...ids].slice(-SEEN_MAX)), undefined),
       self.registration.showNotification(PUSH_TEXT.title, { body, tag: TAG, renotify: true, icon: '/icons/icon-192.png', data: { ids: all } }),
       // An open app reads its list again at once (no ids: it reads them itself, with its own session).
       tellOpenWindows({ t: 'pushed' }),
+      // The app icon badge: what the push names plus what is still shown (the merged count of the notice). The open app corrects it
+      // from the real list as soon as it reads it, and clears it when nothing waits. Unsupported or refused: ignored.
+      setBadge(all.length),  // 0 ids (unreadable message): generic badge
     ]);
   })());
 });

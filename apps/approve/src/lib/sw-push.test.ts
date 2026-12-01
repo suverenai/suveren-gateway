@@ -9,9 +9,9 @@ import { P } from '../texts';
 
 type Handler = (e: unknown) => void;
 
-function loadWorker() {
+function loadWorker(badge?: { setAppBadge?: (n?: number) => Promise<void> }, clock?: { now: number }, kvMode?: 'fail' | 'hang') {
   const handlers: Record<string, Handler> = {};
-  const shown: { title: string; opts: { body: string; data: { ids: string[] }; tag: string; actions?: unknown } }[] = [];
+  const shown: { title: string; opts: { body: string; data: { ids: string[] }; tag: string; actions?: unknown; renotify?: boolean } }[] = [];
   const stored = new Map<string, unknown>();
   const opened: string[] = [];
   const messages: unknown[] = [];
@@ -21,6 +21,8 @@ function loadWorker() {
   const indexedDB = {
     open() {
       const r: Record<string, unknown> = {};
+      if (kvMode === 'hang') return r;
+      if (kvMode === 'fail') { setTimeout(() => (r.onerror as () => void)?.()); return r; }
       setTimeout(() => {
         r.result = {
           close() {},
@@ -40,6 +42,7 @@ function loadWorker() {
   };
   const self = {
     location: { origin: 'https://approve.example' },
+    ...(badge ? { navigator: badge } : {}),
     addEventListener: (t: string, h: Handler) => { handlers[t] = h; },
     registration: {
       showNotification: async (title: string, opts: never) => { shown.push({ title, opts }); },
@@ -53,7 +56,7 @@ function loadWorker() {
       claim: async () => {},
     },
   };
-  vm.runInNewContext(readFileSync(new URL('../../public/sw.js', import.meta.url), 'utf8'), { self, indexedDB, caches: {}, fetch, URL, Request: class {}, setTimeout, Promise, Array, String, JSON });
+  vm.runInNewContext(readFileSync(new URL('../../public/sw.js', import.meta.url), 'utf8'), { self, indexedDB, caches: {}, fetch, URL, Request: class {}, setTimeout, clearTimeout, Promise, Array, String, JSON, ...(clock ? { Date: { now: () => clock.now } } : {}) });
   const fire = async (type: string, e: Record<string, unknown>) => {
     let p: Promise<unknown> = Promise.resolve();
     handlers[type]({ ...e, waitUntil: (x: Promise<unknown>) => { p = x; } });
@@ -72,6 +75,51 @@ describe('public/sw.js: push', () => {
     expect(w.shown[0].opts.body).toBe(P.pushOne);
     expect(w.shown[0].opts.actions).toBeUndefined();
     expect(w.stored.get('push:seen')).toEqual(['prop_1']);
+  });
+
+  it('the app icon badge: the number of ids the push names (merged with the notice still shown); a worker without the Badging API still shows the notice', async () => {
+    const badges: (number | undefined)[] = [];
+    const w = loadWorker({ setAppBadge: async (n) => { badges.push(n); } });
+    await w.push({ ids: ['prop_1'] });
+    await w.push({ ids: ['prop_2', 'prop_3'] });
+    expect(badges).toEqual([1, 3]);
+    const none = loadWorker();
+    await none.push({ ids: ['prop_1'] });
+    expect(none.shown).toHaveLength(1);
+    const refusing = loadWorker({ setAppBadge: async () => { throw new Error('no'); } });
+    await refusing.push({ ids: ['prop_1'] });
+    expect(refusing.shown).toHaveLength(1);
+    // an unreadable message: the generic badge (no number)
+    const generic: (number | undefined)[] = [];
+    await loadWorker({ setAppBadge: async (n) => { generic.push(n); } }).push('{}');
+    expect(generic).toEqual([undefined]);
+  });
+
+  it('every push about waiting requests alerts: a second one replaces the notice under the same tag with the merged count and alerts again', async () => {
+    const w = loadWorker();
+    await w.push({ ids: ['prop_1'] });
+    await w.push({ ids: ['prop_2'] });
+    expect(w.shown.map((n) => n.opts.renotify)).toEqual([true, true]);
+    expect(w.shown.at(-1)!.opts).toMatchObject({ tag: 'suveren-waiting', body: P.pushMany(2), data: { ids: ['prop_1', 'prop_2'] } });
+    expect(w.stored.has('push:alertedAt')).toBe(false);
+  });
+
+  it('a device notice always alerts', async () => {
+    const w = loadWorker();
+    await w.push({ ids: ['prop_1'] });
+    await w.push({ notice: 'devices-changed' });
+    expect(w.shown.at(-1)!.opts).toMatchObject({ tag: 'suveren-devices', renotify: true });
+  });
+
+  it('the notice is shown even when the app\'s store fails or hangs (the store is never waited for longer than a second)', async () => {
+    for (const kv of ['fail', 'hang'] as const) {
+      const w = loadWorker(undefined, undefined, kv);
+      const t0 = Date.now();
+      await w.push({ ids: ['prop_1'] });
+      expect(w.shown).toHaveLength(1);
+      expect(w.shown[0].opts).toMatchObject({ body: P.pushOne, renotify: true });
+      expect(Date.now() - t0).toBeLessThan(3000);
+    }
   });
 
   it('an open app is told at once, so it reads its list now and not at its next refresh (e2e: the card came ~5 s after the notice)', async () => {
