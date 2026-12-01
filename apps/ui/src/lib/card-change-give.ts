@@ -20,7 +20,7 @@ import { useDeviceChain } from './use-device-chain';
 import { closeReplacedProposal } from './use-give';
 import { checkModesOf } from './check-modes';
 import { setHelperPlatform } from '@suveren/approval-card/lib/platform-words';
-import type { CheckSecret } from './check-secret';
+import { WITH_HELLO, type CheckSecret } from './check-secret';
 import { isPasswordRefusal, passwordRefusalText } from './give-error-text';
 import { GivePasswordFooter } from '../components/device/GivePasswordFooter';
 import { afterPoll, afterRefusal, waitExpired, GIVE_PHONE_POLL_MS, type GivePhoneState } from './give-on-phone-flow';
@@ -108,11 +108,13 @@ export function useCardChangeGive(proposal: { id: string; tool: string }, args: 
 
   const fired = useRef(false);
   useEffect(() => {
-    if (!started || fired.current || touchHere === null || byPassword) return;
+    if (!started || fired.current || touchHere === null || (byPassword && !helloOffered)) return;
     fired.current = true;
-    if (touchHere) void giveHere(); else void sendToPhone();
+    // Windows, unlock by Windows Hello on: Windows Hello at once, as Touch ID; the password stays the choice in the footer.
+    if (byPassword) void giveHere(WITH_HELLO);
+    else if (touchHere) void giveHere(); else void sendToPhone();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [started, touchHere, byPassword]);
+  }, [started, touchHere, byPassword, helloOffered]);
 
   const waitingId = phone.s === 'waiting' ? phone.mandateId : '';
   const phoneRef = useRef(phone);
@@ -162,6 +164,7 @@ export function useCardChangeGive(proposal: { id: string; tool: string }, args: 
     active: started,
     footer,
     problem,
-    via: touchHere === null || byPassword ? null : touchHere ? 'touch' : 'phone',
+    via: touchHere === null || (byPassword && !helloOffered) ? null : byPassword || touchHere ? 'touch' : 'phone',
+    keepsCard: byPassword && !onPhone && !givenId && touch.s === 'offered',
   };
 }
