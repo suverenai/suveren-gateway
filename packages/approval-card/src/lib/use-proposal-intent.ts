@@ -21,7 +21,7 @@ import { useEffect, useState } from 'react';
 import { hostData } from '../host';
 
 /** Shown where the intent would be when a host that reads the sealed body (the phone) has none that checks out. */
-export const MANDATE_INTENT_NOT_ON_PHONE = 'The intent of this mandate is not available here.'; // DRAFT — wording needs the owner's ok
+export const MANDATE_INTENT_NOT_ON_PHONE = "This phone can't show the intent of this mandate."; // approved 2026-12-01
 
 export interface ProposalIntentState {
   intent: string | null;

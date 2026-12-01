@@ -6,11 +6,11 @@ import { MANDATE_INTENT_NOT_ON_PHONE } from '../../lib/use-proposal-intent';
 
 export const MANDATES_TEXT = {
   /** Where the intent would be, when the sealed body is missing or does not match what was signed. */
-  intentNotHere: MANDATE_INTENT_NOT_ON_PHONE, // DRAFT — wording needs the owner's ok
+  intentNotHere: MANDATE_INTENT_NOT_ON_PHONE, // approved 2026-12-01
   /** Where the scope would be, when the host has no gate content (the phone). */
   detailsOnComputer: 'The details are on the computer that did this.', // approved 2026-12-01
   /** The intent is being opened on the phone. */
-  intentLoading: 'Opening the intent...', // DRAFT — wording needs the owner's ok
+  intentLoading: 'Loading the intent…', // approved 2026-12-01
   /** The list could not be read from the Authority Server (the phone). */
-  loadFailed: 'Your mandates could not be loaded. Try again shortly.', // DRAFT — wording needs the owner's ok
+  loadFailed: 'Your mandates could not be loaded. Try again shortly.', // approved 2026-12-01
 } as const;
