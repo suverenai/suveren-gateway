@@ -28,8 +28,12 @@ import { dirname, join } from 'node:path';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import type { ProposalOutcome } from './sp-client';
 
-/** A mandate proposal closed as `replaced` that this gateway cannot tie to a give: it may still be arriving from the phone. */
-export const CLOSED_BY_GIVE_TEXT = 'The person closed this request with a give on their phone; it may still be arriving. Call list-authorizations to see whether the mandate is in force.';
+/**
+ * What the AI hears of an AI-proposed mandate (or change) that was closed as `replaced` while this gateway knows nothing of a give:
+ * the person closed it, a mandate may be in force. ONE place for the words (owner approval pending). It says nothing of the phone or of a
+ * version the person signed themselves: the gateway cannot tell which (a give on the phone, Touch ID after a restart, an edited version).
+ */
+export const closedByPersonText = (proposalId: string): string => `Proposal ${proposalId} was CLOSED by the person. A mandate may be in force; call list-authorizations to check.`;
 
 export interface OutcomeOutboxEntry {
   proposalId: string;
@@ -221,10 +225,10 @@ export class OutcomeOutbox {
 
 /** One labelled line per outcome, exactly as decision 3 specifies. */
 export function formatOutcomeLine(e: OutcomeOutboxEntry): string {
+  if (e.outcome === 'replaced' && !e.given && e.mandateProposal) return `[Suveren gateway] Since your last call: ${closedByPersonText(e.proposalId)}`;
   const what =
     e.outcome === 'change_needed' ? `SENT BACK FOR A CHANGE by ${e.who}: "${e.note ?? ''}"`
     : e.outcome === 'replaced' && e.given ? `GIVEN: the person gave ${e.given.isChange ? 'the change' : 'the mandate'} you proposed with their touch, exactly as proposed. It is in force now as ${e.given.authorizationId}`
-    : e.outcome === 'replaced' && e.mandateProposal ? `CLOSED. ${CLOSED_BY_GIVE_TEXT.slice(0, -1)}`
     : e.outcome === 'replaced' ? `REPLACED by the person's own mandate`
     : `REJECTED by ${e.who}`;
   return `[Suveren gateway] Since your last call: proposal ${e.proposalId} was ${what}.`;

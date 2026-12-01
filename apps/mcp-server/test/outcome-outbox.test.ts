@@ -287,12 +287,12 @@ describe('a replaced AI mandate proposal the person GAVE (dev lane 2026-11-23: t
     expect(formatOutcomeLine({ proposalId: 'p9', outcome: 'replaced', who: 'x', decidedAt: 0 })).toContain("REPLACED by the person's own mandate");
   });
 
-  it('a replaced mandate proposal that is not known as given may be a give still arriving: it never says "own mandate"', async () => {
+  it('a replaced mandate proposal that is not known as given says only that the person closed it and a mandate may be in force', async () => {
     const { formatOutcomeLine, outcomeEntryFor } = await import('../src/lib/outcome-outbox');
     const base = { id: 'p9', rejectedBy: { userId: 'u', at: 1, outcome: 'replaced' as const } };
     const e = outcomeEntryFor({ ...base, tool: 'setup__change_mandate' }, true, 'x', 2000)!;
     expect(e.mandateProposal).toBe(true);
-    expect(formatOutcomeLine(e)).toBe('[Suveren gateway] Since your last call: proposal p9 was CLOSED. The person closed this request with a give on their phone; it may still be arriving. Call list-authorizations to see whether the mandate is in force.');
+    expect(formatOutcomeLine(e)).toBe('[Suveren gateway] Since your last call: Proposal p9 was CLOSED by the person. A mandate may be in force; call list-authorizations to check.');
     expect(outcomeEntryFor({ ...base, tool: 'gmail__send_message' }, true, 'x', 2000)!.mandateProposal).toBeUndefined();
   });
 });
