@@ -3,7 +3,9 @@
 
 /* Full-height layout and the notch / home-bar safe areas of an installed app. */
 .ap-shell { width: 100%; max-width: 40rem; min-height: 100dvh; margin: 0 auto; padding: 0 env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + var(--space-8)) env(safe-area-inset-left); box-sizing: border-box; }
-.ap-shell .ftabs { margin: var(--space-3) var(--space-4) 0; }
+.ap-shell > [data-testid="app-nav"] .ftabs { margin: var(--space-3) var(--space-4) 0; }
+/* The shared Tickets and Mandates pages (.ob-page) sit directly in the shell: the same side room as the device screens. Their own tabs keep the page's rules. */
+.ap-shell > .ob-page { padding: var(--space-4) var(--space-4) 0; }
 
 /* The theme switch sits top right, inside the safe area. */
 /* The status bar's height. In the installed app (standalone) the bar floats over the page, so the first row never starts closer to the
