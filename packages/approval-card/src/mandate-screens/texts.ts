@@ -84,7 +84,7 @@ const S13_BASE = liveTexts({
   givePhoneOffer: 'This computer has no Touch ID. Give this mandate on your phone: it shows you the same, and you give it there with your touch.', // DRAFT
   givePhoneButton: 'Give this mandate on your phone', // maintainer 2026-11-22 (was "Give on your phone")
   givePhoneWaiting: 'Waiting for your phone… Open Suveren on your phone and give it there.', // DRAFT
-  givePhoneWaitingNote: 'Nothing is given until you touch on your phone. You can close this page; the request waits up to 7 days.', // approved 2026-12-01
+  givePhoneWaitingNote: 'Nothing is given until you touch on your phone. You can close this page; you can give it on your phone later.', // approved 2026-12-01
   givePhoneStop: 'Stop waiting', // DRAFT
   givePhoneGiven: 'Signed', // DRAFT: the gateway's result stamp
   givePhoneGivenOn: 'Given on your phone', // DRAFT
