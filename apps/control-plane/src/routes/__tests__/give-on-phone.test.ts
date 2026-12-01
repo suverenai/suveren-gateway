@@ -55,13 +55,15 @@ type Phone = Awaited<ReturnType<typeof makePhone>>;
 async function world() {
   const as = await new StubAs().listen();
   open.push(as);
-  const mandates = new StubMandates(as, SALES);
+  // One clock for this gateway and the stub Authority Server: a test moves it to let time pass.
+  const clock = { t: Math.floor(Date.now() / 1000) };
+  const mandates = new StubMandates(as, SALES, { now: () => clock.t });
   const delivered: unknown[] = [];
   /** This computer's copy of a held mandate (the MCP server's, in production): what a change shows as the previous version. */
   const held = new Map<string, Record<string, unknown>>();
   const reads = { heldBack: async () => [] as never, signedMandate: async (id: string) => (held.has(id) ? { old: held.get(id), team: { approverDids: [], approvals: null, caps: {} } } : { refusal: 'none', code: 'MANDATE_NOT_ACTIVE' }) as never };
   // No native helper: this computer has no check key, so it cannot give a mandate itself.
-  const gw: GatewayRig = await bootGateway({ as, mandate: { deliver: async a => { delivered.push(a); }, reads } });
+  const gw: GatewayRig = await bootGateway({ as, clock, mandate: { deliver: async a => { delivered.push(a); }, reads } });
   open.push(gw);
   const h = sessionHeaders(await gw.unlock());
   const post = (path: string, body: unknown = {}) => call(gw.port, 'POST', path, { headers: h, body });
@@ -90,7 +92,7 @@ async function world() {
   /** Stop this gateway and start it again on the same folder (a restart), signed in again; `post`/`get` then go to the new one. */
   const restart = async () => {
     await gw.close();
-    const again = await bootGateway({ as, dir: gw.dir, fresh: false, mandate: { deliver: async a => { delivered.push(a); }, reads: { heldBack: async () => [] as never, signedMandate: async () => ({ refusal: 'none', code: 'MANDATE_NOT_ACTIVE' }) as never } } });
+    const again = await bootGateway({ as, clock, dir: gw.dir, fresh: false, mandate: { deliver: async a => { delivered.push(a); }, reads: { heldBack: async () => [] as never, signedMandate: async () => ({ refusal: 'none', code: 'MANDATE_NOT_ACTIVE' }) as never } } });
     open.push(again);
     const h2 = sessionHeaders(await again.unlock());
     // after unlock the gateway signs in again by its device key, in the background (as in device-signin.test.ts)
@@ -103,7 +105,7 @@ async function world() {
     };
   };
   const del = (path: string) => call(gw.port, 'DELETE', path, { headers: h });
-  return { as, mandates, gw, post, get, del, rootDid, addPhone, asPost, delivered, restart, held };
+  return { as, mandates, clock, gw, post, get, del, rootDid, addPhone, asPost, delivered, restart, held };
 }
 type W = Awaited<ReturnType<typeof world>>;
 
@@ -125,18 +127,48 @@ async function phoneSigns(w: W, phone: Phone, c: Record<string, any>, tamper?: (
   const state = await dk.verifyChain({ expectedRootDid: w.rootDid, entries: w.as.chainEntries() });
   const grant = dk.buildGrant({
     op: g.op, owner_did: w.rootDid, key_id: phone.record.key_id, chain_seq: state.head.seq, chain_head: state.head.hash,
-    mandate_id: c.mandate_id, mandate_version: c.mandate_version, granted_at: Math.floor(Date.now() / 1000), nonce: dk.b64uEncode(new Uint8Array(nodeRandom(16))),
+    mandate_id: c.mandate_id, mandate_version: c.mandate_version, granted_at: w.clock.t, nonce: dk.b64uEncode(new Uint8Array(nodeRandom(16))),
   }, members);
   const sig = await dk.signObject(grant, phone.seed);
   const check = await phone.prove(await dk.objectHash(grant));
   return w.asPost(`/api/mandates/${encodeURIComponent(c.mandate_id)}/grants`, { grant, sig, check });
 }
 
-async function prepareAndSend(w: W) {
-  const p = await w.post('/api/mandate/prepare', REQ);
+async function prepareAndSend(w: W, req: typeof REQ = REQ) {
+  const p = await w.post('/api/mandate/prepare', req);
   expect(p.status, p.text).toBe(200);
-  return { prepared: p, sent: await w.post('/api/mandate/give-on-phone', { planHash: p.body.planHash, ...REQ }) };
+  return { prepared: p, sent: await w.post('/api/mandate/give-on-phone', { planHash: p.body.planHash, ...req }) };
 }
+
+/** The Authority Server as the long wait sees it: proposals by status, calls counted, and answers that can be made to fail. */
+function asTrouble(w: W) {
+  const proposals = new Map<string, string>();
+  const calls = { grants: 0 };
+  const fail = { grants: 0, mandatePosts: 0, mandatePostStatus: 503 };
+  const prev = w.as.extraRoutes;
+  w.as.extraRoutes = async c => {
+    let m: RegExpExecArray | null;
+    if (c.method === 'GET' && (m = /^\/api\/proposals\/([^/]+)$/.exec(c.path))) {
+      const st = proposals.get(decodeURIComponent(m[1]));
+      if (!st) { c.refuse(404, 'NOT_FOUND', 'no such proposal'); return true; }
+      c.json(200, { proposal: { id: decodeURIComponent(m[1]), status: st } });
+      return true;
+    }
+    if (c.method === 'GET' && /^\/api\/mandates\/[^/]+\/grants$/.test(c.path)) {
+      calls.grants++;
+      if (fail.grants) { c.json(fail.grants, { error: 'busy' }); return true; }
+    }
+    if (c.method === 'POST' && c.path === '/api/as/mandate' && fail.mandatePosts > 0) { fail.mandatePosts--; c.json(fail.mandatePostStatus, { error: 'busy' }); return true; }
+    return prev ? prev(c) : false;
+  };
+  return { proposals, calls, fail };
+}
+const tick = async (w: W, deps?: Partial<Record<string, unknown>>) => {
+  const { completeWaitingGives } = await import('../../lib/mandate-ceremony');
+  const out = { done: [] as string[], refused: [] as string[] };
+  await completeWaitingGives({ ...w.gw.ceremony!(), newAuthorizationId: () => 'authz_tick', ...(deps ?? {}) } as never, x => out.done.push(x.mandateId), x => out.refused.push(x.mandateId));
+  return out;
+};
 
 describe('give on the phone', () => {
   it('a computer without a check key and no phone cannot give, and is not offered the phone', async () => {
@@ -277,6 +309,272 @@ describe('give on the phone', () => {
     const { readdirSync, readFileSync: rf, statSync } = await import('node:fs');
     const walk = (d: string): string[] => readdirSync(d).flatMap(n => { const p = join(d, n); return statSync(p).isDirectory() ? walk(p) : [p]; });
     for (const f of walk(r.gw.dir)) expect(rf(f, 'utf8').includes(REQ.intent), f).toBe(false);
+  });
+
+  it('a person who gives on the phone more than 30 minutes after the AI proposed it still gets the mandate (the Authority Server keeps the prepared give 7 days), also after the gateway was locked meanwhile', async () => {
+    const w = await world();
+    const phone = await makePhone();
+    await w.addPhone(phone);
+    const { sent } = await prepareAndSend(w, { ...REQ, ttlSeconds: 30 * 24 * 3600 }); // the mandate itself runs 30 days
+    const mandateId = String(sent.body.mandateId);
+    const { c } = await phoneOpens(w, phone);
+    // the gateway keeps the wait as long as the Authority Server keeps the prepared give: the end it named, sealed with the wait
+    const kept = w.mandates.bodies.at(-1)!.expiresAt;
+    expect(kept).toBe(w.clock.t + 7 * 24 * 3600);
+    // The gateway is locked and unlocked again (a restart: the wait lives only in the sealed vault; the timer skips a locked vault),
+    // then 40 minutes and 3 days pass before the person gives on the phone.
+    const r = await w.restart();
+    w.clock.t += 40 * 60 + 3 * 24 * 3600;
+    expect((await r.get(`/api/mandate/give-on-phone/${mandateId}`)).body).toEqual({ state: 'waiting' });
+    expect(w.mandates.issued).toHaveLength(0);
+    const sg = await phoneSigns(w, phone, c);
+    expect(sg.status, JSON.stringify(sg.body)).toBe(201);
+    // the next unlocked tick (index.ts timer: completeWaitingGives) requests the mandate
+    const { completeWaitingGives } = await import('../../lib/mandate-ceremony');
+    const done: string[] = [];
+    await completeWaitingGives({ ...r.gw.ceremony!(), newAuthorizationId: () => 'authz_late' }, x => done.push(x.mandateId), x => { throw new Error(x.message); });
+    expect(done).toEqual([mandateId]);
+    expect(w.mandates.issued).toHaveLength(1);
+    expect(decodeMandateBlob(w.mandates.issued[0].blob).payload.mandate_id).toBe(mandateId);
+    expect(w.delivered).toHaveLength(1);
+  });
+
+  it('a give the Authority Server no longer keeps is dropped: nothing waits, nothing is requested', async () => {
+    const w = await world();
+    const phone = await makePhone();
+    await w.addPhone(phone);
+    const { sent } = await prepareAndSend(w);
+    const mandateId = String(sent.body.mandateId);
+    const kept = w.mandates.bodies.at(-1)!.expiresAt;
+    w.clock.t = kept - 1;
+    expect((await w.get(`/api/mandate/give-on-phone/${mandateId}`)).body).toEqual({ state: 'waiting' });
+    w.clock.t = kept;
+    const { completeWaitingGives } = await import('../../lib/mandate-ceremony');
+    const seen: string[] = [];
+    await completeWaitingGives({ ...w.gw.ceremony!(), newAuthorizationId: () => 'authz_x' }, x => seen.push(x.mandateId), x => seen.push(x.mandateId));
+    expect(seen).toEqual([]);
+    expect(w.gw.ceremony!().grants!.phoneGives.list()).toEqual([]);
+    expect((await w.get(`/api/mandate/give-on-phone/${mandateId}`)).body).toEqual({ state: 'unknown' });
+    expect(w.mandates.issued).toHaveLength(0);
+  });
+
+  it('an end the Authority Server names far in the future is clamped to 7 days; when too many wait, a give whose request ended goes first', async () => {
+    const { PhoneGiveStore, PHONE_GIVE_TTL_S, MAX_WAITING } = await import('../../lib/phone-give-store');
+    const w = await world();
+    let t = 1_000_000;
+    const store = new PhoneGiveStore(w.gw.vault, () => t);
+    store.hold('mandate_far_01', { give: { preparedUntil: t + 10 * 365 * 24 * 3600 }, ctx: {} });
+    t += PHONE_GIVE_TTL_S;
+    expect(store.get('mandate_far_01')).toBeNull();
+    const ids = Array.from({ length: MAX_WAITING }, (_, i) => `mandate_n_${String(i).padStart(2, '0')}`);
+    for (const id of ids) { store.hold(id, { give: {}, ctx: {} }); t += 1; }
+    store.markProposalEnded(ids[5]);
+    store.hold('mandate_new_01', { give: {}, ctx: {} });
+    const left = store.list().map(x => x.mandateId);
+    expect(left).toHaveLength(MAX_WAITING);
+    expect(left).not.toContain(ids[5]);
+    expect(left).toContain(ids[0]);
+    expect(left).toContain('mandate_new_01');
+  });
+
+  it('a wait kept before the Authority Server\'s end was stored (no end in the record) runs 7 days from its start', async () => {
+    const { PhoneGiveStore, PHONE_GIVE_TTL_S } = await import('../../lib/phone-give-store');
+    const w = await world();
+    let t = 1_000_000;
+    const store = new PhoneGiveStore(w.gw.vault, () => t);
+    store.hold('mandate_old_1', { give: { x: 1 }, ctx: {} });
+    t += PHONE_GIVE_TTL_S - 1;
+    expect(store.get('mandate_old_1')).not.toBeNull();
+    t += 1;
+    expect(store.get('mandate_old_1')).toBeNull();
+  });
+
+  it('the Authority Server not answering, a 5xx or a 429 never ends a waiting give: it is asked again and completes once the phone has given', async () => {
+    const w = await world();
+    const phone = await makePhone();
+    await w.addPhone(phone);
+    const t = asTrouble(w);
+    const { sent } = await prepareAndSend(w);
+    const id = String(sent.body.mandateId);
+    const { c } = await phoneOpens(w, phone);
+    expect((await phoneSigns(w, phone, c)).status).toBe(201);
+    for (const status of [503, 500, 429]) {
+      t.fail.grants = status;
+      const r = await tick(w);
+      expect(r, `status ${status}`).toEqual({ done: [], refused: [] });
+      expect(w.gw.ceremony!().grants!.phoneGives.get(id), `kept after ${status}`).not.toBeNull();
+      w.clock.t += 2;
+    }
+    t.fail.grants = 0;
+    expect((await tick(w)).done).toEqual([id]);
+    expect(w.mandates.issued).toHaveLength(1);
+  });
+
+  it('the Authority Server taking no mandate request now (5xx) keeps the give: the request is repeated, never lost after the grant was found', async () => {
+    const w = await world();
+    const phone = await makePhone();
+    await w.addPhone(phone);
+    const t = asTrouble(w);
+    const { sent } = await prepareAndSend(w);
+    const id = String(sent.body.mandateId);
+    const { c } = await phoneOpens(w, phone);
+    expect((await phoneSigns(w, phone, c)).status).toBe(201);
+    t.fail.mandatePosts = 1;
+    expect(await tick(w)).toEqual({ done: [], refused: [] });
+    expect(w.mandates.issued).toHaveLength(0);
+    expect(w.gw.ceremony!().grants!.phoneGives.get(id), 'still waiting').not.toBeNull();
+    w.clock.t += 2;
+    expect((await tick(w)).done).toEqual([id]);
+    expect(w.mandates.issued).toHaveLength(1);
+  });
+
+  it('a grant that does not match still ends the give for good (a final refusal), and the page hears why', async () => {
+    const w = await world();
+    const phone = await makePhone();
+    await w.addPhone(phone);
+    const { sent } = await prepareAndSend(w);
+    const id = String(sent.body.mandateId);
+    const { c } = await phoneOpens(w, phone);
+    expect((await phoneSigns(w, phone, c, m => { m.expires_at = (m.expires_at as number) + 60; })).status).toBe(201);
+    expect((await tick(w)).refused).toEqual([id]);
+    expect(w.gw.ceremony!().grants!.phoneGives.get(id)).toBeNull();
+  });
+
+  it('a waiting give is asked about every second for 5 minutes, every 30 seconds up to an hour, then every 5 minutes (one at a time when many wait)', async () => {
+    const { notePageDone } = await import('../../lib/mandate-ceremony');
+    const w = await world();
+    await w.addPhone(await makePhone());
+    const t = asTrouble(w);
+    const { sent } = await prepareAndSend(w);
+    notePageDone(String(sent.body.mandateId));
+    const asked = async (secondsLater: number) => { w.clock.t += secondsLater; const before = t.calls.grants; await tick(w); return t.calls.grants - before; };
+    expect(await asked(0)).toBe(1); // first check
+    expect(await asked(0)).toBe(0); // the same second
+    expect(await asked(1)).toBe(1); // young: every second
+    expect(await asked(299)).toBe(1);
+    expect(await asked(1)).toBe(0); // 5 minutes old: now every 30 seconds
+    expect(await asked(28)).toBe(0);
+    expect(await asked(1)).toBe(1);
+    w.clock.t += 3600;
+    expect(await asked(0)).toBe(1); // an hour old: every 5 minutes
+    expect(await asked(299)).toBe(0);
+    expect(await asked(1)).toBe(1);
+  });
+
+  it('many old gives are asked about one per tick, not all in one burst', async () => {
+    const { notePageDone } = await import('../../lib/mandate-ceremony');
+    const w = await world();
+    await w.addPhone(await makePhone());
+    const t = asTrouble(w);
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const { sent } = await prepareAndSend(w, { ...REQ, intent: `Why: quotes wait ${i} days.` });
+      ids.push(String(sent.body.mandateId));
+      notePageDone(ids[i]);
+    }
+    w.clock.t += 2 * 3600;
+    const before = t.calls.grants;
+    await tick(w);
+    expect(t.calls.grants - before).toBe(1);
+    await tick(w);
+    expect(t.calls.grants - before).toBe(2);
+    await tick(w);
+    expect(t.calls.grants - before).toBe(3);
+  });
+
+  it('a give whose AI request ended (rejected, sent back, expired, gone) stops waiting; one whose phone grant is already stored is finished instead', async () => {
+    const w = await world();
+    const phone = await makePhone();
+    await w.addPhone(phone);
+    const t = asTrouble(w);
+    t.proposals.set('prop_ended_0001', 'pending');
+    const p = await w.post('/api/mandate/prepare', REQ);
+    const sent = await w.post('/api/mandate/give-on-phone', { planHash: p.body.planHash, ...REQ, fromProposal: 'prop_ended_0001' });
+    expect(sent.status, sent.text).toBe(200);
+    const id = String(sent.body.mandateId);
+    const store = () => w.gw.ceremony!().grants!.phoneGives;
+    w.clock.t += 61;
+    expect(await tick(w)).toEqual({ done: [], refused: [] });
+    expect(store().get(id), 'the request is still open').not.toBeNull();
+    t.proposals.set('prop_ended_0001', 'rejected');
+    w.clock.t += 61;
+    expect((await tick(w)).refused).toEqual([id]);
+    expect(store().get(id), 'dropped: nobody can give a closed request').toBeNull();
+    // the request is gone at the Authority Server
+    t.proposals.set('prop_gone_0001', 'pending');
+    const p2 = await w.post('/api/mandate/prepare', { ...REQ, intent: 'Why: another.' });
+    const s2 = await w.post('/api/mandate/give-on-phone', { planHash: p2.body.planHash, ...REQ, intent: 'Why: another.', fromProposal: 'prop_gone_0001' });
+    t.proposals.delete('prop_gone_0001');
+    w.clock.t += 61;
+    expect((await tick(w)).refused).toEqual([String(s2.body.mandateId)]);
+    // the phone gave, the request was closed by it, and the mandate is not requested yet: the give is NOT dropped, it completes
+    t.proposals.set('prop_given_0001', 'pending');
+    const p3 = await w.post('/api/mandate/prepare', { ...REQ, intent: 'Why: third.' });
+    const s3 = await w.post('/api/mandate/give-on-phone', { planHash: p3.body.planHash, ...REQ, intent: 'Why: third.', fromProposal: 'prop_given_0001' });
+    const { c } = await phoneOpens(w, phone);
+    expect((await phoneSigns(w, phone, c)).status).toBe(201);
+    t.fail.grants = 503; // the Mac cannot reach the Authority Server for the first checks
+    t.proposals.set('prop_given_0001', 'rejected');
+    w.clock.t += 61;
+    expect((await tick(w)).refused).toEqual([]);
+    expect(store().get(String(s3.body.mandateId))).not.toBeNull();
+    t.fail.grants = 0;
+    w.clock.t += 61;
+    expect((await tick(w)).done).toEqual([String(s3.body.mandateId)]);
+  });
+
+  it('what the AI is told: a closed request with a waiting give but no grant stored is not "arriving" (the give is dropped); with the grant stored it is', async () => {
+    const w = await world();
+    const phone = await makePhone();
+    await w.addPhone(phone);
+    const t = asTrouble(w);
+    t.proposals.set('prop_ai_0000001', 'rejected');
+    const p = await w.post('/api/mandate/prepare', REQ);
+    const sent = await w.post('/api/mandate/give-on-phone', { planHash: p.body.planHash, ...REQ, fromProposal: 'prop_ai_0000001' });
+    const ask = () => call(w.gw.port, 'GET', '/internal/mandate/given/prop_ai_0000001', { headers: { 'X-Internal-Secret': 'sekret' } });
+    expect((await ask()).body).toEqual({});
+    expect(w.gw.ceremony!().grants!.phoneGives.get(String(sent.body.mandateId))).toBeNull();
+    const p2 = await w.post('/api/mandate/prepare', { ...REQ, intent: 'Why: second.' });
+    await w.post('/api/mandate/give-on-phone', { planHash: p2.body.planHash, ...REQ, intent: 'Why: second.', fromProposal: 'prop_ai_0000001' });
+    const { c } = await phoneOpens(w, phone);
+    expect((await phoneSigns(w, phone, c)).status).toBe(201);
+    expect((await ask()).body).toEqual({ waiting: true });
+  });
+
+  it('a second send for the same AI proposal reuses the waiting give, whatever it carries: the phone shows one give and it is what it signs, never dropped for a replacement', async () => {
+    const w = await world();
+    await w.addPhone(await makePhone());
+    const p = await w.post('/api/mandate/prepare', REQ);
+    const first = await w.post('/api/mandate/give-on-phone', { planHash: p.body.planHash, ...REQ, fromProposal: 'prop_edit_00001' });
+    const edited = { ...REQ, limits: { ...LIMITS, value_max: 500 } };
+    const pe = await w.post('/api/mandate/prepare', edited);
+    const second = await w.post('/api/mandate/give-on-phone', { planHash: pe.body.planHash, ...edited, fromProposal: 'prop_edit_00001' });
+    expect(second.status, second.text).toBe(200);
+    expect(second.body.mandateId).toBe(first.body.mandateId);
+    expect(w.mandates.bodies, 'nothing prepared a second time').toHaveLength(1);
+    expect(w.gw.ceremony!().grants!.phoneGives.byProposal('prop_edit_00001')?.mandateId).toBe(first.body.mandateId);
+  });
+
+  it('a sign-in that ran out (401) on the mandate request keeps the give; a non-final trouble is written to the log once per give and reason', async () => {
+    const { vi } = await import('vitest');
+    const w = await world();
+    const phone = await makePhone();
+    await w.addPhone(phone);
+    const t = asTrouble(w);
+    const { sent } = await prepareAndSend(w);
+    const id = String(sent.body.mandateId);
+    const { c } = await phoneOpens(w, phone);
+    expect((await phoneSigns(w, phone, c)).status).toBe(201);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      t.fail.mandatePostStatus = 401; t.fail.mandatePosts = 3;
+      for (let i = 0; i < 3; i++) { expect(await tick(w)).toEqual({ done: [], refused: [] }); w.clock.t += 2; }
+      expect(w.gw.ceremony!().grants!.phoneGives.get(id)).not.toBeNull();
+      const lines = warn.mock.calls.map(x => String(x[0])).filter(x => x.includes(id));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('as_not_now');
+    } finally { warn.mockRestore(); }
+    expect((await tick(w)).done).toEqual([id]);
   });
 
   it('a cancelled wait is gone: asked again, nothing waits', async () => {
@@ -459,6 +757,7 @@ describe('give on the phone', () => {
     const w = await world();
     const phone = await makePhone();
     await w.addPhone(phone);
+    asTrouble(w).proposals.set('prop_change_0001', 'pending'); // the AI's request is still open at the Authority Server
     const { sent } = await prepareAndSend(w);
     const first = await phoneOpens(w, phone);
     expect((await phoneSigns(w, phone, first.c)).status).toBe(201);

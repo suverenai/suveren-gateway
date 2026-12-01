@@ -106,8 +106,19 @@ describe('replaced — an AI-proposed mandate or change the person GAVE (on the 
     expect(text).toContain("was GIVEN on the person's phone: the mandate you proposed comes into force in a moment");
   });
 
-  it('the gateway knows nothing of a give (Edit before signing, or a restart): the replaced line as before', async () => {
-    const text = await withGateway({}, change);
+  const CLOSED = (id: string) => `Proposal ${id} was CLOSED by the person. A mandate may be in force; call list-authorizations to check.`;
+  it('the gateway knows no give for a mandate proposal (restart, Touch ID, edited version, late phone give): it names no phone and never says the person signed their own version or that nothing was created', async () => {
+    for (const p of [change, { ...change, tool: 'setup__create_mandate' } as SPProposal]) {
+      const text = await withGateway({}, p);
+      expect(text).toBe(CLOSED('p1'));
+      expect(text).not.toContain('phone');
+      expect(text).not.toContain('own version');
+      expect(text).not.toContain('Nothing was created');
+    }
+  });
+
+  it('another tool replaced the same way keeps the replaced line (only mandate proposals can be a give)', async () => {
+    const text = await withGateway({}, { ...change, tool: 'gmail__send_message' } as SPProposal);
     expect(text).toContain('REPLACED: the person signed their own version of this mandate');
   });
 });

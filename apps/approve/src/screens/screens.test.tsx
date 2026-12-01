@@ -198,6 +198,12 @@ describe('the phone screens (both widths use the same markup and the same tokens
       expect(h.indexOf('data-testid="list-empty"')).toBeGreaterThan(h.indexOf(P.listTitle));
       expect(h.indexOf('data-testid="list-empty"')).toBeLessThan(h.indexOf('data-testid="own-mandates"'));
       const giving = html(<RequestsScreen proposals={[]} nowMs={NOW * 1000} onOpen={noop} onRefresh={noop} waiting={<div data-testid="give-list" />} waitingCount={1} below={below} />);
+      // a mandate given on this phone, its request still listed by the server: shown as given, not as an open request, and not "nothing waits"
+      const given = text(html(<RequestsScreen proposals={[]} nowMs={NOW * 1000} onOpen={noop} onRefresh={noop} givenHere={1} />));
+      expect(given).toContain(P.giveSigned);
+      // F7: a request shown as given is not "nothing is waiting"; and when nothing is shown as given, nothing is claimed
+      expect(given).not.toContain(P.listEmpty);
+      expect(text(html(<RequestsScreen proposals={[]} nowMs={NOW * 1000} onOpen={noop} onRefresh={noop} givenHere={0} />))).toContain(P.listEmpty);
       expect(giving).not.toContain('data-testid="list-empty"');
       expect(giving.indexOf('data-testid="give-list"')).toBeLessThan(giving.indexOf('data-testid="own-mandates"'));
     });
@@ -282,6 +288,21 @@ describe('the phone screens (both widths use the same markup and the same tokens
           expect(text(m)).toContain(P.mandateGivenNotApproved);
         }
         expect(panel()).toContain('data-testid="btn-approve"');
+      });
+
+      it('one card per AI mandate: while the computer prepares the give the card says so, with Reject still there; after a minute the older text returns', () => {
+        const shown = (giveWait: 'preparing' | 'late' | null) => ({ proposal: { ...(proposal as object), tool: 'setup__create_mandate' } as never, card: { userId: 'u1', check: { ok: true as const, ready: readyCard }, decide: async () => ({}), giveWait } });
+        const preparing = panel({ shown: shown('preparing') });
+        expect(text(preparing)).toContain(P.mandateGettingReady);
+        expect(P.mandateGettingReady).toBe('Your computer is getting this ready…');
+        expect(preparing).toContain('data-testid="give-getting-ready"');
+        expect(preparing).not.toContain('data-testid="give-not-here-yet"');
+        expect(preparing).not.toContain('data-testid="btn-approve"');
+        expect(preparing).toContain('data-testid="btn-reject"');
+        const late = panel({ shown: shown('late') });
+        expect(text(late)).toContain(P.mandateGivenNotApproved);
+        expect(late).not.toContain('data-testid="give-getting-ready"');
+        expect(late).toContain('data-testid="btn-reject"');
       });
 
       it('the card sits in the gateway\'s stage, with its buttons in the fixed footer', () => {

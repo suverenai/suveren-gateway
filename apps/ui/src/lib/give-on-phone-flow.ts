@@ -19,7 +19,7 @@ export function phoneGiveOffered(prepared: { onPhone?: boolean; blocked?: { code
   return !!prepared && prepared.onPhone === true && !!prepared.blocked && prepared.blocked.code === 'no_check_key';
 }
 
-/** What one poll answer means for the page. `unknown`: the gateway no longer waits under this id (restart past 30 min, or stopped elsewhere). */
+/** What one poll answer means for the page. `unknown`: the gateway no longer waits under this id (restart after the give expired at the Authority Server, or stopped elsewhere). */
 export function afterPoll(
   st: GivePhoneState,
   answer: { state: 'waiting' } | { state: 'unknown' } | { state: 'done'; authorizationId: string; revokeError?: string },

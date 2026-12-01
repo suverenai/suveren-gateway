@@ -19,7 +19,7 @@
 import { Router } from 'express';
 import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { getToolRequestContext } from '../lib/mcp-bridge';
-import { planMandate, createMandate, checkMandateRight, planMandateChange, changeMandate, giveOnPhone, changeOnPhone, proposalGiveState, MandateRefused, type CeremonyDeps, type MandateChangeRequest, type MandateRequest } from '../lib/mandate-ceremony';
+import { planMandate, createMandate, checkMandateRight, planMandateChange, changeMandate, giveOnPhone, changeOnPhone, proposalGiveState, dropWaitingIfProposalEnded, MandateRefused, type CeremonyDeps, type MandateChangeRequest, type MandateRequest } from '../lib/mandate-ceremony';
 import { eventBus } from '../lib/event-bus';
 
 /** The workspace the Setup tools' mandates go to (the same name builtins/setup.ts declares; keep the two in step). */
@@ -158,11 +158,19 @@ export function createInternalMandateRouter(
   });
   // GET /internal/mandate/given/:proposalId — what became of an AI proposal's give (see proposalGiveState): the AI path names the
   // mandate its proposal put in force instead of "the person signed their own version".
-  router.get('/mandate/given/:proposalId', (req, res) => {
+  router.get('/mandate/given/:proposalId', async (req, res) => {
     if (!secretMatches(req.header('X-Internal-Secret') ?? undefined, getSecret())) { res.status(401).json({ error: 'unauthorized' }); return; }
     const id = req.params.proposalId;
     if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) { res.status(400).json({ error: 'bad_request' }); return; }
-    res.json(proposalGiveState(id, { ...deps(), newAuthorizationId: () => '' }));
+    const d = { ...deps(), newAuthorizationId: () => '' };
+    // A give still waiting for a request that has ended, with no grant of the phone stored, is stale: it is dropped here, so the AI
+    // is never told a give is "arriving" that nobody can make. (A stored grant stays: the next check puts the mandate in force.)
+    const waiting = proposalGiveState(id, d);
+    if ('waiting' in waiting) {
+      const mine = d.grants?.phoneGives.byProposal(id);
+      if (mine) await dropWaitingIfProposalEnded(mine.mandateId, d).catch(() => false);
+    }
+    res.json(proposalGiveState(id, d));
   });
   return router;
 }
