@@ -219,4 +219,29 @@ export class AsApi {
   deletePush(bearer: string) {
     return this.go<Record<string, never>>('DELETE', '/api/devices/me/push', { bearer });
   }
+
+  // ─── the shared Tickets page (stream: Tickets) ─────────────────────────────────────────────────────────────────
+
+  /**
+   * This person's own tickets, newest first (`GET /api/tickets/mine`), with the cursor for "Load older".
+   * GAP: the Authority Server's `approveAppMayCall` does not list this route for a phone session today (it answers
+   * 403 DEVICE_KIND_NOT_ALLOWED); the page then shows that the tickets could not be loaded.
+   */
+  ticketsMine(opts: { before?: string; limit?: number }, bearer: string) {
+    const q = new URLSearchParams();
+    if (opts.before) q.set('before', opts.before);
+    if (opts.limit) q.set('limit', String(opts.limit));
+    const qs = q.toString();
+    return this.go<{ tickets?: unknown[]; nextBefore?: string | null }>('GET', `/api/tickets/mine${qs ? `?${qs}` : ''}`, { bearer });
+  }
+
+  /** Every proposal of one domain, whatever its status (`GET /api/proposals?domain=&status=all`): the refused ones carry their `refusal`. */
+  proposalsAll(domain: string, bearer: string) {
+    return this.go<{ proposals: unknown[] }>('GET', `/api/proposals?domain=${encodeURIComponent(domain)}&status=all`, { bearer });
+  }
+
+  /** The profile catalog (`GET /api/profiles`): public, no session needed. Area names and limit labels come from it. */
+  profiles() {
+    return this.go<{ profiles?: unknown[] }>('GET', '/api/profiles');
+  }
 }

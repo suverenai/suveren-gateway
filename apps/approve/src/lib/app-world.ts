@@ -35,7 +35,7 @@ export async function appWorld(opts: { quickReceipts?: boolean } = {}) {
   await addWithRoot(as, root, computer);
   await rt.session.refreshChain();
   configurePhoneHost();
-  bindPhoneHost({ api: rt.api, reader: rt.reader, keys: rt.keys, ownKeyId: account.key_id, userId: rt.session.current()!.user.id });
+  bindPhoneHost({ api: rt.api, bearer: () => rt.session.bearer(), reader: rt.reader, keys: rt.keys, ownKeyId: account.key_id, userId: rt.session.current()!.user.id });
 
   // The real Authority Server lists a prepared give only while no grant is stored for it.
   const call = as.call.bind(as);

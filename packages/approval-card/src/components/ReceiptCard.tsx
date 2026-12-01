@@ -23,22 +23,19 @@ import {
   profileVersionLabel,
   allowedSummary,
   usageSummary,
-} from '@suveren/approval-card/lib/receipt-summary';
-import { profileIdentity, isTestSetupAction } from '@suveren/approval-card/lib/profile-identity';
-import { useProfile } from '@suveren/approval-card/lib/profile-cache';
-import { useSourceManifests } from '@suveren/approval-card/lib/source-manifests';
-import { useAreaCatalog } from '@suveren/approval-card/lib/area-catalog';
-import { ObTypeLine, ObFold, useFoldAccordion } from '@suveren/approval-card/components/ObjectCard';
+} from '../lib/receipt-summary';
+import { profileIdentity, isTestSetupAction } from '../lib/profile-identity';
+import { useProfile } from '../lib/profile-cache';
+import { useSourceManifests } from '../lib/source-manifests';
+import { useAreaCatalog } from '../lib/area-catalog';
+import { ObTypeLine, ObFold, useFoldAccordion } from './ObjectCard';
 import { TicketHeadline } from './TicketHeadline';
-import { areaName, systemName, shortTicketId, ticketTime } from '@suveren/approval-card/lib/core-objects';
+import { areaName, systemName, shortTicketId, ticketTime } from '../lib/core-objects';
 import { TicketWhatWasDone } from './TicketWhatWasDone';
 import { TicketWhatYouSaw } from './TicketWhatYouSaw';
-import type {
-  ExecutionReceipt,
-  IntegrationManifest,
-  LocalAuthorization,
-  SignatureStatus,
-} from '../lib/sp-client';
+import type { ExecutionReceipt, IntegrationManifest } from '../types';
+import type { LocalAuthorization, SignatureStatus } from '../pages/tickets/types';
+import { ticketsHost, TICKET_TEXTS } from '../pages/tickets/tickets-host';
 
 interface Props {
   receipt: ExecutionReceipt;
@@ -105,6 +102,8 @@ export function ReceiptCard({
   // place to the full record below.
   const [open, setOpen] = useState(defaultOpen);
   const now = Date.now();
+  // A host without the computer's archive (the phone): what only that archive holds is not here, and the card says so once.
+  const detailsOnComputer = !ticketsHost().getArchivedReceipt;
   const catalog = useAreaCatalog();
   const area = areaName(receipt.profileId, catalog);
   const system = systemName(receipt.action, manifests);
@@ -165,19 +164,24 @@ export function ReceiptCard({
         <div ref={foldsRef} className="ob-open">
           {/* "What was sent" FIRST — sealed in the ticket (grey lock tile), or recorded by
               this gateway (open, no tile), then Result as a fold (UI spec §14, §18.3). */}
-          <TicketWhatWasDone receipt={receipt} manifests={manifests} />
+          {detailsOnComputer
+            ? <p className="ob-quiet" data-testid="ticket-details-on-computer">{TICKET_TEXTS.detailsOnComputer}</p>
+            : <TicketWhatWasDone receipt={receipt} manifests={manifests} />}
 
           {/* AU10 §8.4 — "What you saw": only meaningful for a ticket that ran
               via a committed (review-mode) proposal. */}
-          {receipt.proposalId && (
+          {!detailsOnComputer && receipt.proposalId && (
             <TicketWhatYouSaw proposalId={receipt.proposalId} tool={receipt.action} manifests={manifests} />
           )}
 
           <ObFold title="Mandate" summary={[mandateName, usage].filter(Boolean).join(' · ')} testId="ticket-mandate">
-            <p className="ob-lbl">
-              {intent || allowed ? 'Name, allowed values and intent: from this device.' : 'Name: from this device.'}
-              {usage ? ' Use: sealed in the ticket.' : ''}
-            </p>
+            {/* On the computer the name, values and intent come from its own archive; the phone has none of that. */}
+            {(!detailsOnComputer || usage) && (
+              <p className="ob-lbl">
+                {detailsOnComputer ? '' : intent || allowed ? 'Name, allowed values and intent: from this device.' : 'Name: from this device.'}
+                {usage ? `${detailsOnComputer ? '' : ' '}Use: sealed in the ticket.` : ''}
+              </p>
+            )}
             <dl className="ob-kv receipt-rows">
               <dt>Mandate</dt><dd>{mandateName}</dd>
               {ownerLabel && <><dt>Owner</dt><dd>{ownerLabel}</dd></>}
@@ -195,9 +199,11 @@ export function ReceiptCard({
                     </>
                   )
                   : <span className="receipt-absent">
-                      {localUnavailable
-                        ? 'local store unreachable — sign in to the gateway to read it'
-                        : 'not on this device — the Authority Server stores only its hash'}
+                      {detailsOnComputer
+                        ? TICKET_TEXTS.detailsOnComputer
+                        : localUnavailable
+                          ? 'local store unreachable — sign in to the gateway to read it'
+                          : 'not on this device — the Authority Server stores only its hash'}
                     </span>}
               </dd>
             </dl>
@@ -236,9 +242,11 @@ export function ReceiptCard({
 
           {/* Evidence: the complete record vs the shareable redacted view. */}
           <div className="ob-btns receipt-foot">
-            <button type="button" className="ob-btn receipt-evidence-link" onClick={onOpenComplete}>
-              Complete ticket
-            </button>
+            {!detailsOnComputer && (
+              <button type="button" className="ob-btn receipt-evidence-link" onClick={onOpenComplete}>
+                Complete ticket
+              </button>
+            )}
             {spUrl && (
               <a
                 className="ob-btn receipt-link"

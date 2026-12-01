@@ -203,7 +203,7 @@ function Screens() {
     }
     const account = await rt.accounts.read();
     if (!account) { locked(errorText('not_paired')); return; }
-    bindPhoneHost({ api: rt.api, reader: rt.reader, keys: rt.keys, ownKeyId: account.key_id, userId: r.session.user.id });
+    bindPhoneHost({ api: rt.api, bearer: () => rt.session.bearer(), reader: rt.reader, keys: rt.keys, ownKeyId: account.key_id, userId: r.session.user.id });
     // Notifications that are on send their subscription again (renewed by the browser, or deleted after a 410). Quiet.
     const bearer = rt.session.bearer();
     if (bearer) void rt.push.resync(bearer);

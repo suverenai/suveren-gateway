@@ -13,6 +13,7 @@
  */
 import { createElement, type ReactNode } from 'react';
 import { configureApprovalHost, type ApprovalHost, type SealedWire } from '@suveren/approval-card/host';
+import type { ProfileSummary } from '@suveren/approval-card/types';
 import type { DeviceKeyStore } from './key-store';
 import type { ProposalReader } from './proposals';
 import { openContent, type ContentWire } from './content';
@@ -28,6 +29,8 @@ export interface Bound {
   userId: string;
   /** The Authority Server client of this session: what the shared pages read (lib/page-host). */
   api?: AsApi;
+  /** The session's bearer while it stands by the phone's own limits, else null (what the shared pages read the Authority Server with). */
+  bearer?: () => string | null;
 }
 
 let bound: Bound | null = null;
@@ -71,8 +74,16 @@ export const phoneHost: ApprovalHost = {
     getProposalAttachmentPreview: unavailable('attachment previews'),
     getProposalPreview: unavailable('previews'),
     getProposalRequestContext: unavailable('the record behind this request'),
-    listProfiles: async () => [],
-    getProfile: unavailable('profiles'),
+    // The profile catalog is public at the Authority Server: area names and limit labels on the shared pages.
+    listProfiles: async () => {
+      const r = await bound?.api?.profiles();
+      return r?.ok ? ((r.data.profiles ?? []) as ProfileSummary[]) : [];
+    },
+    getProfile: async (id) => {
+      const r = await live().api?.profile(id);
+      if (!r?.ok) throw new Error('The profile could not be read.');
+      return r.data;
+    },
     getEnrichedAuthorizations: async () => [],
     getIntegrationManifests: async () => ({ manifests: [] }),
     getLabelManifests: async () => [],
