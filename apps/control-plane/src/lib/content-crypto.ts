@@ -355,6 +355,51 @@ async function encryptToDevices(
 }
 
 /**
+ * A note on a gateway with a device chain: no legacy account key is needed or asked for the own person. The wraps are
+ * labelled by device key id inside `keys` (the shape the phone's own change note already has; `pickWrap` reads it, the
+ * Authority Server only checks the shape):
+ *   - the own person: every active device of the own chain, verified from the genesis on, with this gateway's own reading key
+ *     (DeviceReaders.own) — never the Authority Server's word;
+ *   - another recipient (e.g. a colleague who submitted): looked up by account id; with a DID, their verified chain's devices,
+ *     or, when the Authority Server holds no chain for that DID, their legacy key by account id (as before);
+ *   - anyone else lands in `unreadableFor`, not fatal.
+ */
+async function encryptNoteToDevices(
+  note: string,
+  recipientUserIds: string[],
+  deps: ContentCryptoDeps & { device: NonNullable<ContentCryptoDeps['device']> },
+): Promise<{ noteEncrypted: { ciphertext: string; keys: Record<string, { ct: string; enc: string }> }; unreadableFor: string[] }> {
+  const selfPub = deps.selfPublicKey as Uint8Array;
+  const unreadableFor: string[] = [];
+  const legacy = new Map<string, { userId: string; publicKey: Uint8Array }>();
+  const didOfUser = new Map<string, string>();
+  for (const userId of new Set(recipientUserIds)) {
+    if (userId === deps.selfUserId) continue;
+    const entry = await fetchUserPubkeyEntry(userId, deps);
+    if (!entry?.did) { unreadableFor.push(userId); continue; }
+    didOfUser.set(entry.did, userId);
+    const bytes = decodeReaderKey(entry.pubkey);
+    if (bytes) legacy.set(entry.did, { userId, publicKey: bytes });
+  }
+  const res = await deps.device.readers.resolve([...didOfUser.keys()], selfPub);
+  const recipients: Array<{ userId: string; publicKey: Uint8Array }> = [];
+  for (const devs of res.chain.values()) for (const dev of devs) recipients.push({ userId: dev.keyId, publicKey: dev.readPub });
+  for (const did of res.legacy) {
+    const l = legacy.get(did);
+    if (l) recipients.push(l); else unreadableFor.push(didOfUser.get(did) ?? did);
+  }
+  for (const u of res.unreadable) unreadableFor.push(didOfUser.get(u.did) ?? u.did);
+  if (recipients.length === 0) {
+    throw new Error('No recipient (including the submitter) has a registered end-to-end key — cannot encrypt this note.');
+  }
+  const encrypted = await encryptForRecipients(note, recipients);
+  return {
+    noteEncrypted: { ciphertext: toB64(encrypted.intentCiphertext), keys: keysToWire(encrypted.encryptedKeys) },
+    unreadableFor,
+  };
+}
+
+/**
  * Encrypt a change-needed note (G5) for the submitter plus every listed
  * recipient (normally just the mandate owner). Unlike proposal content,
  * a note is plain text — no JCS, no fingerprint (the AS only caps its size).
@@ -364,6 +409,9 @@ export async function encryptProposalNote(
   recipientUserIds: string[],
   deps: ContentCryptoDeps,
 ): Promise<{ noteEncrypted: { ciphertext: string; keys: Record<string, { ct: string; enc: string }> }; unreadableFor: string[] }> {
+  if (deps.device && deps.selfPublicKey?.length === 32 && deps.device.readers.active()) {
+    return encryptNoteToDevices(note, recipientUserIds, deps as ContentCryptoDeps & { device: NonNullable<ContentCryptoDeps['device']> });
+  }
   const { resolved, unreadableFor } = await resolveRecipientPubkeys(recipientUserIds, deps);
   if (resolved.length === 0) {
     throw new Error('No recipient (including the submitter) has a registered end-to-end key — cannot encrypt this note.');

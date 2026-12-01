@@ -17,10 +17,12 @@
 import { Router, type Request, type Response } from 'express';
 import { encryptProposalNote } from '../lib/content-crypto';
 import type { Vault } from '../lib/vault';
+import type { DeviceReaders } from '../lib/device-readers';
+import { getPublicKey, loadOrGenerateKeyPair } from '../lib/e2e-key-manager';
 
 const MAX_NOTE_LENGTH = 500;
 
-export function createEncryptProposalNoteRouter(vault: Vault, spUrl: string, dataDir: string): Router {
+export function createEncryptProposalNoteRouter(vault: Vault, spUrl: string, dataDir: string, deviceReaders?: DeviceReaders): Router {
   const router = Router();
 
   router.post('/', async (req: Request, res: Response) => {
@@ -43,10 +45,13 @@ export function createEncryptProposalNoteRouter(vault: Vault, spUrl: string, dat
     }
 
     try {
+      // Device keys: with a chain the note goes to the own devices and verified chains, no legacy account key needed.
+      const device = deviceReaders?.active() ? { readers: deviceReaders, selfPrivateKey: (await loadOrGenerateKeyPair(vault)).privateKey } : undefined;
+      const selfPublicKey = device ? (await getPublicKey(vault)) ?? undefined : undefined;
       const { noteEncrypted, unreadableFor } = await encryptProposalNote(
         note,
         recipientUserIds as string[],
-        { spUrl, cookie, dataDir, selfUserId: me.id },
+        { spUrl, cookie, dataDir, selfUserId: me.id, ...(device && selfPublicKey ? { selfPublicKey, device } : {}) },
       );
       res.json({ noteEncrypted, unreadableFor });
     } catch (err) {
