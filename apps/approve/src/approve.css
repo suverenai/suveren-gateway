@@ -42,3 +42,7 @@ body.ap-blank #root { visibility: hidden; }
 .ap-shell .ap-mrow-text .form-hint { margin: 0; }
 /* A long title (a set-up mandate names every area) stays two lines; the whole title is in the row's tooltip and on the end screen. */
 .ap-shell .ap-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* The shared Approvals page (approvals stream): the gateway's page fills the window height and scrolls inside; on the phone the screen scrolls as a whole. */
+.ap-shell .av3-page { height: auto; display: block; }
+.ap-shell .av3-pane-scroll { overflow: visible; }

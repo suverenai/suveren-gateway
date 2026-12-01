@@ -144,8 +144,8 @@ export const P = liveTexts({
   forgetNote: 'This only clears the app on this phone. Your account and your other devices stay as they are.', // DRAFT
 
   // ─── Requests (read-only) ─────────────────────────────────────────────────────
-  listTitle: 'Waiting for you', // DRAFT
-  listEmpty: 'Nothing is waiting for you.', // DRAFT
+  listTitle: 'Approvals', // the shared Approvals page's title (the gateway's)
+  listEmpty: 'Nothing waiting for you.', // the shared Approvals page's text (the gateway's)
   listRefresh: 'Refresh', // DRAFT
   listLoading: 'Loading...', // DRAFT
   listOpen: 'Open', // DRAFT

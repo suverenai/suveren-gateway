@@ -96,6 +96,6 @@ describe('the list (mockup E1)', () => {
     const t = text(h);
     expect(t).toContain(P.changeRowType);
     expect(t).toContain(P.changeRemoveTitle('Gmail'));
-    expect(h).not.toContain('data-testid="list-empty"');
+    expect(h).not.toContain('data-testid="queue-empty"');
   });
 });
