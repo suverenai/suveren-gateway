@@ -196,6 +196,8 @@ export class DeviceClient {
 
   // Pairing with the phone app: the list, "Add a phone" (admit), "Add this computer" (join)
   devices() { return this.go<DevicesAnswer>('/auth/device/devices'); }
+  /** Whether the person approved a proposal on their phone. The control plane answers `true` only for a decision that verifies against their own chain. */
+  decidedOnPhone(proposalId: string) { return this.go<{ onPhone: boolean }>(`/auth/device/decided-on-phone/${encodeURIComponent(proposalId)}`); }
   /** The dashboard passkeys waiting for one of this person's devices (AS step 17, the device side), and whether this computer can approve. */
   dashboardPasskeys() { return this.go<DashboardPasskeysAnswer>('/auth/device/dashboard-passkeys'); }
   /** Approve one with this computer's key and its check (one touch). */

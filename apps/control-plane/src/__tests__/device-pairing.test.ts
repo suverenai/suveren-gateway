@@ -758,3 +758,74 @@ describe('a computer without Touch ID (Linux): the password check key, typed for
     expect(g.checkStore.read()).toMatchObject({ backend: 'password', publicKey: (me.check as { pub: string }).pub });
   });
 });
+
+describe('decidedOnPhone: only a decision that verifies against the own chain counts as a phone approval', () => {
+  const PROPOSAL = 'prop-ticket-1';
+  const base = (as: FakeAs) => ({ id: PROPOSAL, tool: 'email__send_message', actionType: 'send', contentHash: 'sha256:' + 'c'.repeat(64), status: 'executed', createdAt: as.now() - 60, deviceDecisions: [] as unknown[] });
+
+  /** A computer set up, a phone admitted by the whole ceremony (so the chain holds both), and a proposal on the server. */
+  async function paired() {
+    const as = await FakeAs.create();
+    const g = await gateway(as);
+    const acct = await setUp(as, g);
+    const rt = testRuntime(as);
+    const join = new JoinDriver({ keys: rt.keys, check: rt.check, transport: rt.transport, api: rt.api, accounts: rt.accounts, asUrl: rt.asUrl, now: rt.now });
+    const v0 = await g.pairing.admitStart();
+    if (v0.flow !== 'admit' || v0.step !== 'qr') throw new Error('qr');
+    await join.scanned(v0.qr); join.confirmReview(); await join.submitName('My iPhone');
+    await g.pairing.status(); await join.poll();
+    await g.pairing.status();
+    await g.pairing.admitChoose((join.get() as { code: string }).code);
+    await join.poll();
+    const phone = (await rt.accounts.read())!;
+    const chain = await dk.verifyChain({ expectedRootDid: acct.root.did, entries: as.entries });
+    const proposal = base(as);
+    as.byId.set(PROPOSAL, proposal);
+    // Signed the way the phone signs (apps/approve lib/decide.ts): hap-core's buildDecision over this proposal, the chain head it knows.
+    const decide = async (o: { sign: (b: Uint8Array) => Promise<Uint8Array>; keyId: string; kind?: 'commit' | 'reject'; proposalId?: string }) => {
+      const decision = dk.buildDecision({
+        approver_did: acct.root.did, key_id: o.keyId, chain_seq: chain.head.seq, chain_head: chain.head.hash, proposal_id: o.proposalId ?? PROPOSAL,
+        mandate_id: 'mandate-0001', action: proposal.tool, action_type: proposal.actionType, decision: o.kind ?? 'commit',
+        content_hash: 'sha256:' + 'd'.repeat(64), proposal_content_hash: proposal.contentHash, decided_at: as.now(), nonce: dk.b64uEncode(dk.randomBytes(16)),
+      });
+      return { decision, sig: dk.b64uEncode(await o.sign(dk.signedBytes(decision))) };
+    };
+    return { as, g, acct, rt, proposal, phone, decide };
+  }
+
+  it('a valid commit signed by the phone -> phone', async () => {
+    const w = await paired();
+    w.proposal.deviceDecisions = [await w.decide({ sign: (b) => w.rt.keys.sign(b), keyId: w.phone.key_id })];
+    expect(await w.g.pairing.decidedOnPhone(PROPOSAL)).toEqual({ onPhone: true });
+  });
+
+  it('a forged decision (a signature that is not the phone\'s) -> not phone', async () => {
+    const w = await paired();
+    const other = await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign']) as CryptoKeyPair;
+    const forged = await w.decide({ sign: async (b) => new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, other.privateKey, new Uint8Array(b))), keyId: w.phone.key_id });
+    w.proposal.deviceDecisions = [forged, { decision: forged.decision, sig: 'AAAA' }, { keyId: w.phone.key_id, decision: { decision: 'commit' } }];
+    expect(await w.g.pairing.decidedOnPhone(PROPOSAL)).toEqual({ onPhone: false });
+  });
+
+  it('a valid commit signed by the computer\'s key -> not phone', async () => {
+    const w = await paired();
+    const signing = await loadOrGenerateDeviceSigningKey(w.g.vault);
+    w.proposal.deviceDecisions = [await w.decide({ sign: (b) => dk.signEd25519(signing.privateSeed, b), keyId: w.acct.keyId })];
+    expect(await w.g.pairing.decidedOnPhone(PROPOSAL)).toEqual({ onPhone: false });
+  });
+
+  it('a phone\'s reject, and a phone commit that names another proposal -> not phone', async () => {
+    const w = await paired();
+    w.proposal.deviceDecisions = [
+      await w.decide({ sign: (b) => w.rt.keys.sign(b), keyId: w.phone.key_id, kind: 'reject' }),
+      await w.decide({ sign: (b) => w.rt.keys.sign(b), keyId: w.phone.key_id, proposalId: 'another-proposal' }),
+    ];
+    expect(await w.g.pairing.decidedOnPhone(PROPOSAL)).toEqual({ onPhone: false });
+  });
+
+  it('refuses a proposal id that is not an id, and answers false when the server cannot give the proposal', async () => {
+    const w = await paired();
+    expect(await refusalOf(w.g.pairing.decidedOnPhone('../x'))).toBe('bad_request');
+    expect(await w.g.pairing.decidedOnPhone('nothing-here')).toEqual({ onPhone: false });
+  });
+});
