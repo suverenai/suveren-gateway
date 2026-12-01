@@ -8,7 +8,8 @@
     ],
     "overrides": {
       "@hono/node-server": "^1.19.15",
-      "tinypool": "^2.1.2"
+      "tinypool": "^2.1.2",
+      "cross-spawn": "7.1.2"
     }
   },
   "scripts": {
