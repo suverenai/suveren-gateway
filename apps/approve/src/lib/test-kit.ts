@@ -60,6 +60,8 @@ export class FakeAs implements Transport {
   mailboxes = new Map<string, { messages: Json[]; passkey?: Json }>();
   pending: Json[] = [];
   approverPending: Json[] = [];
+  /** Personal proposals: the Authority Server files them under the domain 'owner', not the account id. */
+  ownerPending: Json[] = [];
   byId = new Map<string, Json>();
   /** Knobs for the failures a test wants. */
   sessionRefusal: { status: number; code: string } | null = null;
@@ -305,7 +307,7 @@ export class FakeAs implements Transport {
     }
     if (route === 'GET /api/proposals') {
       if (!this.bearerKey(opts.bearer)) return refusal(401, 'UNAUTHENTICATED');
-      return { status: 200, body: { proposals: url.searchParams.get('approver') === 'me' ? this.approverPending : this.pending } };
+      return { status: 200, body: { proposals: url.searchParams.get('approver') === 'me' ? this.approverPending : url.searchParams.get('domain') === 'owner' ? this.ownerPending : this.pending } };
     }
     const mand = p === '/api/mandates' && method === 'GET';
     if (mand) {

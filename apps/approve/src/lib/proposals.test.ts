@@ -20,9 +20,16 @@ describe('reading proposals (stage D1 is read-only)', () => {
     const r = await rt.reader.list(true);
     expect(r.ok && r.data.map((p) => p.id)).toEqual(['p2', 'p3', 'p1']);
     const paths = as.calls.filter((c) => c.path.startsWith('/api/proposals')).map((c) => c.path);
-    expect(paths).toEqual(expect.arrayContaining(['/api/proposals?domain=user-1', '/api/proposals?approver=me']));
+    expect(paths).toEqual(expect.arrayContaining(['/api/proposals?domain=user-1', '/api/proposals?domain=owner', '/api/proposals?approver=me']));
     // Only the bearer token of the phone session is sent, nothing else.
     expect(as.calls.filter((c) => c.path.startsWith('/api/proposals')).every((c) => c.bearer === rt.session.bearer())).toBe(true);
+  });
+
+  it('a Personal account: its proposals, filed under the domain "owner", are listed too (an AI-proposed mandate in Personal)', async () => {
+    const { as, rt } = await world();
+    as.ownerPending = [{ ...prop('m1', 400), tool: 'setup__create_mandate' }];
+    const r = await rt.reader.list(true);
+    expect(r.ok && r.data.map((p) => p.id)).toEqual(['m1']);
   });
 
   it('a list the person asked for counts as use of the session; a list on a timer does not', async () => {
