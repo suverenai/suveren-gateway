@@ -9,6 +9,7 @@
 
 import { Driver } from './driver';
 import { DeviceClient, type PairingView, type Result } from './device-client';
+import type { CheckSecret } from './check-secret';
 import { pairingErrorText } from './pairing-texts';
 import { PASSWORD_CHECK_CODES, passwordCheckText, textForCode } from './device-texts';
 
@@ -104,18 +105,18 @@ export class PairingDriver extends Driver<PairingUiState> {
   }
 
   /** "Add a phone": the person tapped a code. The control plane asks for the touch before it answers. */
-  async choose(code: string, password?: string): Promise<void> {
+  async choose(code: string, secret?: CheckSecret): Promise<void> {
     if (this.state.busy) return;
     this.set({ ...this.state, busy: true, error: undefined });
     // A refused password comes back as an error and the view stays at `choose`, so the person can retype it.
-    this.take(await this.d.client.admitChoose(code, password));
+    this.take(await this.d.client.admitChoose(code, secret));
   }
 
   /** "Add this computer": the person read the account and named this computer. */
-  async confirm(label: string, password?: string): Promise<void> {
+  async confirm(label: string, secret?: CheckSecret): Promise<void> {
     if (this.state.busy) return;
     this.set({ ...this.state, busy: true, error: undefined });
-    this.take(await this.d.client.joinConfirm(label, password));
+    this.take(await this.d.client.joinConfirm(label, secret));
   }
 
   /** Cancelled only once the control plane says so: it forgets the pairing and, for an admitter, tells the phone. */

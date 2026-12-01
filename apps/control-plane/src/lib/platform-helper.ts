@@ -12,8 +12,8 @@
  *
  * macOS on Apple silicon and 64-bit Windows (x64, arm64) have a helper. Everywhere else the answer is
  * "not available, and why", and every caller falls back to the password, which is what the gateway did before.
- * The Windows helper reports no secure hardware until Windows Hello is measured on real hardware
- * (DESIGN.md section 8), so on Windows the password stays the way in for now.
+ * The Windows helper holds only the unlock wrap key, behind Windows Hello (DESIGN.md section 8.2); a Windows computer
+ * without Hello reports no secure hardware and keeps the password.
  */
 
 import { createHash } from 'node:crypto';
@@ -170,7 +170,7 @@ export interface HostOptions {
   idleMs?: number;
   quickTimeoutMs?: number;
   touchTimeoutMs?: number;
-  /** Tests: the OS this gateway runs on (default `process.platform`); DEC-99 refuses every helper use off macOS. */
+  /** Tests: the OS this gateway runs on (default `process.platform`); no helper is used off macOS and Windows. */
   platform?: NodeJS.Platform;
   /** Tests: the CPU of this computer (default `process.arch`); the Mac helper exists for Apple silicon only. */
   arch?: string;
@@ -182,17 +182,22 @@ export interface HostOptions {
 export const UNLOCK_POLICY: Policy = 'user-presence';
 export const CHECK_POLICY: Policy = 'biometry-current-set';
 /**
- * DEC-99 (the maintainer, 2026-11-21): only macOS gets a check key and unlock by the platform authenticator. On Windows
- * and Linux the computer has NO check key and no Hello/biometric unlock until S1 (the gateway under its own OS user):
- * a key in the user's Windows key storage is usable by any program of that user, the helper's caller check included
- * (security review 2026-11-21), and Windows cannot require biometry only. There: unlock by password, every grant via the
- * phone. Decided by `process.platform` of the running gateway, never by what a helper says about itself.
+ * Where the gateway uses its helper at all. Decided by `process.platform` of the running gateway, never by what a helper says
+ * about itself.
+ *  - macOS: unlock by Touch ID and the Touch ID check key.
+ *  - Windows (owner decision 2026-11-30, replacing DEC-99 for Windows): Windows Hello for CONVENIENCE only. The helper holds the
+ *    unlock wrap (unlock by Windows Hello), and a fresh Windows Hello unwrap may stand in for typing the unlock password at a grant
+ *    (lib/platform-checks.ts platformPresence). The check key stays the password check key: the Windows helper makes no check key
+ *    (it refuses one), and {@link checkPolicyFor} is never asked there. Scope: Suveren protects against an AI working through tools
+ *    (MCP); an AI or program controlling the computer is out of scope (a key in the person's Windows key storage is usable by any
+ *    program of that user, and Windows Hello may be a PIN).
+ *  - Linux: nothing (no helper).
  */
 export function platformKeysAllowed(platform: NodeJS.Platform = process.platform): boolean {
-  return platform === 'darwin';
+  return platform === 'darwin' || platform === 'win32';
 }
 
-/** The check key's policy: biometry (Touch ID), as decided in DESIGN.md 6.1. The only platform with a check key is macOS (DEC-99). */
+/** The check key's policy: biometry (Touch ID), as decided in DESIGN.md 6.1. Only macOS makes a check key in the helper. */
 export function checkPolicyFor(): Policy {
   return CHECK_POLICY;
 }
@@ -278,7 +283,7 @@ export class PlatformHelper {
   }
 
   private async start(): Promise<UnlockHelperClient> {
-    // DEC-99: off macOS nothing of the helper is used (no check key, no unlock wrap, no touch), whatever is installed.
+    // Off macOS and Windows nothing of the helper is used (no check key, no unlock wrap, no touch), whatever is installed.
     if (!platformKeysAllowed(this.o.platform ?? process.platform)) throw new HelperUnavailableError('unsupported_platform');
     const located = this.o.locate();
     if ('unavailable' in located) throw new HelperUnavailableError(located.unavailable);

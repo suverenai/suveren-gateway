@@ -66,12 +66,14 @@ export type PasskeyCardView =
 
 const time = (sec: number) => new Date(sec * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-export function DashboardPasskeyCard({ request, view, canApprove, onApprove, onCancel, onClose }: {
+export function DashboardPasskeyCard({ request, view, canApprove, onApprove, onCancel, onClose, buttonLabel }: {
   request: PasskeyRequestView;
   view: PasskeyCardView;
   /** False on a device that cannot approve (a computer without a Touch ID key): the button is replaced by the hint. */
   canApprove: boolean;
   onApprove: () => void;
+  /** Another label for the approve button (the gateway page, where Windows Hello stands in for the typed password). */
+  buttonLabel?: string;
   onCancel: () => void;
   onClose: () => void;
 }) {
@@ -116,7 +118,7 @@ export function DashboardPasskeyCard({ request, view, canApprove, onApprove, onC
         ) : canApprove ? (
           <div style={{ display: 'flex', gap: '0.5rem' }}>
             <button type="button" className="btn btn-ghost" style={{ minHeight: 44 }} onClick={onClose}>{PASSKEY_TEXT.close}</button>
-            <button type="button" className="btn btn-primary btn-lg" style={{ flex: 1 }} onClick={onApprove} data-testid="passkey-approve">{PASSKEY_TEXT.button}</button>
+            <button type="button" className="btn btn-primary btn-lg" style={{ flex: 1 }} onClick={onApprove} data-testid="passkey-approve">{buttonLabel ?? PASSKEY_TEXT.button}</button>
           </div>
         ) : (
           <>

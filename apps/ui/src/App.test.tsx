@@ -20,7 +20,7 @@ vi.mock('./hooks/useUpdateCheck', () => ({ useUpdateCheck: () => ({ serverRestar
 
 // The other pages are not under test here and are heavy to load: the routes only need them to exist.
 vi.mock('./components/AppShell', () => ({ AppShell: () => null }));
-vi.mock('./pages/OnboardingPage', () => ({ OnboardingPage: () => null }));
+vi.mock('./pages/OnboardingPage', () => ({ OnboardingPage: () => <div data-stub="onboarding" /> }));
 vi.mock('./pages/DashboardPage', () => ({ DashboardPage: () => null }));
 vi.mock('./pages/GateWizardPage', () => ({ GateWizardPage: () => null }));
 vi.mock('./pages/AgentReviewPage', () => ({ AgentReviewPage: () => null }));
@@ -45,6 +45,21 @@ const auth = (over: Partial<AuthContextValue> = {}): AuthContextValue => ({
 });
 const at = (path: string, el: ReactElement, over?: Partial<AuthContextValue>) =>
   renderToStaticMarkup(<MemoryRouter initialEntries={[path]}><AuthContext.Provider value={auth(over)}>{el}</AuthContext.Provider></MemoryRouter>);
+
+describe('AppRoutes wiring: /onboarding (walkthrough 0.48: Team → "Join or create a team" on a personal account)', () => {
+  // The person signed in by the device key (unlock): the page session's user, read from the personal workspace.
+  const sessionUser = { id: 'u-1', name: 'Ann', email: 'ann@test.local', did: '' };
+  it('a device-key session reaches /onboarding: its user is set by the unlock, so the guard lets it in', () => {
+    const h = at('/onboarding', <AppRoutes />, { user: sessionUser, access: 'password', deviceKeysSwitch: true, passwordSet: true, pageSessionOpen: true });
+    expect(h).toContain('data-stub="onboarding"');
+  });
+  it('nobody signed in (an open page session alone is no sign-in): not the onboarding page', () => {
+    for (const pageSessionOpen of [false, true]) {
+      const h = at('/onboarding', <AppRoutes />, { user: null, access: 'password', deviceKeysSwitch: true, passwordSet: true, pageSessionOpen });
+      expect(h).not.toContain('data-stub="onboarding"');
+    }
+  });
+});
 
 describe('AppRoutes wiring: which page /login shows (fix 1)', () => {
   it('legacy, switch off: the account-key sign-in at once', () => {

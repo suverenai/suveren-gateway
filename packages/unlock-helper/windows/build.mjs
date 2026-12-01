@@ -2,11 +2,11 @@
 // Builds the Windows helper for x64 and arm64 and writes the hashes the gateway checks before it starts it
 // (DESIGN.md sections 4, 8 and 10). Runs on any system with Go 1.24 or later (cross-compiles; no C compiler).
 //   node build.mjs [output folder]          default: ./dist   (release: no software keys, no test switches)
-//   CONFIG=debug node build.mjs dist-debug  the DEBUG helper, for tests only; never shipped
+//   CONFIG=debug node build.mjs dist-debug  the DEBUG helper, for tests and `measure` on a Windows machine; never shipped
 // Makes <out>/windows-<arch>/suveren-unlock-helper.exe and <out>/helper-manifest-windows-<arch>.json.
 //
-// NOT SIGNED. A shipped .exe needs an Authenticode signature (the gateway's Windows code-signing certificate),
-// and the hashes must be taken AFTER signing, because signing changes the file.
+// NOT SIGNED. A company's IT signs the .exe with its own certificate (bundle/windows/build-signed.ps1), which changes the
+// file: build-signed.ps1 then writes the hashes again, so the gateway does not report helper_modified.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

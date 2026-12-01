@@ -22,6 +22,7 @@ export type ErrorCode =
   | 'unwrap_failed'        // the wrap does not open (other key, other account, damaged)
   | 'digest_mismatch'      // digest is not the SHA-256 of the object given
   | 'caller_refused'       // the helper does not serve this caller; it exits after sending this
+  | 'hello_not_deterministic' // Windows: two Windows Hello signatures over the same data differed, no unlock wrap can be built
   | 'internal'
   // Raised by the client, never by the helper:
   | 'helper_missing' | 'helper_exited' | 'timeout' | 'bad_response';
@@ -31,7 +32,7 @@ export interface HelloInfo {
   version: string;
   protocol: number;
   platform: 'macos' | 'windows';
-  backend: string;           // "secure-enclave" | "tpm" | …
+  backend: string;           // "secure-enclave" | "windows-hello" | …
   secureHardware: boolean;
   biometry: boolean;
   userPresence: boolean;

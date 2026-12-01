@@ -90,9 +90,12 @@ export class UnlockHelperClient {
     };
   }
 
-  /** New wrap key. No touch. Policy: see DESIGN.md section 6. */
+  /**
+   * New wrap key. Policy: see DESIGN.md section 6. No touch on macOS; on Windows the Windows Hello backend asks three
+   * times (create the Hello key, then sign twice to prove its signatures repeat, DESIGN.md 8.2), so this waits as long as a touch.
+   */
   async createWrapKey(policy: Policy): Promise<KeyInfo> {
-    return keyInfo(await this.call('wrap.create', { policy }));
+    return keyInfo(await this.call('wrap.create', { policy }, this.touchMs));
   }
 
   /**

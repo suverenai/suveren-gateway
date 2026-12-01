@@ -8,8 +8,35 @@
  */
 
 import { liveTexts } from '../lib/as-host';
+import { onWindows } from '../lib/platform-words';
 
-export const S13 = liveTexts({
+/**
+ * On a Windows gateway (lib/platform-words.ts, set by the gateway page only; the phone app never sets it) the sentences that name
+ * Touch ID name Windows Hello: there it stands in for typing the unlock password (owner decision 2026-11-30).
+ */
+const S13_WINDOWS = liveTexts({
+  giveButton: 'Give this mandate with Windows Hello', // approved 2026-12-01
+  giveBusy: 'Waiting for Windows Hello...', // approved 2026-12-01
+  giveTouchNote: 'Windows Hello asks you to confirm. It does not show the mandate ({area}); the details are on this page.', // approved 2026-12-01
+  giveErrTouch: 'Windows Hello did not work this time. Nothing changed. Try again, or use your unlock password.', // approved 2026-12-01
+  changeWhenTouch: 'When you confirm with Windows Hello, the new mandate starts and the old one ends.', // approved 2026-12-01
+  changeButton: 'Change with Windows Hello', // approved 2026-12-01
+  extendButton: 'Extend with Windows Hello', // approved 2026-12-01
+  endNoTouch: 'You do not need Windows Hello to end a mandate.', // approved 2026-12-01
+  joinAddButton: (member: string): string => `Add ${member} with Windows Hello`, // approved 2026-12-01
+  joinAdminTouchNote: (member: string): string => `Windows Hello asks you to confirm that you add ${member}. Check the code first.`, // approved 2026-12-01
+  joinMemberTrust: (admin: string): string => `Trust ${admin} with Windows Hello`, // approved 2026-12-01
+  joinMemberTouchNote: 'Windows Hello asks you to confirm that you trust the admin of the team you asked to join. Check the code first.', // approved 2026-12-01
+  joinErrTouch: 'Windows Hello did not work this time. Nothing changed. Try again, or use your unlock password.', // approved 2026-12-01
+  changesRemoveButton: (name: string): string => `Remove ${name} with Windows Hello`, // approved 2026-12-01
+  changesNewIdentityButton: (name: string): string => `Confirm ${name}'s new identity with Windows Hello`, // approved 2026-12-01
+  changesResignButton: 'Sign the list again with Windows Hello', // approved 2026-12-01
+  changesHandoverIntro: 'Choose who becomes the admin. You and they both confirm on your own devices. Your members do not need to do anything.', // approved 2026-12-01
+  changesHandoverSignOld: 'Hand over with Windows Hello', // approved 2026-12-01
+  changesHandoverBuild: 'Take over with Windows Hello', // approved 2026-12-01
+});
+
+const S13_BASE = liveTexts({
   // Screen 1: give a mandate (step 13; today's review step, changed in place: DEC-80)
   giveButton: 'Give this mandate with Touch ID', // 211
   /** DRAFT: while the touch is asked for. */
@@ -49,6 +76,8 @@ export const S13 = liveTexts({
   giveErrTouch: 'Touch ID did not work this time. Nothing changed. Try again.', // 222
   giveErrChanged: 'What would be granted changed since you looked. Look at it again.', // DRAFT
   giveErrNotAccepted: 'suveren.ai did not accept the mandate. Try again.', // 223
+  giveErrApproverNotInList: 'An approver is not confirmed in your team yet. Nothing changed. Ask your admin to confirm them.', // approved 2026-12-01
+  giveErrTeamListUnavailable: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // approved 2026-12-01
   giveErrNotDelivered: 'The mandate could not reach the gateway, so it was ended again. Give it again.', // 224
   giveAnyDevice: 'You can do this on any of your devices. The mandate then holds for all of them.', // 225
   // "Give on your phone" on a computer without Touch ID (DEC-90, mockup phone-d3-live.html v7, Gateway view). All DRAFT.
@@ -276,6 +305,8 @@ export const S13 = liveTexts({
   changesErrAnchor: 'This person has not compared your identity code yet. Nothing changed.',
   changesErrMismatch: 'What the new admin signed is not what you expected. Nothing was signed.',
 } as const);
+
+export const S13 = onWindows(S13_BASE, S13_WINDOWS as unknown as Partial<typeof S13_BASE>);
 
 /** Never a gendered pronoun for a named person: "them", "their". */
 

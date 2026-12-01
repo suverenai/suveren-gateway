@@ -6,12 +6,17 @@
  *  - The password check key (owner decision 2026-11-30; every computer without Touch ID): a software P-256 key whose private
  *    half is in the same sealed vault slot and which signs only inside a call that brings the unlock password
  *    (lib/password-check.ts). The chain names it as the same `platform` type; hap-core and the Authority Server verify it alike.
+ *  - Windows Hello for the password check key (owner decision 2026-11-30, "Option 1"): on Windows, where unlock by Windows Hello is on,
+ *    a fresh Windows Hello unwrap of the vault key, compared with the vault key in memory, may stand in for typing the unlock password
+ *    ({@link platformPresence}). Asked only by a page request that says `withPlatform: true`; the key that signs is the same password
+ *    check key, so nothing changes for hap-core or the Authority Server.
  */
 
 import { type UnlockHelperClient, platformCheckKey, platformCheckProof, sha256Hash } from '@suveren/unlock-helper';
 import { deviceKeys } from './device-keys-lazy';
 import { randomBytes } from 'node:crypto';
-import type { Vault, PlatformGate } from './vault';
+import { PlatformUnlockError, type Vault, type PlatformGate } from './vault';
+import type { UnlockLimiter } from './unlock-limiter';
 import type { DeviceChainStore } from './device-chain-store';
 import { canonicalJson } from './change-confirmation';
 import { checkPolicyFor, type PlatformHelper } from './platform-helper';
@@ -25,16 +30,77 @@ import {
 export type CheckWith = 'touch' | 'password';
 
 /**
- * What a page request brings for ONE check: the unlock password the person typed for it. Only page routes build this, from
- * their own request body ({@link checkAuthFrom}); MCP and /internal routes never do, so a password check key cannot sign there.
- * A Touch ID key ignores it.
+ * What a page request brings for ONE check: the unlock password the person typed for it, or `withPlatform` (Windows: confirm with
+ * Windows Hello instead of typing it). Only page routes build this, from their own request body ({@link checkAuthFrom}); MCP and
+ * /internal routes never do, so a password check key cannot sign there, with the password or with Windows Hello. A Touch ID key
+ * ignores it.
  */
-export interface CheckAuth { password?: string }
+export interface CheckAuth { password?: string; withPlatform?: true }
 
-/** The `password` member of a page request's body, or nothing. Never logged; the value is checked by the signer. */
+/**
+ * The `password` member of a page request's body, or `withPlatform: true` (exactly the boolean), or nothing. A typed password wins
+ * when both are sent. Never logged; the value is checked by the signer.
+ */
 export function checkAuthFrom(body: unknown): CheckAuth | undefined {
-  const p = (body as { password?: unknown } | null | undefined)?.password;
-  return typeof p === 'string' && p.length > 0 && p.length <= MAX_CHECK_PASSWORD_LENGTH ? { password: p } : undefined;
+  const b = body as { password?: unknown; withPlatform?: unknown } | null | undefined;
+  const p = b?.password;
+  if (typeof p === 'string' && p.length > 0 && p.length <= MAX_CHECK_PASSWORD_LENGTH) return { password: p };
+  return b?.withPlatform === true ? { withPlatform: true } : undefined;
+}
+
+/**
+ * Windows Hello in place of the typed unlock password, for the password check key (owner decision 2026-11-30, Option 1). The
+ * presence of the person is proved by a FRESH unwrap of the vault key with Windows Hello (the unlock wrap, one prompt), compared with
+ * the vault key in memory (lib/vault.ts verifyWithPlatform); then the password check key signs as it does after a typed password.
+ * Only on Windows, and only where unlock by Windows Hello is on. Its own busy guard (one prompt at a time) and the platform unlock's
+ * limiter (counted before the prompt, forgiven on success), so a program that spams prompts cannot lock the password out.
+ */
+export interface PresenceGate {
+  /** Can Windows Hello stand in for the password right now (Windows, unlock by Windows Hello on)? Starts nothing. */
+  available(): boolean;
+  /** One Windows Hello prompt. Resolves only when the person was there; throws {@link CheckError} otherwise. */
+  confirm(): Promise<void>;
+}
+
+/** A refusal of the presence gate as a CheckError: the helper's code where it came from the helper, else the vault's code. */
+function presenceFailure(err: unknown): CheckError {
+  if (err instanceof CheckError) return err;
+  if (err instanceof PlatformUnlockError) {
+    if (err.code === 'busy') return new CheckError('busy');
+    if (err.code === 'helper_failed') return new CheckError('helper_failed', err.helperCode ?? 'internal');
+    return new CheckError('helper_failed', err.code === 'wrap_mismatch' ? 'unwrap_failed' : err.code);
+  }
+  return new CheckError('helper_failed', 'internal');
+}
+
+export function platformPresence(o: {
+  vault: Pick<Vault, 'verifyWithPlatform' | 'hasPlatformUnlock' | 'isPlatformBusy'>;
+  /** The OS this gateway runs on (PlatformHelper.osPlatform), never what a helper says. */
+  osPlatform: () => NodeJS.Platform;
+  /** The platform unlock's limiter (routes/platform.ts). */
+  limiter: UnlockLimiter;
+}): PresenceGate {
+  let busy = false;
+  const available = (): boolean => o.osPlatform() === 'win32' && o.vault.hasPlatformUnlock();
+  return {
+    available,
+    async confirm() {
+      if (!available()) throw new CheckError('platform_presence_unavailable');
+      // Busy before counting: a click while another Hello prompt is open shows no prompt, so it is no attempt.
+      if (busy || o.vault.isPlatformBusy()) throw new CheckError('busy');
+      const attempt = o.limiter.begin();
+      if (!attempt.allowed) throw new CheckError('too_many_attempts', undefined, attempt.retryAfterSeconds);
+      busy = true;
+      try {
+        await o.vault.verifyWithPlatform();
+      } catch (err) {
+        throw presenceFailure(err);
+      } finally {
+        busy = false;
+      }
+      o.limiter.succeed();
+    },
+  };
 }
 
 /** Is this stored key the password check key? */
@@ -43,7 +109,7 @@ export function isPasswordCheckKey(key: Pick<StoredCheckKey, 'backend'>): boolea
 }
 
 /**
- * Does this computer have NO usable Touch ID, by stable facts only? Not macOS (DEC-99), or a Mac that is not Apple silicon (the
+ * Does this computer have NO usable Touch ID, by stable facts only? Not macOS (DEC-99; on Windows Windows Hello only unlocks and stands in for the password, it is no check key), or a Mac that is not Apple silicon (the
  * helper is built for arm64 only; an Intel Mac, T2 included, has no usable Touch ID here — accepted by the owner). On an Apple
  * silicon Mac every helper answer (`no_biometry` with the lid closed or Touch ID locked, a missing or broken helper, ...) is a
  * refusal that can pass, never a reason to make the password key: that key would stay in the chain for good.
@@ -177,10 +243,30 @@ export class PlatformChecks {
    * `password`: where given, a computer without Touch ID gets the password check key (lib/password-check.ts). Without it
    * (tests of the Touch ID path only) such a computer has no check key, as before.
    */
-  constructor(private readonly host: PlatformHelper, private readonly password?: PasswordCheckDeps) {}
+  /**
+   * `presence`: where given (the mount gives it), a page request with `withPlatform: true` may confirm a password check key with
+   * Windows Hello instead of the typed password ({@link platformPresence}).
+   */
+  constructor(private readonly host: PlatformHelper, private readonly password?: PasswordCheckDeps, private readonly presence?: PresenceGate) {}
 
-  /** Is a TOUCH ID check key possible here? Only macOS with Touch ID (`biometry-current-set`); never on Windows or Linux (DEC-99). */
+  /** Can a check by the password check key be given with Windows Hello right now (the page offers it first)? */
+  presenceForPassword(): boolean {
+    return this.presence?.available() === true;
+  }
+
+  /**
+   * Windows Hello in place of the typed password where nothing is signed (a connector-login change confirmation on a computer whose
+   * check is the password: the password route only checks the password). One prompt; throws {@link CheckError} otherwise.
+   */
+  async confirmPresence(): Promise<void> {
+    if (!this.presence) throw new CheckError('platform_presence_unavailable');
+    await this.presence.confirm();
+  }
+
+  /** Is a TOUCH ID check key possible here? Only macOS with Touch ID (`biometry-current-set`); never on Windows or Linux. */
   async possible(): Promise<{ ok: true } | { ok: false; code: string }> {
+    // Never off macOS, whatever a helper says: the Windows helper holds the unlock wrap only (Windows Hello), never a check key.
+    if (this.host.osPlatform !== 'darwin') return { ok: false, code: 'unsupported_platform' };
     const s = await this.host.status();
     if (!s.available) return { ok: false, code: s.reason ?? 'helper_failed' };
     if (!s.biometry) return { ok: false, code: 'no_biometry' };
@@ -265,7 +351,13 @@ export class PlatformChecks {
           if (e instanceof CheckObjectRefusal) throw new CheckError('helper_failed', 'bad_request');
           throw e;
         }
-        await requireUnlockPassword(this.password, auth?.password);
+        // Windows Hello stands in for the typed password only when the page asked for it and no password was typed.
+        if (auth?.withPlatform === true && auth.password === undefined) {
+          if (!this.presence) throw new CheckError('platform_presence_unavailable');
+          await this.presence.confirm();
+        } else {
+          await requireUnlockPassword(this.password, auth?.password);
+        }
         signature = signWithPasswordCheckKey(key.keyBlob, object);
       } catch (err) {
         throw failure(err);

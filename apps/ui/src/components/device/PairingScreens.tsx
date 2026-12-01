@@ -7,6 +7,8 @@
 import { useState } from 'react';
 import { PasswordField, usePasswordInput } from './PasswordField';
 import { PW } from '../../lib/device-texts';
+import { HelloSwitch, type useHelloChoice } from './HelloChoice';
+import { WITH_HELLO, type CheckSecret } from '../../lib/check-secret';
 import { CodeBlock, DeviceFrame, Notice } from '@suveren/approval-card/components/DeviceFrame';
 import { CodeChoices } from '@suveren/approval-card/components/CodeChoices';
 import { QrCode } from '@suveren/approval-card/components/QrCode';
@@ -59,9 +61,11 @@ export interface AddPhoneScreenProps {
   state: PairingUiState;
   nowSeconds: number;
   onStart: () => void;
-  onChoose: (code: string, password?: string) => void;
+  onChoose: (code: string, secret?: CheckSecret) => void;
   /** This computer's check is the unlock password: it is typed in the same step as the tap. */
   passwordCheck?: boolean;
+  /** Windows, unlock by Windows Hello on: the tap is confirmed with Windows Hello in place of the typed password (the password below it). */
+  hello?: ReturnType<typeof useHelloChoice>;
   onCancel: () => void;
   onDone: () => void;
 }
@@ -70,6 +74,7 @@ export interface AddPhoneScreenProps {
 export function AddPhoneScreen(p: AddPhoneScreenProps) {
   const { view, busy, error, loading } = p.state;
   const pw = usePasswordInput();
+  const byHello = p.passwordCheck === true && p.hello?.hello === true;
   const err = error && <Notice kind="error">{error}</Notice>;
   if (view.flow !== 'admit') {
     return (
@@ -106,8 +111,9 @@ export function AddPhoneScreen(p: AddPhoneScreenProps) {
           {err}
           <div data-testid="other-ready"><Notice kind="success">{PT.otherReady}</Notice></div>
           <p>{PT.addPhoneChooseBody}</p>
-          {p.passwordCheck && <PasswordField id="addphone-password" value={pw.value} onChange={pw.set} hint={PW.addPhoneHint} disabled={busy} />}
-          <CodeChoices codes={view.codes} onChoose={c => p.onChoose(c, p.passwordCheck ? pw.take() : undefined)} disabled={busy || (p.passwordCheck === true && !pw.value)} />
+          {p.passwordCheck && !byHello && <PasswordField id="addphone-password" value={pw.value} onChange={pw.set} hint={PW.addPhoneHint} disabled={busy} />}
+          {p.passwordCheck && p.hello && <HelloSwitch choice={p.hello} disabled={busy} />}
+          <CodeChoices codes={view.codes} onChoose={c => p.onChoose(c, p.passwordCheck ? (byHello ? WITH_HELLO : pw.take()) : undefined)} disabled={busy || (p.passwordCheck === true && !byHello && !pw.value)} />
           <p>{PT.addPhoneListTitle}</p>
           <DeviceList rows={view.rows} nowSeconds={p.nowSeconds} />
           <button type="button" className="btn btn-ghost btn-full" onClick={p.onCancel} disabled={busy}>{PT.cancel}</button>
@@ -145,7 +151,7 @@ export interface AddComputerScreenProps {
   state: PairingUiState;
   nowSeconds: number;
   onStart: () => void;
-  onConfirm: (label: string, password?: string) => void;
+  onConfirm: (label: string, secret?: CheckSecret) => void;
   /** The join will make a password check key here: the unlock password is typed with the name. */
   passwordCheck?: boolean;
   onCancel: () => void;

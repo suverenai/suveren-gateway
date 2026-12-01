@@ -6,18 +6,28 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useSSEEvent } from '../../contexts/EventSourceContext';
 import { Notice, useDriver } from './DeviceScreen';
 import { PasswordField, usePasswordInput } from './PasswordField';
+import { HelloSwitch, useHelloChoice } from './HelloChoice';
+import { WITH_HELLO, type CheckSecret } from '../../lib/check-secret';
+import type { CheckModes } from '../../lib/check-modes';
 import { useCheckModes } from '../../lib/use-check-modes';
 
-export function IdentityResetNotice({ state, nowSeconds, onCancel, passwordCheck }: { state: ResetState; nowSeconds: number; onCancel: (password?: string) => void; passwordCheck?: boolean }) {
+export function IdentityResetNotice({ state, nowSeconds, onCancel, passwordCheck, modes }: {
+  state: ResetState; nowSeconds: number; onCancel: (password?: CheckSecret) => void; passwordCheck?: boolean;
+  /** What the gateway says about how this computer checks: Windows Hello in place of the typed password comes only from it. */
+  modes?: CheckModes;
+}) {
   const pw = usePasswordInput();
+  // Windows, unlock by Windows Hello on: Windows Hello in place of the typed password, the password below it.
+  const hello = useHelloChoice(passwordCheck ? modes : undefined);
   if (state.cancelled && !state.pending) return <Notice kind="success">{T.identityResetCancelled}</Notice>;
   if (!state.pending) return null;
   return (
     <div className="alert alert-error identity-reset-banner" role="alert">
       <span>{identityResetText(state.pending.effectiveAt, nowSeconds)}</span>
       {state.error && <span>{state.error}</span>}
-      {passwordCheck && <PasswordField id="reset-cancel-password" value={pw.value} onChange={pw.set} hint={PW.cancelResetHint} disabled={state.busy} />}
-      <button className="btn btn-primary btn-sm" onClick={() => onCancel(passwordCheck ? pw.take() : undefined)} disabled={state.busy || (passwordCheck === true && !pw.value)}>
+      {passwordCheck && !hello.hello && <PasswordField id="reset-cancel-password" value={pw.value} onChange={pw.set} hint={PW.cancelResetHint} disabled={state.busy} />}
+      {passwordCheck && <HelloSwitch choice={hello} disabled={state.busy} />}
+      <button className="btn btn-primary btn-sm" onClick={() => onCancel(passwordCheck ? (hello.hello ? WITH_HELLO : pw.take()) : undefined)} disabled={state.busy || (passwordCheck === true && !hello.hello && !pw.value)}>
         {state.busy ? DRAFT.cancelling : T.identityResetCancel}
       </button>
     </div>
@@ -44,5 +54,5 @@ export function IdentityResetBanner({ client = deviceClient }: { client?: Device
   useSSEEvent('identity-reset-cleared', () => { if (active) void driver.refresh(); });
 
   if (!active) return null;
-  return <IdentityResetNotice state={state} nowSeconds={now} passwordCheck={modes?.checkWith === 'password'} onCancel={pw => void driver.cancel(pw)} />;
+  return <IdentityResetNotice state={state} nowSeconds={now} passwordCheck={modes?.checkWith === 'password'} modes={modes} onCancel={pw => void driver.cancel(pw)} />;
 }

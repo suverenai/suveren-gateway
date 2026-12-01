@@ -6,6 +6,7 @@ import { canAddCheckKey, checkModesOf, passwordChoiceOf } from '../../lib/check-
 import { PT } from '../../lib/pairing-texts';
 import { useAuth } from '../../contexts/AuthContext';
 import { Notice } from '@suveren/approval-card/components/DeviceFrame';
+import { TouchIdHelperNotice } from './TouchIdHelperNotice';
 
 /**
  * Settings: this computer's device keys. With the switch on there is always a way to the next step:
@@ -39,6 +40,7 @@ export function DeviceKeysCard() {
           <div><h3 className="ob-title">{T.nameTitle}</h3></div>
           <div className="ob-btns"><Link className="ob-btn is-solid" to="/device-setup">{T.nameTitle}</Link></div>
         </div>
+        <TouchIdHelperNotice />
         <TouchUnlockSection />
       </article>
     );
@@ -47,6 +49,7 @@ export function DeviceKeysCard() {
   return (
     <article className="ob-card su-card" data-testid="device-keys-card">
       {/* DEC-96: the card is about devices first (it was titled only "Master code"); Devices also has its own menu entry. */}
+      <TouchIdHelperNotice />
       <AddCheckKeySection />
       <div className="ob-part su-row">
         <div>

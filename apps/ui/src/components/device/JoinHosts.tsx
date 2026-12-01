@@ -5,6 +5,8 @@ import { useCheckModes } from '../../lib/use-check-modes';
 import { teamRefusalText } from '../../lib/give-error-text';
 import { PW } from '../../lib/device-texts';
 import { PasswordField, usePasswordInput } from './PasswordField';
+import { HelloSwitch, useHelloChoice } from './HelloChoice';
+import { WITH_HELLO, type CheckSecret } from '../../lib/check-secret';
 
 /** What the screen does with a check answer: the same for both sides. */
 function afterCheck(r: JoinResult<JoinCheck>): JoinState {
@@ -34,7 +36,10 @@ export function JoinMemberHost({ teamId, teamName, adminName, memberName, api = 
   const [loadError, setLoadError] = useState<string | null>(null);
   const locked = useRef(false);
   // A computer without Touch ID signs the anchor with the unlock password typed again.
-  const byPassword = useCheckModes()?.checkWith === 'password';
+  const modes = useCheckModes();
+  const byPassword = modes?.checkWith === 'password';
+  // Windows, unlock by Windows Hello on: Windows Hello in place of the typed password, the password below it.
+  const hello = useHelloChoice(modes);
   const pw = usePasswordInput();
 
   const lock = useCallback(() => { if (!locked.current) { locked.current = true; onLocked(); } }, [onLocked]);
@@ -64,10 +69,10 @@ export function JoinMemberHost({ teamId, teamName, adminName, memberName, api = 
     if (next.phase === 'matched' || next.phase === 'locked') setTyped('');
   };
   const sign = async () => {
-    const typed = byPassword ? pw.take() : undefined;   // cleared whether it works or not
+    const typed = byPassword ? (hello.hello ? WITH_HELLO : pw.take()) : undefined;   // a typed one is cleared whether it works or not
     if (byPassword && !typed) { setState({ phase: 'error', text: PW.required, matched: true }); return; }
     setState({ phase: 'touch' });
-    const r = await (api.anchor as (teamId: string, password?: string) => ReturnType<MemberJoinApi['anchor']>)(teamId, typed);
+    const r = await (api.anchor as (teamId: string, password?: CheckSecret) => ReturnType<MemberJoinApi['anchor']>)(teamId, typed);
     // A refused password keeps the matched step with its words, so it can be typed again.
     setState(r.ok ? { phase: 'waiting' } : { phase: 'error', text: teamRefusalText(r, c => joinErrorText(c)), matched: r.code !== 'not_compared' });
   };
@@ -75,9 +80,12 @@ export function JoinMemberHost({ teamId, teamName, adminName, memberName, api = 
   return (
     <>
       {byPassword && (state.phase === 'matched' || state.phase === 'touch' || (state.phase === 'error' && state.matched === true)) && (
-        <PasswordField id="join-member-password" value={pw.value} onChange={pw.set} hint={PW.teamHint} disabled={state.phase === 'touch'} />
+        <>
+          {!hello.hello && <PasswordField id="join-member-password" value={pw.value} onChange={pw.set} hint={PW.teamHint} disabled={state.phase === 'touch'} />}
+          <HelloSwitch choice={hello} disabled={state.phase === 'touch'} />
+        </>
       )}
-      <JoinCompare role="member" byPassword={byPassword} facts={{ memberName: memberName ?? '', adminName: admin, teamName, yourCode }} state={state}
+      <JoinCompare role="member" byPassword={byPassword && !hello.hello} facts={{ memberName: memberName ?? '', adminName: admin, teamName, yourCode }} state={state}
         typed={typed} onType={setTyped} onCheck={() => void check()} onSign={() => void sign()} />
     </>
   );
@@ -91,7 +99,10 @@ function AdminRequestRow({ teamId, teamName, yourCode, request, api, onChanged, 
   const [typed, setTyped] = useState('');
   const [state, setState] = useState<JoinState>(request.triesLeft === 0 && request.hasDid ? { phase: 'locked' } : request.compared ? { phase: 'matched' } : { phase: 'compare' });
   const name = request.memberName;
-  const byPassword = useCheckModes()?.checkWith === 'password';
+  const modes = useCheckModes();
+  const byPassword = modes?.checkWith === 'password';
+  // Windows, unlock by Windows Hello on: Windows Hello in place of the typed password, the password below it.
+  const hello = useHelloChoice(modes);
   const pw = usePasswordInput();
 
   if (!request.hasDid) {
@@ -112,10 +123,10 @@ function AdminRequestRow({ teamId, teamName, yourCode, request, api, onChanged, 
     if (next.phase === 'matched') { setTyped(''); onChanged(); }
   };
   const add = async () => {
-    const password = byPassword ? pw.take() : undefined;   // cleared whether it works or not
+    const password = byPassword ? (hello.hello ? WITH_HELLO : pw.take()) : undefined;   // a typed one is cleared whether it works or not
     if (byPassword && !password) { setState({ phase: 'error', text: PW.required, matched: true }); return; }
     setState({ phase: 'touch' });
-    const r = await (api.add as (teamId: string, userId: string, password?: string) => ReturnType<AdminJoinApi['add']>)(teamId, request.userId, password);
+    const r = await (api.add as (teamId: string, userId: string, password?: CheckSecret) => ReturnType<AdminJoinApi['add']>)(teamId, request.userId, password);
     if (r.ok) { setState({ phase: 'done' }); onAdded(name); onChanged(); return; }
     setState({ phase: 'error', text: teamRefusalText(r, c => joinErrorText(c, name)), matched: r.code !== 'not_compared' });
     onChanged();
@@ -123,9 +134,12 @@ function AdminRequestRow({ teamId, teamName, yourCode, request, api, onChanged, 
   return (
     <>
       {byPassword && (state.phase === 'matched' || state.phase === 'touch' || (state.phase === 'error' && state.matched === true)) && (
-        <PasswordField id={`join-admin-password-${request.userId}`} value={pw.value} onChange={pw.set} hint={PW.teamHint} disabled={state.phase === 'touch'} />
+        <>
+          {!hello.hello && <PasswordField id={`join-admin-password-${request.userId}`} value={pw.value} onChange={pw.set} hint={PW.teamHint} disabled={state.phase === 'touch'} />}
+          <HelloSwitch choice={hello} disabled={state.phase === 'touch'} />
+        </>
       )}
-      <JoinCompare role="admin" byPassword={byPassword} facts={{ memberName: name, adminName: '', teamName, yourCode, anchor: request.anchor }} state={state}
+      <JoinCompare role="admin" byPassword={byPassword && !hello.hello} facts={{ memberName: name, adminName: '', teamName, yourCode, anchor: request.anchor }} state={state}
         typed={typed} onType={setTyped} onCheck={() => void check()} onSign={() => void add()} />
     </>
   );

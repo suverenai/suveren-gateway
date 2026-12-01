@@ -21,6 +21,8 @@ on:
   pull_request:
     paths:
       - 'bundle/windows/**'
+      - 'bundle/lib/helper-check.mjs'
+      - 'packages/unlock-helper/windows/**'
       - '.github/workflows/publish-windows.yml'
   workflow_dispatch:
 
@@ -51,16 +53,41 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/unlock-helper/windows/go.mod
+          cache-dependency-path: packages/unlock-helper/windows/go.sum
+
       - name: Install workspace deps
         run: pnpm install --frozen-lockfile
 
       - name: Build apps
         run: pnpm build
 
+      # The unlock helper (Windows Hello, packages/unlock-helper/DESIGN.md 8.2), release build, x64 and arm64.
+      # bundle/build.mjs --with-windows-helper refuses a debug build or a Route A (TPM provider) build.
+      - name: Build the Windows unlock helper
+        working-directory: packages/unlock-helper/windows
+        run: node build.mjs dist
+
       - name: Assemble bundle
-        run: node bundle/build.mjs
+        run: node bundle/build.mjs --with-windows-helper
         env:
           HAP_PROFILES_SRC: ${{ github.workspace }}\.hap-profiles
+
+      - name: The helper is in the bundle, with its hash lists
+        shell: pwsh
+        run: |
+          foreach ($arch in @('x64', 'arm64')) {
+            $exe = "bundle\dist\helper\windows-$arch\suveren-unlock-helper.exe"
+            $list = "bundle\dist\dist\control-plane\helper-manifest-windows-$arch.json"
+            if (-not (Test-Path $exe)) { throw "missing: $exe" }
+            if (-not (Test-Path $list)) { throw "missing: $list" }
+            $want = (Get-Content $list -Raw | ConvertFrom-Json).files.'suveren-unlock-helper.exe'
+            $have = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
+            if ($want -ne $have) { throw "$exe does not match $list" }
+            Write-Host "$arch helper ok: $have"
+          }
 
       - name: Install bundle runtime deps
         working-directory: bundle/dist
@@ -215,6 +242,9 @@ jobs:
           Copy-Item bundle\windows\launcher.cmd kit\launcher.cmd
           Copy-Item bundle\windows\build-signed.ps1 kit\build-signed.ps1
           Copy-Item bundle\windows\stage-msi.ps1 kit\stage-msi.ps1
+          # The helper's hash lists as shipped (unsigned), for the control in the installed-helper check below.
+          New-Item -ItemType Directory -Force kit\payload-unsigned-lists | Out-Null
+          Copy-Item kit\payload\gateway\dist\control-plane\helper-manifest-windows-*.json kit\payload-unsigned-lists\
 
       - name: Create a self-signed code-signing certificate and trust it on THIS runner only
         id: cert
@@ -288,6 +318,41 @@ jobs:
 
           if ($failed) { throw "one or more signtool verify checks failed" }
           Write-Host "All signed files verified against the test certificate."
+
+      # The unlock helper is re-signed by IT's certificate, which changes the file: build-signed.ps1 writes its hash lists
+      # again, so the installed gateway does not report helper_modified. Checked on the INSTALLED files, the way the gateway
+      # checks them before it starts the helper (lib/platform-helper.ts verifyHelperFiles): every helper's SHA-256 equals its
+      # list, the helper carries the test signature, and the list really changed (the unsigned payload's list would not match).
+      - name: Install the signed msi and check the installed unlock helper against its hash lists
+        shell: pwsh
+        run: |
+          $msi = Join-Path (Resolve-Path kit\out) 'suveren-gateway.msi'
+          $log = "$env:RUNNER_TEMP\kit-install.log"
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart /l*v `"$log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content $log; throw "msiexec /i exited $($p.ExitCode)" }
+          $root = "$env:LOCALAPPDATA\Programs\Suveren\gateway"
+          foreach ($arch in @('x64', 'arm64')) {
+            $exe = "$root\helper\windows-$arch\suveren-unlock-helper.exe"
+            $list = "$root\dist\control-plane\helper-manifest-windows-$arch.json"
+            if (-not (Test-Path $exe)) { throw "the installed gateway has no helper: $exe" }
+            if (-not (Test-Path $list)) { throw "the installed gateway has no hash list: $list" }
+            $want = (Get-Content $list -Raw | ConvertFrom-Json).files.'suveren-unlock-helper.exe'
+            $have = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
+            if ($want -ne $have) { throw "helper_modified: the installed $arch helper ($have) does not match its list ($want)" }
+            $sig = Get-AuthenticodeSignature $exe
+            if ($sig.Status -ne 'Valid') { throw "the installed $arch helper is not signed by the test certificate: $($sig.Status)" }
+            $unsigned = (Get-Content "kit\payload-unsigned-lists\helper-manifest-windows-$arch.json" -Raw | ConvertFrom-Json).files.'suveren-unlock-helper.exe'
+            if ($unsigned -eq $have) { throw "control failed: the unsigned list already matches the signed helper, so this check proves nothing" }
+            Write-Host "$arch helper: signed, matches its rewritten list ($have; unsigned was $unsigned)"
+          }
+
+      - name: Uninstall the kit's msi
+        if: always()
+        shell: pwsh
+        run: |
+          $msi = Join-Path (Resolve-Path kit\out) 'suveren-gateway.msi'
+          if (Test-Path $msi) { Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart" -Wait | Out-Null }
+          Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*gateway\server.js*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
       - name: SHA256SUMS present and non-empty
         shell: pwsh

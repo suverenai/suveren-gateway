@@ -19,6 +19,7 @@ import { useDeviceChain } from './use-device-chain';
 import { useGive, type GiveRequest } from './use-give';
 import { useCheckModes } from './use-check-modes';
 import { GivePasswordFooter } from '../components/device/GivePasswordFooter';
+import { WITH_HELLO } from './check-secret';
 
 /** The give request for an AI proposal's arguments, as the give page would send it for the same values. Null when it cannot be built. */
 export async function giveRequestFromProposal(args: Record<string, unknown>, team: { groupId: string; isPersonal: boolean }): Promise<GiveRequest | null> {
@@ -71,15 +72,19 @@ export function useCardMandateGive(proposal: { id: string; tool: string }, args:
   // A computer without Touch ID gives by typing the unlock password again: the footer asks for it, nothing starts by itself.
   const modes = useCheckModes(undefined, chain);
   const byPassword = modes?.checkWith === 'password';
+  // Windows, unlock by Windows Hello on: "Give this mandate" asks Windows Hello at once, as Touch ID does; the password stays the choice
+  // in the footer (after a cancel too).
+  const hello = byPassword && modes?.presenceForPassword === true;
   // Pressed before the plan was checked: the give starts the moment it is (never a silent click, never a give of an unchecked plan).
   const fired = useRef(false);
   useEffect(() => {
-    if (!started || fired.current || !driver.prepared || modes === undefined || byPassword) return;
+    if (!started || fired.current || !driver.prepared || modes === undefined || (byPassword && !hello)) return;
     fired.current = true;
     if (driver.phoneOffered) void driver.giveOnPhone();
+    else if (hello) void driver.give(WITH_HELLO);
     else void driver.give();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [started, driver.prepared, modes, byPassword]);
+  }, [started, driver.prepared, modes, byPassword, hello]);
   if (!chain || !args) return null;
 
   const onPhone = driver.phoneOffered || driver.phoneGive.s !== 'offered';
@@ -112,6 +117,8 @@ export function useCardMandateGive(proposal: { id: string; tool: string }, args:
         onGive: pw => { void driver.give(pw); },
         onBack: back,
         onClose: o.onClose,
+        // Windows, unlock by Windows Hello on: Windows Hello first, the password as the choice below it (owner decision 2026-11-30).
+        helloOffered: modes?.presenceForPassword === true,
       })
     : createElement(GiveTouchFooter, {
         view: !driver.prepared ? { s: 'touch' } : driver.touchView,
@@ -120,6 +127,7 @@ export function useCardMandateGive(proposal: { id: string; tool: string }, args:
         onBack: back,
         onClose: o.onClose,
       });
-  const via = driver.prepared && !byPassword ? (driver.phoneOffered ? 'phone' as const : 'touch' as const) : null;
-  return { start, active, footer, problem, via };
+  const via = driver.prepared && (!byPassword || hello) ? (driver.phoneOffered ? 'phone' as const : 'touch' as const) : null;
+  const keepsCard = byPassword && !onPhone && !driver.givenId && !!driver.prepared && driver.touchView.s === 'offered';
+  return { start, active, footer, problem, via, keepsCard };
 }

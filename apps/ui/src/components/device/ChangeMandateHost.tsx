@@ -6,6 +6,8 @@ import { useCheckModes } from '../../lib/use-check-modes';
 import { isPasswordRefusal, passwordRefusalText } from '../../lib/give-error-text';
 import { PW } from '../../lib/device-texts';
 import { PasswordField, usePasswordInput } from './PasswordField';
+import { HelloSwitch, useHelloChoice } from './HelloChoice';
+import { WITH_HELLO, type CheckSecret } from '../../lib/check-secret';
 import { afterPoll, afterRefusal, waitExpired, GIVE_PHONE_POLL_MS, type GivePhoneState } from '../../lib/give-on-phone-flow';
 
 /**
@@ -33,13 +35,16 @@ export function ChangeMandateHost({ authorizationId, changes, onChanged, onClose
   // A computer without Touch ID signs the change by the unlock password typed again; a refusal keeps the review, so it can be retyped.
   const modes = useCheckModes();
   const byPassword = modes?.checkWith === 'password';
+  // Windows, unlock by Windows Hello on: Windows Hello in place of the typed password, the password below it.
+  const hello = useHelloChoice(modes);
   const pw = usePasswordInput();
   const [pwError, setPwError] = useState('');
   const change = async () => {
     if (!prepared) return;
     setPwError('');
-    let typed: string | undefined;
-    if (byPassword) {
+    let typed: CheckSecret | undefined;
+    if (byPassword && hello.hello) typed = WITH_HELLO;
+    else if (byPassword) {
       typed = pw.take();   // cleared whether it works or not
       if (!typed) { setPwError(PW.required); return; }
     }
@@ -79,11 +84,12 @@ export function ChangeMandateHost({ authorizationId, changes, onChanged, onClose
         {byPassword && prepared && phone === null && state.phase !== 'done' && (
           <div className="card" data-testid="change-password" style={{ marginBottom: '0.75rem' }}>
             {pwError && <p role="alert" data-testid="change-password-error" className="msg-error">{pwError}</p>}
-            <PasswordField id="change-password" value={pw.value} onChange={pw.set} hint={PW.changeHint} disabled={state.phase === 'busy'} />
+            {!hello.hello && <PasswordField id="change-password" value={pw.value} onChange={pw.set} hint={PW.changeHint} disabled={state.phase === 'busy'} />}
+            <HelloSwitch choice={hello} disabled={state.phase === 'busy'} />
           </div>
         )}
         {phone?.s === 'given' ? null : prepared
-          ? <ChangeMandate profileName={prepared.profileName} diff={prepared.diff} team={teamDiff(prepared.before, prepared.after)} state={state} onChange={() => void change()} onCancel={onClose} byPassword={byPassword} />
+          ? <ChangeMandate profileName={prepared.profileName} diff={prepared.diff} team={teamDiff(prepared.before, prepared.after)} state={state} onChange={() => void change()} onCancel={onClose} byPassword={byPassword && !hello.hello} />
           : state.phase === 'error'
             ? <div className="card"><p role="alert" className="msg-error">{changeErrorText(state.code)}</p><button type="button" className="btn btn-ghost" onClick={onClose}>{S13.changeCancel}</button></div>
             : <p>…</p>}

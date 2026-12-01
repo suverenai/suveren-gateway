@@ -27,7 +27,7 @@ import { DeviceSignin, type AsKeyCheck, type DeviceSession } from '../lib/device
 import { DeviceSetup } from '../lib/device-setup';
 import type { AsFetchPinning } from '../lib/as-tls-pin';
 import { PlatformHelper, unlockKeyService } from '../lib/platform-helper';
-import { CheckKeyStore, PlatformChecks, platformGate } from '../lib/platform-checks';
+import { CheckKeyStore, PlatformChecks, platformGate, platformPresence } from '../lib/platform-checks';
 import { createPlatformRouter } from './platform';
 import { createDeviceRecoveryRouter, createRecoveryCallbackRouter } from './device-recovery';
 import { DeviceRecovery } from '../lib/device-recovery';
@@ -149,8 +149,15 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
   // One PlatformChecks for set-up, the confirmation route and the turn-on/off gate: they share what the helper last said about the key.
   // A computer without Touch ID gets the password check key: it signs only with the unlock password, checked by the vault under
   // the SAME limiter as the unlock (owner decision 2026-11-30; lib/password-check.ts).
+  // Windows (owner decision 2026-11-30): where unlock by Windows Hello is on, a fresh Windows Hello unwrap may stand in for the
+  // typed password at a check (lib/platform-checks.ts platformPresence), under the platform unlock's own limiter.
+  const platformLimiter = new UnlockLimiter();
   const checks = o.platform
-    ? new PlatformChecks(o.platform.host, { verifyPassword: (pw) => o.vault.verifyPassword(pw), limiter: o.limiter })
+    ? new PlatformChecks(
+      o.platform.host,
+      { verifyPassword: (pw) => o.vault.verifyPassword(pw), limiter: o.limiter },
+      platformPresence({ vault: o.vault, osPlatform: () => o.platform!.host.osPlatform, limiter: platformLimiter }),
+    )
     : undefined;
   if (o.device) {
     const store = new DeviceChainStore(o.vault);
@@ -242,7 +249,7 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
     app.use('/auth', json, createPlatformRouter({
       vault: o.vault,
       pageSession: o.pageSession,
-      limiter: new UnlockLimiter(),
+      limiter: platformLimiter,
       confirmations: o.confirmations,
       host: o.platform.host,
       checks,

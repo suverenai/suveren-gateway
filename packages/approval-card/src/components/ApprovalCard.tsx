@@ -237,7 +237,7 @@ export function ApprovalCard({
   const giveProblem = hostGive?.active ? hostGive.problem : null;
   // A result that stays (refused, or not known) is not a stamp over the card: it sits on top of the card, the card below it,
   // and one full-width button is pinned at the bottom (UI review, DEC-88).
-  const staysOnCard = (phase.t === 'done' && (outcome === 'refused' || outcome === 'unknown')) || !!(hostGive?.active && hostGive.problem);
+  const staysOnCard = (phase.t === 'done' && (outcome === 'refused' || outcome === 'unknown')) || !!(hostGive?.active && (hostGive.problem || hostGive.keepsCard));
   const [checking, setChecking] = useState(false);
   const checkAgain = () => {
     if (checking) return;

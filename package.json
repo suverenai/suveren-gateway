@@ -1,6 +1,6 @@
 {
   "name": "suveren-gateway",
-  "version": "0.48.0",
+  "version": "0.49.0",
   "private": true,
   "pnpm": {
     "onlyBuiltDependencies": [
@@ -8,7 +8,8 @@
     ],
     "overrides": {
       "@hono/node-server": "^1.19.15",
-      "tinypool": "^2.1.2"
+      "tinypool": "^2.1.2",
+      "cross-spawn": "7.1.2"
     }
   },
   "scripts": {
@@ -20,7 +21,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "react-router-dom": "^7.18.4"
+    "react-router-dom": "^7.18.5"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0"

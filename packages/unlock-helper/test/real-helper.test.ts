@@ -205,16 +205,16 @@ runCallerCheck('real helper refuses a caller that is not the gateway', () => {
   });
 });
 
-runWindows('real Windows helper, TPM backend, not yet measured', () => {
-  // Until Windows Hello prompting is measured on real hardware (DESIGN.md section 8), the TPM path
-  // says it has no secure hardware and refuses to make keys, so the gateway keeps the password.
-  it('reports no secure hardware and makes no keys', async () => {
+runWindows('real Windows helper, Windows Hello backend, on a computer without Windows Hello set up', () => {
+  // The CI runner has no Windows Hello PIN: the helper says so and makes no keys, so the gateway keeps the password.
+  // Windows Hello keys only ever unlock; the check key on Windows is the password check key (DESIGN.md section 8.2).
+  it('reports no secure hardware, makes no unlock key, and never makes a check key', async () => {
     const c = await start(['--allow-any-caller'], { SUVEREN_HELPER_NO_PROMPT: '1' });
     try {
       const info = await c.hello();
-      expect(info).toMatchObject({ platform: 'windows', secureHardware: false, backend: 'tpm-platform-crypto-unmeasured' });
+      expect(info).toMatchObject({ platform: 'windows', secureHardware: false, backend: 'windows-hello' });
       await expect(c.createWrapKey('user-presence')).rejects.toMatchObject({ code: 'no_secure_hardware' });
-      await expect(c.createCheckKey('user-presence')).rejects.toMatchObject({ code: 'no_secure_hardware' });
+      await expect(c.createCheckKey('user-presence')).rejects.toMatchObject({ code: 'no_biometry' });
     } finally { c.close(); }
   });
 });

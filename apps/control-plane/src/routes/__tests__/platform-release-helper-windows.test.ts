@@ -6,8 +6,8 @@
  * Runs only on 64-bit Windows with SUVEREN_WINDOWS_HELPER_RELEASE naming the output folder of build.mjs (the Windows CI
  * job sets it); otherwise skipped. What it shows on a real Windows machine: the helper's parent check (image path,
  * command line and environment of the parent, read from Windows) accepts the gateway's own plain node process, and
- * refuses any other. What it cannot show: Windows Hello. Until that is measured on real hardware the release helper
- * reports `tpm-platform-crypto-unmeasured` and no secure hardware, and the gateway keeps the password (DESIGN.md 8).
+ * refuses any other. What it cannot show: Windows Hello. A runner has no Hello PIN, so the release helper (Windows Hello
+ * keys, DESIGN.md 8.2) reports backend `windows-hello` and no secure hardware there, and the gateway keeps the password.
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import { cpSync, existsSync, appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -32,9 +32,7 @@ beforeAll(() => {
   if (r.status !== 0) throw new Error(`tsup failed: ${r.stderr}`);
   writeFileSync(join(gatewayDir, 'main.mjs'), `
     import { PlatformHelper, locateHelper } from './platform-helper.mjs';
-    // DEC-99 refuses every helper use on Windows; this S1-preparation test lifts that gate (test-only option) to
-    // keep proving the shipped helper's caller check on a real Windows runner.
-    const host = new PlatformHelper({ platform: 'darwin', locate: () => locateHelper({ here: process.argv[2], env: {} }) });
+    const host = new PlatformHelper({ locate: () => locateHelper({ here: process.argv[2], env: {} }) });
     console.log(JSON.stringify(await host.status()));
     host.close();`);
 }, 120_000);
@@ -56,10 +54,10 @@ const asGateway = (here: string) => {
 };
 
 run('the release Windows helper, started like the gateway starts it', () => {
-  it('is found, hashed, accepted as the gateway\'s helper, and says it has no secure hardware until Hello is measured', () => {
+  it('is found, hashed, accepted as the gateway\'s helper, and says it has no secure hardware on a runner without a Hello PIN', () => {
     const { here, folder } = install();
     const s = asGateway(here);
-    expect(s).toMatchObject({ available: false, reason: 'no_secure_hardware', platform: 'windows', backend: 'tpm-platform-crypto-unmeasured' });
+    expect(s).toMatchObject({ available: false, reason: 'no_secure_hardware', platform: 'windows', backend: 'windows-hello' });
     expect(existsSync(join(folder, WINDOWS_HELPER_CALLERS_FILE))).toBe(true);
   });
 

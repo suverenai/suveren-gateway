@@ -3,15 +3,18 @@
  * no screens. Mounted at /auth, behind SUVEREN_DEVICE_KEYS=on, and only where the control plane
  * was given the native helper (lib/platform-helper.ts):
  *
- *   GET  /auth/platform/status         is unlock by Touch ID enabled (no page session, starts nothing)
+ *   GET  /auth/platform/status         is unlock by Touch ID / Windows Hello enabled, and on which OS (`platform`: macos | windows
+ *                                      | null, from the gateway's own OS, so the page can name the right one; no page session, starts nothing)
  *   POST /auth/unlock/platform         unlock the vault with a touch and open a page session (PLATFORM_UNLOCK_OPENS_PAGE_SESSION, DEC-92)
  *   GET  /auth/platform/capabilities   what this computer can do (page session; starts the helper, no touch), incl. how its check
- *                                      is given (`checkWith`: touch | password | null) and what a new one would be (`newCheckWith`)
+ *                                      is given (`checkWith`: touch | password | null) and what a new one would be (`newCheckWith`), and
+ *                                      whether Windows Hello may stand in for the typed password at a check (`presenceForPassword`)
  *   POST /auth/platform/enable         { password } turn unlock by Touch ID on (page session; the password, a fresh check where there is
  *                                      a check key, and one touch for the test unwrap)
  *   POST /auth/platform/disable        { password } turn it off AND re-key the vault key (page session; the password, a fresh check)
  *   POST /auth/platform/check-key/reset  { password, recoveryCode } clear a check key the helper reported invalid (page session)
- *   POST /auth/confirm/check           confirm ONE change request with the check key (page session; one touch)
+ *   POST /auth/confirm/check           confirm ONE change request with the check key (page session; one touch); on Windows with the
+ *                                      password check key, `{ withPlatform: true }` confirms it with Windows Hello instead of the password
  *
  * Every code is neutral; the messages are placeholders. The words the person reads are the maintainer's (O19).
  * No response and no log line carries a key, a wrap, a key blob or the helper's own message.
@@ -28,7 +31,7 @@ import type { DeviceChainStore } from '../lib/device-chain-store';
 import { deviceKeys } from '../lib/device-keys-lazy';
 import { pageSessionVerdict, type PageSessionDeps } from '../middleware/auth';
 import type { PlatformHelper } from '../lib/platform-helper';
-import { CheckError, isPasswordCheckKey, type CheckKeyStore, type PlatformChecks } from '../lib/platform-checks';
+import { CheckError, checkAuthFrom, isPasswordCheckKey, type CheckKeyStore, type PlatformChecks } from '../lib/platform-checks';
 
 /**
  * Does a Touch ID unlock also open a PAGE SESSION (the browser's way into the gateway's own routes)? YES.
@@ -57,6 +60,8 @@ export const PLATFORM_MESSAGES: Record<string, string> = {
   busy: 'Another Touch ID step is running.',
   vault_changed: 'The vault changed meanwhile. Try again.',
   wrap_mismatch: 'Touch ID did not open this vault. Use the password.',
+  hello_not_deterministic: 'Windows Hello does not work for the gateway on this computer. Nothing changed. Use your unlock password.',
+  platform_presence_unavailable: 'Windows Hello is not on for this gateway. Type your unlock password instead.',
   too_many_attempts: 'Too many attempts. Try again later.',
   wrong_password: 'Wrong password.',
   wrong_recovery_code: 'That is not this account\'s master code.',
@@ -77,11 +82,12 @@ export const PLATFORM_MESSAGES: Record<string, string> = {
 
 const HELPER_STATUS: Record<string, number> = {
   user_cancelled: 409, auth_failed: 401, check_invalid: 502, biometry_locked: 409, no_biometry: 409, interaction_required: 409,
-  key_invalid: 409, unwrap_failed: 409, no_secure_hardware: 409,
+  key_invalid: 409, unwrap_failed: 409, no_secure_hardware: 409, hello_not_deterministic: 409,
 };
 const HELPER_CODE: Record<string, string> = {
   user_cancelled: 'cancelled', check_invalid: 'check_invalid', auth_failed: 'not_recognised', biometry_locked: 'biometry_locked', no_biometry: 'no_biometry',
   interaction_required: 'interaction_required', key_invalid: 'key_invalid', unwrap_failed: 'wrap_mismatch', no_secure_hardware: 'helper_unavailable',
+  hello_not_deterministic: 'hello_not_deterministic',
 };
 
 /** Why there is no usable helper here (lib/platform-helper.ts HelperUnavailable): the password path is the answer. */
@@ -154,7 +160,9 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
 
   router.get('/platform/status', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true, unlockEnabled: vault.hasPlatformUnlock() });
+    // `platform`: the OS this gateway runs on (never the browser's user agent), so the page says "Touch ID" or "Windows Hello".
+    const os = host.osPlatform;
+    res.json({ ok: true, unlockEnabled: vault.hasPlatformUnlock(), platform: os === 'darwin' ? 'macos' : os === 'win32' ? 'windows' : null });
   });
 
   router.post('/unlock/platform', sameOrigin, async (_req, res) => {
@@ -194,7 +202,7 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
     // `checkKey`: a TOUCH ID check key (unchanged meaning). `checkWith`: how this computer's check is given now (null: none).
     // `newCheckWith`: what a check key made here now would be (null: none can be made now). `passwordChoice`: an Apple silicon Mac
     // whose helper says it has no Touch ID now: the page may OFFER the password check key; it is made only when the person picks it.
-    res.json({ ok: true, ...s, unlockEnabled: vault.hasPlatformUnlock(), checkKey: checkStore.hasTouch(), checkWith: checkStore.kind(), newCheckWith: await checks.kindForNew(), passwordChoice: await checks.passwordChoice() });
+    res.json({ ok: true, ...s, unlockEnabled: vault.hasPlatformUnlock(), checkKey: checkStore.hasTouch(), checkWith: checkStore.kind(), newCheckWith: await checks.kindForNew(), passwordChoice: await checks.passwordChoice(), presenceForPassword: checks.presenceForPassword() });
   });
 
   const withPassword = async (req: Request, res: Response, go: (password: string) => Promise<void>): Promise<void> => {
@@ -276,9 +284,25 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
     try {
       let key;
       try { key = checkStore.read(); } catch { fail(res, 500, 'bad_request'); return; }
-      // The password check key confirms through the password route (/auth/confirm): this route is the touch.
-      if (!key || isPasswordCheckKey(key)) { fail(res, 409, 'no_check_key'); return; }
+      if (!key) { fail(res, 409, 'no_check_key'); return; }
       const sessionId = sessionIdOf(req);
+      if (isPasswordCheckKey(key)) {
+        // The password check key confirms through the password route (/auth/confirm). On Windows, where unlock by Windows Hello is
+        // on, `withPlatform: true` confirms here with Windows Hello instead of the typed password (owner decision 2026-11-30): the
+        // same confirmation the password gives, after a fresh Hello unwrap of the vault key (lib/platform-checks.ts platformPresence).
+        if (checkAuthFrom(req.body)?.withPlatform !== true) { fail(res, 409, 'no_check_key'); return; }
+        if (!confirmations.openRequest(sessionId, requestId)) { fail(res, 404, 'request_unknown'); return; }
+        try { await checks.confirmPresence(); } catch (err) {
+          if (err instanceof CheckError && err.code === 'too_many_attempts') { fail(res, 429, 'too_many_attempts', { retryAfterSeconds: err.retryAfterSeconds }); return; }
+          if (err instanceof CheckError && err.code === 'platform_presence_unavailable') { fail(res, 409, 'platform_presence_unavailable'); return; }
+          refusal(res, err);
+          return;
+        }
+        if (!confirmations.confirm(sessionId, requestId, 'password')) { fail(res, 404, 'request_unknown'); return; }
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true, confirmation: requestId });
+        return;
+      }
       const request = confirmations.openRequest(sessionId, requestId);
       if (!request) { fail(res, 404, 'request_unknown'); return; }
       try {

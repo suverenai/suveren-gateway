@@ -45,12 +45,15 @@ export function checkHelperBuild(dir) {
 }
 
 export const WINDOWS_ARCHS = ['x64', 'arm64'];
-/** The capability string only the shipped-off (unmeasured) Windows build carries (tpm_windows.go). */
-export const UNMEASURED_MARKER = 'tpm-platform-crypto-unmeasured';
+/** A string only the Windows Hello build carries (hello.go, the HKDF info of the unlock wrap behind Windows Hello). */
+export const HELLO_MARKER = 'suveren-hello-wrap-v1|';
+/** Strings of builds that must never ship: Route A (the TPM Platform Crypto Provider, which showed a per-key password dialog, not Windows Hello), and its switched-off form. */
+export const ROUTE_A_MARKERS = ['tpm-platform-crypto'];
 
 /**
  * Checks a folder made by packages/unlock-helper/windows/build.mjs: for each architecture the .exe and its hash list
- * are there, the .exe matches the list, and it is a release build. Returns a list of problems (empty: fine).
+ * are there, the .exe matches the list, and it is a release build of the Windows Hello helper. Returns a list of problems
+ * (empty: fine).
  */
 export function checkWindowsHelperBuild(dir) {
   const problems = [];
@@ -64,9 +67,10 @@ export function checkWindowsHelperBuild(dir) {
     const bytes = readFileSync(exe);
     const found = debugMarkersIn(bytes);
     if (found.length) problems.push(`${exe} is a DEBUG helper (it contains ${found.join(', ')}). Only a release build may ship: run build.mjs without CONFIG=debug.`);
-    // DEC-99 / DESIGN.md section 8: until Windows Hello is measured on a real machine, only the build that reports
-    // "no secure hardware" may ship. A `-tags hellomeasured` build lacks this marker and is refused here.
-    if (!bytes.includes(Buffer.from(UNMEASURED_MARKER))) problems.push(`${exe} is not the unmeasured build (it lacks "${UNMEASURED_MARKER}"). Windows Hello is not verified yet (DEC-99): build without -tags hellomeasured.`);
+    // DESIGN.md section 8.2: only the Windows Hello build (KeyCredentialManager) ships. Route A (the TPM provider, measured
+    // on Windows 11: a per-key password dialog, not Windows Hello) is refused, and so is any build without the Hello code.
+    if (!bytes.includes(Buffer.from(HELLO_MARKER))) problems.push(`${exe} is not the Windows Hello build (it lacks "${HELLO_MARKER}"). Rebuild with packages/unlock-helper/windows/build.mjs.`);
+    for (const m of ROUTE_A_MARKERS) if (bytes.includes(Buffer.from(m))) problems.push(`${exe} is a TPM Platform Crypto Provider build (it contains "${m}"): that route shows a password dialog, not Windows Hello, and must not ship.`);
     let manifest;
     try { manifest = JSON.parse(readFileSync(manifestPath, 'utf8')); } catch { problems.push(`${manifestPath} is not readable.`); continue; }
     const files = manifest?.files;

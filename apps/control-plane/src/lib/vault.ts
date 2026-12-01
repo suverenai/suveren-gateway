@@ -769,6 +769,9 @@ export class Vault {
     }
   }
 
+  /** Is a platform prompt (Touch ID / Windows Hello) open right now? Starts nothing. */
+  isPlatformBusy(): boolean { return this.platformBusy; }
+
   /** Is this the key Touch ID opens? One touch. For the case that the vault is unlocked already and a session is asked for (see routes/platform.ts). */
   async verifyWithPlatform(): Promise<void> {
     const service = this.platform;
@@ -777,12 +780,16 @@ export class Vault {
     if (!current) throw new PlatformUnlockError('locked');
     const header = this.readPlatformHeader();
     if (!header) throw new PlatformUnlockError('not_enabled');
+    // One platform prompt at a time across unlock, turning it on or off, and this check, so two prompts never stand side by side.
+    if (this.platformBusy) throw new PlatformUnlockError('busy');
+    this.platformBusy = true;
     let key: Buffer | null = null;
     try {
       try { key = await new PlatformUnsealProvider(service, header).deriveKey(); } catch (err) { throw helperFailure(err); }
       if (this.vaultKey !== current || key.length !== current.length || !timingSafeEqual(key, current)) throw new PlatformUnlockError('wrap_mismatch');
     } finally {
       key?.fill(0);
+      this.platformBusy = false;
     }
   }
 

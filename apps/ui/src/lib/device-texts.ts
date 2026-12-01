@@ -10,8 +10,9 @@
  */
 
 import { liveTexts } from '@suveren/approval-card/lib/as-host';
+import { onWindows } from '@suveren/approval-card/lib/platform-words';
 
-export const T = liveTexts({
+const T_BASE = liveTexts({
   // Screen 1: password
   passwordTitle: 'Set an unlock password', // 1
   passwordWhy: 'You type it when the gateway starts and to open this page. Without it, your connector logins (for example Gmail) stay locked.', // 2 (+ confusion note 2)
@@ -148,6 +149,17 @@ export const T = liveTexts({
   touchWindowRemove: (name: string): string => `remove the login of "${name}"`, // 79
 } as const);
 
+/** The Windows words (lib/platform-words.ts): on a Windows gateway Windows Hello unlocks, where a Mac has Touch ID. */
+const T_WINDOWS = liveTexts({
+  unlockTouchButton: 'Unlock with Windows Hello', // approved 2026-12-01
+  touchCancelled: 'Cancelled. Use Windows Hello again, or type your password.', // approved 2026-12-01
+  touchNotRecognised: 'Windows Hello did not recognise you. Try again, or type your password.', // approved 2026-12-01
+  touchLocked: 'Windows Hello is locked after too many tries. Type your unlock password here.', // approved 2026-12-01
+  touchCannot: 'Windows Hello cannot open the gateway right now. Type your password.', // approved 2026-12-01
+  touchNoAsk: 'Windows Hello could not ask you. Bring this window to the front and try again.', // approved 2026-12-01
+});
+export const T = onWindows(T_BASE, T_WINDOWS as unknown as Partial<typeof T_BASE>);
+
 /** The card of screen 5 (item 71) and the done line (item 75). */
 export function changeSentence(kind: 'replace' | 'remove', name: string): string {
   return kind === 'replace'
@@ -165,7 +177,7 @@ export function changeDone(kind: 'replace' | 'remove', name: string): string {
  * Texts the recommendation does not have: written in its style (what happened, then what to do, "Nothing
  * changed" only where it is true). Every one is listed in the hand-over report for the maintainer to confirm.
  */
-export const DRAFT = liveTexts({
+const DRAFT_BASE = liveTexts({
   connectChainExists: 'This account already has a device. Add this computer from a device you already have. Nothing changed.', // DRAFT (plan 20.18 point 6)
   loading: 'Loading…', // DRAFT
   connectWaitingWhat: 'Still missing: press Connect on the suveren.ai page in that tab.', // DRAFT
@@ -242,8 +254,27 @@ export const DRAFT = liveTexts({
   signinFailedRetry: 'Signing in did not work. Try again.', // DRAFT
 } as const);
 
+const DRAFT_WINDOWS = liveTexts({
+  touchSetupWaiting: 'Windows asks you to confirm with Windows Hello up to four times. This happens only once.', // approved 2026-12-01
+  touchSetupSkipped: 'Windows Hello was not turned on. You can turn it on later under Settings.', // approved 2026-12-01
+  touchCardTitle: 'Unlock with Windows Hello', // approved 2026-12-01
+  touchCardBody: 'Open this gateway and give mandates with Windows Hello instead of typing the unlock password. The password still works.', // approved 2026-12-01
+  touchCardOn: 'Windows Hello is on for this gateway.', // approved 2026-12-01
+  touchCardButton: 'Turn on Windows Hello', // approved 2026-12-01
+  touchCardDone: 'Windows Hello is on. Next time, unlock and give mandates with Windows Hello.', // approved 2026-12-01
+});
+export const DRAFT = onWindows(DRAFT_BASE, DRAFT_WINDOWS as unknown as Partial<typeof DRAFT_BASE>);
+
 /** Wording for codes the recommendation has no text for. DRAFT, same style. */
-const DRAFT_CODES: Record<string, string> = liveTexts({
+const DRAFT_CODES_WINDOWS: Record<string, string> = liveTexts({
+  busy: 'Another Windows Hello step is running. Wait a moment.', // approved 2026-12-01
+  already_enabled: 'Windows Hello unlock is already on.', // approved 2026-12-01
+  not_enabled: 'Windows Hello unlock is not on.', // approved 2026-12-01
+});
+const DRAFT_CODES_TABLE: Record<string, string> = liveTexts({
+  // Windows Hello (owner decision 2026-11-30): only a Windows gateway sends these.
+  hello_not_deterministic: 'Windows Hello does not work for the gateway on this computer. Nothing changed. Use your unlock password.', // approved 2026-12-01
+  platform_presence_unavailable: 'Windows Hello is not on for this gateway. Type your unlock password instead.', // approved 2026-12-01
   recovery_code_invalid: 'This is not a master code. Check it and try again.',
   recovery_code_unknown: 'No account belongs to this master code. Check it and try again.',
   recovery_code_wrong: 'This is not the current master code of this account. Use the newest one.',
@@ -288,6 +319,7 @@ const DRAFT_CODES: Record<string, string> = liveTexts({
   busy: 'Another Touch ID step is running. Wait a moment.',
   vault_changed: 'The gateway changed meanwhile. Try again.',
 });
+const DRAFT_CODES: Record<string, string> = onWindows(DRAFT_CODES_TABLE, DRAFT_CODES_WINDOWS);
 
 /**
  * A computer WITHOUT Touch ID gives every "grant" by typing the unlock password again (owner decision 2026-11-30). Wording approved 2026-11-30.
@@ -318,6 +350,11 @@ export const PW = liveTexts({
   required: 'Type your unlock password first. Nothing changed.', // approved 2026-11-30
   wrong: 'This is not your unlock password. Nothing changed. Try again.', // approved 2026-11-30
   tooMany: (wait: string): string => `Too many tries. Try again in ${wait}.`, // approved 2026-11-30
+  // Windows, where unlock by Windows Hello is on: Windows Hello stands in for typing the password; the password stays below it.
+  helloUsePassword: 'Use my unlock password instead', // approved 2026-12-01
+  helloUseHello: 'Use Windows Hello instead', // approved 2026-12-01
+  helloHint: 'Windows Hello only asks you to confirm. The details are on this page.', // approved 2026-12-01
+  helloButton: 'Confirm with Windows Hello', // approved 2026-12-01
 });
 
 /** The three codes a check by password can be refused with. */

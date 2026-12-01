@@ -18,3 +18,15 @@ describe('Sidebar NAV_ITEMS — settings entry', () => {
     expect(settings?.statusKey).toBe('assistant');
   });
 });
+
+// Walkthrough 0.48: a personal account had no "Team" entry on the desktop, so "Join or create a team" was unreachable there.
+describe('Sidebar: Team is always in the desktop menu', () => {
+  it('shows Team with and without device keys; Devices only with them', async () => {
+    const { visibleNavItems } = await import('./Sidebar');
+    for (const sw of [false, true]) {
+      const items = visibleNavItems(sw).map(i => i.to);
+      expect(items).toContain('/team');
+      expect(items.includes('/devices')).toBe(sw);
+    }
+  });
+});
