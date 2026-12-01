@@ -627,21 +627,25 @@ describe('notes (Ask for changes) on a gateway with a device chain', () => {
     expect(await decryptProposalContent(noteEncrypted, 'u-me', second.read.privateKey, me.root.did, second.record.key_id)).toBe(NOTE);
   });
 
-  it('a colleague with a chain is wrapped to their verified devices; one without a chain gets the legacy wrap by account id', async () => {
+  it('anyone else gets only their account key by account id, never devices of a DID the Authority Server names (security review)', async () => {
     const as = new FakeAs();
     const me = await newPerson();
     const col = await newPerson();
     as.serve(me); as.serve(col);
+    const colAccount = await generateKeyPair();
     const oldReader = await generateKeyPair();
-    legacy.push({ userId: 'u-col', did: col.root.did, pub: (await generateKeyPair()).publicKey });
+    // The AS names a DID for u-col and serves a valid chain for it: that chain must NOT become a reader of the note.
+    legacy.push({ userId: 'u-col', did: col.root.did, pub: colAccount.publicKey });
     legacy.push({ userId: 'u-old', did: 'did:key:z6MkLegacyReader', pub: oldReader.publicKey });
     const g = await boot(me, me.devs[0], as);
 
     const { noteEncrypted, unreadableFor } = await encryptProposalNote(NOTE, ['u-col', 'u-old', 'u-nobody'], deps(g));
     expect(unreadableFor).toEqual(['u-nobody']);
-    expect(await decryptProposalContent(noteEncrypted, 'u-col', col.devs[0].read.privateKey, col.root.did, col.devs[0].record.key_id)).toBe(NOTE);
+    expect(await decryptProposalContent(noteEncrypted, 'u-col', colAccount.privateKey)).toBe(NOTE);
     expect(await decryptProposalContent(noteEncrypted, 'u-old', oldReader.privateKey)).toBe(NOTE);
     expect(await decryptProposalContent(noteEncrypted, 'u-me', me.devs[0].read.privateKey, me.root.did, me.devs[0].record.key_id)).toBe(NOTE);
+    // No wrap carries a device key id of the AS-named chain.
+    for (const d of col.devs) expect(Object.keys(noteEncrypted.keys)).not.toContain(d.record.key_id);
   });
 
   it('without a device chain it is the legacy path, unchanged: wraps by account id from the legacy keys', async () => {

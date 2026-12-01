@@ -369,26 +369,21 @@ async function encryptNoteToDevices(
   recipientUserIds: string[],
   deps: ContentCryptoDeps & { device: NonNullable<ContentCryptoDeps['device']> },
 ): Promise<{ noteEncrypted: { ciphertext: string; keys: Record<string, { ct: string; enc: string }> }; unreadableFor: string[] }> {
-  const selfPub = deps.selfPublicKey as Uint8Array;
+  // The person's OWN devices come from the own verified chain, with this gateway's vault key matched to its record: the
+  // Authority Server has no say in them. That is the case the device path exists for (a note to one's own AI).
+  const me = await deps.device.readers.own(deps.selfPublicKey as Uint8Array);
+  const recipients: Array<{ userId: string; publicKey: Uint8Array }> = me.devices.map(dev => ({ userId: dev.keyId, publicKey: dev.readPub }));
+  // Anyone else: exactly as before device keys (their account key, by account id). Their DID is NOT taken from the
+  // Authority Server's answer to build a chain here: an identity the gateway did not verify must neither add a reader nor
+  // write this gateway's chain pins (security review 2026-12-01). Colleagues on device keys are a separate, open item.
   const unreadableFor: string[] = [];
-  const legacy = new Map<string, { userId: string; publicKey: Uint8Array }>();
-  const didOfUser = new Map<string, string>();
   for (const userId of new Set(recipientUserIds)) {
     if (userId === deps.selfUserId) continue;
     const entry = await fetchUserPubkeyEntry(userId, deps);
-    if (!entry?.did) { unreadableFor.push(userId); continue; }
-    didOfUser.set(entry.did, userId);
-    const bytes = decodeReaderKey(entry.pubkey);
-    if (bytes) legacy.set(entry.did, { userId, publicKey: bytes });
+    const bytes = entry ? decodeReaderKey(entry.pubkey) : null;
+    if (!bytes) { unreadableFor.push(userId); continue; }
+    recipients.push({ userId, publicKey: bytes });
   }
-  const res = await deps.device.readers.resolve([...didOfUser.keys()], selfPub);
-  const recipients: Array<{ userId: string; publicKey: Uint8Array }> = [];
-  for (const devs of res.chain.values()) for (const dev of devs) recipients.push({ userId: dev.keyId, publicKey: dev.readPub });
-  for (const did of res.legacy) {
-    const l = legacy.get(did);
-    if (l) recipients.push(l); else unreadableFor.push(didOfUser.get(did) ?? did);
-  }
-  for (const u of res.unreadable) unreadableFor.push(didOfUser.get(u.did) ?? u.did);
   if (recipients.length === 0) {
     throw new Error('No recipient (including the submitter) has a registered end-to-end key — cannot encrypt this note.');
   }
