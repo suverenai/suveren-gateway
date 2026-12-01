@@ -168,6 +168,7 @@ func await(op *comObj) error {
 	}
 	defer info.release()
 	deadline := time.Now().Add(helloMaxWait)
+	front := newFronter() // bring the prompt's window to the front once (foreground_windows.go)
 	for {
 		var st uint32
 		if hr := info.call(vtAsyncStatus, uintptr(unsafe.Pointer(&st))); failed(hr) {
@@ -178,6 +179,7 @@ func await(op *comObj) error {
 			if time.Now().After(deadline) {
 				return Err("internal", "Windows Hello did not answer.")
 			}
+			front.tick()
 			time.Sleep(25 * time.Millisecond)
 			continue
 		case asyncCompleted:

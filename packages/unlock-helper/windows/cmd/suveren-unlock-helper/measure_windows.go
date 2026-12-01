@@ -38,6 +38,9 @@ func runMeasure(args []string) int {
 			fmt.Printf("%-34s %v (%d ms)\n", label, v, ms)
 		}
 		results[label+"_ms"] = ms
+		if prompt != "" {
+			results[label+"_front"] = helper.LastFront // front | already | flashed | not_found
+		}
 		return v, err
 	}
 	fmt.Println("Suveren unlock helper: Windows Hello measurement (debug build). Nothing of a gateway is touched.")
