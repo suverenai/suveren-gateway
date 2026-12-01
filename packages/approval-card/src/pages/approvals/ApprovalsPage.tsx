@@ -158,7 +158,9 @@ export function ApprovalsPage({ host: given }: { host?: ApprovalsHost } = {}) {
         {listHeader}
         <section className="av3-pane" aria-label="Waiting on others">
           <div className="av3-pane-scroll">
-            {awaitingOthersAll.length === 0 ? (
+            {others.error ? (
+              <p className="av3-empty" data-testid="others-read-failed">{others.error}</p>
+            ) : awaitingOthersAll.length === 0 ? (
               <p className="av3-empty">Nothing is waiting on others.</p>
             ) : (
               <div className="av3-stack">
@@ -238,7 +240,9 @@ export function ApprovalsPage({ host: given }: { host?: ApprovalsHost } = {}) {
               )}
             </div>
 
-            {loading && items.length === 0 ? (
+            {thread.error ? (
+              <p className="av3-empty" data-testid="thread-read-failed">{thread.error}</p>
+            ) : loading && items.length === 0 ? (
               <ApprovalListSkeleton />
             ) : items.length === 0 ? (
               <p className="av3-empty">

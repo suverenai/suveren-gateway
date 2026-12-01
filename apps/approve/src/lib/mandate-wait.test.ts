@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { visibleProposals, FAST_REFRESH_MS, GIVEN_HOLD_MS, PREPARE_WAIT_MS, awaitingGive, giveWaitOf, isOwnMandateProposal, linkGives, setBadge, settleGivenHere } from './mandate-wait';
+import { visibleProposals, FAST_REFRESH_MS, GIVEN_HOLD_MS, PREPARE_WAIT_MS, awaitingGive, giveWaitOf, givenProposalId, isOwnMandateProposal, linkGives, setBadge, settleGivenHere } from './mandate-wait';
 
 const T0 = 1_000_000; // seconds, the server's createdAt
 const mk = (id: string, tool: string, over: Record<string, unknown> = {}) => ({ id, tool, status: 'pending', createdAt: T0, pendingDomains: ['owner'], ...over });
@@ -102,5 +102,25 @@ describe('the app icon badge', () => {
     const refusing = { setAppBadge: () => Promise.reject(new Error('no')), clearAppBadge: () => { throw new Error('no'); } };
     expect(() => { setBadge(2, refusing); setBadge(0, refusing); }).not.toThrow();
     await new Promise((r) => setTimeout(r, 0));
+  });
+});
+
+describe('givenProposalId: a give\'s proposal id is not authenticated', () => {
+  const own = { id: 'prop_own', tool: 'setup__create_mandate', pendingDomains: ['owner'] };
+  const ordinary = { id: 'prop_mail', tool: 'email__send_message', pendingDomains: ['owner'] };
+  const others = { id: 'prop_team', tool: 'setup__create_mandate', pendingDomains: ['another-user'] };
+  const list = [own, ordinary, others];
+
+  it('an own AI mandate proposal of the current list is the one id that may be recorded', () => {
+    expect(givenProposalId(list, 'prop_own', 'user-1')).toBe('prop_own');
+  });
+
+  it('a forged id (not in the list), the id of another request or of someone else\'s proposal, and a list not read yet record nothing', () => {
+    expect(givenProposalId(list, 'prop_forged', 'user-1')).toBeNull();
+    expect(givenProposalId(list, 'prop_mail', 'user-1')).toBeNull();
+    expect(givenProposalId(list, 'prop_team', 'user-1')).toBeNull();
+    expect(givenProposalId(null, 'prop_own', 'user-1')).toBeNull();
+    expect(givenProposalId(undefined, 'prop_own', 'user-1')).toBeNull();
+    expect(givenProposalId(list, undefined, 'user-1')).toBeNull();
   });
 });

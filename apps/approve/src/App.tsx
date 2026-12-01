@@ -45,7 +45,7 @@ import { OpenSessionScreen } from './screens/OpenSession';
 import { ChangeConfirmDriver, ChangeRequestReader, type ChangeItem } from './lib/change-requests';
 import { ChangeCard, changeTitle, useNowSeconds } from './screens/ChangeCard';
 import { GiveDriver, readGives, type GiveItem } from './lib/mandate-give';
-import { FAST_REFRESH_MS, awaitingGive, giveWaitOf, isOwnMandateProposal, linkGives, setBadge, settleGivenHere, visibleProposals } from './lib/mandate-wait';
+import { FAST_REFRESH_MS, awaitingGive, giveWaitOf, givenProposalId, isOwnMandateProposal, linkGives, setBadge, settleGivenHere, visibleProposals } from './lib/mandate-wait';
 import { EndDriver, readOwnMandates, type OwnMandate, type EndedElsewhere, type HeldOwn } from './lib/mandate-end';
 import { GiveCard, GiveRow, EndScreen } from './screens/Mandates';
 import { MandatesPage } from './screens/MandatesPage';
@@ -372,10 +372,10 @@ function Requests({ rt, view = 'requests', onEnded, openRequest, onOpened, given
   const onGrantedRef = useRef<(item: GiveItem) => void>(() => undefined);
   onGrantedRef.current = (item) => {
     setGrantedKeys((k) => new Set(k).add(item.key));
-    const pid = item.proposalId;
-    // A give's proposal id is not authenticated: only an own AI mandate proposal is ever marked as given (and so hidden).
-    const pr = proposalsRef.current?.find((p) => p.id === pid);
-    if (pid && (!pr || isOwnMandateProposal(pr, rt.session.current()?.user.id ?? ''))) {
+    // A give's proposal id is not authenticated: only an own AI mandate proposal of the current list is ever marked as given (and so hidden).
+    // An id the list does not hold proves nothing: it is neither hidden nor recorded as done.
+    const pid = givenProposalId(proposalsRef.current, item.proposalId, rt.session.current()?.user.id ?? '');
+    if (pid) {
       setGivenHere((m) => new Map(m).set(pid, Date.now()));
       // Given here: no longer counted by the notice or the icon, without waiting for the Authority Server to stop listing it.
       void rt.push.decided([pid]);
@@ -701,9 +701,10 @@ function Requests({ rt, view = 'requests', onEnded, openRequest, onOpened, given
   const finishSettlingRef = useRef(finishSettling);
   finishSettlingRef.current = finishSettling;
 
-  const handleDecided = useCallback((id: string) => {
+  const handleDecided = useCallback((id: string, markDone = true) => {
     // Decided on this phone: no longer counted by the notice or the icon (the Authority Server lists it pending until the ticket).
-    void rt.push.decided([id]);
+    // `markDone` false: only the settling state; what is recorded as done is the caller's own, authenticated choice.
+    if (markDone) void rt.push.decided([id]);
     settlingRef.current = { id, before: idsRef.current };
     setSettling({ id, before: idsRef.current, stay: false });
     void load(true);
@@ -716,8 +717,10 @@ function Requests({ rt, view = 'requests', onEnded, openRequest, onOpened, given
   }, [finishSettling]);
 
   const giveDecided = useCallback((item: GiveItem) => {
-    handleDecided(item.key);
-    if (item.proposalId) void rt.push.decided([item.proposalId]);
+    // A give's key and proposal id are not authenticated: only an own AI mandate proposal of the current list is recorded as done.
+    handleDecided(item.key, false);
+    const pid = givenProposalId(proposalsRef.current, item.proposalId, rt.session.current()?.user.id ?? '');
+    if (pid) void rt.push.decided([pid]);
     handleOutcome(item.key, 'done');
     timers.current.push(window.setTimeout(() => { closeGiverOn(item.key); void loadMandates(); void load(false); }, RESULT_SHOW_MS));
   }, [handleDecided, handleOutcome, giver, loadMandates, load, rt]);
@@ -746,7 +749,8 @@ function Requests({ rt, view = 'requests', onEnded, openRequest, onOpened, given
   // failure stays until Next / Close (the gateway's rule for a refused approval).
   const changeSettled = useCallback((id: string, item: ChangeItem, outcome: 'done' | 'stay') => {
     setHeldChange(item);
-    handleDecided(id);
+    // Only a change that went through is recorded as done; a refused or failed one stays counted.
+    handleDecided(id, outcome === 'done');
     handleOutcome(id, outcome === 'done' ? 'done' : 'refused');
   }, [handleDecided, handleOutcome]);
 

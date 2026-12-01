@@ -98,6 +98,8 @@ export class ProposalReader {
     if (!bearer) return { ok: false, code: 'session_ended' };
     const created = await this.api.listCreatedByMe(bearer);
     if (!created.ok && created.status === 401) { this.session.lost(); return { ok: false, code: 'session_ended' }; }
+    // Only an older server's 400 is tolerated (then only the first kind); any other failed read is a failure, not a shorter list.
+    if (!created.ok && created.status !== 400) return { ok: false, code: created.status === 0 ? 'as_unreachable' : created.status >= 500 ? 'as_error' : 'refused' };
     const own = await this.readLists([(b) => this.api.listPending(me, b), (b) => this.api.listPending(PERSONAL_DOMAIN, b)], false);
     if (!own.ok) return own;
     const approvedByMe = own.data.flat().filter((p) => p.status === 'pending' && !!p.pendingApprovers && p.pendingApprovers.includes(me) && !!p.approvedBy && me in p.approvedBy);

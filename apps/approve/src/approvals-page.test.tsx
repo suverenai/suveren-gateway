@@ -9,6 +9,8 @@ import { render, screen, cleanup, waitFor, fireEvent, within } from '@testing-li
 import { Home, type HomeTab } from './App';
 import { appWorld, type AppWorld } from './lib/app-world';
 import { APPROVALS_TEXTS } from './lib/page-host/approvals';
+import { P } from './texts';
+import { refusal } from './lib/test-kit';
 
 vi.hoisted(() => {
   const m = new Map<string, string>();
@@ -61,6 +63,41 @@ describe('the Approvals page on the phone', () => {
     await screen.findByTestId('queue-view');
     show('others');
     await waitFor(() => expect(document.body.textContent).toContain('Nothing is waiting on others.'), OPT);
+  });
+
+  it('Others: a failed read says so and never shows the older list as if it were current', async () => {
+    const w = await appWorld();
+    w.as.createdByMe.push(other(w, 'prop_other0001'));
+    render(<Host w={w} />);
+    await toList();
+    await screen.findByTestId('queue-view');
+    show('others');
+    await waitFor(() => expect(document.body.textContent).toContain('send_message'), OPT);
+    // the next read fails
+    const orig = w.as.call.bind(w.as);
+    w.as.call = async (m, p, o) => (m === 'GET' && p.includes('creator=me') ? refusal(500, 'X') : orig(m, p, o));
+    show('me');
+    show('others');
+    expect((await screen.findByTestId('others-read-failed', undefined, OPT)).textContent).toBe(P.listFailed);
+    expect(document.body.textContent).not.toContain('send_message');
+    expect(document.body.textContent).not.toContain('Nothing is waiting on others.');
+  });
+
+  it('All: a failed read says so and never shows the older list as if it were current', async () => {
+    const w = await appWorld();
+    w.as.decided.push(other(w, 'prop_done0001', { status: 'executed', profileId: 'sales@0.4', pendingApprovers: [] }));
+    render(<Host w={w} />);
+    await toList();
+    await screen.findByTestId('queue-view');
+    show('all');
+    fireEvent.click(await screen.findByRole('button', { name: 'All' }, OPT));
+    await screen.findByTestId('thread-record-row', undefined, OPT);
+    const orig = w.as.call.bind(w.as);
+    w.as.call = async (m, p, o) => (m === 'GET' && p.startsWith('/api/proposals?') && p.includes('status=all') ? refusal(500, 'X') : orig(m, p, o));
+    show('me');
+    show('all');
+    expect((await screen.findByTestId('thread-read-failed', undefined, OPT)).textContent).toBe(P.listFailed);
+    expect(screen.queryByTestId('thread-record-row')).toBeNull();
   });
 
   it('All: Pending / All chips and the area chip filter; a decided proposal is a record row that says where the details are', async () => {

@@ -191,4 +191,17 @@ describe('a mandate given on this phone is no longer counted by the notice or th
     await waitFor(() => expect(w.as.postedGrants).toHaveLength(1), OPT);
     await waitFor(async () => expect(await w.rt.kv.get('push:done')).toContain('prop_mand0001'), OPT);
   });
+
+  // A give's proposal id is not authenticated: a give may name any id. Only an own AI mandate proposal of the CURRENT list is recorded.
+  it('a give naming an ordinary request of the list (not an AI mandate proposal) marks nothing as done', async () => {
+    const w = await appWorld();
+    w.addMandateProposal('prop_mand0001');
+    await w.prepareGive({ mandateId: 'mandate-g-0001', proposalId: REQUEST_ID });
+    render(<Host w={w} />);
+    await showGive();
+    fireEvent.click(screen.getByTestId('btn-give'));
+    await waitFor(() => expect(w.as.postedGrants).toHaveLength(1), OPT);
+    await act(async () => { await sleep(1500); });
+    expect(await w.rt.kv.get('push:done')).toBeUndefined();
+  });
 });
