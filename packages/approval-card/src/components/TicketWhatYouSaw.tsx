@@ -26,7 +26,7 @@ import { useEffect, useState } from 'react';
 import type { Proposal, IntegrationManifest } from '../types';
 import type { ShownSnapshotResponse } from '../pages/tickets/types';
 import { hostData, pageHost } from '../host';
-import { ticketsHost } from '../pages/tickets/tickets-host';
+import { ticketsHost, TICKET_TEXTS } from '../pages/tickets/tickets-host';
 import { PreviewBoxBody } from './PreviewBox';
 import { RequestContextBoxBody } from './RequestContextBox';
 import { systemDisplayName, splitTool } from '../lib/approval-view';
@@ -68,6 +68,13 @@ export function TicketWhatYouSaw({ proposalId, tool, manifests }: Props) {
   });
   const othersNote = otherApproversNote(otherCount);
 
+  if (offDevice && resp.status === 'off_device' && resp.decidedOn === 'phone') {
+    return (
+      <ObFold title="What you saw" summary="approved on your phone" testId="au10-shown" attrs={{ 'data-shown-status': 'phone' }}>
+        <p className="ob-quiet">{TICKET_TEXTS.approvedOnPhone}</p>
+      </ObFold>
+    );
+  }
   if (offDevice) {
     return (
       <ObFold title="What you saw" summary="only on the approving gateway" testId="au10-shown" attrs={{ 'data-shown-status': 'off-device' }}>

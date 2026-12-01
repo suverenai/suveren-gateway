@@ -6,7 +6,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { useState } from 'react';
 import { render, screen, cleanup, act, waitFor, fireEvent } from '@testing-library/react';
-import { Home } from './App';
+import { Home, type HomeTab } from './App';
 import { appWorld, REQUEST_ID, type AppWorld } from './lib/app-world';
 
 // Node's own (experimental) localStorage shadows jsdom's and has no methods without a file: a plain in-memory one, set before any import.
@@ -18,7 +18,7 @@ vi.hoisted(() => {
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function Host({ w, onEnded }: { w: AppWorld; onEnded?: () => void }) {
-  const [tab, setTab] = useState<'requests' | 'devices' | 'admit'>('requests');
+  const [tab, setTab] = useState<HomeTab>('requests');
   return <Home rt={w.appRt} tab={tab} setTab={setTab} persistent={true} updated={false} onEnded={onEnded ?? (() => undefined)} onRemovedSelf={() => undefined} openRequest={null} onOpened={() => undefined} />;
 }
 const tid = (id: string) => screen.queryByTestId(id);

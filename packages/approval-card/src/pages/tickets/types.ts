@@ -18,7 +18,8 @@ export interface TicketHeadlineMaps {
 
 /** `GET /proposal-status/:id/shown-snapshot` — the ticket view's "What you saw". */
 export type ShownSnapshotResponse =
-  | { status: 'off_device' }
+  /** `decidedOn: 'phone'`: no local copy because the person approved on their phone (a device decision by an approve-app key). */
+  | { status: 'off_device'; decidedOn?: 'phone' }
   | { status: 'ok'; snapshot: ShownSnapshotPayload; shownHash: string; storedAt: number; verifiedLocally: boolean };
 
 

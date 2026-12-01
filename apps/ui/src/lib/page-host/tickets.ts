@@ -5,6 +5,7 @@
  */
 import type { TicketsHost } from '@suveren/approval-card/pages-host/tickets/host';
 import { spClient } from '../sp-client';
+import { deviceClient } from '../device-client';
 import { useAuth } from '../../contexts/AuthContext';
 
 function useGatewayViewer() {
@@ -45,5 +46,30 @@ export const gatewayTickets: TicketsHost = {
   getArchivedReceipt: (id) => spClient.getArchivedReceipt(id),
   getReceiptAttachmentPreview: (id, sha256) => spClient.getReceiptAttachmentPreview(id, sha256),
   getToolDisplay: () => spClient.getToolDisplay(),
-  getShownSnapshot: (id) => spClient.getShownSnapshot(id),
+  getShownSnapshot: shownSnapshotOrPhone,
 };
+
+/**
+ * This computer's "What you saw" copy; without one, whether the person approved on their PHONE: an approving device decision on the
+ * Authority Server's record whose key is an `approve-app` device of the person's own verified device list (never a label or a guess).
+ * Any failure keeps today's plain off-device answer.
+ */
+export async function shownSnapshotOrPhone(id: string): ReturnType<NonNullable<TicketsHost['getShownSnapshot']>> {
+  const resp = await spClient.getShownSnapshot(id);
+  if (resp.status !== 'off_device') return resp;
+  try {
+    const [proposal, devices] = await Promise.all([spClient.getProposal(id), deviceClient.devices()]);
+    const decisions = (proposal as { deviceDecisions?: Array<{ keyId?: unknown; decision?: unknown }> }).deviceDecisions ?? [];
+    if (!devices.ok) return resp;
+    const phones = new Set(devices.data.rows.filter((r) => r.kind === 'approve-app').map((r) => r.keyId));
+    const onPhone = decisions.some((d) => typeof d.keyId === 'string' && phones.has(d.keyId) && isApproval(d.decision));
+    return onPhone ? { status: 'off_device', decidedOn: 'phone' } : resp;
+  } catch {
+    return resp;
+  }
+}
+
+function isApproval(decision: unknown): boolean {
+  const kind = typeof decision === 'string' ? decision : (decision as { kind?: unknown; decision?: unknown } | null)?.kind ?? (decision as { decision?: unknown } | null)?.decision;
+  return kind === 'commit' || kind === 'approve';
+}

@@ -249,7 +249,9 @@ export const P = liveTexts({
   noticeByCode: 'your master code', // DRAFT new (who signed: the master code, not a device)
 
   // ─── Navigation ───────────────────────────────────────────────────────────────
-  navRequests: 'Requests', // DRAFT
+  navRequests: 'Approvals', // the gateway's word (one UI for all devices)
+  navMandates: 'Mandates', // the gateway's word
+  navTickets: 'Tickets', // the gateway's word
   navDevices: 'Devices', // DRAFT
   // Mandates on the phone (stage D3; mockup A1–A6, B2, F2). DRAFT texts.
   giveRowKind: 'Mandate to give', // DRAFT new (mockup A1)

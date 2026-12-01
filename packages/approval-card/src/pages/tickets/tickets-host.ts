@@ -14,4 +14,6 @@ export function ticketsHostIfConfigured(): TicketsHost | null {
 /** Where a part that lives only on the computer's archive shows this instead (wording approved by the owner 2026-12-01). */
 export const TICKET_TEXTS = {
   detailsOnComputer: 'The details are on the computer that did this.', // approved 2026-12-01
+  /** "What you saw" on the computer for an approval made on the phone (the phone showed only the request: "What was sent"). */
+  approvedOnPhone: 'Approved on your phone. The phone showed exactly what is under "What was sent".', // approved 2026-12-01
 } as const;

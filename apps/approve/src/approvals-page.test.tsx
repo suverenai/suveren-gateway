@@ -6,7 +6,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { useState } from 'react';
 import { render, screen, cleanup, waitFor, fireEvent, within } from '@testing-library/react';
-import { Home } from './App';
+import { Home, type HomeTab } from './App';
 import { appWorld, type AppWorld } from './lib/app-world';
 import { APPROVALS_TEXTS } from './lib/page-host/approvals';
 
@@ -20,7 +20,7 @@ afterEach(() => cleanup());
 const OPT = { timeout: 8000 };
 
 function Host({ w }: { w: AppWorld }) {
-  const [tab, setTab] = useState<'requests' | 'devices' | 'admit'>('requests');
+  const [tab, setTab] = useState<HomeTab>('requests');
   return <Home rt={w.appRt} tab={tab} setTab={setTab} persistent={true} updated={false} onEnded={() => undefined} onRemovedSelf={() => undefined} openRequest={null} onOpened={() => undefined} />;
 }
 /** The panel opens on the waiting request by itself; "Later" leaves the list. */

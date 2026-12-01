@@ -47,7 +47,11 @@ import { ChangeCard, changeTitle, useNowSeconds } from './screens/ChangeCard';
 import { GiveDriver, readGives, type GiveItem } from './lib/mandate-give';
 import { FAST_REFRESH_MS, awaitingGive, giveWaitOf, isOwnMandateProposal, linkGives, setBadge, settleGivenHere, visibleProposals } from './lib/mandate-wait';
 import { EndDriver, readOwnMandates, type OwnMandate, type EndedElsewhere, type HeldOwn } from './lib/mandate-end';
-import { GiveCard, GiveRow, OwnMandates, EndScreen } from './screens/Mandates';
+import { GiveCard, GiveRow, EndScreen } from './screens/Mandates';
+import { MandatesPage } from './screens/MandatesPage';
+import { TicketsPage } from './screens/TicketsPage';
+
+export type HomeTab = 'requests' | 'mandates' | 'tickets' | 'devices' | 'admit';
 import { Notice } from './screens/Frame';
 import { useDriver } from './screens/Frame';
 import { requestFromHash, type PushState } from './lib/push';
@@ -71,7 +75,7 @@ type View =
   | { t: 'register' }
   | { t: 'join'; notice?: string }
   | { t: 'locked'; error: string | null; ended: boolean; canForget: boolean }
-  | { t: 'home'; tab: 'requests' | 'devices' | 'admit'; rotate?: boolean };
+  | { t: 'home'; tab: HomeTab; rotate?: boolean };
 
 /** The theme switch is the gateway's (shared `ThemeToggle`, `useTheme`: `data-theme` on <html>, system default, remembered in localStorage). */
 export default function App() {
@@ -281,7 +285,7 @@ function JoinFlow({ rt, notice, onBack, onDone }: { rt: Rt; notice?: string; onB
 
 /** Exported for the app-level tests (app-flow.test.tsx). */
 export function Home({ rt, tab, rotate, setTab, persistent, updated, onEnded, onRemovedSelf, openRequest, onOpened }: {
-  rt: Rt; tab: 'requests' | 'devices' | 'admit'; rotate?: boolean; setTab: (t: 'requests' | 'devices' | 'admit') => void;
+  rt: Rt; tab: HomeTab; rotate?: boolean; setTab: (t: HomeTab) => void;
   persistent: boolean | null; updated: boolean; onEnded: () => void; onRemovedSelf: () => void; openRequest: OpenRequest; onOpened: () => void;
 }) {
   // While a touch signs a device change, nothing navigates away (UI review: nav locked during signing).
@@ -295,10 +299,12 @@ export function Home({ rt, tab, rotate, setTab, persistent, updated, onEnded, on
   return (
     <div className="ap-shell">
       <div {...(locked ? { inert: '', 'aria-disabled': true } : {})} data-testid="app-nav">
-        <Tabs label="App" value={tab === 'requests' ? 'requests' : 'devices'} onChange={(t) => { if (!locked) setTab(t); }}
-          items={[{ id: 'requests', label: P.navRequests }, { id: 'devices', label: P.navDevices }]} />
+        <Tabs label="App" value={tab === 'admit' ? 'devices' : tab} onChange={(t) => { if (!locked) setTab(t); }}
+          items={[{ id: 'requests', label: P.navRequests }, { id: 'mandates', label: P.navMandates }, { id: 'tickets', label: P.navTickets }, { id: 'devices', label: P.navDevices }]} />
       </div>
-      {tab === 'requests' && <Requests rt={rt} onEnded={onEnded} openRequest={openRequest} onOpened={onOpened} givenHere={givenHere} setGivenHere={setGivenHere} />}
+      {/* One mounted request view for both tabs: the mandates read with the requests (own, held, ended notes, the End driver) and keep their state across a switch. */}
+      {(tab === 'requests' || tab === 'mandates') && <Requests rt={rt} view={tab} onEnded={onEnded} openRequest={openRequest} onOpened={onOpened} givenHere={givenHere} setGivenHere={setGivenHere} />}
+      {tab === 'tickets' && <TicketsPage />}
       {tab === 'devices' && <Devices rt={rt} persistent={persistent} updated={updated} onAdd={() => setTab('admit')} onEnded={onEnded} onRemovedSelf={onRemovedSelf} startRotate={rotate} onLockChange={setLocked} />}
       {tab === 'admit' && <AdmitFlow rt={rt} onDone={() => setTab('devices')} />}
     </div>
@@ -313,7 +319,7 @@ interface OpenCard { proposal: Proposal; check: CardCheck | null }
  * back to the list; a decision's result stays on the card for the gateway's time (or until Next / Close when it was refused or is
  * not known), then the next one opens or the panel closes.
  */
-function Requests({ rt, onEnded, openRequest, onOpened, givenHere, setGivenHere }: { rt: Rt; onEnded: () => void; openRequest: OpenRequest; onOpened: () => void; givenHere: Map<string, number>; setGivenHere: React.Dispatch<React.SetStateAction<Map<string, number>>> }) {
+function Requests({ rt, view = 'requests', onEnded, openRequest, onOpened, givenHere, setGivenHere }: { rt: Rt; view?: 'requests' | 'mandates'; onEnded: () => void; openRequest: OpenRequest; onOpened: () => void; givenHere: Map<string, number>; setGivenHere: React.Dispatch<React.SetStateAction<Map<string, number>>> }) {
   const [proposals, setProposals] = useState<Proposal[] | null>(null);
   const [error, setError] = useState<string | undefined>();
   const [offer, setOffer] = useState<{ busy: boolean; error?: string } | null>(null);
@@ -822,6 +828,9 @@ function Requests({ rt, onEnded, openRequest, onOpened, givenHere, setGivenHere 
   // Notes about mandates are never waiting items: a mandate given on another device is already in "Your mandates"; one ended on another
   // device is said once, under "Your mandates" (maintainer, 2026-11-23: notes under "Waiting for you" read as things to do).
   const endedNotes = endedElsewhere.filter((e) => now - e.at < 14 * 86400).map((e) => P.noticeEnded(e.title, e.by));
+  if (view === 'mandates') {
+    return <MandatesPage own={own} held={heldOwn} notes={endedNotes} nowSeconds={now} onEnd={(m) => ender.open(m)} />;
+  }
   return (
     <RequestsScreen
       waiting={shownGives.length > 0 ? (
@@ -831,7 +840,6 @@ function Requests({ rt, onEnded, openRequest, onOpened, givenHere, setGivenHere 
       ) : undefined}
       waitingCount={shownGives.length}
       givenHere={(proposals ?? []).filter((p) => givenHere.has(p.id) && isOwnMandateProposal(p, userId)).length}
-      below={<OwnMandates items={own} notes={endedNotes} held={heldOwn} nowSeconds={now} onEnd={(m) => ender.open(m)} />}
       proposals={listedProposals} error={error} nowMs={Date.now()} titles={titles}
       changes={changes}
       onOpenChange={(rid) => { setCurrentId(`${CHG}${rid}`); setPanel((p) => ({ ...p, open: true, owed: false })); }}
