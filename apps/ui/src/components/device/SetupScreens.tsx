@@ -14,6 +14,7 @@ import { AddThisComputer } from './PairingPages';
 import { PT } from '../../lib/pairing-texts';
 import { ShellSkeleton } from './NextPageSkeleton';
 import { checkModesOf, passwordChoiceOf } from '../../lib/check-modes';
+import { isMacBrowser, touchIdNoticeOf } from '../../lib/touch-id-notice';
 import { PasswordField, usePasswordInput } from './PasswordField';
 
 export interface SetupScreenProps {
@@ -34,6 +35,8 @@ export interface SetupScreenProps {
   onRecover?: () => void;
   /** This computer makes its check key at the start (one touch): say what the touch is for before the Mac asks. */
   touchForCheckKey?: boolean;
+  /** A Mac whose Touch ID program is missing or damaged (lib/touch-id-notice.ts): said on every set-up screen but the master code. */
+  helperNotice?: string | null;
 }
 
 /** DEC-91: Connect, the master code with its tick and the one condition on one screen, Connected. No name screen. */
@@ -45,6 +48,7 @@ export function SetupScreen(p: SetupScreenProps) {
     case 'start':
       return (
         <DeviceScreen title={T.nameTitle}>
+          {p.helperNotice && <Notice kind="error">{p.helperNotice}</Notice>}
           {st.busy && p.touchForCheckKey && <Notice kind="info">{DRAFT.touchCheckKeyWaiting}</Notice>}
           {st.error && <Notice kind="error">{st.error}</Notice>}
           {st.offerPasswordChoice && (
@@ -75,6 +79,7 @@ export function SetupScreen(p: SetupScreenProps) {
     case 'connect':
       return (
         <DeviceScreen title={T.connectTitle}>
+          {p.helperNotice && <Notice kind="error">{p.helperNotice}</Notice>}
           <p>{T.connectWhy}</p>
           <p>{T.connectHow}</p>
           {st.error && <Notice kind="error">{st.error}</Notice>}
@@ -112,6 +117,7 @@ export function SetupScreen(p: SetupScreenProps) {
     case 'connected':
       return (
         <DeviceScreen title={T.connectedTitle}>
+          {p.helperNotice && <Notice kind="error">{p.helperNotice}</Notice>}
           {st.account && st.signedIn && <Notice kind="success">{T.connectedAs(st.account.name, st.account.email)}</Notice>}
           {st.error && <Notice kind="error">{st.error}</Notice>}
           {st.signedIn
@@ -135,6 +141,7 @@ export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) 
   const passwordCheck = useRef(false);
   // An Apple silicon Mac without Touch ID right now: offered, never begun by itself.
   const passwordChoice = useRef(false);
+  const [helperNotice, setHelperNotice] = useState<string | null>(null);
   const driver = useMemo(() => new SetupDriver({ client, open: url => { window.open(url, '_blank', 'noopener'); }, passwordCheck: () => passwordCheck.current, passwordChoice: () => passwordChoice.current, wantCheckKey: () => wantCheckKey.current }), [client]);
   const state = useDriver(driver);
 
@@ -157,6 +164,7 @@ export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) 
         passwordCheck.current = m.newCheckWith === 'password';
         passwordChoice.current = r.ok && passwordChoiceOf(r.data);
         wantCheckKey.current = r.ok && (r.data as { available?: boolean }).available === true && !passwordCheck.current;
+        setHelperNotice(touchIdNoticeOf(r.ok ? r.data : null, isMacBrowser()));
       }
       if (live) await driver.resume();
     })();
@@ -196,6 +204,7 @@ export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) 
       }}
       onRecover={() => setRecover(true)}
       touchForCheckKey={wantCheckKey.current}
+      helperNotice={helperNotice}
     />
   );
 }

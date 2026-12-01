@@ -7,6 +7,7 @@ import { JoinRequestsHost } from '../components/device/JoinHosts';
 import { TeamChangesHost } from '../components/device/TeamChangesHost';
 import { useDeviceChain } from '../lib/use-device-chain';
 import { ObTypeLine, ObFold, useFoldAccordion } from '../components/ObjectCard';
+import { TEAM_INVITE, teamInviteCodeOf } from '../lib/team-invite';
 
 interface GroupDetail {
   id: string;
@@ -23,10 +24,10 @@ interface GroupDetail {
 
 /**
  * Read-only team context surface in the gateway. Team CRUD (create / join /
- * invite / member admin / profile-config) lives on the Service Provider
- * dashboard. The gateway shows the user's current team membership and a
- * Leave action — nothing else. Linking out keeps the gateway focused on
- * agent operations.
+ * member admin / profile-config) lives on the Service Provider dashboard.
+ * The gateway shows the user's current team membership, the team's invite
+ * code for its admin (to copy and pass on), and a Leave action. Linking out
+ * keeps the gateway focused on agent operations.
  */
 export function GroupsPage() {
   const { activeTeam, activeMembership, refreshGroups, user } = useAuth();
@@ -39,6 +40,8 @@ export function GroupsPage() {
   const [successMsg, setSuccessMsg] = useState('');
   const [confirmText, setConfirmText] = useState('');
   const [spUrl, setSpUrl] = useState('');
+  const [inviteCode, setInviteCode] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
   // Fetch SP base URL once so we can build "Manage in your Service Provider" links.
   useEffect(() => {
@@ -48,9 +51,11 @@ export function GroupsPage() {
   }, []);
 
   useEffect(() => {
-    if (!activeTeam) { setGroupDetail(null); return; }
+    if (!activeTeam) { setGroupDetail(null); setInviteCode(null); return; }
     spClient.getGroupById(activeTeam.id)
       .then(raw => {
+        // The admin sees the team's invite code here too (the same value as on the Authority Server's dashboard).
+        setInviteCode(teamInviteCodeOf(raw));
         // SP returns { group, members, isAdmin } — normalize it
         const g = (raw as { group?: { id: string; name: string; createdBy?: string } }).group
           ?? (raw as unknown as { id: string; name: string; createdBy?: string });
@@ -70,7 +75,7 @@ export function GroupsPage() {
         });
         setGroupDetail({ id: g.id, name: g.name, members });
       })
-      .catch(() => setGroupDetail(null));
+      .catch(() => { setGroupDetail(null); setInviteCode(null); });
   }, [activeTeam?.id]);
 
   // Sole admin: cannot leave until admin is transferred (or team is deleted)
@@ -109,6 +114,15 @@ export function GroupsPage() {
 
   const memberCount = groupDetail?.members?.length ?? 0;
 
+  const copyInvite = async () => {
+    if (!inviteCode) return;
+    try {
+      await navigator.clipboard.writeText(inviteCode);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch { /* the code stays on screen to copy by hand */ }
+  };
+
   return (
     <div className="su-page">
       <div className="page-header">
@@ -139,6 +153,19 @@ export function GroupsPage() {
                   name={member.name} detail={member.email} tag={member.role} strongTag={member.isAdmin} />
               ))}
             </TileList>
+          )}
+
+          {inviteCode && activeTeam.isAdmin === true && (
+            <div className="ob-part su-row" data-testid="team-invite-code">
+              <div>
+                <h3 className="ob-title">{TEAM_INVITE.label}</h3>
+                <p className="ob-one"><code className="mono">{inviteCode}</code></p>
+                <p className="ob-one">{TEAM_INVITE.hint}</p>
+              </div>
+              <div className="ob-btns">
+                <button type="button" className="ob-btn" onClick={() => void copyInvite()}>{copied ? TEAM_INVITE.copied : TEAM_INVITE.copy}</button>
+              </div>
+            </div>
           )}
 
           {/* DEC-73: the admin of a team with device keys compares identity codes with each person who asks to join, then adds them with Touch ID. */}
