@@ -30,9 +30,10 @@ import type { ProposalOutcome } from './sp-client';
 
 /**
  * What the AI hears of an AI-proposed mandate (or change) that was closed as `replaced` while this gateway knows nothing of a give:
- * the person closed it, a mandate may be in force. ONE place for the words (owner approval pending). It says nothing of the phone or of a
+ * the person closed it, a mandate may be in force. ONE place for the words. It says nothing of the phone or of a
  * version the person signed themselves: the gateway cannot tell which (a give on the phone, Touch ID after a restart, an edited version).
  */
+// approved 2026-12-01
 export const closedByPersonText = (proposalId: string): string => `Proposal ${proposalId} was CLOSED by the person. A mandate may be in force; call list-authorizations to check.`;
 
 export interface OutcomeOutboxEntry {

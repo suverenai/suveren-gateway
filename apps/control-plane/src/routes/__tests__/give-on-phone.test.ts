@@ -144,7 +144,7 @@ async function prepareAndSend(w: W, req: typeof REQ = REQ) {
 function asTrouble(w: W) {
   const proposals = new Map<string, string>();
   const calls = { grants: 0 };
-  const fail = { grants: 0, mandatePosts: 0 };
+  const fail = { grants: 0, mandatePosts: 0, mandatePostStatus: 503 };
   const prev = w.as.extraRoutes;
   w.as.extraRoutes = async c => {
     let m: RegExpExecArray | null;
@@ -158,7 +158,7 @@ function asTrouble(w: W) {
       calls.grants++;
       if (fail.grants) { c.json(fail.grants, { error: 'busy' }); return true; }
     }
-    if (c.method === 'POST' && c.path === '/api/as/mandate' && fail.mandatePosts > 0) { fail.mandatePosts--; c.json(503, { error: 'busy' }); return true; }
+    if (c.method === 'POST' && c.path === '/api/as/mandate' && fail.mandatePosts > 0) { fail.mandatePosts--; c.json(fail.mandatePostStatus, { error: 'busy' }); return true; }
     return prev ? prev(c) : false;
   };
   return { proposals, calls, fail };
@@ -541,21 +541,40 @@ describe('give on the phone', () => {
     expect((await ask()).body).toEqual({ waiting: true });
   });
 
-  it('an edited version sent to the phone for the same AI proposal replaces the waiting give; the same request still reuses it', async () => {
+  it('a second send for the same AI proposal reuses the waiting give, whatever it carries: the phone shows one give and it is what it signs, never dropped for a replacement', async () => {
     const w = await world();
     await w.addPhone(await makePhone());
     const p = await w.post('/api/mandate/prepare', REQ);
     const first = await w.post('/api/mandate/give-on-phone', { planHash: p.body.planHash, ...REQ, fromProposal: 'prop_edit_00001' });
-    const same = await w.post('/api/mandate/give-on-phone', { planHash: p.body.planHash, ...REQ, fromProposal: 'prop_edit_00001' });
-    expect(same.body.mandateId).toBe(first.body.mandateId);
     const edited = { ...REQ, limits: { ...LIMITS, value_max: 500 } };
     const pe = await w.post('/api/mandate/prepare', edited);
     const second = await w.post('/api/mandate/give-on-phone', { planHash: pe.body.planHash, ...edited, fromProposal: 'prop_edit_00001' });
     expect(second.status, second.text).toBe(200);
-    expect(second.body.mandateId).not.toBe(first.body.mandateId);
-    const store = w.gw.ceremony!().grants!.phoneGives;
-    expect(store.get(String(first.body.mandateId))).toBeNull();
-    expect(store.byProposal('prop_edit_00001')?.mandateId).toBe(second.body.mandateId);
+    expect(second.body.mandateId).toBe(first.body.mandateId);
+    expect(w.mandates.bodies, 'nothing prepared a second time').toHaveLength(1);
+    expect(w.gw.ceremony!().grants!.phoneGives.byProposal('prop_edit_00001')?.mandateId).toBe(first.body.mandateId);
+  });
+
+  it('a sign-in that ran out (401) on the mandate request keeps the give; a non-final trouble is written to the log once per give and reason', async () => {
+    const { vi } = await import('vitest');
+    const w = await world();
+    const phone = await makePhone();
+    await w.addPhone(phone);
+    const t = asTrouble(w);
+    const { sent } = await prepareAndSend(w);
+    const id = String(sent.body.mandateId);
+    const { c } = await phoneOpens(w, phone);
+    expect((await phoneSigns(w, phone, c)).status).toBe(201);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      t.fail.mandatePostStatus = 401; t.fail.mandatePosts = 3;
+      for (let i = 0; i < 3; i++) { expect(await tick(w)).toEqual({ done: [], refused: [] }); w.clock.t += 2; }
+      expect(w.gw.ceremony!().grants!.phoneGives.get(id)).not.toBeNull();
+      const lines = warn.mock.calls.map(x => String(x[0])).filter(x => x.includes(id));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('as_not_now');
+    } finally { warn.mockRestore(); }
+    expect((await tick(w)).done).toEqual([id]);
   });
 
   it('a cancelled wait is gone: asked again, nothing waits', async () => {
