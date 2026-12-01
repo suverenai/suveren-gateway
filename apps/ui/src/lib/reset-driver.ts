@@ -7,6 +7,7 @@
 
 import { Driver } from './driver';
 import type { DeviceClient } from './device-client';
+import type { CheckSecret } from './check-secret';
 import { PW, textForCode } from './device-texts';
 
 export interface ResetState {
@@ -31,7 +32,7 @@ export class ResetDriver extends Driver<ResetState> {
   }
 
   /** `password`: only where this computer's check is the unlock password; the alarm then stays, with the reason, when it is refused. */
-  async cancel(password?: string): Promise<void> {
+  async cancel(password?: CheckSecret): Promise<void> {
     const p = this.state.pending;
     if (!p || this.state.busy) return;
     if (password !== undefined && !password) { this.set({ ...this.state, error: PW.required }); return; }

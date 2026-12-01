@@ -11,6 +11,7 @@ import { PairingDriver, isWaiting, type PairingFlow } from '../../lib/pairing-dr
 import { textForCode } from '../../lib/device-texts';
 import { pairingErrorText } from '../../lib/pairing-texts';
 import { useCheckModes } from '../../lib/use-check-modes';
+import { useHelloChoice } from './HelloChoice';
 import { spClient } from '../../lib/sp-client';
 import { useAuth } from '../../contexts/AuthContext';
 import { TopNav } from '../TopNav';
@@ -100,11 +101,12 @@ export function AddPhonePage({ client = deviceClient }: { client?: DeviceClient 
   const navigate = useNavigate();
   const { driver, state } = usePairingDriver(client, 'admit');
   const modes = useCheckModes(client);
+  const hello = useHelloChoice(modes);
   if (!deviceKeysSwitch) return <Navigate to="/" replace />;
   const leave = () => { void driver.cancel().then(() => navigate('/devices')); };
   return (
     <AddPhoneScreen state={state} nowSeconds={nowSeconds()}
-      onStart={() => void driver.start()} passwordCheck={modes?.checkWith === 'password'} onChoose={(c, pw) => void driver.choose(c, pw)}
+      onStart={() => void driver.start()} passwordCheck={modes?.checkWith === 'password'} hello={hello} onChoose={(c, pw) => void driver.choose(c, pw)}
       onCancel={() => void driver.cancel()}
       onDone={() => (state.view.flow === 'admit' && state.view.step === 'done' ? navigate('/devices') : leave())} />
   );

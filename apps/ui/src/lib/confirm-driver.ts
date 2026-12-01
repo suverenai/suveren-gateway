@@ -113,6 +113,15 @@ export class ConfirmDriver extends Driver<ConfirmState> {
     this.end(this.request.request_id);
   }
 
+  /** Windows, unlock by Windows Hello on: Windows Hello in place of the typed password (the same confirmation, `withPlatform: true`). */
+  async withHello(): Promise<void> {
+    if (!this.request || this.state.phase === 'busy') return;
+    this.set({ ...this.state, phase: 'busy', error: undefined });
+    const r = await this.d.client.confirmWithHello(this.request.request_id);
+    if (!r.ok) { this.refused(r.code, r.retryAfterSeconds); return; }
+    this.end(this.request.request_id);
+  }
+
   async withTouch(): Promise<void> {
     if (!this.request || this.state.phase === 'busy') return;
     this.set({ ...this.state, phase: 'busy', error: undefined });

@@ -6,6 +6,7 @@
  */
 
 import { Driver } from './driver';
+import type { CheckSecret } from './check-secret';
 import type { DeviceClient, HandoffStarted, RecoveryStatus, Result } from './device-client';
 import { DRAFT, PW, cancelRefusedText, textForCode } from './device-texts';
 
@@ -188,7 +189,7 @@ export class RecoverDriver extends Driver<RecoverState> {
     this.set({ kind: 'rotate', step: 'enter', rotateId: st.rotateId, busy: false });
   }
 
-  async rotateSubmit(oldCode: string, newCodeTyped: string, password?: string): Promise<void> {
+  async rotateSubmit(oldCode: string, newCodeTyped: string, password?: CheckSecret): Promise<void> {
     const st = this.state;
     if (st.kind !== 'rotate' || st.step !== 'enter' || st.busy || !oldCode.trim() || !newCodeTyped.trim()) return;
     if (this.d.passwordCheck && !password) { this.set({ ...st, error: PW.required }); return; }

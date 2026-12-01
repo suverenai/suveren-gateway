@@ -6,6 +6,7 @@
  */
 
 import { spClient } from './sp-client';
+import { checkBody, WITH_HELLO, type CheckSecret } from './check-secret';
 
 /** The header of the one-time start session (DEC-93; control plane lib/first-start.ts). */
 export const START_HEADER = 'x-suveren-start';
@@ -21,6 +22,8 @@ const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.strin
 
 /** The unlock password typed again for a check by password (a body field only; never a URL, never kept). */
 const withPassword = (password: string | undefined): { password?: string } => (password ? { password } : {});
+/** The check a person gives again: the typed unlock password, or Windows Hello (`withPlatform: true`, Windows only). Body members only. */
+const withSecret = checkBody;
 
 async function read<T>(res: Response): Promise<Result<T>> {
   let body: Record<string, unknown> | null = null;
@@ -182,33 +185,35 @@ export class DeviceClient {
   recoverFinish(recoveryId: string) { return this.go<RecoverFinished>('/auth/device/recover/finish', json({ recoveryId })); }
   recoverCancel() { return this.go<{ cancelled?: true }>('/auth/device/recover/cancel', json({})); }
   rotateStart() { return this.go<RotateStarted>('/auth/device/rotate-root/start', json({})); }
-  rotateSubmit(rotateId: string, oldCode: string, newCode: string, password?: string) { return this.go<HandoffStarted>('/auth/device/rotate-root/submit', json({ rotateId, oldCode, newCode, ...withPassword(password) })); }
+  rotateSubmit(rotateId: string, oldCode: string, newCode: string, secret?: CheckSecret) { return this.go<HandoffStarted>('/auth/device/rotate-root/submit', json({ rotateId, oldCode, newCode, ...withSecret(secret) })); }
   rotateStatus(recoveryId: string) { return this.go<HandoffStatus>(`/auth/device/rotate-root/status?recoveryId=${encodeURIComponent(recoveryId)}`); }
   rotateFinish(recoveryId: string) { return this.go<{ rootDid: string }>('/auth/device/rotate-root/finish', json({ recoveryId })); }
   // A computer set up without Touch ID gets its check key (a root-signed `set`, master code + email link).
   checkKeySubmit(code: string, password?: string, checkWith?: 'password') { return this.go<HandoffStarted>('/auth/device/check-key/submit', json({ code, ...(checkWith ? { checkWith } : {}), ...withPassword(password) })); }
   checkKeyStatus(recoveryId: string) { return this.go<HandoffStatus>(`/auth/device/check-key/status?recoveryId=${encodeURIComponent(recoveryId)}`); }
   checkKeyFinish(recoveryId: string) { return this.go<{ rootDid: string; checkKey: true }>('/auth/device/check-key/finish', json({ recoveryId })); }
-  identityResetCancel(requestId: string, password?: string) { return this.go<{ cancelled: true; requestId: string }>('/auth/device/identity-reset/cancel', json({ requestId, ...withPassword(password) })); }
+  identityResetCancel(requestId: string, secret?: CheckSecret) { return this.go<{ cancelled: true; requestId: string }>('/auth/device/identity-reset/cancel', json({ requestId, ...withSecret(secret) })); }
 
   // Pairing with the phone app: the list, "Add a phone" (admit), "Add this computer" (join)
   devices() { return this.go<DevicesAnswer>('/auth/device/devices'); }
   /** The dashboard passkeys waiting for one of this person's devices (AS step 17, the device side), and whether this computer can approve. */
   dashboardPasskeys() { return this.go<DashboardPasskeysAnswer>('/auth/device/dashboard-passkeys'); }
   /** Approve one with this computer's key and its check (one touch). */
-  approveDashboardPasskey(requestId: string, password?: string) { return this.go<{ registered: true; credId: string; code: string }>(`/auth/device/dashboard-passkeys/${encodeURIComponent(requestId)}/approve`, json({ ...withPassword(password) })); }
+  approveDashboardPasskey(requestId: string, secret?: CheckSecret) { return this.go<{ registered: true; credId: string; code: string }>(`/auth/device/dashboard-passkeys/${encodeURIComponent(requestId)}/approve`, json({ ...withSecret(secret) })); }
   pairingStatus() { return this.go<{ view: PairingView }>('/auth/device/pairing/status'); }
   /** Where the phone app is opened, as the gateway holds it; no `appOrigin` when it has none. */
   pairingAppOrigin() { return this.go<{ appOrigin?: string }>('/auth/device/pairing/app-origin'); }
   admitStart() { return this.go<{ view: PairingView }>('/auth/device/pairing/admit/start', json({})); }
-  admitChoose(code: string, password?: string) { return this.go<{ view: PairingView }>('/auth/device/pairing/admit/choose', json({ code, ...withPassword(password) })); }
+  admitChoose(code: string, secret?: CheckSecret) { return this.go<{ view: PairingView }>('/auth/device/pairing/admit/choose', json({ code, ...withSecret(secret) })); }
   joinStart() { return this.go<{ view: PairingView }>('/auth/device/pairing/join/start', json({})); }
-  joinConfirm(label: string, password?: string) { return this.go<{ view: PairingView }>('/auth/device/pairing/join/confirm', json({ label, ...withPassword(password) })); }
+  joinConfirm(label: string, secret?: CheckSecret) { return this.go<{ view: PairingView }>('/auth/device/pairing/join/confirm', json({ label, ...withSecret(secret) })); }
   pairingCancel() { return this.go<{ view: PairingView }>('/auth/device/pairing/cancel', json({})); }
 
   // Confirming a change to a stored login
   confirmRequest(kind: 'replace' | 'remove', name: string, change: unknown) { return this.go<{ request: ChangeRequest }>('/auth/confirm/request', json({ kind, name, change })); }
   confirmWithPassword(requestId: string, password: string) { return this.go<{ confirmation: string }>('/auth/confirm', json({ request_id: requestId, password })); }
+  /** Windows, unlock by Windows Hello on: the same confirmation as the typed password, given with Windows Hello (`withPlatform: true`). */
+  confirmWithHello(requestId: string) { return this.go<{ confirmation: string }>('/auth/confirm/check', json({ request_id: requestId, ...checkBody(WITH_HELLO) })); }
   confirmWithTouch(requestId: string) { return this.go<{ confirmation: string }>('/auth/confirm/check', json({ request_id: requestId })); }
   /** The phone path (plan 7): send the request to the person's phones; then read what became of it; or withdraw it. */
   confirmViaPhone(requestId: string) { return this.go<{ expiresAt: number; phones: string[] }>('/auth/confirm/phone', json({ request_id: requestId })); }

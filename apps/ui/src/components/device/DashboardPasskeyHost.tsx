@@ -9,6 +9,8 @@ import { DeviceFrame } from '@suveren/approval-card/components/DeviceFrame';
 import { PW, PASSWORD_CHECK_CODES, passwordCheckText } from '../../lib/device-texts';
 import { useCheckModes } from '../../lib/use-check-modes';
 import { PasswordField, usePasswordInput } from './PasswordField';
+import { HelloSwitch, useHelloChoice } from './HelloChoice';
+import { WITH_HELLO } from '../../lib/check-secret';
 
 /** The waiting passkeys, read when the page opens and again on demand. */
 export function useDashboardPasskeys(client: DeviceClient = deviceClient) {
@@ -40,12 +42,14 @@ export function DashboardPasskeyScreen({ answer, client = deviceClient, onDone }
   // A computer without Touch ID approves by typing the unlock password again, above the card.
   const modes = useCheckModes(client);
   const byPassword = modes?.checkWith === 'password';
+  // Windows, unlock by Windows Hello on: Windows Hello in place of the typed password, the password below it.
+  const hello = useHelloChoice(modes);
   const pw = usePasswordInput();
   if (!item) return null;
   const approve = async () => {
     const g = ++gen.current;
     if (byPassword) {
-      const typed = pw.take();   // cleared whether it works or not
+      const typed = hello.hello ? WITH_HELLO : pw.take();   // a typed one is cleared whether it works or not
       if (!typed) { setView({ s: 'offered', error: PW.required }); return; }
       setView({ s: 'touch' });
       const r = await client.approveDashboardPasskey(item.requestId, typed);
@@ -62,11 +66,15 @@ export function DashboardPasskeyScreen({ answer, client = deviceClient, onDone }
   return (
     <DeviceFrame>
       {byPassword && view.s === 'offered' && answer.canApprove && (
-        <PasswordField id="passkey-password" value={pw.value} onChange={pw.set} hint={PW.dashboardPasskeyHint} onEnter={() => void approve()} />
+        <>
+          {!hello.hello && <PasswordField id="passkey-password" value={pw.value} onChange={pw.set} hint={PW.dashboardPasskeyHint} onEnter={() => void approve()} />}
+          <HelloSwitch choice={hello} />
+        </>
       )}
       <DashboardPasskeyCard
         request={{ code: item.code, email: item.account.email, credentialAt: item.credentialAt, expiresAt: item.expiresAt }}
         view={view} canApprove={answer.canApprove}
+        buttonLabel={byPassword && hello.hello ? PW.helloButton : undefined}
         onApprove={() => void approve()}
         onCancel={() => { gen.current++; setView({ s: 'offered' }); }}
         onClose={onDone} />

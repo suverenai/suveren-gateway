@@ -5,6 +5,10 @@ import { ConfirmDriver, type ConfirmAsk, type ConfirmState } from '../../lib/con
 import { spClient } from '../../lib/sp-client';
 import { useAuth } from '../../contexts/AuthContext';
 import { Notice, useDriver } from './DeviceScreen';
+import { PW } from '../../lib/device-texts';
+import { HelloSwitch, useHelloChoice } from './HelloChoice';
+import { useCheckModes } from '../../lib/use-check-modes';
+import type { CheckModes } from '../../lib/check-modes';
 
 export interface ConfirmChangeProps {
   state: ConfirmState;
@@ -12,14 +16,19 @@ export interface ConfirmChangeProps {
   displayName?: string;
   onPassword: (password: string) => void;
   onTouch: () => void;
+  /** Windows, unlock by Windows Hello on: confirm with Windows Hello in place of the typed password. */
+  onHello?: () => void;
+  /** What the gateway says about how this computer checks (the Windows Hello offer comes only from it). */
+  modes?: CheckModes;
   onCancel: () => void;
   /** Phone mode: switch to the unlock password (the phone's request is withdrawn). */
   onUsePassword?: () => void;
 }
 
 /** Screen 5: confirm ONE change to a connector login, with Touch ID (computers that have a check key) or the password. */
-export function ConfirmChange({ state, displayName, onPassword, onTouch, onCancel, onUsePassword }: ConfirmChangeProps) {
+export function ConfirmChange({ state, displayName, onPassword, onTouch, onHello, modes, onCancel, onUsePassword }: ConfirmChangeProps) {
   const [password, setPassword] = useState('');
+  const hello = useHelloChoice(onHello ? modes : undefined);
   const busy = state.phase === 'busy' || state.phase === 'starting';
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="confirm-change-title"
@@ -50,15 +59,22 @@ export function ConfirmChange({ state, displayName, onPassword, onTouch, onCance
           </>
         ) : (
           <>
-            <div className="form-group" style={{ marginBottom: '1rem' }}>
-              <label className="form-label" htmlFor="confirm-password">{T.passwordLabel}</label>
-              <input id="confirm-password" className="form-input" type="password" autoComplete="current-password"
-                value={password} onChange={e => setPassword(e.target.value)} disabled={busy} style={{ padding: '0.75rem' }}
-                onKeyDown={e => e.key === 'Enter' && onPassword(password)} />
-            </div>
-            <button className="btn btn-primary btn-full btn-lg" onClick={() => onPassword(password)} disabled={busy || !password}>
-              {changeButton(state.kind)}
-            </button>
+            {!hello.hello && (
+              <div className="form-group" style={{ marginBottom: '1rem' }}>
+                <label className="form-label" htmlFor="confirm-password">{T.passwordLabel}</label>
+                <input id="confirm-password" className="form-input" type="password" autoComplete="current-password"
+                  value={password} onChange={e => setPassword(e.target.value)} disabled={busy} style={{ padding: '0.75rem' }}
+                  onKeyDown={e => e.key === 'Enter' && onPassword(password)} />
+              </div>
+            )}
+            {hello.hello ? (
+              <button className="btn btn-primary btn-full btn-lg" onClick={() => onHello?.()} disabled={busy} data-testid="confirm-hello-button">{PW.helloButton}</button>
+            ) : (
+              <button className="btn btn-primary btn-full btn-lg" onClick={() => onPassword(password)} disabled={busy || !password}>
+                {changeButton(state.kind)}
+              </button>
+            )}
+            <HelloSwitch choice={hello} disabled={busy} />
           </>
         )}
         <button className="btn btn-ghost btn-full" onClick={onCancel} style={{ marginTop: '0.75rem' }}>{T.connectCancel}</button>
@@ -70,6 +86,7 @@ export function ConfirmChange({ state, displayName, onPassword, onTouch, onCance
 function ConfirmRun({ ask, settle, client, names }: { ask: ConfirmAsk; settle: (id: string | null) => void; client: DeviceClient; names: Record<string, string> }) {
   const driver = useMemo(() => new ConfirmDriver({ client, ask, settle }), [client, ask, settle]);
   const state = useDriver(driver);
+  const modes = useCheckModes(client);
   useEffect(() => { void driver.begin(); }, [driver]);
   // Phone mode: ask what became of the request every two seconds while it waits.
   const waitingOnPhone = state.mode === 'phone' && state.phoneUntil !== undefined && state.phase === 'asking';
@@ -78,7 +95,7 @@ function ConfirmRun({ ask, settle, client, names }: { ask: ConfirmAsk; settle: (
     const t = window.setInterval(() => void driver.poll(), 2000);
     return () => window.clearInterval(t);
   }, [driver, waitingOnPhone]);
-  return <ConfirmChange state={state} displayName={names[ask.name]} onPassword={p => void driver.withPassword(p)} onTouch={() => void driver.withTouch()} onCancel={() => driver.cancel()} onUsePassword={() => void driver.usePassword()} />;
+  return <ConfirmChange state={state} displayName={names[ask.name]} onPassword={p => void driver.withPassword(p)} onTouch={() => void driver.withTouch()} onHello={() => void driver.withHello()} modes={modes} onCancel={() => driver.cancel()} onUsePassword={() => void driver.usePassword()} />;
 }
 
 /**
