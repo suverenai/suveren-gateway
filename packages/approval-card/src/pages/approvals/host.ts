@@ -48,6 +48,8 @@ export interface ApprovalsQueueState {
   manifests: IntegrationManifest[];
   /** Mandate titles by authorization id (the row's mandate line). */
   titles: Record<string, string>;
+  /** The accessible name of the greyed-out list while it loads (default "Loading"). */
+  loadingLabel?: string;
   /** The person clicked a row: the host shows that approval's card. */
   open(id: string): void;
   /** Read the lists again (after a decision somewhere else on the page). */

@@ -96,3 +96,13 @@ export function aggregateThread(
   }
   return items;
 }
+
+/** The status words of a proposal in the "All" view (the gateway's ActionCard uses the same ones). */
+export const THREAD_STATUS_LABEL: Record<string, string> = {
+  pending: 'Pending',
+  committed: 'Approved',
+  executed: 'Executed',
+  rejected: 'Rejected',
+  expired: 'Expired',
+  refused: 'Refused',
+};

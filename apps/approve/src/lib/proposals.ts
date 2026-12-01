@@ -70,4 +70,68 @@ export class ProposalReader {
     if (!p || typeof p.id !== 'string') return { ok: false, code: 'as_error' };
     return { ok: true, data: p };
   }
+  // ─── The Approvals page's reads (the shared page; same session, same limits as `list`) ──────────────
+
+  private async readLists(calls: Array<(bearer: string) => ReturnType<AsApi['listPending']>>, byPerson: boolean): Promise<ReadResult<Proposal[][]>> {
+    const bearer = this.bearer(byPerson);
+    if (!bearer) return { ok: false, code: 'session_ended' };
+    const rs = await Promise.all(calls.map((c) => c(bearer)));
+    const lists: Proposal[][] = [];
+    for (const r of rs) {
+      if (!r.ok) {
+        if (r.status === 401 || r.code === 'SESSION_EXPIRED') { this.session.lost(); return { ok: false, code: 'session_ended' }; }
+        return { ok: false, code: r.status === 0 ? 'as_unreachable' : r.status >= 500 ? 'as_error' : 'refused' };
+      }
+      lists.push(r.data.proposals.filter((p): p is Proposal => !!p && typeof (p as Proposal).id === 'string'));
+    }
+    return { ok: true, data: lists };
+  }
+
+  /**
+   * "Others": what waits on other people. The proposals this person approved that still need more approvals (from the person's
+   * own pending lists), plus their own still-pending ones (`creator=me`; an older server answers 400: then only the first kind,
+   * never a guess). One entry per id, newest first.
+   */
+  async waitingOnOthers(): Promise<ReadResult<Proposal[]>> {
+    const me = this.userId();
+    const bearer = this.session.bearer();
+    if (!bearer) return { ok: false, code: 'session_ended' };
+    const created = await this.api.listCreatedByMe(bearer);
+    if (!created.ok && created.status === 401) { this.session.lost(); return { ok: false, code: 'session_ended' }; }
+    const own = await this.readLists([(b) => this.api.listPending(me, b), (b) => this.api.listPending(PERSONAL_DOMAIN, b)], false);
+    if (!own.ok) return own;
+    const approvedByMe = own.data.flat().filter((p) => p.status === 'pending' && !!p.pendingApprovers && p.pendingApprovers.includes(me) && !!p.approvedBy && me in p.approvedBy);
+    const createdByMe = created.ok ? created.data.proposals.filter((p): p is Proposal => !!p && typeof (p as Proposal).id === 'string') : [];
+    const seen = new Map<string, Proposal>();
+    for (const p of [...approvedByMe, ...createdByMe]) if (!seen.has(p.id)) seen.set(p.id, p);
+    return { ok: true, data: [...seen.values()].sort((a, b) => b.createdAt - a.createdAt) };
+  }
+
+  /** "All": this person's proposals of every status (or only the pending ones), the personal and the team domain, one entry per id. */
+  async thread(status: 'pending' | 'all'): Promise<ReadResult<Proposal[]>> {
+    const me = this.userId();
+    const read = (d: string) => (b: string) => (status === 'all' ? this.api.listAll(d, b) : this.api.listPending(d, b));
+    const r = await this.readLists([read(me), read(PERSONAL_DOMAIN)], false);
+    if (!r.ok) return r;
+    const seen = new Map<string, Proposal>();
+    for (const p of r.data.flat()) if (!seen.has(p.id)) seen.set(p.id, p);
+    return { ok: true, data: [...seen.values()].sort((a, b) => b.createdAt - a.createdAt) };
+  }
+
+  /** The titles of this person's mandates by authorization id (`GET /api/mandates/mine`): the request row's mandate line. */
+  async mandateTitles(): Promise<ReadResult<Record<string, string>>> {
+    const bearer = this.session.bearer();
+    if (!bearer) return { ok: false, code: 'session_ended' };
+    const r = await this.api.mine(bearer);
+    if (!r.ok) {
+      if (r.status === 401 || r.code === 'SESSION_EXPIRED') { this.session.lost(); return { ok: false, code: 'session_ended' }; }
+      return { ok: false, code: r.status === 0 ? 'as_unreachable' : r.status >= 500 ? 'as_error' : 'refused' };
+    }
+    const titles: Record<string, string> = {};
+    for (const row of Array.isArray(r.data.mandates) ? r.data.mandates : []) {
+      const m = row as { authorization_id?: unknown; title?: unknown };
+      if (typeof m.authorization_id === 'string' && typeof m.title === 'string' && m.title.trim()) titles[m.authorization_id] = m.title.trim();
+    }
+    return { ok: true, data: titles };
+  }
 }

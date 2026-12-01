@@ -15,6 +15,7 @@ import { AdmitDriver } from './lib/admit-driver';
 import { deviceRows, type DeviceRow } from './lib/chain-view';
 import { identityCodeOf } from './lib/identity-code';
 import { bindPhoneHost } from './lib/app-host';
+import { usePhoneMandateTitles } from './lib/page-host/approvals';
 import { checkCard, type CardCheck } from './lib/card-checks';
 import { DecideError, type DecisionExtras } from './lib/decide';
 import { noteReaders, sealChangeNote } from './lib/change-note';
@@ -513,6 +514,8 @@ function Requests({ rt, onEnded, openRequest, onOpened, givenHere, setGivenHere 
   const shownGives = useMemo(() => (holdId ? withPinned.filter((g) => g.proposalId !== holdId || g.key === pinnedGive?.key) : withPinned), [withPinned, holdId, pinnedGive]);
   const givenInPlace = useMemo(() => new Set(shownGives.map((g) => g.proposalId).filter((x): x is string => !!x)), [shownGives]);
   const listedProposals = useMemo(() => proposals === null ? null : visibleProposals(proposals, { givenInPlace, givenHere, userId }), [proposals, givenInPlace, givenHere, userId]);
+  // The mandate titles for the request rows (the shared Approvals page's mandate line), from the Authority Server.
+  const titles = usePhoneMandateTitles(true);
 
   // While an AI mandate waits for its prepared give (a minute from the server's own creation time), the proposals and gives are read every
   // 2 seconds; the slower refresh above stays otherwise.
@@ -829,7 +832,7 @@ function Requests({ rt, onEnded, openRequest, onOpened, givenHere, setGivenHere 
       waitingCount={shownGives.length}
       givenHere={(proposals ?? []).filter((p) => givenHere.has(p.id) && isOwnMandateProposal(p, userId)).length}
       below={<OwnMandates items={own} notes={endedNotes} held={heldOwn} nowSeconds={now} onEnd={(m) => ender.open(m)} />}
-      proposals={listedProposals} error={error} nowMs={Date.now()}
+      proposals={listedProposals} error={error} nowMs={Date.now()} titles={titles}
       changes={changes}
       onOpenChange={(rid) => { setCurrentId(`${CHG}${rid}`); setPanel((p) => ({ ...p, open: true, owed: false })); }}
       onOpen={(id) => { personActed.current = true; setCurrentId(id); setPanel((p) => ({ ...p, open: true, owed: false })); }}

@@ -219,4 +219,15 @@ export class AsApi {
   deletePush(bearer: string) {
     return this.go<Record<string, never>>('DELETE', '/api/devices/me/push', { bearer });
   }
+  // ─── Approvals page (stream "approvals"): the shared page's extra reads ───────────────────────────
+
+  /** The caller's own still-pending proposals (`GET /api/proposals?creator=me`); 400 on a server older than suveren-as#89. */
+  listCreatedByMe(bearer: string) {
+    return this.go<{ proposals: unknown[] }>('GET', '/api/proposals?creator=me', { bearer });
+  }
+
+  /** A domain's proposals of every status (`GET /api/proposals?domain=&status=all`): the Approvals page's "All" view. */
+  listAll(domain: string, bearer: string) {
+    return this.go<{ proposals: unknown[] }>('GET', `/api/proposals?domain=${encodeURIComponent(domain)}&status=all`, { bearer });
+  }
 }
