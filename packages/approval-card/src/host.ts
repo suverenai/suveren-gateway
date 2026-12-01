@@ -68,6 +68,13 @@ export interface ApprovalHostData {
   getMyReceiptsPage(options?: { before?: string; profile?: string; limit?: number }): Promise<ReceiptPage>;
   getAuthorizationUsage(authorizationId: string): Promise<CumulativeUsageEntry[] | null>;
   getTeamProfileConfig(groupId: string, profileId: string): Promise<ProfileConfig | null>;
+  /**
+   * The intent of a mandate, for a host that has no gate content of its own (the phone): the sealed body the Authority Server stores
+   * for the owner's devices, opened with this device's key and CHECKED against the intent hash of the mandate the person signed.
+   * Resolves null when there is none or the check fails: nothing is shown then. A host with gate content (the gateway page) leaves
+   * it out; it is only asked after the gateway's own paths found nothing.
+   */
+  getMandateIntent?(authorizationId: string): Promise<string | null>;
 }
 
 export interface ApprovalHostSession {

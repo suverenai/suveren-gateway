@@ -20,6 +20,9 @@
 import { useEffect, useState } from 'react';
 import { hostData } from '../host';
 
+/** Shown where the intent would be when a host that reads the sealed body (the phone) has none that checks out. */
+export const MANDATE_INTENT_NOT_ON_PHONE = 'The intent of this mandate is not available here.'; // DRAFT — wording needs the owner's ok
+
 export interface ProposalIntentState {
   intent: string | null;
   loading: boolean;
@@ -52,6 +55,13 @@ export function useProposalIntent(authorizationId: string, currentUserId: string
         }
         const intentData = await hostData().getAttestationIntent(authorizationId);
         if (!intentData) {
+          // A host without gate content (the phone) reads the mandate's own sealed body, checked against what was signed.
+          if (hostData().getMandateIntent) {
+            const sealed = await hostData().getMandateIntent!(authorizationId).catch(() => null);
+            if (sealed) { if (live) setIntent(sealed); return; }
+            if (live) setError(MANDATE_INTENT_NOT_ON_PHONE);
+            return;
+          }
           if (live) setError('Intent not available or you are not an authorized approver.');
           return;
         }
