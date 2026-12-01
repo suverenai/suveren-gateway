@@ -178,3 +178,17 @@ describe('the request is closed as replaced only once the computer\'s receipt wa
     expect(closes(read)).toBe(1);
   });
 });
+
+describe('a mandate given on this phone is no longer counted by the notice or the icon (0.50.0: icon said 2, one waited)', () => {
+  it('the proposal id is recorded as done the moment the grant is posted, before the Authority Server stops listing it', async () => {
+    const w = await appWorld();
+    w.addMandateProposal('prop_mand0001');
+    await w.prepareGive({ mandateId: 'mandate-g-0001', proposalId: 'prop_mand0001' });
+    render(<Host w={w} />);
+    await showGive();
+    expect(await w.rt.kv.get('push:done')).toBeUndefined();
+    fireEvent.click(screen.getByTestId('btn-give'));
+    await waitFor(() => expect(w.as.postedGrants).toHaveLength(1), OPT);
+    await waitFor(async () => expect(await w.rt.kv.get('push:done')).toContain('prop_mand0001'), OPT);
+  });
+});

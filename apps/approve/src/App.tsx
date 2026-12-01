@@ -368,7 +368,11 @@ function Requests({ rt, onEnded, openRequest, onOpened, givenHere, setGivenHere 
     const pid = item.proposalId;
     // A give's proposal id is not authenticated: only an own AI mandate proposal is ever marked as given (and so hidden).
     const pr = proposalsRef.current?.find((p) => p.id === pid);
-    if (pid && (!pr || isOwnMandateProposal(pr, rt.session.current()?.user.id ?? ''))) setGivenHere((m) => new Map(m).set(pid, Date.now()));
+    if (pid && (!pr || isOwnMandateProposal(pr, rt.session.current()?.user.id ?? ''))) {
+      setGivenHere((m) => new Map(m).set(pid, Date.now()));
+      // Given here: no longer counted by the notice or the icon, without waiting for the Authority Server to stop listing it.
+      void rt.push.decided([pid]);
+    }
   };
   const giver = useMemo(() => new GiveDriver({ keys: rt.keys, check: rt.check, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now, onGranted: (item) => onGrantedRef.current(item), ...(rt as { receiptWait?: { receiptPoll: { tries: number; everyMs: number }; receiptLater: { tries: number; everyMs: number } } }).receiptWait }), [rt]);
   const giving = useDriver(giver);
@@ -689,10 +693,12 @@ function Requests({ rt, onEnded, openRequest, onOpened, givenHere, setGivenHere 
   finishSettlingRef.current = finishSettling;
 
   const handleDecided = useCallback((id: string) => {
+    // Decided on this phone: no longer counted by the notice or the icon (the Authority Server lists it pending until the ticket).
+    void rt.push.decided([id]);
     settlingRef.current = { id, before: idsRef.current };
     setSettling({ id, before: idsRef.current, stay: false });
     void load(true);
-  }, [load]);
+  }, [load, rt]);
 
   const handleOutcome = useCallback((id: string, outcome: ApprovalOutcome) => {
     if (settlingRef.current?.id !== id) return;
@@ -702,9 +708,10 @@ function Requests({ rt, onEnded, openRequest, onOpened, givenHere, setGivenHere 
 
   const giveDecided = useCallback((item: GiveItem) => {
     handleDecided(item.key);
+    if (item.proposalId) void rt.push.decided([item.proposalId]);
     handleOutcome(item.key, 'done');
     timers.current.push(window.setTimeout(() => { closeGiverOn(item.key); void loadMandates(); void load(false); }, RESULT_SHOW_MS));
-  }, [handleDecided, handleOutcome, giver, loadMandates, load]);
+  }, [handleDecided, handleOutcome, giver, loadMandates, load, rt]);
 
   const toggleAuto = useCallback(() => {
     const value = autoOpen !== true;
