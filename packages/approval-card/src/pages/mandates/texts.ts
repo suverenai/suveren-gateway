@@ -11,4 +11,6 @@ export const MANDATES_TEXT = {
   detailsOnComputer: 'The details are on the computer that did this.', // DRAFT — wording needs the owner's ok
   /** The intent is being opened on the phone. */
   intentLoading: 'Opening the intent...', // DRAFT — wording needs the owner's ok
+  /** The list could not be read from the Authority Server (the phone). */
+  loadFailed: 'Your mandates could not be loaded. Try again shortly.', // DRAFT — wording needs the owner's ok
 } as const;

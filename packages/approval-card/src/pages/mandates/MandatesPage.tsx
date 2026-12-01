@@ -598,7 +598,9 @@ function MandateTickets({ item, manifests }: { item: PendingItem; manifests: Int
   return (
     <ObFold title="Tickets under this mandate" summary={summary} testId="mandate-tickets">
       <p className="ob-lbl">From the latest tickets signed on this account.</p>
-      {res.state === 'failed' && <p>Tickets could not be loaded. Try again shortly.</p>}
+      {res.state === 'failed' && (pageHost().surface === 'phone'
+        ? <p data-testid="mandate-tickets-absent">{MANDATES_TEXT.detailsOnComputer}</p>
+        : <p>Tickets could not be loaded. Try again shortly.</p>)}
       {res.state === 'ok' && mine.length === 0 && <p>No action has run under this mandate in the latest tickets.</p>}
       {mine.slice(0, 5).map(r => (
         <p key={r.id} className="ob-ticket-row">
@@ -620,6 +622,8 @@ export function MandatesPage() {
   // Mine tab state
   const [items, setItems] = useState<PendingItem[]>([]);
   const [mineLoading, setMineLoading] = useState(true);
+  // The phone reads the Authority Server only: when that fails it says so, never an empty list as if there were nothing.
+  const [mineFailed, setMineFailed] = useState(false);
 
   // Team tab state
   const [teamItems, setTeamItems] = useState<TeamItem[]>([]);
@@ -675,8 +679,8 @@ export function MandatesPage() {
   const fetchMineItems = useCallback(() => {
     setMineLoading(true);
     host.listMine()
-      .then(setItems)
-      .catch(() => {})
+      .then((rows) => { setMineFailed(false); setItems(rows); })
+      .catch(() => { setMineFailed(true); })
       .finally(() => setMineLoading(false));
   }, [host]);
 
@@ -1079,6 +1083,8 @@ export function MandatesPage() {
       {loading && activeItems.length === 0 ? (
         // A later load (the Team tab's first fetch): the list's own skeleton, never "No mandates" while loading.
         <MandatesSkeleton />
+      ) : mineFailed && viewTab === 'mine' && pageHost().surface === 'phone' ? (
+        <p className="msg-error" role="alert" data-testid="mandates-load-failed">{MANDATES_TEXT.loadFailed}</p>
       ) : filtered.length === 0 ? (
         <EmptyState
           icon={'☰'}
