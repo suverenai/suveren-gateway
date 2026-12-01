@@ -45,9 +45,11 @@ export function createEncryptProposalNoteRouter(vault: Vault, spUrl: string, dat
     }
 
     try {
-      // Device keys: with a chain the note goes to the own devices and verified chains, no legacy account key needed.
+      // Device keys: with a chain the note goes to the own verified devices (others by account key), no legacy own key needed.
       const device = deviceReaders?.active() ? { readers: deviceReaders, selfPrivateKey: (await loadOrGenerateKeyPair(vault)).privateKey } : undefined;
       const selfPublicKey = device ? (await getPublicKey(vault)) ?? undefined : undefined;
+      // Fail closed: with a chain, never fall back to the legacy path (that would ask the Authority Server for the own key).
+      if (device && selfPublicKey?.length !== 32) throw new Error('This gateway has no reading key of its own to encrypt with.');
       const { noteEncrypted, unreadableFor } = await encryptProposalNote(
         note,
         recipientUserIds as string[],

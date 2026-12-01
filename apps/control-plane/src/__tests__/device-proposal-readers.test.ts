@@ -648,6 +648,18 @@ describe('notes (Ask for changes) on a gateway with a device chain', () => {
     for (const d of col.devs) expect(Object.keys(noteEncrypted.keys)).not.toContain(d.record.key_id);
   });
 
+  it('a recipient id equal to an own device label cannot overwrite that device\'s wrap (it is unreadable instead)', async () => {
+    const as = new FakeAs();
+    const me = await newPerson();
+    as.serve(me);
+    const label = me.devs[0].record.key_id;
+    legacy.push({ userId: label, did: 'did:key:z6MkImpostor', pub: (await generateKeyPair()).publicKey });
+    const g = await boot(me, me.devs[0], as);
+    const { noteEncrypted, unreadableFor } = await encryptProposalNote(NOTE, [label], deps(g));
+    expect(unreadableFor).toEqual([label]);
+    expect(await decryptProposalContent(noteEncrypted, 'u-me', me.devs[0].read.privateKey, me.root.did, label)).toBe(NOTE);
+  });
+
   it('without a device chain it is the legacy path, unchanged: wraps by account id from the legacy keys', async () => {
     const self = await generateKeyPair();
     legacy.push({ userId: 'u-me', did: 'did:key:zSelf', pub: self.publicKey });

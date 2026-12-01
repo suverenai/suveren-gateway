@@ -360,9 +360,9 @@ async function encryptToDevices(
  * Authority Server only checks the shape):
  *   - the own person: every active device of the own chain, verified from the genesis on, with this gateway's own reading key
  *     (DeviceReaders.own) — never the Authority Server's word;
- *   - another recipient (e.g. a colleague who submitted): looked up by account id; with a DID, their verified chain's devices,
- *     or, when the Authority Server holds no chain for that DID, their legacy key by account id (as before);
- *   - anyone else lands in `unreadableFor`, not fatal.
+ *   - anyone else (e.g. a colleague who submitted): their account key by account id, exactly as before device keys; a DID the
+ *     Authority Server names is never used to add a chain's devices as readers;
+ *   - a recipient without a key, or whose id equals one of the own device labels, lands in `unreadableFor`, not fatal.
  */
 async function encryptNoteToDevices(
   note: string,
@@ -377,8 +377,11 @@ async function encryptNoteToDevices(
   // Authority Server's answer to build a chain here: an identity the gateway did not verify must neither add a reader nor
   // write this gateway's chain pins (security review 2026-12-01). Colleagues on device keys are a separate, open item.
   const unreadableFor: string[] = [];
+  const ownLabels = new Set(recipients.map(r => r.userId));
   for (const userId of new Set(recipientUserIds)) {
     if (userId === deps.selfUserId) continue;
+    // A label already used by an own device must not be overwritten by a key the Authority Server serves.
+    if (ownLabels.has(userId)) { unreadableFor.push(userId); continue; }
     const entry = await fetchUserPubkeyEntry(userId, deps);
     const bytes = entry ? decodeReaderKey(entry.pubkey) : null;
     if (!bytes) { unreadableFor.push(userId); continue; }
