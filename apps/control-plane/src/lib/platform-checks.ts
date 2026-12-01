@@ -74,7 +74,7 @@ function presenceFailure(err: unknown): CheckError {
 }
 
 export function platformPresence(o: {
-  vault: Pick<Vault, 'verifyWithPlatform' | 'hasPlatformUnlock'>;
+  vault: Pick<Vault, 'verifyWithPlatform' | 'hasPlatformUnlock' | 'isPlatformBusy'>;
   /** The OS this gateway runs on (PlatformHelper.osPlatform), never what a helper says. */
   osPlatform: () => NodeJS.Platform;
   /** The platform unlock's limiter (routes/platform.ts). */
@@ -86,7 +86,8 @@ export function platformPresence(o: {
     available,
     async confirm() {
       if (!available()) throw new CheckError('platform_presence_unavailable');
-      if (busy) throw new CheckError('busy');
+      // Busy before counting: a click while another Hello prompt is open shows no prompt, so it is no attempt.
+      if (busy || o.vault.isPlatformBusy()) throw new CheckError('busy');
       const attempt = o.limiter.begin();
       if (!attempt.allowed) throw new CheckError('too_many_attempts', undefined, attempt.retryAfterSeconds);
       busy = true;

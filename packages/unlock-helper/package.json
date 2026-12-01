@@ -2,7 +2,7 @@
   "name": "@suveren/unlock-helper",
   "version": "0.0.1",
   "private": true,
-  "description": "Node client for the native unlock helper: a second wrap of the vault key behind Touch ID / Windows Hello, and the computer's check key. The helper itself is in macos/ (Swift) and windows/ (Go; Windows Hello not yet measured). See DESIGN.md.",
+  "description": "Node client for the native unlock helper: a second wrap of the vault key behind Touch ID / Windows Hello, and the computer's check key. The helper itself is in macos/ (Swift) and windows/ (Go; Windows Hello measured with a PIN). See DESIGN.md.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

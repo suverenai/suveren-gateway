@@ -30,7 +30,8 @@ What the person needs to know: they touch the sensor, and the system says what f
 | Node client (`src/`) and protocol types | built, tested against a fake and against the real helper |
 | Touch prompts (unwrap, sign) on the real Secure Enclave | **not run**: they need a touch. Manual checks for the maintainer: section 9 |
 | Windows helper (`windows/`, Go): protocol, reason text, wrap, caller refusal, software test backend | built, tested on a Windows CI runner (section 8, 11) |
-| Windows TPM keys behind Windows Hello (Platform Crypto Provider) | written, **switched off and not measured**: no Windows machine with Hello has run it (section 8) |
+| Windows TPM keys behind Windows Hello (Platform Crypto Provider, Route A) | rejected after measuring: it shows a per-key password dialog, not Windows Hello (section 8.2) |
+| Windows Hello keys (`KeyCredentialManager`, Route B): unlock wrap, and Hello in place of the typed password | built; measured on a Windows 11 VM with a PIN (section 8.2); fingerprint and face not measured |
 | The prompt text built by the helper from the object | built (section 5, 3.3) |
 | The provider in `vault.ts` (third way to the vault key), the computer's check key, the per-change confirmation | built in `apps/control-plane` (section 12), tested with the helper's software backend and a fake |
 | The helper as an ad-hoc signed `Suveren.app` inside the npm package, hashes checked before every start | built (`macos/build-app.sh`, `bundle/build.mjs --with-helper`, section 12) |
@@ -605,7 +606,9 @@ MCP and /internal routes never build a check request, so they cannot trigger it.
 (`platform`), so the page says "Windows Hello"; capabilities carry `presenceForPassword`.
 
 **Determinism.** RSA PKCS#1 v1.5 signatures are deterministic by construction, so the same Hello key over the same nonce should give
-the same bytes every time. Not yet measured on a machine. The helper checks it at `wrap.create` (signs twice, compares) and refuses
+the same bytes every time. Measured 2026-12-01 on a Windows 11 VM (ARM64 and x64 builds, Hello PIN): same result, 256-byte
+signature, PKCS#1 v1.5 SHA-256 verifies, cancel maps to `user_cancelled`, a deleted key to `key_invalid`, unlock wrap round trip
+with three prompts to set up and one per unwrap. Fingerprint and face are not measured. The helper checks it at `wrap.create` (signs twice, compares) and refuses
 otherwise; an unwrap whose signature changed later fails with `unwrap_failed` (the password still opens the vault).
 
 **Honest limits.** The Hello key and the sealed scalar are usable by any program of the same Windows user that can show a Hello

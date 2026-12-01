@@ -174,8 +174,8 @@ describe('the presence gate: Windows Hello in place of the typed password', () =
   it('one prompt on screen at a time across unlock and the check: a check while another Hello prompt is open is busy', async () => {
     const { presence, vault } = await lib();
     const other = vault.verifyWithPlatform();            // e.g. /auth/unlock/platform asking for a session
-    expect(await refusal(presence.confirm())).toBe('busy');
-    await other;
+    for (let i = 0; i <= FREE_ATTEMPTS; i++) expect(await refusal(presence.confirm())).toBe('busy');
+    await other;                                         // busy clicks showed no prompt, so they cost no attempt
     await expect(presence.confirm()).resolves.toBeUndefined();
   });
 

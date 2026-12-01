@@ -150,8 +150,9 @@ function Invoke-Sign {
 # ─── 0b. The unlock helper must be the one that was shipped ──────────────
 #
 # Step 1b below writes the helper's hash list again after signing. Before anything is signed,
-# each helper .exe must match the list shipped with this release, so a helper swapped in the
-# payload is never signed and never trusted.
+# each helper .exe must match the list in this payload. This catches a helper .exe replaced on
+# its own; it does not replace verifying the downloaded kit (checksum and attestation, see the
+# IT guide), because whoever can change the kit can change both files.
 
 foreach ($arch in @('x64', 'arm64')) {
   $exe0 = Join-Path $PayloadDir "gateway\helper\windows-$arch\suveren-unlock-helper.exe"
@@ -193,9 +194,9 @@ Write-Host "[build-signed] payload binaries signed."
 # hash with a list it carries (gateway\dist\control-plane\helper-manifest-windows-<arch>.json).
 # Signing changed the .exe, so the shipped list no longer matches and the gateway would report
 # `helper_modified` (Windows Hello off, the password only). Write each list again from the
-# signed file. Step 0b checked that each helper matched the shipped list before signing, so
-# the new list only adds your signature to the helper this release shipped. The list is
-# covered by the MSI's signature, like the gateway's own code.
+# signed file. Step 0b checked each helper against the payload's list before signing; the
+# verified kit is what makes that list the release's. The new list is covered by the MSI's
+# signature, like the gateway's own code.
 
 $helperRoot = Join-Path $PayloadDir 'gateway\helper'
 $listDir = Join-Path $PayloadDir 'gateway\dist\control-plane'

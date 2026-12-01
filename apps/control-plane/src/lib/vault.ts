@@ -769,6 +769,9 @@ export class Vault {
     }
   }
 
+  /** Is a platform prompt (Touch ID / Windows Hello) open right now? Starts nothing. */
+  isPlatformBusy(): boolean { return this.platformBusy; }
+
   /** Is this the key Touch ID opens? One touch. For the case that the vault is unlocked already and a session is asked for (see routes/platform.ts). */
   async verifyWithPlatform(): Promise<void> {
     const service = this.platform;
