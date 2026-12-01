@@ -24,8 +24,7 @@ const PollEvery = 30_000;
 
 /** The one reader text: new reader-facing wording in this file stays here. */
 export const APPROVALS_TEXTS = {
-  // DRAFT — wording needs the owner's ok
-  detailsOnComputer: 'The details are on the computer that did this.',
+  detailsOnComputer: 'The details are on the computer that did this.', // approved 2026-12-01
 };
 
 const QueueContext = createContext<ApprovalsQueueState | null>(null);
