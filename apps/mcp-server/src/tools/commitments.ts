@@ -17,6 +17,7 @@
  */
 
 import { readRefusal } from '@hap/core/refusal';
+import { CLOSED_BY_GIVE_TEXT } from '../lib/outcome-outbox';
 import type { SharedState } from '../lib/shared-state';
 import { lockedNoticeNow } from '../lib/locked-notice-now';
 import { endedFromRefusal, mandateEndedProposalText } from '../lib/guidance';
@@ -981,6 +982,9 @@ export function checkPendingCommitmentsHandler(
             if (match.tool === 'setup__create_mandate' || match.tool === 'setup__change_mandate') {
               const g = await controlPlaneProposalGive(match.id);
               if (g.given || g.waiting) return { content: [{ type: 'text' as const, text: proposalGivenText(match.id, match.tool === 'setup__change_mandate', g) }] };
+              // Closed as `replaced` while this gateway knows no give (a restart, or the give is still on its way from the phone): the person
+              // may have given it; never say they signed their own version or that nothing was created.
+              return { content: [{ type: 'text' as const, text: `Proposal ${match.id} was CLOSED. ${CLOSED_BY_GIVE_TEXT}` }] };
             }
             return {
               content: [{

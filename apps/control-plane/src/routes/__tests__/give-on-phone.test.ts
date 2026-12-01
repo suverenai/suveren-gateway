@@ -55,13 +55,15 @@ type Phone = Awaited<ReturnType<typeof makePhone>>;
 async function world() {
   const as = await new StubAs().listen();
   open.push(as);
-  const mandates = new StubMandates(as, SALES);
+  // One clock for this gateway and the stub Authority Server: a test moves it to let time pass.
+  const clock = { t: Math.floor(Date.now() / 1000) };
+  const mandates = new StubMandates(as, SALES, { now: () => clock.t });
   const delivered: unknown[] = [];
   /** This computer's copy of a held mandate (the MCP server's, in production): what a change shows as the previous version. */
   const held = new Map<string, Record<string, unknown>>();
   const reads = { heldBack: async () => [] as never, signedMandate: async (id: string) => (held.has(id) ? { old: held.get(id), team: { approverDids: [], approvals: null, caps: {} } } : { refusal: 'none', code: 'MANDATE_NOT_ACTIVE' }) as never };
   // No native helper: this computer has no check key, so it cannot give a mandate itself.
-  const gw: GatewayRig = await bootGateway({ as, mandate: { deliver: async a => { delivered.push(a); }, reads } });
+  const gw: GatewayRig = await bootGateway({ as, clock, mandate: { deliver: async a => { delivered.push(a); }, reads } });
   open.push(gw);
   const h = sessionHeaders(await gw.unlock());
   const post = (path: string, body: unknown = {}) => call(gw.port, 'POST', path, { headers: h, body });
@@ -90,7 +92,7 @@ async function world() {
   /** Stop this gateway and start it again on the same folder (a restart), signed in again; `post`/`get` then go to the new one. */
   const restart = async () => {
     await gw.close();
-    const again = await bootGateway({ as, dir: gw.dir, fresh: false, mandate: { deliver: async a => { delivered.push(a); }, reads: { heldBack: async () => [] as never, signedMandate: async () => ({ refusal: 'none', code: 'MANDATE_NOT_ACTIVE' }) as never } } });
+    const again = await bootGateway({ as, clock, dir: gw.dir, fresh: false, mandate: { deliver: async a => { delivered.push(a); }, reads: { heldBack: async () => [] as never, signedMandate: async () => ({ refusal: 'none', code: 'MANDATE_NOT_ACTIVE' }) as never } } });
     open.push(again);
     const h2 = sessionHeaders(await again.unlock());
     // after unlock the gateway signs in again by its device key, in the background (as in device-signin.test.ts)
@@ -103,7 +105,7 @@ async function world() {
     };
   };
   const del = (path: string) => call(gw.port, 'DELETE', path, { headers: h });
-  return { as, mandates, gw, post, get, del, rootDid, addPhone, asPost, delivered, restart, held };
+  return { as, mandates, clock, gw, post, get, del, rootDid, addPhone, asPost, delivered, restart, held };
 }
 type W = Awaited<ReturnType<typeof world>>;
 
@@ -125,17 +127,17 @@ async function phoneSigns(w: W, phone: Phone, c: Record<string, any>, tamper?: (
   const state = await dk.verifyChain({ expectedRootDid: w.rootDid, entries: w.as.chainEntries() });
   const grant = dk.buildGrant({
     op: g.op, owner_did: w.rootDid, key_id: phone.record.key_id, chain_seq: state.head.seq, chain_head: state.head.hash,
-    mandate_id: c.mandate_id, mandate_version: c.mandate_version, granted_at: Math.floor(Date.now() / 1000), nonce: dk.b64uEncode(new Uint8Array(nodeRandom(16))),
+    mandate_id: c.mandate_id, mandate_version: c.mandate_version, granted_at: w.clock.t, nonce: dk.b64uEncode(new Uint8Array(nodeRandom(16))),
   }, members);
   const sig = await dk.signObject(grant, phone.seed);
   const check = await phone.prove(await dk.objectHash(grant));
   return w.asPost(`/api/mandates/${encodeURIComponent(c.mandate_id)}/grants`, { grant, sig, check });
 }
 
-async function prepareAndSend(w: W) {
-  const p = await w.post('/api/mandate/prepare', REQ);
+async function prepareAndSend(w: W, req: typeof REQ = REQ) {
+  const p = await w.post('/api/mandate/prepare', req);
   expect(p.status, p.text).toBe(200);
-  return { prepared: p, sent: await w.post('/api/mandate/give-on-phone', { planHash: p.body.planHash, ...REQ }) };
+  return { prepared: p, sent: await w.post('/api/mandate/give-on-phone', { planHash: p.body.planHash, ...req }) };
 }
 
 describe('give on the phone', () => {
@@ -277,6 +279,65 @@ describe('give on the phone', () => {
     const { readdirSync, readFileSync: rf, statSync } = await import('node:fs');
     const walk = (d: string): string[] => readdirSync(d).flatMap(n => { const p = join(d, n); return statSync(p).isDirectory() ? walk(p) : [p]; });
     for (const f of walk(r.gw.dir)) expect(rf(f, 'utf8').includes(REQ.intent), f).toBe(false);
+  });
+
+  it('a person who gives on the phone more than 30 minutes after the AI proposed it still gets the mandate (the Authority Server keeps the prepared give 7 days), also after the gateway was locked meanwhile', async () => {
+    const w = await world();
+    const phone = await makePhone();
+    await w.addPhone(phone);
+    const { sent } = await prepareAndSend(w, { ...REQ, ttlSeconds: 30 * 24 * 3600 }); // the mandate itself runs 30 days
+    const mandateId = String(sent.body.mandateId);
+    const { c } = await phoneOpens(w, phone);
+    // the gateway keeps the wait as long as the Authority Server keeps the prepared give: the end it named, sealed with the wait
+    const kept = w.mandates.bodies.at(-1)!.expiresAt;
+    expect(kept).toBe(w.clock.t + 7 * 24 * 3600);
+    // The gateway is locked and unlocked again (a restart: the wait lives only in the sealed vault; the timer skips a locked vault),
+    // then 40 minutes and 3 days pass before the person gives on the phone.
+    const r = await w.restart();
+    w.clock.t += 40 * 60 + 3 * 24 * 3600;
+    expect((await r.get(`/api/mandate/give-on-phone/${mandateId}`)).body).toEqual({ state: 'waiting' });
+    expect(w.mandates.issued).toHaveLength(0);
+    const sg = await phoneSigns(w, phone, c);
+    expect(sg.status, JSON.stringify(sg.body)).toBe(201);
+    // the next unlocked tick (index.ts timer: completeWaitingGives) requests the mandate
+    const { completeWaitingGives } = await import('../../lib/mandate-ceremony');
+    const done: string[] = [];
+    await completeWaitingGives({ ...r.gw.ceremony!(), newAuthorizationId: () => 'authz_late' }, x => done.push(x.mandateId), x => { throw new Error(x.message); });
+    expect(done).toEqual([mandateId]);
+    expect(w.mandates.issued).toHaveLength(1);
+    expect(decodeMandateBlob(w.mandates.issued[0].blob).payload.mandate_id).toBe(mandateId);
+    expect(w.delivered).toHaveLength(1);
+  });
+
+  it('a give the Authority Server no longer keeps is dropped: nothing waits, nothing is requested', async () => {
+    const w = await world();
+    const phone = await makePhone();
+    await w.addPhone(phone);
+    const { sent } = await prepareAndSend(w);
+    const mandateId = String(sent.body.mandateId);
+    const kept = w.mandates.bodies.at(-1)!.expiresAt;
+    w.clock.t = kept - 1;
+    expect((await w.get(`/api/mandate/give-on-phone/${mandateId}`)).body).toEqual({ state: 'waiting' });
+    w.clock.t = kept;
+    const { completeWaitingGives } = await import('../../lib/mandate-ceremony');
+    const seen: string[] = [];
+    await completeWaitingGives({ ...w.gw.ceremony!(), newAuthorizationId: () => 'authz_x' }, x => seen.push(x.mandateId), x => seen.push(x.mandateId));
+    expect(seen).toEqual([]);
+    expect(w.gw.ceremony!().grants!.phoneGives.list()).toEqual([]);
+    expect((await w.get(`/api/mandate/give-on-phone/${mandateId}`)).body).toEqual({ state: 'unknown' });
+    expect(w.mandates.issued).toHaveLength(0);
+  });
+
+  it('a wait kept before the Authority Server\'s end was stored (no end in the record) runs 7 days from its start', async () => {
+    const { PhoneGiveStore, PHONE_GIVE_TTL_S } = await import('../../lib/phone-give-store');
+    const w = await world();
+    let t = 1_000_000;
+    const store = new PhoneGiveStore(w.gw.vault, () => t);
+    store.hold('mandate_old_1', { give: { x: 1 }, ctx: {} });
+    t += PHONE_GIVE_TTL_S - 1;
+    expect(store.get('mandate_old_1')).not.toBeNull();
+    t += 1;
+    expect(store.get('mandate_old_1')).toBeNull();
   });
 
   it('a cancelled wait is gone: asked again, nothing waits', async () => {

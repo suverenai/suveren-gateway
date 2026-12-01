@@ -28,6 +28,9 @@ import { dirname, join } from 'node:path';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import type { ProposalOutcome } from './sp-client';
 
+/** A mandate proposal closed as `replaced` that this gateway cannot tie to a give: it may still be arriving from the phone. */
+export const CLOSED_BY_GIVE_TEXT = 'The person closed this request with a give on their phone; it may still be arriving. Call list-authorizations to see whether the mandate is in force.';
+
 export interface OutcomeOutboxEntry {
   proposalId: string;
   outcome: ProposalOutcome;
@@ -44,6 +47,8 @@ export interface OutcomeOutboxEntry {
   /** A `replaced` AI mandate (or change) proposal the person GAVE as proposed (the gateway knows: GET /internal/mandate/given):
    *  the mandate it put in force. Absent = the person's own version (Edit before signing), or not known here. */
   given?: { authorizationId: string; isChange: boolean };
+  /** The proposal was an AI-proposed mandate or change (setup__create_mandate / setup__change_mandate): a `replaced` one may be the person's give. */
+  mandateProposal?: boolean;
 }
 
 interface StoreFile { version: 1; entries: OutcomeOutboxEntry[]; }
@@ -67,6 +72,7 @@ export const OUTCOME_MAX_AGE_MS = MAX_AGE_MS;
 export function outcomeEntryFor(
   proposal: {
     id: string;
+    tool?: string;
     rejectedBy?: { userId: string; at: number; outcome?: ProposalOutcome; note?: string; domain?: string } | null;
     approverRejectedBy?: { userId: string; at: number; outcome?: ProposalOutcome; note?: string };
   },
@@ -79,7 +85,8 @@ export function outcomeEntryFor(
   if (!by || typeof by.at !== 'number') return null;
   const decidedAt = by.at * 1000; // AS stores unix seconds
   if (nowMs - decidedAt > MAX_AGE_MS) return null;
-  return { proposalId: proposal.id, outcome: by.outcome ?? 'rejected', note: by.note, who, decidedAt };
+  const mandateProposal = proposal.tool === 'setup__create_mandate' || proposal.tool === 'setup__change_mandate';
+  return { proposalId: proposal.id, outcome: by.outcome ?? 'rejected', note: by.note, who, decidedAt, ...(mandateProposal ? { mandateProposal } : {}) };
 }
 
 export class OutcomeOutbox {
@@ -217,6 +224,7 @@ export function formatOutcomeLine(e: OutcomeOutboxEntry): string {
   const what =
     e.outcome === 'change_needed' ? `SENT BACK FOR A CHANGE by ${e.who}: "${e.note ?? ''}"`
     : e.outcome === 'replaced' && e.given ? `GIVEN: the person gave ${e.given.isChange ? 'the change' : 'the mandate'} you proposed with their touch, exactly as proposed. It is in force now as ${e.given.authorizationId}`
+    : e.outcome === 'replaced' && e.mandateProposal ? `CLOSED. ${CLOSED_BY_GIVE_TEXT.slice(0, -1)}`
     : e.outcome === 'replaced' ? `REPLACED by the person's own mandate`
     : `REJECTED by ${e.who}`;
   return `[Suveren gateway] Since your last call: proposal ${e.proposalId} was ${what}.`;

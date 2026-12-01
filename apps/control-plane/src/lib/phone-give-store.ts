@@ -6,18 +6,23 @@
  * planned grant members and the request, the person's request and the plan it was checked against (the mandate's own content, as the
  * gateway holds it anyway for its gates). No key, no session, no credential.
  *
- * At most {@link MAX_WAITING} gives wait; each for {@link PHONE_GIVE_TTL_S}. An unreadable slot is not "nothing waits": it throws.
+ * At most {@link MAX_WAITING} gives wait; each as long as the Authority Server keeps the prepared give (the `expires_at` it answered with;
+ * {@link PHONE_GIVE_TTL_S}, 7 days, when it named none): the phone offers the give for that long, so a person may give late, and a
+ * locked or restarted gateway finishes it on its next unlocked tick. An unreadable slot is not "nothing waits": it throws.
  */
 import type { Vault } from './vault';
 
 const SLOT = 'phoneGives';
-export const PHONE_GIVE_TTL_S = 30 * 60;
+/** How long the Authority Server keeps a prepared give (PREPARED_TTL there): the wait's limit when it named no end. */
+export const PHONE_GIVE_TTL_S = 7 * 24 * 3600;
 export const MAX_WAITING = 20;
 const isId = (s: unknown): s is string => typeof s === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(s);
 
 export interface PhoneGiveRecord {
   /** Epoch seconds. */
   startedAt: number;
+  /** Epoch seconds: when the Authority Server drops the prepared give (its `expires_at`); the wait ends then. Absent: `startedAt` + 7 days. */
+  keepUntil?: number;
   /** The give as `sendToPhone` planned it (PhoneGive) and the ceremony's context (no functions): stored and handed back as they were. */
   give: Record<string, unknown>;
   ctx: Record<string, unknown>;
@@ -36,7 +41,7 @@ export class PhoneGiveStore {
     const f = v as Partial<File>;
     if (f?.v !== 1 || !f.gives || typeof f.gives !== 'object') throw new Error('The waiting gives cannot be read');
     for (const [id, r] of Object.entries(f.gives)) {
-      if (!isId(id) || typeof r?.startedAt !== 'number' || typeof r.give !== 'object' || typeof r.ctx !== 'object'
+      if (!isId(id) || typeof r?.startedAt !== 'number' || (r.keepUntil !== undefined && typeof r.keepUntil !== 'number') || typeof r.give !== 'object' || typeof r.ctx !== 'object'
       || (r.proposalId !== undefined && typeof r.proposalId !== 'string')) throw new Error('The waiting gives cannot be read');
     }
     return f as File;
@@ -44,7 +49,7 @@ export class PhoneGiveStore {
 
   private live(f: File): File {
     const now = this.now();
-    for (const [id, r] of Object.entries(f.gives)) if (now - r.startedAt > PHONE_GIVE_TTL_S) delete f.gives[id];
+    for (const [id, r] of Object.entries(f.gives)) if (now >= (r.keepUntil ?? r.startedAt + PHONE_GIVE_TTL_S)) delete f.gives[id];
     return f;
   }
 
@@ -52,7 +57,9 @@ export class PhoneGiveStore {
   hold(mandateId: string, record: Omit<PhoneGiveRecord, 'startedAt'>): void {
     if (!isId(mandateId)) throw new Error('bad mandate id');
     const f = this.live(this.read());
-    f.gives[mandateId] = { startedAt: this.now(), give: record.give, ctx: record.ctx, ...(record.proposalId ? { proposalId: record.proposalId } : {}) };
+    // The Authority Server's own end for the prepared give (sendToPhone put it in the give); the wait lasts exactly that long.
+    const keepUntil = record.keepUntil ?? (record.give as { preparedUntil?: unknown }).preparedUntil;
+    f.gives[mandateId] = { startedAt: this.now(), ...(typeof keepUntil === 'number' && Number.isFinite(keepUntil) ? { keepUntil } : {}), give: record.give, ctx: record.ctx, ...(record.proposalId ? { proposalId: record.proposalId } : {}) };
     const ids = Object.keys(f.gives).sort((a, b) => f.gives[a].startedAt - f.gives[b].startedAt);
     while (ids.length > MAX_WAITING) delete f.gives[ids.shift()!];
     this.vault.setSecretSlot(SLOT, f);

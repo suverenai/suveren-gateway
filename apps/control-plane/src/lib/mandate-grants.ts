@@ -148,6 +148,8 @@ export interface PhoneGive {
   mandateId: string;
   mandateVersion: number;
   expiresAt: number;
+  /** When the Authority Server drops the prepared give (its `expires_at` of POST /api/mandates/prepared), epoch seconds; absent when it named none. */
+  preparedUntil?: number;
   op: 'grant' | 'change';
   /** The members planned here: the phone's grant must carry exactly these. */
   members: Record<string, unknown>;
@@ -693,8 +695,10 @@ export class MandateGrants {
       mandate_id: plan.mandateId, mandate_version: plan.version, ciphertext: sealed.content.ciphertext, device_keys: sealed.content.encrypted_keys,
     });
     if (reply.status !== 201) return refuse(asErrorCode(reply.body) ?? 'body_refused', asMessage(reply.body) || 'The Authority Server did not take the prepared mandate.');
+    const kept = isObj(reply.body) ? reply.body.expires_at : undefined;
     return {
       mandateId: plan.mandateId, mandateVersion: plan.version, expiresAt: plan.expiresAt, op: plan.op, members: plan.members,
+      ...(typeof kept === 'number' && Number.isFinite(kept) ? { preparedUntil: kept } : {}),
       request: this.requestOf(i, plan), approvers: plan.team.identities,
     };
   }
