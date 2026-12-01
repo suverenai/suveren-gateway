@@ -33,7 +33,7 @@ import { DeviceChainStore } from '../lib/device-chain-store';
 import { DevicePinStore } from '../lib/device-pin-store';
 import { DeviceReaders, OwnChainError } from '../lib/device-readers';
 import { ProposalRewrap } from '../lib/proposal-rewrap';
-import { encryptProposalContent, decryptProposalContent, decryptProposalContext, NoWrapError } from '../lib/content-crypto';
+import { encryptProposalContent, encryptProposalNote, decryptProposalContent, decryptProposalContext, NoWrapError } from '../lib/content-crypto';
 import { sealContext, openContentKey, type CardContext } from '../lib/content-wraps';
 import { generateKeyPair, type KeyPair } from '../lib/e2e-crypto';
 import { loadOrGenerateKeyPair } from '../lib/e2e-key-manager';
@@ -605,5 +605,77 @@ describe('device keys step 8: review fixes', () => {
     const err = await decryptProposalContent({ ...content, keys: {}, encrypted_keys: {}, device_keys: {} }, 'u', later.read.privateKey, undefined, later.record.key_id).catch((e) => e);
     expect(err).toBeInstanceOf(NoWrapError);
     expect(err.code).toBe('no_wrap_for_this_device');
+  });
+});
+
+describe('notes (Ask for changes) on a gateway with a device chain', () => {
+  const NOTE = 'Please make it shorter.';
+
+  it('a device-chain gateway with NO legacy key encrypts a note; its own computer and its own other device open it', async () => {
+    const as = new FakeAs();
+    const me = await newPerson();
+    const second = await addDevice(me);
+    as.serve(me);
+    const g = await boot(me, me.devs[0], as);
+    expect(legacy).toEqual([]);
+
+    const { noteEncrypted, unreadableFor } = await encryptProposalNote(NOTE, [], deps(g));
+    expect(unreadableFor).toEqual([]);
+    expect(Object.keys(noteEncrypted.keys).sort()).toEqual([me.devs[0].record.key_id, second.record.key_id].sort());
+    // This gateway reads it with its own key id (what the AI side does through the control plane).
+    expect(await decryptProposalContent(noteEncrypted, 'u-me', me.devs[0].read.privateKey, me.root.did, me.devs[0].record.key_id)).toBe(NOTE);
+    expect(await decryptProposalContent(noteEncrypted, 'u-me', second.read.privateKey, me.root.did, second.record.key_id)).toBe(NOTE);
+  });
+
+  it('anyone else gets only their account key by account id, never devices of a DID the Authority Server names (security review)', async () => {
+    const as = new FakeAs();
+    const me = await newPerson();
+    const col = await newPerson();
+    as.serve(me); as.serve(col);
+    const colAccount = await generateKeyPair();
+    const oldReader = await generateKeyPair();
+    // The AS names a DID for u-col and serves a valid chain for it: that chain must NOT become a reader of the note.
+    legacy.push({ userId: 'u-col', did: col.root.did, pub: colAccount.publicKey });
+    legacy.push({ userId: 'u-old', did: 'did:key:z6MkLegacyReader', pub: oldReader.publicKey });
+    const g = await boot(me, me.devs[0], as);
+
+    const { noteEncrypted, unreadableFor } = await encryptProposalNote(NOTE, ['u-col', 'u-old', 'u-nobody'], deps(g));
+    expect(unreadableFor).toEqual(['u-nobody']);
+    expect(await decryptProposalContent(noteEncrypted, 'u-col', colAccount.privateKey)).toBe(NOTE);
+    expect(await decryptProposalContent(noteEncrypted, 'u-old', oldReader.privateKey)).toBe(NOTE);
+    expect(await decryptProposalContent(noteEncrypted, 'u-me', me.devs[0].read.privateKey, me.root.did, me.devs[0].record.key_id)).toBe(NOTE);
+    // No wrap carries a device key id of the AS-named chain.
+    for (const d of col.devs) expect(Object.keys(noteEncrypted.keys)).not.toContain(d.record.key_id);
+  });
+
+  it('a recipient id equal to an own device label cannot overwrite that device\'s wrap (it is unreadable instead)', async () => {
+    const as = new FakeAs();
+    const me = await newPerson();
+    as.serve(me);
+    const label = me.devs[0].record.key_id;
+    legacy.push({ userId: label, did: 'did:key:z6MkImpostor', pub: (await generateKeyPair()).publicKey });
+    const g = await boot(me, me.devs[0], as);
+    const { noteEncrypted, unreadableFor } = await encryptProposalNote(NOTE, [label], deps(g));
+    expect(unreadableFor).toEqual([label]);
+    expect(await decryptProposalContent(noteEncrypted, 'u-me', me.devs[0].read.privateKey, me.root.did, label)).toBe(NOTE);
+  });
+
+  it('without a device chain it is the legacy path, unchanged: wraps by account id from the legacy keys', async () => {
+    const self = await generateKeyPair();
+    legacy.push({ userId: 'u-me', did: 'did:key:zSelf', pub: self.publicKey });
+    const { noteEncrypted } = await encryptProposalNote(NOTE, [], { spUrl: 'https://as.example', cookie: 'sid=1', dataDir: '/tmp/x', selfUserId: 'u-me' });
+    expect(Object.keys(noteEncrypted.keys)).toEqual(['u-me']);
+    expect(await decryptProposalContent(noteEncrypted, 'u-me', self.privateKey)).toBe(NOTE);
+  });
+
+  it('still refuses when nobody can read: no legacy key and no chain; or an own chain that does not match this computer', async () => {
+    await expect(encryptProposalNote(NOTE, [], { spUrl: 'https://as.example', cookie: 'sid=1', dataDir: '/tmp/x', selfUserId: 'u-me' }))
+      .rejects.toThrow('cannot encrypt this note');
+    const as = new FakeAs();
+    const me = await newPerson();
+    as.serve(me);
+    const g = await boot(me, me.devs[0], as);
+    const wrong = await generateKeyPair();
+    await expect(encryptProposalNote(NOTE, [], { ...deps(g), selfPublicKey: wrong.publicKey })).rejects.toBeInstanceOf(OwnChainError);
   });
 });

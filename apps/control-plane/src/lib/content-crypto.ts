@@ -355,6 +355,49 @@ async function encryptToDevices(
 }
 
 /**
+ * A note on a gateway with a device chain: no legacy account key is needed or asked for the own person. The wraps are
+ * labelled by device key id inside `keys` (the shape the phone's own change note already has; `pickWrap` reads it, the
+ * Authority Server only checks the shape):
+ *   - the own person: every active device of the own chain, verified from the genesis on, with this gateway's own reading key
+ *     (DeviceReaders.own) — never the Authority Server's word;
+ *   - anyone else (e.g. a colleague who submitted): their account key by account id, exactly as before device keys; a DID the
+ *     Authority Server names is never used to add a chain's devices as readers;
+ *   - a recipient without a key, or whose id equals one of the own device labels, lands in `unreadableFor`, not fatal.
+ */
+async function encryptNoteToDevices(
+  note: string,
+  recipientUserIds: string[],
+  deps: ContentCryptoDeps & { device: NonNullable<ContentCryptoDeps['device']> },
+): Promise<{ noteEncrypted: { ciphertext: string; keys: Record<string, { ct: string; enc: string }> }; unreadableFor: string[] }> {
+  // The person's OWN devices come from the own verified chain, with this gateway's vault key matched to its record: the
+  // Authority Server has no say in them. That is the case the device path exists for (a note to one's own AI).
+  const me = await deps.device.readers.own(deps.selfPublicKey as Uint8Array);
+  const recipients: Array<{ userId: string; publicKey: Uint8Array }> = me.devices.map(dev => ({ userId: dev.keyId, publicKey: dev.readPub }));
+  // Anyone else: exactly as before device keys (their account key, by account id). Their DID is NOT taken from the
+  // Authority Server's answer to build a chain here: an identity the gateway did not verify must neither add a reader nor
+  // write this gateway's chain pins (security review 2026-12-01). Colleagues on device keys are a separate, open item.
+  const unreadableFor: string[] = [];
+  const ownLabels = new Set(recipients.map(r => r.userId));
+  for (const userId of new Set(recipientUserIds)) {
+    if (userId === deps.selfUserId) continue;
+    // A label already used by an own device must not be overwritten by a key the Authority Server serves.
+    if (ownLabels.has(userId)) { unreadableFor.push(userId); continue; }
+    const entry = await fetchUserPubkeyEntry(userId, deps);
+    const bytes = entry ? decodeReaderKey(entry.pubkey) : null;
+    if (!bytes) { unreadableFor.push(userId); continue; }
+    recipients.push({ userId, publicKey: bytes });
+  }
+  if (recipients.length === 0) {
+    throw new Error('No recipient (including the submitter) has a registered end-to-end key — cannot encrypt this note.');
+  }
+  const encrypted = await encryptForRecipients(note, recipients);
+  return {
+    noteEncrypted: { ciphertext: toB64(encrypted.intentCiphertext), keys: keysToWire(encrypted.encryptedKeys) },
+    unreadableFor,
+  };
+}
+
+/**
  * Encrypt a change-needed note (G5) for the submitter plus every listed
  * recipient (normally just the mandate owner). Unlike proposal content,
  * a note is plain text — no JCS, no fingerprint (the AS only caps its size).
@@ -364,6 +407,9 @@ export async function encryptProposalNote(
   recipientUserIds: string[],
   deps: ContentCryptoDeps,
 ): Promise<{ noteEncrypted: { ciphertext: string; keys: Record<string, { ct: string; enc: string }> }; unreadableFor: string[] }> {
+  if (deps.device && deps.selfPublicKey?.length === 32 && deps.device.readers.active()) {
+    return encryptNoteToDevices(note, recipientUserIds, deps as ContentCryptoDeps & { device: NonNullable<ContentCryptoDeps['device']> });
+  }
   const { resolved, unreadableFor } = await resolveRecipientPubkeys(recipientUserIds, deps);
   if (resolved.length === 0) {
     throw new Error('No recipient (including the submitter) has a registered end-to-end key — cannot encrypt this note.');

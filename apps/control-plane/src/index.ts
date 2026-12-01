@@ -795,7 +795,7 @@ app.use('/api/decrypt-intent', jsonParser, authGuard, createDecryptIntentRouter(
 // change-needed note, G5) resolves recipients' keys via the AS, same as
 // the internal route below.
 app.use('/api/decrypt-proposal-content', jsonParser, authGuard, createDecryptProposalContentRouter(vault, deviceKeys ? new DeviceChainStore(vault) : undefined));
-app.use('/api/encrypt-proposal-note', jsonParser, authGuard, createEncryptProposalNoteRouter(vault, SP_URL, DATA_DIR));
+app.use('/api/encrypt-proposal-note', jsonParser, authGuard, createEncryptProposalNoteRouter(vault, SP_URL, DATA_DIR, deviceReaders));
 
 // Approved intents local store (P6.4) — approver accountability record
 app.use('/api/approved-intents', jsonParser, authGuard, createApprovedIntentsRouter(vault));
