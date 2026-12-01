@@ -83,7 +83,11 @@ export function TicketHeadline({ ticketId, timestamp, proposalId, tool, manifest
   label: string;
 }) {
   const [src, setSrc] = useState<Source>({ t: 'loading' });
+  // A host without the computer's archive (the phone) shows the manifest's past-tense label: it reads no proposal content
+  // for a ticket (the Authority Server deleted it when the ticket was issued, DEC-22), so nothing unchecked is ever shown.
+  const hasArchive = !!ticketsHost().getTicketHeadlines;
   useEffect(() => {
+    if (!hasArchive) return;
     let live = true;
     setSrc({ t: 'loading' });
     void loadHeadlines(timestamp).then(maps => {
@@ -93,7 +97,7 @@ export function TicketHeadline({ ticketId, timestamp, proposalId, tool, manifest
       void loadProposal(pick.proposalId).then(p => { if (live) setSrc({ t: 'proposal', proposal: p }); });
     });
     return () => { live = false; };
-  }, [proposalId, ticketId, timestamp]);
+  }, [hasArchive, proposalId, ticketId, timestamp]);
 
   switch (src.t) {
     case 'loading':

@@ -11,7 +11,7 @@ export function ticketsHostIfConfigured(): TicketsHost | null {
   try { return pageHost().tickets; } catch { return null; }
 }
 
-/** Where a part that lives only on the computer's archive shows this instead (DRAFT — wording needs the owner's ok). */
+/** Where a part that lives only on the computer's archive shows this instead (wording approved by the owner 2026-12-01). */
 export const TICKET_TEXTS = {
-  detailsOnComputer: 'The details are on the computer that did this.', // DRAFT — wording needs the owner's ok
+  detailsOnComputer: 'The details are on the computer that did this.', // approved 2026-12-01
 } as const;
