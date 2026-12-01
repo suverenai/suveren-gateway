@@ -333,6 +333,19 @@ describe('giving it', () => {
     expect(none).toEqual([]);
   });
 
+  it('the app is told the grant was stored even when the view moved on while the server answered (a later read, another card)', async () => {
+    const w = await world();
+    await w.prepare();
+    const granted: string[] = [];
+    const d = new GiveDriver({ ...w.deps, onGranted: (i) => granted.push(i.mandateId) });
+    d.open(await onlyItem(w));
+    const orig = w.as.call.bind(w.as);
+    w.as.call = async (m, p, o) => { const r = await orig(m, p, o); if (m === 'POST' && p.endsWith('/grants')) d.close(); return r; };
+    await d.give();
+    expect(granted).toEqual([MID]);
+    expect(d.get().step).toBe('idle');
+  });
+
   it('the Authority Server\'s refusal is said and nothing is "Signed"', async () => {
     const w = await world();
     await w.prepare();

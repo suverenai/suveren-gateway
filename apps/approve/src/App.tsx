@@ -44,7 +44,7 @@ import { OpenSessionScreen } from './screens/OpenSession';
 import { ChangeConfirmDriver, ChangeRequestReader, type ChangeItem } from './lib/change-requests';
 import { ChangeCard, changeTitle, useNowSeconds } from './screens/ChangeCard';
 import { GiveDriver, readGives, type GiveItem } from './lib/mandate-give';
-import { FAST_REFRESH_MS, awaitingGive, giveWaitOf, noteFirstSeen, setBadge, settleGivenHere } from './lib/mandate-wait';
+import { FAST_REFRESH_MS, awaitingGive, giveWaitOf, isOwnMandateProposal, linkGives, setBadge, settleGivenHere } from './lib/mandate-wait';
 import { EndDriver, readOwnMandates, type OwnMandate, type EndedElsewhere, type HeldOwn } from './lib/mandate-end';
 import { GiveCard, GiveRow, OwnMandates, EndScreen } from './screens/Mandates';
 import { Notice } from './screens/Frame';
@@ -133,6 +133,7 @@ function Screens() {
   // ─── start ────────────────────────────────────────────────────────────────────
   const locked = useCallback((error: string | null = null, ended = false, canForget = false) => {
     bindPhoneHost(null);
+    setBadge(0);
     setView({ t: 'locked', error, ended, canForget });
   }, []);
 
@@ -283,13 +284,16 @@ function Home({ rt, tab, rotate, setTab, persistent, updated, onEnded, onRemoved
 }) {
   // While a touch signs a device change, nothing navigates away (UI review: nav locked during signing).
   const [locked, setLocked] = useState(false);
+  // Mandates given on this phone (proposal id and time): in memory only (the app stores nothing about proposals), but kept above the tabs so a
+  // switch to Devices and back does not lose it.
+  const [givenHere, setGivenHere] = useState<Map<string, number>>(() => new Map());
   return (
     <div className="ap-shell">
       <div {...(locked ? { inert: '', 'aria-disabled': true } : {})} data-testid="app-nav">
         <Tabs label="App" value={tab === 'requests' ? 'requests' : 'devices'} onChange={(t) => { if (!locked) setTab(t); }}
           items={[{ id: 'requests', label: P.navRequests }, { id: 'devices', label: P.navDevices }]} />
       </div>
-      {tab === 'requests' && <Requests rt={rt} onEnded={onEnded} openRequest={openRequest} onOpened={onOpened} />}
+      {tab === 'requests' && <Requests rt={rt} onEnded={onEnded} openRequest={openRequest} onOpened={onOpened} givenHere={givenHere} setGivenHere={setGivenHere} />}
       {tab === 'devices' && <Devices rt={rt} persistent={persistent} updated={updated} onAdd={() => setTab('admit')} onEnded={onEnded} onRemovedSelf={onRemovedSelf} startRotate={rotate} onLockChange={setLocked} />}
       {tab === 'admit' && <AdmitFlow rt={rt} onDone={() => setTab('devices')} />}
     </div>
@@ -304,7 +308,7 @@ interface OpenCard { proposal: Proposal; check: CardCheck | null }
  * back to the list; a decision's result stays on the card for the gateway's time (or until Next / Close when it was refused or is
  * not known), then the next one opens or the panel closes.
  */
-function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () => void; openRequest: OpenRequest; onOpened: () => void }) {
+function Requests({ rt, onEnded, openRequest, onOpened, givenHere, setGivenHere }: { rt: Rt; onEnded: () => void; openRequest: OpenRequest; onOpened: () => void; givenHere: Map<string, number>; setGivenHere: React.Dispatch<React.SetStateAction<Map<string, number>>> }) {
   const [proposals, setProposals] = useState<Proposal[] | null>(null);
   const [error, setError] = useState<string | undefined>();
   const [offer, setOffer] = useState<{ busy: boolean; error?: string } | null>(null);
@@ -343,13 +347,21 @@ function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () 
   const [heldOwn, setHeldOwn] = useState<HeldOwn[]>([]);
   // AI mandates: when each was first seen (the minute the computer gets to prepare its give), and the ones this phone has given and the
   // Authority Server confirmed, kept out of the open list until the server stops listing their request (lib/mandate-wait.ts).
-  const firstSeen = useRef(new Map<string, number>());
-  const [givenHere, setGivenHere] = useState<Map<string, number>>(() => new Map());
   const [clock, setClock] = useState(() => Date.now());
+  const userId = rt.session.current()?.user.id ?? '';
+  const proposalsRef = useRef<Proposal[] | null>(null);
+  // Give keys the Authority Server already stored a grant for: never counted again (badge).
+  const [grantedKeys, setGrantedKeys] = useState<Set<string>>(() => new Set());
+  // The card on screen is being decided, or its Ask-for-changes note is being written: that card is kept (a give for it does not swap it in).
+  const [cardBusyId, setCardBusyId] = useState<string | null>(null);
+  const [typingId, setTypingId] = useState<string | null>(null);
   const onGrantedRef = useRef<(item: GiveItem) => void>(() => undefined);
   onGrantedRef.current = (item) => {
+    setGrantedKeys((k) => new Set(k).add(item.key));
     const pid = item.proposalId;
-    if (pid) setGivenHere((m) => new Map(m).set(pid, Date.now()));
+    // A give's proposal id is not authenticated: only an own AI mandate proposal is ever marked as given (and so hidden).
+    const pr = proposalsRef.current?.find((p) => p.id === pid);
+    if (pid && (!pr || isOwnMandateProposal(pr, rt.session.current()?.user.id ?? ''))) setGivenHere((m) => new Map(m).set(pid, Date.now()));
   };
   const giver = useMemo(() => new GiveDriver({ keys: rt.keys, check: rt.check, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now, onGranted: (item) => onGrantedRef.current(item) }), [rt]);
   const giving = useDriver(giver);
@@ -358,12 +370,21 @@ function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () 
   const giveBusy = giving.step === 'checking' || giving.step === 'sending';
   useEffect(() => () => { timers.current.forEach((t) => window.clearTimeout(t)); }, []);
 
-  const loadMandates = useCallback(async () => {
+  // An answer older than the newest one already applied is ignored (a slow read never undoes a newer one).
+  const giveSeq = useRef(0);
+  const giveApplied = useRef(0);
+  const loadGives = useCallback(async () => {
+    const mine = ++giveSeq.current;
     const g = await readGives(rt);
-    if (g.ok) setGives(g.items); else if (g.code === 'session_ended') { onEnded(); return; }
+    if (mine < giveApplied.current) return;
+    giveApplied.current = mine;
+    if (g.ok) setGives(g.items); else if (g.code === 'session_ended') onEnded();
+  }, [rt, onEnded]);
+  const loadMandates = useCallback(async () => {
+    await loadGives();
     const m = await readOwnMandates(rt);
     if (m.ok) { setOwn(m.items); setEndedElsewhere(m.ended); setHeldOwn(m.held); }
-  }, [rt, onEnded]);
+  }, [rt, loadGives]);
 
   // A computer's change requests waiting for this phone (stage D3): read and checked beside the proposals, in the same panel.
   const changeReader = useMemo(() => new ChangeRequestReader({ keys: rt.keys, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now }), [rt]);
@@ -371,14 +392,13 @@ function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () 
   const changesRef = useRef<ChangeItem[]>([]);
   changesRef.current = changes;
 
-  const load = useCallback(async (byPerson: boolean) => {
-    void loadMandates();
-    const [r, c] = await Promise.all([rt.reader.list(byPerson), changeReader.list()]);
-    if (c.ok) setChanges(c.items);
+  const listSeq = useRef(0);
+  const listApplied = useRef(0);
+  const applyProposals = useCallback(async (r: Awaited<ReturnType<typeof rt.reader.list>>) => {
     if (r.ok) {
       const nowMs = Date.now();
-      firstSeen.current = noteFirstSeen(firstSeen.current, r.data, nowMs);
       setClock(nowMs);
+      proposalsRef.current = r.data;
       setProposals(r.data);
       setError(undefined);
       const waiting = r.data.filter((x) => x.status === 'pending');
@@ -391,11 +411,41 @@ function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () 
     }
     if (r.code === 'session_ended') { onEnded(); return; }
     setError(r.code === 'as_unreachable' ? errorText('as_unreachable') : P.listFailed);
-  }, [rt, onEnded, changeReader]);
+  }, [rt, onEnded, setGivenHere]);
 
+  const load = useCallback(async (byPerson: boolean) => {
+    void loadMandates();
+    const mine = ++listSeq.current;
+    const [r, c] = await Promise.all([rt.reader.list(byPerson), changeReader.list()]);
+    if (c.ok) setChanges(c.items);
+    if (mine < listApplied.current) return;
+    listApplied.current = mine;
+    await applyProposals(r);
+  }, [rt, changeReader, loadMandates, applyProposals]);
+
+  // The quick read while a give is awaited: the proposal list and the prepared gives only (never the own mandates, receipts or change
+  // requests), never while the previous one runs, never while the app is hidden. A timer read is never "use" of the session.
+  const fastBusy = useRef(false);
+  const fastRead = useCallback(async () => {
+    if (fastBusy.current || (typeof document !== 'undefined' && document.hidden) || !rt.session.bearer()) return;
+    fastBusy.current = true;
+    try {
+      const mine = ++listSeq.current;
+      const [r] = await Promise.all([rt.reader.list(false), loadGives()]);
+      if (mine < listApplied.current) return;
+      listApplied.current = mine;
+      await applyProposals(r);
+    } finally { fastBusy.current = false; }
+  }, [rt, loadGives, applyProposals]);
+
+  const slowBusy = useRef(false);
   useEffect(() => {
     void load(true);
-    const t = window.setInterval(() => void load(false), REFRESH_MS);
+    const t = window.setInterval(() => {
+      if (slowBusy.current) return;
+      slowBusy.current = true;
+      void load(false).finally(() => { slowBusy.current = false; });
+    }, REFRESH_MS);
     return () => window.clearInterval(t);
   }, [load]);
 
@@ -425,19 +475,33 @@ function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () 
   // request that arrived with the notice is in it.
   // An AI-proposed mandate or change whose give the computer prepared for this phone: the give stands in the request's place (one item,
   // given with the touch). A give whose request is no longer waiting (given on the computer, rejected, run out) is not offered.
-  const waitingIds = useMemo(() => new Set((proposals ?? []).filter((p) => p.status === 'pending').map((p) => p.id)), [proposals]);
-  const shownGives = useMemo(() => gives.filter((g) => !g.proposalId || proposals === null || waitingIds.has(g.proposalId)), [gives, proposals, waitingIds]);
+  // A give names its proposal by id, which is not authenticated: it stands in for a proposal only when that is an own AI mandate proposal
+  // (lib/mandate-wait.ts linkGives); any other proposal named by a give is left alone and the give shows as a plain give.
+  const linked = useMemo(() => linkGives(gives, proposals, userId), [gives, proposals, userId]);
+  // The give being given (touch, sending, or its result on screen) is never dropped or replaced, even when the next read no longer lists it.
+  const inFlight = giving.step === 'sending' || (giving.step === 'checking' && !giving.error);
+  const pinnedGive: GiveItem | null = inFlight || ((giving.step === 'signed' || giving.step === 'not_received') && settling?.id === giving.item.key) ? giving.item : null;
+  const withPinned = useMemo(() => {
+    if (!pinnedGive || linked.some((g) => g.key === pinnedGive.key)) return linked;
+    const pr = (proposals ?? []).find((p) => p.id === pinnedGive.proposalId);
+    const safe = pr && !isOwnMandateProposal(pr, userId) ? (({ proposalId: _x, ...rest }) => rest)(pinnedGive) as GiveItem : pinnedGive;
+    return [...linked, safe].sort((a, b) => a.preparedAt - b.preparedAt);
+  }, [linked, pinnedGive, proposals, userId]);
+  // The card on screen is kept while it is decided or its note is written; a give for it takes its place after.
+  const settlingProposal = settling && !settling.id.startsWith(GIVE) && !settling.id.startsWith(CHG) ? settling.id : null;
+  const holdId = cardBusyId ?? typingId ?? settlingProposal;
+  const shownGives = useMemo(() => (holdId ? withPinned.filter((g) => g.proposalId !== holdId || g.key === pinnedGive?.key) : withPinned), [withPinned, holdId, pinnedGive]);
   const givenInPlace = useMemo(() => new Set(shownGives.map((g) => g.proposalId).filter((x): x is string => !!x)), [shownGives]);
   const listedProposals = useMemo(() => proposals === null ? null : proposals.filter((p) => !givenInPlace.has(p.id) && !givenHere.has(p.id)), [proposals, givenInPlace, givenHere]);
 
-  // While an AI mandate waits for its prepared give, the list is read every second (a timer read is never "use" of the session: load(false)),
-  // for a minute at most; the slower refresh above stays otherwise.
-  const fast = awaitingGive(listedProposals ?? [], { giveProposalIds: givenInPlace, firstSeen: firstSeen.current, nowMs: clock, givenHere });
+  // While an AI mandate waits for its prepared give (a minute from the server's own creation time), the proposals and gives are read every
+  // 2 seconds; the slower refresh above stays otherwise.
+  const fast = awaitingGive(listedProposals ?? [], { giveProposalIds: givenInPlace, nowMs: clock, givenHere });
   useEffect(() => {
     if (!fast) return undefined;
-    const t = window.setInterval(() => { setClock(Date.now()); void load(false); }, FAST_REFRESH_MS);
+    const t = window.setInterval(() => { setClock(Date.now()); void fastRead(); }, FAST_REFRESH_MS);
     return () => window.clearInterval(t);
-  }, [fast, load]);
+  }, [fast, fastRead]);
 
   const givesRef = useRef<GiveItem[]>([]);
   givesRef.current = shownGives;
@@ -465,7 +529,9 @@ function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () 
   const idsRef = useRef(ids);
   idsRef.current = ids;
   // The icon badge counts what waits (one per mandate: a give stands in its request's place), once the first list is read.
-  useEffect(() => { if (proposals !== null) setBadge(ids.length); }, [ids.length, proposals]);
+  // A give the Authority Server already stored a grant for is not counted again (its proposal is already out of the list).
+  const badgeCount = ids.filter((id) => !grantedKeys.has(id)).length;
+  useEffect(() => { if (proposals !== null) setBadge(badgeCount); }, [badgeCount, proposals]);
   const hold = settling !== null;
   const idsKey = ids.join('\u0001');
   useEffect(() => {
@@ -475,7 +541,9 @@ function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () 
   }, [idsKey, proposals, settingRead, autoOpen, hold]);
 
   const chrome = panelChrome({ count: ids.length, open: panel.open, typing: false, onApprovalsPage: false, hold });
-  const showId = resolveCurrent(ids, currentId);
+  // A proposal the person was looking at whose give has now arrived: the card that opens is that proposal's own give, not the oldest one.
+  const mappedCurrent = currentId && !ids.includes(currentId) ? (shownGives.find((g) => g.proposalId === currentId)?.key ?? currentId) : currentId;
+  const showId = inFlight && pinnedGive ? pinnedGive.key : resolveCurrent(ids, mappedCurrent);
   const shownId = settling?.id ?? showId;
 
   // The card on screen is read fresh and checked; the buttons come only when every check passed (lib/card-checks.ts).
@@ -510,8 +578,9 @@ function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () 
   const shownGive = shownId && shownId.startsWith(GIVE) ? shownGives.find((g) => g.key === shownId) ?? null : null;
   useEffect(() => {
     const cur = giving.step !== 'idle' ? giving.item : null;
-    if (shownGive && (!cur || cur.key !== shownGive.key) && !settling) giver.open(shownGive);
-  }, [shownGive, giving, giver, settling]);
+    // Never while a give is in flight: opening another resets the driver and the first one's receipt wait and close never run.
+    if (shownGive && (!cur || cur.key !== shownGive.key) && !settling && !inFlight) giver.open(shownGive);
+  }, [shownGive, giving, giver, settling, inFlight]);
   // Given on this phone: the AI's request it carried out is closed as `replaced`, signed by this phone like any decision (the gateway page
   // does the same after a give from its card). A request already closed elsewhere is left as it is.
   const closedFor = useRef(new Set<string>());
@@ -521,7 +590,8 @@ function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () 
     closedFor.current.add(pid);
     void (async () => {
       const r = await rt.reader.get(pid, true);
-      if (!r.ok || r.data.status !== 'pending') return;
+      // The id came from a give and is not authenticated: only an own AI mandate proposal is ever closed because of it.
+      if (!r.ok || r.data.status !== 'pending' || !isOwnMandateProposal(r.data, rt.session.current()?.user.id ?? '')) return;
       const check = await checkCard(rt.checks, r.data);
       if (!check.ok) return;
       await rt.decider.decide(r.data, check.ready, 'reject', { outcome: 'replaced' }).catch(() => {});
@@ -536,6 +606,7 @@ function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () 
     if (!item.proposalId) throw new DecideError('generic');
     const r = await rt.reader.get(item.proposalId, true);
     if (!r.ok) { if (r.code === 'session_ended') onEnded(); throw new DecideError(r.code === 'as_unreachable' ? 'as_unreachable' : 'generic'); }
+    if (!isOwnMandateProposal(r.data, rt.session.current()?.user.id ?? '')) throw new DecideError('generic');
     const check = await checkCard(rt.checks, r.data);
     if (!check.ok) { if (check.reason === 'session_ended') onEnded(); throw new DecideError(check.reason, blockedText(check.reason)); }
     return rt.decider.decide(r.data, check.ready, 'reject', extras);
@@ -563,9 +634,11 @@ function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () 
   useEffect(() => { setBusy(giveBusy); }, [giveBusy]);
 
   const later = useCallback(() => {
+    // A give whose touch failed or was cancelled is let go, so it does not hold the panel (one being signed is not).
+    if (giver.get().step === 'checking' && (giver.get() as { error?: string }).error) giver.close();
     setPanel((p) => ({ ...p, open: false }));
     if (settlingRef.current) { settlingRef.current = null; setSettling(null); }
-  }, []);
+  }, [giver]);
 
   const finishSettling = useCallback((id: string) => {
     const s = settlingRef.current;
@@ -680,9 +753,10 @@ function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () 
             check: shownCard.check,
             decide: decideFor(shownId),
             onDecided: () => handleDecided(shownId),
-            onBusyChange: setBusy,
+            onBusyChange: (b: boolean) => { setBusy(b); setCardBusyId(b ? shownId : null); },
+            onTypingChange: (t: boolean) => setTypingId(t ? shownId : null),
             onOutcome: (o) => handleOutcome(shownId, o),
-            giveWait: giveWaitOf(shownCard.proposal, { giveProposalIds: givenInPlace, firstSeen: firstSeen.current, nowMs: clock }),
+            giveWait: giveWaitOf(shownCard.proposal, { giveProposalIds: givenInPlace, nowMs: clock }),
             nextProposal: settling && settling.id === shownId ? nextProposalOf(settling.before, shownId) : null,
             ...(settling?.stay && settling.id === shownId ? {
               dismissLabel: resultDismissLabel(afterDecision(settling.before, shownId).next !== null),

@@ -337,12 +337,13 @@ export class GiveDriver extends Driver<GiveState> {
       await verifyGrant({ grant, sig, check: proof }, { chain: s.chain, mandateFields: item.members, expect: { ops: [item.op], mandate_id: item.mandateId, mandate_version: item.version } });
       const res = await d.api.postGrant(item.mandateId, { grant, sig, check: proof }, bearer);
       d.session.noteUse();
+      // The server's answer is a fact whatever the view did meanwhile (another card opened, closed): the app is told whenever it stored the grant.
+      if (res.ok) { try { d.onGranted?.(item); } catch { /* a listener never breaks the give */ } }
       if (gen !== this.gen) return;
       if (!res.ok) {
         this.set({ step: 'failed', item, error: errorText(res.status === 0 ? 'as_unreachable' : res.code) });
         return;
       }
-      try { d.onGranted?.(item); } catch { /* a listener never breaks the give */ }
       await this.waitForReceipt(item, grant, gen);
     } catch (e) {
       if (gen !== this.gen) return;

@@ -1,46 +1,38 @@
 import { describe, it, expect } from 'vitest';
-import { FAST_REFRESH_MS, GIVEN_HOLD_MS, PREPARE_WAIT_MS, awaitingGive, giveWaitOf, noteFirstSeen, setBadge, settleGivenHere } from './mandate-wait';
+import { FAST_REFRESH_MS, GIVEN_HOLD_MS, PREPARE_WAIT_MS, awaitingGive, giveWaitOf, isOwnMandateProposal, linkGives, setBadge, settleGivenHere } from './mandate-wait';
 
-const create = { id: 'prop_create1', tool: 'setup__create_mandate', status: 'pending' };
-const change = { id: 'prop_change1', tool: 'setup__change_mandate', status: 'pending' };
-const mail = { id: 'prop_mail0001', tool: 'email__send_message', status: 'pending' };
+const T0 = 1_000_000; // seconds, the server's createdAt
+const mk = (id: string, tool: string, over: Record<string, unknown> = {}) => ({ id, tool, status: 'pending', createdAt: T0, pendingDomains: ['owner'], ...over });
+const create = mk('prop_create1', 'setup__create_mandate');
+const change = mk('prop_change1', 'setup__change_mandate');
+const mail = mk('prop_mail0001', 'email__send_message');
 const none = new Set<string>();
+const at = (sec: number) => (T0 + sec) * 1000;
 
 describe('one card per AI mandate: waiting for the computer\'s prepared give', () => {
-  it('is "preparing" for the first minute, then "late"; only mandate proposals wait for a give', () => {
-    const firstSeen = new Map([[create.id, 1000]]);
-    expect(giveWaitOf(create, { giveProposalIds: none, firstSeen, nowMs: 1000 })).toBe('preparing');
-    expect(giveWaitOf(create, { giveProposalIds: none, firstSeen, nowMs: 1000 + PREPARE_WAIT_MS - 1 })).toBe('preparing');
-    expect(giveWaitOf(create, { giveProposalIds: none, firstSeen, nowMs: 1000 + PREPARE_WAIT_MS })).toBe('late');
-    expect(giveWaitOf(change, { giveProposalIds: none, firstSeen: new Map(), nowMs: 5 })).toBe('preparing');
-    expect(giveWaitOf(mail, { giveProposalIds: none, firstSeen, nowMs: 1000 })).toBeNull();
+  it('is "preparing" for the first minute after the SERVER created it, then "late" (a restart or tab switch does not restart the minute)', () => {
+    expect(giveWaitOf(create, { giveProposalIds: none, nowMs: at(0) })).toBe('preparing');
+    expect(giveWaitOf(create, { giveProposalIds: none, nowMs: at(59) })).toBe('preparing');
+    expect(giveWaitOf(create, { giveProposalIds: none, nowMs: at(60) })).toBe('late');
+    expect(giveWaitOf(create, { giveProposalIds: none, nowMs: at(600) })).toBe('late');
+    expect(giveWaitOf(change, { giveProposalIds: none, nowMs: at(1) })).toBe('preparing');
+    expect(giveWaitOf(mail, { giveProposalIds: none, nowMs: at(1) })).toBeNull();
+    expect(PREPARE_WAIT_MS).toBe(60_000);
   });
 
-  it('matches the give by the proposal id it names, never by text: a give for another proposal changes nothing', () => {
-    const firstSeen = new Map([[create.id, 0]]);
-    expect(giveWaitOf(create, { giveProposalIds: new Set([create.id]), firstSeen, nowMs: 1 })).toBeNull();
-    expect(giveWaitOf(create, { giveProposalIds: new Set(['prop_other001']), firstSeen, nowMs: 1 })).toBe('preparing');
+  it('matches the give by the proposal id it names, never by text', () => {
+    expect(giveWaitOf(create, { giveProposalIds: new Set([create.id]), nowMs: at(1) })).toBeNull();
+    expect(giveWaitOf(create, { giveProposalIds: new Set(['prop_other001']), nowMs: at(1) })).toBe('preparing');
   });
 
-  it('reads fast only while a mandate proposal is within its minute and has no give or given-here mark', () => {
-    const firstSeen = new Map([[create.id, 0]]);
-    const o = { giveProposalIds: none, firstSeen, nowMs: 10 };
-    expect(FAST_REFRESH_MS).toBe(1000);
+  it('reads fast (every 2 s) only while a mandate proposal is within its minute and has no give or given-here mark', () => {
+    const o = { giveProposalIds: none, nowMs: at(10) };
+    expect(FAST_REFRESH_MS).toBe(2000);
     expect(awaitingGive([create], o)).toBe(true);
-    expect(awaitingGive([create], { ...o, nowMs: PREPARE_WAIT_MS })).toBe(false);
+    expect(awaitingGive([create], { ...o, nowMs: at(60) })).toBe(false);
     expect(awaitingGive([create], { ...o, giveProposalIds: new Set([create.id]) })).toBe(false);
     expect(awaitingGive([create], { ...o, givenHere: new Map([[create.id, 5]]) })).toBe(false);
     expect(awaitingGive([mail], o)).toBe(false);
-    expect(awaitingGive([], o)).toBe(false);
-  });
-
-  it('remembers when a mandate proposal was first seen and forgets the ones no longer listed', () => {
-    const a = noteFirstSeen(new Map(), [create, mail], 100);
-    expect([...a]).toEqual([[create.id, 100]]);
-    const b = noteFirstSeen(a, [create, change], 900);
-    expect(b.get(create.id)).toBe(100);
-    expect(b.get(change.id)).toBe(900);
-    expect(noteFirstSeen(b, [change], 1000).has(create.id)).toBe(false);
   });
 
   it('a mandate given here stays out of the list until the server stops listing it, or ten minutes', () => {
@@ -48,6 +40,24 @@ describe('one card per AI mandate: waiting for the computer\'s prepared give', (
     const still = settleGivenHere(given, new Set([create.id]), 2000);
     expect([...still.keys()]).toEqual([create.id]);
     expect(settleGivenHere(still, new Set([create.id]), 1000 + GIVEN_HOLD_MS).size).toBe(0);
+  });
+});
+
+describe('a give\'s proposal id is not authenticated', () => {
+  it('only an own AI mandate proposal can be linked: another tool, or another person\'s domain, never', () => {
+    expect(isOwnMandateProposal(create, 'u1')).toBe(true);
+    expect(isOwnMandateProposal(mk('p', 'setup__create_mandate', { pendingDomains: ['u1'] }), 'u1')).toBe(true);
+    expect(isOwnMandateProposal(mk('p', 'setup__create_mandate', { pendingDomains: ['u2'] }), 'u1')).toBe(false);
+    expect(isOwnMandateProposal(mk('p', 'setup__create_mandate', { pendingDomains: [] }), 'u1')).toBe(false);
+    expect(isOwnMandateProposal(mail, 'u1')).toBe(false);
+  });
+
+  it('a give naming an email proposal shows as a plain give and never hides or closes that proposal; a give for an own mandate proposal links', () => {
+    const gives = [{ key: 'give:a:1', proposalId: mail.id }, { key: 'give:b:1', proposalId: create.id }, { key: 'give:c:1' }, { key: 'give:d:1', proposalId: 'prop_gone0001' }];
+    const out = linkGives(gives, [mail, create], 'u1');
+    expect(out.map((g) => [g.key, g.proposalId])).toEqual([['give:a:1', undefined], ['give:b:1', create.id], ['give:c:1', undefined]]);
+    // proposals not read yet: untouched
+    expect(linkGives(gives, null, 'u1')).toHaveLength(4);
   });
 });
 

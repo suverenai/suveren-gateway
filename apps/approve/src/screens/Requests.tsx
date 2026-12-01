@@ -115,6 +115,8 @@ export interface RequestCardProps {
   onDecided?: (kind: DecisionKind, result: DecisionResult) => void;
   /** A decision is out or answered: the panel hides its arrows meanwhile (the gateway's rule). */
   onBusyChange?: (busy: boolean) => void;
+  /** The person is writing an Ask-for-changes note (the host keeps this card meanwhile). */
+  onTypingChange?: (typing: boolean) => void;
   /** What became of an approval: the panel keeps a refused or unknown one on screen (the gateway's rule). */
   onOutcome?: (outcome: ApprovalOutcome) => void;
   dismissLabel?: string;
@@ -137,7 +139,7 @@ export function isMandateProposal(tool: string): boolean {
   return tool === 'setup__create_mandate' || tool === 'setup__change_mandate';
 }
 
-export function RequestCard({ proposal, userId, check, decide, onDecided, onBusyChange, onOutcome, dismissLabel, onDismissResult, nextProposal, giveWait }: RequestCardProps) {
+export function RequestCard({ proposal, userId, check, decide, onDecided, onBusyChange, onTypingChange, onOutcome, dismissLabel, onDismissResult, nextProposal, giveWait }: RequestCardProps) {
   const blocked = check !== null && !check.ok;
   // Approving it would run the proposal, and a gateway with a device chain refuses that: the mandate is given, not created from an approval.
   const giveOnly = isMandateProposal(proposal.tool);
@@ -159,6 +161,7 @@ export function RequestCard({ proposal, userId, check, decide, onDecided, onBusy
       decide={check && check.ok ? decide : refuse}
       onDecided={onDecided}
       onBusyChange={onBusyChange}
+      onTypingChange={onTypingChange}
       onOutcome={onOutcome}
       dismissLabel={dismissLabel}
       onDismissResult={onDismissResult}

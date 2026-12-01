@@ -10,8 +10,8 @@
 
 /** How long the phone waits for the computer's prepared give before it falls back to the "give it on your computer" text, and polls fast. */
 export const PREPARE_WAIT_MS = 60_000;
-/** How often the list is read while a prepared give is awaited. */
-export const FAST_REFRESH_MS = 1_000;
+/** How often the proposals and prepared gives are read while a give is awaited (no faster: each tick is several requests). */
+export const FAST_REFRESH_MS = 2_000;
 /** How long a mandate given on this phone is kept out of the open list when the server still lists its proposal (cleared sooner when it stops). */
 export const GIVEN_HOLD_MS = 10 * 60_000;
 
@@ -20,28 +20,49 @@ export type GiveWait = 'preparing' | 'late';
 /** The tools whose proposal is carried out by a give (the same two as RequestCard's `isMandateProposal`). */
 const MANDATE_TOOLS = new Set(['setup__create_mandate', 'setup__change_mandate']);
 
-interface ProposalLike { id: string; tool: string; status?: string }
+interface ProposalLike { id: string; tool: string; status?: string; createdAt?: number; pendingDomains?: string[] }
 
 /**
- * Where a mandate proposal stands while no give for it is here: 'preparing' for the first minute after this phone first saw it, then 'late'.
- * Null for a proposal that is not a mandate proposal. Matches on the proposal id the give names, never on any text.
+ * A give names its proposal by id, and that id is not authenticated. A give may only stand in for, hide or close a proposal that is an AI
+ * mandate proposal (setup__create_mandate / setup__change_mandate) filed in this person's own domain: the Personal one ('owner') or their
+ * account id in a team. Any other proposal is never touched because a give names it.
  */
-export function giveWaitOf(p: ProposalLike, o: { giveProposalIds: ReadonlySet<string>; firstSeen: ReadonlyMap<string, number>; nowMs: number }): GiveWait | null {
-  if (!MANDATE_TOOLS.has(p.tool) || o.giveProposalIds.has(p.id)) return null;
-  const seen = o.firstSeen.get(p.id);
-  return seen === undefined || o.nowMs - seen < PREPARE_WAIT_MS ? 'preparing' : 'late';
+export function isOwnMandateProposal(p: ProposalLike, userId: string): boolean {
+  const domains = p.pendingDomains ?? [];
+  return MANDATE_TOOLS.has(p.tool) && domains.length > 0 && domains.every((d) => d === 'owner' || (userId !== '' && d === userId));
 }
 
-/** Is any listed proposal still within its minute of waiting for a give (the list is then read every second)? */
-export function awaitingGive(proposals: readonly ProposalLike[], o: { giveProposalIds: ReadonlySet<string>; firstSeen: ReadonlyMap<string, number>; nowMs: number; givenHere?: ReadonlyMap<string, number> }): boolean {
+/**
+ * Where a mandate proposal stands while no give for it is here: 'preparing' for the first minute after the SERVER created it (not after this
+ * app first saw it, so a tab switch or a restart does not start the minute again), then 'late'. Null for any other proposal.
+ * Matches on the proposal id the give names, never on any text.
+ */
+export function giveWaitOf(p: ProposalLike, o: { giveProposalIds: ReadonlySet<string>; nowMs: number }): GiveWait | null {
+  if (!MANDATE_TOOLS.has(p.tool) || o.giveProposalIds.has(p.id)) return null;
+  return typeof p.createdAt !== 'number' || o.nowMs - p.createdAt * 1000 < PREPARE_WAIT_MS ? 'preparing' : 'late';
+}
+
+/** Is any listed proposal still within its minute of waiting for a give (the list is then read every 2 seconds)? */
+export function awaitingGive(proposals: readonly ProposalLike[], o: { giveProposalIds: ReadonlySet<string>; nowMs: number; givenHere?: ReadonlyMap<string, number> }): boolean {
   return proposals.some((p) => (p.status ?? 'pending') === 'pending' && !o.givenHere?.has(p.id) && giveWaitOf(p, o) === 'preparing');
 }
 
-/** The first time each pending mandate proposal was seen, kept: new ones get `nowMs`, ones no longer listed are forgotten. */
-export function noteFirstSeen(prev: ReadonlyMap<string, number>, proposals: readonly ProposalLike[], nowMs: number): Map<string, number> {
-  const next = new Map<string, number>();
-  for (const p of proposals) if (MANDATE_TOOLS.has(p.tool)) next.set(p.id, prev.get(p.id) ?? nowMs);
-  return next;
+/**
+ * The gives to show, each linked to its proposal only when that is allowed (isOwnMandateProposal and still pending). A give naming any
+ * other proposal is shown as a plain give with no proposal (so it can never reject, answer or close that proposal); a give whose own mandate
+ * proposal no longer waits is dropped. While the proposals are not read yet, gives stay as they are.
+ */
+export function linkGives<G extends { proposalId?: string }>(gives: readonly G[], proposals: readonly (ProposalLike & { status?: string })[] | null, userId: string): G[] {
+  if (proposals === null) return [...gives];
+  const byId = new Map(proposals.map((p) => [p.id, p]));
+  const out: G[] = [];
+  for (const g of gives) {
+    if (!g.proposalId) { out.push(g); continue; }
+    const p = byId.get(g.proposalId);
+    if (p && (p.status ?? 'pending') === 'pending' && isOwnMandateProposal(p, userId)) { out.push(g); continue; }
+    if (p) { const { proposalId: _drop, ...rest } = g; out.push(rest as G); }
+  }
+  return out;
 }
 
 /** Proposals given on this phone: kept until the server stops listing them (the list read says so), or for GIVEN_HOLD_MS. */
