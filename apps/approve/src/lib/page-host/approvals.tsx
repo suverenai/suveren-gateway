@@ -19,6 +19,7 @@ import { useAreaCatalog } from '@suveren/approval-card/lib/area-catalog';
 import { areaIcon } from '@suveren/approval-card/lib/area';
 import type { Proposal } from '@suveren/approval-card/types';
 import { liveBoundOrNull, pageBound } from './bound';
+import { P } from '../../texts';
 
 const PollEvery = 30_000;
 
@@ -54,29 +55,32 @@ function sameTitles(a: Record<string, string>, b: Record<string, string>): boole
 
 function usePhoneOthers(enabled: boolean): ApprovalsOthersState {
   const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const refresh = useCallback(async () => {
     if (!liveBoundOrNull()) return;
     const r = await pageBound().reader.waitingOnOthers();
-    if (r.ok) setProposals(r.data); // a failed read keeps what was shown (the gateway's rule)
+    // A failed read says so and shows no list: the older one is never shown as if it were current.
+    if (r.ok) { setProposals(r.data); setError(null); } else { setProposals([]); setError(P.listFailed); }
   }, []);
   useVisiblePolling(enabled ? refresh : noop, PollEvery, enabled);
-  return { proposals, refresh };
+  return { proposals, error, refresh };
 }
 
 function usePhoneThread(status: 'pending' | 'all', enabled: boolean): ApprovalsThreadState {
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const refresh = useCallback(async () => {
     if (!liveBoundOrNull()) return;
     try {
       const r = await pageBound().reader.thread(status);
-      if (r.ok) setProposals(r.data);
+      if (r.ok) { setProposals(r.data); setError(null); } else { setProposals([]); setError(P.listFailed); }
     } finally {
       setLoading(false);
     }
   }, [status]);
   useVisiblePolling(enabled ? refresh : noop, PollEvery, `${enabled}:${status}`);
-  return { proposals, receipts: NO_RECEIPTS, loading, refresh };
+  return { proposals, receipts: NO_RECEIPTS, loading, error, refresh };
 }
 const noop = (): void => undefined;
 const NO_RECEIPTS: never[] = [];

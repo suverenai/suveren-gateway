@@ -60,6 +60,8 @@ export interface ApprovalsQueueState {
 /** Proposals waiting on other people (the proposer's own, and ones this person approved that need more approvals). */
 export interface ApprovalsOthersState {
   proposals: Proposal[];
+  /** The last read failed: the page shows this line instead of a list (never an older list as if current). Absent: no such state. */
+  error?: string | null;
   refresh(): void | Promise<void>;
 }
 
@@ -69,6 +71,8 @@ export interface ApprovalsThreadState {
   receipts: ExecutionReceipt[];
   /** The first read is still out. */
   loading: boolean;
+  /** The last read failed: the page shows this line instead of a list (never an older list as if current). Absent: no such state. */
+  error?: string | null;
   refresh(): void | Promise<void>;
 }
 

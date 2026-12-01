@@ -363,6 +363,42 @@ export class DevicePairing {
     };
   }
 
+  /**
+   * Whether the person approved this proposal on their PHONE, for the ticket page ("What you saw"). Only a device decision counts that
+   * verifies here: its signature under the signing key of an `approve-app` device of this person's own verified chain (hap-core
+   * `verifyDecision`, the check the executor makes before it runs a committed proposal), that names this proposal, and says `commit`.
+   * What the Authority Server lists is never taken on its word; any failure is a plain `false` (the page then says nothing of a phone).
+   */
+  async decidedOnPhone(proposalId: unknown): Promise<{ onPhone: boolean }> {
+    if (typeof proposalId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(proposalId)) return refuse(400, 'bad_request');
+    const dk = await deviceKeys();
+    const l = await this.loadChain();
+    const got = await this.as('GET', `/api/proposals/${encodeURIComponent(proposalId)}`, l.credential);
+    if (got.status !== 200 || !isObj(got.body)) return { onPhone: false };
+    const p = isObj(got.body.proposal) ? got.body.proposal : got.body;
+    const stored = Array.isArray(p.deviceDecisions) ? p.deviceDecisions : [];
+    for (const entry of stored) {
+      if (!isObj(entry) || !isObj(entry.decision)) continue;
+      const d = entry.decision;
+      // The proposal's own tool, action type and content fingerprint when the record has them; else what the phone signed (still checked).
+      const pick = (own: unknown, signed: unknown): string => (typeof own === 'string' && own.length > 0 ? own : typeof signed === 'string' ? signed : '');
+      try {
+        const verified = await dk.verifyDecision({ decision: d, sig: entry.sig }, {
+          chain: l.chain,
+          expect: {
+            proposal_id: proposalId,
+            mandate_id: pick(undefined, d.mandate_id),
+            action: pick(p.tool, d.action),
+            action_type: pick(p.actionType, d.action_type),
+            proposal_content_hash: pick(p.contentHash, d.proposal_content_hash),
+          },
+        });
+        if (verified.decision === 'commit' && l.chain.devices[verified.key_id]?.kind === 'approve-app') return { onPhone: true };
+      } catch { /* a decision that does not verify counts for nothing */ }
+    }
+    return { onPhone: false };
+  }
+
   // ─── the view ────────────────────────────────────────────────────────────────
 
   /** What the page draws now. Never a secret: the QR text is for drawing, the codes are three, the real one among them. */

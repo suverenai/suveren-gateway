@@ -7,11 +7,12 @@
  * runs the End screen. The app gives the page what it verified through {@link PhoneMandatesContext}.
  */
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
-import type { MandatesHost, MandateActions } from '@suveren/approval-card/pages-host/mandates/host';
+import type { MandatesHost, MandateActions, MandateRow } from '@suveren/approval-card/pages-host/mandates/host';
 import { mandateRowFromMine } from '@suveren/approval-card/lib/mandate-rows';
 import type { CumulativeUsageEntry, ProfileSummary, ReceiptPage } from '@suveren/approval-card/types';
 import { pageBound } from './bound';
-import type { OwnMandate } from '../mandate-end';
+import { readOwnMandates, type OwnMandate } from '../mandate-end';
+import { limitsMatchSigned } from '../mandate-limits';
 
 /** The signed-in session's bearer; throws when there is none (fail visibly). */
 function bearer(): string {
@@ -84,10 +85,33 @@ function usePhoneActions(): MandateActions {
 }
 
 export const phoneMandates: MandatesHost = {
+  // Only mandates this phone verified (signed mandate under the pinned key, owned by this person, newest grant on this phone's chain)
+  // are listed; the Authority Server's list alone is not evidence. A limit is shown only when it hashes to the signed bounds_hash.
   listMine: async () => {
-    const r = await api().mine(bearer());
+    const b = pageBound();
+    const a = api();
+    if (!b.session || !b.accounts) throw new Error('The app is not signed in.');
+    const own = await readOwnMandates({ keys: b.keys, api: a, accounts: b.accounts, session: b.session, now: () => Math.floor(Date.now() / 1000) });
+    if (!own.ok) throw new Error('Your mandates could not be loaded.');
+    const verified = new Map(own.items.map((m) => [m.authorizationId, m]));
+    const r = await a.mine(bearer());
     if (!r.ok) throw new Error('Your mandates could not be loaded.');
-    return (Array.isArray(r.data.mandates) ? r.data.mandates : []).map((a) => mandateRowFromMine(a as Record<string, unknown>));
+    const profiles = new Map<string, Promise<unknown>>();
+    const profileOf = (id: string) => {
+      let p = profiles.get(id);
+      if (!p) { p = a.profile(id).then((x) => (x.ok ? x.data : null)).catch(() => null); profiles.set(id, p); }
+      return p;
+    };
+    const rows: MandateRow[] = [];
+    for (const raw of Array.isArray(r.data.mandates) ? r.data.mandates : []) {
+      const row = raw as Record<string, unknown>;
+      const m = typeof row.authorization_id === 'string' ? verified.get(row.authorization_id) : undefined;
+      if (!m) continue;
+      const mapped = mandateRowFromMine(row);
+      const ok = m.profileId === mapped.profile_id && limitsMatchSigned(mapped.frame, await profileOf(mapped.profile_id), { profileHash: m.profileHash, boundsHash: m.boundsHash });
+      rows.push(ok ? mapped : { ...mapped, frame: {}, limits_unverified: true });
+    }
+    return rows;
   },
   useActions: usePhoneActions,
 };

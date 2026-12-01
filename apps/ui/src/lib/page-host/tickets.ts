@@ -50,26 +50,18 @@ export const gatewayTickets: TicketsHost = {
 };
 
 /**
- * This computer's "What you saw" copy; without one, whether the person approved on their PHONE: an approving device decision on the
- * Authority Server's record whose key is an `approve-app` device of the person's own verified device list (never a label or a guess).
- * Any failure keeps today's plain off-device answer.
+ * This computer's "What you saw" copy; without one, whether the person approved on their PHONE. The control plane answers that: it
+ * counts only a device decision whose signature verifies against an `approve-app` device of the person's own verified chain, that
+ * names this proposal and says commit. The Authority Server's list is never taken on its word. Any failure keeps today's plain
+ * off-device answer (never "phone").
  */
 export async function shownSnapshotOrPhone(id: string): ReturnType<NonNullable<TicketsHost['getShownSnapshot']>> {
   const resp = await spClient.getShownSnapshot(id);
   if (resp.status !== 'off_device') return resp;
   try {
-    const [proposal, devices] = await Promise.all([spClient.getProposal(id), deviceClient.devices()]);
-    const decisions = (proposal as { deviceDecisions?: Array<{ keyId?: unknown; decision?: unknown }> }).deviceDecisions ?? [];
-    if (!devices.ok) return resp;
-    const phones = new Set(devices.data.rows.filter((r) => r.kind === 'approve-app').map((r) => r.keyId));
-    const onPhone = decisions.some((d) => typeof d.keyId === 'string' && phones.has(d.keyId) && isApproval(d.decision));
-    return onPhone ? { status: 'off_device', decidedOn: 'phone' } : resp;
+    const r = await deviceClient.decidedOnPhone(id);
+    return r.ok && r.data.onPhone === true ? { status: 'off_device', decidedOn: 'phone' } : resp;
   } catch {
     return resp;
   }
-}
-
-function isApproval(decision: unknown): boolean {
-  const kind = typeof decision === 'string' ? decision : (decision as { kind?: unknown; decision?: unknown } | null)?.kind ?? (decision as { decision?: unknown } | null)?.decision;
-  return kind === 'commit' || kind === 'approve';
 }

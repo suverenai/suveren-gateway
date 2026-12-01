@@ -30,6 +30,10 @@ export interface OwnMandate {
   version: number;
   title: string;
   expiresAt: number;
+  /** The area of the signed mandate and the hashes it signed: what a limit shown from the list is checked against (mandate-limits.ts). */
+  profileId?: string;
+  profileHash?: string;
+  boundsHash?: string;
   /** The commitment of the signed mandate (`review` / `automatic` / `review_above_cap`): the badge in the list. */
   mode: string | null;
   /** The members of the newest verified grant: what the revoke names. */
@@ -124,7 +128,8 @@ export async function readOwnMandates(d: EndDeps): Promise<{ ok: true; items: Ow
       }
     }
     items.push({
-      authorizationId, mandateId: full.mandate_id, version: verdict.version, title, expiresAt: full.expires_at, mode: typeof full.commitment_mode === 'string' ? full.commitment_mode : null, fields,
+      authorizationId, mandateId: full.mandate_id, version: verdict.version, title, expiresAt: full.expires_at,
+      profileId: full.profile_id, profileHash: full.profile_hash, boundsHash: full.bounds_hash, mode: typeof full.commitment_mode === 'string' ? full.commitment_mode : null, fields,
       givenOn: by ? by.label : null, givenAt: by && typeof g0.granted_at === 'number' ? g0.granted_at : null,
       notReceivedBy, givenHereAt,
     });
