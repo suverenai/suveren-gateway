@@ -1,0 +1,285 @@
+/**
+ * The gateway's side of the shared Mandates page's actions (packages/approval-card/src/pages/mandates): the picker of a new
+ * mandate, Edit / Copy (the computer's mandate wizard, pre-filled), Extend, Revoke, and — on a gateway with a device chain — the
+ * device-signed End, the Change screen and the cards of what this gateway holds back. Moved here unchanged from the page; the
+ * page now only asks for them through the host (`MandatesHost.useActions`).
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import type { MandateActions, MandateActionsContext, MandateRow } from '@suveren/approval-card/pages-host/mandates/host';
+import type { GateContentEntry } from '@suveren/approval-card/types';
+import { heldReason } from '@suveren/approval-card/mandate-screens';
+import { newestProfileOf, carryBoundsForward, carryContextForward } from '@suveren/approval-card/lib/profile-upgrade';
+import { spClient } from '../lib/sp-client';
+import { useAuth } from '../contexts/AuthContext';
+import { deviceClient } from '../lib/device-client';
+import { endIsDeviceSigned } from '../lib/end-mandate';
+import { AuthorizePicker } from './AuthorizePicker';
+import { ExtendAuthModal } from './ExtendAuthModal';
+import { EndMandateHost } from './device/EndMandateHost';
+import { ChangeMandateHost } from './device/ChangeMandateHost';
+import { HeldBackHost, isHeldShown, type HeldRaw } from './device/HeldBackHost';
+
+export function useGatewayMandateActions(ctx: MandateActionsContext): MandateActions {
+  const { items } = ctx;
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [showPicker, setShowPicker] = useState(() => searchParams.get('new') === '1');
+  // `?new=1&profile=<id>` — e.g. the dashboard's first-run card linking
+  // straight to Delegation — skips the picker grid (see AuthorizePicker's
+  // preselectProfileId). Read once at mount like `new`; AuthorizePicker
+  // falls back to the normal grid if the profile can't be preselected.
+  const [preselectProfileId] = useState(() => searchParams.get('profile'));
+  const { group, groupId, domain: activeDomain, deviceKeysSwitch, access } = useAuth();
+  const [extendItem, setExtendItem] = useState<MandateRow | null>(null);
+  const [revokingHash, setRevokingHash] = useState<string | null>(null);
+  const [copyingHash, setCopyingHash] = useState<string | null>(null);
+  const [deviceEnd, setDeviceEnd] = useState(false);
+  // The person's own mandate titles, for the On-hold cards' names (the gateway's verdict list carries none).
+  const heldTitles = useMemo(() => new Map(items.filter(i => i.title).map(i => [i.authorization_id, i.title as string] as const)), [items]);
+  // What this gateway holds back (its own verdicts). One source for the On-hold cards AND the list: a mandate shown on hold is
+  // never also counted or listed as Active (UI shows what this gateway enforces; the maintainer's review of the mockup build, 2026-11-25).
+  const [heldRaw, setHeldRaw] = useState<HeldRaw[]>([]);
+  const fetchHeld = useCallback(() => {
+    if (!deviceEnd) { setHeldRaw([]); return; }
+    void spClient.getHeldBack().then(r => setHeldRaw(r ?? []));
+  }, [deviceEnd]);
+  useEffect(() => { fetchHeld(); }, [fetchHeld, items]);
+  const heldIds = useMemo(() => new Set(heldRaw.filter(h => isHeldShown(heldReason(h.code))).map(h => h.authorizationId)), [heldRaw]);
+  const [changeTarget, setChangeTarget] = useState<{ id: string; changes: Record<string, unknown> } | null>(null);
+  const [endTarget, setEndTarget] = useState<{ id: string; name: string; until: string | null } | null>(null);
+  // Only a gateway with the switch on, a password session and a set-up device ends mandates by device key; every other gateway keeps today's Revoke.
+  useEffect(() => {
+    if (!deviceKeysSwitch || access !== 'password') { setDeviceEnd(false); return; }
+    let live = true;
+    void deviceClient.status().then(r => { if (live) setDeviceEnd(r.ok && endIsDeviceSigned({ deviceKeysSwitch, access }, r.data)); });
+    return () => { live = false; };
+  }, [deviceKeysSwitch, access]);
+
+  /**
+   * Prefill the ceremony wizard from an existing grant. Two modes:
+   * - Copy (asEdit=false): plain prefill — a sibling grant.
+   * - Edit (asEdit=true): same prefill, plus `agentEditReplaces` so the review
+   *   step records lineage AND auto-revokes this grant once the new one is
+   *   signed and delivered. Grants are content-immutable (the attestation
+   *   signature freezes bounds/scope/intent), so "edit" is always
+   *   replace-then-revoke — never mutation.
+   */
+  const handleCopy = async (item: MandateRow, opts?: { asEdit?: boolean; gatewayOnly?: boolean; toSign?: boolean }) => {
+    if (!groupId) {
+      alert('No active group; cannot copy mandate.');
+      return;
+    }
+    setCopyingHash(item.authorization_id);
+    try {
+      const lookupKey = item.authorization_id;
+      let entry: GateContentEntry | null = ctx.gateOf(lookupKey) ?? null;
+      if (ctx.gateOf(lookupKey) === undefined) {
+        entry = await spClient.getGateContent(lookupKey);
+      }
+
+      // `gatewayOnly` (On-hold mockup v2, "Give again" on a mandate whose server copy does not match what the person confirmed):
+      // nothing the server holds now is carried over — only the intent and scope this gateway verified when the mandate was given.
+      // The limits are the person's to set again.
+      const bounds = opts?.gatewayOnly ? {} : Object.fromEntries(
+        Object.entries(item.frame).filter(([k]) => k !== 'profile' && k !== 'path')
+      );
+      const context = entry?.context ?? {};
+      const intent = entry?.gateContent?.intent ?? '';
+      const templateMode: 'automatic' | 'review' =
+        opts?.gatewayOnly || item.deferred_commitment_domains.length > 0 ? 'review' : 'automatic';
+      const domainForAuth = item.attested_domains[0] || activeDomain || 'owner';
+      // Original lifetime (expiry − creation) so the review step prefills the
+      // duration the human chose last time, not the profile default.
+      const createdMs = Date.parse(item.created_at);
+      const expiryMs = item.earliest_expiry ? Date.parse(item.earliest_expiry) : NaN;
+      const templateTtl = opts?.gatewayOnly ? undefined :
+        Number.isFinite(createdMs) && Number.isFinite(expiryMs) && expiryMs > createdMs
+          ? Math.round((expiryMs - createdMs) / 1000)
+          : undefined;
+
+      // The v0.7 Authority Server refuses to sign a NEW mandate under an old
+      // profile version (PROFILE_INVALID) — old versions stay listable for
+      // history but are never issuable again.
+      // Always move to the newest version of this profile: the AS only issues
+      // mandates under v0.7-conformant versions, so the grant's pinned (older)
+      // version would be refused. No silent fallback to the pinned version —
+      // if the catalog cannot be read, the outer catch shows the error.
+      let resolvedProfileId = item.profile_id;
+      let resolvedBounds = bounds;
+      let resolvedContext = context;
+      let upgradedFromProfileId: string | undefined;
+      const catalog = await spClient.listProfiles();
+      const newest = newestProfileOf(item.profile_id, catalog);
+      if (newest && newest.id !== item.profile_id) {
+        const newProfile = await spClient.getProfile(newest.id);
+        resolvedProfileId = newest.id;
+        resolvedBounds = carryBoundsForward(bounds, newProfile);
+        resolvedContext = carryContextForward(context, newProfile);
+        upgradedFromProfileId = item.profile_id;
+      }
+
+      sessionStorage.setItem('agentAuth', JSON.stringify({
+        profileId: resolvedProfileId,
+        groupId,
+        groupName: group?.name ?? null,
+        domain: domainForAuth,
+        isPersonal: !!group?.isPersonal,
+        upgradedFromProfileId,
+      }));
+      sessionStorage.setItem('agentGate', JSON.stringify({
+        bounds: resolvedBounds,
+        context: resolvedContext,
+        gateContent: { intent },
+        templateMode,
+        templateTtl,
+      }));
+      if (opts?.asEdit) {
+        sessionStorage.setItem('agentEditReplaces', item.authorization_id);
+      } else {
+        sessionStorage.removeItem('agentEditReplaces');
+      }
+      // Give again under new rules (On-hold mockup v2): straight to the give page, the values already filled — one touch.
+      navigate(opts?.toSign ? '/mandates/new/sign' : '/mandates/new/intent');
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to copy mandate');
+    } finally {
+      setCopyingHash(null);
+    }
+  };
+
+  const handleRevoke = async (authorizationId: string, ownerLabel?: string, profileShortName?: string) => {
+    if (deviceEnd && !ownerLabel) {
+      const row = items.find(i => i.authorization_id === authorizationId);
+      setEndTarget({ id: authorizationId, name: row?.title || profileShortName || 'this area', until: row?.earliest_expiry ? new Date(row.earliest_expiry).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : null });
+      return;
+    }
+    const confirmMsg = ownerLabel && profileShortName
+      ? `Revoke ${ownerLabel}'s ${profileShortName} mandate? This cannot be undone.`
+      : 'Revoke this mandate? The agent will no longer be able to execute actions under it.';
+    if (!confirm(confirmMsg)) return;
+    setRevokingHash(authorizationId);
+    try {
+      await spClient.revokeAttestation(authorizationId);
+      ctx.markEnded(authorizationId);
+      // Drop the revoked grant from the MCP cache NOW (list-authorizations
+      // reflects reality immediately). Best-effort: enforcement is server-side
+      // at the receipt gate either way; without this it lingers until re-login.
+      spClient.resyncGates().catch(() => {});
+      // Refresh team list after admin revoke
+      if (ownerLabel && groupId) {
+        ctx.reloadTeam();
+      }
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to revoke mandate');
+    } finally {
+      setRevokingHash(null);
+    }
+  };
+
+  const closePicker = () => {
+    setShowPicker(false);
+    if (searchParams.get('new') || searchParams.get('profile')) {
+      searchParams.delete('new');
+      searchParams.delete('profile');
+      setSearchParams(searchParams, { replace: true });
+    }
+  };
+
+  return {
+    heldIds,
+    endWord: deviceEnd,
+    revokingId: revokingHash,
+    copyingId: copyingHash,
+    onRevoke: (id, ownerLabel, area) => { void handleRevoke(id, ownerLabel, area); },
+    onExtend: setExtendItem,
+    onCopy: (row, opts) => { void handleCopy(row, opts); },
+    headerActions: (
+      <button className="btn btn-primary" onClick={() => setShowPicker(true)}>
+        + New mandate
+      </button>
+    ),
+    afterHeader: showPicker ? (
+      <div
+        className="modal-backdrop"
+        onClick={closePicker}
+      >
+        <div
+          className="modal"
+          onClick={e => e.stopPropagation()}
+          // DEC-98: the picker has its full height from the start (capped by .modal's max-height), so the grid of areas
+          // replacing its greyed-out version does not grow the dialog and move it on screen.
+          style={{ maxWidth: '960px', width: '90vw', height: '100%' }}
+        >
+          <div className="modal-header">
+            <h2 className="modal-title">New mandate</h2>
+            <button
+              className="modal-close"
+              onClick={closePicker}
+            >
+              &times;
+            </button>
+          </div>
+          <div className="modal-body">
+            <p style={{ color: 'var(--text-tertiary)', fontSize: '0.9rem', marginTop: 0, marginBottom: '1rem' }}>
+              What should your agent be able to do? Pick a profile, set limits, then authorize.
+            </p>
+            <AuthorizePicker onDismiss={() => setShowPicker(false)} preselectProfileId={preselectProfileId} />
+          </div>
+        </div>
+      </div>
+    ) : null,
+    nodes: (
+      <>
+        {/* Step 13, same chain check as End: what this gateway holds back, and the Change screen (Touch ID). */}
+        {deviceEnd && (
+          <HeldBackHost
+            held={heldRaw}
+            titles={heldTitles}
+            onGiveAgain={(m) => {
+              const row = items.find(i => i.authorization_id === m.mandateId);
+              if (!row) return;
+              // Rules changed: the mandate itself is the one the person gave (its grant verified), carried to the new rules and given
+              // again in its place. Any other reason: only what this gateway verified when it was given (mockup v2, never what the
+              // server holds now).
+              void handleCopy(row, m.reason === 'rules_changed' ? { asEdit: true, toSign: true } : { asEdit: true, gatewayOnly: true });
+            }}
+            onEnd={(m) => void handleRevoke(m.mandateId)}
+          />
+        )}
+        {changeTarget && (
+          <ChangeMandateHost
+            authorizationId={changeTarget.id}
+            changes={changeTarget.changes}
+            onChanged={() => { spClient.resyncGates().catch(() => {}); ctx.reloadMine(); }}
+            onClose={() => setChangeTarget(null)}
+          />
+        )}
+
+        {endTarget && (
+          <EndMandateHost
+            authorizationId={endTarget.id}
+            profileName={endTarget.name}
+            activeUntil={endTarget.until}
+            onEnded={() => { ctx.markEnded(endTarget.id); spClient.resyncGates().catch(() => {}); }}
+            onClose={() => setEndTarget(null)}
+          />
+        )}
+
+        {/* Extend Modal */}
+        {extendItem && (
+          <ExtendAuthModal
+            item={extendItem}
+            onClose={() => setExtendItem(null)}
+            {...(deviceEnd ? { onPickDuration: (ttl: number) => { setChangeTarget({ id: extendItem.authorization_id, changes: { durationHours: ttl / 3600 } }); setExtendItem(null); } } : {})}
+            onSuccess={() => {
+              setExtendItem(null);
+              ctx.reloadMine();
+            }}
+          />
+        )}
+      </>
+    ),
+  };
+}
+

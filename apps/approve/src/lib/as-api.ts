@@ -240,7 +240,9 @@ export class AsApi {
     return this.go<{ proposals: unknown[] }>('GET', `/api/proposals?domain=${encodeURIComponent(domain)}&status=all`, { bearer });
   }
 
-  /** The profile catalog (`GET /api/profiles`): public, no session needed. Area names and limit labels come from it. */
+  // ─── the shared pages (Mandates stream) ──────────────────────────────────────────────────────────────────────────────────
+
+  /** Every profile version the Authority Server serves, as summaries (`GET /api/profiles`: public, no session). Mandates stream. */
   profiles() {
     return this.go<{ profiles?: unknown[] }>('GET', '/api/profiles');
   }
@@ -255,5 +257,20 @@ export class AsApi {
   /** A domain's proposals of every status (`GET /api/proposals?domain=&status=all`): the Approvals page's "All" view. */
   listAll(domain: string, bearer: string) {
     return this.go<{ proposals: unknown[] }>('GET', `/api/proposals?domain=${encodeURIComponent(domain)}&status=all`, { bearer });
+  }
+
+  /** The tickets of this account, newest first, one window (`GET /api/tickets/mine`). Mandates stream. */
+  tickets(o: { before?: string; profile?: string; limit?: number }, bearer: string) {
+    const q = new URLSearchParams();
+    if (o.before) q.set('before', o.before);
+    if (o.profile) q.set('profile', o.profile);
+    if (o.limit) q.set('limit', String(o.limit));
+    const qs = q.toString();
+    return this.go<{ tickets?: unknown[]; nextBefore?: string | null }>('GET', `/api/tickets/mine${qs ? `?${qs}` : ''}`, { bearer });
+  }
+
+  /** The summary of one authorization, with the team-wide `cumulative_usage` when the caller is an active member (`GET /api/authorizations/:id`). Mandates stream. */
+  authorization(authorizationId: string, bearer: string) {
+    return this.go<{ cumulative_usage?: unknown }>('GET', `/api/authorizations/${encodeURIComponent(authorizationId)}`, { bearer });
   }
 }

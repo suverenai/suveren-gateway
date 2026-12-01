@@ -18,6 +18,10 @@ import type { DeviceKeyStore } from './key-store';
 import type { ProposalReader } from './proposals';
 import { openContent, type ContentWire } from './content';
 import type { AsApi } from './as-api';
+import type { DeviceSession } from './session';
+import type { AccountStore } from './account-store';
+import { readMandateIntent } from './mandate-intent';
+import { phoneProfiles, phoneReceiptsPage, phoneAuthorizationUsage } from './page-host/mandates';
 import { phonePages } from './page-host';
 import { setPageBound } from './page-host/bound';
 
@@ -29,8 +33,10 @@ export interface Bound {
   userId: string;
   /** The Authority Server client of this session: what the shared pages read (lib/page-host). */
   api?: AsApi;
-  /** The session's bearer while it stands by the phone's own limits, else null (what the shared pages read the Authority Server with). */
+  /** The session's bearer token (null when signed out), as the shared pages read the Authority Server. */
   bearer?: () => string | null;
+  session?: DeviceSession;
+  accounts?: AccountStore;
 }
 
 let bound: Bound | null = null;
@@ -63,6 +69,12 @@ export const phoneHost: ApprovalHost = {
     decryptIntent: unavailable('a mandate\'s why'),
     getGateContent: async () => null,
     getAttestationIntent: async () => null,
+    // The mandate's intent, from the sealed body the Authority Server stores for this person's devices, checked against what was signed.
+    getMandateIntent: (authorizationId) => {
+      const b = live();
+      if (!b.session || !b.accounts) return Promise.resolve(null);
+      return readMandateIntent({ api: b.api!, session: b.session, accounts: b.accounts, keys: b.keys, now: () => Math.floor(Date.now() / 1000) }, authorizationId);
+    },
     // The card reads the proposal again on its own timer: that is polling, and polling never counts as use of the session.
     getProposal: async (id) => {
       const r = await live().reader.get(id, false);
@@ -74,21 +86,13 @@ export const phoneHost: ApprovalHost = {
     getProposalAttachmentPreview: unavailable('attachment previews'),
     getProposalPreview: unavailable('previews'),
     getProposalRequestContext: unavailable('the record behind this request'),
-    // The profile catalog is public at the Authority Server: area names and limit labels on the shared pages.
-    listProfiles: async () => {
-      const r = await bound?.api?.profiles();
-      return r?.ok ? ((r.data.profiles ?? []) as ProfileSummary[]) : [];
-    },
-    getProfile: async (id) => {
-      const r = await live().api?.profile(id);
-      if (!r?.ok) throw new Error('The profile could not be read.');
-      return r.data;
-    },
+    listProfiles: phoneProfiles.list,
+    getProfile: phoneProfiles.get,
     getEnrichedAuthorizations: async () => [],
     getIntegrationManifests: async () => ({ manifests: [] }),
     getLabelManifests: async () => [],
-    getMyReceiptsPage: unavailable('tickets'),
-    getAuthorizationUsage: async () => null,
+    getMyReceiptsPage: phoneReceiptsPage,
+    getAuthorizationUsage: phoneAuthorizationUsage,
     getTeamProfileConfig: async () => null,
   },
   useSession: () => ({ mode: 'personal', group: null, groupId: null, domain: bound?.userId ?? '' }),
