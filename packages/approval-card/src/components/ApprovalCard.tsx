@@ -77,6 +77,8 @@ interface Props {
   nextLabelText?: string | null;
   /** A decision is out or answered: the page hides its position arrows meanwhile. */
   onBusyChange?: (busy: boolean) => void;
+  /** The person is writing an "Ask for changes" note: a host must not swap the card meanwhile. */
+  onTypingChange?: (typing: boolean) => void;
   /** What became of an approval: the panel keeps this card on screen until it is known. */
   onOutcome?: (outcome: ApprovalOutcome) => void;
   /** The action under a result that stays on screen ("Next" / "Close"); with `onDismissResult` it is offered. */
@@ -100,7 +102,7 @@ export function giveButtonText(via: 'touch' | 'phone' | null | undefined): strin
 
 export function ApprovalCard({
   proposal, currentUserId, manifests, toolDisplay, proposalLinks, mandateTitle, nameOf, topExtras,
-  canApprove = true, canAskChanges = true, alreadyDecided = false, decide, onDecided, nextLabelText, onBusyChange, onOutcome, dismissLabel, onDismissResult, nextProposal, className,
+  canApprove = true, canAskChanges = true, alreadyDecided = false, decide, onDecided, nextLabelText, onBusyChange, onTypingChange, onOutcome, dismissLabel, onDismissResult, nextProposal, className,
 }: Props) {
   const isChange = proposal.tool === CHANGE_MANDATE_TOOL;
   const isMandate = proposal.tool === CREATE_MANDATE_TOOL || isChange;
@@ -271,6 +273,12 @@ export function ApprovalCard({
     return () => { if (busy) onBusyChange?.(false); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busy]);
+  const typingNote = phase.t === 'change';
+  useEffect(() => {
+    onTypingChange?.(typingNote);
+    return () => { if (typingNote) onTypingChange?.(false); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typingNote]);
   const showButtons = !alreadyDecided && !busy && decisionButtonsVisible({ loading: contentLoading, readable: contentReadable });
   const dismiss = onDismissResult && dismissLabel ? { label: dismissLabel, onDismiss: onDismissResult } : null;
   // A chain account gives a mandate with its device touch (DEC-80): same words as the review step, shared text module.

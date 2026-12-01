@@ -11,6 +11,7 @@ import { Notice } from './Frame';
 import { ageLabel } from '@suveren/approval-card/lib/core-objects';
 import type { ChangeItem } from '../lib/change-requests';
 import { changeTitle } from './ChangeCard';
+import type { GiveWait } from '../lib/mandate-wait';
 import { PHONE_CARD } from '../lib/phone-card-choices';
 
 const NO_MANIFESTS: never[] = [];
@@ -36,6 +37,8 @@ export interface RequestsScreenProps {
   pushOffer?: { busy?: boolean; error?: string; onOn: () => void; onNotNow: () => void };
   /** Waiting requests that came without a notice (plan 8); 0 or absent shows nothing. */
   missed?: number;
+  /** Mandates given on this phone whose request the server still lists: shown as given (never as an open request) until it stops. */
+  givenHere?: number;
 }
 
 export function RequestsScreen(p: RequestsScreenProps) {
@@ -61,9 +64,16 @@ export function RequestsScreen(p: RequestsScreenProps) {
         </div>
       )}
       {/* Waiting holds only what needs the person (mockup: rows, else "Nothing is waiting for you." right under the heading). */}
-      {p.proposals !== null && p.proposals.length === 0 && (p.changes ?? []).length === 0 && !(p.waitingCount ?? 0) && !p.error && <p className="text-muted" data-testid="list-empty">{P.listEmpty}</p>}
+      {p.proposals !== null && p.proposals.length === 0 && (p.changes ?? []).length === 0 && !(p.waitingCount ?? 0) && !p.givenHere && !p.error && <p className="text-muted" data-testid="list-empty">{P.listEmpty}</p>}
       {!!p.missed && <p className="form-hint" data-testid="push-missed">{P.pushMissed(p.missed)}</p>}
       {p.waiting}
+      {!!p.givenHere && (
+        <div className="dash-rows" data-testid="given-here">
+          {Array.from({ length: p.givenHere }, (_, i) => (
+            <div key={i} className="av3-row"><span className="av3-type"><b>{P.giveSigned}</b><span>{P.giveRowKind}</span></span></div>
+          ))}
+        </div>
+      )}
       <div className="dash-rows" data-testid="request-list">
         {(p.changes ?? []).map((c) => (
           <ChangeRow key={c.requestId} item={c} nowMs={p.nowMs} onOpen={() => p.onOpenChange?.(c.requestId)} />
@@ -105,12 +115,16 @@ export interface RequestCardProps {
   onDecided?: (kind: DecisionKind, result: DecisionResult) => void;
   /** A decision is out or answered: the panel hides its arrows meanwhile (the gateway's rule). */
   onBusyChange?: (busy: boolean) => void;
+  /** The person is writing an Ask-for-changes note (the host keeps this card meanwhile). */
+  onTypingChange?: (typing: boolean) => void;
   /** What became of an approval: the panel keeps a refused or unknown one on screen (the gateway's rule). */
   onOutcome?: (outcome: ApprovalOutcome) => void;
   dismissLabel?: string;
   onDismissResult?: () => void;
   /** What opens after this one (named on the result, as on the gateway). */
   nextProposal?: Proposal | null;
+  /** An AI mandate whose give is not here yet: 'preparing' says the computer is getting it ready (the proposal's one card); absent or 'late' keeps the older text. */
+  giveWait?: GiveWait | null;
 }
 
 /**
@@ -125,7 +139,7 @@ export function isMandateProposal(tool: string): boolean {
   return tool === 'setup__create_mandate' || tool === 'setup__change_mandate';
 }
 
-export function RequestCard({ proposal, userId, check, decide, onDecided, onBusyChange, onOutcome, dismissLabel, onDismissResult, nextProposal }: RequestCardProps) {
+export function RequestCard({ proposal, userId, check, decide, onDecided, onBusyChange, onTypingChange, onOutcome, dismissLabel, onDismissResult, nextProposal, giveWait }: RequestCardProps) {
   const blocked = check !== null && !check.ok;
   // Approving it would run the proposal, and a gateway with a device chain refuses that: the mandate is given, not created from an approval.
   const giveOnly = isMandateProposal(proposal.tool);
@@ -147,6 +161,7 @@ export function RequestCard({ proposal, userId, check, decide, onDecided, onBusy
       decide={check && check.ok ? decide : refuse}
       onDecided={onDecided}
       onBusyChange={onBusyChange}
+      onTypingChange={onTypingChange}
       onOutcome={onOutcome}
       dismissLabel={dismissLabel}
       onDismissResult={onDismissResult}
@@ -163,7 +178,10 @@ export function RequestCard({ proposal, userId, check, decide, onDecided, onBusy
               </Notice>
             </div>
           )}
-          {check !== null && check.ok && giveOnly && <Notice kind="info"><span data-testid="give-not-here-yet">{P.mandateGivenNotApproved}</span></Notice>}
+          {check !== null && check.ok && giveOnly && giveWait === 'preparing' && (
+            <Notice kind="info"><span data-testid="give-getting-ready" role="status">{P.mandateGettingReady}</span></Notice>
+          )}
+          {check !== null && check.ok && giveOnly && giveWait !== 'preparing' && <Notice kind="info"><span data-testid="give-not-here-yet">{P.mandateGivenNotApproved}</span></Notice>}
         </>
       )}
     />
