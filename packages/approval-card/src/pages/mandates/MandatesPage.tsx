@@ -347,6 +347,12 @@ export function AuthCard({
                   </dd>
                 </>
               )}
+              {item.limits_unverified && (
+                <>
+                  <dt>Limits</dt>
+                  <dd data-testid="mandate-limits-absent">{MANDATES_TEXT.detailsOnComputer}</dd>
+                </>
+              )}
               {boundsEntries.length > 0 && (
                 <>
                   <dt>Limits</dt>

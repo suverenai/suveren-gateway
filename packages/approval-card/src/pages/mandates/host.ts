@@ -34,6 +34,8 @@ export interface MandateRow {
   approvers_frozen: string[];
   /** Phase 6: true when authority was created above a team cap. */
   above_cap: boolean;
+  /** A host that could not check the limits against what was signed leaves them out: the page then shows a line instead. */
+  limits_unverified?: boolean;
 }
 
 /** A colleague's mandate in the Team tab. */
