@@ -66,6 +66,7 @@ export interface PresenceGate {
 function presenceFailure(err: unknown): CheckError {
   if (err instanceof CheckError) return err;
   if (err instanceof PlatformUnlockError) {
+    if (err.code === 'busy') return new CheckError('busy');
     if (err.code === 'helper_failed') return new CheckError('helper_failed', err.helperCode ?? 'internal');
     return new CheckError('helper_failed', err.code === 'wrap_mismatch' ? 'unwrap_failed' : err.code);
   }

@@ -147,6 +147,25 @@ function Invoke-Sign {
   if ($LASTEXITCODE -ne 0) { throw "signtool sign failed (exit $LASTEXITCODE) for: $($Paths -join ', ')" }
 }
 
+# ─── 0b. The unlock helper must be the one that was shipped ──────────────
+#
+# Step 1b below writes the helper's hash list again after signing. Before anything is signed,
+# each helper .exe must match the list shipped with this release, so a helper swapped in the
+# payload is never signed and never trusted.
+
+foreach ($arch in @('x64', 'arm64')) {
+  $exe0 = Join-Path $PayloadDir "gateway\helper\windows-$arch\suveren-unlock-helper.exe"
+  $list0 = Join-Path $PayloadDir "gateway\dist\control-plane\helper-manifest-windows-$arch.json"
+  if (-not (Test-Path $exe0) -and -not (Test-Path $list0)) { continue }
+  if (-not (Test-Path $exe0) -or -not (Test-Path $list0)) { throw "Unlock helper ($arch): the .exe and its hash list must both be in the payload ($exe0, $list0)." }
+  $shipped = ((Get-Content -Raw -Path $list0 | ConvertFrom-Json).files.'suveren-unlock-helper.exe')
+  $actual = (Get-FileHash -Algorithm SHA256 -Path $exe0).Hash.ToLowerInvariant()
+  if (-not $shipped -or $shipped.ToLowerInvariant() -ne $actual) {
+    throw "Unlock helper ($arch) does not match the release's hash list. Do not sign this payload; download the release again and verify it."
+  }
+  Write-Host "[build-signed]   unlock helper ($arch): matches the shipped hash list"
+}
+
 # ─── 1. Sign every .exe/.dll/.node inside the payload ────────────────────
 
 Write-Host "[build-signed] signing payload binaries (.exe, .dll, .node) …"
@@ -174,8 +193,9 @@ Write-Host "[build-signed] payload binaries signed."
 # hash with a list it carries (gateway\dist\control-plane\helper-manifest-windows-<arch>.json).
 # Signing changed the .exe, so the shipped list no longer matches and the gateway would report
 # `helper_modified` (Windows Hello off, the password only). Write each list again from the
-# signed file. The list sits next to the gateway's own code, which you signed and ship
-# together, so this trusts nothing you did not just sign yourself.
+# signed file. Step 0b checked that each helper matched the shipped list before signing, so
+# the new list only adds your signature to the helper this release shipped. The list is
+# covered by the MSI's signature, like the gateway's own code.
 
 $helperRoot = Join-Path $PayloadDir 'gateway\helper'
 $listDir = Join-Path $PayloadDir 'gateway\dist\control-plane'

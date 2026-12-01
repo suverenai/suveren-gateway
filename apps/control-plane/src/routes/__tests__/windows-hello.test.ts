@@ -171,6 +171,14 @@ describe('the presence gate: Windows Hello in place of the typed password', () =
     expect(vault.isUnlocked()).toBe(true);
   });
 
+  it('one prompt on screen at a time across unlock and the check: a check while another Hello prompt is open is busy', async () => {
+    const { presence, vault } = await lib();
+    const other = vault.verifyWithPlatform();            // e.g. /auth/unlock/platform asking for a session
+    expect(await refusal(presence.confirm())).toBe('busy');
+    await other;
+    await expect(presence.confirm()).resolves.toBeUndefined();
+  });
+
   it('a wrap that no longer opens this vault is a refusal, never a pass', async () => {
     const { presence, vault } = await lib();
     vi.spyOn(vault, 'verifyWithPlatform').mockRejectedValueOnce(new PlatformUnlockError('wrap_mismatch'));
