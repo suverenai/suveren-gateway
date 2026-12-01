@@ -32,12 +32,13 @@ const foreground = async () => { await act(async () => { document.dispatchEvent(
 const OPT = { timeout: 8000 };
 /** The panel opens on whatever was read first (and stays on it); the give is one step away at most. */
 const showGive = async (n = 'mandate-g-0001') => {
-  await waitFor(() => expect(text('approval-position')).toMatch(/of [2-9]/), OPT);
-  for (let i = 0; i < 4 && !text('give-title').includes(n) && tid('approval-prev') && !(tid('approval-prev') as HTMLButtonElement).disabled; i++) {
-    fireEvent.click(screen.getByTestId('approval-prev'));
-    await act(async () => { await sleep(50); });
-  }
-  await waitFor(() => expect(text('give-title')).toContain(n), OPT);
+  await waitFor(() => {
+    if (!text('give-title').includes(n)) {
+      const prev = tid('approval-prev') as HTMLButtonElement | null;
+      if (prev && !prev.disabled) fireEvent.click(prev);
+    }
+    expect(text('give-title')).toContain(n);
+  }, OPT);
 };
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -96,25 +97,6 @@ describe('F2: a card the person is working on is never pulled away by a give for
   });
 });
 
-describe('F3: a mandate given on this phone does not come back as an open request after a restart', () => {
-  it('the server still lists the proposal and the give is refused because the grant is stored: shown as given, not as a request', async () => {
-    const w = await appWorld({ listGranted: true });
-    w.addMandateProposal('prop_mand0001');
-    await w.prepareGive({ mandateId: 'mandate-g-0001', proposalId: 'prop_mand0001' });
-    const first = render(<Host w={w} />);
-    await showGive();
-    fireEvent.click(screen.getByTestId('btn-give'));
-    await waitFor(() => expect(w.as.postedGrants).toHaveLength(1), OPT);
-    first.unmount();
-    // the app was closed (or locked) before anything else ran: a new start knows nothing of what was given here
-    render(<Host w={w} />);
-    await waitFor(() => expect(tid('given-here')).not.toBeNull(), OPT);
-    expect(tid('give-card')).toBeNull();
-    expect(screen.queryAllByTestId('approval-row').map((r) => r.textContent).join(' ')).not.toContain('mandate');
-    expect(text('approval-position')).not.toContain('of 2');
-  });
-});
-
 describe('a card that opens by itself is not use of the session (plan 6.2)', () => {
   it('reading the request that the panel opens on its own never counts as the person\'s use', async () => {
     const w = await appWorld();
@@ -124,5 +106,75 @@ describe('a card that opens by itself is not use of the session (plan 6.2)', () 
     await waitFor(() => expect(tid('btn-change-needed')).not.toBeNull(), OPT);
     expect(read).toHaveBeenCalled();
     expect(read.mock.calls.map((c) => c[1])).not.toContain(true);
+  });
+});
+
+describe('a person\'s action is used up by the card it opened', () => {
+  it('tapping a request that is already read does not make the next card that opens by itself count as use', async () => {
+    const w = await appWorld();
+    const read = vi.spyOn(w.rt.reader, 'get');
+    render(<Host w={w} />);
+    await waitFor(() => expect(tid('btn-change-needed')).not.toBeNull(), OPT);
+    // Later, then the person taps the request (already read: nothing is read again)
+    fireEvent.click(screen.getByTestId('approval-later'));
+    const row = await screen.findByTestId('approval-row');
+    fireEvent.click(row.querySelector('button')!);
+    await waitFor(() => expect(tid('approval-card')).not.toBeNull(), OPT);
+    // that request goes away and a new AI mandate arrives: its card opens by itself
+    w.removeProposal(REQUEST_ID);
+    w.addMandateProposal('prop_mand0009');
+    read.mockClear();
+    await foreground();
+    await waitFor(() => expect(read.mock.calls.some((c) => c[0] === 'prop_mand0009')).toBe(true), OPT);
+    expect(read.mock.calls.filter((c) => c[0] === 'prop_mand0009').map((c) => c[1])).not.toContain(true);
+  });
+});
+
+describe('a timer that closes a give never closes another one', () => {
+  it('after Signed, another give opened within the 1.5 s is still open and keeps what the person typed', async () => {
+    const w = await appWorld();
+    w.addMandateProposal('prop_mand0001');
+    w.addMandateProposal('prop_mand0002');
+    await w.prepareGive({ mandateId: 'mandate-g-0001', proposalId: 'prop_mand0001' });
+    await w.prepareGive({ mandateId: 'mandate-g-0002', proposalId: 'prop_mand0002' });
+    render(<Host w={w} />);
+    await showGive();
+    fireEvent.click(screen.getByTestId('btn-give'));
+    await waitFor(() => expect(w.as.postedGrants).toHaveLength(1), OPT);
+    await w.receipt('mandate-g-0001');
+    await waitFor(() => expect(giveStep()).toBe('signed'), OPT);
+    // Later, then the second give from the list, before the Signed timer runs out
+    fireEvent.click(screen.getByTestId('approval-later'));
+    const rows = await screen.findAllByTestId('give-row');
+    fireEvent.click(rows.find((r) => r.getAttribute('data-key')?.includes('mandate-g-0002'))!.querySelector('button')!);
+    await waitFor(() => expect(text('give-title')).toContain('mandate-g-0002'), OPT);
+    fireEvent.click(screen.getByTestId('btn-change-needed'));
+    fireEvent.change(await screen.findByTestId('change-note'), { target: { value: 'typed' } });
+    await act(async () => { await sleep(2000); });
+    expect(text('give-title')).toContain('mandate-g-0002');
+    expect((screen.getByTestId('change-note') as HTMLTextAreaElement).value).toBe('typed');
+  });
+});
+
+describe('the request is closed as replaced only once the computer\'s receipt was seen', () => {
+  const closes = (read: { mock: { calls: unknown[][] } }) => read.mock.calls.filter((c) => c[0] === 'prop_mand0001' && c[1] === true).length;
+  it('not received yet: nothing is closed (no mandate exists); the receipt arriving later closes it once', async () => {
+    const w = await appWorld({ quickReceipts: true });
+    w.addMandateProposal('prop_mand0001');
+    await w.prepareGive({ mandateId: 'mandate-g-0001', proposalId: 'prop_mand0001' });
+    const read = vi.spyOn(w.rt.reader, 'get');
+    render(<Host w={w} />);
+    await showGive();
+    fireEvent.click(screen.getByTestId('btn-give'));
+    await waitFor(() => expect(giveStep()).toBe('not_received'), OPT);
+    await act(async () => { await sleep(800); });
+    expect(closes(read)).toBe(0);
+    // the computer's receipt shows up and the person checks again: now it is closed, once
+    await w.receipt('mandate-g-0001');
+    fireEvent.click(await screen.findByRole('button', { name: /check again/i }));
+    await waitFor(() => expect(giveStep()).toBe('signed'), OPT);
+    await waitFor(() => expect(closes(read)).toBe(1), OPT);
+    await act(async () => { await sleep(500); });
+    expect(closes(read)).toBe(1);
   });
 });

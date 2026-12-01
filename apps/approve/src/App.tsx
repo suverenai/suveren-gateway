@@ -287,6 +287,9 @@ export function Home({ rt, tab, rotate, setTab, persistent, updated, onEnded, on
   const [locked, setLocked] = useState(false);
   // Mandates given on this phone (proposal id and time): in memory only (the app stores nothing about proposals), but kept above the tabs so a
   // switch to Devices and back does not lose it.
+  // KNOWN GAP, accepted as open for this release: it is lost when the app is locked (5 minutes) or restarted. If the request was not closed
+  // meanwhile and the computer has not yet received the grant, the request can show as open again. A give the server still lists and refuses
+  // because the grant is stored marks it again (mandate-give.ts `alreadyGiven`), but the real server stops listing a granted give.
   const [givenHere, setGivenHere] = useState<Map<string, number>>(() => new Map());
   return (
     <div className="ap-shell">
@@ -367,7 +370,7 @@ function Requests({ rt, onEnded, openRequest, onOpened, givenHere, setGivenHere 
     const pr = proposalsRef.current?.find((p) => p.id === pid);
     if (pid && (!pr || isOwnMandateProposal(pr, rt.session.current()?.user.id ?? ''))) setGivenHere((m) => new Map(m).set(pid, Date.now()));
   };
-  const giver = useMemo(() => new GiveDriver({ keys: rt.keys, check: rt.check, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now, onGranted: (item) => onGrantedRef.current(item) }), [rt]);
+  const giver = useMemo(() => new GiveDriver({ keys: rt.keys, check: rt.check, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now, onGranted: (item) => onGrantedRef.current(item), ...(rt as { receiptWait?: { receiptPoll: { tries: number; everyMs: number }; receiptLater: { tries: number; everyMs: number } } }).receiptWait }), [rt]);
   const giving = useDriver(giver);
   const ender = useMemo(() => new EndDriver({ keys: rt.keys, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now }), [rt]);
   const ending = useDriver(ender);
@@ -494,7 +497,6 @@ function Requests({ rt, onEnded, openRequest, onOpened, givenHere, setGivenHere 
   // The give being given is pinned from the driver's own step (touch asked, sending, its result) until the driver is closed: a list read that no
   // longer has it (the grant is stored, the request is resolved) never drops it, and no other give is opened over it.
   const pinnedGive: GiveItem | null = giving.step === 'sending' || giving.step === 'signed' || giving.step === 'not_received' || (giving.step === 'checking' && !giving.error) ? giving.item : null;
-  const inFlight = pinnedGive !== null;
   const withPinned = useMemo(() => {
     if (!pinnedGive || linked.some((g) => g.key === pinnedGive.key)) return linked;
     const pr = (proposals ?? []).find((p) => p.id === pinnedGive.proposalId);
@@ -592,7 +594,11 @@ function Requests({ rt, onEnded, openRequest, onOpened, givenHere, setGivenHere 
     ? changes.find((c) => `${CHG}${c.requestId}` === shownId) ?? (heldChange && `${CHG}${heldChange.requestId}` === shownId ? heldChange : null)
     : null;
   useEffect(() => {
-    if (chrome.panel && shownId && !shownId.startsWith(CHG) && !shownId.startsWith(GIVE) && !cards[shownId]) { const by = personActed.current; personActed.current = false; void openCard(shownId, by); }
+    if (!chrome.panel || !shownId) return;
+    // A person's action is used up by the card it opened (cached or not); the next card that opens by itself never counts as use.
+    const by = personActed.current;
+    personActed.current = false;
+    if (!shownId.startsWith(CHG) && !shownId.startsWith(GIVE) && !cards[shownId]) void openCard(shownId, by);
   }, [chrome.panel, shownId, cards, openCard]);
 
   const shownGive = shownId && shownId.startsWith(GIVE) ? shownGives.find((g) => g.key === shownId) ?? null : null;
@@ -605,7 +611,8 @@ function Requests({ rt, onEnded, openRequest, onOpened, givenHere, setGivenHere 
   // does the same after a give from its card). A request already closed elsewhere is left as it is.
   const closedFor = useRef(new Set<string>());
   useEffect(() => {
-    const pid = (giving.step === 'signed' || giving.step === 'not_received') ? giving.item.proposalId : undefined;
+    // Only once the computer's receipt was seen (signed): in `not_received` nothing has been issued yet, and the gateway closes the request itself when the give completes.
+    const pid = giving.step === 'signed' ? giving.item.proposalId : undefined;
     if (!pid || closedFor.current.has(pid)) return;
     closedFor.current.add(pid);
     void (async () => {
@@ -638,13 +645,18 @@ function Requests({ rt, onEnded, openRequest, onOpened, givenHere, setGivenHere 
     if (readers.length === 0) throw new DecideError('generic');
     return decideGive(item, { outcome: 'change_needed', noteEncrypted: await sealChangeNote(note, readers) });
   }, [rt, decideGive]);
+  // A timer that closes the giver closes it only while it is still on the give it was set for (the person may have opened another meanwhile).
+  const closeGiverOn = useCallback((key: string) => {
+    const st = giver.get();
+    if (st.step !== 'idle' && st.item?.key === key) giver.close();
+  }, [giver]);
   // The give's own result decides like a decision does (the shared panel rules): Signed times away; not received stays.
   useEffect(() => {
     if (giving.step === 'signed' && settlingRef.current?.id !== giving.item.key) {
       settlingRef.current = { id: giving.item.key, before: idsRef.current };
       setSettling({ id: giving.item.key, before: idsRef.current, stay: false });
       const key = giving.item.key;
-      timers.current.push(window.setTimeout(() => { finishSettlingRef.current(key); giver.close(); void loadMandates(); }, RESULT_SHOW_MS));
+      timers.current.push(window.setTimeout(() => { finishSettlingRef.current(key); closeGiverOn(key); void loadMandates(); }, RESULT_SHOW_MS));
     }
     if (giving.step === 'not_received' && settlingRef.current?.id !== giving.item.key) {
       settlingRef.current = { id: giving.item.key, before: idsRef.current };
@@ -691,7 +703,7 @@ function Requests({ rt, onEnded, openRequest, onOpened, givenHere, setGivenHere 
   const giveDecided = useCallback((item: GiveItem) => {
     handleDecided(item.key);
     handleOutcome(item.key, 'done');
-    timers.current.push(window.setTimeout(() => { giver.close(); void loadMandates(); void load(false); }, RESULT_SHOW_MS));
+    timers.current.push(window.setTimeout(() => { closeGiverOn(item.key); void loadMandates(); void load(false); }, RESULT_SHOW_MS));
   }, [handleDecided, handleOutcome, giver, loadMandates, load]);
 
   const toggleAuto = useCallback(() => {

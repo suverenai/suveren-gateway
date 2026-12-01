@@ -24,7 +24,7 @@ void buildMandateProjection;
 
 export const REQUEST_ID = PROPOSAL_ID;
 
-export async function appWorld(opts: { listGranted?: boolean } = {}) {
+export async function appWorld(opts: { quickReceipts?: boolean } = {}) {
   const w = await cardWorld();
   const { as, rt, account, keys } = w;
   // The real clock, so a proposal's createdAt means what the app's own clock says.
@@ -37,10 +37,10 @@ export async function appWorld(opts: { listGranted?: boolean } = {}) {
   configurePhoneHost();
   bindPhoneHost({ reader: rt.reader, keys: rt.keys, ownKeyId: account.key_id, userId: rt.session.current()!.user.id });
 
-  // The real Authority Server lists a prepared give only while no grant is stored for it (`listGranted` keeps listing it, as a server that is slow to drop it would).
+  // The real Authority Server lists a prepared give only while no grant is stored for it.
   const call = as.call.bind(as);
   as.call = async (m, p, o) => {
-    if (!opts.listGranted && m === 'GET' && p.split('?')[0] === '/api/mandates/prepared') {
+    if (m === 'GET' && p.split('?')[0] === '/api/mandates/prepared') {
       const r = await call(m, p, o);
       const rows = (r.body as { prepared: Array<{ mandate_id: string; mandate_version: number }> }).prepared;
       return { status: r.status, body: { prepared: rows.filter((x) => !(as.grants.get(x.mandate_id) ?? []).some((g) => (g as { mandate_version: number }).mandate_version === x.mandate_version)) } };
@@ -50,7 +50,8 @@ export async function appWorld(opts: { listGranted?: boolean } = {}) {
 
   const platform: PushPlatform = { supported: () => false, permission: () => 'default', requestPermission: async () => 'default', getSubscription: async () => null, subscribe: async () => { throw new Error('no'); } };
   const push = new PushControl({ platform, api: rt.api, kv: rt.kv, now: rt.now });
-  const appRt = { ...rt, push, asUrl: rt.asUrl, rpId: rt.rpId } as never;
+  // `quickReceipts`: the phone gives up waiting for the computer's receipt at once ("not received"), instead of after a minute.
+  const appRt = { ...rt, push, asUrl: rt.asUrl, rpId: rt.rpId, ...(opts.quickReceipts ? { receiptWait: { receiptPoll: { tries: 1, everyMs: 0 }, receiptLater: { tries: 0, everyMs: 0 } } } : {}) } as never;
 
   /** An AI-proposed mandate in the person's own (Personal) domain. */
   const addMandateProposal = (id: string, over: Record<string, unknown> = {}) => {

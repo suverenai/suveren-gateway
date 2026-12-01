@@ -9,7 +9,7 @@ import { P } from '../texts';
 
 type Handler = (e: unknown) => void;
 
-function loadWorker(badge?: { setAppBadge?: (n?: number) => Promise<void> }, clock?: { now: number }) {
+function loadWorker(badge?: { setAppBadge?: (n?: number) => Promise<void> }, clock?: { now: number }, kvMode?: 'fail' | 'hang') {
   const handlers: Record<string, Handler> = {};
   const shown: { title: string; opts: { body: string; data: { ids: string[] }; tag: string; actions?: unknown; renotify?: boolean } }[] = [];
   const stored = new Map<string, unknown>();
@@ -21,6 +21,8 @@ function loadWorker(badge?: { setAppBadge?: (n?: number) => Promise<void> }, clo
   const indexedDB = {
     open() {
       const r: Record<string, unknown> = {};
+      if (kvMode === 'hang') return r;
+      if (kvMode === 'fail') { setTimeout(() => (r.onerror as () => void)?.()); return r; }
       setTimeout(() => {
         r.result = {
           close() {},
@@ -54,7 +56,7 @@ function loadWorker(badge?: { setAppBadge?: (n?: number) => Promise<void> }, clo
       claim: async () => {},
     },
   };
-  vm.runInNewContext(readFileSync(new URL('../../public/sw.js', import.meta.url), 'utf8'), { self, indexedDB, caches: {}, fetch, URL, Request: class {}, setTimeout, Promise, Array, String, JSON, ...(clock ? { Date: { now: () => clock.now } } : {}) });
+  vm.runInNewContext(readFileSync(new URL('../../public/sw.js', import.meta.url), 'utf8'), { self, indexedDB, caches: {}, fetch, URL, Request: class {}, setTimeout, clearTimeout, Promise, Array, String, JSON, ...(clock ? { Date: { now: () => clock.now } } : {}) });
   const fire = async (type: string, e: Record<string, unknown>) => {
     let p: Promise<unknown> = Promise.resolve();
     handlers[type]({ ...e, waitUntil: (x: Promise<unknown>) => { p = x; } });
@@ -93,30 +95,31 @@ describe('public/sw.js: push', () => {
     expect(generic).toEqual([undefined]);
   });
 
-  it('the phone groups notices: the first push alerts, one within 10 minutes replaces it silently with the merged count, one after 10 minutes alerts again', async () => {
-    const clock = { now: 1_000_000_000_000 };
-    const w = loadWorker(undefined, clock);
+  it('every push about waiting requests alerts: a second one replaces the notice under the same tag with the merged count and alerts again', async () => {
+    const w = loadWorker();
     await w.push({ ids: ['prop_1'] });
-    expect(w.shown.at(-1)!.opts).toMatchObject({ tag: 'suveren-waiting', renotify: true, body: P.pushOne });
-    clock.now += 9 * 60_000;
     await w.push({ ids: ['prop_2'] });
-    expect(w.shown.at(-1)!.opts).toMatchObject({ renotify: false, body: P.pushMany(2), data: { ids: ['prop_1', 'prop_2'] } });
-    // a silent update does not move the alert time: 10 minutes after the FIRST alert, the next one alerts
-    clock.now += 2 * 60_000;
-    await w.push({ ids: ['prop_3'] });
-    expect(w.shown.at(-1)!.opts).toMatchObject({ renotify: true, body: P.pushMany(3) });
-    clock.now += 60_000;
-    await w.push({ ids: ['prop_4'] });
-    expect(w.shown.at(-1)!.opts.renotify).toBe(false);
+    expect(w.shown.map((n) => n.opts.renotify)).toEqual([true, true]);
+    expect(w.shown.at(-1)!.opts).toMatchObject({ tag: 'suveren-waiting', body: P.pushMany(2), data: { ids: ['prop_1', 'prop_2'] } });
+    expect(w.stored.has('push:alertedAt')).toBe(false);
   });
 
-  it('a device notice always alerts, whatever the last alert was', async () => {
-    const clock = { now: 1_000_000_000_000 };
-    const w = loadWorker(undefined, clock);
+  it('a device notice always alerts', async () => {
+    const w = loadWorker();
     await w.push({ ids: ['prop_1'] });
-    clock.now += 1000;
     await w.push({ notice: 'devices-changed' });
     expect(w.shown.at(-1)!.opts).toMatchObject({ tag: 'suveren-devices', renotify: true });
+  });
+
+  it('the notice is shown even when the app\'s store fails or hangs (the store is never waited for longer than a second)', async () => {
+    for (const kv of ['fail', 'hang'] as const) {
+      const w = loadWorker(undefined, undefined, kv);
+      const t0 = Date.now();
+      await w.push({ ids: ['prop_1'] });
+      expect(w.shown).toHaveLength(1);
+      expect(w.shown[0].opts).toMatchObject({ body: P.pushOne, renotify: true });
+      expect(Date.now() - t0).toBeLessThan(3000);
+    }
   });
 
   it('an open app is told at once, so it reads its list now and not at its next refresh (e2e: the card came ~5 s after the notice)', async () => {
