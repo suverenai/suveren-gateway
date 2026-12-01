@@ -201,6 +201,9 @@ describe('the phone screens (both widths use the same markup and the same tokens
       // a mandate given on this phone, its request still listed by the server: shown as given, not as an open request, and not "nothing waits"
       const given = text(html(<RequestsScreen proposals={[]} nowMs={NOW * 1000} onOpen={noop} onRefresh={noop} givenHere={1} />));
       expect(given).toContain(P.giveSigned);
+      // F7: a request shown as given is not "nothing is waiting"; and when nothing is shown as given, nothing is claimed
+      expect(given).not.toContain(P.listEmpty);
+      expect(text(html(<RequestsScreen proposals={[]} nowMs={NOW * 1000} onOpen={noop} onRefresh={noop} givenHere={0} />))).toContain(P.listEmpty);
       expect(giving).not.toContain('data-testid="list-empty"');
       expect(giving.indexOf('data-testid="give-list"')).toBeLessThan(giving.indexOf('data-testid="own-mandates"'));
     });

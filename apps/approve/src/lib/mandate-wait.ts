@@ -33,18 +33,27 @@ export function isOwnMandateProposal(p: ProposalLike, userId: string): boolean {
 }
 
 /**
- * Where a mandate proposal stands while no give for it is here: 'preparing' for the first minute after the SERVER created it (not after this
- * app first saw it, so a tab switch or a restart does not start the minute again), then 'late'. Null for any other proposal.
- * Matches on the proposal id the give names, never on any text.
+ * Where an own AI mandate proposal stands while no give for it is here: 'preparing' for the first minute after the SERVER created it (so a
+ * tab switch or a restart does not start the minute again) and also no longer than a minute after THIS app first saw it (`firstSeenMs`: a phone
+ * whose clock is off never waits longer than that), then 'late'. A createdAt that is not a number counts as late. Null for any other proposal
+ * (another tool, or not the person's own). Matches on the proposal id the give names, never on any text.
  */
-export function giveWaitOf(p: ProposalLike, o: { giveProposalIds: ReadonlySet<string>; nowMs: number }): GiveWait | null {
-  if (!MANDATE_TOOLS.has(p.tool) || o.giveProposalIds.has(p.id)) return null;
-  return typeof p.createdAt !== 'number' || o.nowMs - p.createdAt * 1000 < PREPARE_WAIT_MS ? 'preparing' : 'late';
+export function giveWaitOf(p: ProposalLike, o: { giveProposalIds: ReadonlySet<string>; nowMs: number; userId: string; firstSeenMs?: number }): GiveWait | null {
+  if (!isOwnMandateProposal(p, o.userId) || o.giveProposalIds.has(p.id)) return null;
+  if (typeof p.createdAt !== 'number' || !Number.isFinite(p.createdAt)) return 'late';
+  if (o.nowMs - p.createdAt * 1000 >= PREPARE_WAIT_MS) return 'late';
+  if (o.firstSeenMs !== undefined && o.nowMs - o.firstSeenMs >= PREPARE_WAIT_MS) return 'late';
+  return 'preparing';
 }
 
-/** Is any listed proposal still within its minute of waiting for a give (the list is then read every 2 seconds)? */
-export function awaitingGive(proposals: readonly ProposalLike[], o: { giveProposalIds: ReadonlySet<string>; nowMs: number; givenHere?: ReadonlyMap<string, number> }): boolean {
-  return proposals.some((p) => (p.status ?? 'pending') === 'pending' && !o.givenHere?.has(p.id) && giveWaitOf(p, o) === 'preparing');
+/** Is any listed own AI mandate proposal still within its minute of waiting for a give (the list is then read every 2 seconds)? */
+export function awaitingGive(proposals: readonly ProposalLike[], o: { giveProposalIds: ReadonlySet<string>; nowMs: number; userId: string; givenHere?: ReadonlyMap<string, number>; firstSeen?: ReadonlyMap<string, number> }): boolean {
+  return proposals.some((p) => (p.status ?? 'pending') === 'pending' && !o.givenHere?.has(p.id) && giveWaitOf(p, { ...o, firstSeenMs: o.firstSeen?.get(p.id) }) === 'preparing');
+}
+
+/** The proposals still open: one that a give stands in for, or that was given on this phone, is hidden only when it is an own AI mandate proposal. */
+export function visibleProposals<P extends ProposalLike>(proposals: readonly P[], o: { givenInPlace: ReadonlySet<string>; givenHere: ReadonlyMap<string, number>; userId: string }): P[] {
+  return proposals.filter((p) => !((o.givenInPlace.has(p.id) || o.givenHere.has(p.id)) && isOwnMandateProposal(p, o.userId)));
 }
 
 /**

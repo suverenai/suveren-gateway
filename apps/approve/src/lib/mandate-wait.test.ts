@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { FAST_REFRESH_MS, GIVEN_HOLD_MS, PREPARE_WAIT_MS, awaitingGive, giveWaitOf, isOwnMandateProposal, linkGives, setBadge, settleGivenHere } from './mandate-wait';
+import { visibleProposals, FAST_REFRESH_MS, GIVEN_HOLD_MS, PREPARE_WAIT_MS, awaitingGive, giveWaitOf, isOwnMandateProposal, linkGives, setBadge, settleGivenHere } from './mandate-wait';
 
 const T0 = 1_000_000; // seconds, the server's createdAt
 const mk = (id: string, tool: string, over: Record<string, unknown> = {}) => ({ id, tool, status: 'pending', createdAt: T0, pendingDomains: ['owner'], ...over });
@@ -11,25 +11,25 @@ const at = (sec: number) => (T0 + sec) * 1000;
 
 describe('one card per AI mandate: waiting for the computer\'s prepared give', () => {
   it('is "preparing" for the first minute after the SERVER created it, then "late" (a restart or tab switch does not restart the minute)', () => {
-    expect(giveWaitOf(create, { giveProposalIds: none, nowMs: at(0) })).toBe('preparing');
-    expect(giveWaitOf(create, { giveProposalIds: none, nowMs: at(59) })).toBe('preparing');
-    expect(giveWaitOf(create, { giveProposalIds: none, nowMs: at(60) })).toBe('late');
-    expect(giveWaitOf(create, { giveProposalIds: none, nowMs: at(600) })).toBe('late');
-    expect(giveWaitOf(change, { giveProposalIds: none, nowMs: at(1) })).toBe('preparing');
-    expect(giveWaitOf(mail, { giveProposalIds: none, nowMs: at(1) })).toBeNull();
+    expect(giveWaitOf(create, { giveProposalIds: none, userId: 'u1', nowMs: at(0) })).toBe('preparing');
+    expect(giveWaitOf(create, { giveProposalIds: none, userId: 'u1', nowMs: at(59) })).toBe('preparing');
+    expect(giveWaitOf(create, { giveProposalIds: none, userId: 'u1', nowMs: at(60) })).toBe('late');
+    expect(giveWaitOf(create, { giveProposalIds: none, userId: 'u1', nowMs: at(600) })).toBe('late');
+    expect(giveWaitOf(change, { giveProposalIds: none, userId: 'u1', nowMs: at(1) })).toBe('preparing');
+    expect(giveWaitOf(mail, { giveProposalIds: none, userId: 'u1', nowMs: at(1) })).toBeNull();
     expect(PREPARE_WAIT_MS).toBe(60_000);
   });
 
   it('matches the give by the proposal id it names, never by text', () => {
-    expect(giveWaitOf(create, { giveProposalIds: new Set([create.id]), nowMs: at(1) })).toBeNull();
-    expect(giveWaitOf(create, { giveProposalIds: new Set(['prop_other001']), nowMs: at(1) })).toBe('preparing');
+    expect(giveWaitOf(create, { giveProposalIds: new Set([create.id]), userId: 'u1', nowMs: at(1) })).toBeNull();
+    expect(giveWaitOf(create, { giveProposalIds: new Set(['prop_other001']), userId: 'u1', nowMs: at(1) })).toBe('preparing');
   });
 
   it('reads fast (every 2 s) only while a mandate proposal is within its minute and has no give or given-here mark', () => {
-    const o = { giveProposalIds: none, nowMs: at(10) };
+    const o = { giveProposalIds: none, userId: 'u1', nowMs: at(10) };
     expect(FAST_REFRESH_MS).toBe(2000);
     expect(awaitingGive([create], o)).toBe(true);
-    expect(awaitingGive([create], { ...o, nowMs: at(60) })).toBe(false);
+    expect(awaitingGive([create], { ...o, userId: 'u1', nowMs: at(60) })).toBe(false);
     expect(awaitingGive([create], { ...o, giveProposalIds: new Set([create.id]) })).toBe(false);
     expect(awaitingGive([create], { ...o, givenHere: new Map([[create.id, 5]]) })).toBe(false);
     expect(awaitingGive([mail], o)).toBe(false);
@@ -40,6 +40,35 @@ describe('one card per AI mandate: waiting for the computer\'s prepared give', (
     const still = settleGivenHere(given, new Set([create.id]), 2000);
     expect([...still.keys()]).toEqual([create.id]);
     expect(settleGivenHere(still, new Set([create.id]), 1000 + GIVEN_HOLD_MS).size).toBe(0);
+  });
+});
+
+describe('F4/F7: who waits for a give', () => {
+  const base = { giveProposalIds: none, userId: 'u1' };
+  it('F4: a createdAt that is not a number counts as late; a clock that is off never keeps it "preparing" or the fast read going past a minute from first sight', () => {
+    expect(giveWaitOf({ ...create, createdAt: undefined }, { ...base, nowMs: at(1) })).toBe('late');
+    expect(giveWaitOf({ ...create, createdAt: 'x' as never }, { ...base, nowMs: at(1) })).toBe('late');
+    // the server says it was created an hour from now (this phone's clock is behind): the minute is counted from first sight too
+    const future = { ...create, createdAt: T0 + 3600 };
+    expect(giveWaitOf(future, { ...base, nowMs: at(0), firstSeenMs: at(0) })).toBe('preparing');
+    expect(giveWaitOf(future, { ...base, nowMs: at(61), firstSeenMs: at(0) })).toBe('late');
+    expect(awaitingGive([future], { ...base, nowMs: at(61), firstSeen: new Map([[future.id, at(0)]]) })).toBe(false);
+    expect(awaitingGive([future], { ...base, nowMs: at(30), firstSeen: new Map([[future.id, at(0)]]) })).toBe(true);
+  });
+  it('F7: only an own AI mandate proposal gets "getting ready" and the fast read; another person\'s does not', () => {
+    const other = mk('prop_other0001', 'setup__create_mandate', { pendingDomains: ['u2'] });
+    expect(giveWaitOf(other, { ...base, nowMs: at(1) })).toBeNull();
+    expect(awaitingGive([other], { ...base, nowMs: at(1) })).toBe(false);
+  });
+});
+
+describe('F5: what hides a proposal', () => {
+  it('a given-here mark or a give hides only an own AI mandate proposal; any other proposal stays visible', () => {
+    const own = mk('prop_own00001', 'setup__create_mandate');
+    const out = visibleProposals([mail, own, create], { givenInPlace: new Set([create.id]), givenHere: new Map([[mail.id, 1], [own.id, 1]]), userId: 'u1' });
+    expect(out.map((p) => p.id)).toEqual([mail.id]);
+    // a give naming an ordinary request hides nothing either
+    expect(visibleProposals([mail], { givenInPlace: new Set([mail.id]), givenHere: new Map(), userId: 'u1' }).map((p) => p.id)).toEqual([mail.id]);
   });
 });
 

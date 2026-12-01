@@ -64,7 +64,7 @@ export function RequestsScreen(p: RequestsScreenProps) {
         </div>
       )}
       {/* Waiting holds only what needs the person (mockup: rows, else "Nothing is waiting for you." right under the heading). */}
-      {p.proposals !== null && p.proposals.length === 0 && (p.changes ?? []).length === 0 && !(p.waitingCount ?? 0) && !p.error && <p className="text-muted" data-testid="list-empty">{P.listEmpty}</p>}
+      {p.proposals !== null && p.proposals.length === 0 && (p.changes ?? []).length === 0 && !(p.waitingCount ?? 0) && !p.givenHere && !p.error && <p className="text-muted" data-testid="list-empty">{P.listEmpty}</p>}
       {!!p.missed && <p className="form-hint" data-testid="push-missed">{P.pushMissed(p.missed)}</p>}
       {p.waiting}
       {!!p.givenHere && (

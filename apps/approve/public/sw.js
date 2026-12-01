@@ -83,6 +83,10 @@ const PUSH_TEXT = {
 // END PUSH TEXTS
 const SEEN_KEY = 'push:seen';
 const SEEN_MAX = 500;
+// The phone groups notices (the Authority Server sends each one at once): a notice about waiting requests makes a sound or vibration only when
+// the last one that did was more than 10 minutes ago; in between it replaces the shown notice silently (renotify false). Time of the last alert, ms.
+const ALERTED_KEY = 'push:alertedAt';
+const ALERT_AFTER_MS = 10 * 60 * 1000;
 // Written by the app after each list read (src/lib/push.ts DONE_KEY): ids that no longer wait. Left out of a merged notice.
 const DONE_KEY = 'push:done';
 const ID_SHAPE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -202,11 +206,22 @@ self.addEventListener('push', (event) => {
     const doneSet = new Set(done);
     shown = shown.filter((x) => !doneSet.has(x));
     const all = [...new Set([...shown, ...ids])].slice(-100);
+    let lastAlert = 0;
+    try {
+      const a = await kvGet(ALERTED_KEY);
+      lastAlert = typeof a === 'number' ? a : 0;
+    } catch {
+      lastAlert = 0;
+    }
+    const nowMs = Date.now();
+    // An alert time in the future (a clock that moved back) counts as old: the notice alerts.
+    const alert = lastAlert <= 0 || nowMs - lastAlert > ALERT_AFTER_MS || nowMs < lastAlert;
     // A push without a notice is not allowed (userVisibleOnly): even an unreadable message shows the generic one.
     const body = all.length > 1 ? PUSH_TEXT.many.replace('{n}', String(all.length)) : PUSH_TEXT.one;
     await Promise.all([
       kvUpdate(SEEN_KEY, (old) => [...(Array.isArray(old) ? old : []).filter((x) => !ids.includes(x)), ...ids].slice(-SEEN_MAX)),
-      self.registration.showNotification(PUSH_TEXT.title, { body, tag: TAG, renotify: true, icon: '/icons/icon-192.png', data: { ids: all } }),
+      self.registration.showNotification(PUSH_TEXT.title, { body, tag: TAG, renotify: alert, icon: '/icons/icon-192.png', data: { ids: all } }),
+      alert ? kvUpdate(ALERTED_KEY, () => nowMs) : Promise.resolve(),
       // An open app reads its list again at once (no ids: it reads them itself, with its own session).
       tellOpenWindows({ t: 'pushed' }),
       // The app icon badge: what the push names plus what is still shown (the merged count of the notice). The open app corrects it
