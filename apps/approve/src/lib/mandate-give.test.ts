@@ -313,6 +313,26 @@ describe('giving it', () => {
     expect(w.as.postedGrants).toHaveLength(0);
   });
 
+  it('tells the app the Authority Server stored the grant (its real answer), before the computer\'s receipt; a refusal tells nothing', async () => {
+    const w = await world();
+    await w.prepare();
+    const granted: string[] = [];
+    const d = new GiveDriver({ ...w.deps, onGranted: (i) => granted.push(`${i.mandateId}:${d.get().step}`) });
+    d.open(await onlyItem(w));
+    await d.give();
+    expect(granted).toEqual([`${MID}:sending`]);
+    expect(d.get().step).toBe('not_received');
+    const w2 = await world();
+    await w2.prepare();
+    const none: string[] = [];
+    const d2 = new GiveDriver({ ...w2.deps, onGranted: (i) => none.push(i.mandateId) });
+    d2.open(await onlyItem(w2));
+    const orig = w2.as.call.bind(w2.as);
+    w2.as.call = async (m, p, o) => (m === 'POST' && p.endsWith('/grants') ? { status: 409, body: { approved: false, errors: [{ code: 'GRANT_VERSION_REFUSED', message: 'x' }] } } : orig(m, p, o));
+    await d2.give();
+    expect(none).toEqual([]);
+  });
+
   it('the Authority Server\'s refusal is said and nothing is "Signed"', async () => {
     const w = await world();
     await w.prepare();

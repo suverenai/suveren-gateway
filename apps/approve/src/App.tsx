@@ -44,6 +44,7 @@ import { OpenSessionScreen } from './screens/OpenSession';
 import { ChangeConfirmDriver, ChangeRequestReader, type ChangeItem } from './lib/change-requests';
 import { ChangeCard, changeTitle, useNowSeconds } from './screens/ChangeCard';
 import { GiveDriver, readGives, type GiveItem } from './lib/mandate-give';
+import { FAST_REFRESH_MS, awaitingGive, giveWaitOf, noteFirstSeen, setBadge, settleGivenHere } from './lib/mandate-wait';
 import { EndDriver, readOwnMandates, type OwnMandate, type EndedElsewhere, type HeldOwn } from './lib/mandate-end';
 import { GiveCard, GiveRow, OwnMandates, EndScreen } from './screens/Mandates';
 import { Notice } from './screens/Frame';
@@ -340,7 +341,17 @@ function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () 
   const [own, setOwn] = useState<OwnMandate[]>([]);
   const [endedElsewhere, setEndedElsewhere] = useState<EndedElsewhere[]>([]);
   const [heldOwn, setHeldOwn] = useState<HeldOwn[]>([]);
-  const giver = useMemo(() => new GiveDriver({ keys: rt.keys, check: rt.check, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now }), [rt]);
+  // AI mandates: when each was first seen (the minute the computer gets to prepare its give), and the ones this phone has given and the
+  // Authority Server confirmed, kept out of the open list until the server stops listing their request (lib/mandate-wait.ts).
+  const firstSeen = useRef(new Map<string, number>());
+  const [givenHere, setGivenHere] = useState<Map<string, number>>(() => new Map());
+  const [clock, setClock] = useState(() => Date.now());
+  const onGrantedRef = useRef<(item: GiveItem) => void>(() => undefined);
+  onGrantedRef.current = (item) => {
+    const pid = item.proposalId;
+    if (pid) setGivenHere((m) => new Map(m).set(pid, Date.now()));
+  };
+  const giver = useMemo(() => new GiveDriver({ keys: rt.keys, check: rt.check, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now, onGranted: (item) => onGrantedRef.current(item) }), [rt]);
   const giving = useDriver(giver);
   const ender = useMemo(() => new EndDriver({ keys: rt.keys, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now }), [rt]);
   const ending = useDriver(ender);
@@ -365,9 +376,14 @@ function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () 
     const [r, c] = await Promise.all([rt.reader.list(byPerson), changeReader.list()]);
     if (c.ok) setChanges(c.items);
     if (r.ok) {
+      const nowMs = Date.now();
+      firstSeen.current = noteFirstSeen(firstSeen.current, r.data, nowMs);
+      setClock(nowMs);
       setProposals(r.data);
       setError(undefined);
       const waiting = r.data.filter((x) => x.status === 'pending');
+      // What this phone gave stays out of the list only while the server still lists it as pending (real answers, not a guess).
+      setGivenHere((g) => { if (g.size === 0) return g; const n = settleGivenHere(g, new Set(waiting.map((x) => x.id)), nowMs); return n.size === g.size ? g : n; });
       setMissed(await rt.push.missed(waiting));
       // A notice never keeps counting what no longer waits (decided here or elsewhere): recorded for the worker, stale notice closed.
       void rt.push.settle(new Set(waiting.map((x) => x.id)));
@@ -412,7 +428,16 @@ function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () 
   const waitingIds = useMemo(() => new Set((proposals ?? []).filter((p) => p.status === 'pending').map((p) => p.id)), [proposals]);
   const shownGives = useMemo(() => gives.filter((g) => !g.proposalId || proposals === null || waitingIds.has(g.proposalId)), [gives, proposals, waitingIds]);
   const givenInPlace = useMemo(() => new Set(shownGives.map((g) => g.proposalId).filter((x): x is string => !!x)), [shownGives]);
-  const listedProposals = useMemo(() => proposals === null ? null : proposals.filter((p) => !givenInPlace.has(p.id)), [proposals, givenInPlace]);
+  const listedProposals = useMemo(() => proposals === null ? null : proposals.filter((p) => !givenInPlace.has(p.id) && !givenHere.has(p.id)), [proposals, givenInPlace, givenHere]);
+
+  // While an AI mandate waits for its prepared give, the list is read every second (a timer read is never "use" of the session: load(false)),
+  // for a minute at most; the slower refresh above stays otherwise.
+  const fast = awaitingGive(listedProposals ?? [], { giveProposalIds: givenInPlace, firstSeen: firstSeen.current, nowMs: clock, givenHere });
+  useEffect(() => {
+    if (!fast) return undefined;
+    const t = window.setInterval(() => { setClock(Date.now()); void load(false); }, FAST_REFRESH_MS);
+    return () => window.clearInterval(t);
+  }, [fast, load]);
 
   const givesRef = useRef<GiveItem[]>([]);
   givesRef.current = shownGives;
@@ -439,6 +464,8 @@ function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () 
   ], [listedProposals, changes, shownGives]);
   const idsRef = useRef(ids);
   idsRef.current = ids;
+  // The icon badge counts what waits (one per mandate: a give stands in its request's place), once the first list is read.
+  useEffect(() => { if (proposals !== null) setBadge(ids.length); }, [ids.length, proposals]);
   const hold = settling !== null;
   const idsKey = ids.join('\u0001');
   useEffect(() => {
@@ -655,6 +682,7 @@ function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () 
             onDecided: () => handleDecided(shownId),
             onBusyChange: setBusy,
             onOutcome: (o) => handleOutcome(shownId, o),
+            giveWait: giveWaitOf(shownCard.proposal, { giveProposalIds: givenInPlace, firstSeen: firstSeen.current, nowMs: clock }),
             nextProposal: settling && settling.id === shownId ? nextProposalOf(settling.before, shownId) : null,
             ...(settling?.stay && settling.id === shownId ? {
               dismissLabel: resultDismissLabel(afterDecision(settling.before, shownId).next !== null),
@@ -684,7 +712,8 @@ function Requests({ rt, onEnded, openRequest, onOpened }: { rt: Rt; onEnded: () 
           {shownGives.map((g) => <GiveRow key={g.key} item={g} nowSeconds={now} onOpen={() => { setCurrentId(g.key); setPanel((p) => ({ ...p, open: true, owed: false })); }} />)}
         </div>
       ) : undefined}
-      waitingCount={shownGives.length}
+      waitingCount={shownGives.length + givenHere.size}
+      givenHere={[...givenHere.keys()].filter((id) => (proposals ?? []).some((p) => p.id === id)).length}
       below={<OwnMandates items={own} notes={endedNotes} held={heldOwn} nowSeconds={now} onEnd={(m) => ender.open(m)} />}
       proposals={listedProposals} error={error} nowMs={Date.now()}
       changes={changes}

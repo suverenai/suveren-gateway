@@ -224,6 +224,8 @@ export interface GiveDeps {
   receiptPoll?: { tries: number; everyMs: number };
   /** After "not received": asking on by itself (tests set it short). */
   receiptLater?: { tries: number; everyMs: number };
+  /** The Authority Server stored the phone's grant (its real answer, 200/201): called before the wait for the computer's receipt. */
+  onGranted?: (item: GiveItem) => void;
 }
 
 /** The gives waiting for this phone, each checked; the ones that fail a check come back with their code (never shown as a give). */
@@ -340,6 +342,7 @@ export class GiveDriver extends Driver<GiveState> {
         this.set({ step: 'failed', item, error: errorText(res.status === 0 ? 'as_unreachable' : res.code) });
         return;
       }
+      try { d.onGranted?.(item); } catch { /* a listener never breaks the give */ }
       await this.waitForReceipt(item, grant, gen);
     } catch (e) {
       if (gen !== this.gen) return;

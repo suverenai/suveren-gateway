@@ -9,7 +9,7 @@ import { P } from '../texts';
 
 type Handler = (e: unknown) => void;
 
-function loadWorker() {
+function loadWorker(badge?: { setAppBadge?: (n?: number) => Promise<void> }) {
   const handlers: Record<string, Handler> = {};
   const shown: { title: string; opts: { body: string; data: { ids: string[] }; tag: string; actions?: unknown } }[] = [];
   const stored = new Map<string, unknown>();
@@ -40,6 +40,7 @@ function loadWorker() {
   };
   const self = {
     location: { origin: 'https://approve.example' },
+    ...(badge ? { navigator: badge } : {}),
     addEventListener: (t: string, h: Handler) => { handlers[t] = h; },
     registration: {
       showNotification: async (title: string, opts: never) => { shown.push({ title, opts }); },
@@ -72,6 +73,24 @@ describe('public/sw.js: push', () => {
     expect(w.shown[0].opts.body).toBe(P.pushOne);
     expect(w.shown[0].opts.actions).toBeUndefined();
     expect(w.stored.get('push:seen')).toEqual(['prop_1']);
+  });
+
+  it('the app icon badge: the number of ids the push names (merged with the notice still shown); a worker without the Badging API still shows the notice', async () => {
+    const badges: (number | undefined)[] = [];
+    const w = loadWorker({ setAppBadge: async (n) => { badges.push(n); } });
+    await w.push({ ids: ['prop_1'] });
+    await w.push({ ids: ['prop_2', 'prop_3'] });
+    expect(badges).toEqual([1, 3]);
+    const none = loadWorker();
+    await none.push({ ids: ['prop_1'] });
+    expect(none.shown).toHaveLength(1);
+    const refusing = loadWorker({ setAppBadge: async () => { throw new Error('no'); } });
+    await refusing.push({ ids: ['prop_1'] });
+    expect(refusing.shown).toHaveLength(1);
+    // an unreadable message: the generic badge (no number)
+    const generic: (number | undefined)[] = [];
+    await loadWorker({ setAppBadge: async (n) => { generic.push(n); } }).push('{}');
+    expect(generic).toEqual([undefined]);
   });
 
   it('an open app is told at once, so it reads its list now and not at its next refresh (e2e: the card came ~5 s after the notice)', async () => {

@@ -137,6 +137,16 @@ function kvUpdate(key, fn) {
 
 const TAG = 'suveren-waiting';
 
+// Badging API (iOS 16.4+ installed web apps with notification permission, Chrome on Android, desktop Chromium): feature-detected, failures ignored.
+async function setBadge(n) {
+  try {
+    const nav = self.navigator;
+    if (nav && typeof nav.setAppBadge === 'function') await (n > 0 ? nav.setAppBadge(n) : nav.setAppBadge()); // no ids readable: the generic dot
+  } catch {
+    // no badge
+  }
+}
+
 // A device notice (`{ "notice": <kind> }`): the device list changed, a recovery was started with the master code, or a
 // new identity was asked for. Its own tag and a fixed text per kind; nothing from the message is shown. A tap opens Devices.
 const NOTICE_TAG = 'suveren-devices';
@@ -199,6 +209,9 @@ self.addEventListener('push', (event) => {
       self.registration.showNotification(PUSH_TEXT.title, { body, tag: TAG, renotify: true, icon: '/icons/icon-192.png', data: { ids: all } }),
       // An open app reads its list again at once (no ids: it reads them itself, with its own session).
       tellOpenWindows({ t: 'pushed' }),
+      // The app icon badge: what the push names plus what is still shown (the merged count of the notice). The open app corrects it
+      // from the real list as soon as it reads it, and clears it when nothing waits. Unsupported or refused: ignored.
+      setBadge(all.length),  // 0 ids (unreadable message): generic badge
     ]);
   })());
 });

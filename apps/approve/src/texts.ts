@@ -155,6 +155,7 @@ export const P = liveTexts({
   cardBlockedNothing: 'Nothing was decided.', // DRAFT
   decideAskTouch: 'Your break ended the session. Touch to go on with your decision.', // DRAFT (the check comes before the decision, DEC-47)
   // DRAFT: an AI-proposed mandate (or change) whose give the computer has not sent here (yet): the person gives it with their touch, never by approving.
+  mandateGettingReady: 'Your computer is getting this ready…', // approved 2026-12-01
   mandateGivenNotApproved: 'You give this mandate with your touch. It appears here as soon as your computer has prepared it, or give it on your computer.',
   listFailed: 'The list could not be read. Nothing changed. Try again.', // DRAFT
 
