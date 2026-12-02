@@ -7,6 +7,7 @@
  * phone itself (this file opens the sealed request with the phone's own reading key and signs the grant with the phone's key and a
  * WebAuthn assertion the way the app does; the app's own code is tested in apps/approve).
  */
+import { titleSealing } from '../../lib/mandate-grants';
 import { describe, it, expect, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -28,7 +29,7 @@ const RP = 'approve.test';
 const { grantMembersOf } = createGrantMembers(buildMandateProjection);
 
 const open: Array<{ close: () => Promise<void> }> = [];
-afterEach(async () => { for (const o of open.splice(0).reverse()) await o.close(); });
+afterEach(async () => { titleSealing.on = false; for (const o of open.splice(0).reverse()) await o.close(); });
 
 /** The phone: its device key, its reading key, its passkey (P-256), and a WebAuthn assertion over one object hash as a real one is made. */
 async function makePhone() {
@@ -227,6 +228,8 @@ describe('give on the phone', () => {
     expect(c.v).toBe(2);
     expect(c.scope).toEqual(REQ.scope);
     expect(c.intent).toBe(REQ.intent);
+    expect('title' in c).toBe(false);   // not written in this release (SEAL_MANDATE_TITLE is off); the give's own copy stays
+    expect(c.give.title).toBe('Quotes');
     const pl = c.give.payload;
     expect(computeProfileHash(c.give.profile)).toBe(pl.profile_hash);
     expect(computeBoundsHash(c.give.bounds, c.give.profile)).toBe(pl.bounds_hash);
@@ -587,6 +590,16 @@ describe('give on the phone', () => {
     expect(d.status, d.text).toBe(200);
     expect(d.body).toEqual({ ok: true });
     expect((await w.get(`/api/mandate/give-on-phone/${id}`)).body).toEqual({ state: 'unknown' });
+  });
+
+  it('with the switch on the phone give carries the title in the body itself, beside the give\'s own copy', async () => {
+    titleSealing.on = true;
+    const w = await world();
+    const phone = await makePhone();
+    await w.addPhone(phone);
+    await prepareAndSend(w);
+    const { c } = await phoneOpens(w, phone);
+    expect([c.title, c.give.title]).toEqual(['Quotes', 'Quotes']);
   });
 
   it('the sealed request stays the body: the computer opens scope and intent from it after the grant', async () => {
