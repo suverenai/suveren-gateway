@@ -46,7 +46,7 @@ import { ChangeConfirmDriver, ChangeRequestReader, type ChangeItem } from './lib
 import { ChangeCard, changeTitle, useNowSeconds } from './screens/ChangeCard';
 import { GiveDriver, readGives, type GiveItem } from './lib/mandate-give';
 import { FAST_REFRESH_MS, awaitingGive, giveWaitOf, givenProposalId, isOwnMandateProposal, linkGives, setBadge, settleGivenHere, visibleProposals } from './lib/mandate-wait';
-import { EndDriver, readOwnMandates, type OwnMandate, type EndedElsewhere, type HeldOwn } from './lib/mandate-end';
+import { EndDriver, readOwnMandates, type OwnMandate, type HeldOwn } from './lib/mandate-end';
 import { GiveCard, GiveRow, EndScreen } from './screens/Mandates';
 import { MandatesPage } from './screens/MandatesPage';
 import { TicketsPage } from './screens/TicketsPage';
@@ -354,7 +354,6 @@ function Requests({ rt, view = 'requests', onEnded, openRequest, onOpened, given
   // D3: mandates to give (prepared on a computer), this person's own mandates (End), and notices of gives made on other devices.
   const [gives, setGives] = useState<GiveItem[]>([]);
   const [own, setOwn] = useState<OwnMandate[]>([]);
-  const [endedElsewhere, setEndedElsewhere] = useState<EndedElsewhere[]>([]);
   const [heldOwn, setHeldOwn] = useState<HeldOwn[]>([]);
   // AI mandates: when each was first seen (the minute the computer gets to prepare its give), and the ones this phone has given and the
   // Authority Server confirmed, kept out of the open list until the server stops listing their request (lib/mandate-wait.ts).
@@ -407,7 +406,7 @@ function Requests({ rt, view = 'requests', onEnded, openRequest, onOpened, given
   const loadMandates = useCallback(async () => {
     await loadGives();
     const m = await readOwnMandates(rt);
-    if (m.ok) { setOwn(m.items); setEndedElsewhere(m.ended); setHeldOwn(m.held); }
+    if (m.ok) { setOwn(m.items); setHeldOwn(m.held); }
   }, [rt, loadGives]);
 
   // A computer's change requests waiting for this phone (stage D3): read and checked beside the proposals, in the same panel.
@@ -829,11 +828,8 @@ function Requests({ rt, view = 'requests', onEnded, openRequest, onOpened, given
     );
   }
   const now = rt.now();
-  // Notes about mandates are never waiting items: a mandate given on another device is already in "Your mandates"; one ended on another
-  // device is said once, under "Your mandates" (maintainer, 2026-11-23: notes under "Waiting for you" read as things to do).
-  const endedNotes = endedElsewhere.filter((e) => now - e.at < 14 * 86400).map((e) => P.noticeEnded(e.title, e.by));
   if (view === 'mandates') {
-    return <MandatesPage own={own} held={heldOwn} notes={endedNotes} nowSeconds={now} onEnd={(m) => ender.open(m)} />;
+    return <MandatesPage own={own} held={heldOwn} nowSeconds={now} onEnd={(m) => ender.open(m)} />;
   }
   return (
     <RequestsScreen

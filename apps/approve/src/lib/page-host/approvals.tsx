@@ -43,7 +43,9 @@ export function usePhoneMandateTitles(signedIn: boolean): Record<string, string>
   const [titles, setTitles] = useState<Record<string, string>>({});
   const read = useCallback(() => {
     if (!signedIn || !liveBoundOrNull()) return;
-    void pageBound().reader.mandateTitles().then((r) => { if (r.ok) setTitles((old) => (sameTitles(old, r.data) ? old : r.data)); }, () => undefined);
+    // A failed read says so by showing no titles: the earlier ones are never kept on screen as if they were current.
+    const none = () => setTitles((old) => (Object.keys(old).length === 0 ? old : {}));
+    void pageBound().reader.mandateTitles().then((r) => { if (r.ok) setTitles((old) => (sameTitles(old, r.data) ? old : r.data)); else none(); }, none);
   }, [signedIn]);
   useVisiblePolling(read, 60_000, signedIn);
   return titles;

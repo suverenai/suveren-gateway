@@ -65,7 +65,7 @@ describe('ending a mandate on the phone', () => {
   });
 });
 
-describe('"ended on <device>" (mockup F2): only a revoke that verifies against this phone\'s chain', () => {
+describe('ended mandates (Revoked tab): what the phone verified of the end', () => {
   /** Another computer of this person ends the mandate: a revoke signed with its device key over the newest grant's members. */
   async function endedOnComputer(tamper = false) {
     const w = await world();
@@ -85,17 +85,31 @@ describe('"ended on <device>" (mockup F2): only a revoke that verifies against t
     return w;
   }
 
-  it('names the computer that ended it', async () => {
+  it('a revoke that verifies on the chain names the computer that ended it', async () => {
     const w = await endedOnComputer();
-    expect(await readOwnMandates(w.deps)).toMatchObject({ ok: true, items: [], ended: [{ title: 'Purchases', by: 'Office Mac' }] });
+    expect(await readOwnMandates(w.deps)).toMatchObject({ ok: true, items: [], ended: [{ title: 'Purchases', end: { by: 'Office Mac' } }] });
   });
 
-  it('a revoke row that does not verify says nothing', async () => {
+  it('a revoke row that does not verify names no device: the end is only the Authority Server\'s word, the verified grant is what is listed', async () => {
     const w = await endedOnComputer(true);
+    const r = await readOwnMandates(w.deps);
+    expect(r).toMatchObject({ ok: true, items: [], ended: [{ title: 'Purchases', end: null }] });
+  });
+
+  it('a row the Authority Server calls revoked with no verified grant of this person is not listed', async () => {
+    const w = await endedOnComputer(true);
+    w.as.grants.set(MANDATE_ID, []);
     expect(await readOwnMandates(w.deps)).toMatchObject({ ok: true, items: [], ended: [] });
   });
 
-  it('a revoke made on this phone is not "ended elsewhere"', async () => {
+  it('an ended mandate carries what the signed mandate says, not the list\'s', async () => {
+    const w = await endedOnComputer();
+    w.as.mine[0].deferredCommitmentDomains = [];
+    const r = await readOwnMandates(w.deps);
+    expect(r).toMatchObject({ ok: true, ended: [{ mode: 'review', expiresAt: w.as.now() + 86400 }] });
+  });
+
+  it('a revoke made on this phone is listed as ended on this phone', async () => {
     const w = await world();
     const r = await readOwnMandates(w.deps);
     if (!r.ok) throw new Error(r.code);
@@ -103,7 +117,7 @@ describe('"ended on <device>" (mockup F2): only a revoke that verifies against t
     d.open(r.items[0]);
     await d.end();
     w.as.mine[0].status = 'revoked';
-    expect(await readOwnMandates(w.deps)).toMatchObject({ ok: true, ended: [] });
+    expect(await readOwnMandates(w.deps)).toMatchObject({ ok: true, items: [], ended: [{ title: 'Purchases', end: { by: 'My iPhone' } }] });
   });
 });
 
