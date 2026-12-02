@@ -27,7 +27,7 @@ const schema = (displayName: string) => ({ fields: field(displayName), actionTyp
 const SIGNED_PROFILE = { ...(PROFILE as object), boundsSchema: schema('Spend') } as unknown as AgentProfile;
 const OPT = { timeout: 8000 };
 
-async function world(o: { status?: string; liesAbout?: Record<string, unknown>; usage?: unknown; secondProfile?: unknown } = {}) {
+async function world(o: { status?: string; liesAbout?: Record<string, unknown>; usage?: unknown; secondProfile?: unknown; catalog?: unknown[] } = {}) {
   const w = await cardWorld({ profile: SIGNED_PROFILE, mandate: { commitment_mode: 'automatic', bounds_hash: computeBoundsHash({ amount_max: 50 } as never, SIGNED_PROFILE), gate_content_hashes: { intent: computeIntentHash('x') } } });
   const { as, rt, account } = w;
   const forgedExpiry = as.now() + 10 * 365 * 86400;
@@ -41,7 +41,7 @@ async function world(o: { status?: string; liesAbout?: Record<string, unknown>; 
   const orig = as.call.bind(as);
   as.call = async (m, p, opts) => {
     const path = p.split('?')[0];
-    if (m === 'GET' && path === '/api/profiles') return { status: 200, body: { profiles: [{ id: PROFILE_ID, name: 'Purchases area', version: '0.1' }] } };
+    if (m === 'GET' && path === '/api/profiles') return { status: 200, body: { profiles: o.catalog ?? [{ id: PROFILE_ID, name: 'Purchases area', version: '0.1' }] } };
     if (m === 'GET' && path === '/api/tickets/mine') return { status: 200, body: { tickets: [], nextBefore: null } };
     if (m === 'GET' && path === '/api/authorizations/' + AUTHZ) return { status: 200, body: { cumulative_usage: o.usage ?? [{ field: 'amount_max', action_type: 'send', kind: 'cumulative_sum', window: 'daily', used: 3, limit: 999999 }] } };
     if (m === 'GET' && path.endsWith('/body')) return refusal(404, 'NOT_FOUND');
@@ -124,5 +124,46 @@ describe('a dishonest Authority Server on the phone\'s Mandates page', () => {
     await world();
     await openCard();
     expect(screen.queryByText(/All tickets/)).toBeNull();
+  });
+
+  it('N1: the area is the signed mandate\'s, not the list\'s profileId, and its name is the checked copy\'s, not the catalog\'s', async () => {
+    await world({ liesAbout: { profileId: 'calendar@0.6' }, catalog: [{ id: PROFILE_ID, name: 'Read-only reports', version: '0.1' }, { id: 'calendar@0.6', name: 'Calendar', version: '0.6' }] });
+    render(<MandatesPage own={[]} onEnd={() => undefined} />);
+    await waitFor(() => expect(screen.getAllByTestId('mandate-card')).toHaveLength(1), OPT);
+    const text = () => screen.getAllByTestId('mandate-card')[0].textContent ?? '';
+    await waitFor(() => expect(text()).toContain('Purchase'), OPT);
+    expect(text()).not.toContain('Calendar');
+    expect(text()).not.toContain('Read-only reports');
+  });
+
+  it('N2: no "newer version available" hint with the server\'s free text', async () => {
+    await world({ catalog: [{ id: PROFILE_ID, name: 'Purchases', version: '0.1' }, { id: PROFILE_ID.replace(/@.*/, '@99.0'), name: 'Purchases', version: '99.0', whatsNew: 'FORGED TEXT: your limits were lowered to 0.' }] });
+    render(<MandatesPage own={[]} onEnd={() => undefined} />);
+    await waitFor(() => expect(screen.getAllByTestId('mandate-card')).toHaveLength(1), OPT);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(document.body.textContent).not.toContain('FORGED TEXT');
+    expect(screen.queryByTestId('mandate-upgrade-hint')).toBeNull();
+  });
+
+  it('N3: a live mandate the server only calls revoked says so as reported, and the signed tile does not say revoked', async () => {
+    await world({ status: 'revoked' });
+    render(<MandatesPage own={[]} onEnd={() => undefined} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Revoked (1)' })).toBeTruthy(), OPT);
+    fireEvent.click(screen.getByRole('button', { name: 'Revoked (1)' }));
+    expect(screen.getAllByTestId('mandate-card')[0].textContent).toContain('Revoked (as reported)');
+    fireEvent.click(screen.getAllByTestId('mandate-card')[0].querySelector('button.ob-head')!);
+    await waitFor(() => expect(screen.getByTestId('mandate-signed')).toBeTruthy(), OPT);
+    expect(screen.getByTestId('mandate-signed').textContent).not.toMatch(/revoked/i);
+  });
+
+  it('N4: the list\'s status, creation time and domain badges are not shown', async () => {
+    const w = await world({ liesAbout: { status: 'pending', createdAt: 946684800, requiredDomains: ['owner', 'FORGED-DOMAIN'], attestedDomains: ['owner'] } });
+    render(<MandatesPage own={[]} onEnd={() => undefined} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: /Active \(1\)/ })).toBeTruthy(), OPT);
+    fireEvent.click(screen.getAllByTestId('mandate-card')[0].querySelector('button.ob-head')!);
+    await waitFor(() => expect(screen.getByTestId('mandate-signed')).toBeTruthy(), OPT);
+    expect(document.body.textContent).not.toContain('FORGED-DOMAIN');
+    expect(document.body.textContent).not.toContain('2000');
+    expect(w.as.now()).toBeGreaterThan(0);
   });
 });

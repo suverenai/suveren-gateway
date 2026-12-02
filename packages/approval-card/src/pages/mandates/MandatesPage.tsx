@@ -271,7 +271,7 @@ export function AuthCard({
           parts={[
             'Mandate',
             // "Active" is the normal state and says nothing; every other state is information and stays.
-            status === 'active' ? null : <span className="ob-st" key="st">{status.charAt(0).toUpperCase() + status.slice(1)}{expiredOn ? ` ${new Date(expiredOn.iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : ''}</span>,
+            status === 'active' ? null : <span className="ob-st" key="st">{status === 'revoked' && item.end_reported_only ? MANDATES_TEXT.endReported : status.charAt(0).toUpperCase() + status.slice(1)}{expiredOn ? ` ${new Date(expiredOn.iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : ''}</span>,
             needsReapproval ? <span className="ob-st" key="re" title="The Authority Server no longer accepts mandates signed under this protocol version (since v0.8 every mandate is signed again). Sign it again to keep using it.">Sign again</span> : null,
             identity.testSetup ? 'Test setup' : null,
           ]}
@@ -332,15 +332,15 @@ export function AuthCard({
             </div>
             <dl className="ob-kv ob-part">
               <dt>Commitment</dt><dd>{commitmentMode === 'review' ? COMMITMENT_REVIEW.title : COMMITMENT_AUTOMATIC.title}</dd>
-              {(item.earliest_expiry || status === 'revoked') && (
+              {(item.earliest_expiry || (status === 'revoked' && !item.end_reported_only)) && (
                 <>
                   <dt>Valid</dt>
                   <dd>
-                    {status === 'revoked'
+                    {status === 'revoked' && !item.end_reported_only
                       ? 'revoked'
                       : status === 'expired'
                         ? `until ${new Date(item.earliest_expiry!).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} — expired`
-                        : `until ${new Date(item.earliest_expiry!).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}, or until you revoke it`}
+                        : `until ${new Date(item.earliest_expiry!).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}${item.end_reported_only ? '' : ', or until you revoke it'}`}
                   </dd>
                 </>
               )}
@@ -598,7 +598,7 @@ function MandateTickets({ item, manifests }: { item: PendingItem; manifests: Int
     : `${mine.length} recent${today > 0 ? ` · ${today} today` : ''}`;
   return (
     <ObFold title="Tickets under this mandate" summary={summary} testId="mandate-tickets">
-      <p className="ob-lbl">From the latest tickets signed on this account.</p>
+      {pageHost().surface !== 'phone' && <p className="ob-lbl">From the latest tickets signed on this account.</p>}
       {res.state === 'failed' && (pageHost().surface === 'phone'
         ? <p data-testid="mandate-tickets-absent">{MANDATES_TEXT.detailsOnComputer}</p>
         : <p>Tickets could not be loaded. Try again shortly.</p>)}

@@ -5,6 +5,8 @@
 import { MANDATE_INTENT_NOT_ON_PHONE } from '../../lib/use-proposal-intent';
 
 export const MANDATES_TEXT = {
+  /** The card's state word for a mandate only the Authority Server says is revoked (no revoke checked on the phone). */
+  endReported: 'Revoked (as reported)', // DRAFT
   /** Where the intent would be, when the sealed body is missing or does not match what was signed. */
   intentNotHere: MANDATE_INTENT_NOT_ON_PHONE, // approved 2026-12-01
   /** Where the scope would be, when the host has no gate content (the phone). */

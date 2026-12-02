@@ -48,11 +48,12 @@ async function world(o: { tickets?: unknown[]; next?: string | null; ticketsRefu
 }
 
 describe('the phone Tickets screen', () => {
-  it('renders the tickets from the Authority Server: area from /api/profiles, mandate title, day group, a refused action, no evidence button', async () => {
+  it('renders the tickets from the Authority Server: area from the id (the catalog names are not used), mandate title, day group, a refused action, no evidence button', async () => {
     const { seen } = await world({ tickets: [receipt('t-approved', { proposalId: 'p1' }), receipt('t-auto', { timestamp: NOW - 90 })] });
     render(<TicketsPage />);
     await waitFor(() => expect(screen.getAllByTestId('ticket-card')).toHaveLength(2), { timeout: 8000 });
-    await waitFor(() => expect(screen.getAllByText(/Sales desk/).length).toBeGreaterThan(0), { timeout: 8000 });
+    await waitFor(() => expect(screen.getAllByText(/Sales/).length).toBeGreaterThan(0), { timeout: 8000 });
+    expect(screen.queryByText(/Sales desk/)).toBeNull();
     expect(screen.getAllByTestId('ticket-day').length).toBeGreaterThan(0);
     await waitFor(() => expect(screen.getByTestId('no-ticket-row')).toBeTruthy(), { timeout: 8000 });
     expect(screen.queryByText('Download evidence')).toBeNull();

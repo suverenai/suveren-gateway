@@ -177,10 +177,10 @@ export function ReceiptCard({
 
           <ObFold title="Mandate" summary={[mandateName, usage].filter(Boolean).join(' · ')} testId="ticket-mandate">
             {/* On the computer the name, values and intent come from its own archive; the phone has none of that. */}
-            {(!detailsOnComputer || usage) && (
+            {!detailsOnComputer && (
               <p className="ob-lbl">
-                {detailsOnComputer ? '' : intent || allowed ? 'Name, allowed values and intent: from this device.' : 'Name: from this device.'}
-                {usage ? `${detailsOnComputer ? '' : ' '}Use: sealed in the ticket.` : ''}
+                {intent || allowed ? 'Name, allowed values and intent: from this device.' : 'Name: from this device.'}
+                {usage ? ' Use: sealed in the ticket.' : ''}
               </p>
             )}
             <dl className="ob-kv receipt-rows">

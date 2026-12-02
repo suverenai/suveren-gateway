@@ -29,10 +29,15 @@ function api() {
 
 /** What the card host's profile reads are on the phone: the Authority Server's public profile routes. */
 export const phoneProfiles = {
+  // The area catalog is built from the checked copies only: id, name and version of the areas this person's verified mandates are signed
+  // under. No name, version or free text (`whatsNew`) of the Authority Server's catalog reaches the screen, and no newer version is announced.
   list: async (): Promise<ProfileSummary[]> => {
-    const r = await api().profiles();
-    if (!r.ok) throw new Error('The areas could not be loaded.');
-    return (Array.isArray(r.data.profiles) ? r.data.profiles : []) as ProfileSummary[];
+    await readVerified();
+    if (verified.for !== pageBound()) return [];
+    return [...verified.profiles].map(([id, p]) => {
+      const v = p as { name?: unknown; version?: unknown };
+      return { id, ...(typeof v.name === 'string' ? { name: v.name } : {}), version: typeof v.version === 'string' ? v.version : (id.split('@')[1] ?? ''), description: '', paths: [] } as ProfileSummary;
+    });
   },
   // Only an area definition the phone hash-checked against a signed mandate (listMine): the labels and units on the screen are never from
   // another download. An area no verified mandate of this person names has no copy here, and the read fails visibly.
@@ -135,15 +140,22 @@ async function readMine(): Promise<MandateRow[]> {
     const row = raw as Record<string, unknown>;
     const id = typeof row.authorization_id === 'string' ? row.authorization_id : '';
     const m = active.get(id) ?? ended.get(id);
-    if (!m) continue;
+    if (!m || !m.profileId) continue;
     const mapped = mandateRowFromMine(row);
-    const profile = m.profileId === mapped.profile_id ? profileMatchingHash(await profileOf(mapped.profile_id), m.profileHash) : null;
-    if (profile) verified.profiles.set(mapped.profile_id, profile);
+    // The area is the signed mandate's; the list's `profileId` is not read. Its definition counts only when it hashes to the signed hash.
+    const profile = profileMatchingHash(await profileOf(m.profileId), m.profileHash);
+    if (profile) verified.profiles.set(m.profileId, profile);
     const shown = profile ? signedLimits(mapped.frame, profile, { profileHash: m.profileHash, boundsHash: m.boundsHash }) : null;
-    // Expiry and commitment from the signed mandate; the limits only when they hash to the signed bounds, and only the hashed keys.
-    // An ended mandate is "Revoked" because a revoke verified on this phone's chain, else as the Authority Server reports it.
+    // What the row shows comes from the signed mandate: area, end date, commitment, signing date, the limits that hash to the signed
+    // bounds. A listed mandate has a verified grant, so it is "active"; the list's own state, domain badges and creation time are not shown.
+    // An ended one is "revoked": checked when a revoke verified on this phone's chain, else only as the Authority Server reports it.
+    const endedRow = ended.get(id);
     rows.push({
-      ...mapped, ...signedFacts(m.expiresAt, m.mode), ...(ended.has(id) ? { sp_status: 'revoked' } : {}),
+      ...mapped, profile_id: m.profileId, ...signedFacts(m.expiresAt, m.mode),
+      sp_status: endedRow ? 'revoked' : 'active',
+      ...(endedRow && !endedRow.end ? { end_reported_only: true } : {}),
+      required_domains: [], attested_domains: [], missing_domains: [],
+      created_at: typeof m.issuedAt === 'number' ? new Date(m.issuedAt * 1000).toISOString() : '',
       ...(shown ? { frame: shown } : { frame: {}, limits_unverified: true }),
     });
   }

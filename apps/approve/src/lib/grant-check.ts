@@ -50,6 +50,8 @@ export async function checkGrant(i: { payload: MandatePayload; authorizationId: 
     const fields: Record<string, unknown> = {};
     const fixed = new Set(GRANT_FIXED_MEMBERS);
     for (const [k, v] of Object.entries(r.grant as Record<string, unknown>)) if (!fixed.has(k)) fields[k] = v;
+    // A revoke counts for this authorization only when it names it.
+    if (fields.authorization_id !== i.authorizationId) continue;
     try {
       await verifyGrant({ grant: r.grant, sig: r.sig, check: r.check ?? undefined }, {
         chain, mandateFields: fields, expect: { ops: ['revoke'], mandate_id: mandateId, mandate_version: r.mandate_version },

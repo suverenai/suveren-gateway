@@ -30,6 +30,8 @@ export interface OwnMandate {
   version: number;
   title: string;
   expiresAt: number;
+  /** When the Authority Server signed it (seconds): the page's "signed <date>". */
+  issuedAt?: number;
   /** The area of the signed mandate and the hashes it signed: what a limit shown from the list is checked against (mandate-limits.ts). */
   profileId?: string;
   profileHash?: string;
@@ -72,6 +74,7 @@ export interface EndedOwn {
   boundsHash?: string;
   mode: string | null;
   expiresAt: number;
+  issuedAt: number;
   end: { by: string; at: number } | null;
 }
 
@@ -141,7 +144,7 @@ export async function readOwnMandates(d: EndDeps): Promise<{ ok: true; items: Ow
       }
     }
     items.push({
-      authorizationId, mandateId: full.mandate_id, version: verdict.version, title, expiresAt: full.expires_at,
+      authorizationId, mandateId: full.mandate_id, version: verdict.version, title, expiresAt: full.expires_at, issuedAt: full.issued_at,
       profileId: full.profile_id, profileHash: full.profile_hash, boundsHash: full.bounds_hash, mode: typeof full.commitment_mode === 'string' ? full.commitment_mode : null, fields,
       givenOn: by ? by.label : null, givenAt: by && typeof g0.granted_at === 'number' ? g0.granted_at : null,
       notReceivedBy, givenHereAt,
@@ -177,13 +180,15 @@ async function endedMandate(
   if (!rows) return null;
   const shown = (end: EndedOwn['end']): EndedOwn => ({
     authorizationId, title, profileId: full!.profile_id, profileHash: full!.profile_hash, boundsHash: full!.bounds_hash,
-    mode: typeof full!.commitment_mode === 'string' ? full!.commitment_mode : null, expiresAt: full!.expires_at, end,
+    mode: typeof full!.commitment_mode === 'string' ? full!.commitment_mode : null, expiresAt: full!.expires_at, issuedAt: full!.issued_at, end,
   });
   for (const r of rows) {
     if (r.op !== 'revoke' || !isObj(r.grant) || typeof r.mandate_version !== 'number') continue;
     const rg = r.grant as Record<string, unknown>;
     const fields: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(rg)) if (!(GRANT_FIXED_MEMBERS as readonly string[]).includes(k)) fields[k] = v;
+    // The revoke must name THIS authorization: a revoke of another one of the same mandate does not end it.
+    if (fields.authorization_id !== authorizationId) continue;
     try {
       await verifyGrant({ grant: rg, sig: r.sig, check: r.check ?? undefined }, { chain: ctx.chain, mandateFields: fields, expect: { ops: ['revoke'], mandate_id: mandateId, mandate_version: r.mandate_version } });
     } catch { continue; }
