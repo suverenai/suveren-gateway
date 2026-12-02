@@ -23,6 +23,7 @@
 
 import { createHash, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { writeFileAtomic } from './atomic-write.js';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { EnrichedAuthorization } from './shared-state';
@@ -209,14 +210,14 @@ export class ChangeLedger {
     const data: LedgerFile = { version: 1, apps: this.apps };
     mkdirSync(this.baseDir, { recursive: true, mode: 0o700 });
     if (!this.vaultKey) {
-      writeFileSync(this.plainPath, JSON.stringify(data, null, 2), { encoding: 'utf-8', mode: 0o600 });
+      writeFileAtomic(this.plainPath, JSON.stringify(data, null, 2));
       return;
     }
     const iv = randomBytes(12);
     const c = createCipheriv('aes-256-gcm', this.vaultKey, iv);
     const enc = Buffer.concat([c.update(JSON.stringify(data), 'utf8'), c.final()]);
     const blob: EncryptedBlob = { iv: iv.toString('hex'), ciphertext: enc.toString('hex'), tag: c.getAuthTag().toString('hex') };
-    writeFileSync(this.encPath, JSON.stringify({ version: 1, blob }, null, 2), { encoding: 'utf-8', mode: 0o600 });
+    writeFileAtomic(this.encPath, JSON.stringify({ version: 1, blob }, null, 2));
   }
 }
 

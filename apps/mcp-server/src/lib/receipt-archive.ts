@@ -27,6 +27,7 @@
  */
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
+import { writeFileAtomic } from './atomic-write.js';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
@@ -437,7 +438,7 @@ export class ReceiptArchive {
 
   private persistPlaintext(): void {
     mkdirSync(this.baseDir, { recursive: true, mode: 0o700 });
-    writeFileSync(this.plaintextFilePath, JSON.stringify(this.data, null, 2), { encoding: 'utf-8', mode: 0o600 });
+    writeFileAtomic(this.plaintextFilePath, JSON.stringify(this.data, null, 2));
   }
 
   private persistEncrypted(): void {
@@ -446,6 +447,6 @@ export class ReceiptArchive {
       blob: this.encrypt(JSON.stringify(this.data)),
     };
     mkdirSync(this.baseDir, { recursive: true, mode: 0o700 });
-    writeFileSync(this.encryptedFilePath, JSON.stringify(data, null, 2), { encoding: 'utf-8', mode: 0o600 });
+    writeFileAtomic(this.encryptedFilePath, JSON.stringify(data, null, 2));
   }
 }
