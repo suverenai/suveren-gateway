@@ -19,6 +19,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { sweepStaleTmp } from './atomic-write';
 
 interface Blob { iv: string; ciphertext: string; tag: string }
 
@@ -72,6 +73,9 @@ export interface RekeyOptions {
  * rest, so they are re-sealed too: removing them would destroy what they were
  * kept for, and leaving them would leave something the old key opens.
  */
+/** How deep a blob may sit in a store file. The sign-in check (vault.ts) and the re-seal use the same number. */
+export const MAX_BLOB_DEPTH = 8;
+
 const SEALED_FILE = /^(.+\.enc\.json)(\.corrupt-\d+)?$/;
 
 function selected(name: string, options: RekeyOptions, withCorrupt: boolean): boolean {
@@ -94,7 +98,7 @@ export function sealedWith(dir: string, oldKey: Buffer, newKey: Buffer, options:
   let names: string[];
   try { names = readdirSync(dir).filter(n => selected(n, options, false)); } catch { return 'empty'; }
   const walk = (v: unknown, depth: number, top: boolean): void => {
-    if (depth > 8 || !v || typeof v !== 'object') return;
+    if (depth > MAX_BLOB_DEPTH || !v || typeof v !== 'object') return;
     if (isBlob(v)) {
       if (open(oldKey, v)) opensOld++; else if (open(newKey, v)) opensNew++; else unreadable++;
       return;
@@ -115,13 +119,14 @@ export function sealedWith(dir: string, oldKey: Buffer, newKey: Buffer, options:
 }
 
 export function rekeyDirectory(dir: string, oldKey: Buffer, newKey: Buffer, options: RekeyOptions = {}): RekeyResult {
+  sweepStaleTmp(dir); // leftovers of an interrupted write that are old enough to be nobody's in-flight
   const skipTopLevel = options.skipTopLevel ?? ['password'];
   const result: RekeyResult = { reSealed: 0, alreadyNew: 0, unreadable: 0, files: 0 };
   let names: string[];
   try { names = readdirSync(dir).filter(n => selected(n, options, true)); } catch { return result; }
 
   const walk = (v: unknown, depth: number, top: boolean): { value: unknown; changed: boolean } => {
-    if (depth > 8 || !v || typeof v !== 'object') return { value: v, changed: false };
+    if (depth > MAX_BLOB_DEPTH || !v || typeof v !== 'object') return { value: v, changed: false };
     if (isBlob(v)) {
       const plain = open(oldKey, v);
       if (plain) { result.reSealed++; const b = seal(newKey, plain); plain.fill(0); return { value: b, changed: true }; }

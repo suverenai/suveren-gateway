@@ -4,11 +4,12 @@
  * And every store write is atomic, so a reader never sees a torn file.
  */
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, writeFileSync, readdirSync, readFileSync, chmodSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readdirSync, readFileSync, chmodSync, existsSync, rmSync, symlinkSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Vault } from '../lib/vault';
-import { writeFileAtomic } from '../lib/atomic-write';
+import { writeFileAtomic, sweepStaleTmp } from '../lib/atomic-write';
+import { MAX_BLOB_DEPTH } from '../lib/rekey';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'vault-fc-'));
 const FAST = { scrypt: { N: 1024, r: 8, p: 1 } };
@@ -137,5 +138,88 @@ describe('writeFileAtomic', () => {
       writeFileAtomic(f, JSON.stringify({ n: i, pad: 'x'.repeat(200_000) }));
       expect(() => JSON.parse(readFileSync(f, 'utf-8'))).not.toThrow();
     }
+  });
+});
+
+describe('keyMatch: review findings', () => {
+  for (const [label, text] of [['null', 'null'], ['a number', '123'], ['an empty array', '[]'], ['a string', '"x"']] as const) {
+    it(`a store that is valid JSON but ${label}: conflict, never empty`, async () => {
+      const dir = tmp();
+      writeFileSync(join(dir, 'gates.enc.json'), text);
+      const v = new Vault(dir, FAST);
+      expect(v.keyMatch(await candidate(v))).toBe('conflict');
+    });
+    it(`vault.enc.json that is ${label}: conflict and no throw`, async () => {
+      const dir = tmp();
+      writeFileSync(join(dir, 'vault.enc.json'), text);
+      const v = new Vault(dir, FAST);
+      expect(v.keyMatch(await candidate(v))).toBe('conflict');
+    });
+  }
+
+  it('a .corrupt- copy sealed by another key is evidence: conflict', async () => {
+    const dir = await otherAccountDir();
+    rmSync(join(dir, 'mandates.enc.json'));
+    const owner = new Vault(tmp(), FAST);
+    await owner.deriveAndSetKey('hap_first_account');
+    writeFileSync(join(dir, 'report.enc.json.corrupt-1700000000000'), JSON.stringify({ x: owner.encrypt('x') }));
+    const v = new Vault(dir, FAST);
+    expect(v.keyMatch(await candidate(v))).toBe('conflict');
+  });
+
+  it('a blob at the same depth rekey walks is found; the depth is one shared constant', async () => {
+    expect(MAX_BLOB_DEPTH).toBe(8);
+    const owner = new Vault(tmp(), FAST);
+    await owner.deriveAndSetKey('hap_first_account');
+    let nested: unknown = owner.encrypt('x');
+    for (let i = 0; i < MAX_BLOB_DEPTH; i++) nested = { k: nested };
+    const dir = tmp();
+    writeFileSync(join(dir, 'deep.enc.json'), JSON.stringify(nested));
+    const v = new Vault(dir, FAST);
+    expect(v.keyMatch(await candidate(v))).toBe('conflict');
+  });
+
+  it('a dangling symlink named like a store: conflict', async () => {
+    const dir = tmp();
+    symlinkSync(join(dir, 'nope'), join(dir, 'x.enc.json'));
+    const v = new Vault(dir, FAST);
+    expect(v.keyMatch(await candidate(v))).toBe('conflict');
+  });
+});
+
+describe('atomic write: review findings', () => {
+  it('both copies of atomic-write.ts and rekey.ts are identical', () => {
+    for (const f of ['atomic-write.ts', 'rekey.ts']) {
+      expect(readFileSync(join(__dirname, '../lib', f), 'utf-8')).toBe(readFileSync(join(__dirname, '../../../mcp-server/src/lib', f), 'utf-8'));
+    }
+  });
+
+  it('a large payload is written completely', () => {
+    const dir = tmp();
+    const f = join(dir, 'big.enc.json');
+    const data = JSON.stringify({ pad: 'é'.repeat(5_000_000) });
+    writeFileAtomic(f, data);
+    expect(readFileSync(f, 'utf-8')).toBe(data);
+  });
+
+  it('sweeps stale temp files, keeps young ones and real stores', () => {
+    const dir = tmp();
+    const old = join(dir, 'gates.enc.json.tmp-1-2-3');
+    const young = join(dir, 'gates.enc.json.tmp-1-2-4');
+    writeFileSync(old, 'x'); writeFileSync(young, 'x'); writeFileSync(join(dir, 'gates.enc.json'), '{}');
+    const past = new Date(Date.now() - 2 * 3600_000);
+    utimesSync(old, past, past);
+    expect(sweepStaleTmp(dir)).toBe(1);
+    expect(readdirSync(dir).sort()).toEqual(['gates.enc.json', 'gates.enc.json.tmp-1-2-4']);
+  });
+
+  it('wipe() removes stale temp files', async () => {
+    const dir = tmp();
+    const old = join(dir, 'gates.enc.json.tmp-1-2-3');
+    writeFileSync(old, 'x');
+    const past = new Date(Date.now() - 2 * 3600_000);
+    utimesSync(old, past, past);
+    new Vault(dir, FAST).wipe();
+    expect(existsSync(old)).toBe(false);
   });
 });
