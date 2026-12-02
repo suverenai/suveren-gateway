@@ -279,7 +279,7 @@ for (const view of ['phone-top', 'phone-panel'] as const) {
     await page.waitForSelector('.logo-group');
     const css = await page.evaluate(() => [...document.styleSheets].flatMap((s) => [...s.cssRules]).map((r) => r.cssText).join('\n'));
     expect(css).toMatch(/--ap-inset-top:\s*env\(safe-area-inset-top\)/);
-    expect(css).toMatch(/display-mode:\s*standalone[\s\S]*--ap-inset-top:\s*max\(env\(safe-area-inset-top\)/);
+    expect(css).toMatch(/display-mode:\s*standalone[\s\S]*--ap-inset-top:\s*max\(env\(safe-area-inset-top\),\s*1\.25rem\)/); // the floor is a status bar's smallest height, not 2.75 rem
     await page.addStyleTag({ content: ':root { --ap-inset-top: 59px !important; }' });
     const top = (await page.locator('.logo-group').boundingBox())!.y;
     expect(top, 'the brand row clears a 59 px status bar').toBeGreaterThanOrEqual(59);

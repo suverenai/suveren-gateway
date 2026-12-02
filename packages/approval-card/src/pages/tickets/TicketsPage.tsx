@@ -14,6 +14,7 @@ import { useVisiblePolling } from '../../hooks/useVisiblePolling';
 import { parseTicketFilter, matchesTicketFilter, isNewTicket, groupTicketsByDay, TICKET_FILTERS, type TicketFilter } from '../../lib/core-objects';
 import { useAreaCatalog } from '../../lib/area-catalog';
 import { resolveAreaName, areaIconFor, parseAreaFilter, matchesAreaFilter } from '../../lib/area';
+import { searchState, countLine, SEARCH_TEXTS } from './search-load';
 import { shortProfileId } from '../../lib/profile-identity';
 import { systemDisplayName, splitTool } from '../../lib/approval-view';
 
@@ -174,6 +175,25 @@ export function TicketsPage() {
   }, [cursor, loadingMore, fetchPage]);
 
   useVisiblePolling(fetchReceipts, 120_000);
+
+  // A search covers all tickets: while it is typed, older pages are read until it is complete or the cap is reached (search-load.ts).
+  const [searchPages, setSearchPages] = useState(0);
+  const rangeDays = timeRange === 'all' ? 0 : timeRange === '1d' ? 1 : timeRange === '7d' ? 7 : 30;
+  const searching = searchState({
+    query: search,
+    cursor,
+    pagesRead: searchPages,
+    oldest: receipts.length > 0 ? receipts[receipts.length - 1].timestamp : null,
+    rangeCutoff: rangeDays ? Math.floor(Date.now() / 1000) - rangeDays * 86400 : 0,
+    failed: loadError,
+  });
+  useEffect(() => { if (!search.trim()) setSearchPages(0); }, [search]);
+  useEffect(() => { setSearchPages(0); }, [viewTab, groupId]);
+  useEffect(() => {
+    if (searching !== 'searching' || loading || loadingMore) return;
+    setSearchPages(n => n + 1);
+    loadOlder();
+  }, [searching, loading, loadingMore, loadOlder]);
 
   const fetchRefused = useCallback(() => {
     host.getProposalsForRefusals(domain)
@@ -609,17 +629,17 @@ export function TicketsPage() {
       ) : filtered.length === 0 && noTicket.length === 0 ? (
         <EmptyState
           icon={'\u2315'}
-          title={receipts.length === 0 ? 'No tickets in the last 30 days' : 'No matching tickets'}
-          text={receipts.length === 0
+          title={searching === 'searching' ? SEARCH_TEXTS.searching : receipts.length === 0 ? 'No tickets in the last 30 days' : 'No matching tickets'}
+          text={searching === 'searching' ? '' : receipts.length === 0
             ? 'Tickets appear here after an agent uses an authorized tool. Older tickets can be loaded below.'
-            : 'Try adjusting your search or filters.'}
+            : searching === 'capped' ? SEARCH_TEXTS.capped : 'Try adjusting your search or filters.'}
         />
       ) : (
         <>
           <div style={{ fontSize: '0.8rem', color: 'var(--text-tertiary)', marginBottom: '0.75rem' }}>
-            {filtered.length === receipts.length
-              ? `${receipts.length} ticket${receipts.length !== 1 ? 's' : ''}`
-              : `${filtered.length} of ${receipts.length} tickets`}
+            {countLine(filtered.length, receipts.length, cursor !== null)}
+            {searching === 'searching' && <span data-testid="tickets-searching" role="status"> · {SEARCH_TEXTS.searching}</span>}
+            {searching === 'capped' && <span data-testid="tickets-search-capped" role="status"> · {SEARCH_TEXTS.capped}</span>}
           </div>
           {groupTicketsByDay(dayEntries, Date.now()).map(day => (
             <section key={day.key} className={`ticket-day${day.isToday ? ' is-today' : ''}`} data-testid="ticket-day">

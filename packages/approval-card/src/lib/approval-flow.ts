@@ -92,6 +92,23 @@ export function announceApprovalDecided(target: EventTarget | undefined = typeof
 }
 
 /**
+ * The card found its proposal no longer waiting (decided on another device, rejected, run out): the host drops the card, re-reads
+ * the queue and says so on the page. Detail: { id }.
+ */
+export const APPROVAL_GONE_EVENT = 'suveren:approval-gone';
+export function announceApprovalGone(id: string, target: EventTarget | undefined = typeof window !== 'undefined' ? window : undefined): void {
+  target?.dispatchEvent(new CustomEvent(APPROVAL_GONE_EVENT, { detail: { id } }));
+}
+/** The proposal the server returns is no longer waiting for a decision. */
+export function isNoLongerWaiting(fresh: { status: string } | null | undefined): boolean {
+  return !!fresh && fresh.status !== 'pending';
+}
+/** Shown on the card and, for a few seconds, on the page after the card closed. */
+export const DECIDED_ELSEWHERE = 'Already decided on another device. Nothing changed here.'; // approved 2026-12-02
+/** How long the page keeps that notice (long enough to read it). */
+export const DECIDED_ELSEWHERE_MS = 8_000;
+
+/**
  * What the card's primary button does. A device-key account GIVES an AI-proposed mandate in place on the card with the one give
  * driver the give page uses (prepare, Touch ID or the phone, progress, result) — never a bare decision, never a detour through the
  * edit form (maintainer, 2026-11-20). Everything else is decided on the card.

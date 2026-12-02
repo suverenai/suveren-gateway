@@ -33,8 +33,10 @@ import {
   decisionAwaitsOutcome, decisionErrorWords, mandateEndedHead, outcomeOfProposal, type ApprovalOutcome,
 } from '../lib/approval-outcome';
 import { useVisiblePolling } from '../hooks/useVisiblePolling';
-import { approveRoute, workingWord, stampWord, stampLine, type DecisionKind, type DecisionResult } from '../lib/approval-flow';
+import { approveRoute, workingWord, stampWord, stampLine, announceApprovalGone, isNoLongerWaiting, DECIDED_ELSEWHERE, type DecisionKind, type DecisionResult } from '../lib/approval-flow';
 
+/** How often an open, undecided card asks whether its proposal is still waiting. */
+const GONE_CHECK_MS = 5_000;
 const CREATE_MANDATE_TOOL = 'setup__create_mandate';
 const CHANGE_MANDATE_TOOL = 'setup__change_mandate';
 
@@ -149,8 +151,16 @@ export function ApprovalCard({
       onDecided?.(kind, result);
     } catch (err) {
       // The server may have closed the proposal in this same call (a dead mandate): show that result, not the error.
-      const fresh = kind === 'approve' ? await hostData().getProposal(proposal.id).catch(() => null) : null;
-      if (fresh && outcomeOfProposal(fresh) === 'refused') {
+      const fresh = await hostData().getProposal(proposal.id).catch(() => null);
+      // Decided somewhere else meanwhile (the other device, a rejection, run out): the refusal stands, nothing changed here. The host
+      // drops this card and says so on the page; until it does the card says the same.
+      if (fresh && isNoLongerWaiting(fresh) && !(kind === 'approve' && outcomeOfProposal(fresh) === 'refused')) {
+        setError(DECIDED_ELSEWHERE);
+        setPhase({ t: 'idle' });
+        announceApprovalGone(proposal.id);
+        return;
+      }
+      if (kind === 'approve' && fresh && outcomeOfProposal(fresh) === 'refused') {
         setRefusedAfter(fresh);
         setPhase({ t: 'done', kind, result: {} });
         onDecided?.(kind, {});
@@ -190,11 +200,14 @@ export function ApprovalCard({
   const checkMandate = () => {
     if (!watchMandate) return;
     hostData().getProposal(proposal.id)
-      .then((p) => { if (p.status === 'pending') setMandateEnded(p.mandateEnded); })
+      .then((p) => {
+        if (p.status === 'pending') setMandateEnded(p.mandateEnded);
+        else if (isNoLongerWaiting(p)) announceApprovalGone(proposal.id); // decided on another device: the card closes
+      })
       .catch(() => { /* keep what the server last said */ });
   };
   approvalHost().useServerEvent('attestation-changed', checkMandate);
-  useVisiblePolling(checkMandate, 5_000, `${watchMandate}:${proposal.id}`);
+  useVisiblePolling(checkMandate, GONE_CHECK_MS, `${watchMandate}:${proposal.id}`);
   useEffect(() => { if (mandateEnded && phase.t === 'change') setPhase({ t: 'idle' }); }, [mandateEnded, phase.t]);
 
   // After an approval the Authority Server may still refuse the ticket (a shared

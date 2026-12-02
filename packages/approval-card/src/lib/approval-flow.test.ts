@@ -66,6 +66,22 @@ describe('nav badge refresh', () => {
   });
 });
 
+describe('card gone (decided elsewhere)', () => {
+  it('announces the proposal id, and only a proposal that is not pending counts as gone', async () => {
+    const { announceApprovalGone, APPROVAL_GONE_EVENT, isNoLongerWaiting, DECIDED_ELSEWHERE } = await import('./approval-flow');
+    const t = new EventTarget();
+    const ids: string[] = [];
+    t.addEventListener(APPROVAL_GONE_EVENT, (e) => ids.push((e as CustomEvent).detail.id));
+    announceApprovalGone('p1', t);
+    expect(ids).toEqual(['p1']);
+    expect(() => announceApprovalGone('p1', undefined)).not.toThrow();
+    expect(isNoLongerWaiting({ status: 'pending' })).toBe(false);
+    expect(isNoLongerWaiting({ status: 'committed' })).toBe(true);
+    expect(isNoLongerWaiting(null)).toBe(false);
+    expect(DECIDED_ELSEWHERE).toBe('Already decided on another device. Nothing changed here.');
+  });
+});
+
 describe('approveRoute: one mechanism for giving a mandate (2026-11-20)', () => {
   it('a device-key account gives an AI-proposed mandate in place with the give driver, never with a bare decision', () => {
     expect(approveRoute({ giveWording: true, isMandate: true, canGive: true })).toBe('give');
