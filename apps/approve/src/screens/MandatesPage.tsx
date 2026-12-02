@@ -9,21 +9,18 @@ import { MandatesPage as SharedMandatesPage } from '@suveren/approval-card/pages
 import { HeldBackList, NotReceivedNote, heldReason, type HeldBackMandate } from '@suveren/approval-card/mandate-screens';
 import type { OwnMandate, HeldOwn } from '../lib/mandate-end';
 import { PhoneMandatesContext, type PhoneMandatesBridge } from '../lib/page-host/mandates';
-import { Notice } from './Frame';
 
 export interface MandatesPageProps {
   /** The mandates the phone's own check let it end (lib/mandate-end.ts `readOwnMandates`). */
   own: OwnMandate[];
   /** What the phone's check holds back (shown on hold, not in the list). */
   held?: HeldOwn[];
-  /** Notes about mandates ended on another device. */
-  notes?: string[];
   nowSeconds?: number;
   /** Opens the End screen for one mandate. */
   onEnd: (m: OwnMandate) => void;
 }
 
-export function MandatesPage({ own, held = [], notes = [], nowSeconds, onEnd }: MandatesPageProps) {
+export function MandatesPage({ own, held = [], nowSeconds, onEnd }: MandatesPageProps) {
   const bridge = useMemo<PhoneMandatesBridge>(() => {
     // The phone's own check holds these back (mockup v2, cases 3-5: the card carries the words, no button), and a give from this phone
     // that no computer took in after 10 minutes is a calm note (case 2).
@@ -34,7 +31,6 @@ export function MandatesPage({ own, held = [], notes = [], nowSeconds, onEnd }: 
       own,
       onEnd,
       heldIds: new Set(held.map((h) => h.authorizationId)),
-      afterHeader: notes.length > 0 ? <>{notes.map((n) => <Notice key={n} kind="info">{n}</Notice>)}</> : undefined,
       nodes: heldCards.length > 0 || pending.length > 0 ? (
         <div data-testid="phone-held">
           {pending.map((m) => <NotReceivedNote key={`nr-${m.authorizationId}`} title={m.title} device={m.notReceivedBy!} minutes={Math.max(10, Math.floor((now - m.givenHereAt!) / 60))} />)}
@@ -42,7 +38,7 @@ export function MandatesPage({ own, held = [], notes = [], nowSeconds, onEnd }: 
         </div>
       ) : undefined,
     };
-  }, [own, held, notes, nowSeconds, onEnd]);
+  }, [own, held, nowSeconds, onEnd]);
   return (
     <PhoneMandatesContext.Provider value={bridge}>
       <SharedMandatesPage />

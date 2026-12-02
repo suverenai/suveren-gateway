@@ -555,15 +555,13 @@ function MandateLimits({ item, manifests, boundsEntries, limitLines, limitLabel,
 }
 
 /**
- * The link to the tickets page. The gateway page: a plain link to /tickets, as it always was. The phone has no address bar: the
- * tickets page of its own opens through the host's navigation, filtered to this mandate.
+ * The link to the tickets page. The gateway page: a plain link to /tickets, as it always was. The phone has no address bar and its tickets
+ * page cannot open filtered to one mandate: there the text stands without a link.
  */
 function TicketsLink({ mandateId, children }: { mandateId: string; children: ReactNode }) {
   const host = approvalHost();
-  const route = pageHost().useRoute();
-  if (pageHost().surface === 'phone') {
-    return <button type="button" className="ob-link-strong" onClick={() => route.navigate(`/tickets?mandate=${encodeURIComponent(mandateId)}`)}>{children}</button>;
-  }
+  // The phone's own tickets page cannot open filtered to one mandate: no link there, the text stands (an inert button would look like one).
+  if (pageHost().surface === 'phone') return <>{children}</>;
   return <host.Link to="/tickets" className="ob-link-strong">{children}</host.Link>;
 }
 
@@ -611,7 +609,7 @@ function MandateTickets({ item, manifests }: { item: PendingItem; manifests: Int
           <span className="ob-quiet-inline"> · {ticketTime(r.timestamp, Date.now())}</span>
         </p>
       ))}
-      {mine.length > 0 && <p><TicketsLink mandateId={item.authorization_id}>All tickets ›</TicketsLink></p>}
+      {mine.length > 0 && pageHost().surface !== 'phone' && <p><TicketsLink mandateId={item.authorization_id}>All tickets ›</TicketsLink></p>}
     </ObFold>
   );
 }

@@ -12,7 +12,7 @@ import { mandateRowFromMine } from '@suveren/approval-card/lib/mandate-rows';
 import type { CumulativeUsageEntry, ProfileSummary, ReceiptPage } from '@suveren/approval-card/types';
 import { pageBound } from './bound';
 import { readOwnMandates, type OwnMandate } from '../mandate-end';
-import { limitsMatchSigned } from '../mandate-limits';
+import { profileMatchingHash, signedLimits } from '../mandate-limits';
 
 /** The signed-in session's bearer; throws when there is none (fail visibly). */
 function bearer(): string {
@@ -34,12 +34,21 @@ export const phoneProfiles = {
     if (!r.ok) throw new Error('The areas could not be loaded.');
     return (Array.isArray(r.data.profiles) ? r.data.profiles : []) as ProfileSummary[];
   },
+  // Only an area definition the phone hash-checked against a signed mandate (listMine): the labels and units on the screen are never from
+  // another download. An area no verified mandate of this person names has no copy here, and the read fails visibly.
   get: async (id: string): Promise<unknown> => {
-    const r = await api().profile(id);
-    if (!r.ok) throw new Error('The area could not be loaded.');
-    return r.data;
+    const have = () => (verified.for === pageBound() ? verified.profiles.get(id) : undefined);
+    const hit = have();
+    if (hit) return hit;
+    await readVerified();
+    const after = have();
+    if (!after) throw new Error('The area could not be loaded.');
+    return after;
   },
 };
+
+/** The checked area definitions of this session, by area id (filled by `readVerified`); reset when the session changes. */
+const verified: { for: unknown; profiles: Map<string, unknown> } = { for: null, profiles: new Map() };
 
 /** The account's newest tickets (`/api/tickets/mine`): the page reads "used today" and "Tickets under this mandate" from them. */
 export async function phoneReceiptsPage(options?: { before?: string; profile?: string; limit?: number }): Promise<ReceiptPage> {
@@ -54,7 +63,9 @@ export async function phoneAuthorizationUsage(authorizationId: string): Promise<
   let r;
   try { r = await api().authorization(authorizationId, bearer()); } catch { return null; }
   if (!r.ok) return null;
-  return Array.isArray(r.data.cumulative_usage) ? (r.data.cumulative_usage as CumulativeUsageEntry[]) : null;
+  // Only the count: the Authority Server alone knows `used`. The limit shown is the one the person signed (the page falls back to the
+  // mandate's own, hash-checked limit when `limit` is null); the server's figure is never printed as the mandate's limit.
+  return Array.isArray(r.data.cumulative_usage) ? (r.data.cumulative_usage as CumulativeUsageEntry[]).map((e) => ({ ...e, limit: null })) : null;
 }
 
 /** What the app hands the page: the mandates its own check let it end, and the notes and cards that belong under "Your mandates". */
@@ -84,34 +95,64 @@ function usePhoneActions(): MandateActions {
   }), [b]);
 }
 
+/** The expiry and the commitment of a row come from the signed mandate, never from the Authority Server's list. */
+function signedFacts(expiresAt: number, mode: string | null): Pick<MandateRow, 'earliest_expiry' | 'remaining_seconds' | 'deferred_commitment_domains'> {
+  return {
+    earliest_expiry: new Date(expiresAt * 1000).toISOString(),
+    remaining_seconds: Math.max(0, expiresAt - Math.floor(Date.now() / 1000)),
+    // The page reads only whether any domain defers: the signed mode decides ('automatic' defers none; a missing mode is read as asking first).
+    deferred_commitment_domains: mode === 'automatic' ? [] : ['owner'],
+  };
+}
+
+let inflight: Promise<MandateRow[]> | null = null;
+
+/** One read of the list, shared by the page and by the area reads that wait for it. */
+function readVerified(): Promise<MandateRow[]> {
+  if (!inflight) inflight = readMine().finally(() => { inflight = null; });
+  return inflight;
+}
+
+async function readMine(): Promise<MandateRow[]> {
+  const b = pageBound();
+  const a = api();
+  if (!b.session || !b.accounts) throw new Error('The app is not signed in.');
+  const own = await readOwnMandates({ keys: b.keys, api: a, accounts: b.accounts, session: b.session, now: () => Math.floor(Date.now() / 1000) });
+  if (!own.ok) throw new Error('Your mandates could not be loaded.');
+  const active = new Map(own.items.map((m) => [m.authorizationId, m]));
+  const ended = new Map(own.ended.map((m) => [m.authorizationId, m]));
+  const r = await a.mine(bearer());
+  if (!r.ok) throw new Error('Your mandates could not be loaded.');
+  if (verified.for !== b) { verified.for = b; verified.profiles = new Map(); }
+  const profiles = new Map<string, Promise<unknown>>();
+  const profileOf = (id: string) => {
+    let p = profiles.get(id);
+    if (!p) { p = a.profile(id).then((x) => (x.ok ? x.data : null)).catch(() => null); profiles.set(id, p); }
+    return p;
+  };
+  const rows: MandateRow[] = [];
+  for (const raw of Array.isArray(r.data.mandates) ? r.data.mandates : []) {
+    const row = raw as Record<string, unknown>;
+    const id = typeof row.authorization_id === 'string' ? row.authorization_id : '';
+    const m = active.get(id) ?? ended.get(id);
+    if (!m) continue;
+    const mapped = mandateRowFromMine(row);
+    const profile = m.profileId === mapped.profile_id ? profileMatchingHash(await profileOf(mapped.profile_id), m.profileHash) : null;
+    if (profile) verified.profiles.set(mapped.profile_id, profile);
+    const shown = profile ? signedLimits(mapped.frame, profile, { profileHash: m.profileHash, boundsHash: m.boundsHash }) : null;
+    // Expiry and commitment from the signed mandate; the limits only when they hash to the signed bounds, and only the hashed keys.
+    // An ended mandate is "Revoked" because a revoke verified on this phone's chain, else as the Authority Server reports it.
+    rows.push({
+      ...mapped, ...signedFacts(m.expiresAt, m.mode), ...(ended.has(id) ? { sp_status: 'revoked' } : {}),
+      ...(shown ? { frame: shown } : { frame: {}, limits_unverified: true }),
+    });
+  }
+  return rows;
+}
+
 export const phoneMandates: MandatesHost = {
-  // Only mandates this phone verified (signed mandate under the pinned key, owned by this person, newest grant on this phone's chain)
-  // are listed; the Authority Server's list alone is not evidence. A limit is shown only when it hashes to the signed bounds_hash.
-  listMine: async () => {
-    const b = pageBound();
-    const a = api();
-    if (!b.session || !b.accounts) throw new Error('The app is not signed in.');
-    const own = await readOwnMandates({ keys: b.keys, api: a, accounts: b.accounts, session: b.session, now: () => Math.floor(Date.now() / 1000) });
-    if (!own.ok) throw new Error('Your mandates could not be loaded.');
-    const verified = new Map(own.items.map((m) => [m.authorizationId, m]));
-    const r = await a.mine(bearer());
-    if (!r.ok) throw new Error('Your mandates could not be loaded.');
-    const profiles = new Map<string, Promise<unknown>>();
-    const profileOf = (id: string) => {
-      let p = profiles.get(id);
-      if (!p) { p = a.profile(id).then((x) => (x.ok ? x.data : null)).catch(() => null); profiles.set(id, p); }
-      return p;
-    };
-    const rows: MandateRow[] = [];
-    for (const raw of Array.isArray(r.data.mandates) ? r.data.mandates : []) {
-      const row = raw as Record<string, unknown>;
-      const m = typeof row.authorization_id === 'string' ? verified.get(row.authorization_id) : undefined;
-      if (!m) continue;
-      const mapped = mandateRowFromMine(row);
-      const ok = m.profileId === mapped.profile_id && limitsMatchSigned(mapped.frame, await profileOf(mapped.profile_id), { profileHash: m.profileHash, boundsHash: m.boundsHash });
-      rows.push(ok ? mapped : { ...mapped, frame: {}, limits_unverified: true });
-    }
-    return rows;
-  },
+  // Only mandates this phone verified (signed mandate under the pinned key, owned by this person, newest grant on this phone's chain;
+  // an ended one by a revoke on the chain or the person's own grant) are listed; the Authority Server's list alone is not evidence.
+  listMine: () => readVerified(),
   useActions: usePhoneActions,
 };

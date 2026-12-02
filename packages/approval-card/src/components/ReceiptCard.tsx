@@ -211,7 +211,8 @@ export function ReceiptCard({
           </ObFold>
 
           <ObFold title="Technical details" summary={`ticket ${shortId} · ${formatDate(receipt.timestamp)}`} testId="ticket-technical">
-            <p className="ob-lbl">Read from the signed ticket.</p>
+            {/* The phone checks no ticket signature (it holds only the Authority Server's list): it does not claim one. */}
+            {!detailsOnComputer && <p className="ob-lbl">Read from the signed ticket.</p>}
             <dl className="ob-kv">
               <dt>Ticket</dt><dd className="ob-mono">{receipt.id}</dd>
               <dt>Issued</dt><dd className="receipt-when">{formatDate(receipt.timestamp)}</dd>

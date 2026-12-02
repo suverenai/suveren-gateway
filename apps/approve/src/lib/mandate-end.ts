@@ -59,13 +59,26 @@ export interface HeldOwn { authorizationId: string; title: string; profileName: 
 /** How long after the phone's own give the "not received yet" note may appear (mockup v2, case 2: a proposal). */
 export const NOT_RECEIVED_NOTE_AFTER_S = 600;
 
-/** A mandate of this person that another device of the chain ended (the notice "ended on …", mockup F2): the revoke verified here. */
-export interface EndedElsewhere { title: string; by: string; at: number }
+/**
+ * A mandate of this person that the Authority Server lists as ended (Revoked tab). What the phone verified of it: the signed mandate
+ * (pinned key, this person owns it) and either a revoke that verifies against this phone's chain (`end` set: which device, when) or,
+ * without one, the person's own grant of it on the chain (`end` null: only the Authority Server says it is ended).
+ */
+export interface EndedOwn {
+  authorizationId: string;
+  title: string;
+  profileId: string;
+  profileHash: string;
+  boundsHash?: string;
+  mode: string | null;
+  expiresAt: number;
+  end: { by: string; at: number } | null;
+}
 
 export interface EndDeps { keys: DeviceKeyStore; api: AsApi; accounts: AccountStore; session: DeviceSession; now: () => number }
 
 /** This person's mandates the phone can end: each one checked (the file header). */
-export async function readOwnMandates(d: EndDeps): Promise<{ ok: true; items: OwnMandate[]; ended: EndedElsewhere[]; held: HeldOwn[] } | { ok: false; code: string }> {
+export async function readOwnMandates(d: EndDeps): Promise<{ ok: true; items: OwnMandate[]; ended: EndedOwn[]; held: HeldOwn[] } | { ok: false; code: string }> {
   const s = d.session.current();
   const bearer = d.session.bearer();
   const account = await d.accounts.read();
@@ -73,14 +86,14 @@ export async function readOwnMandates(d: EndDeps): Promise<{ ok: true; items: Ow
   const mine = await d.api.mine(bearer);
   if (!mine.ok) return { ok: false, code: mine.status === 401 ? 'session_ended' : mine.code };
   const items: OwnMandate[] = [];
-  const ended: EndedElsewhere[] = [];
+  const ended: EndedOwn[] = [];
   const held: HeldOwn[] = [];
   // The gateway's Mandates page title: the mandate's own title, else the area's display name (the shared profileIdentity fallback chain).
   const titleOf = (row: Record<string, unknown>) => typeof row.title === 'string' && row.title.trim() ? row.title.trim() : (typeof row.profileId === 'string' ? profileIdentity(row.profileId).name : 'a mandate');
   for (const row of Array.isArray(mine.data.mandates) ? mine.data.mandates : []) {
     if (!isObj(row) || typeof row.authorization_id !== 'string') continue;
     if (row.status === 'revoked') {
-      const e = await endedElsewhere(d, row, titleOf(row), { chain: s.chain, ownKeyId: account.key_id, rootDid: account.root_did, bearer, asKey: account.as_key });
+      const e = await endedMandate(d, row, titleOf(row), { chain: s.chain, rootDid: account.root_did, bearer, asKey: account.as_key });
       if (e) ended.push(e);
       continue;
     }
@@ -139,30 +152,36 @@ export async function readOwnMandates(d: EndDeps): Promise<{ ok: true; items: Ow
 }
 
 /**
- * "Ended on <device>": only for a revoke that verifies against THIS phone's chain, signed by another active device of it, for this
- * person's own mandate (the signed mandate under the pinned Authority Server key). A revoke row that does not verify says nothing.
+ * An ended mandate of this person (the Revoked tab). Listed only when the signed mandate verifies under the pinned key and is this
+ * person's, and the phone can show a reason to believe it was theirs: a revoke that verifies against THIS phone's chain (signed by any
+ * active device of it, this phone included), or at least their own verified grant. A row with neither is not listed.
  */
-async function endedElsewhere(
+async function endedMandate(
   d: EndDeps, row: Record<string, unknown>, title: string,
-  ctx: { chain: import('@hap/core/device-keys').ChainState; ownKeyId: string; rootDid: string; bearer: string; asKey: Parameters<typeof verifyMandateBlob>[1] },
-): Promise<EndedElsewhere | null> {
-  const m = await d.api.mandates(row.authorization_id as string, ctx.bearer);
+  ctx: { chain: import('@hap/core/device-keys').ChainState; rootDid: string; bearer: string; asKey: Parameters<typeof verifyMandateBlob>[1] },
+): Promise<EndedOwn | null> {
+  const authorizationId = row.authorization_id as string;
+  const m = await d.api.mandates(authorizationId, ctx.bearer);
   if (!m.ok) return null;
-  let mandateId: string | null = null;
+  let full: MandatePayload | null = null;
   for (const e of Array.isArray(m.data.mandates) ? m.data.mandates : []) {
     if (!isObj(e) || typeof e.blob !== 'string') continue;
-    // an ended mandate may be past its end: read who owns it and its id, the signature still checked
+    // an ended mandate may be past its end: read who owns it and what it says, the signature still checked
     const v = await verifyMandateBlob(e.blob, ctx.asKey, 0);
-    if (v.ok && v.full.mandate_owners?.[0]?.did === ctx.rootDid) { mandateId = v.full.mandate_id; break; }
+    if (v.ok && v.full.mandate_owners?.[0]?.did === ctx.rootDid && (!full || v.full.issued_at > full.issued_at)) full = v.full;
   }
-  if (!mandateId) return null;
+  if (!full) return null;
+  const mandateId = full.mandate_id;
   const g = await d.api.grants(mandateId, ctx.bearer);
   const rows = g.ok ? grantRowsOf(g.data) : null;
   if (!rows) return null;
+  const shown = (end: EndedOwn['end']): EndedOwn => ({
+    authorizationId, title, profileId: full!.profile_id, profileHash: full!.profile_hash, boundsHash: full!.bounds_hash,
+    mode: typeof full!.commitment_mode === 'string' ? full!.commitment_mode : null, expiresAt: full!.expires_at, end,
+  });
   for (const r of rows) {
     if (r.op !== 'revoke' || !isObj(r.grant) || typeof r.mandate_version !== 'number') continue;
     const rg = r.grant as Record<string, unknown>;
-    if (rg.key_id === ctx.ownKeyId) continue;
     const fields: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(rg)) if (!(GRANT_FIXED_MEMBERS as readonly string[]).includes(k)) fields[k] = v;
     try {
@@ -170,9 +189,12 @@ async function endedElsewhere(
     } catch { continue; }
     const by = typeof rg.key_id === 'string' ? ctx.chain.devices[rg.key_id] : undefined;
     if (!by) continue;
-    return { title, by: by.label, at: typeof rg.granted_at === 'number' ? rg.granted_at : 0 };
+    return shown({ by: by.label, at: typeof rg.granted_at === 'number' ? rg.granted_at : 0 });
   }
-  return null;
+  // No revoke of the phone's chain: the end is only the Authority Server's word. Listed only when the person's own grant verifies,
+  // which is the case when the check finds a revoke-free grant (it answers "revoked" for a verified revoke, handled above).
+  const verdict = await checkGrant({ payload: full, authorizationId, chain: ctx.chain, rows }).catch(() => null);
+  return verdict && verdict.ok ? shown(null) : null;
 }
 
 export type EndState =

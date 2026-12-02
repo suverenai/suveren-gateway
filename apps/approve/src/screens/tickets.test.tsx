@@ -90,6 +90,8 @@ describe('the phone Tickets screen', () => {
     expect(screen.queryByTestId('ticket-what-was-done')).toBeNull();
     expect(screen.queryByTestId('au10-shown')).toBeNull();
     expect(screen.queryByText('Complete ticket')).toBeNull();
+    // the phone checks no ticket signature: it does not say the details were read from a signed ticket
+    expect(screen.queryByText(/Read from the signed ticket/)).toBeNull();
     // the mandate name is the Authority Server's
     expect(screen.getAllByText(/Quotes for Anna/).length).toBeGreaterThan(0);
   });
