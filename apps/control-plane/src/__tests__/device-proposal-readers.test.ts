@@ -368,7 +368,11 @@ describe('device keys step 8: the card context', () => {
     expect(await decryptProposalContext({ ...a, context: moved }, 'u', me.devs[0].read.privateKey, me.root.did)).toEqual({ contextError: 'context_unreadable' });
     expect(await decryptProposalContext({ ...a, context: await sealContext(cek, CONTEXT, a.hash) }, 'u', me.devs[0].read.privateKey, me.root.did)).toEqual({ context: CONTEXT });
     // A tampered context, and a proposal without one.
-    const flipped = a.context!.slice(0, -2) + (a.context!.endsWith('A') ? 'BB' : 'AA');
+    // Flip a real byte (the last one, inside the GCM tag). Swapping the last base64 letters is not enough: the last letter partly
+    // holds filler bits, so about 1 run in 700 such a swap left the bytes unchanged and the context rightly opened.
+    const raw = Buffer.from(a.context!, 'base64url');
+    raw[raw.length - 1] ^= 0x01;
+    const flipped = raw.toString('base64url');
     expect(await decryptProposalContext({ ...a, context: flipped }, 'u', me.devs[0].read.privateKey, me.root.did)).toEqual({ contextError: 'context_unreadable' });
     expect(await decryptProposalContext({ ...a, context: undefined }, 'u', me.devs[0].read.privateKey, me.root.did)).toBeNull();
     // The arguments are not affected by any of it.

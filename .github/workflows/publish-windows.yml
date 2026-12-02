@@ -348,6 +348,9 @@ jobs:
 
       - name: Uninstall the kit's msi
         if: always()
+        # A hung msiexec once ran into the job's 30-minute limit (v0.51.0) and cancelled the job, so the release assets were not
+        # published. Five minutes is far more than an uninstall takes; a hang now fails this step with its own name.
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $msi = Join-Path (Resolve-Path kit\out) 'suveren-gateway.msi'
