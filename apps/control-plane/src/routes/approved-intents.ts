@@ -19,6 +19,7 @@
 
 import { Router, type Request, type Response } from 'express';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { writeFileAtomic } from '../lib/atomic-write.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Vault, EncryptedBlob } from '../lib/vault';
@@ -44,7 +45,7 @@ function readFile(): ApprovedIntentsFile {
 
 function writeFile(data: ApprovedIntentsFile): void {
   mkdirSync(SUVEREN_DATA_DIR, { recursive: true });
-  writeFileSync(FILE_PATH, JSON.stringify(data, null, 2), 'utf-8');
+  writeFileAtomic(FILE_PATH, JSON.stringify(data, null, 2));
 }
 
 /**

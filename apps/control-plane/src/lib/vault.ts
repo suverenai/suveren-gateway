@@ -7,6 +7,7 @@
 
 import { createHash, pbkdf2Sync, scrypt, randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync, readdirSync, renameSync, statSync } from 'node:fs';
+import { writeFileAtomic } from './atomic-write.js';
 import { homedir } from 'node:os';
 import { rekeyDirectory, CONTROL_PLANE_FILES } from './rekey';
 import { dirname, join } from 'node:path';
@@ -543,7 +544,7 @@ export class Vault {
     if (!accountId) throw new Error('Account unknown');
     if (this.hasPassword()) throw new Error('A password is already set');
     const data = this.readVaultFile();
-    if (data.verifier || Object.keys(data.credentials).length > 0 || this.sealedSamples().length > 0) {
+    if (data.verifier || Object.keys(data.credentials).length > 0 || this.mayHoldSealedData()) {
       throw new Error('Vault already holds data');
     }
     const key = randomBytes(32);
@@ -910,27 +911,59 @@ export class Vault {
   keyMatch(candidate: CandidateKey): KeyMatch {
     const data = this.readVaultFile();
     if (data.verifier) return opens(candidate.key, data.verifier) ? 'match' : 'conflict';
-    const blobs = this.sealedSamples();
-    if (blobs.length === 0) return 'empty';
-    return blobs.some(b => opens(candidate.key, b)) ? 'match' : 'conflict';
+    const { blobs, unreadable } = this.scanStores();
+    if (blobs.some(b => opens(candidate.key, b))) return 'match';
+    // FAIL CLOSED. A store file that exists but cannot be read or parsed is
+    // evidence of ANOTHER key, never of "empty": a store being rewritten (or
+    // torn by a crash) is exactly when we must not hand the gateway to a
+    // different account. The user can still switch with the explicit wipe.
+    if (unreadable || blobs.length > 0) return 'conflict';
+    return 'empty';
   }
 
-  /** One encrypted blob per encrypted store in the data folder. */
-  private sealedSamples(): EncryptedBlob[] {
+  /**
+   * Looks at every `*.enc.json` in the data folder.
+   * - A file that parses as JSON and holds no blob is a genuinely empty store
+   *   (e.g. `vault.enc.json` of a fresh gateway: `{"credentials":{}}`). It is
+   *   neither evidence nor a problem, so a first start is never locked out.
+   * - A file that exists but is unreadable, empty (0 bytes), or not valid JSON
+   *   counts as `unreadable`. Writers are atomic (atomic-write.ts), so this is
+   *   a damaged file or a foreign writer, and the safe answer is "conflict".
+   * - A file that vanishes between listing and reading (ENOENT) does not exist.
+   * - If the folder itself cannot be listed: ENOENT = no stores (first start);
+   *   any other error = unreadable.
+   */
+  private scanStores(): { blobs: EncryptedBlob[]; unreadable: boolean } {
     let names: string[];
     try {
       names = readdirSync(this.dataDir).filter(n => n.endsWith('.enc.json'));
-    } catch {
-      return [];
+    } catch (err) {
+      return { blobs: [], unreadable: (err as NodeJS.ErrnoException)?.code !== 'ENOENT' };
     }
-    const out: EncryptedBlob[] = [];
+    const blobs: EncryptedBlob[] = [];
+    let unreadable = false;
     for (const name of names.sort()) {
+      let raw: string;
       try {
-        const blob = firstBlob(JSON.parse(readFileSync(join(this.dataDir, name), 'utf-8')));
-        if (blob) out.push(blob);
-      } catch { /* unreadable file: not evidence either way */ }
+        raw = readFileSync(join(this.dataDir, name), 'utf-8');
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') unreadable = true;
+        continue;
+      }
+      try {
+        const blob = firstBlob(JSON.parse(raw));
+        if (blob) blobs.push(blob);
+      } catch {
+        unreadable = true;
+      }
     }
-    return out;
+    return { blobs, unreadable };
+  }
+
+  /** True when any store holds a blob OR cannot be read (fail closed: unknown counts as data). */
+  private mayHoldSealedData(): boolean {
+    const { blobs, unreadable } = this.scanStores();
+    return unreadable || blobs.length > 0;
   }
 
   /**
@@ -1221,7 +1254,7 @@ export class Vault {
     if (data.verifier) return false;
     if (Object.keys(data.credentials ?? {}).length > 0) return false;
     if (data.slots && Object.keys(data.slots).length > 0) return false;
-    return this.sealedSamples().length === 0;
+    return !this.mayHoldSealedData();
   }
 
   /** Is a slot there (sealed or not openable)? Reads the file only; throws when the file cannot be read. */
@@ -1307,6 +1340,6 @@ export class Vault {
 
   private writeServicesFile(data: ServicesFile): void {
     mkdirSync(dirname(this.servicesFilePath), { recursive: true, mode: 0o700 });
-    writeFileSync(this.servicesFilePath, JSON.stringify(data, null, 2), { encoding: 'utf-8', mode: 0o600 });
+    writeFileAtomic(this.servicesFilePath, JSON.stringify(data, null, 2));
   }
 }
