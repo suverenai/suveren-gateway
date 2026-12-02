@@ -4,12 +4,11 @@ import { join } from 'node:path';
 import { computeBoundsHash, computeProfileHash, type AgentProfile } from '@hap/core';
 import { limitsMatchSigned } from './mandate-limits';
 
-// A real area definition, hashed exactly as the gateway does when a mandate is given (mandate-ceremony.ts): `profile` is a bound field.
-const dir = process.env.SUVEREN_PROFILES_DIR;
-const profile = dir ? (JSON.parse(readFileSync(join(dir, 'records', '0.6.profile.json'), 'utf8')) as AgentProfile) : null;
+// A real area definition (hap-profiles records@0.6, copied here so the test never depends on a checkout), hashed exactly as the
+// gateway does when a mandate is given (mandate-ceremony.ts): `profile` is a bound field.
+const p = JSON.parse(readFileSync(join(__dirname, '__fixtures__', 'records-0.6.profile.json'), 'utf8')) as AgentProfile;
 
-describe.skipIf(!profile)('the phone shows a limit only when it matches what was signed', () => {
-  const p = profile!;
+describe('the phone shows a limit only when it matches what was signed', () => {
   const bounds = { profile: (p as { id: string }).id, read_access: 'unlimited', write_daily_max: 20, delete_access: 'none', archive_access: 'none' };
   const signed = { profileHash: computeProfileHash(p), boundsHash: computeBoundsHash(bounds as never, p) };
 
