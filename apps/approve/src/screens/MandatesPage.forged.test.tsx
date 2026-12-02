@@ -150,7 +150,7 @@ describe('a dishonest Authority Server on the phone\'s Mandates page', () => {
     render(<MandatesPage own={[]} onEnd={() => undefined} />);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Revoked (1)' })).toBeTruthy(), OPT);
     fireEvent.click(screen.getByRole('button', { name: 'Revoked (1)' }));
-    expect(screen.getAllByTestId('mandate-card')[0].textContent).toContain('Revoked (as reported)');
+    expect(screen.getAllByTestId('mandate-card')[0].textContent).toContain('Reported as revoked');
     fireEvent.click(screen.getAllByTestId('mandate-card')[0].querySelector('button.ob-head')!);
     await waitFor(() => expect(screen.getByTestId('mandate-signed')).toBeTruthy(), OPT);
     expect(screen.getByTestId('mandate-signed').textContent).not.toMatch(/revoked/i);

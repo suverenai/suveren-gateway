@@ -144,7 +144,7 @@ function profileVersion(id: string): string {
  */
 let exactAreaNames = false;
 export function setExactAreaNames(on: boolean): void { exactAreaNames = on; }
-export const AREA_NOT_CHECKED = 'Other area'; // DRAFT. Alternatives: 'Unknown area' / 'Another area' / 'Area not on this phone'
+export const AREA_NOT_CHECKED = 'Other area'; // approved 2026-12-02
 
 /** The area's icon: the id's own, or (exact hosts) only for an id in the catalog. */
 export function areaIconFor(profileId: string, catalog: readonly AreaCatalogEntry[]): AreaIconName {
