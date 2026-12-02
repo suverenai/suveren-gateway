@@ -23,7 +23,7 @@ import { computeProposalContentHash } from '../../lib/content-crypto';
 import { bootGateway, call, sessionHeaders, type GatewayRig } from '../../__tests__/helpers/device-rig';
 import { PlatformHelper } from '../../lib/platform-helper';
 import { PlatformChecks } from '../../lib/platform-checks';
-import { grantFieldKeys } from '../../lib/mandate-grants';
+import { grantFieldKeys, sealedTitle } from '../../lib/mandate-grants';
 import { MandateGrantStore } from '../../lib/mandate-grant-store';
 import { TeamTrustStore } from '../../lib/team-trust-store';
 import { DeviceChainStore } from '../../lib/device-chain-store';
@@ -114,6 +114,15 @@ function listTeam(w: W, others: Array<{ did: string }>, version = 1): void {
 }
 
 const authzOf = (r: { body: Record<string, unknown> }) => String(r.body.authorizationId);
+
+/** The newest stored body, opened with this computer's own key (what a device of the person would see). */
+async function openStoredBody(w: W): Promise<Record<string, any>> {
+  const { decryptProposalContent } = await import('@hap/core');
+  const { loadOrGenerateKeyPair } = await import('../../lib/e2e-key-manager');
+  const kp = await loadOrGenerateKeyPair(w.gw.vault);
+  const body = w.mandates.bodies.at(-1)!;
+  return (await decryptProposalContent({ ciphertext: body.ciphertext, encrypted_keys: body.deviceKeys, readers: Object.keys(body.deviceKeys), unreadable: [] }, w.keyId, kp.privateKey)).arguments as Record<string, any>;
+}
 
 describe('the grant: what is signed and what is sent', () => {
   it('the members are exactly the Authority Server\'s list (written out by hand there, derived from hap-core here)', () => {
@@ -415,6 +424,29 @@ describe('change, renewal and revoke', () => {
     expect(w.mandates.bodies.map(b => b.version)).toEqual([2]);
   });
 
+  it('a change seals the NEW title into the new version\'s body; a renewal seals the title the mandate already has', async () => {
+    const w = await world();
+    const first = await w.sign();
+    const second = await w.sign({ replaces: authzOf(first), title: '  Quotes, bigger  ' });
+    expect(second.status, second.text).toBe(200);
+    expect((await openStoredBody(w)).title).toBe('Quotes, bigger');
+    // the gateway's own copy of the mandate (what it sent when it created it) names the title; the renewal request carries none
+    w.readsState.signed = async () => ({ old: { title: 'Quotes, bigger' }, team: { approverDids: [], approvals: null, caps: {} } });
+    const r = await w.post('/api/mandate/renew', {
+      authorizationId: authzOf(second), profileId: SALES.id, groupId: 'g_personal', bounds: { ...LIMITS, profile: SALES.id }, context: { currency: 'EUR' },
+      intent: REQ.intent, mode: 'review', domain: 'owner', ttlSeconds: 7200,
+    });
+    expect(r.status, r.text).toBe(200);
+    const c = await openStoredBody(w);
+    expect([c.mandate_version, c.title]).toEqual([3, 'Quotes, bigger']);
+  });
+
+  it('a title is trimmed and sealed at 200 characters at most; none at all seals no title member', async () => {
+    expect(sealedTitle('  ' + 'x'.repeat(300))).toEqual({ title: 'x'.repeat(200) });
+    expect(sealedTitle('   ')).toEqual({});
+    expect(sealedTitle(undefined)).toEqual({});
+  });
+
   it('a change of a mandate that someone else already replaced is refused before the touch', async () => {
     const w = await world();
     const first = await w.sign();
@@ -612,6 +644,19 @@ describe('the sealed body on this computer (plan 20.19, DEC-58): fetched, opened
     expect((await w.internal('/internal/mandate-grant/body', { mandateId: g.mandateId, version: 2, grantHash: g.grantHash })).body).toMatchObject({ code: 'grant_not_held' });
     expect((await w.internal('/internal/mandate-grant/body', { mandateId: 'x', version: 1, grantHash: 'no' })).status).toBe(400);
     expect((await call(w.gw.port, 'POST', '/internal/mandate-grant/body', { headers: { 'x-internal-secret': 'wrong' }, body: { mandateId: g.mandateId, version: 1, grantHash: g.grantHash }, origin: null })).status).toBe(401);
+  });
+
+  it('a body with a sealed title opens as before (the title is carried, not returned here); a body of an older gateway, without one, opens too', async () => {
+    const w = await world();
+    const sealed = await w.sign();
+    expect(sealed.status).toBe(200);
+    const g = w.mandates.rows[0];
+    expect((await openStoredBody(w)).title).toBe('Quotes');
+    expect((await asBody(w)).body).toEqual({ ok: true, scope: { currency: 'EUR' }, intent: REQ.intent });
+    await sealTo(w, { v: 1, mandate_id: g.mandateId, mandate_version: 1, scope: { currency: 'EUR' }, intent: REQ.intent });
+    expect((await asBody(w)).body).toEqual({ ok: true, scope: { currency: 'EUR' }, intent: REQ.intent });
+    await sealTo(w, { v: 1, mandate_id: g.mandateId, mandate_version: 1, scope: { currency: 'EUR' }, intent: REQ.intent, title: 'x'.repeat(201) });
+    expect((await asBody(w)).status).not.toBe(200);
   });
 
   it('no body, or no wrap for this computer: "not yet received", never a guess', async () => {

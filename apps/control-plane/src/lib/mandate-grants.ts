@@ -72,6 +72,12 @@ const asMessage = (body: unknown): string => {
 };
 const BODY_MAX_CHARS = 128 * 1024;
 const DID = /^did:key:z[1-9A-HJ-NP-Za-km-z]{20,128}$/;
+/** The title as sealed into a mandate body: trimmed, at most 200 characters; empty means no `title` member at all. */
+export function sealedTitle(title: unknown): { title: string } | Record<string, never> {
+  const t = typeof title === 'string' ? title.trim().slice(0, 200) : '';
+  return t ? { title: t } : {};
+}
+
 const MANDATE_ID = /^[A-Za-z0-9_-]{8,64}$/;
 
 /** What the ceremony hands in: everything is its own validated data (lib/mandate-ceremony.ts). */
@@ -88,6 +94,8 @@ export interface IssueInput {
   /** Scope (context) and intent, sealed to the owner's devices; their hashes are in `hashes`. */
   scope: Record<string, string | number>;
   intent: string;
+  /** The mandate's shown title, the same one sent to the Authority Server. Sealed into the body, so the phone shows a title the server cannot change. */
+  title?: string;
   mode: 'review' | 'automatic';
   ttlSeconds: number;
   authorizationId: string;
@@ -632,7 +640,7 @@ export class MandateGrants {
 
     // 7. the sealed body: to every ACTIVE device of the chain this gateway verified
     const readers = dk.activeDevices(s.own).map(x => ({ did: x.key_id, publicKey: dk.b64uDecode(x.read_pub) }));
-    const sealed = await encryptProposalContent({ v: 1, mandate_id: mandateId, mandate_version: version, scope: i.scope, intent: i.intent }, readers);
+    const sealed = await encryptProposalContent({ v: 1, mandate_id: mandateId, mandate_version: version, scope: i.scope, intent: i.intent, ...sealedTitle(i.title) }, readers);
     const bodyReply = await this.call('POST', '/api/mandates/prepared', s.credential, {
       mandate_id: mandateId, mandate_version: version, ciphertext: sealed.content.ciphertext, device_keys: sealed.content.encrypted_keys,
     });
@@ -690,7 +698,7 @@ export class MandateGrants {
       ...(shown.workspace || shown.requestContext ? { shown: { ...(shown.workspace ? { workspace: shown.workspace } : {}), ...(shown.requestContext ? { request_context: shown.requestContext } : {}) } } : {}),
     };
     const readers = dk.activeDevices(s.own).map(x => ({ did: x.key_id, publicKey: dk.b64uDecode(x.read_pub) }));
-    const sealed = await encryptProposalContent({ v: 2, mandate_id: plan.mandateId, mandate_version: plan.version, scope: i.scope, intent: i.intent, give }, readers);
+    const sealed = await encryptProposalContent({ v: 2, mandate_id: plan.mandateId, mandate_version: plan.version, scope: i.scope, intent: i.intent, ...sealedTitle(shown.title), give }, readers);
     const reply = await this.call('POST', '/api/mandates/prepared', s.credential, {
       mandate_id: plan.mandateId, mandate_version: plan.version, ciphertext: sealed.content.ciphertext, device_keys: sealed.content.encrypted_keys,
     });
@@ -1016,9 +1024,11 @@ export class MandateGrants {
       return refuse('body_unreadable', 'The sealed mandate cannot be opened with this computer\'s key.');
     }
     // v1: the body. v2: a give prepared for the phone (`sendToPhone`), which stays the body after the grant: the same members plus `give`.
-    const shape = isObj(content) ? Object.keys(content).sort().join() : '';
-    const v1 = shape === 'intent,mandate_id,mandate_version,scope,v' && isObj(content) && content.v === 1;
-    const v2 = shape === 'give,intent,mandate_id,mandate_version,scope,v' && isObj(content) && content.v === 2 && isObj(content.give);
+    // `title` (the shown name, sealed since 0.52) is optional: a body without it is as valid as ever.
+    const shape = isObj(content) ? Object.keys(content).filter(k => k !== 'title').sort().join() : '';
+    const titleOk = !isObj(content) || content.title === undefined || (typeof content.title === 'string' && content.title.length <= 200);
+    const v1 = titleOk && shape === 'intent,mandate_id,mandate_version,scope,v' && isObj(content) && content.v === 1;
+    const v2 = titleOk && shape === 'give,intent,mandate_id,mandate_version,scope,v' && isObj(content) && content.v === 2 && isObj(content.give);
     if (!isObj(content) || !(v1 || v2) || content.mandate_id !== input.mandateId || content.mandate_version !== input.version) {
       return refuse('body_invalid', 'The sealed mandate does not name this mandate and version.');
     }

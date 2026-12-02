@@ -227,6 +227,8 @@ describe('give on the phone', () => {
     expect(c.v).toBe(2);
     expect(c.scope).toEqual(REQ.scope);
     expect(c.intent).toBe(REQ.intent);
+    expect(c.title).toBe('Quotes');   // sealed in the body itself, beside the give's own copy
+    expect(c.give.title).toBe('Quotes');
     const pl = c.give.payload;
     expect(computeProfileHash(c.give.profile)).toBe(pl.profile_hash);
     expect(computeBoundsHash(c.give.bounds, c.give.profile)).toBe(pl.bounds_hash);

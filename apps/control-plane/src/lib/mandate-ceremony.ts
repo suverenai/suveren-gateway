@@ -574,7 +574,7 @@ async function grantedContext(req: MandateRequest, plan: MandatePlan, deps: Cere
   const preChosenMandateId = deps.newMandateId?.();
   const issueInput: Parameters<MandateGrants['issue']>[0] = {
     ownUserId: user.id, ownDid: user.did, groupId: plan.groupId, isPersonal: plan.isPersonal, profile: plan.profile,
-    bounds: plan.bounds as Record<string, string | number>, scope: plan.context, intent: plan.intent, mode: plan.mode, ttlSeconds: plan.ttlSeconds,
+    bounds: plan.bounds as Record<string, string | number>, scope: plan.context, intent: plan.intent, title: plan.title, mode: plan.mode, ttlSeconds: plan.ttlSeconds,
     authorizationId, ...(req.replaces ? { replaces: req.replaces } : {}),
     ...(preChosenMandateId ? { mandateId: preChosenMandateId } : {}),
     hashes: { profile: profileHash, bounds: boundsHash, scope: scopeHash, intent: intentHash, executionContext: ecHash },
@@ -1078,10 +1078,12 @@ async function planRenewal(req: RenewRequest, profile: AgentProfile, boundsHash:
   const intentHash = computeIntentHash(req.intent);
   const ecHash = computeExecutionContextHash(profile);
   const profileHash = computeProfileHash(profile);
+  // A renewal sends no title to the Authority Server (it keeps the one it has); the body carries the title this gateway sent when it created the mandate.
+  const renewedTitle = ((await deps.signedMandate?.(req.authorizationId).catch(() => null))?.title ?? '').trim();
   return {
     input: {
       ownUserId: user.id, ownDid: user.did, groupId: req.groupId, isPersonal: !!group.isPersonal, profile,
-      bounds: req.bounds, scope: req.context, intent: req.intent, mode: req.mode, ttlSeconds: req.ttlSeconds,
+      bounds: req.bounds, scope: req.context, intent: req.intent, ...(renewedTitle ? { title: renewedTitle } : {}), mode: req.mode, ttlSeconds: req.ttlSeconds,
       authorizationId: req.authorizationId, renewal: true,
       hashes: { profile: profileHash, bounds: boundsHash, scope: scopeHash, intent: intentHash, executionContext: ecHash },
       subjectsDisclosed: false, team, as: deps.as,
@@ -1143,7 +1145,7 @@ export async function renewOnPhone(req: RenewRequest, deps: CeremonyDeps): Promi
   if (!previous) refuse('The mandate being extended could not be read on this computer, so it was not sent to your phone.');
   let give: PhoneGive;
   try {
-    give = await deps.grants!.sendToPhone(plan.input, { title: profile.name ?? profile.id, previous });
+    give = await deps.grants!.sendToPhone(plan.input, { title: plan.input.title || (profile.name ?? profile.id), previous });
   } catch (err) { return grantRefused(err); }
   deps.grants!.phoneGives.hold(give.mandateId, {
     give: give as unknown as Record<string, unknown>,
