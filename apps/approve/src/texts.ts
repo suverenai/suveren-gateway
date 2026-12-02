@@ -144,8 +144,8 @@ export const P = liveTexts({
   forgetNote: 'This only clears the app on this phone. Your account and your other devices stay as they are.', // DRAFT
 
   // ─── Requests (read-only) ─────────────────────────────────────────────────────
-  listTitle: 'Waiting for you', // DRAFT
-  listEmpty: 'Nothing is waiting for you.', // DRAFT
+  listTitle: 'Approvals', // the shared Approvals page's title (the gateway's)
+  listEmpty: 'Nothing waiting for you.', // the shared Approvals page's text (the gateway's)
   listRefresh: 'Refresh', // DRAFT
   listLoading: 'Loading...', // DRAFT
   listOpen: 'Open', // DRAFT
@@ -249,7 +249,9 @@ export const P = liveTexts({
   noticeByCode: 'your master code', // DRAFT new (who signed: the master code, not a device)
 
   // ─── Navigation ───────────────────────────────────────────────────────────────
-  navRequests: 'Requests', // DRAFT
+  navRequests: 'Approvals', // the gateway's word (one UI for all devices)
+  navMandates: 'Mandates', // the gateway's word
+  navTickets: 'Tickets', // the gateway's word
   navDevices: 'Devices', // DRAFT
   // Mandates on the phone (stage D3; mockup A1–A6, B2, F2). DRAFT texts.
   giveRowKind: 'Mandate to give', // DRAFT new (mockup A1)

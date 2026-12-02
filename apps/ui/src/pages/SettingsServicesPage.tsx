@@ -10,7 +10,7 @@ import { VersionCard } from '../components/VersionCard';
 import { DeviceKeysCard } from '../components/device/DeviceKeysCard';
 import { AuthorityServerCard } from '../components/AuthorityServerCard';
 import { SimulationLockCard } from '../components/SimulationLockCard';
-import { ObTypeLine, ObFold, ObLock } from '../components/ObjectCard';
+import { ObTypeLine, ObFold, ObLock } from '@suveren/approval-card/components/ObjectCard';
 
 const PROVIDER_CONFIG: Record<string, { provider: string; endpoint: string; models: string[] }> = {
   ollama: {

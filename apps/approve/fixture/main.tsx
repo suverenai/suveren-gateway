@@ -1,6 +1,7 @@
 /**
  * The card-parity page: ?case=<id>&card=gateway|phone. The SAME proposal drawn by the gateway's approval card (ApprovalCard, with a host
- * that answers from memory) or by the phone app's give (GiveCard). Used by e2e/card-parity.spec.ts and to look at the real built UI.
+ * that answers from memory) or by the phone app's give (GiveCard). Also ?page=tickets|mandates|approvals&surface=gateway|phone: the shared
+ * pages through a memory PageHost (fixture/pages.tsx). Used by e2e/card-parity.spec.ts and to look at the real built UI.
  */
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -16,7 +17,7 @@ import { GiveCard, OwnMandates } from '../src/screens/Mandates';
 import { RequestPanel } from '../src/screens/RequestPanel';
 import { PhoneTop } from '../src/screens/PhoneTop';
 import { RequestCard } from '../src/screens/Requests';
-import { AuthCard } from '../../ui/src/pages/AuthorizationsPage';
+import { AuthCard } from '../../../packages/approval-card/src/pages/mandates/MandatesPage';
 import type { GiveItem } from '../src/lib/mandate-give';
 import { CASES, type ParityCase } from './cases';
 
@@ -80,6 +81,7 @@ const noop = () => undefined;
 const wrap = { maxWidth: params.get('max') ? Number(params.get('max')) : 640, margin: '0 auto', ...(params.get('h') ? { height: Number(params.get('h')), display: 'flex', flexDirection: 'column' as const } : {}) };
 
 async function boot() {
+  if (params.get('page')) { await (await import('./pages')).bootPages(); return; }
   if (card === 'phone' || card === 'phone-list' || card === 'phone-panel' || card === 'phone-top' || card === 'action-phone') await import('../src/approve.css');
   const listItem = {
     authorization_id: 'auth-list-1', profile_id: profile.id, path: 'x', title: c.title, sp_status: 'active', frame: { profile: profile.id, ...c.limits },

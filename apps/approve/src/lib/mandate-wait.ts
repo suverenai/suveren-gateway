@@ -33,6 +33,16 @@ export function isOwnMandateProposal(p: ProposalLike, userId: string): boolean {
 }
 
 /**
+ * The proposal id a give may mark as done (badge, notice): the give's id only when that proposal is in the current list AND is an own AI
+ * mandate proposal. A give's proposal id is not authenticated, so an id the list does not hold, or one of another request, proves nothing.
+ */
+export function givenProposalId(proposals: readonly ProposalLike[] | null | undefined, id: string | undefined, userId: string): string | null {
+  if (!id) return null;
+  const pr = proposals?.find((p) => p.id === id);
+  return pr && isOwnMandateProposal(pr, userId) ? id : null;
+}
+
+/**
  * Where an own AI mandate proposal stands while no give for it is here: 'preparing' for the first minute after the SERVER created it (so a
  * tab switch or a restart does not start the minute again) and also no longer than a minute after THIS app first saw it (`firstSeenMs`: a phone
  * whose clock is off never waits longer than that), then 'late'. A createdAt that is not a number counts as late. Null for any other proposal

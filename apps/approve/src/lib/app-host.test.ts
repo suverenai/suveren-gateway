@@ -49,7 +49,8 @@ describe('the phone\'s side of the approval card\'s host seam', () => {
     await expect(d.getProposalRequestContext('p')).rejects.toBeTruthy();
     await expect(d.saveShownSnapshot('p', {} as never)).rejects.toBeTruthy();
     await expect(d.getMyReceiptsPage()).rejects.toBeTruthy();
-    expect(await d.listProfiles()).toEqual([]);
+    // The profile catalog is read from the Authority Server (the Mandates page); without a client there is nothing to invent.
+    await expect(d.listProfiles()).rejects.toBeTruthy();
     expect(await d.getIntegrationManifests()).toEqual({ manifests: [] });
     expect(await d.getAuthorizationUsage('a')).toBeNull();
     expect(phoneHost.useOpenMandateScreen()).toBeNull();

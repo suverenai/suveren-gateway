@@ -3,7 +3,11 @@
 
 /* Full-height layout and the notch / home-bar safe areas of an installed app. */
 .ap-shell { width: 100%; max-width: 40rem; min-height: 100dvh; margin: 0 auto; padding: 0 env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + var(--space-8)) env(safe-area-inset-left); box-sizing: border-box; }
-.ap-shell .ftabs { margin: var(--space-3) var(--space-4) 0; }
+.ap-shell > [data-testid="app-nav"] .ftabs { margin: var(--space-3) var(--space-4) 0; }
+/* The shared Tickets and Mandates pages (.ob-page) sit directly in the shell: the same side room as the device screens. Their own tabs keep the page's rules. */
+.ap-shell > .ob-page { padding: var(--space-4) var(--space-4) 0; }
+/* A row of page tabs shares the phone's width: all four status tabs of Mandates fit, none is cut off at the edge. */
+.ap-shell .ob-page .nav-tabs .nav-tab { flex: 1 1 0; min-width: 0; padding: var(--space-3) var(--space-1); font-size: var(--text-caption); text-align: center; }
 
 /* The theme switch sits top right, inside the safe area. */
 /* The status bar's height. In the installed app (standalone) the bar floats over the page, so the first row never starts closer to the
@@ -42,3 +46,7 @@ body.ap-blank #root { visibility: hidden; }
 .ap-shell .ap-mrow-text .form-hint { margin: 0; }
 /* A long title (a set-up mandate names every area) stays two lines; the whole title is in the row's tooltip and on the end screen. */
 .ap-shell .ap-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* The shared Approvals page (approvals stream): the gateway's page fills the window height and scrolls inside; on the phone the screen scrolls as a whole. */
+.ap-shell .av3-page { height: auto; display: block; }
+.ap-shell .av3-pane-scroll { overflow: visible; }

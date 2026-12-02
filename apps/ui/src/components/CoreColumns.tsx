@@ -30,7 +30,7 @@ import {
   groupAutomatic, mandatesAtWork, nearLimit, matchesTicketFilter, shortTicketId,
 } from '@suveren/approval-card/lib/core-objects';
 import { actionLabel } from '@suveren/approval-card/lib/receipt-summary';
-import { ObTypeLine } from './ObjectCard';
+import { ObTypeLine } from '@suveren/approval-card/components/ObjectCard';
 import { ApprovalRow } from './ApprovalRow';
 import { showMandateLine } from '@suveren/approval-card/lib/area';
 import { Skeleton } from './Skeleton';

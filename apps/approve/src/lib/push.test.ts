@@ -196,6 +196,23 @@ describe('after a list read: what no longer waits', () => {
     expect(await kv.get(DONE_KEY)).toEqual(['a']);
   });
 
+  it('decided on this phone: recorded as done at once (no list read), and a notice naming only done ids is closed', async () => {
+    const closed: string[] = [];
+    const { p } = platform({ permission: 'granted' });
+    p.shownNotices = async () => [
+      { ids: ['a'], close: () => closed.push('only-a') },
+      { ids: ['a', 'b'], close: () => closed.push('a-and-b') },
+    ];
+    const { c, kv } = control(p);
+    await c.decided(['a', '<bad>']);
+    expect(await kv.get(DONE_KEY)).toEqual(['a']);
+    expect(closed).toEqual(['only-a']);
+    await c.decided(['a']);
+    expect(await kv.get(DONE_KEY)).toEqual(['a']);
+    await c.decided(['b']);
+    expect(closed).toEqual(['only-a', 'only-a', 'only-a', 'a-and-b']);
+  });
+
   it('never throws, and a platform without notices only records', async () => {
     const { p } = platform({ permission: 'granted' });
     const { c, kv } = control(p);

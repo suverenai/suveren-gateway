@@ -1,9 +1,7 @@
 import type { ReactNode } from 'react';
-import { SkelArea, SkelBlock } from '@suveren/approval-card/components/LoadGate';
 import { ApprovalCard, type DecideArgs } from '@suveren/approval-card/components/ApprovalCard';
 import type { DecisionKind, DecisionResult } from '@suveren/approval-card/lib/approval-flow';
 import type { ApprovalOutcome } from '@suveren/approval-card/lib/approval-outcome';
-import { ApprovalRow } from '@suveren/approval-card/components/ApprovalRow';
 import type { Proposal } from '@suveren/approval-card/types';
 import { P, blockedText } from '../texts';
 import type { CardCheck } from '../lib/card-checks';
@@ -13,6 +11,10 @@ import type { ChangeItem } from '../lib/change-requests';
 import { changeTitle } from './ChangeCard';
 import type { GiveWait } from '../lib/mandate-wait';
 import { PHONE_CARD } from '../lib/phone-card-choices';
+import { ApprovalsPage } from '@suveren/approval-card/pages/approvals/ApprovalsPage';
+import type { ApprovalsQueueState } from '@suveren/approval-card/pages-host/approvals/host';
+import { PhoneApprovalsProvider, phoneApprovals } from '../lib/page-host/approvals';
+import { liveBoundOrNull } from '../lib/page-host/bound';
 
 const NO_MANIFESTS: never[] = [];
 const NO_TITLES: Record<string, string> = {};
@@ -37,53 +39,70 @@ export interface RequestsScreenProps {
   pushOffer?: { busy?: boolean; error?: string; onOn: () => void; onNotNow: () => void };
   /** Waiting requests that came without a notice (plan 8); 0 or absent shows nothing. */
   missed?: number;
+  /** Mandate titles by authorization id (the request row's mandate line; the Authority Server's `/api/mandates/mine`). */
+  titles?: Record<string, string>;
   /** Mandates given on this phone whose request the server still lists: shown as given (never as an open request) until it stops. */
   givenHere?: number;
 }
 
 export function RequestsScreen(p: RequestsScreenProps) {
+  const waitingCount = p.waitingCount ?? 0;
+  const changes = p.changes ?? [];
+  // The phone keeps all of its request logic (App.tsx hands it in through these props); the shared Approvals page draws it,
+  // as on the gateway: the same title, "Show" menu, count line, rows and empty text.
+  const queue: ApprovalsQueueState = {
+    // The page's list is oldest first (the gateway's order, and the panel's); the phone's own read is newest first.
+    entries: [...(p.proposals ?? [])].sort((a, b) => a.createdAt - b.createdAt).map((pr) => ({ id: pr.id, proposal: pr, route: (pr.pendingApprovers?.length ?? 0) > 0 ? 'approver' as const : 'queue' as const })),
+    // Until the first read answers the list is greyed out; a failed first read shows its message instead.
+    loaded: p.proposals !== null || !!p.error,
+    userId: liveBoundOrNull()?.userId ?? '',
+    loadingLabel: P.listLoading,
+    manifests: NO_MANIFESTS,
+    titles: p.titles ?? NO_TITLES,
+    open: p.onOpen,
+    refresh: p.onRefresh,
+    extras: {
+      top: (
+        <>
+          <p>{P.welcomeReadOnly}</p>
+          {p.error && <Notice kind="error">{p.error}</Notice>}
+          {p.pushOffer && (
+            <div data-testid="push-offer">
+              <Notice kind="info"><strong>{P.pushOfferTitle}</strong> {P.pushOfferBody}</Notice>
+              {p.pushOffer.error && <Notice kind="error">{p.pushOffer.error}</Notice>}
+              <button type="button" className="btn btn-primary btn-full" onClick={p.pushOffer.onOn} disabled={p.pushOffer.busy}>{P.pushTurnOn}</button>
+              <button type="button" className="btn btn-ghost btn-full" onClick={p.pushOffer.onNotNow} disabled={p.pushOffer.busy}>{P.pushNotNow}</button>
+            </div>
+          )}
+          {!!p.missed && <p className="form-hint" data-testid="push-missed">{P.pushMissed(p.missed)}</p>}
+          {p.waiting}
+          {!!p.givenHere && (
+            <div className="dash-rows" data-testid="given-here">
+              {Array.from({ length: p.givenHere }, (_, i) => (
+                <div key={i} className="av3-row"><span className="av3-type"><b>{P.giveSigned}</b><span>{P.giveRowKind}</span></span></div>
+              ))}
+            </div>
+          )}
+        </>
+      ),
+      firstRows: changes.length > 0 ? changes.map((c) => (
+        <ChangeRow key={c.requestId} item={c} nowMs={p.nowMs} onOpen={() => p.onOpenChange?.(c.requestId)} />
+      )) : undefined,
+      // Waiting holds only what needs the person: the empty text shows only when nothing at all is waiting.
+      hideEmpty: waitingCount > 0 || !!p.givenHere || !!p.error,
+      bottom: (
+        <>
+          {p.below}
+          <button type="button" className="btn btn-secondary btn-full" style={{ marginTop: 'var(--space-4)' }} onClick={p.onRefresh}>{P.listRefresh}</button>
+        </>
+      ),
+    },
+  };
   return (
     <div className="device-screen">
-      <h1>{P.listTitle}</h1>
-      <p>{P.welcomeReadOnly}</p>
-      {p.error && <Notice kind="error">{p.error}</Notice>}
-      {/* DEC-98: the list's own rows greyed out while it loads (rows the size of the real ones), never a text that jumps away. */}
-      {p.proposals === null && !p.error && (
-        <SkelArea label={P.listLoading}>
-          <div className="dash-rows" data-testid="request-skeleton">
-            {[0, 1, 2].map(i => <SkelBlock key={i} h="4.25rem" radius="0.75rem" />)}
-          </div>
-        </SkelArea>
-      )}
-      {p.pushOffer && (
-        <div data-testid="push-offer">
-          <Notice kind="info"><strong>{P.pushOfferTitle}</strong> {P.pushOfferBody}</Notice>
-          {p.pushOffer.error && <Notice kind="error">{p.pushOffer.error}</Notice>}
-          <button type="button" className="btn btn-primary btn-full" onClick={p.pushOffer.onOn} disabled={p.pushOffer.busy}>{P.pushTurnOn}</button>
-          <button type="button" className="btn btn-ghost btn-full" onClick={p.pushOffer.onNotNow} disabled={p.pushOffer.busy}>{P.pushNotNow}</button>
-        </div>
-      )}
-      {/* Waiting holds only what needs the person (mockup: rows, else "Nothing is waiting for you." right under the heading). */}
-      {p.proposals !== null && p.proposals.length === 0 && (p.changes ?? []).length === 0 && !(p.waitingCount ?? 0) && !p.givenHere && !p.error && <p className="text-muted" data-testid="list-empty">{P.listEmpty}</p>}
-      {!!p.missed && <p className="form-hint" data-testid="push-missed">{P.pushMissed(p.missed)}</p>}
-      {p.waiting}
-      {!!p.givenHere && (
-        <div className="dash-rows" data-testid="given-here">
-          {Array.from({ length: p.givenHere }, (_, i) => (
-            <div key={i} className="av3-row"><span className="av3-type"><b>{P.giveSigned}</b><span>{P.giveRowKind}</span></span></div>
-          ))}
-        </div>
-      )}
-      <div className="dash-rows" data-testid="request-list">
-        {(p.changes ?? []).map((c) => (
-          <ChangeRow key={c.requestId} item={c} nowMs={p.nowMs} onOpen={() => p.onOpenChange?.(c.requestId)} />
-        ))}
-        {(p.proposals ?? []).map((pr) => (
-          <ApprovalRow key={pr.id} proposal={pr} manifests={NO_MANIFESTS} titles={NO_TITLES} onOpen={() => p.onOpen(pr.id)} />
-        ))}
-      </div>
-      {p.below}
-      <button type="button" className="btn btn-secondary btn-full" style={{ marginTop: 'var(--space-4)' }} onClick={p.onRefresh}>{P.listRefresh}</button>
+      <PhoneApprovalsProvider value={queue}>
+        <ApprovalsPage host={phoneApprovals} />
+      </PhoneApprovalsProvider>
     </div>
   );
 }

@@ -6,7 +6,7 @@ import { spClient } from '../lib/sp-client';
 import { JoinRequestsHost } from '../components/device/JoinHosts';
 import { TeamChangesHost } from '../components/device/TeamChangesHost';
 import { useDeviceChain } from '../lib/use-device-chain';
-import { ObTypeLine, ObFold, useFoldAccordion } from '../components/ObjectCard';
+import { ObTypeLine, ObFold, useFoldAccordion } from '@suveren/approval-card/components/ObjectCard';
 import { TEAM_INVITE, teamInviteCodeOf } from '../lib/team-invite';
 
 interface GroupDetail {

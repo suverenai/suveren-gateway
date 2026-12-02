@@ -184,7 +184,7 @@ describe('the phone screens (both widths use the same markup and the same tokens
     it('says what is loading, what is empty, and that the person decides here', () => {
       // DEC-98: loading is the list's own rows greyed out, named for screen readers; no empty text while it loads.
       const loading = html(<RequestsScreen proposals={null} nowMs={NOW * 1000} onOpen={noop} onRefresh={noop} />);
-      expect(loading).toContain('data-testid="request-skeleton"');
+      expect(loading).toContain('data-testid="approvals-skeleton"');
       expect(loading).toContain(`aria-label="${P.listLoading}"`);
       expect(text(loading)).not.toContain(P.listEmpty);
       const empty = text(html(<RequestsScreen proposals={[]} nowMs={NOW * 1000} onOpen={noop} onRefresh={noop} />));
@@ -195,8 +195,8 @@ describe('the phone screens (both widths use the same markup and the same tokens
     it('"Nothing is waiting for you." sits right under the heading, before "Your mandates"; never when a mandate waits to be given', () => {
       const below = <section data-testid="own-mandates"><h2>{P.mineTitle}</h2></section>;
       const h = html(<RequestsScreen proposals={[]} nowMs={NOW * 1000} onOpen={noop} onRefresh={noop} below={below} />);
-      expect(h.indexOf('data-testid="list-empty"')).toBeGreaterThan(h.indexOf(P.listTitle));
-      expect(h.indexOf('data-testid="list-empty"')).toBeLessThan(h.indexOf('data-testid="own-mandates"'));
+      expect(h.indexOf('data-testid="queue-empty"')).toBeGreaterThan(h.indexOf(P.listTitle));
+      expect(h.indexOf('data-testid="queue-empty"')).toBeLessThan(h.indexOf('data-testid="own-mandates"'));
       const giving = html(<RequestsScreen proposals={[]} nowMs={NOW * 1000} onOpen={noop} onRefresh={noop} waiting={<div data-testid="give-list" />} waitingCount={1} below={below} />);
       // a mandate given on this phone, its request still listed by the server: shown as given, not as an open request, and not "nothing waits"
       const given = text(html(<RequestsScreen proposals={[]} nowMs={NOW * 1000} onOpen={noop} onRefresh={noop} givenHere={1} />));
@@ -204,14 +204,14 @@ describe('the phone screens (both widths use the same markup and the same tokens
       // F7: a request shown as given is not "nothing is waiting"; and when nothing is shown as given, nothing is claimed
       expect(given).not.toContain(P.listEmpty);
       expect(text(html(<RequestsScreen proposals={[]} nowMs={NOW * 1000} onOpen={noop} onRefresh={noop} givenHere={0} />))).toContain(P.listEmpty);
-      expect(giving).not.toContain('data-testid="list-empty"');
+      expect(giving).not.toContain('data-testid="queue-empty"');
       expect(giving.indexOf('data-testid="give-list"')).toBeLessThan(giving.indexOf('data-testid="own-mandates"'));
     });
 
     it('a row is the gateway page\'s row markup, with the action name and its age', () => {
       const m = html(<RequestsScreen proposals={[prop('p1', 'email__send_message')]} nowMs={NOW * 1000} onOpen={noop} onRefresh={noop} />);
       expect(m).toContain('data-testid="approval-row"');
-      expect(m).toContain('dash-rows');
+      expect(m).toContain("av3-rows");
       expect(m).toContain('av3-row');
       expect(text(m)).toContain('Send message');
       expect(text(m)).toContain('Email'); // the gateway row's own area line, from the proposal's profile

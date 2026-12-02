@@ -458,6 +458,8 @@ code {
 @media (max-width: 479px) {
   .page-header { grid-template-columns: minmax(0, 1fr); }
   .page-header > .page-header-actions { grid-column: 1; grid-row: auto; justify-content: flex-start; margin-top: var(--space-2); }
+  /* A host that has no action for this page (the phone's Tickets) leaves the row empty: it takes no room. */
+  .page-header > .page-header-actions:empty { display: none; }
 }
 
 /* Content is ONE column: boxes and cards are at most 760px and sit at the left.

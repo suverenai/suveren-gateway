@@ -7,11 +7,15 @@
  */
 
 import { readRefusal } from '@hap/core/refusal';
+import { mandateRowFromMine } from '@suveren/approval-card/lib/mandate-rows';
+import type { MandateRow } from '@suveren/approval-card/pages-host/mandates/host';
 import { isRetriableRead, unreachableRetry } from './unreachable-retry';
 import { T, textForCode, isDecisionCode } from './device-texts';
 import { queueDomains, mergeProposals } from './my-queue';
 import { checkBody, type CheckSecret } from './check-secret';
 import type { MemberJoinApi, AdminJoinApi, JoinResult, TeamChangesApi, TeamChangesView } from '@suveren/approval-card/mandate-screens';
+import type { TicketHeadlineMaps, ShownSnapshotResponse, LocalAuthorization, SignatureStatus, LocalReceiptEntry, SentArgsCheck, TicketResult } from '@suveren/approval-card/pages-host/tickets/types';
+export type { TicketHeadlineMaps, ShownSnapshotResponse, LocalAuthorization, SignatureStatus, LocalReceiptEntry, SentArgsCheck, TicketResult } from '@suveren/approval-card/pages-host/tickets/types';
 import type { AttachmentPreviewResult } from '@suveren/approval-card/lib/attachment-sealed';
 import type { ProfileSummary, PreviewBody, PreviewVersionInfo, PreviewReadOutcome, ToolDisplayHints, CheckStatus, CheckResult, PreviewReadSection, PreviewResponse, OutcomeResponse, RequestChainItem, RequestResult, HistoryItem, ConnectorHistoryMatch, HistoryResult, RequestContextResponse, ShownSnapshotPayload, ShownHashEntry, ShownHashes, AuthTemplate, ModeOptionDecl, SignInGroup, IntegrationManifest, GateContentEntry, EnrichedAuthorizationEntry, ProposalOutcome, ProposalContentWire, NoteEncryptedWire, Proposal, CumulativeUsageEntry, ExecutionReceipt, ReceiptPage, CapKind, ProfileConfig } from '@suveren/approval-card/types';
 
@@ -27,14 +31,6 @@ export type { ProfileSummary, PreviewBody, PreviewVersionInfo, PreviewReadOutcom
  * `supported-versions.test.ts`.
  */
 export const SUPPORTED_PROTOCOL_VERSIONS: readonly string[] = ['0.8', '0.7'];
-
-/** Ticket headline values from this gateway's own archive, keyed by ticket id (UI spec §13.4). */
-export interface TicketHeadlineMaps {
-  /** Automatic tickets: what this gateway sent. */
-  automatic: Record<string, Record<string, unknown>>;
-  /** Review-path tickets: the approved toolArgs archived when this gateway executed them. */
-  approved: Record<string, Record<string, unknown>>;
-}
 
 export interface SPUser {
   id: string;
@@ -118,38 +114,11 @@ export interface AttestResponse {
 }
 
 
-/**
- * Earliest expiry of a mandate row. The AS sends the per-domain entries as
- * `mandates` since v0.7 (`/api/mandates/mine`); older AS builds sent
- * `attestations`. Reading only the old name left every mandate without an
- * expiry: no "Valid" row, no "expiring soon", expired ones counted active.
- */
-export function expiryOf(entries: unknown): { earliest_expiry: string | null; remaining_seconds: number | null } {
-  const list = Array.isArray(entries) ? (entries as Array<{ expiresAt?: unknown }>).map(e => e?.expiresAt).filter((x): x is number => typeof x === 'number') : [];
-  if (list.length === 0) return { earliest_expiry: null, remaining_seconds: null };
-  const min = Math.min(...list);
-  return { earliest_expiry: new Date(min * 1000).toISOString(), remaining_seconds: Math.max(0, min - Math.floor(Date.now() / 1000)) };
-}
+/** Earliest expiry of a mandate row (moved to the shared package with the Mandates page; re-exported here). */
+export { expiryOf } from '@suveren/approval-card/lib/mandate-rows';
 
-export interface PendingItem {
-  authorization_id: string;
-  profile_id: string;
-  path: string;
-  title: string | null;
-  sp_status: string | null;
-  frame: Record<string, string | number>;
-  required_domains: string[];
-  attested_domains: string[];
-  missing_domains: string[];
-  deferred_commitment_domains: string[];
-  created_at: string;
-  earliest_expiry: string | null;
-  remaining_seconds: number | null;
-  /** Phase 6: frozen approver list at authority creation time. */
-  approvers_frozen: string[];
-  /** Phase 6: true when authority was created above a team cap. */
-  above_cap: boolean;
-}
+/** A row of the Mandates list (the shared page's `MandateRow`). */
+export type PendingItem = MandateRow;
 
 export interface AttestationsResult {
   authorization_id: string;
@@ -222,20 +191,6 @@ export interface DenialRecord {
 
 
 
-// ─── AU10 §8.4 — "What you saw" snapshot ───────────────────────────────────
-
-
-/** `GET /proposal-status/:id/shown-snapshot` — the ticket view's "What you saw". */
-export type ShownSnapshotResponse =
-  | { status: 'off_device' }
-  | { status: 'ok'; snapshot: ShownSnapshotPayload; shownHash: string; storedAt: number; verifiedLocally: boolean };
-
-
-
-
-
-
-
 export interface McpIntegrationStatus {
   id: string;
   name: string;
@@ -283,69 +238,6 @@ export interface IdentityDisclosure {
 
 
 
-
-
-/**
- * Per-grant values held locally (never at the Authority Server, which has
- * only their hashes). `archived` distinguishes the durable evidence copy from
- * the live gate store.
- */
-export interface LocalAuthorization {
-  authorizationId: string;
-  profileId?: string;
-  boundsHash?: string;
-  contextHash?: string;
-  bounds?: Record<string, string | number>;
-  context?: Record<string, string | number>;
-  intent?: string;
-  archived: boolean;
-}
-
-/**
- * Whether a receipt's Ed25519 signature checked out ON THIS MACHINE, against
- * the issuer key archived when it was issued.
- *
- * `unverifiable` (no archived key) is kept distinct from `invalid` (the check
- * ran and failed): showing "no key" as a failure would cry tamper, and showing
- * a failure as "no key" would hide one.
- */
-export type SignatureStatus = 'valid' | 'valid-legacy' | 'invalid' | 'unverifiable';
-
-/** One receipt-archive entry: the signed receipt as issued, plus its grant. */
-export interface LocalReceiptEntry {
-  entry: {
-    archivedAt: number;
-    authorizationId: string;
-    asUrl: string;
-    asPublicKey?: string;
-    receipt: Record<string, unknown>;
-    proposal?: Record<string, unknown>;
-    boundContent?: Record<string, unknown> | string;
-    /** Automatic path (UI spec §14) — exactly the args this gateway executed. */
-    sentArgs?: Record<string, unknown>;
-    /** Set instead of `sentArgs` when they were too large to keep. */
-    sentArgsOmitted?: 'too_large';
-  };
-  authorization: LocalAuthorization | null;
-  signature: SignatureStatus;
-  /**
-   * The archived args (sentArgs, or an approved ticket's proposal.toolArgs)
-   * checked by the gateway against the hash in its own execution journal —
-   * "matches what this gateway executed". Absent from an older control plane.
-   */
-  sentArgsCheck?: SentArgsCheck;
-  /** What the tool answered (§14.2), kept on this device; null when not kept. */
-  result?: TicketResult | null;
-}
-
-export type SentArgsCheck = 'match' | 'mismatch' | 'unchecked';
-
-export interface TicketResult {
-  ok: boolean;
-  text: string;
-  structuredContent?: Record<string, unknown>;
-  truncated?: boolean;
-}
 
 
 // ─── Report (evidence-backed reports) ───────────────────────────────────────
@@ -945,25 +837,8 @@ class SPClient {
     const res = await this.fetch(`/api/mandates/mine${qs}`);
     if (!res.ok) throw new Error(`Failed to fetch attestations: ${res.status}`);
     const data = await res.json();
-    // Normalize mine response to PendingItem shape
-    return (data.mandates ?? []).map((a: Record<string, unknown>) => ({
-      authorization_id: a.authorization_id,
-      profile_id: a.profileId,
-      path: a.path,
-      title: a.title ?? null,
-      sp_status: (a.status as string) ?? null,
-      frame: a.bounds ?? a.frame ?? {},
-      required_domains: a.requiredDomains ?? [],
-      attested_domains: a.attestedDomains ?? [],
-      missing_domains: (a.requiredDomains as string[] ?? []).filter(
-        (d: string) => !(a.attestedDomains as string[] ?? []).includes(d)
-      ),
-      deferred_commitment_domains: a.deferredCommitmentDomains ?? [],
-      approvers_frozen: (a.approversFrozen as string[]) ?? [],
-      above_cap: (a.aboveCap as boolean) ?? false,
-      created_at: a.createdAt ? new Date((a.createdAt as number) * 1000).toISOString() : '',
-      ...expiryOf(a.mandates ?? a.attestations),
-    }));
+    // Normalize mine response to PendingItem shape (one mapping for the gateway page and the phone).
+    return (data.mandates ?? []).map((a: Record<string, unknown>) => mandateRowFromMine(a));
   }
 
   /**

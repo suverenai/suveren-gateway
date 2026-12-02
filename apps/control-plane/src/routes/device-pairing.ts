@@ -3,6 +3,7 @@
  * behind SUVEREN_DEVICE_KEYS=on, on a vault that has an unlock password:
  *
  *   GET  /auth/device/devices                 the devices of this account, from the chain this computer verified
+ *   GET  /auth/device/decided-on-phone/:id    { onPhone }: a decision on the proposal that verifies against this account's chain, made on a phone
  *   GET  /auth/device/pairing/status          the pairing in progress (the mailbox is looked at once) or { flow: 'none' }
  *   GET  /auth/device/pairing/app-origin      where the phone app is opened, held by the gateway: { ok, appOrigin? } (absent when it has none)
  *   POST /auth/device/pairing/admit/start     "Add a phone": the QR of an admitter (shown_by: admitter)
@@ -57,6 +58,8 @@ export function createDevicePairingRouter(deps: DevicePairingRouterDeps): Router
   const body = (req: Request): Record<string, unknown> => (req.body && typeof req.body === 'object' ? req.body as Record<string, unknown> : {});
 
   api.get('/devices', run(async (_req, res) => { res.json({ ok: true, ...(await pairing.devices()) }); }));
+  // Whether the person approved a proposal on their phone: only a device decision that verifies against their own chain counts.
+  api.get('/decided-on-phone/:proposalId', run(async (req, res) => { res.json({ ok: true, ...(await pairing.decidedOnPhone(req.params.proposalId)) }); }));
   api.get('/pairing/status', run(async (_req, res) => { res.json({ ok: true, view: await pairing.status() }); }));
   api.get('/pairing/app-origin', run(async (_req, res) => { const appOrigin = await pairing.appOrigin(); res.json({ ok: true, ...(appOrigin ? { appOrigin } : {}) }); }));
   api.post('/pairing/admit/start', run(async (_req, res) => { res.json({ ok: true, view: await pairing.admitStart() }); }));

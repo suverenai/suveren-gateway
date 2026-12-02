@@ -208,6 +208,28 @@ export class PushControl {
     }
   }
 
+  /**
+   * The person decided, or gave a mandate for, these requests on this phone: recorded as done at once (the worker leaves them
+   * out of the next notice's count) and a notice still shown whose requests are all done is closed. It does not wait for the
+   * Authority Server: after a give it still lists the request as pending until the computer picked the mandate up, and after
+   * an approval until the ticket (seen live 0.50.0: icon said 2, one waited). Never throws; only ids, no content.
+   */
+  async decided(ids: ReadonlyArray<string>): Promise<void> {
+    try {
+      const mine = ids.filter((id) => /^[A-Za-z0-9_-]{1,128}$/.test(id));
+      if (mine.length === 0) return;
+      const done = (await this.d.kv.get<string[]>(DONE_KEY)) ?? [];
+      const known = new Set(done);
+      const add = [...new Set(mine)].filter((id) => !known.has(id));
+      if (add.length) await this.d.kv.set(DONE_KEY, [...done, ...add].slice(-SEEN_MAX));
+      const all = new Set([...known, ...mine]);
+      const shown = this.d.platform.supported() && this.d.platform.shownNotices ? await this.d.platform.shownNotices(WAITING_TAG) : [];
+      for (const n of shown) if (n.ids.length > 0 && n.ids.every((id) => all.has(id))) n.close();
+    } catch {
+      // the next list read settles it
+    }
+  }
+
   async offerDismissed(): Promise<boolean> {
     return (await this.d.kv.get(DISMISSED_KEY)) === true;
   }

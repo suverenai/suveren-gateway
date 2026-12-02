@@ -6,7 +6,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { useState } from 'react';
 import { render, screen, cleanup, act, waitFor, fireEvent } from '@testing-library/react';
-import { Home } from './App';
+import { Home, type HomeTab } from './App';
 import { appWorld, REQUEST_ID, type AppWorld } from './lib/app-world';
 
 // Node's own (experimental) localStorage shadows jsdom's and has no methods without a file: a plain in-memory one, set before any import.
@@ -18,7 +18,7 @@ vi.hoisted(() => {
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function Host({ w, onEnded }: { w: AppWorld; onEnded?: () => void }) {
-  const [tab, setTab] = useState<'requests' | 'devices' | 'admit'>('requests');
+  const [tab, setTab] = useState<HomeTab>('requests');
   return <Home rt={w.appRt} tab={tab} setTab={setTab} persistent={true} updated={false} onEnded={onEnded ?? (() => undefined)} onRemovedSelf={() => undefined} openRequest={null} onOpened={() => undefined} />;
 }
 const tid = (id: string) => screen.queryByTestId(id);
@@ -176,5 +176,32 @@ describe('the request is closed as replaced only once the computer\'s receipt wa
     await waitFor(() => expect(closes(read)).toBe(1), OPT);
     await act(async () => { await sleep(500); });
     expect(closes(read)).toBe(1);
+  });
+});
+
+describe('a mandate given on this phone is no longer counted by the notice or the icon (0.50.0: icon said 2, one waited)', () => {
+  it('the proposal id is recorded as done the moment the grant is posted, before the Authority Server stops listing it', async () => {
+    const w = await appWorld();
+    w.addMandateProposal('prop_mand0001');
+    await w.prepareGive({ mandateId: 'mandate-g-0001', proposalId: 'prop_mand0001' });
+    render(<Host w={w} />);
+    await showGive();
+    expect(await w.rt.kv.get('push:done')).toBeUndefined();
+    fireEvent.click(screen.getByTestId('btn-give'));
+    await waitFor(() => expect(w.as.postedGrants).toHaveLength(1), OPT);
+    await waitFor(async () => expect(await w.rt.kv.get('push:done')).toContain('prop_mand0001'), OPT);
+  });
+
+  // A give's proposal id is not authenticated: a give may name any id. Only an own AI mandate proposal of the CURRENT list is recorded.
+  it('a give naming an ordinary request of the list (not an AI mandate proposal) marks nothing as done', async () => {
+    const w = await appWorld();
+    w.addMandateProposal('prop_mand0001');
+    await w.prepareGive({ mandateId: 'mandate-g-0001', proposalId: REQUEST_ID });
+    render(<Host w={w} />);
+    await showGive();
+    fireEvent.click(screen.getByTestId('btn-give'));
+    await waitFor(() => expect(w.as.postedGrants).toHaveLength(1), OPT);
+    await act(async () => { await sleep(1500); });
+    expect(await w.rt.kv.get('push:done')).toBeUndefined();
   });
 });

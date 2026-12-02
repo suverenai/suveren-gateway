@@ -4,7 +4,7 @@
  * callers decide WHETHER to render it (see lib/policy-lock.ts's
  * `isPolicyLocked`) — this component never reads policy state itself.
  */
-import { ObLock } from './ObjectCard';
+import { ObLock } from '@suveren/approval-card/components/ObjectCard';
 
 export function LockedByItBadge({ title }: { title?: string }) {
   return (
