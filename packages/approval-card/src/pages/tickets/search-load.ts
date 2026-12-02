@@ -42,15 +42,12 @@ export function searchState(i: SearchInput): SearchState {
   return 'searching';
 }
 
-// DRAFT (owner has not approved any of these; alternatives under each)
+// The words while searching older tickets. Approved by the owner 2026-12-02.
 export const SEARCH_TEXTS = {
-  // 1 "Searching older tickets…"  2 "Looking through older tickets…"  3 "Searching all tickets…"
-  searching: 'Searching older tickets…', // DRAFT
-  // 1 "Searched the newest 5,000 tickets. Older ones are not included."  2 "Stopped after 5,000 tickets. Older ones are not searched."
-  // 3 "Only the newest 5,000 tickets were searched."
-  capped: `Searched the newest ${(SEARCH_MAX_PAGES * SEARCH_PAGE_SIZE).toLocaleString('en')} tickets. Older ones are not included.`, // DRAFT
-  // Count while older tickets are not loaded and a filter is on: 1 "31 of the newest 200 tickets"  2 "31 found in the newest 200"  3 "31 of 200 loaded"
-  countPartial: (shown: number, loaded: number) => `${shown} of the newest ${loaded} tickets`, // DRAFT
+  searching: 'Searching older tickets…', // approved 2026-12-02
+  capped: `Searched the newest ${(SEARCH_MAX_PAGES * SEARCH_PAGE_SIZE).toLocaleString('en')} tickets. Older ones are not included.`, // approved 2026-12-02
+  // Count while older tickets are not loaded and a filter is on.
+  countPartial: (shown: number, loaded: number) => `${shown} of the newest ${loaded} tickets`, // approved 2026-12-02
 } as const;
 
 /** The line above the list. "31 of 200 tickets" read as if there were only 200: while older ones are unread it says "newest". */
