@@ -17,6 +17,8 @@ interface Props {
   selected: string | null;
   onSelect: (shortId: string | null) => void;
   totalCount: number;
+  /** "All" shows as chosen only when nothing else narrows the list either (a page with a second filter passes false then). */
+  allSelected?: boolean;
 }
 
 /**
@@ -24,7 +26,7 @@ interface Props {
  * quiet count — same `.ftab` pill the Tickets page's Automatic/Approved/All
  * tabs already use: thin outline, 2px border + bold when selected.
  */
-export function AreaFilterPills({ areas, selected, onSelect, totalCount }: Props) {
+export function AreaFilterPills({ areas, selected, onSelect, totalCount, allSelected = true }: Props) {
   if (areas.length < 2) return null;
   return (
     <div className="ftabs" role="tablist" aria-label="Which area" data-testid="area-filter">
@@ -32,7 +34,7 @@ export function AreaFilterPills({ areas, selected, onSelect, totalCount }: Props
         type="button"
         role="tab"
         className="ftab"
-        aria-selected={selected === null}
+        aria-selected={selected === null && allSelected}
         onClick={() => onSelect(null)}
       >
         All <span className="n">{totalCount}</span>

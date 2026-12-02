@@ -110,6 +110,7 @@ export function ReceiptCard({
   const foldsRef = useFoldAccordion<HTMLDivElement>();
   const mandateName = grantTitle || profileVersionLabel(receipt.profileId);
   const when = ticketTime(receipt.timestamp, now);
+  const whenLine = ticketTime(receipt.timestamp, now, undefined, { dropToday: true });
   const shortId = shortTicketId(receipt.id);
 
   return (
@@ -121,13 +122,11 @@ export function ReceiptCard({
       <button type="button" className="ob-head ticket-obj-head" aria-expanded={open} onClick={() => setOpen(o => !o)}>
         {quiet && !open && <span className="ticket-row-time">{when}</span>}
         <ObTypeLine
-          tag="Ticket"
+          areaTag={area}
           profileId={receipt.profileId}
           className="obj-line"
           parts={[
-            area,
-            `via ${system}`,
-            when,
+            whenLine,
             <span className="ob-st" key="st">{wasReviewed(receipt) ? 'Approved' : 'Automatic'}</span>,
             testSetup ? 'Test setup' : null,
             isNew ? <span className="ob-st ob-st-new" key="new" aria-label="new since your last visit">New</span> : null,
@@ -162,6 +161,8 @@ export function ReceiptCard({
 
       {open && (
         <div ref={foldsRef} className="ob-open">
+          {/* The connector shows only here, not on the list card. */}
+          <p className="ob-quiet" data-testid="ticket-connector">via {system}</p>
           {/* "What was sent" FIRST — sealed in the ticket (grey lock tile), or recorded by
               this gateway (open, no tile), then Result as a fold (UI spec §14, §18.3). */}
           {detailsOnComputer
@@ -176,10 +177,10 @@ export function ReceiptCard({
 
           <ObFold title="Mandate" summary={[mandateName, usage].filter(Boolean).join(' · ')} testId="ticket-mandate">
             {/* On the computer the name, values and intent come from its own archive; the phone has none of that. */}
-            {(!detailsOnComputer || usage) && (
+            {!detailsOnComputer && (
               <p className="ob-lbl">
-                {detailsOnComputer ? '' : intent || allowed ? 'Name, allowed values and intent: from this device.' : 'Name: from this device.'}
-                {usage ? `${detailsOnComputer ? '' : ' '}Use: sealed in the ticket.` : ''}
+                {intent || allowed ? 'Name, allowed values and intent: from this device.' : 'Name: from this device.'}
+                {usage ? ' Use: sealed in the ticket.' : ''}
               </p>
             )}
             <dl className="ob-kv receipt-rows">
@@ -210,7 +211,8 @@ export function ReceiptCard({
           </ObFold>
 
           <ObFold title="Technical details" summary={`ticket ${shortId} · ${formatDate(receipt.timestamp)}`} testId="ticket-technical">
-            <p className="ob-lbl">Read from the signed ticket.</p>
+            {/* The phone checks no ticket signature (it holds only the Authority Server's list): it does not claim one. */}
+            {!detailsOnComputer && <p className="ob-lbl">Read from the signed ticket.</p>}
             <dl className="ob-kv">
               <dt>Ticket</dt><dd className="ob-mono">{receipt.id}</dd>
               <dt>Issued</dt><dd className="receipt-when">{formatDate(receipt.timestamp)}</dd>

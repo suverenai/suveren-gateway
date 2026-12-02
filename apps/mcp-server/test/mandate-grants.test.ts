@@ -683,6 +683,15 @@ describe('the owner is not the Authority Server\'s to name (a rogue server\'s ow
 });
 
 describe('revoke rows, versions per mandate, the answer asked for, the group, the profile', () => {
+  it('a verified revoke that names another authorization of the mandate does not end this one', async () => {
+    const w = await world();
+    const v1 = w.as.grants.get(MANDATE_ID)![0];
+    const other = await grantFor(w.owner, w.payload, { op: 'revoke', version: 1, authorization: 'authz_00000000-0000-4000-8000-0000000000ff' });
+    w.as.grants.set(MANDATE_ID, [v1, other]);
+    expect((await w.cache.syncAuthorization(AUTHZ))?.authorizationId).toBe(AUTHZ);
+    expect(w.grantStore.get(MANDATE_ID)).toMatchObject({ revoked: false });
+  });
+
   it('a revoke row that does not verify is ignored (neither refuses nor is honoured); a verified one is recorded and final', async () => {
     const w = await world();
     const v1 = w.as.grants.get(MANDATE_ID)![0];

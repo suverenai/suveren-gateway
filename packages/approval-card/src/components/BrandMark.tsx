@@ -40,13 +40,13 @@ export function BrandMark({ size = 20 }: { size?: number }) {
   );
 }
 
-/** The brand row of a header: the mark, "Suveren", and the small black badge that says which app this is. The gateway page and the phone app draw the same row. */
-export function BrandRow({ badge }: { badge: string }) {
+/** The brand row of a header: the mark, "Suveren", and, when given, the small black badge that says which app this is. The gateway page and the phone app draw the same row. */
+export function BrandRow({ badge }: { badge?: string }) {
   return (
     <div className="logo-group">
       <BrandMark size={20} />
       <span className="logo">Suveren</span>
-      <span className="version-badge">{badge}</span>
+      {badge && <span className="version-badge">{badge}</span>}
     </div>
   );
 }

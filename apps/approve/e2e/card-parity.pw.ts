@@ -233,7 +233,7 @@ for (const width of [320, 375, 390]) {
   }
 }
 
-// The phone's header: the brand row (mark, "Suveren", the black "Approvals" badge) on the first line, the page title on its own line below,
+// The phone's header: the brand row (mark, "Suveren", the black "Phone" badge) on the first line, the page title on its own line below,
 // the theme switch / pager / menu / close at the right, and all of it inside the screen.
 for (const width of [320, 375, 390]) {
   for (const theme of ['light', 'dark'] as const) {
@@ -244,7 +244,7 @@ for (const width of [320, 375, 390]) {
         await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
         await page.waitForSelector('.logo-group');
         await expect(page.locator('.logo-group .logo')).toHaveText('Suveren');
-        await expect(page.locator('.logo-group .version-badge')).toHaveText('Approvals');
+        await expect(page.locator('.logo-group .version-badge')).toHaveText('Phone');
         expect(await page.locator('.logo-group svg').count()).toBe(1);
         const brand = (await page.locator('.logo-group').boundingBox())!;
         const title = (await page.locator(view === 'phone-top' ? 'h1' : '.apr-title').boundingBox())!;

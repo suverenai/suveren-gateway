@@ -3,9 +3,13 @@
 
 /* Full-height layout and the notch / home-bar safe areas of an installed app. */
 .ap-shell { width: 100%; max-width: 40rem; min-height: 100dvh; margin: 0 auto; padding: 0 env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + var(--space-8)) env(safe-area-inset-left); box-sizing: border-box; }
-.ap-shell > [data-testid="app-nav"] .ftabs { margin: var(--space-3) var(--space-4) 0; }
+.ap-shell { background: var(--bg-sunken); }
+/* The brand row and the four app tabs are white (--bg-elevated, the gateway sidebar's token); the white runs up under the status bar. Everything below sits on the gateway's content grey. */
+.ap-shell > [data-testid="app-nav"] { background: var(--bg-elevated); border-bottom: 1px solid var(--border); padding: 0 var(--space-4) var(--space-2); }
+.ap-shell > [data-testid="app-nav"] .ftabs { margin: 0; padding-bottom: 0; border-bottom: 0; flex-wrap: nowrap; }
+.ap-shell > [data-testid="app-nav"] .ftab { flex: 1 1 auto; justify-content: center; white-space: nowrap; padding-inline: var(--space-2); }
 /* The shared Tickets and Mandates pages (.ob-page) sit directly in the shell: the same side room as the device screens. Their own tabs keep the page's rules. */
-.ap-shell > .ob-page { padding: var(--space-4) var(--space-4) 0; }
+.ap-shell > .ob-page { padding: var(--space-2) var(--space-4) 0; }
 /* A row of page tabs shares the phone's width: all four status tabs of Mandates fit, none is cut off at the edge. */
 .ap-shell .ob-page .nav-tabs .nav-tab { flex: 1 1 0; min-width: 0; padding: var(--space-3) var(--space-1); font-size: var(--text-caption); text-align: center; }
 
@@ -14,7 +18,7 @@
    top than a status bar is high, even where the system reports a smaller inset. Both the top bar and the full-screen panel use it. */
 :root { --ap-inset-top: env(safe-area-inset-top); }
 @media (display-mode: standalone) { :root { --ap-inset-top: max(env(safe-area-inset-top), 2.75rem); } }
-.ap-top { display: flex; justify-content: space-between; align-items: center; padding: calc(var(--ap-inset-top) + var(--space-2)) calc(env(safe-area-inset-right) + var(--space-3)) 0 var(--space-3); }
+.ap-top { display: flex; justify-content: space-between; align-items: center; background: var(--bg-elevated); padding: calc(var(--ap-inset-top) + var(--space-1)) calc(env(safe-area-inset-right) + var(--space-4)) var(--space-2) var(--space-4); }
 
 /* Scanning. On an iPhone the preview can stay black: the frame and the line under it carry the screen. */
 .ap-scan { position: relative; width: 100%; aspect-ratio: 1 / 1; max-width: 22rem; margin: var(--space-4) auto; border: 2px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-sunken); overflow: hidden; }
@@ -39,7 +43,7 @@ body.ap-blank #root { visibility: hidden; }
 
 /* The list screen (mockup phone-d3-live.html, ".scr"): the gateway's device screen, with the phone's tighter top and the mockup's heading
    sizes; "Your mandates" is a section heading, smaller than the screen's "Waiting for you". */
-.ap-shell .device-screen { padding-top: var(--space-4); }
+.ap-shell .device-screen { padding-top: var(--space-2); }
 .ap-shell .device-screen .ap-h2 { font-size: var(--text-body); font-weight: 700; margin: var(--space-6) 0 var(--space-2); }
 .ap-shell .ap-mrow { display: flex; align-items: center; gap: var(--space-3); }
 .ap-shell .ap-mrow-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
@@ -50,3 +54,9 @@ body.ap-blank #root { visibility: hidden; }
 /* The shared Approvals page (approvals stream): the gateway's page fills the window height and scrolls inside; on the phone the screen scrolls as a whole. */
 .ap-shell .av3-page { height: auto; display: block; }
 .ap-shell .av3-pane-scroll { overflow: visible; }
+
+/* No title and no subtitle on the phone: the selected app tab names the page. The heading stays for screen readers. */
+.ap-shell .ob-page .page-header, .ap-shell .av3-page > .page-header .page-title { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; overflow: hidden; clip-path: inset(50%); }
+.ap-shell .av3-page > .page-header { min-height: 0; margin-bottom: var(--space-2); }
+/* The status tabs of Mandates share the width (rule above): nothing is cut off, so no fade. */
+.ap-shell .ob-page .nav-tabs { padding-right: 0; -webkit-mask-image: none; mask-image: none; }

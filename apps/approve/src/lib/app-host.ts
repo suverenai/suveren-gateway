@@ -13,6 +13,7 @@
  */
 import { createElement, type ReactNode } from 'react';
 import { configureApprovalHost, type ApprovalHost, type SealedWire } from '@suveren/approval-card/host';
+import { setExactAreaNames } from '@suveren/approval-card/lib/area';
 import type { ProfileSummary } from '@suveren/approval-card/types';
 import type { DeviceKeyStore } from './key-store';
 import type { ProposalReader } from './proposals';
@@ -107,5 +108,7 @@ export const phoneHost: ApprovalHost = {
 
 /** Call once, before the first render. */
 export function configurePhoneHost(): void {
+  // A ticket's profile id is the Authority Server's: an area is named only when the checked catalog has that exact id.
+  setExactAreaNames(true);
   configureApprovalHost(phoneHost);
 }

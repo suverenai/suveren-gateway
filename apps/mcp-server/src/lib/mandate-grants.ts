@@ -258,6 +258,8 @@ async function oneBlob(
     const fixed = new Set(GRANT_FIXED_MEMBERS);
     const fields: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(g)) if (!fixed.has(k)) fields[k] = v;
+    // A revoke ends this authorization only when it names it.
+    if (fields.authorization_id !== i.authorizationId) continue;
     try {
       const verified = await dk.verifyGrant({ grant: r.grant, sig: r.sig, check: r.check ?? undefined }, {
         chain: chain.state, mandateFields: fields, expect: { ops: ['revoke'], mandate_id: mandateId, mandate_version: r.mandate_version },

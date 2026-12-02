@@ -245,9 +245,6 @@ export function AuthCard({
     manifests: manifests as SourceManifestLike[],
   });
 
-  const since = item.created_at
-    ? `since ${new Date(item.created_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
-    : null;
   const expiredOn = status === 'expired' ? statusTimestamp(item, status) : null;
   const foldsRef = useFoldAccordion<HTMLDivElement>();
   // Opening a card closes the one above it, so the list moves up and the new
@@ -268,13 +265,13 @@ export function AuthCard({
     >
       <button type="button" className="ob-head" aria-expanded={isExpanded} onClick={() => onExpand(item)}>
         <ObTypeLine
-          tag="Mandate"
+          areaTag={area}
           badge={<ModeBadge mode={commitmentMode} />}
           profileId={item.profile_id}
           parts={[
-            area,
-            since,
-            <span className="ob-st" key="st">{status.charAt(0).toUpperCase() + status.slice(1)}{expiredOn ? ` ${new Date(expiredOn.iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : ''}</span>,
+            'Mandate',
+            // "Active" is the normal state and says nothing; every other state is information and stays.
+            status === 'active' ? null : <span className="ob-st" key="st">{status === 'revoked' && item.end_reported_only ? MANDATES_TEXT.endReported : status.charAt(0).toUpperCase() + status.slice(1)}{expiredOn ? ` ${new Date(expiredOn.iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : ''}</span>,
             needsReapproval ? <span className="ob-st" key="re" title="The Authority Server no longer accepts mandates signed under this protocol version (since v0.8 every mandate is signed again). Sign it again to keep using it.">Sign again</span> : null,
             identity.testSetup ? 'Test setup' : null,
           ]}
@@ -335,15 +332,15 @@ export function AuthCard({
             </div>
             <dl className="ob-kv ob-part">
               <dt>Commitment</dt><dd>{commitmentMode === 'review' ? COMMITMENT_REVIEW.title : COMMITMENT_AUTOMATIC.title}</dd>
-              {(item.earliest_expiry || status === 'revoked') && (
+              {(item.earliest_expiry || (status === 'revoked' && !item.end_reported_only)) && (
                 <>
                   <dt>Valid</dt>
                   <dd>
-                    {status === 'revoked'
+                    {status === 'revoked' && !item.end_reported_only
                       ? 'revoked'
                       : status === 'expired'
                         ? `until ${new Date(item.earliest_expiry!).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} — expired`
-                        : `until ${new Date(item.earliest_expiry!).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}, or until you revoke it`}
+                        : `until ${new Date(item.earliest_expiry!).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}${item.end_reported_only ? '' : ', or until you revoke it'}`}
                   </dd>
                 </>
               )}
@@ -558,15 +555,13 @@ function MandateLimits({ item, manifests, boundsEntries, limitLines, limitLabel,
 }
 
 /**
- * The link to the tickets page. The gateway page: a plain link to /tickets, as it always was. The phone has no address bar: the
- * tickets page of its own opens through the host's navigation, filtered to this mandate.
+ * The link to the tickets page. The gateway page: a plain link to /tickets, as it always was. The phone has no address bar and its tickets
+ * page cannot open filtered to one mandate: there the text stands without a link.
  */
 function TicketsLink({ mandateId, children }: { mandateId: string; children: ReactNode }) {
   const host = approvalHost();
-  const route = pageHost().useRoute();
-  if (pageHost().surface === 'phone') {
-    return <button type="button" className="ob-link-strong" onClick={() => route.navigate(`/tickets?mandate=${encodeURIComponent(mandateId)}`)}>{children}</button>;
-  }
+  // The phone's own tickets page cannot open filtered to one mandate: no link there, the text stands (an inert button would look like one).
+  if (pageHost().surface === 'phone') return <>{children}</>;
   return <host.Link to="/tickets" className="ob-link-strong">{children}</host.Link>;
 }
 
@@ -603,7 +598,7 @@ function MandateTickets({ item, manifests }: { item: PendingItem; manifests: Int
     : `${mine.length} recent${today > 0 ? ` · ${today} today` : ''}`;
   return (
     <ObFold title="Tickets under this mandate" summary={summary} testId="mandate-tickets">
-      <p className="ob-lbl">From the latest tickets signed on this account.</p>
+      {pageHost().surface !== 'phone' && <p className="ob-lbl">From the latest tickets signed on this account.</p>}
       {res.state === 'failed' && (pageHost().surface === 'phone'
         ? <p data-testid="mandate-tickets-absent">{MANDATES_TEXT.detailsOnComputer}</p>
         : <p>Tickets could not be loaded. Try again shortly.</p>)}
@@ -614,7 +609,7 @@ function MandateTickets({ item, manifests }: { item: PendingItem; manifests: Int
           <span className="ob-quiet-inline"> · {ticketTime(r.timestamp, Date.now())}</span>
         </p>
       ))}
-      {mine.length > 0 && <p><TicketsLink mandateId={item.authorization_id}>All tickets ›</TicketsLink></p>}
+      {mine.length > 0 && pageHost().surface !== 'phone' && <p><TicketsLink mandateId={item.authorization_id}>All tickets ›</TicketsLink></p>}
     </ObFold>
   );
 }
@@ -1062,10 +1057,11 @@ export function MandatesPage() {
           <AreaFilterPills
             areas={areaOptions}
             selected={profileFilter}
-            onSelect={setProfileFilter}
+            onSelect={(shortId) => { setProfileFilter(shortId); if (shortId === null) setModeFilter(null); }}
+            allSelected={modeFilter === null}
             totalCount={inTab}
           />
-          <div className="ftabs" role="tablist" aria-label="Which mode">
+          <div className="ftabs ftabs-mode" role="tablist" aria-label="Which mode">
             {(['auto', 'review'] as const).map(m => {
               const selected = modeFilter === m;
               return (

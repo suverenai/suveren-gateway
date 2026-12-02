@@ -49,8 +49,9 @@ export function ApprovalRow({ proposal, manifests, titles, selected = false, onO
     >
       <button type="button" className="appr-item-head av3-row-head" aria-current={selected || undefined} onClick={onOpen}>
         <span className="av3-type">
-          {isMandate ? <span className="av3-mtag">Mandate</span> : <b>Action</b>}
-          <span className="av3-area"><AreaIcon icon={areaIcon(areaProfile)} />{area}</span>
+          {/* The kind first: Mandate solid, Action framed; then the area as the grey label with its icon. */}
+          {isMandate ? <span className="av3-mtag">Mandate</span> : <span className="av3-mtag av3-tag-framed">Action</span>}
+          <span className="av3-mtag av3-tag-area"><AreaIcon icon={areaIcon(areaProfile)} />{area}</span>
           <span>{ageLabel(proposal.createdAt * 1000, now)}</span>
         </span>
         <span className="av3-row-title" data-testid="approval-row-summary"><ApprovalSummary proposal={proposal} manifests={manifests} /></span>

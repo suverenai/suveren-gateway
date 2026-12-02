@@ -36,6 +36,8 @@ export interface MandateRow {
   above_cap: boolean;
   /** A host that could not check the limits against what was signed leaves them out: the page then shows a line instead. */
   limits_unverified?: boolean;
+  /** Listed as revoked only because the Authority Server says so (no revoke verified on the host's device chain): the card states it as reported, and the signed tile shows the signed end date. */
+  end_reported_only?: boolean;
 }
 
 /** A colleague's mandate in the Team tab. */

@@ -33,11 +33,11 @@ const AUTHZ3 = 'authz_00000000-0000-4000-8000-000000000003';
 async function world(o: { body?: boolean; signedIntent?: string; signedAmount?: number; unsigned?: boolean } = {}) {
   const w = await cardWorld({
     profile: HASHED_PROFILE,
-    mandate: { bounds_hash: computeBoundsHash({ amount_max: o.signedAmount ?? 50 } as never, HASHED_PROFILE), gate_content_hashes: { intent: computeIntentHash(o.signedIntent ?? INTENT) } },
+    mandate: { commitment_mode: 'automatic', bounds_hash: computeBoundsHash({ amount_max: o.signedAmount ?? 50 } as never, HASHED_PROFILE), gate_content_hashes: { intent: computeIntentHash(o.signedIntent ?? INTENT) } },
   });
   const { as, rt, keys, account } = w;
   // A second mandate of the same person, verified the same way (its own signed mandate and grant on this phone's chain).
-  const p2 = { ...w.payload, mandate_id: 'mandate-0002', bounds_hash: computeBoundsHash({ amount_max: 10 } as never, HASHED_PROFILE) };
+  const p2 = { ...w.payload, commitment_mode: 'review', mandate_id: 'mandate-0002', bounds_hash: computeBoundsHash({ amount_max: 10 } as never, HASHED_PROFILE) };
   as.mandates.set(AUTHZ2, { blobs: [await as.mandateBlob(p2)] });
   as.grants.set('mandate-0002', [await signGrant(rt, p2 as unknown as MandatePayload, { authorizationId: AUTHZ2 })]);
   const exp = as.now() + 86400;

@@ -7,6 +7,7 @@
  */
 import { CardSkeleton } from '@suveren/approval-card/components/ApprovalCard';
 import type { ReactNode } from 'react';
+import { PHONE_BADGE } from './phone-badge';
 import { BrandRow } from '@suveren/approval-card/components/BrandMark';
 import { ApprovalPanelHead } from '@suveren/approval-card/components/ApprovalPanelHead';
 import type { Proposal } from '@suveren/approval-card/types';
@@ -47,7 +48,7 @@ export function RequestPanel(p: RequestPanelProps) {
         autoOpen={p.autoOpen}
         onToggleAuto={p.onToggleAuto}
         locked={p.locked}
-        brand={<BrandRow badge="Approvals" />}
+        brand={<BrandRow badge={PHONE_BADGE} />}
       />
       <div className="apr-body">
         {p.error && <Notice kind="error">{p.error}</Notice>}

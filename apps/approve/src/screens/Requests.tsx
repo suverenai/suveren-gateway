@@ -113,8 +113,8 @@ export function ChangeRow({ item, nowMs, onOpen }: { item: ChangeItem; nowMs: nu
     <div className="av3-row" data-testid="change-row-item" data-request-id={item.requestId}>
       <button type="button" className="appr-item-head av3-row-head" onClick={onOpen}>
         <span className="av3-type">
-          <b>{P.changeRowType}</b>
-          <span className="av3-area">{item.view.connector}</span>
+          <span className="av3-mtag">{P.changeRowType}</span>
+          <span className="av3-mtag av3-tag-area">{item.view.connector}</span>
           <span>{ageLabel(item.createdAt * 1000, nowMs)}</span>
         </span>
         <span className="av3-row-title">{changeTitle(item)}</span>

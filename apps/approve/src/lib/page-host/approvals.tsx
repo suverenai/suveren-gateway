@@ -43,7 +43,9 @@ export function usePhoneMandateTitles(signedIn: boolean): Record<string, string>
   const [titles, setTitles] = useState<Record<string, string>>({});
   const read = useCallback(() => {
     if (!signedIn || !liveBoundOrNull()) return;
-    void pageBound().reader.mandateTitles().then((r) => { if (r.ok) setTitles((old) => (sameTitles(old, r.data) ? old : r.data)); }, () => undefined);
+    // A failed read says so by showing no titles: the earlier ones are never kept on screen as if they were current.
+    const none = () => setTitles((old) => (Object.keys(old).length === 0 ? old : {}));
+    void pageBound().reader.mandateTitles().then((r) => { if (r.ok) setTitles((old) => (sameTitles(old, r.data) ? old : r.data)); else none(); }, none);
   }, [signedIn]);
   useVisiblePolling(read, 60_000, signedIn);
   return titles;
@@ -103,8 +105,8 @@ function RecordRow({ proposal }: { proposal: Proposal }) {
     <div className="av3-row" data-testid="thread-record-row" data-proposal-id={proposal.id}>
       <div className="appr-item-head av3-row-head">
         <span className="av3-type">
-          <b>Action</b>
-          <span className="av3-area"><AreaIcon icon={areaIcon(proposal.profileId)} />{area}</span>
+          <span className="av3-mtag av3-tag-framed">Action</span>
+          <span className="av3-mtag av3-tag-area"><AreaIcon icon={areaIcon(proposal.profileId)} />{area}</span>
           <span>{ageLabel(proposal.createdAt * 1000, Date.now())}</span>
         </span>
         <span className="av3-row-title"><ApprovalSummary proposal={proposal} manifests={[]} /></span>
