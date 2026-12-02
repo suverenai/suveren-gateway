@@ -105,8 +105,8 @@ function RecordRow({ proposal }: { proposal: Proposal }) {
     <div className="av3-row" data-testid="thread-record-row" data-proposal-id={proposal.id}>
       <div className="appr-item-head av3-row-head">
         <span className="av3-type">
-          <b>Action</b>
-          <span className="av3-area"><AreaIcon icon={areaIcon(proposal.profileId)} />{area}</span>
+          <span className="av3-mtag av3-tag-framed">Action</span>
+          <span className="av3-mtag av3-tag-area"><AreaIcon icon={areaIcon(proposal.profileId)} />{area}</span>
           <span>{ageLabel(proposal.createdAt * 1000, Date.now())}</span>
         </span>
         <span className="av3-row-title"><ApprovalSummary proposal={proposal} manifests={[]} /></span>

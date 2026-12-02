@@ -4587,6 +4587,10 @@ video.document-preview-media { width: 100%; }
 }
 .ob-type > span:has(+ span)::after { content: '·'; margin-left: var(--space-2); }
 .ob-type > .ob-tag:has(+ span)::after { content: none; }
+/* The line break after a card's labels: only at phone width; it never carries the separator dot. */
+.ob-type > .ob-break { display: none; }
+.ob-type > .ob-break::after { content: none; }
+@media (max-width: 479px) { .ob-type > .ob-break { display: block; flex-basis: 100%; height: 0; } .ob-type > span:has(+ .ob-break)::after { content: none; } }
 .ob-tag {
   display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: var(--radius-xs);
   background: var(--neutral); color: var(--bg-elevated); font-size: var(--text-micro); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;

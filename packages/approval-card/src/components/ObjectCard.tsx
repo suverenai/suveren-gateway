@@ -27,6 +27,8 @@ export function ObTypeLine({ tag, areaTag, parts, className, profileId, badge }:
       {tag && <span className="ob-tag">{tag}</span>}
       {areaTag && <span className="ob-tag ob-tag-area">{profileId && <AreaIcon icon={areaIcon(profileId)} />}{areaTag}</span>}
       {badge}
+      {/* On a phone the plain words start their own line after the labels, the same on every card (not only where the badge is wide). */}
+      {areaTag && <span className="ob-break" aria-hidden="true" />}
       {parts.filter(Boolean).map((p, i) => <span key={i} className={i === 0 && profileId && !areaTag ? 'ob-area' : undefined}>{i === 0 && profileId && !areaTag && <AreaIcon icon={areaIcon(profileId)} />}{p}</span>)}
     </div>
   );
