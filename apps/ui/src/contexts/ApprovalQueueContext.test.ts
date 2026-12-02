@@ -18,16 +18,24 @@ describe('a decision made on another device clears the waiting card (0.51.3)', (
   it('the open card asks every 5 s whether its proposal is still waiting and announces it gone when not', () => {
     expect(card).toMatch(/GONE_CHECK_MS = 5_000/);
     expect(card).toMatch(/useVisiblePolling\(checkMandate, GONE_CHECK_MS/);
-    expect(card).toMatch(/isNoLongerWaiting\(p\)\) announceApprovalGone/);
+    expect(card).toMatch(/if \(!isNoLongerWaiting\(p\) \|\| goneHere\) return;/);
+    expect(card).toMatch(/markGone\(\); \/\/ decided somewhere else/);
+    // review F2: an answer that arrives after a decision started on this card does nothing
+    expect(card).toMatch(/const t = phaseRef\.current\.t;\s*if \(t !== 'idle' && t !== 'change'\) return;/);
   });
   it('a refused second decision re-reads the proposal and shows the approved text; the refusal itself is untouched', () => {
     expect(card).toMatch(/const fresh = await hostData\(\)\.getProposal\(proposal\.id\)/);
     expect(card).toMatch(/setError\(DECIDED_ELSEWHERE\)/);
+    // review F1: only an explicit "already decided" refusal says nothing changed; a lost answer showing this decision is its result
+    expect(card).toMatch(/if \(refusedAsDecided && fresh && isNoLongerWaiting\(fresh\)\) \{\s*markGone\(\);/);
+    expect(card).toMatch(/!refusedAsDecided && fresh && isNoLongerWaiting\(fresh\) && serverHoldsKind\(kind, fresh\)/);
+    // review F3/F4: the card itself keeps no buttons once gone, on every host (page, panel, phone)
+    expect(card).toMatch(/const showButtons = !alreadyDecided && !goneHere/);
     expect(card).not.toMatch(/proposal_not_pending.*(approve|committed)/);
   });
   it('the host drops the card, re-reads the queue and keeps a notice on the page', () => {
     expect(host).toMatch(/APPROVAL_GONE_EVENT/);
-    expect(host).toMatch(/q\.markDecided\(id\);\s*void q\.refresh\(\);\s*setGone\(true\)/);
+    expect(host).toMatch(/q\.markDecided\(id\);\s*void q\.refresh\(\);\s*setGoneCount\(\(n\) => n \+ 1\)/);
     expect(host).toMatch(/data-testid="approval-gone-notice"/);
   });
 });

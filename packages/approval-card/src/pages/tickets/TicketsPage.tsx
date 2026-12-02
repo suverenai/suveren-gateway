@@ -149,10 +149,12 @@ export function TicketsPage() {
     setLoadError(false);
     fetchPage()
       .then(page => {
+        if (ctxRef.current !== ctx) return; // a later switch: this answer is for a list no longer shown
         setReceipts(prev => (fresh ? page.receipts : mergeReceipts(prev, page.receipts)));
         setCursor(prev => (fresh ? page.nextBefore : prev ?? page.nextBefore));
       })
       .catch(() => {
+        if (ctxRef.current !== ctx) return;
         if (fresh) setReceipts([]);
         // Surface the failure instead of rendering an empty list as if there
         // were simply no receipts (the prior silent .catch hid auth/AS errors).
@@ -163,16 +165,20 @@ export function TicketsPage() {
 
   const loadOlder = useCallback(() => {
     if (!cursor || loadingMore) return;
+    // Older pages belong to the list they were asked for: after a tab or team switch, an answer for the old list is dropped.
+    const ctx = viewTab === 'team' ? `team:${groupId}` : 'mine';
+    if (ctxRef.current !== ctx) return;
     setLoadingMore(true);
     setLoadError(false);
     fetchPage(cursor)
       .then(page => {
+        if (ctxRef.current !== ctx) return;
         setReceipts(prev => mergeReceipts(prev, page.receipts));
         setCursor(page.nextBefore);
       })
-      .catch(() => setLoadError(true))
+      .catch(() => { if (ctxRef.current === ctx) setLoadError(true); })
       .finally(() => setLoadingMore(false));
-  }, [cursor, loadingMore, fetchPage]);
+  }, [cursor, loadingMore, fetchPage, viewTab, groupId]);
 
   useVisiblePolling(fetchReceipts, 120_000);
 
@@ -187,7 +193,7 @@ export function TicketsPage() {
     rangeCutoff: rangeDays ? Math.floor(Date.now() / 1000) - rangeDays * 86400 : 0,
     failed: loadError,
   });
-  useEffect(() => { if (!search.trim()) setSearchPages(0); }, [search]);
+  // Counted per list, not per search: pages once read stay in the list, so the cap stays true after a search is cleared and retyped.
   useEffect(() => { setSearchPages(0); }, [viewTab, groupId]);
   useEffect(() => {
     if (searching !== 'searching' || loading || loadingMore) return;

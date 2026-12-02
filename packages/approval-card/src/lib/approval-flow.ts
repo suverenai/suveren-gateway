@@ -103,6 +103,25 @@ export function announceApprovalGone(id: string, target: EventTarget | undefined
 export function isNoLongerWaiting(fresh: { status: string } | null | undefined): boolean {
   return !!fresh && fresh.status !== 'pending';
 }
+/**
+ * The decision was refused because the proposal was no longer waiting: this call changed nothing. Only an explicit refusal counts,
+ * never a timeout or another error (the decision may then have gone through). The codes of every route a decision takes:
+ * the gateway's device route (`proposal_not_pending`), a v0.8 Authority Server (`PROPOSAL_ALREADY_DECIDED`), a v0.7 one
+ * ("Proposal is already <status>"), the phone (`DecideError` code `not_pending`).
+ */
+export function isAlreadyDecidedRefusal(err: unknown): boolean {
+  if ((err as { code?: unknown } | null)?.code === 'not_pending') return true;
+  const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  return /\(proposal_not_pending\)|\(PROPOSAL_ALREADY_DECIDED\)|^Proposal is already [a-z]+/.test(msg);
+}
+/**
+ * The decision the server now holds is the one this card tried to send: approve → committed/executed/refused, reject or ask for
+ * changes → rejected. Used when this card's own call failed without a clear refusal (a lost answer): the card shows the result.
+ */
+export function serverHoldsKind(kind: DecisionKind, fresh: { status: string }): boolean {
+  if (kind === 'approve') return fresh.status === 'committed' || fresh.status === 'executed' || fresh.status === 'refused';
+  return fresh.status === 'rejected';
+}
 /** Shown on the card and, for a few seconds, on the page after the card closed. */
 export const DECIDED_ELSEWHERE = 'Already decided on another device. Nothing changed here.'; // approved 2026-12-02
 /** How long the page keeps that notice (long enough to read it). */

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { approveRoute, workingWord, stampWord, stampLine, ticketIdOf, nextAfter, positionLabel, nextLabel, navKeyFor } from './approval-flow';
+import { approveRoute, workingWord, stampWord, stampLine, ticketIdOf, nextAfter, positionLabel, nextLabel, navKeyFor, isAlreadyDecidedRefusal, serverHoldsKind } from './approval-flow';
 
 describe('approval flow words (UI spec §17.5)', () => {
   it('names the call while it is out, and the stamp after', () => {
@@ -90,5 +90,28 @@ describe('approveRoute: one mechanism for giving a mandate (2026-11-20)', () => 
     expect(approveRoute({ giveWording: true, isMandate: false, canGive: true })).toBe('decide');
     expect(approveRoute({ giveWording: false, isMandate: true, canGive: true })).toBe('decide');
     expect(approveRoute({ giveWording: true, isMandate: true, canGive: false })).toBe('decide');
+  });
+});
+
+describe('a refused decision on a proposal that was already decided (review 0.51.3, F1)', () => {
+  it('counts only the explicit refusal of each route, never a lost answer or another error', () => {
+    expect(isAlreadyDecidedRefusal(new Error('This proposal is not waiting for a decision. (proposal_not_pending)'))).toBe(true);
+    expect(isAlreadyDecidedRefusal(new Error('This proposal is already committed; a decision is not changed once made. (PROPOSAL_ALREADY_DECIDED)'))).toBe(true);
+    expect(isAlreadyDecidedRefusal(new Error('Proposal is already rejected'))).toBe(true);
+    expect(isAlreadyDecidedRefusal(Object.assign(new Error('This request was already decided, or it ran out.'), { code: 'not_pending' }))).toBe(true);
+    expect(isAlreadyDecidedRefusal(new Error('Failed to fetch'))).toBe(false);
+    expect(isAlreadyDecidedRefusal(new Error('The Authority Server could not be reached. (as_unreachable)'))).toBe(false);
+    expect(isAlreadyDecidedRefusal(new Error('Request timed out'))).toBe(false);
+    expect(isAlreadyDecidedRefusal(undefined)).toBe(false);
+  });
+  it('a lost answer is this card\'s result only when the server holds the same decision', () => {
+    expect(serverHoldsKind('approve', { status: 'committed' })).toBe(true);
+    expect(serverHoldsKind('approve', { status: 'executed' })).toBe(true);
+    expect(serverHoldsKind('approve', { status: 'refused' })).toBe(true);
+    expect(serverHoldsKind('approve', { status: 'rejected' })).toBe(false);
+    expect(serverHoldsKind('approve', { status: 'expired' })).toBe(false);
+    expect(serverHoldsKind('reject', { status: 'rejected' })).toBe(true);
+    expect(serverHoldsKind('change', { status: 'rejected' })).toBe(true);
+    expect(serverHoldsKind('reject', { status: 'committed' })).toBe(false);
   });
 });

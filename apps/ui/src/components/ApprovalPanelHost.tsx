@@ -186,15 +186,17 @@ export function ApprovalPanelHost() {
 
   // A card found its proposal no longer waiting (decided on another device): it leaves the queue at once and the page says why,
   // for long enough to be read — the notice outlives the card.
-  const [gone, setGone] = useState(false);
+  // A count, not a flag: a second card gone within the 8 s keeps the notice up for its own full 8 s.
+  const [goneCount, setGoneCount] = useState(0);
+  const gone = goneCount > 0;
   useEffect(() => {
     const on = (e: Event) => {
       const id = (e as CustomEvent<{ id?: string }>).detail?.id;
       if (!id || settlingRef.current?.id === id) return;
       q.markDecided(id);
       void q.refresh();
-      setGone(true);
-      later(() => setGone(false), DECIDED_ELSEWHERE_MS);
+      setGoneCount((n) => n + 1);
+      later(() => setGoneCount((n) => Math.max(0, n - 1)), DECIDED_ELSEWHERE_MS);
     };
     window.addEventListener(APPROVAL_GONE_EVENT, on);
     return () => window.removeEventListener(APPROVAL_GONE_EVENT, on);
