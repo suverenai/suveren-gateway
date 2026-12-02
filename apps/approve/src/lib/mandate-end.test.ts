@@ -6,7 +6,8 @@ import { describe, it, expect } from 'vitest';
 import { verifyGrant, buildGrant, signedBytes, b64uEncode, randomBytes, rootKeyFromRecoveryCode, buildReceipt, grantHash, signObject, type MandateGrant } from '@hap/core/device-keys';
 import { GRANT_FIXED_MEMBERS } from '@hap/core/mandate-grant';
 import { PeerComputer, addWithRoot } from './test-kit';
-import { cardWorld, AUTHZ, MANDATE_ID, PROFILE_ID } from './card-world';
+import { computeProfileHash } from '@hap/core';
+import { cardWorld, PROFILE, AUTHZ, MANDATE_ID, PROFILE_ID } from './card-world';
 import { readOwnMandates, EndDriver } from './mandate-end';
 
 async function world(o: Parameters<typeof cardWorld>[0] = {}) {
@@ -198,5 +199,24 @@ describe('expired mandates (Expired tab): what the phone verified', () => {
     });
     expect(await readOwnMandates(team.deps)).toMatchObject({ items: [{ team: true }] });
     expect(await readOwnMandates((await world()).deps)).toMatchObject({ items: [{ team: false }] });
+  });
+});
+
+describe('a revoke counts only for the signed mandate it was made for (review F1)', () => {
+  it('after a real revoke the server shows another signed mandate under the same id: it is not listed as revoked by a device, and its area is not taken as checked', async () => {
+    const w = await world();
+    const r = await readOwnMandates(w.deps);
+    if (!r.ok) throw new Error(r.code);
+    const d = new EndDriver(w.deps); d.open(r.items[0]); await d.end();
+    expect(d.get()).toMatchObject({ step: 'done' });
+    // the genuine mandate is listed as ended by this phone
+    w.as.mine[0].status = 'revoked';
+    expect(await readOwnMandates(w.deps)).toMatchObject({ ended: [{ profileId: PROFILE_ID, end: { by: expect.any(String) } }] });
+    // the server now serves a payload it signed itself: same mandate id and owner, its own area, hashes and dates
+    const forgedProfile = { ...(PROFILE as object), name: 'FORGED AREA NAME' };
+    const forged = { ...w.payload, profile_id: 'evil/area@9.9', profile_hash: computeProfileHash(forgedProfile as never), bounds_hash: 'sha256:' + 'f'.repeat(64), expires_at: w.as.now() + 999999 };
+    w.as.mandates.set(AUTHZ, { blobs: [await w.as.mandateBlob(forged)] });
+    const after = await readOwnMandates(w.deps);
+    expect(after).toMatchObject({ ok: true, ended: [] });
   });
 });

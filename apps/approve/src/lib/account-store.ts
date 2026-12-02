@@ -88,9 +88,15 @@ export class AccountStore {
   /** Serialises the read-modify-write of the pins, so two concurrent checks of one mandate can never lower a pin. */
   private pinQueue: Promise<unknown> = Promise.resolve();
 
-  /** The highest grant version of this mandate this phone has verified (0 = none yet). Never throws: an unreadable record counts as none. */
+  /**
+   * The highest grant version of this mandate this phone has verified (0 = none yet).
+   * A storage READ ERROR throws: the check then fails closed (checkGrantPinned answers "not verified"), because "no pin" would let an
+   * older grant through exactly when the phone cannot tell. This cannot lock a person out for good that the app does not already break
+   * on: the account itself lives in the same store, so a store that cannot be read cannot open the app anyway. A record that reads but is
+   * malformed counts as no pin for that mandate (and the next verified grant overwrites it), because failing closed there would be permanent.
+   */
   async grantPin(mandateId: string): Promise<number> {
-    const v = await this.kv.get<Record<string, unknown>>(K_GRANT_PINS).catch(() => undefined);
+    const v = await this.kv.get<Record<string, unknown>>(K_GRANT_PINS);
     const n = v && typeof v === 'object' ? v[mandateId] : undefined;
     return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : 0;
   }

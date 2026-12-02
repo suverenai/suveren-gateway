@@ -60,3 +60,27 @@ describe('the pinned grant version', () => {
     expect(await w.rt.accounts.grantPin(MANDATE_ID)).toBe(0);
   });
 });
+
+describe('review F3 / F4', () => {
+  it('two checks of one mandate that run at once: the older one cannot pass on the old floor', async () => {
+    const w = await world();
+    const chain = w.rt.session.current()!.chain;
+    const base = { payload: w.payload, authorizationId: AUTHZ, chain };
+    const [newest, older] = await Promise.all([
+      checkGrantPinned(w.rt.accounts, { ...base, rows: [w.v1, w.v2] }),
+      checkGrantPinned(w.rt.accounts, { ...base, rows: [w.v1] }),
+    ]);
+    expect(newest).toMatchObject({ ok: true, version: 2 });
+    expect(older).toMatchObject({ ok: false, code: 'grant_invalid' });
+    expect(await w.rt.accounts.grantPin(MANDATE_ID)).toBe(2);
+  });
+
+  it('a pin that cannot be read fails closed (not verified), it is not read as "no pin"', async () => {
+    const w = await world();
+    const orig = w.rt.accounts.grantPin.bind(w.rt.accounts);
+    w.rt.accounts.grantPin = async () => { throw new Error('storage'); };
+    expect(await readOwnMandates(w.deps)).toMatchObject({ ok: true, items: [], held: [{ code: 'grant_invalid' }] });
+    w.rt.accounts.grantPin = orig;
+    expect(await readOwnMandates(w.deps)).toMatchObject({ items: [{ version: 2 }] });
+  });
+});

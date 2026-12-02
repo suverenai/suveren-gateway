@@ -15,7 +15,7 @@ import { GRANT_FIXED_MEMBERS } from '@hap/core/mandate-grant';
 import type { MandatePayload } from '@hap/core/browser';
 import { Driver } from './driver';
 import { verifyMandateBlob } from './mandate-check';
-import { checkGrantPinned, grantRowsOf } from './grant-check';
+import { checkGrantPinned, grantRowsOf, revokeMatchesMandate } from './grant-check';
 import { openMandateBody } from './mandate-intent';
 import type { DeviceKeyStore } from './key-store';
 import type { AsApi } from './as-api';
@@ -221,7 +221,9 @@ async function activeMandate(d: EndDeps, row: Record<string, unknown>, ctx: Read
   return {
     item: {
       authorizationId, mandateId: full.mandate_id, version: verdict.version,
-      // The title the computer sealed into the body (it came out of the same check as the intent), else the list's, as before.
+      // The title the computer sealed into the body, else the list's, as before. NOT authenticated (security review F2): it passed only
+      // the intent-hash check, so a server that knows the intent text could seal another title. Sealing is off in 0.51.2
+      // (SEAL_MANDATE_TITLE); before it is switched on, the title needs a hash in the signed grant members, or must not be called checked.
       title: sealed?.title ?? rowTitle,
       ...(sealed?.title ? { sealedTitle: sealed.title } : {}),
       expiresAt: full.expires_at, issuedAt: full.issued_at,
@@ -290,6 +292,8 @@ async function endedMandate(
     for (const [k, v] of Object.entries(rg)) if (!(GRANT_FIXED_MEMBERS as readonly string[]).includes(k)) fields[k] = v;
     // The revoke must name THIS authorization: a revoke of another one of the same mandate does not end it.
     if (fields.authorization_id !== authorizationId) continue;
+    // ... and its members must be the ones rebuilt from THIS signed mandate: a revoke of another payload under the same id ends nothing here.
+    if (!revokeMatchesMandate(full, authorizationId, fields)) continue;
     try {
       await verifyGrant({ grant: rg, sig: r.sig, check: r.check ?? undefined }, { chain: ctx.chain, mandateFields: fields, expect: { ops: ['revoke'], mandate_id: mandateId, mandate_version: r.mandate_version } });
     } catch { continue; }

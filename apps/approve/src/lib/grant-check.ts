@@ -22,7 +22,7 @@
  * The gateway that runs the action keeps its own pin.
  */
 import { buildMandateProjection, type MandatePayload } from '@hap/core/browser';
-import { verifyGrant, type ChainState } from '@hap/core/device-keys';
+import { verifyGrant, jcs, type ChainState } from '@hap/core/device-keys';
 import { createGrantMembers, GRANT_FIXED_MEMBERS } from '@hap/core/mandate-grant';
 import type { AccountStore } from './account-store';
 
@@ -44,12 +44,45 @@ export function grantRowsOf(answer: unknown): GrantRow[] | null {
   return list.filter((g): g is GrantRow => isObj(g) && Number.isSafeInteger(g.mandate_version) && typeof g.op === 'string');
 }
 
-/** `checkGrant`, with the phone's pin of this mandate (see the file header): reads it before, records the verified version after. */
-export async function checkGrantPinned(accounts: Pick<AccountStore, 'grantPin' | 'notePin'>, i: { payload: MandatePayload; authorizationId: string; chain: ChainState; rows: GrantRow[] }): Promise<GrantVerdict> {
-  const floor = await accounts.grantPin(i.payload.mandate_id);
-  const v = await checkGrant({ ...i, floor });
-  if (v.ok) await accounts.notePin(i.payload.mandate_id, v.version).catch(() => { /* a pin that could not be stored is not a failed check */ });
-  return v;
+/** One check at a time per mandate: two checks of one mandate would both read the old pin, and the later one could then pass an older grant. */
+const pinLanes = new Map<string, Promise<unknown>>();
+function inLane<T>(mandateId: string, fn: () => Promise<T>): Promise<T> {
+  const run = (pinLanes.get(mandateId) ?? Promise.resolve()).then(fn, fn);
+  const tail = run.catch(() => undefined);
+  pinLanes.set(mandateId, tail);
+  void tail.then(() => { if (pinLanes.get(mandateId) === tail) pinLanes.delete(mandateId); });
+  return run;
+}
+
+/**
+ * `checkGrant`, with the phone's pin of this mandate (see the file header): reads it before, records the verified version after, one
+ * check at a time per mandate. A pin that cannot be READ fails closed (`grant_invalid`); one that cannot be WRITTEN does not fail the check.
+ */
+export function checkGrantPinned(accounts: Pick<AccountStore, 'grantPin' | 'notePin'>, i: { payload: MandatePayload; authorizationId: string; chain: ChainState; rows: GrantRow[] }): Promise<GrantVerdict> {
+  return inLane(i.payload.mandate_id, async () => {
+    let floor: number;
+    try { floor = await accounts.grantPin(i.payload.mandate_id); } catch { return { ok: false, code: 'grant_invalid' } as GrantVerdict; }
+    const v = await checkGrant({ ...i, floor });
+    if (v.ok) await accounts.notePin(i.payload.mandate_id, v.version).catch(() => { /* a pin that could not be stored is not a failed check */ });
+    return v;
+  });
+}
+
+/**
+ * A revoke is the owner's own statement about THIS mandate only when its members are exactly the ones rebuilt from the signed mandate
+ * shown (plus the placement the revoke itself names), as `checkGrant` requires of a grant. Without this a server could show another
+ * signed mandate (its own area, hashes, dates, approvers) under a real revoke's id and the phone would call it "revoked by <device>".
+ */
+export function revokeMatchesMandate(payload: MandatePayload, authorizationId: string, fields: Record<string, unknown>): boolean {
+  const groupId = fields.group_id;
+  const replaces = fields.replaces ?? null;
+  const chainDids = fields.chain_dids;
+  if (fields.authorization_id !== authorizationId || typeof groupId !== 'string' || !groupId || (replaces !== null && (typeof replaces !== 'string' || !AUTHZ.test(replaces)))
+    || !Array.isArray(chainDids) || chainDids.some((x) => typeof x !== 'string')) return false;
+  try {
+    const members = grantMembersOf(payload, { authorizationId, groupId, replaces: replaces as string | null, chainDids: [...(chainDids as string[])].sort() });
+    return jcs(members) === jcs(fields);
+  } catch { return false; }
 }
 
 export async function checkGrant(i: { payload: MandatePayload; authorizationId: string; chain: ChainState; rows: GrantRow[]; /** The lowest version still accepted (the phone's pin); absent = any. */ floor?: number }): Promise<GrantVerdict> {

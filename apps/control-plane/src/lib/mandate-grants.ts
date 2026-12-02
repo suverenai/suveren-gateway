@@ -76,6 +76,11 @@ const DID = /^did:key:z[1-9A-HJ-NP-Za-km-z]{20,128}$/;
  * Two-step rollout of the sealed title. READING a body with a `title` is accepted since 0.51.2 (`openBody`), but gateways before 0.51.2
  * refuse a body with any extra member (`body_invalid`), so a person's older second computer would lose the mandate. WRITING the title
  * stays off in this release; switch it on one release later, when 0.51.2 and newer is what people run.
+ *
+ * BEFORE SWITCHING THIS ON (security review 2026-12-02, F2): the title is NOT authenticated. It is not part of the signed mandate or of the
+ * grant members; the phone shows it only because the body's intent hash matched, and a server that knows or guesses the intent text can
+ * seal its own body with another title for the phone's key. Either put a title hash into the signed grant members (and have the phone
+ * check it), or do not present the title as checked.
  */
 export const SEAL_MANDATE_TITLE = false;
 /** What the code reads; only tests change it (to run the switched-on release). */
