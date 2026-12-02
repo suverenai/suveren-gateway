@@ -64,7 +64,8 @@ describe('keyMatch fails closed', () => {
     expect(v.keyMatch(await candidate(v))).toBe('conflict');
   });
 
-  it('an unreadable store file: conflict', async () => {
+  // Windows: chmod only sets the read-only flag, the file stays readable — this case cannot be made there.
+  it.skipIf(process.platform === 'win32')('an unreadable store file: conflict', async () => {
     if (process.getuid?.() === 0) return; // root reads anything
     const dir = tmp();
     const f = join(dir, 'gates.enc.json');
