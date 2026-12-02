@@ -10,7 +10,7 @@
  *     shows a real Touch ID prompt. The prompt text it would show is read from the helper's own return value.
  */
 import { eventBus } from '../../lib/event-bus';
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -23,7 +23,7 @@ import { computeProposalContentHash } from '../../lib/content-crypto';
 import { bootGateway, call, sessionHeaders, type GatewayRig } from '../../__tests__/helpers/device-rig';
 import { PlatformHelper } from '../../lib/platform-helper';
 import { PlatformChecks } from '../../lib/platform-checks';
-import { grantFieldKeys, sealedTitle } from '../../lib/mandate-grants';
+import { grantFieldKeys, sealedTitle, titleSealing } from '../../lib/mandate-grants';
 import { MandateGrantStore } from '../../lib/mandate-grant-store';
 import { TeamTrustStore } from '../../lib/team-trust-store';
 import { DeviceChainStore } from '../../lib/device-chain-store';
@@ -38,6 +38,7 @@ const REQ = { profile: 'sales', limits: LIMITS, scope: { currency: 'EUR' }, inte
 const open: Array<{ close: () => Promise<void> }> = [];
 const hosts: PlatformHelper[] = [];
 afterEach(async () => {
+  titleSealing.on = false;   // the title is not written in this release; a test switches it on for itself
   for (const o of open.splice(0).reverse()) await o.close();
   for (const h of hosts.splice(0)) h.close();
   vi.restoreAllMocks();
@@ -190,6 +191,7 @@ describe('the grant: what is signed and what is sent', () => {
   });
 
   it('the sealed body goes to EVERY active device of the verified chain, and opens for the right one', async () => {
+    titleSealing.on = true;
     const w = await world();
     // a second device joins the chain (a phone-like device with its own read key)
     const rootless = await (async () => {
@@ -424,7 +426,8 @@ describe('change, renewal and revoke', () => {
     expect(w.mandates.bodies.map(b => b.version)).toEqual([2]);
   });
 
-  it('a change seals the NEW title into the new version\'s body; a renewal seals the title the mandate already has', async () => {
+  it('a change seals the NEW title into the new version\'s body; a renewal seals the title the mandate already has (switch on)', async () => {
+    titleSealing.on = true;
     const w = await world();
     const first = await w.sign();
     const second = await w.sign({ replaces: authzOf(first), title: '  Quotes, bigger  ' });
@@ -441,10 +444,28 @@ describe('change, renewal and revoke', () => {
     expect([c.mandate_version, c.title]).toEqual([3, 'Quotes, bigger']);
   });
 
+  it('with the switch off (this release) no give, change or renewal writes a title; every body still opens', async () => {
+    expect(titleSealing.on).toBe(false);
+    const w = await world();
+    const first = await w.sign();
+    expect('title' in await openStoredBody(w)).toBe(false);
+    const second = await w.sign({ replaces: authzOf(first), title: 'Quotes, bigger' });
+    expect('title' in await openStoredBody(w)).toBe(false);
+    w.readsState.signed = async () => ({ old: { title: 'Quotes, bigger' }, team: { approverDids: [], approvals: null, caps: {} } });
+    const r = await w.post('/api/mandate/renew', {
+      authorizationId: authzOf(second), profileId: SALES.id, groupId: 'g_personal', bounds: { ...LIMITS, profile: SALES.id }, context: { currency: 'EUR' },
+      intent: REQ.intent, mode: 'review', domain: 'owner', ttlSeconds: 7200,
+    });
+    expect(r.status, r.text).toBe(200);
+    expect('title' in await openStoredBody(w)).toBe(false);
+    expect((await w.internal('/internal/mandate-grant/body', { mandateId: w.mandates.rows[2].mandateId, version: 3, grantHash: w.mandates.rows[2].grantHash })).body).toEqual({ ok: true, scope: { currency: 'EUR' }, intent: REQ.intent });
+  });
+
   it('a title is trimmed and sealed at 200 characters at most; none at all seals no title member', async () => {
-    expect(sealedTitle('  ' + 'x'.repeat(300))).toEqual({ title: 'x'.repeat(200) });
-    expect(sealedTitle('   ')).toEqual({});
-    expect(sealedTitle(undefined)).toEqual({});
+    expect(sealedTitle('  ' + 'x'.repeat(300), true)).toEqual({ title: 'x'.repeat(200) });
+    expect(sealedTitle('   ', true)).toEqual({});
+    expect(sealedTitle(undefined, true)).toEqual({});
+    expect(sealedTitle('Quotes')).toEqual({});   // the shipped default: off
   });
 
   it('a change of a mandate that someone else already replaced is refused before the touch', async () => {
@@ -647,6 +668,7 @@ describe('the sealed body on this computer (plan 20.19, DEC-58): fetched, opened
   });
 
   it('a body with a sealed title opens as before (the title is carried, not returned here); a body of an older gateway, without one, opens too', async () => {
+    titleSealing.on = true;
     const w = await world();
     const sealed = await w.sign();
     expect(sealed.status).toBe(200);

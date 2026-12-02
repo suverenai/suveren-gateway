@@ -72,8 +72,18 @@ const asMessage = (body: unknown): string => {
 };
 const BODY_MAX_CHARS = 128 * 1024;
 const DID = /^did:key:z[1-9A-HJ-NP-Za-km-z]{20,128}$/;
-/** The title as sealed into a mandate body: trimmed, at most 200 characters; empty means no `title` member at all. */
-export function sealedTitle(title: unknown): { title: string } | Record<string, never> {
+/**
+ * Two-step rollout of the sealed title. READING a body with a `title` is accepted since 0.51.2 (`openBody`), but gateways before 0.51.2
+ * refuse a body with any extra member (`body_invalid`), so a person's older second computer would lose the mandate. WRITING the title
+ * stays off in this release; switch it on one release later, when 0.51.2 and newer is what people run.
+ */
+export const SEAL_MANDATE_TITLE = false;
+/** What the code reads; only tests change it (to run the switched-on release). */
+export const titleSealing = { on: SEAL_MANDATE_TITLE };
+
+/** The title as sealed into a mandate body: trimmed, at most 200 characters; empty (or the switch off) means no `title` member at all. */
+export function sealedTitle(title: unknown, on: boolean = titleSealing.on): { title: string } | Record<string, never> {
+  if (!on) return {};
   const t = typeof title === 'string' ? title.trim().slice(0, 200) : '';
   return t ? { title: t } : {};
 }
