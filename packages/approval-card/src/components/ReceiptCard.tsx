@@ -110,6 +110,7 @@ export function ReceiptCard({
   const foldsRef = useFoldAccordion<HTMLDivElement>();
   const mandateName = grantTitle || profileVersionLabel(receipt.profileId);
   const when = ticketTime(receipt.timestamp, now);
+  const whenLine = ticketTime(receipt.timestamp, now, undefined, { dropToday: true });
   const shortId = shortTicketId(receipt.id);
 
   return (
@@ -121,13 +122,11 @@ export function ReceiptCard({
       <button type="button" className="ob-head ticket-obj-head" aria-expanded={open} onClick={() => setOpen(o => !o)}>
         {quiet && !open && <span className="ticket-row-time">{when}</span>}
         <ObTypeLine
-          tag="Ticket"
+          areaTag={area}
           profileId={receipt.profileId}
           className="obj-line"
           parts={[
-            area,
-            `via ${system}`,
-            when,
+            whenLine,
             <span className="ob-st" key="st">{wasReviewed(receipt) ? 'Approved' : 'Automatic'}</span>,
             testSetup ? 'Test setup' : null,
             isNew ? <span className="ob-st ob-st-new" key="new" aria-label="new since your last visit">New</span> : null,
@@ -162,6 +161,8 @@ export function ReceiptCard({
 
       {open && (
         <div ref={foldsRef} className="ob-open">
+          {/* The connector shows only here, not on the list card. */}
+          <p className="ob-quiet" data-testid="ticket-connector">via {system}</p>
           {/* "What was sent" FIRST — sealed in the ticket (grey lock tile), or recorded by
               this gateway (open, no tile), then Result as a fold (UI spec §14, §18.3). */}
           {detailsOnComputer

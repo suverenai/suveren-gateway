@@ -78,9 +78,10 @@ export function TicketsPage() {
   };
   // UI spec §13.3 — area filter pills, combined with `?filter=` above.
   const areaFilter = parseAreaFilter(searchParams.get('area'));
+  // "All" resets the area and the kind together; an area pill changes only the area.
   const setAreaFilter = (shortId: string | null) => {
     const next = new URLSearchParams(searchParams);
-    if (shortId === null) next.delete('area'); else next.set('area', shortId);
+    if (shortId === null) { next.delete('area'); next.delete('filter'); } else next.set('area', shortId);
     setSearchParams(next, { replace: true });
   };
   const catalog = useAreaCatalog();
@@ -454,23 +455,28 @@ export function TicketsPage() {
         </div>
       )}
 
-      <div className="tickets-toolbar">
-        {/* UI spec §12.3 — Automatic / Approved / All */}
-        <div className="ftabs" role="tablist" aria-label="Which tickets">
-          {TICKET_FILTERS.map(k => (
-            <button
-              key={k}
-              type="button"
-              role="tab"
-              className="ftab"
-              data-testid={`tickets-filter-${k}`}
-              aria-selected={kind === k}
-              onClick={() => setKind(k)}
-            >
-              {k === 'automatic' ? 'Automatic' : k === 'approved' ? 'Approved' : 'All'}
-              <span className="n">{kindCounts[k]}</span>
-            </button>
-          ))}
+      <div className={`tickets-toolbar${areaOptions.length >= 2 ? ' has-area-all' : ''}`}>
+        {/* One row of filters on a phone (kind pills and area pills share it, with one "All"); the gateway's wide window keeps the kind pills beside the search and the area pills under them. */}
+        <div className="tickets-filter-row">
+          {/* UI spec §12.3 — Automatic / Approved / All */}
+          <div className="ftabs ftabs-mode" role="tablist" aria-label="Which tickets">
+            {TICKET_FILTERS.map(k => (
+              <button
+                key={k}
+                type="button"
+                role="tab"
+                className={`ftab${k === 'all' ? ' ftab-kind-all' : ''}`}
+                data-testid={`tickets-filter-${k}`}
+                aria-selected={kind === k}
+                onClick={() => setKind(k)}
+              >
+                {k === 'automatic' ? 'Automatic' : k === 'approved' ? 'Approved' : 'All'}
+                <span className="n">{kindCounts[k]}</span>
+              </button>
+            ))}
+          </div>
+          {/* UI spec §13.3 — area filter pills, next to the kind tabs. */}
+          <AreaFilterPills areas={areaOptions} selected={areaFilter} onSelect={setAreaFilter} totalCount={filteredByKind.length} allSelected={kind === 'all'} />
         </div>
         {/* Search + Filters — quiet, on the same row (maintainer 2026-10-17) */}
         <div className="search-filter-bar">
@@ -503,8 +509,6 @@ export function TicketsPage() {
         <p className="page-subtitle" style={{ marginTop: '-0.25rem' }}>Automatic — no person approved these. Approved tickets are under "Approved".</p>
       )}
 
-      {/* UI spec §13.3 — area filter pills, next to the kind tabs above. */}
-      <AreaFilterPills areas={areaOptions} selected={areaFilter} onSelect={setAreaFilter} totalCount={filteredByKind.length} />
 
       {/* Expandable filter panel */}
       {filtersOpen && (

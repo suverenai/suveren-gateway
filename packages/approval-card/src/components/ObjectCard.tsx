@@ -17,14 +17,17 @@ export function ObChev() {
   return <svg className="ob-i ob-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>;
 }
 
-/** "MANDATE · Sales · since 23 Oct · Active" — a small solid label, then quiet parts. */
-export function ObTypeLine({ tag, parts, className, profileId, badge }: { tag?: string; parts: Array<ReactNode | null | undefined | false>; className?: string; profileId?: string; /** Right after the tag (a mandate's commitment badge). */ badge?: ReactNode }) {
-  // The area icon sits with the first part (the area) — §12.2, kept by §18.1.
+/**
+ * "[icon AREA] [mode] Mandate · Revoked" — the area is the first label (grey, with its icon), then the optional badge, then quiet parts.
+ * `tag` is a solid kind label for the cards that still use one.
+ */
+export function ObTypeLine({ tag, areaTag, parts, className, profileId, badge }: { tag?: string; /** The area's name: the grey first label, with the area's icon. */ areaTag?: string; parts: Array<ReactNode | null | undefined | false>; className?: string; profileId?: string; /** After the first label (a mandate's commitment badge). */ badge?: ReactNode }) {
   return (
     <div className={`ob-type${className ? ` ${className}` : ''}`}>
       {tag && <span className="ob-tag">{tag}</span>}
+      {areaTag && <span className="ob-tag ob-tag-area">{profileId && <AreaIcon icon={areaIcon(profileId)} />}{areaTag}</span>}
       {badge}
-      {parts.filter(Boolean).map((p, i) => <span key={i} className={i === 0 && profileId ? 'ob-area' : undefined}>{i === 0 && profileId && <AreaIcon icon={areaIcon(profileId)} />}{p}</span>)}
+      {parts.filter(Boolean).map((p, i) => <span key={i} className={i === 0 && profileId && !areaTag ? 'ob-area' : undefined}>{i === 0 && profileId && !areaTag && <AreaIcon icon={areaIcon(profileId)} />}{p}</span>)}
     </div>
   );
 }

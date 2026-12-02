@@ -257,9 +257,10 @@ export function nearLimit(m: Pick<MandateAtWork, 'ratio'>): boolean {
 }
 
 /** "today 09:12" / "16 Oct, 09:12" — a ticket's time on its top line and stub. */
-export function ticketTime(timestampSec: number, nowMs: number, locale?: string): string {
+export function ticketTime(timestampSec: number, nowMs: number, locale?: string, opts?: { dropToday?: boolean }): string {
   const d = new Date(timestampSec * 1000);
   const hm = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
-  if (isToday(timestampSec, nowMs)) return `today ${hm}`;
+  // Under the "Today" heading the word is dropped: the list already says it.
+  if (isToday(timestampSec, nowMs)) return opts?.dropToday ? hm : `today ${hm}`;
   return `${d.toLocaleDateString(locale, { day: 'numeric', month: 'short' })}, ${hm}`;
 }

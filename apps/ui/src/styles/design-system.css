@@ -5321,3 +5321,60 @@ body.apr-has-strip .main-content { margin-right: 2.75rem; }
 .mc-card.mc-flat .mc-in { padding: 0; }
 .av3-spin-inline { display: inline-block; vertical-align: middle; margin-right: var(--space-2); }
 
+
+/* ══════════════════════════════════════════════════════════════════════
+   Compact pages (phone app and gateway at phone width) — approved mockups rounds 1–4
+   ══════════════════════════════════════════════════════════════════════ */
+/* The area is the first label of a card, grey, with its icon (Mandates, Tickets; every width). `.ob-type` in front: the ticket line's
+   `.obj-line svg` rule would paint the icon in the text colour on a solid label. */
+.ob-tag.ob-tag-area, .av3-mtag.av3-tag-area { gap: 0.3rem; background: var(--neutral-subtle); color: var(--text-primary); }
+.ob-type .ob-tag-area svg, .av3-type .av3-tag-area svg { width: 0.8rem; height: 0.8rem; flex: none; stroke-width: 2; color: inherit; }
+/* Approvals list: the kind first and prominent — Mandate solid (.av3-mtag), Action framed — then the area, then the waiting time. */
+.av3-type > .av3-mtag.av3-tag-framed { background: transparent; color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--text-primary); }
+.av3-type > .av3-tag-area + span::before { content: '·'; margin-right: var(--space-2); }
+/* Tickets: the filter row. A wide window keeps the kind pills beside the search and the area pills on the row below. */
+.tickets-toolbar > .tickets-filter-row { display: contents; }
+.tickets-toolbar > .tickets-filter-row > [data-testid="area-filter"] { order: 3; flex: 1 1 100%; }
+
+@media (max-width: 479px) {
+  /* Filter pills are ONE row that scrolls sideways; it runs to both screen edges and fades out at the right, so a cut-off pill says
+     "there is more". Mandates: All · Automatic · Review | areas. Tickets: All · Automatic · Approved | areas. The pill groups dissolve
+     into the row so their pills can be ordered; "All" resets the area and the kind/mode together. */
+  .ob-page .ftabs,
+  .ob-page .mandate-filters,
+  .ob-page .tickets-filter-row {
+    display: flex; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+    margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-4) var(--space-8);
+    -webkit-mask-image: linear-gradient(to right, black calc(100% - var(--space-8)), transparent);
+    mask-image: linear-gradient(to right, black calc(100% - var(--space-8)), transparent);
+  }
+  .ob-page .ftabs::-webkit-scrollbar, .ob-page .mandate-filters::-webkit-scrollbar, .ob-page .tickets-filter-row::-webkit-scrollbar { display: none; }
+  .ob-page .ftab { flex: none; white-space: nowrap; }
+  .ob-page .ftabs { margin-block: 0 var(--space-3); padding-bottom: 0; border-bottom: 0; }
+  .ob-page .nav-tabs { margin-bottom: var(--space-3); scrollbar-width: none; padding-right: var(--space-8);
+    -webkit-mask-image: linear-gradient(to right, black calc(100% - var(--space-8)), transparent); mask-image: linear-gradient(to right, black calc(100% - var(--space-8)), transparent); }
+  .ob-page .nav-tabs::-webkit-scrollbar { display: none; }
+  .ob-page .mandate-filters, .ob-page .tickets-filter-row { gap: var(--space-2); margin-block: 0 var(--space-3); }
+  .ob-page .mandate-filters > .ftabs, .ob-page .tickets-filter-row > .ftabs {
+    display: contents; /* the two pill groups dissolve into the row */
+  }
+  .ob-page .mandate-filters > .ftabs > .ftab, .ob-page .tickets-filter-row > .ftabs > .ftab { order: 3; }
+  .ob-page .mandate-filters > .ftabs:not(.ftabs-mode) > .ftab:first-child, .ob-page .tickets-filter-row > .ftabs:not(.ftabs-mode) > .ftab:first-child { order: 0; }
+  .ob-page .mandate-filters > .ftabs-mode > .ftab, .ob-page .tickets-filter-row > .ftabs-mode > .ftab { order: 1; }
+  .ob-page .mandate-filters:has(> .ftabs + .ftabs-mode)::before,
+  .ob-page .tickets-toolbar.has-area-all .tickets-filter-row::before { content: ''; order: 2; flex: none; align-self: stretch; border-left: 1px solid var(--border); margin: 0 var(--space-1); }
+  /* Tickets: with area pills there is one "All" (theirs); without, the kind pills' own "All" stays. */
+  .ob-page .tickets-toolbar.has-area-all .ftab-kind-all { display: none; }
+  /* Tickets: the pill row, then search + Filters. */
+  .ob-page .tickets-toolbar { display: block; margin: 0 0 var(--space-2); padding-bottom: 0; border-bottom: 0; }
+  .ob-page .tickets-toolbar > .tickets-filter-row { display: flex; }
+  .ob-page .tickets-toolbar .search-filter-bar { justify-content: stretch; }
+  .ob-page .tickets-toolbar .search-input-wrap { flex: 1 1 auto; }
+
+  /* The gateway page: title and its action share one row; the subtitle gives way. The header is white like the sidebar. */
+  .top-nav { background: color-mix(in srgb, var(--bg-elevated) 92%, transparent); }
+  .ob-page .page-header { grid-template-columns: minmax(0, 1fr) auto; align-items: center; margin-bottom: var(--space-2); }
+  .ob-page .page-header > .page-header-actions { grid-column: 2; grid-row: 1; margin-top: 0; }
+  .ob-page .page-header .page-title { margin-bottom: 0; }
+  .ob-page .page-header .page-subtitle { display: none; }
+}

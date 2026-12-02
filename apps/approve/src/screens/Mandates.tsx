@@ -33,7 +33,7 @@ export function GiveRow({ item, nowSeconds, onOpen }: { item: GiveItem; nowSecon
   return (
     <div className="av3-row" data-testid="give-row" data-key={item.key}>
       <button type="button" className="appr-item-head av3-row-head" onClick={onOpen}>
-        <span className="av3-type"><b>{item.op === 'change' ? P.changeRowKind : P.giveRowKind}</b><ModeBadge mode={item.payload.commitment_mode} /><span className="av3-area">{item.title}</span><span>{whenText(item.preparedAt, nowSeconds)}</span></span>
+        <span className="av3-type"><span className="av3-mtag">{item.op === 'change' ? P.changeRowKind : P.giveRowKind}</span><ModeBadge mode={item.payload.commitment_mode} /><span className="av3-area">{item.title}</span><span>{whenText(item.preparedAt, nowSeconds)}</span></span>
         <span className="av3-row-title">{item.renewal ? P.renewTitle(item.title) : item.op === 'change' ? S13.changeTitle(item.title) : P.giveTitle(item.title)}</span>
       </button>
     </div>
@@ -45,7 +45,7 @@ function ChangeBody({ item, nowSeconds }: { item: GiveItem; nowSeconds: number }
   const summary = giveSummaryLine({ limits: item.bounds, scope: item.scope, boundsSchema: schemaOf(item, 'boundsSchema'), scopeSchema: schemaOf(item, 'scopeSchema'), durationSeconds: item.lastsSeconds });
   return (
     <>
-      <div className="av3-type"><b>{P.changeRowKind}</b><span className="av3-area">{item.title}</span></div>
+      <div className="av3-type"><span className="av3-mtag">{P.changeRowKind}</span><span className="av3-area">{item.title}</span></div>
       <h2 className="av3-title" data-testid="give-title">{item.renewal ? P.renewTitle(item.title) : S13.changeTitle(item.title)}</h2>
       {summary && <p className="sum-line" data-testid="mandate-summary">{summary}</p>}
       <p className="from" data-testid="give-from">{P.giveFrom(item.preparedBy, whenText(item.preparedAt, nowSeconds))}</p>

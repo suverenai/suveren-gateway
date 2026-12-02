@@ -245,9 +245,6 @@ export function AuthCard({
     manifests: manifests as SourceManifestLike[],
   });
 
-  const since = item.created_at
-    ? `since ${new Date(item.created_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
-    : null;
   const expiredOn = status === 'expired' ? statusTimestamp(item, status) : null;
   const foldsRef = useFoldAccordion<HTMLDivElement>();
   // Opening a card closes the one above it, so the list moves up and the new
@@ -268,13 +265,13 @@ export function AuthCard({
     >
       <button type="button" className="ob-head" aria-expanded={isExpanded} onClick={() => onExpand(item)}>
         <ObTypeLine
-          tag="Mandate"
+          areaTag={area}
           badge={<ModeBadge mode={commitmentMode} />}
           profileId={item.profile_id}
           parts={[
-            area,
-            since,
-            <span className="ob-st" key="st">{status.charAt(0).toUpperCase() + status.slice(1)}{expiredOn ? ` ${new Date(expiredOn.iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : ''}</span>,
+            'Mandate',
+            // "Active" is the normal state and says nothing; every other state is information and stays.
+            status === 'active' ? null : <span className="ob-st" key="st">{status.charAt(0).toUpperCase() + status.slice(1)}{expiredOn ? ` ${new Date(expiredOn.iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : ''}</span>,
             needsReapproval ? <span className="ob-st" key="re" title="The Authority Server no longer accepts mandates signed under this protocol version (since v0.8 every mandate is signed again). Sign it again to keep using it.">Sign again</span> : null,
             identity.testSetup ? 'Test setup' : null,
           ]}
@@ -1062,10 +1059,11 @@ export function MandatesPage() {
           <AreaFilterPills
             areas={areaOptions}
             selected={profileFilter}
-            onSelect={setProfileFilter}
+            onSelect={(shortId) => { setProfileFilter(shortId); if (shortId === null) setModeFilter(null); }}
+            allSelected={modeFilter === null}
             totalCount={inTab}
           />
-          <div className="ftabs" role="tablist" aria-label="Which mode">
+          <div className="ftabs ftabs-mode" role="tablist" aria-label="Which mode">
             {(['auto', 'review'] as const).map(m => {
               const selected = modeFilter === m;
               return (
