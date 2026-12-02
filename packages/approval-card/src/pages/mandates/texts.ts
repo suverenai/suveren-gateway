@@ -13,4 +13,6 @@ export const MANDATES_TEXT = {
   intentLoading: 'Loading the intent…', // approved 2026-12-01
   /** The list could not be read from the Authority Server (the phone). */
   loadFailed: 'Your mandates could not be loaded. Try again shortly.', // approved 2026-12-01
+  /** The page's subtitle on the phone, which has no Archive (archiving is a flag kept on the computer): the phone's four tabs. */
+  phoneSubtitle: 'Active, pending, expired and revoked agent mandates.', // DRAFT — shown to Andreas 2026-12-02 (option A)
 } as const;

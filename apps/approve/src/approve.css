@@ -6,6 +6,8 @@
 .ap-shell > [data-testid="app-nav"] .ftabs { margin: var(--space-3) var(--space-4) 0; }
 /* The shared Tickets and Mandates pages (.ob-page) sit directly in the shell: the same side room as the device screens. Their own tabs keep the page's rules. */
 .ap-shell > .ob-page { padding: var(--space-4) var(--space-4) 0; }
+/* A row of page tabs shares the phone's width: all four status tabs of Mandates fit, none is cut off at the edge. */
+.ap-shell .ob-page .nav-tabs .nav-tab { flex: 1 1 0; min-width: 0; padding: var(--space-3) var(--space-1); font-size: var(--text-caption); text-align: center; }
 
 /* The theme switch sits top right, inside the safe area. */
 /* The status bar's height. In the installed app (standalone) the bar floats over the page, so the first row never starts closer to the

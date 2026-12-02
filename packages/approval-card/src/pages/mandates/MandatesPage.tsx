@@ -1003,7 +1003,7 @@ export function MandatesPage() {
       <div className="page-header">
         <div className="page-header-text">
           <h1 className="page-title">Mandates</h1>
-          <p className="page-subtitle">Active, pending, expired, and archived agent mandates.</p>
+          <p className="page-subtitle">{pageHost().surface === 'phone' ? MANDATES_TEXT.phoneSubtitle : 'Active, pending, expired, and archived agent mandates.'}</p>
         </div>
         {actions.headerActions && <div className="page-header-actions">{actions.headerActions}</div>}
       </div>
