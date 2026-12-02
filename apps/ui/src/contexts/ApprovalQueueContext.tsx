@@ -51,7 +51,7 @@ interface ApprovalQueue {
 
 const Ctx = createContext<ApprovalQueue | null>(null);
 
-const REFRESH_EVENTS = ['proposal-added', 'proposal-approved', 'proposal-rejected', 'proposal-resolved', 'action-approval-needed', 'action-resolved', 'team-membership-changed', 'attestation-changed'] as const;
+const REFRESH_EVENTS = ['proposal-added', 'proposal-approved', 'proposal-rejected', 'proposal-resolved', 'action-approval-needed', 'action-resolved', 'team-membership-changed', 'attestation-changed', 'ticket-recorded', 'execution-failed'] as const;
 
 export function ApprovalQueueProvider({ children }: { children: ReactNode }) {
   const { user, domain } = useAuth();
@@ -88,6 +88,10 @@ export function ApprovalQueueProvider({ children }: { children: ReactNode }) {
   useSSEEvent(REFRESH_EVENTS[5], refresh);
   useSSEEvent(REFRESH_EVENTS[6], refresh);
   useSSEEvent(REFRESH_EVENTS[7], refresh); // a mandate was revoked: waiting cards must say so
+  // A decision made on the phone reaches this gateway only when its MCP server runs the action (ticket-recorded / execution-failed):
+  // with live events off that is the first sign, so the waiting card must go now, not at the next 30 s read.
+  useSSEEvent(REFRESH_EVENTS[8], refresh);
+  useSSEEvent(REFRESH_EVENTS[9], refresh);
   useSSEEvent('as-changed', refresh); // live events (0.46.1): the AS announced a change — read now, not at the next tick
   // While the live connection is up the AS announces every change, so the polls are only a 5-minute backup.
   const live = useLiveEventsUp();

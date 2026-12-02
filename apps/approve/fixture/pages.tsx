@@ -75,7 +75,15 @@ const refused: Proposal = {
   toolArgs: { to: 'a@example.com,b@example.com,c@example.com', subject: 'Newsletter to the whole list', body: 'Dear all' }, executionContext: { recipient_count: 3 },
   refusal: { code: 'BOUND_EXCEEDED', message: 'Recipients per email is 1; this email had 3.', at: NOW - 4 * H, field: 'recipient_max', expected: 1, actual: 3 },
 };
-const tickets = (): Promise<ReceiptPage> => Promise.resolve({ receipts, nextBefore: null });
+// ?older=N: N older pages behind the first, one ticket each; the last one holds the word "quokka" (the search must find it by reading on).
+const olderPages = Number(params.get('older') ?? '0');
+const tickets = (o?: { before?: string }): Promise<ReceiptPage> => {
+  if (!olderPages) return Promise.resolve({ receipts, nextBefore: null });
+  const k = o?.before ? Number(o.before.slice(1)) : 0;
+  if (k === 0) return Promise.resolve({ receipts, nextBefore: 'o1' });
+  const t = ticket({ profile: customers, auth: CRM_AUTH, action: 'records__create_record', actionType: 'write', ago: (10 + k) * D, ctx: { note: k === olderPages ? 'quokka' : `older-${k}` } });
+  return new Promise((r) => setTimeout(() => r({ receipts: [t], nextBefore: k < olderPages ? `o${k + 1}` : null }), 250));
+};
 
 const phoneTicketsHost: TicketsHost = {
   useViewer: () => ({ isAdmin: false, groupId: null, domain: ME }),
@@ -87,7 +95,7 @@ const phoneTicketsHost: TicketsHost = {
 const gatewayTicketsHost: TicketsHost = {
   ...phoneTicketsHost,
   useViewer: () => ({ isAdmin: true, groupId: 'g1', domain: 'owner' }),
-  getTeamTicketsPage: tickets,
+  getTeamTicketsPage: (_g, o) => tickets(o),
   listUsers: async () => [{ id: ME, name: 'Anna Muster', email: 'anna@example.com' }],
   getLastSeenTicketsAt: async () => Date.now() - 4 * H * 1000,
   markTicketsSeen: async (ts) => ts,

@@ -45,3 +45,20 @@ describe('the result stamp (maintainer 2026-11-22)', () => {
     expect(rule).not.toMatch(/font-family/);
   });
 });
+
+describe('0.51.3 phone rules', () => {
+  const html = readFileSync(fileURLToPath(new URL('../index.html', import.meta.url)), 'utf8');
+  it('every input, select and textarea on the phone is at least 16 px (iOS zooms into smaller ones)', () => {
+    expect(css).toMatch(/\.ap-shell :is\(input, select, textarea\)[^{]*\{ font-size: max\(1rem, 16px\) !important; \}/);
+    expect(css).toMatch(/\.ap-panel :is\(input, select, textarea\)/);
+  });
+  it('the status bar style is explicit and keeps the clock readable on the white top bar: default, not black-translucent', () => {
+    expect(html).toMatch(/<meta name="apple-mobile-web-app-status-bar-style" content="default" \/>/);
+    expect(html).not.toMatch(/content="black-translucent"/);
+  });
+  it('the top padding is the reported inset; the standalone floor is a plain status bar (20 pt), not 2.75 rem', () => {
+    expect(css).toMatch(/--ap-inset-top: max\(env\(safe-area-inset-top\), 1\.25rem\)/);
+    expect(css).not.toMatch(/2\.75rem\); \} \}/);
+    expect(css).toMatch(/\.ap-top \{[^}]*padding: calc\(var\(--ap-inset-top\) \+ var\(--space-1\)\)/);
+  });
+});

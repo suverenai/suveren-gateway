@@ -18,7 +18,7 @@ import { useFormInProgress } from '../hooks/useFormInProgress';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { QueueCard } from './QueueCard';
 import { ApprovalPanelHead } from '@suveren/approval-card/components/ApprovalPanelHead';
-import { announceApprovalDecided, type DecisionKind, type DecisionResult } from '@suveren/approval-card/lib/approval-flow';
+import { announceApprovalDecided, APPROVAL_GONE_EVENT, DECIDED_ELSEWHERE, DECIDED_ELSEWHERE_MS, type DecisionKind, type DecisionResult } from '@suveren/approval-card/lib/approval-flow';
 import type { QueueEntry } from '../lib/approval-queue';
 import { resultDismissLabel, type ApprovalOutcome } from '@suveren/approval-card/lib/approval-outcome';
 import {
@@ -184,6 +184,24 @@ export function ApprovalPanelHost() {
     }
   }, [later, finishSettling]);
 
+  // A card found its proposal no longer waiting (decided on another device): it leaves the queue at once and the page says why,
+  // for long enough to be read — the notice outlives the card.
+  // A count, not a flag: a second card gone within the 8 s keeps the notice up for its own full 8 s.
+  const [goneCount, setGoneCount] = useState(0);
+  const gone = goneCount > 0;
+  useEffect(() => {
+    const on = (e: Event) => {
+      const id = (e as CustomEvent<{ id?: string }>).detail?.id;
+      if (!id || settlingRef.current?.id === id) return;
+      q.markDecided(id);
+      void q.refresh();
+      setGoneCount((n) => n + 1);
+      later(() => setGoneCount((n) => Math.max(0, n - 1)), DECIDED_ELSEWHERE_MS);
+    };
+    window.addEventListener(APPROVAL_GONE_EVENT, on);
+    return () => window.removeEventListener(APPROVAL_GONE_EVENT, on);
+  }, [q.markDecided, q.refresh, later]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const [busy, setBusy] = useState(false);
   const noAuto = useCallback(() => { goLater(); void q.setAutoOpen(false); }, [goLater, q]);
 
@@ -209,6 +227,8 @@ export function ApprovalPanelHost() {
           <button type="button" onClick={openPanel} data-testid="approval-bar-open">Open</button>
         </div>
       )}
+
+      {gone && <div className="apr-notice" role="status" data-apr-ui data-testid="approval-gone-notice">{DECIDED_ELSEWHERE}</div>}
 
       {/* The panel: always in the page, moved by CSS only so the slide is never cut short. */}
       <aside

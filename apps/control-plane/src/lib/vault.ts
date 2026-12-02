@@ -6,9 +6,10 @@
  */
 
 import { createHash, pbkdf2Sync, scrypt, randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync, readdirSync, renameSync, statSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync, readdirSync, renameSync, statSync, lstatSync } from 'node:fs';
+import { writeFileAtomic, sweepStaleTmp } from './atomic-write';
 import { homedir } from 'node:os';
-import { rekeyDirectory, CONTROL_PLANE_FILES } from './rekey';
+import { rekeyDirectory, CONTROL_PLANE_FILES, MAX_BLOB_DEPTH } from './rekey';
 import { dirname, join } from 'node:path';
 
 export interface EncryptedBlob {
@@ -230,7 +231,7 @@ function isBlob(v: unknown): v is EncryptedBlob {
 
 /** The first encrypted blob anywhere in a parsed store file, depth-first. */
 function firstBlob(v: unknown, depth = 0): EncryptedBlob | null {
-  if (depth > 6 || !v || typeof v !== 'object') return null;
+  if (depth > MAX_BLOB_DEPTH || !v || typeof v !== 'object') return null;
   if (isBlob(v)) return v;
   for (const child of Array.isArray(v) ? v : Object.values(v as Record<string, unknown>)) {
     const found = firstBlob(child, depth + 1);
@@ -543,7 +544,7 @@ export class Vault {
     if (!accountId) throw new Error('Account unknown');
     if (this.hasPassword()) throw new Error('A password is already set');
     const data = this.readVaultFile();
-    if (data.verifier || Object.keys(data.credentials).length > 0 || this.sealedSamples().length > 0) {
+    if (data.verifier || Object.keys(data.credentials).length > 0 || this.mayHoldSealedData()) {
       throw new Error('Vault already holds data');
     }
     const key = randomBytes(32);
@@ -858,12 +859,30 @@ export class Vault {
    * by one authority is not readable by another.
    */
   private ensureSalt(): Buffer {
+    this.setAsideUnreadableVaultFile();
     const vaultData = this.readVaultFile();
     if (!vaultData.salt) {
       vaultData.salt = randomBytes(32).toString('hex');
       this.writeVaultFile(vaultData);
     }
     return Buffer.from(vaultData.salt, 'hex');
+  }
+
+  /**
+   * A vault file that exists but is not a JSON object (torn, null, 123, ...) must not be
+   * silently replaced by a fresh header: that would erase the evidence the sign-in check
+   * needs (it would then read "empty" and adopt another account). Keep it as
+   * `vault.enc.json.corrupt-<ms>`, which keyMatch counts as evidence, then start a header.
+   */
+  private setAsideUnreadableVaultFile(): void {
+    if (!existsSync(this.vaultFilePath)) return;
+    let ok = false;
+    try {
+      const parsed = JSON.parse(readFileSync(this.vaultFilePath, 'utf-8'));
+      ok = !!parsed && typeof parsed === 'object' && !Array.isArray(parsed);
+    } catch { /* unparsable */ }
+    if (ok) return;
+    try { renameSync(this.vaultFilePath, `${this.vaultFilePath}.corrupt-${Date.now()}`); } catch { /* keep the file: it stays evidence */ }
   }
 
   /**
@@ -910,27 +929,73 @@ export class Vault {
   keyMatch(candidate: CandidateKey): KeyMatch {
     const data = this.readVaultFile();
     if (data.verifier) return opens(candidate.key, data.verifier) ? 'match' : 'conflict';
-    const blobs = this.sealedSamples();
-    if (blobs.length === 0) return 'empty';
-    return blobs.some(b => opens(candidate.key, b)) ? 'match' : 'conflict';
+    const { blobs, unreadable } = this.scanStores();
+    // One store that opens is enough, by design: after an earlier account switch,
+    // stores the old account left behind may still be sealed with its key. The
+    // consequence: a store of another key planted next to one that opens does
+    // not make this a conflict. Stores are written only by this gateway, and
+    // someone who can plant files here can already read the data folder.
+    if (blobs.some(b => opens(candidate.key, b))) return 'match';
+    // FAIL CLOSED. A store file that exists but cannot be read or parsed is
+    // evidence of ANOTHER key, never of "empty": a store being rewritten (or
+    // torn by a crash) is exactly when we must not hand the gateway to a
+    // different account. The user can still switch with the explicit wipe.
+    if (unreadable || blobs.length > 0) return 'conflict';
+    return 'empty';
   }
 
-  /** One encrypted blob per encrypted store in the data folder. */
-  private sealedSamples(): EncryptedBlob[] {
+  /**
+   * Looks at every `*.enc.json` in the data folder.
+   * - A file that parses as JSON and holds no blob is a genuinely empty store
+   *   (e.g. `vault.enc.json` of a fresh gateway: `{"credentials":{}}`). It is
+   *   neither evidence nor a problem, so a first start is never locked out.
+   * - A file that exists but is unreadable, empty (0 bytes), or not valid JSON
+   *   counts as `unreadable`. Writers are atomic (atomic-write.ts), so this is
+   *   a damaged file or a foreign writer, and the safe answer is "conflict".
+   * - A file that vanishes between listing and reading (ENOENT) does not exist.
+   * - If the folder itself cannot be listed: ENOENT = no stores (first start);
+   *   any other error = unreadable.
+   */
+  private scanStores(): { blobs: EncryptedBlob[]; unreadable: boolean } {
     let names: string[];
     try {
-      names = readdirSync(this.dataDir).filter(n => n.endsWith('.enc.json'));
-    } catch {
-      return [];
+      // Includes `*.enc.json.corrupt-<ms>`: copies a store set aside because it could
+      // not open its file. They hold sealed data and count as evidence like a store.
+      names = readdirSync(this.dataDir).filter(n => /\.enc\.json(\.corrupt-\d+)?$/.test(n));
+    } catch (err) {
+      return { blobs: [], unreadable: (err as NodeJS.ErrnoException)?.code !== 'ENOENT' };
     }
-    const out: EncryptedBlob[] = [];
+    const blobs: EncryptedBlob[] = [];
+    let unreadable = false;
     for (const name of names.sort()) {
+      let raw: string;
       try {
-        const blob = firstBlob(JSON.parse(readFileSync(join(this.dataDir, name), 'utf-8')));
-        if (blob) out.push(blob);
-      } catch { /* unreadable file: not evidence either way */ }
+        raw = readFileSync(join(this.dataDir, name), 'utf-8');
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') unreadable = true;
+        else {
+          // ENOENT on a name that was listed: gone since (fine), or a dangling symlink (the entry is still there).
+          try { lstatSync(join(this.dataDir, name)); unreadable = true; } catch { /* really gone */ }
+        }
+        continue;
+      }
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        const blob = firstBlob(parsed);
+        // Valid JSON that is not an object (null, 123, "x"), or an array without a blob, is not a store.
+        if (!blob && (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))) unreadable = true;
+        if (blob) blobs.push(blob);
+      } catch {
+        unreadable = true;
+      }
     }
-    return out;
+    return { blobs, unreadable };
+  }
+
+  /** True when any store holds a blob OR cannot be read (fail closed: unknown counts as data). */
+  private mayHoldSealedData(): boolean {
+    const { blobs, unreadable } = this.scanStores();
+    return unreadable || blobs.length > 0;
   }
 
   /**
@@ -1105,6 +1170,7 @@ export class Vault {
     this.writeVaultFile({ version: 1, credentials: {} });
     this.writeServicesFile({ version: 1, services: {} });
     this.clearKey();
+    sweepStaleTmp(this.dataDir); // old leftovers of an interrupted write (in-flight ones are younger than an hour)
   }
 
   isUnlocked(): boolean {
@@ -1221,7 +1287,7 @@ export class Vault {
     if (data.verifier) return false;
     if (Object.keys(data.credentials ?? {}).length > 0) return false;
     if (data.slots && Object.keys(data.slots).length > 0) return false;
-    return this.sealedSamples().length === 0;
+    return !this.mayHoldSealedData();
   }
 
   /** Is a slot there (sealed or not openable)? Reads the file only; throws when the file cannot be read. */
@@ -1283,7 +1349,11 @@ export class Vault {
       return { version: 1, credentials: {} };
     }
     try {
-      return JSON.parse(readFileSync(this.vaultFilePath, 'utf-8'));
+      const parsed = JSON.parse(readFileSync(this.vaultFilePath, 'utf-8'));
+      // Valid JSON that is not an object (null, 123, [], "x") is not a vault header.
+      // scanStores() counts such a file as unreadable, so the sign-in check refuses.
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { version: 1, credentials: {} };
+      return parsed;
     } catch {
       return { version: 1, credentials: {} };
     }
@@ -1307,6 +1377,6 @@ export class Vault {
 
   private writeServicesFile(data: ServicesFile): void {
     mkdirSync(dirname(this.servicesFilePath), { recursive: true, mode: 0o700 });
-    writeFileSync(this.servicesFilePath, JSON.stringify(data, null, 2), { encoding: 'utf-8', mode: 0o600 });
+    writeFileAtomic(this.servicesFilePath, JSON.stringify(data, null, 2));
   }
 }

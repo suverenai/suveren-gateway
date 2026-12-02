@@ -92,6 +92,55 @@ export function announceApprovalDecided(target: EventTarget | undefined = typeof
 }
 
 /**
+ * The card found its proposal no longer waiting (decided on another device, rejected, run out): the host drops the card, re-reads
+ * the queue and says so on the page. Detail: { id }.
+ */
+export const APPROVAL_GONE_EVENT = 'suveren:approval-gone';
+export function announceApprovalGone(id: string, target: EventTarget | undefined = typeof window !== 'undefined' ? window : undefined): void {
+  target?.dispatchEvent(new CustomEvent(APPROVAL_GONE_EVENT, { detail: { id } }));
+}
+/** The proposal the server returns is no longer waiting for a decision. */
+export function isNoLongerWaiting(fresh: { status: string } | null | undefined): boolean {
+  return !!fresh && fresh.status !== 'pending';
+}
+/**
+ * The decision was refused because the proposal was no longer waiting: this call changed nothing. Only an explicit refusal counts,
+ * never a timeout or another error (the decision may then have gone through). The codes of every route a decision takes:
+ * the gateway's device route (`proposal_not_pending`), a v0.8 Authority Server (`PROPOSAL_ALREADY_DECIDED`), a v0.7 one
+ * ("Proposal is already <status>"), the phone (`DecideError` code `not_pending`).
+ */
+const ALREADY_DECIDED_CODES = new Set(['proposal_not_pending', 'proposal_already_decided', 'not_pending']);
+export function isAlreadyDecidedRefusal(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  if (typeof code === 'string' && ALREADY_DECIDED_CODES.has(code.toLowerCase())) return true;
+  // A v0.7 Authority Server refuses with this sentence and no code (gateways without device keys).
+  const msg = err instanceof Error ? err.message : '';
+  return typeof code !== 'string' && /^Proposal is already [a-z]+$/.test(msg);
+}
+/**
+ * The decision's answer never arrived, so it may have gone through: the network failed, the server could not be reached, or it
+ * failed (5xx) after the request. A refusal with a reason (a 4xx, a code) is never unclear: the server did not take it.
+ */
+export function isUnclearFailure(err: unknown): boolean {
+  const e = err as { code?: unknown; status?: unknown } | null;
+  if (e?.code === 'as_unreachable') return true;
+  if (typeof e?.status === 'number') return e.status >= 500 || e.status === 0;
+  return err instanceof TypeError; // fetch() itself failed
+}
+/**
+ * The decision the server now holds is the one this card tried to send: approve → committed/executed/refused, reject or ask for
+ * changes → rejected. Used when this card's own call failed without a clear refusal (a lost answer): the card shows the result.
+ */
+export function serverHoldsKind(kind: DecisionKind, fresh: { status: string }): boolean {
+  if (kind === 'approve') return fresh.status === 'committed' || fresh.status === 'executed' || fresh.status === 'refused';
+  return fresh.status === 'rejected';
+}
+/** Shown on the card and, for a few seconds, on the page after the card closed. */
+export const DECIDED_ELSEWHERE = 'This request was already decided, or it ran out. Nothing changed here.'; // approved 2026-12-02 (B)
+/** How long the page keeps that notice (long enough to read it). */
+export const DECIDED_ELSEWHERE_MS = 8_000;
+
+/**
  * What the card's primary button does. A device-key account GIVES an AI-proposed mandate in place on the card with the one give
  * driver the give page uses (prepare, Touch ID or the phone, progress, result) — never a bare decision, never a detour through the
  * edit form (maintainer, 2026-11-20). Everything else is decided on the card.

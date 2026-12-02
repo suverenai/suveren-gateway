@@ -138,6 +138,8 @@ export class PhoneDecider {
     if (!reply.ok) {
       if (reply.status === 401 || reply.code === 'SESSION_EXPIRED') { d.session.lost(); return 'session_ended'; }
       if (reply.status === 0) throw new DecideError('as_unreachable');
+      // A server failure after the request: the decision may have gone through (the card then reads the proposal again).
+      if (reply.status >= 500) throw Object.assign(new DecideError('generic'), { status: reply.status });
       throw new DecideError(DECISION_CODES.has(reply.code.toLowerCase()) ? reply.code.toLowerCase() : 'generic');
     }
     return what === 'approve' ? { ticketId: ticketIdOf((reply.data as { receipt?: unknown }).receipt) } : {};

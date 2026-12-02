@@ -33,8 +33,10 @@ import {
   decisionAwaitsOutcome, decisionErrorWords, mandateEndedHead, outcomeOfProposal, type ApprovalOutcome,
 } from '../lib/approval-outcome';
 import { useVisiblePolling } from '../hooks/useVisiblePolling';
-import { approveRoute, workingWord, stampWord, stampLine, type DecisionKind, type DecisionResult } from '../lib/approval-flow';
+import { approveRoute, workingWord, stampWord, stampLine, announceApprovalGone, isNoLongerWaiting, isAlreadyDecidedRefusal, isUnclearFailure, serverHoldsKind, DECIDED_ELSEWHERE, type DecisionKind, type DecisionResult } from '../lib/approval-flow';
 
+/** How often an open, undecided card asks whether its proposal is still waiting. */
+const GONE_CHECK_MS = 5_000;
 const CREATE_MANDATE_TOOL = 'setup__create_mandate';
 const CHANGE_MANDATE_TOOL = 'setup__change_mandate';
 
@@ -107,12 +109,21 @@ export function ApprovalCard({
   const isChange = proposal.tool === CHANGE_MANDATE_TOOL;
   const isMandate = proposal.tool === CREATE_MANDATE_TOOL || isChange;
   const [phase, setPhase] = useState<Phase>({ t: 'idle' });
+  // Read by answers that arrive later (the poll): they act only while the card still waits for the person.
+  const phaseRef = useRef<Phase>(phase);
+  phaseRef.current = phase;
+  // The proposal was decided somewhere else: this card keeps no buttons and says so, whichever host shows it.
+  const [goneHere, setGoneHere] = useState(false);
+  // This card's own decision failed without a clear refusal (a lost answer): it may have gone through on the server.
+  const unclearKindRef = useRef<DecisionKind | null>(null);
   // A device-key gateway: "Give this mandate" runs the one give driver IN PLACE, from exactly what the body opened and shows.
   const [mandateArgs, setMandateArgs] = useState<Record<string, unknown> | null>(null);
   const onMandateArgs = useCallback((a: Record<string, unknown> | null) => setMandateArgs(a), []);
   // Given: the host keeps this card on screen with the result stamp (as after any decision) until the person presses Close —
   // told BEFORE the proposal is closed, or the queue would drop the card before "Signed" is seen.
-  const onGiven = useCallback(() => { onDecided?.('approve', {}); onOutcome?.('unknown'); }, [onDecided, onOutcome]);
+  // Given here: the give closes the proposal itself, so the "still waiting?" check must not read that as decided elsewhere.
+  const [given, setGiven] = useState(false);
+  const onGiven = useCallback(() => { setGiven(true); onDecided?.('approve', {}); onOutcome?.('unknown'); }, [onDecided, onOutcome]);
   const hostGive = (approvalHost().useMandateGive ?? noMandateGive)(proposal, mandateArgs, { onClose: () => onDismissResult?.(), onGiven });
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
@@ -135,8 +146,15 @@ export function ApprovalCard({
     }
   };
 
+  const markGone = () => {
+    setGoneHere(true);
+    setError(DECIDED_ELSEWHERE);
+    setPhase({ t: 'idle' });
+    announceApprovalGone(proposal.id);
+  };
+
   const run = async (kind: DecisionKind, changeNote?: string) => {
-    if (phase.t === 'working' || phase.t === 'done') return;
+    if (goneHere || phase.t === 'working' || phase.t === 'done') return;
     // Automation that announces itself may not approve (defense in depth — lib/automation.ts).
     if (kind === 'approve' && isAutomatedBrowser()) { setError(AUTOMATION_REFUSAL); return; }
     setError('');
@@ -144,18 +162,34 @@ export function ApprovalCard({
     try {
       const shownHash = await saveShownHash();
       const result = await decide({ kind, note: changeNote, shownHash });
+      unclearKindRef.current = null;
       // The gateway has answered — only now does the stamp appear.
       setPhase({ t: 'done', kind, result });
       onDecided?.(kind, result);
     } catch (err) {
       // The server may have closed the proposal in this same call (a dead mandate): show that result, not the error.
-      const fresh = kind === 'approve' ? await hostData().getProposal(proposal.id).catch(() => null) : null;
-      if (fresh && outcomeOfProposal(fresh) === 'refused') {
+      const fresh = await hostData().getProposal(proposal.id).catch(() => null);
+      const refusedAsDecided = isAlreadyDecidedRefusal(err);
+      // The server refused because the proposal was already decided (another device, a colleague, run out): this call changed
+      // nothing. Only that explicit refusal says so — a lost answer may have carried this card's own decision through.
+      if (refusedAsDecided && fresh && isNoLongerWaiting(fresh)) {
+        markGone();
+        return;
+      }
+      if (kind === 'approve' && fresh && outcomeOfProposal(fresh) === 'refused') {
         setRefusedAfter(fresh);
         setPhase({ t: 'done', kind, result: {} });
         onDecided?.(kind, {});
         return;
       }
+      // The answer was lost (network, unreachable, a 5xx) and the server now holds exactly this decision: it is this card's result.
+      const unclear = !refusedAsDecided && isUnclearFailure(err);
+      if (unclear && fresh && isNoLongerWaiting(fresh) && serverHoldsKind(kind, fresh)) {
+        setPhase({ t: 'done', kind, result: {} });
+        onDecided?.(kind, {});
+        return;
+      }
+      unclearKindRef.current = unclear ? kind : null;
       if (fresh?.status === 'pending' && fresh.mandateEnded) setMandateEnded(fresh.mandateEnded);
       setError(decisionErrorWords(err instanceof Error ? err.message : 'Failed'));
       setPhase(kind === 'change' ? { t: 'change' } : { t: 'idle' });
@@ -186,15 +220,29 @@ export function ApprovalCard({
   // gateway revokes one; only what the server says is shown (`mandateEnded` on a waiting proposal).
   const [mandateEnded, setMandateEnded] = useState<Proposal['mandateEnded']>(proposal.mandateEnded);
   useEffect(() => { if (proposal.mandateEnded) setMandateEnded(proposal.mandateEnded); }, [proposal.mandateEnded]);
-  const watchMandate = phase.t === 'idle' || phase.t === 'change';
+  const watchMandate = !goneHere && !given && !hostGive?.active && (phase.t === 'idle' || phase.t === 'change');
+  // Read when an answer arrives: a decision or a give started since the check left settles the card itself.
+  const watchRef = useRef(watchMandate);
+  watchRef.current = watchMandate;
   const checkMandate = () => {
     if (!watchMandate) return;
     hostData().getProposal(proposal.id)
-      .then((p) => { if (p.status === 'pending') setMandateEnded(p.mandateEnded); })
+      .then((p) => {
+        // A decision started on this card since the poll left: its own answer settles the card, not this one.
+        const t = phaseRef.current.t;
+        if (!watchRef.current || (t !== 'idle' && t !== 'change')) return;
+        if (p.status === 'pending') { setMandateEnded(p.mandateEnded); return; }
+        if (!isNoLongerWaiting(p) || goneHere) return;
+        // After a lost answer of this card's own decision, the server holding that decision is this card's result.
+        const unclear = unclearKindRef.current;
+        unclearKindRef.current = null;
+        if (unclear && serverHoldsKind(unclear, p)) { setPhase({ t: 'done', kind: unclear, result: {} }); onDecided?.(unclear, {}); return; }
+        markGone(); // decided somewhere else: the card says so, keeps no buttons, and the host drops it
+      })
       .catch(() => { /* keep what the server last said */ });
   };
   approvalHost().useServerEvent('attestation-changed', checkMandate);
-  useVisiblePolling(checkMandate, 5_000, `${watchMandate}:${proposal.id}`);
+  useVisiblePolling(checkMandate, GONE_CHECK_MS, `${watchMandate}:${proposal.id}`);
   useEffect(() => { if (mandateEnded && phase.t === 'change') setPhase({ t: 'idle' }); }, [mandateEnded, phase.t]);
 
   // After an approval the Authority Server may still refuse the ticket (a shared
@@ -279,7 +327,7 @@ export function ApprovalCard({
     return () => { if (typingNote) onTypingChange?.(false); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [typingNote]);
-  const showButtons = !alreadyDecided && !busy && decisionButtonsVisible({ loading: contentLoading, readable: contentReadable });
+  const showButtons = !alreadyDecided && !goneHere && !busy && decisionButtonsVisible({ loading: contentLoading, readable: contentReadable });
   const dismiss = onDismissResult && dismissLabel ? { label: dismissLabel, onDismiss: onDismissResult } : null;
   // A chain account gives a mandate with its device touch (DEC-80): same words as the review step, shared text module.
   const giveWording = (approvalHost().useGiveWording ?? (() => false))();
@@ -330,6 +378,8 @@ export function ApprovalCard({
 
       {hostGive?.active && <div data-testid="card-give">{hostGive.footer}</div>}
 
+      {goneHere && <p className="av3-gone" role="status" data-testid="approval-gone-card">{DECIDED_ELSEWHERE}</p>}
+
       {showButtons && !hostGive?.active && phase.t !== 'change' && (
         <div className="av3-dock">
         {/* The commitment, right above the give button (D3): what the person commits to is the last thing read before the touch. */}
@@ -373,7 +423,7 @@ export function ApprovalCard({
       </CardGated>
       </LoadGate>
 
-      {!alreadyDecided && !busy && phase.t === 'change' && (
+      {!alreadyDecided && !goneHere && !busy && phase.t === 'change' && (
         <ChangeNoteFooter id={proposal.id} note={note} onNote={setNote} error={error} onSend={sendChange} onBack={() => { setPhase({ t: 'idle' }); setError(''); }} />
       )}
 

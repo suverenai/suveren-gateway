@@ -545,6 +545,13 @@ class SPClient {
    * The words for a refused decision. On the device path the control plane's neutral code gets its text
    * (lib/device-texts.ts); anything else, and every gateway without device keys, reads as it always did.
    */
+  /** The thrown error of a refused decision: its words, plus the code and HTTP status the card reads (approval-flow.ts). */
+  private decisionFailure(body: unknown, fallback: string, status: number): Error {
+    // The Authority Server's v0.8 envelope ({ errors: [{ code }] }) or the gateway's own ({ code }).
+    const raw = readRefusal(body, fallback).code ?? (body as { code?: unknown } | null)?.code;
+    return Object.assign(new Error(this.decisionError(body, fallback)), { status, ...(typeof raw === 'string' ? { code: raw } : {}) });
+  }
+
   private decisionError(body: unknown, fallback: string): string {
     const code = (body as { code?: unknown } | null)?.code;
     if (this.deviceDecisions) {
@@ -1792,7 +1799,7 @@ class SPClient {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: 'Failed' }));
-      throw new Error(this.decisionError(err, `Failed: ${res.status}`));
+      throw this.decisionFailure(err, `Failed: ${res.status}`, res.status);
     }
     return res.json();
   }
@@ -1856,7 +1863,7 @@ class SPClient {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: 'Failed' }));
-      throw new Error(this.decisionError(err, `approveProposal failed: ${res.status}`));
+      throw this.decisionFailure(err, `approveProposal failed: ${res.status}`, res.status);
     }
     return res.json();
   }
@@ -1900,7 +1907,7 @@ class SPClient {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: 'Failed' }));
-      throw new Error(this.decisionError(err, `rejectProposal failed: ${res.status}`));
+      throw this.decisionFailure(err, `rejectProposal failed: ${res.status}`, res.status);
     }
     return res.json();
   }
@@ -1951,7 +1958,7 @@ class SPClient {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: 'Failed' }));
-      throw new Error(this.decisionError(err, `withdrawProposal failed: ${res.status}`));
+      throw this.decisionFailure(err, `withdrawProposal failed: ${res.status}`, res.status);
     }
     return res.json();
   }

@@ -14,10 +14,12 @@
 .ap-shell .ob-page .nav-tabs .nav-tab { flex: 1 1 0; min-width: 0; padding: var(--space-3) var(--space-1); font-size: var(--text-caption); text-align: center; }
 
 /* The theme switch sits top right, inside the safe area. */
-/* The status bar's height. In the installed app (standalone) the bar floats over the page, so the first row never starts closer to the
-   top than a status bar is high, even where the system reports a smaller inset. Both the top bar and the full-screen panel use it. */
+/* The status bar's height: exactly what the system reports (the page is drawn under the bar, viewport-fit=cover). Only in the installed
+   app, where a reported 0 would put the first row under the clock, a floor of the smallest status bar (a phone without a notch, 20 pt)
+   stays. It was 2.75 rem (44 px) before 0.51.3: on a notch phone the reported inset is larger anyway, so the floor never explained the
+   space above the logo on an iPhone 15 Pro. Both the top bar and the full-screen panel use it. */
 :root { --ap-inset-top: env(safe-area-inset-top); }
-@media (display-mode: standalone) { :root { --ap-inset-top: max(env(safe-area-inset-top), 2.75rem); } }
+@media (display-mode: standalone) { :root { --ap-inset-top: max(env(safe-area-inset-top), 1.25rem); } }
 .ap-top { display: flex; justify-content: space-between; align-items: center; background: var(--bg-elevated); padding: calc(var(--ap-inset-top) + var(--space-1)) calc(env(safe-area-inset-right) + var(--space-4)) var(--space-2) var(--space-4); }
 
 /* Scanning. On an iPhone the preview can stay black: the frame and the line under it carry the screen. */
@@ -36,6 +38,10 @@ body.ap-blank #root { visibility: hidden; }
 
 /* While the keyboard is open the panel is exactly the visible part of the screen (--ap-vv-*, set from the visual viewport in App.tsx),
    so the note box sits right above the keyboard. */
+
+/* iOS Safari zooms into any input under 16 px and stays zoomed (the Filters button then sat off screen). On the phone no input, select or
+   textarea is smaller than 16 px: it beats the gateway's smaller text rules wherever they come from (0.51.3). The gateway page is unchanged. */
+.ap-shell :is(input, select, textarea), .ap-panel :is(input, select, textarea) { font-size: max(1rem, 16px) !important; }
 
 /* Touch targets (UI review, DEC-88): every control a thumb taps is at least 44 px (tabs, Remove, small buttons, the panel head). */
 .ap-shell .ftab, .ap-shell .btn-sm, .ap-panel .apr-btn, .ap-panel .apr-ico { min-height: 44px; min-width: 44px; }
