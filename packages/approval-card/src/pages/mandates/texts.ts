@@ -9,8 +9,8 @@ export const MANDATES_TEXT = {
   endReported: 'Reported as revoked', // approved 2026-12-02
   /** Where the intent would be, when the sealed body is missing or does not match what was signed. */
   intentNotHere: MANDATE_INTENT_NOT_ON_PHONE, // approved 2026-12-01
-  /** Where the scope would be, when the host has no gate content (the phone). */
-  detailsOnComputer: 'The details are on the computer that did this.', // approved 2026-12-01
+  /** Where the limits would be, when a host could not check them against what was signed (the phone). */
+  limitsNotChecked: 'The limits could not be checked on this phone.', // DRAFT 2026-12-02. Alternatives: (B) 'This phone could not check the limits against what you signed.' (C) 'Limits not shown: they could not be confirmed here.'
   /** The intent is being opened on the phone. */
   intentLoading: 'Loading the intent…', // approved 2026-12-01
   /** The list could not be read from the Authority Server (the phone). */

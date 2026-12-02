@@ -347,7 +347,7 @@ export function AuthCard({
               {item.limits_unverified && (
                 <>
                   <dt>Limits</dt>
-                  <dd data-testid="mandate-limits-absent">{MANDATES_TEXT.detailsOnComputer}</dd>
+                  <dd data-testid="mandate-limits-absent">{MANDATES_TEXT.limitsNotChecked}</dd>
                 </>
               )}
               {boundsEntries.length > 0 && (
@@ -368,10 +368,15 @@ export function AuthCard({
                   </dd>
                 </>
               )}
-              {!gateEntry && item.authorization_id in gateCache && hostData().getMandateIntent && (
+              {/* A host that verified the scope itself (the phone) hands it in; one that could not shows no Scope line at all. */}
+              {!gateEntry && item.scope_shown && Object.keys(item.scope_shown).length > 0 && (
                 <>
                   <dt>Scope</dt>
-                  <dd data-testid="mandate-scope-absent">{MANDATES_TEXT.detailsOnComputer}</dd>
+                  <dd data-testid="mandate-scope">
+                    {Object.entries(item.scope_shown).map(([k, v]) => (
+                      <div key={k} title={String(v)}>{formatScopeFieldValue(k, v, profile?.scopeSchema?.fields?.[k], manifests)}</div>
+                    ))}
+                  </dd>
                 </>
               )}
               {gateEntry?.context && Object.keys(gateEntry.context).length > 0 && (
@@ -384,8 +389,13 @@ export function AuthCard({
                   </dd>
                 </>
               )}
-              <dt>Applies to</dt>
-              <dd>{mode === 'team' && group ? `${group.name} (team)` : 'Personal'}</dd>
+              {/* A host that cannot verify where a mandate applies (the phone) says so with `applies_to`: no line then, never a guess. */}
+              {item.applies_to === undefined && (
+                <>
+                  <dt>Applies to</dt>
+                  <dd>{mode === 'team' && group ? `${group.name} (team)` : 'Personal'}</dd>
+                </>
+              )}
             </dl>
           </section>
 
@@ -498,7 +508,9 @@ function MandateLimits({ item, manifests, boundsEntries, limitLines, limitLabel,
   profile: ReturnType<typeof useProfile>;
 }) {
   const res = useMandateReceipts();
-  const { mode } = approvalHost().useSession();
+  const session = approvalHost().useSession();
+  // Where the mandate applies: what the host verified of this row when it says (the phone), else the session's mode (the gateway).
+  const teamRow = item.applies_to ? item.applies_to === 'team' : session.mode === 'team';
   const server = useCumulativeUsage(item.authorization_id);
   const used = res.state === 'ok'
     ? usedTodayNumbers({
@@ -520,7 +532,7 @@ function MandateLimits({ item, manifests, boundsEntries, limitLines, limitLabel,
               // The server's team-wide count wins; without it a team shows no figure.
               const entry = usageEntryFor(server, k);
               return sharedLimitLabel({
-                profile, key: k, team: mode === 'team',
+                profile, key: k, team: teamRow,
                 words: limitWordsForProfile(manifests, item.profile_id),
                 limit: entry?.limit ?? (v as number | string),
                 used: entry ? entry.used : used[k],
@@ -599,9 +611,7 @@ function MandateTickets({ item, manifests }: { item: PendingItem; manifests: Int
   return (
     <ObFold title="Tickets under this mandate" summary={summary} testId="mandate-tickets">
       {pageHost().surface !== 'phone' && <p className="ob-lbl">From the latest tickets signed on this account.</p>}
-      {res.state === 'failed' && (pageHost().surface === 'phone'
-        ? <p data-testid="mandate-tickets-absent">{MANDATES_TEXT.detailsOnComputer}</p>
-        : <p>Tickets could not be loaded. Try again shortly.</p>)}
+      {res.state === 'failed' && <p data-testid={pageHost().surface === 'phone' ? 'mandate-tickets-absent' : undefined}>Tickets could not be loaded. Try again shortly.</p>}
       {res.state === 'ok' && mine.length === 0 && <p>No action has run under this mandate in the latest tickets.</p>}
       {mine.slice(0, 5).map(r => (
         <p key={r.id} className="ob-ticket-row">

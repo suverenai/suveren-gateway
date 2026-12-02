@@ -36,6 +36,16 @@ export interface MandateRow {
   above_cap: boolean;
   /** A host that could not check the limits against what was signed leaves them out: the page then shows a line instead. */
   limits_unverified?: boolean;
+  /**
+   * The scope of the mandate as a host verified it (a phone: opened from the sealed body and hashed to the signed `scope_hash`). Only a
+   * host that checked it sets this; absent = nothing to show from the row (the gateway reads the scope from its own gate content).
+   */
+  scope_shown?: Record<string, string | number>;
+  /**
+   * Where the mandate applies, when the host can only say what it verified: 'team' (the signed mandate names other approvers) or
+   * 'unknown' (nothing signed says; the page prints no "Applies to" line). Absent = the host's session says (the gateway).
+   */
+  applies_to?: 'team' | 'unknown';
   /** Listed as revoked only because the Authority Server says so (no revoke verified on the host's device chain): the card states it as reported, and the signed tile shows the signed end date. */
   end_reported_only?: boolean;
 }

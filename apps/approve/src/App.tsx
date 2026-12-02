@@ -405,7 +405,7 @@ function Requests({ rt, view = 'requests', onEnded, openRequest, onOpened, given
   }, [rt, onEnded, setGivenHere]);
   const loadMandates = useCallback(async () => {
     await loadGives();
-    const m = await readOwnMandates(rt);
+    const m = await readOwnMandates(rt, { only: 'active' });
     if (m.ok) { setOwn(m.items); setHeldOwn(m.held); }
   }, [rt, loadGives]);
 

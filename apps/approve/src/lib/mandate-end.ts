@@ -15,7 +15,8 @@ import { GRANT_FIXED_MEMBERS } from '@hap/core/mandate-grant';
 import type { MandatePayload } from '@hap/core/browser';
 import { Driver } from './driver';
 import { verifyMandateBlob } from './mandate-check';
-import { checkGrant, grantRowsOf } from './grant-check';
+import { checkGrantPinned, grantRowsOf } from './grant-check';
+import { openMandateBody } from './mandate-intent';
 import type { DeviceKeyStore } from './key-store';
 import type { AsApi } from './as-api';
 import type { AccountStore } from './account-store';
@@ -36,8 +37,16 @@ export interface OwnMandate {
   profileId?: string;
   profileHash?: string;
   boundsHash?: string;
+  /** The signed `scope_hash`: the sealed scope below is shown only when it hashes to this (mandate-scope.ts). */
+  scopeHash?: string;
+  /** The scope of the opened sealed body, NOT yet checked against `scopeHash` (needs the checked area); absent when no body opened. */
+  sealedScope?: Record<string, unknown> | null;
+  /** The signed mandate names approvers other than its owner (a team's mandate); false says nothing: a team mandate may have none. */
+  team?: boolean;
   /** The commitment of the signed mandate (`review` / `automatic` / `review_above_cap`): the badge in the list. */
   mode: string | null;
+  /** The title the computer sealed into the body (opened and checked with the intent); absent without one. */
+  sealedTitle?: string;
   /** The members of the newest verified grant: what the revoke names. */
   fields: Record<string, unknown>;
   /** The device of this chain that gave that grant, when it is not this phone (the notice "given on …", mockup F2); else null. */
@@ -72,6 +81,8 @@ export interface EndedOwn {
   profileId: string;
   profileHash: string;
   boundsHash?: string;
+  scopeHash?: string;
+  team?: boolean;
   mode: string | null;
   expiresAt: number;
   issuedAt: number;
@@ -80,78 +91,171 @@ export interface EndedOwn {
 
 export interface EndDeps { keys: DeviceKeyStore; api: AsApi; accounts: AccountStore; session: DeviceSession; now: () => number }
 
-/** This person's mandates the phone can end: each one checked (the file header). */
-export async function readOwnMandates(d: EndDeps): Promise<{ ok: true; items: OwnMandate[]; ended: EndedOwn[]; held: HeldOwn[] } | { ok: false; code: string }> {
+/** How many mandates are read and verified side by side. */
+export const READ_CONCURRENCY = 6;
+
+/** `fn` over `items` with at most `limit` running at once; the results keep the order of `items`. A rejection of `fn` rejects the whole. */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (t: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) { const i = next++; out[i] = await fn(items[i]); }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+/** A mandate whose signed end date has passed (Expired tab): what the phone verified of it (signed mandate, owner, the person's own grant on the chain). */
+export type ExpiredOwn = Omit<EndedOwn, 'end'>;
+
+/** The signed mandate names approvers other than its owner: a team's mandate. Otherwise nothing signed says where it applies. */
+const teamOf = (full: MandatePayload, ownerDid: string): boolean => (Array.isArray(full.above_cap_approvers) ? full.above_cap_approvers : []).some((a) => a !== ownerDid);
+
+type Outcome = { item?: OwnMandate; ended?: EndedOwn; expired?: ExpiredOwn; held?: HeldOwn };
+
+/**
+ * This person's mandates the phone can end: each one checked (the file header). The mandates are read and verified side by side
+ * (at most {@link READ_CONCURRENCY} at a time, each one's own reads in the same order as before); the checks are the same. `only: 'active'`
+ * (the badge and the End screen) skips the ended and expired ones and the sealed bodies.
+ */
+export async function readOwnMandates(d: EndDeps, opts: { only?: 'active' } = {}): Promise<{ ok: true; items: OwnMandate[]; ended: EndedOwn[]; expired: ExpiredOwn[]; held: HeldOwn[]; list: unknown[] } | { ok: false; code: string }> {
   const s = d.session.current();
   const bearer = d.session.bearer();
   const account = await d.accounts.read();
   if (!s || !bearer || !account) return { ok: false, code: 'session_ended' };
   const mine = await d.api.mine(bearer);
   if (!mine.ok) return { ok: false, code: mine.status === 401 ? 'session_ended' : mine.code };
+  const list = Array.isArray(mine.data.mandates) ? mine.data.mandates : [];
+  const ctx: ReadCtx = { chain: s.chain, rootDid: account.root_did, keyId: account.key_id, bearer, asKey: account.as_key };
+  // The gateway's Mandates page title: the mandate's own title, else the area's display name (the shared profileIdentity fallback chain).
+  const outcomes = await mapLimit(list, READ_CONCURRENCY, async (row): Promise<Outcome | null> => {
+    if (!isObj(row) || typeof row.authorization_id !== 'string') return null;
+    if (row.status === 'revoked') {
+      if (opts.only === 'active') return null;
+      const ended = await endedMandate(d, row, ctx);
+      return ended ? { ended } : null;
+    }
+    if (row.status === 'expired') {
+      if (opts.only === 'active') return null;
+      const expired = await expiredMandate(d, row, ctx);
+      return expired ? { expired } : null;
+    }
+    return activeMandate(d, row, ctx, opts.only !== 'active');
+  });
   const items: OwnMandate[] = [];
   const ended: EndedOwn[] = [];
+  const expired: ExpiredOwn[] = [];
   const held: HeldOwn[] = [];
-  // The gateway's Mandates page title: the mandate's own title, else the area's display name (the shared profileIdentity fallback chain).
-  const titleOf = (row: Record<string, unknown>) => typeof row.title === 'string' && row.title.trim() ? row.title.trim() : (typeof row.profileId === 'string' ? profileIdentity(row.profileId).name : 'a mandate');
-  for (const row of Array.isArray(mine.data.mandates) ? mine.data.mandates : []) {
-    if (!isObj(row) || typeof row.authorization_id !== 'string') continue;
-    if (row.status === 'revoked') {
-      const e = await endedMandate(d, row, titleOf(row), { chain: s.chain, rootDid: account.root_did, bearer, asKey: account.as_key });
-      if (e) ended.push(e);
-      continue;
-    }
-    if (row.status === 'expired') continue;
-    const authorizationId = row.authorization_id;
-    const m = await d.api.mandates(authorizationId, bearer);
-    if (!m.ok || m.data.revoked) continue;
-    let full: MandatePayload | null = null;
-    for (const e of Array.isArray(m.data.mandates) ? m.data.mandates : []) {
-      if (!isObj(e) || typeof e.blob !== 'string') continue;
-      const v = await verifyMandateBlob(e.blob, account.as_key, d.now());
-      if (v.ok && (!full || v.full.issued_at > full.issued_at)) full = v.full;
-    }
-    if (!full || full.mandate_owners?.[0]?.did !== account.root_did) continue;
-    const g = await d.api.grants(full.mandate_id, bearer);
-    const rows = g.ok ? grantRowsOf(g.data) : null;
-    if (!rows) continue;
-    const heldAs = (code: string) => held.push({ authorizationId, title: titleOf(row), profileName: typeof row.profileId === 'string' ? profileIdentity(row.profileId).name : 'a mandate', code });
-    if (rows.length === 0) { heldAs('mandate_not_granted'); continue; }
-    const verdict = await checkGrant({ payload: full, authorizationId, chain: s.chain, rows }).catch(() => null);
-    if (!verdict) continue;
-    if (!verdict.ok) { heldAs(verdict.code); continue; }
-    const granted = rows.find((r) => r.mandate_version === verdict.version && (r.op === 'grant' || r.op === 'change') && isObj(r.grant));
-    if (!granted) continue;
-    const fields: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(granted.grant as Record<string, unknown>)) if (!(GRANT_FIXED_MEMBERS as readonly string[]).includes(k)) fields[k] = v;
-    const title = titleOf(row);
-    const g0 = granted.grant as Record<string, unknown>;
-    const by = typeof g0.key_id === 'string' && g0.key_id !== account.key_id ? s.chain.devices[g0.key_id] ?? null : null;
-    // Given here: has a computer taken it in? Asked only between 10 minutes and a day after the give (mockup v2, case 2).
-    let notReceivedBy: string | null = null;
-    let givenHereAt: number | null = null;
-    const at = typeof g0.granted_at === 'number' ? g0.granted_at : null;
-    const age = at === null ? -1 : d.now() - at;
-    if (g0.key_id === account.key_id && age >= NOT_RECEIVED_NOTE_AFTER_S && age < 86400) {
-      const r = await d.api.receipts(full.mandate_id, bearer).catch(() => null);
-      let received = false;
-      for (const e of r && r.ok && Array.isArray(r.data.receipts) ? r.data.receipts : []) {
-        if (!isObj(e)) continue;
-        try { const rec = await verifyReceipt({ receipt: e.receipt, sig: e.sig }, { chain: s.chain, grant: g0 as unknown as MandateGrant }); if (s.chain.devices[rec.key_id]?.kind === 'gateway') { received = true; break; } } catch { /* counts for nothing */ }
-      }
-      if (r && r.ok && !received) {
-        const computer = Object.values(s.chain.devices).find((x) => x.kind === 'gateway' && x.removed_seq == null);
-        if (computer) { notReceivedBy = computer.label; givenHereAt = at; }
-      }
-    }
-    items.push({
-      authorizationId, mandateId: full.mandate_id, version: verdict.version, title, expiresAt: full.expires_at, issuedAt: full.issued_at,
-      profileId: full.profile_id, profileHash: full.profile_hash, boundsHash: full.bounds_hash, mode: typeof full.commitment_mode === 'string' ? full.commitment_mode : null, fields,
-      givenOn: by ? by.label : null, givenAt: by && typeof g0.granted_at === 'number' ? g0.granted_at : null,
-      notReceivedBy, givenHereAt,
-    });
+  for (const o of outcomes) {
+    if (!o) continue;
+    if (o.item) items.push(o.item);
+    if (o.ended) ended.push(o.ended);
+    if (o.expired) expired.push(o.expired);
+    if (o.held) held.push(o.held);
   }
   items.sort((a, b) => a.expiresAt - b.expiresAt);
-  return { ok: true, items, ended, held };
+  return { ok: true, items, ended, expired, held, list };
+}
+
+/**
+ * The list's title for a mandate, else the name of its area. The area is the SIGNED mandate's (`signedProfileId`), never the list's
+ * `profileId`, which is the Authority Server's word; on the phone `profileIdentity` names it from the checked catalog only.
+ */
+const titleOf = (row: Record<string, unknown>, signedProfileId: string): string => (typeof row.title === 'string' && row.title.trim() ? row.title.trim() : profileIdentity(signedProfileId).name);
+
+interface ReadCtx { chain: import('@hap/core/device-keys').ChainState; rootDid: string; keyId: string; bearer: string; asKey: Parameters<typeof verifyMandateBlob>[1] }
+
+/** The newest of an authorization's signed mandates that verifies (`at`: the time it is verified at; 0 reads a mandate past its end). The blobs are verified side by side. */
+async function newestVerified(d: EndDeps, authorizationId: string, ctx: ReadCtx, at: number): Promise<{ full: MandatePayload | null; revoked: boolean } | null> {
+  const m = await d.api.mandates(authorizationId, ctx.bearer);
+  if (!m.ok) return null;
+  const blobs = (Array.isArray(m.data.mandates) ? m.data.mandates : []).filter((e): e is Record<string, unknown> & { blob: string } => isObj(e) && typeof e.blob === 'string');
+  const verdicts = await Promise.all(blobs.map((e) => verifyMandateBlob(e.blob, ctx.asKey, at)));
+  let full: MandatePayload | null = null;
+  for (const v of verdicts) if (v.ok && (!full || v.full.issued_at > full.issued_at)) full = v.full;
+  return { full, revoked: Boolean(m.data.revoked) };
+}
+
+async function activeMandate(d: EndDeps, row: Record<string, unknown>, ctx: ReadCtx, withBody: boolean): Promise<Outcome | null> {
+  const authorizationId = row.authorization_id as string;
+  const read = await newestVerified(d, authorizationId, ctx, d.now());
+  if (!read || read.revoked) return null;
+  const full = read.full;
+  if (!full || full.mandate_owners?.[0]?.did !== ctx.rootDid) return null;
+  // The grants and the sealed bodies of the mandate are asked at the same time: the body is only used when the grant verifies.
+  const bodiesRead = withBody ? d.api.mandateBodies(full.mandate_id, ctx.bearer).catch(() => null) : null;
+  const g = await d.api.grants(full.mandate_id, ctx.bearer);
+  const rows = g.ok ? grantRowsOf(g.data) : null;
+  if (!rows) return null;
+  const rowTitle = titleOf(row, full.profile_id);
+  const heldAs = (code: string): Outcome => ({ held: { authorizationId, title: rowTitle, profileName: profileIdentity(full.profile_id).name, code } });
+  if (rows.length === 0) return heldAs('mandate_not_granted');
+  const verdict = await checkGrantPinned(d.accounts, { payload: full, authorizationId, chain: ctx.chain, rows }).catch(() => null);
+  if (!verdict) return null;
+  if (!verdict.ok) return heldAs(verdict.code);
+  const granted = rows.find((r) => r.mandate_version === verdict.version && (r.op === 'grant' || r.op === 'change') && isObj(r.grant));
+  if (!granted) return null;
+  const fields: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(granted.grant as Record<string, unknown>)) if (!(GRANT_FIXED_MEMBERS as readonly string[]).includes(k)) fields[k] = v;
+  const g0 = granted.grant as Record<string, unknown>;
+  const by = typeof g0.key_id === 'string' && g0.key_id !== ctx.keyId ? ctx.chain.devices[g0.key_id] ?? null : null;
+  // Given here: has a computer taken it in? Asked only between 10 minutes and a day after the give (mockup v2, case 2).
+  let notReceivedBy: string | null = null;
+  let givenHereAt: number | null = null;
+  const at = typeof g0.granted_at === 'number' ? g0.granted_at : null;
+  const age = at === null ? -1 : d.now() - at;
+  const receiptsRead = g0.key_id === ctx.keyId && age >= NOT_RECEIVED_NOTE_AFTER_S && age < 86400 ? d.api.receipts(full.mandate_id, ctx.bearer).catch(() => null) : null;
+  const sealed = bodiesRead ? await openMandateBody(d, ctx.bearer, full, verdict.version, bodiesRead) : null;
+  if (receiptsRead) {
+    const r = await receiptsRead;
+    let received = false;
+    for (const e of r && r.ok && Array.isArray(r.data.receipts) ? r.data.receipts : []) {
+      if (!isObj(e)) continue;
+      try { const rec = await verifyReceipt({ receipt: e.receipt, sig: e.sig }, { chain: ctx.chain, grant: g0 as unknown as MandateGrant }); if (ctx.chain.devices[rec.key_id]?.kind === 'gateway') { received = true; break; } } catch { /* counts for nothing */ }
+    }
+    if (r && r.ok && !received) {
+      const computer = Object.values(ctx.chain.devices).find((x) => x.kind === 'gateway' && x.removed_seq == null);
+      if (computer) { notReceivedBy = computer.label; givenHereAt = at; }
+    }
+  }
+  return {
+    item: {
+      authorizationId, mandateId: full.mandate_id, version: verdict.version,
+      // The title the computer sealed into the body (it came out of the same check as the intent), else the list's, as before.
+      title: sealed?.title ?? rowTitle,
+      ...(sealed?.title ? { sealedTitle: sealed.title } : {}),
+      expiresAt: full.expires_at, issuedAt: full.issued_at,
+      profileId: full.profile_id, profileHash: full.profile_hash, boundsHash: full.bounds_hash, scopeHash: full.scope_hash,
+      mode: typeof full.commitment_mode === 'string' ? full.commitment_mode : null, fields,
+      team: teamOf(full, ctx.rootDid),
+      ...(sealed ? { sealedScope: sealed.scope } : {}),
+      givenOn: by ? by.label : null, givenAt: by && typeof g0.granted_at === 'number' ? g0.granted_at : null,
+      notReceivedBy, givenHereAt,
+    },
+  };
+}
+
+/**
+ * An expired mandate of this person (Expired tab): listed only when the signed mandate verifies under the pinned key, is this person's,
+ * its SIGNED end date has passed (the list's word "expired" is not enough), and the person's own grant of it verifies on this phone's
+ * chain (not revoked, not older than the pinned version). Its area is then named by the same checked data as an active one's.
+ */
+async function expiredMandate(d: EndDeps, row: Record<string, unknown>, ctx: ReadCtx): Promise<ExpiredOwn | null> {
+  const authorizationId = row.authorization_id as string;
+  const read = await newestVerified(d, authorizationId, ctx, 0);
+  if (!read) return null;
+  const full = read.full;
+  if (!full || full.mandate_owners?.[0]?.did !== ctx.rootDid || full.expires_at > d.now()) return null;
+  const g = await d.api.grants(full.mandate_id, ctx.bearer);
+  const rows = g.ok ? grantRowsOf(g.data) : null;
+  if (!rows) return null;
+  const verdict = await checkGrantPinned(d.accounts, { payload: full, authorizationId, chain: ctx.chain, rows }).catch(() => null);
+  if (!verdict || !verdict.ok) return null;
+  return {
+    authorizationId, title: titleOf(row, full.profile_id), profileId: full.profile_id, profileHash: full.profile_hash, boundsHash: full.bounds_hash, scopeHash: full.scope_hash,
+    mode: typeof full.commitment_mode === 'string' ? full.commitment_mode : null, expiresAt: full.expires_at, issuedAt: full.issued_at,
+    team: teamOf(full, ctx.rootDid),
+  };
 }
 
 /**
@@ -160,27 +264,24 @@ export async function readOwnMandates(d: EndDeps): Promise<{ ok: true; items: Ow
  * active device of it, this phone included), or at least their own verified grant. A row with neither is not listed.
  */
 async function endedMandate(
-  d: EndDeps, row: Record<string, unknown>, title: string,
-  ctx: { chain: import('@hap/core/device-keys').ChainState; rootDid: string; bearer: string; asKey: Parameters<typeof verifyMandateBlob>[1] },
+  d: EndDeps, row: Record<string, unknown>, ctx: ReadCtx,
 ): Promise<EndedOwn | null> {
   const authorizationId = row.authorization_id as string;
   const m = await d.api.mandates(authorizationId, ctx.bearer);
   if (!m.ok) return null;
   let full: MandatePayload | null = null;
-  for (const e of Array.isArray(m.data.mandates) ? m.data.mandates : []) {
-    if (!isObj(e) || typeof e.blob !== 'string') continue;
-    // an ended mandate may be past its end: read who owns it and what it says, the signature still checked
-    const v = await verifyMandateBlob(e.blob, ctx.asKey, 0);
-    if (v.ok && v.full.mandate_owners?.[0]?.did === ctx.rootDid && (!full || v.full.issued_at > full.issued_at)) full = v.full;
-  }
+  const blobs = (Array.isArray(m.data.mandates) ? m.data.mandates : []).filter((e): e is Record<string, unknown> & { blob: string } => isObj(e) && typeof e.blob === 'string');
+  // an ended mandate may be past its end: read who owns it and what it says, the signature still checked
+  const verdicts = await Promise.all(blobs.map((e) => verifyMandateBlob(e.blob, ctx.asKey, 0)));
+  for (const v of verdicts) if (v.ok && v.full.mandate_owners?.[0]?.did === ctx.rootDid && (!full || v.full.issued_at > full.issued_at)) full = v.full;
   if (!full) return null;
   const mandateId = full.mandate_id;
   const g = await d.api.grants(mandateId, ctx.bearer);
   const rows = g.ok ? grantRowsOf(g.data) : null;
   if (!rows) return null;
   const shown = (end: EndedOwn['end']): EndedOwn => ({
-    authorizationId, title, profileId: full!.profile_id, profileHash: full!.profile_hash, boundsHash: full!.bounds_hash,
-    mode: typeof full!.commitment_mode === 'string' ? full!.commitment_mode : null, expiresAt: full!.expires_at, issuedAt: full!.issued_at, end,
+    authorizationId, title: titleOf(row, full!.profile_id), profileId: full!.profile_id, profileHash: full!.profile_hash, boundsHash: full!.bounds_hash, scopeHash: full!.scope_hash,
+    mode: typeof full!.commitment_mode === 'string' ? full!.commitment_mode : null, expiresAt: full!.expires_at, issuedAt: full!.issued_at, team: teamOf(full!, ctx.rootDid), end,
   });
   for (const r of rows) {
     if (r.op !== 'revoke' || !isObj(r.grant) || typeof r.mandate_version !== 'number') continue;
@@ -198,7 +299,7 @@ async function endedMandate(
   }
   // No revoke of the phone's chain: the end is only the Authority Server's word. Listed only when the person's own grant verifies,
   // which is the case when the check finds a revoke-free grant (it answers "revoked" for a verified revoke, handled above).
-  const verdict = await checkGrant({ payload: full, authorizationId, chain: ctx.chain, rows }).catch(() => null);
+  const verdict = await checkGrantPinned(d.accounts, { payload: full, authorizationId, chain: ctx.chain, rows }).catch(() => null);
   return verdict && verdict.ok ? shown(null) : null;
 }
 

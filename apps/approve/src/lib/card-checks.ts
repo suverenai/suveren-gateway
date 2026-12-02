@@ -41,7 +41,7 @@ import type { DeviceKeyStore } from './key-store';
 import type { DeviceSession } from './session';
 import { openContent, openContext, NoWrapError, ContentMismatchError, type CardContext, type ContentWire } from './content';
 import { verifyMandateBlob, profileHashOf, wireFilter, type MandatePayloadView } from './mandate-check';
-import { checkGrant, grantRowsOf } from './grant-check';
+import { checkGrantPinned, grantRowsOf } from './grant-check';
 import type { MandatePayload } from '@hap/core/browser';
 
 export type CardReason =
@@ -206,9 +206,9 @@ export async function checkCard(d: CheckDeps, proposal: Proposal): Promise<CardC
   if (!grants.ok) return no(readFailure(grants, d.session));
   const rows = grantRowsOf(grants.data);
   if (!rows || !full) return no('reads_failed');
-  let granted: Awaited<ReturnType<typeof checkGrant>>;
+  let granted: Awaited<ReturnType<typeof checkGrantPinned>>;
   try {
-    granted = await checkGrant({ payload: full, authorizationId: proposal.authorizationId, chain: open.chain, rows });
+    granted = await checkGrantPinned(d.accounts, { payload: full, authorizationId: proposal.authorizationId, chain: open.chain, rows });
   } catch {
     return no('mandate_not_granted');
   }

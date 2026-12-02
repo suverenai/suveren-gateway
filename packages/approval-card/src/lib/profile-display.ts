@@ -12,6 +12,20 @@ const MAX_NAME_LENGTH = 40;
  * instead of passing a stale `name` here.
  */
 export function profileDisplayName(profileId: string, name?: string): string {
+  // A host that does not trust the profile ids it is handed (the phone: lib/area.ts `setExactAreaNames`) names an area from a checked name
+  // or from its checked catalog only, never from the text of the id.
+  if (!name && untrusted) return untrusted.name(profileId);
+  return nameFromId(profileId, name);
+}
+
+/** Switched on by `setExactAreaNames` (lib/area.ts): how a host that does not trust ids names and recognises them. Null = the gateway. */
+let untrusted: { name: (profileId: string) => string; checked: (profileId: string) => boolean } | null = null;
+export function setUntrustedProfileIds(v: typeof untrusted): void { untrusted = v; }
+/** Is this profile id one the host checked (always, on a host that trusts its ids)? */
+export function profileIdChecked(profileId: string): boolean { return untrusted ? untrusted.checked(profileId) : true; }
+
+/** The name as the id and an optional checked name give it: no host rule. */
+export function nameFromId(profileId: string, name?: string): string {
   const lastSlash = profileId.lastIndexOf('/');
   const segment = lastSlash >= 0 ? profileId.slice(lastSlash + 1) : profileId;
   const atIndex = segment.indexOf('@');

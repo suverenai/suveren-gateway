@@ -167,3 +167,36 @@ describe('on hold on the phone (mockup v2)', () => {
     expect(late.ok && late.items[0].notReceivedBy).toBeNull();
   });
 });
+
+describe('expired mandates (Expired tab): what the phone verified', () => {
+  async function expiredWorld(o: { signedEnd?: number; grant?: boolean } = {}) {
+    const w = await world({ mandate: { issued_at: 999_000_000, expires_at: o.signedEnd ?? 1_000_000_000 }, ...(o.grant === false ? { grant: { none: true } } : {}) });
+    w.as.mine[0].status = 'expired';
+    return w;
+  }
+  const NOW = () => Math.floor(Date.now() / 1000);
+
+  it('lists an expired mandate whose signed end has passed and whose grant verifies', async () => {
+    const w = await expiredWorld();
+    const r = await readOwnMandates({ ...w.deps, now: NOW });
+    expect(r).toMatchObject({ ok: true, items: [], expired: [{ authorizationId: AUTHZ, profileId: PROFILE_ID, expiresAt: 1_000_000_000 }] });
+  });
+
+  it('does not list it when the signed end has NOT passed (the list\'s word "expired" is not evidence), has no verified grant, or is another person\'s', async () => {
+    expect(await readOwnMandates({ ...(await expiredWorld({ signedEnd: NOW() + 3600 })).deps, now: NOW })).toMatchObject({ expired: [] });
+    expect(await readOwnMandates({ ...(await expiredWorld({ grant: false })).deps, now: NOW })).toMatchObject({ expired: [] });
+    const other = await world({ ownerDid: 'did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK', mandate: { issued_at: 999_000_000, expires_at: 1_000_000_000 } });
+    other.as.mine[0].status = 'expired';
+    expect(await readOwnMandates({ ...other.deps, now: NOW })).toMatchObject({ expired: [] });
+  });
+
+  it('names a team mandate only from its signed approvers', async () => {
+    const approver = 'did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK';
+    const team = await world({
+      grant: { chainDids: [approver] },
+      mandate: { commitment_mode: 'review_above_cap', above_cap_caps: { amount_max: 10 }, above_cap_approvers: [approver], above_cap_approvals: 1, intent_disclosure_hash: 'sha256:' + 'd'.repeat(64), disclose_fields: [] },
+    });
+    expect(await readOwnMandates(team.deps)).toMatchObject({ items: [{ team: true }] });
+    expect(await readOwnMandates((await world()).deps)).toMatchObject({ items: [{ team: false }] });
+  });
+});

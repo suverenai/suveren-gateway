@@ -117,8 +117,10 @@ describe('the Approvals page on the phone', () => {
     expect(rec.textContent).toContain(APPROVALS_TEXTS.detailsOnComputer);
     // the area chip filters
     const chips = [...document.querySelectorAll('.filter-chip')].map((c) => c.textContent);
-    expect(chips).toContain('Sales');
-    fireEvent.click(screen.getByRole('button', { name: 'Sales' }));
+    // 'sales@0.4' is not an area this phone checked: the chip says so instead of a name made from the server's id
+    expect(chips).not.toContain('Sales');
+    expect(chips).toContain('Other area');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Other area' })[0]);
     await waitFor(() => expect(screen.queryAllByTestId('approval-row')).toHaveLength(0), OPT);
     expect(screen.getByTestId('thread-record-row')).toBeTruthy();
     // the phone is never offered tickets: "Automatic actions" shows (page rule) but nothing invented appears
