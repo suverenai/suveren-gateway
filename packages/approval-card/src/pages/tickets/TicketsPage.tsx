@@ -180,7 +180,8 @@ export function TicketsPage() {
       .finally(() => setLoadingMore(false));
   }, [cursor, loadingMore, fetchPage, viewTab, groupId]);
 
-  useVisiblePolling(fetchReceipts, 120_000);
+  // Restarted on a tab or team switch: the new list is read at once (and ctxRef moves to it, so older pages load again).
+  useVisiblePolling(fetchReceipts, 120_000, `${viewTab}:${groupId ?? ''}`);
 
   // A search covers all tickets: while it is typed, older pages are read until it is complete or the cap is reached (search-load.ts).
   const [searchPages, setSearchPages] = useState(0);

@@ -92,6 +92,7 @@ export async function decideAsApprover(
     await spClient.rejectProposal(proposal.id, { outcome: 'change_needed', noteEncrypted }, contentHash, shownHash);
     return {};
   } catch (err) {
-    throw new Error(friendlyApprovalError(err));
+    const { code, status } = (err ?? {}) as { code?: unknown; status?: unknown };
+    throw Object.assign(new Error(friendlyApprovalError(err)), { ...(code !== undefined ? { code } : {}), ...(status !== undefined ? { status } : {}) });
   }
 }

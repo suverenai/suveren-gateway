@@ -28,7 +28,11 @@ describe('a decision made on another device clears the waiting card (0.51.3)', (
     expect(card).toMatch(/setError\(DECIDED_ELSEWHERE\)/);
     // review F1: only an explicit "already decided" refusal says nothing changed; a lost answer showing this decision is its result
     expect(card).toMatch(/if \(refusedAsDecided && fresh && isNoLongerWaiting\(fresh\)\) \{\s*markGone\(\);/);
-    expect(card).toMatch(/!refusedAsDecided && fresh && isNoLongerWaiting\(fresh\) && serverHoldsKind\(kind, fresh\)/);
+    expect(card).toMatch(/const unclear = !refusedAsDecided && isUnclearFailure\(err\);\s*if \(unclear && fresh && isNoLongerWaiting\(fresh\) && serverHoldsKind\(kind, fresh\)\)/);
+    // a dead-mandate refusal is shown before any lost-answer stamp
+    expect(card.indexOf("outcomeOfProposal(fresh) === 'refused') {")).toBeLessThan(card.indexOf('const unclear = !refusedAsDecided'));
+    // the gone card says why outside the button dock (the phone has no page notice)
+    expect(card).toMatch(/\{goneHere && <p className="av3-gone"/);
     // review F3/F4: the card itself keeps no buttons once gone, on every host (page, panel, phone)
     expect(card).toMatch(/const showButtons = !alreadyDecided && !goneHere/);
     expect(card).not.toMatch(/proposal_not_pending.*(approve|committed)/);

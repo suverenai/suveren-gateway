@@ -109,10 +109,23 @@ export function isNoLongerWaiting(fresh: { status: string } | null | undefined):
  * the gateway's device route (`proposal_not_pending`), a v0.8 Authority Server (`PROPOSAL_ALREADY_DECIDED`), a v0.7 one
  * ("Proposal is already <status>"), the phone (`DecideError` code `not_pending`).
  */
+const ALREADY_DECIDED_CODES = new Set(['proposal_not_pending', 'proposal_already_decided', 'not_pending']);
 export function isAlreadyDecidedRefusal(err: unknown): boolean {
-  if ((err as { code?: unknown } | null)?.code === 'not_pending') return true;
-  const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
-  return /\(proposal_not_pending\)|\(PROPOSAL_ALREADY_DECIDED\)|^Proposal is already [a-z]+/.test(msg);
+  const code = (err as { code?: unknown } | null)?.code;
+  if (typeof code === 'string' && ALREADY_DECIDED_CODES.has(code.toLowerCase())) return true;
+  // A v0.7 Authority Server refuses with this sentence and no code (gateways without device keys).
+  const msg = err instanceof Error ? err.message : '';
+  return typeof code !== 'string' && /^Proposal is already [a-z]+$/.test(msg);
+}
+/**
+ * The decision's answer never arrived, so it may have gone through: the network failed, the server could not be reached, or it
+ * failed (5xx) after the request. A refusal with a reason (a 4xx, a code) is never unclear: the server did not take it.
+ */
+export function isUnclearFailure(err: unknown): boolean {
+  const e = err as { code?: unknown; status?: unknown } | null;
+  if (e?.code === 'as_unreachable') return true;
+  if (typeof e?.status === 'number') return e.status >= 500 || e.status === 0;
+  return err instanceof TypeError; // fetch() itself failed
 }
 /**
  * The decision the server now holds is the one this card tried to send: approve → committed/executed/refused, reject or ask for

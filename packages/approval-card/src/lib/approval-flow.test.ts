@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { approveRoute, workingWord, stampWord, stampLine, ticketIdOf, nextAfter, positionLabel, nextLabel, navKeyFor, isAlreadyDecidedRefusal, serverHoldsKind } from './approval-flow';
+import { approveRoute, workingWord, stampWord, stampLine, ticketIdOf, nextAfter, positionLabel, nextLabel, navKeyFor, isAlreadyDecidedRefusal, isUnclearFailure, serverHoldsKind } from './approval-flow';
 
 describe('approval flow words (UI spec §17.5)', () => {
   it('names the call while it is out, and the stamp after', () => {
@@ -94,15 +94,26 @@ describe('approveRoute: one mechanism for giving a mandate (2026-11-20)', () => 
 });
 
 describe('a refused decision on a proposal that was already decided (review 0.51.3, F1)', () => {
-  it('counts only the explicit refusal of each route, never a lost answer or another error', () => {
-    expect(isAlreadyDecidedRefusal(new Error('This proposal is not waiting for a decision. (proposal_not_pending)'))).toBe(true);
-    expect(isAlreadyDecidedRefusal(new Error('This proposal is already committed; a decision is not changed once made. (PROPOSAL_ALREADY_DECIDED)'))).toBe(true);
-    expect(isAlreadyDecidedRefusal(new Error('Proposal is already rejected'))).toBe(true);
-    expect(isAlreadyDecidedRefusal(Object.assign(new Error('This request was already decided, or it ran out.'), { code: 'not_pending' }))).toBe(true);
-    expect(isAlreadyDecidedRefusal(new Error('Failed to fetch'))).toBe(false);
-    expect(isAlreadyDecidedRefusal(new Error('The Authority Server could not be reached. (as_unreachable)'))).toBe(false);
-    expect(isAlreadyDecidedRefusal(new Error('Request timed out'))).toBe(false);
+  it('counts only the explicit refusal of each route (by its code), never a lost answer or another error', () => {
+    const coded = (code: string, msg = 'words') => Object.assign(new Error(msg), { code, status: 409 });
+    // device-key gateway: the thrown words are the gateway's own text, the code rides along (review round 2, F1)
+    expect(isAlreadyDecidedRefusal(coded('proposal_not_pending', 'This request is no longer waiting for a decision. Nothing changed.'))).toBe(true);
+    expect(isAlreadyDecidedRefusal(coded('PROPOSAL_ALREADY_DECIDED'))).toBe(true); // v0.8 Authority Server
+    expect(isAlreadyDecidedRefusal(coded('proposal_already_decided'))).toBe(true); // the phone's DecideError
+    expect(isAlreadyDecidedRefusal(Object.assign(new Error('x'), { code: 'not_pending' }))).toBe(true); // the phone's pre-read
+    expect(isAlreadyDecidedRefusal(Object.assign(new Error('Proposal is already rejected'), { status: 400 }))).toBe(true); // v0.7, no code
+    expect(isAlreadyDecidedRefusal(coded('content_mismatch', 'Proposal is already committed'))).toBe(false);
+    expect(isAlreadyDecidedRefusal(new TypeError('Failed to fetch'))).toBe(false);
+    expect(isAlreadyDecidedRefusal(coded('as_unreachable'))).toBe(false);
     expect(isAlreadyDecidedRefusal(undefined)).toBe(false);
+  });
+  it('only a failure whose answer never came is unclear; a refusal with a reason is not', () => {
+    expect(isUnclearFailure(new TypeError('Failed to fetch'))).toBe(true);
+    expect(isUnclearFailure(Object.assign(new Error('x'), { status: 502 }))).toBe(true);
+    expect(isUnclearFailure(Object.assign(new Error('x'), { code: 'as_unreachable' }))).toBe(true);
+    expect(isUnclearFailure(Object.assign(new Error('x'), { status: 403, code: 'content_not_shown' }))).toBe(false);
+    expect(isUnclearFailure(Object.assign(new Error('x'), { code: 'generic' }))).toBe(false);
+    expect(isUnclearFailure(new Error('cancelled'))).toBe(false);
   });
   it('a lost answer is this card\'s result only when the server holds the same decision', () => {
     expect(serverHoldsKind('approve', { status: 'committed' })).toBe(true);

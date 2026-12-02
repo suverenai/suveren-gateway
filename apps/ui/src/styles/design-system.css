@@ -4464,6 +4464,8 @@ video.document-preview-media { width: 100%; }
 /* Footer: the buttons are fixed at the bottom; only the middle scrolls */
 .av3-foot { flex: none; padding: var(--space-3) var(--space-5) var(--space-4); background: var(--bg-elevated); }
 .av3-error { margin: 0 0 var(--space-2); font-size: var(--text-body-sm); }
+/* Decided somewhere else: the card keeps no buttons and says why, on every host (page, panel, phone) */
+.av3-gone { margin: 0; padding: var(--space-3) var(--space-4); border-top: 1px solid var(--border); background: var(--bg-sunken); font-size: var(--text-body-sm); color: var(--text-secondary); }
 .av3-btns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
 .av3-btns-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 /* A give button with its long name: alone on the first row; one button left over also takes a whole row. */

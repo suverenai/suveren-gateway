@@ -33,7 +33,7 @@ import {
   decisionAwaitsOutcome, decisionErrorWords, mandateEndedHead, outcomeOfProposal, type ApprovalOutcome,
 } from '../lib/approval-outcome';
 import { useVisiblePolling } from '../hooks/useVisiblePolling';
-import { approveRoute, workingWord, stampWord, stampLine, announceApprovalGone, isNoLongerWaiting, isAlreadyDecidedRefusal, serverHoldsKind, DECIDED_ELSEWHERE, type DecisionKind, type DecisionResult } from '../lib/approval-flow';
+import { approveRoute, workingWord, stampWord, stampLine, announceApprovalGone, isNoLongerWaiting, isAlreadyDecidedRefusal, isUnclearFailure, serverHoldsKind, DECIDED_ELSEWHERE, type DecisionKind, type DecisionResult } from '../lib/approval-flow';
 
 /** How often an open, undecided card asks whether its proposal is still waiting. */
 const GONE_CHECK_MS = 5_000;
@@ -160,6 +160,7 @@ export function ApprovalCard({
     try {
       const shownHash = await saveShownHash();
       const result = await decide({ kind, note: changeNote, shownHash });
+      unclearKindRef.current = null;
       // The gateway has answered — only now does the stamp appear.
       setPhase({ t: 'done', kind, result });
       onDecided?.(kind, result);
@@ -173,19 +174,20 @@ export function ApprovalCard({
         markGone();
         return;
       }
-      // A lost answer, and the server now holds exactly this decision: show it as made here (the stamp, then the outcome).
-      if (!refusedAsDecided && fresh && isNoLongerWaiting(fresh) && serverHoldsKind(kind, fresh)) {
-        setPhase({ t: 'done', kind, result: {} });
-        onDecided?.(kind, {});
-        return;
-      }
-      if (!refusedAsDecided) unclearKindRef.current = kind;
       if (kind === 'approve' && fresh && outcomeOfProposal(fresh) === 'refused') {
         setRefusedAfter(fresh);
         setPhase({ t: 'done', kind, result: {} });
         onDecided?.(kind, {});
         return;
       }
+      // The answer was lost (network, unreachable, a 5xx) and the server now holds exactly this decision: it is this card's result.
+      const unclear = !refusedAsDecided && isUnclearFailure(err);
+      if (unclear && fresh && isNoLongerWaiting(fresh) && serverHoldsKind(kind, fresh)) {
+        setPhase({ t: 'done', kind, result: {} });
+        onDecided?.(kind, {});
+        return;
+      }
+      unclearKindRef.current = unclear ? kind : null;
       if (fresh?.status === 'pending' && fresh.mandateEnded) setMandateEnded(fresh.mandateEnded);
       setError(decisionErrorWords(err instanceof Error ? err.message : 'Failed'));
       setPhase(kind === 'change' ? { t: 'change' } : { t: 'idle' });
@@ -228,6 +230,7 @@ export function ApprovalCard({
         if (!isNoLongerWaiting(p) || goneHere) return;
         // After a lost answer of this card's own decision, the server holding that decision is this card's result.
         const unclear = unclearKindRef.current;
+        unclearKindRef.current = null;
         if (unclear && serverHoldsKind(unclear, p)) { setPhase({ t: 'done', kind: unclear, result: {} }); onDecided?.(unclear, {}); return; }
         markGone(); // decided somewhere else: the card says so, keeps no buttons, and the host drops it
       })
@@ -369,6 +372,8 @@ export function ApprovalCard({
       </span>
 
       {hostGive?.active && <div data-testid="card-give">{hostGive.footer}</div>}
+
+      {goneHere && <p className="av3-gone" role="status" data-testid="approval-gone-card">{DECIDED_ELSEWHERE}</p>}
 
       {showButtons && !hostGive?.active && phase.t !== 'change' && (
         <div className="av3-dock">
