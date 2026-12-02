@@ -21,7 +21,7 @@
  * for the cached catalog fetch + hook that supplies `AreaCatalogEntry[]`).
  */
 import { shortProfileId } from './profile-identity';
-import { profileDisplayName } from './profile-display';
+import { nameFromId, setUntrustedProfileIds } from './profile-display';
 
 /** The fixed set of area icons the gateway draws (mockup
  *  `suveren-as/docs/ui-spec/areas.html`, symbols `a-customers` … `a-setup`).
@@ -143,7 +143,16 @@ function profileVersion(id: string): string {
  * the neutral label and the neutral icon, never a name derived from the unchecked id.
  */
 let exactAreaNames = false;
-export function setExactAreaNames(on: boolean): void { exactAreaNames = on; }
+/** The checked catalog an exact host has built (filled by `noteCheckedCatalog` when the catalog loads); empty until then. */
+let checkedCatalog: readonly AreaCatalogEntry[] = [];
+export function noteCheckedCatalog(catalog: readonly AreaCatalogEntry[]): void { checkedCatalog = catalog; }
+export function setExactAreaNames(on: boolean): void {
+  exactAreaNames = on;
+  // Every name built from a profile id without a name of its own (a ticket's action label, a request's "covered by", the badge) goes
+  // through the same exact rule: the full id in the checked catalog, else the neutral label.
+  setUntrustedProfileIds(on ? { name: (id) => resolveAreaName(id, checkedCatalog), checked: (id) => checkedCatalog.some(p => p.id === id) } : null);
+  if (!on) checkedCatalog = [];
+}
 export const AREA_NOT_CHECKED = 'Other area'; // approved 2026-12-02
 
 /** The area's icon: the id's own, or (exact hosts) only for an id in the catalog. */
@@ -154,13 +163,13 @@ export function areaIconFor(profileId: string, catalog: readonly AreaCatalogEntr
 export function resolveAreaName(profileId: string, catalog: readonly AreaCatalogEntry[]): string {
   if (exactAreaNames) {
     const exact = catalog.find(p => p.id === profileId);
-    return exact ? profileDisplayName(profileId, exact.name) : AREA_NOT_CHECKED;
+    return exact ? nameFromId(profileId, exact.name) : AREA_NOT_CHECKED;
   }
   const shortId = shortProfileId(profileId);
   const newest = catalog
     .filter(p => shortProfileId(p.id) === shortId)
     .sort((a, b) => profileVersion(b.id).localeCompare(profileVersion(a.id), undefined, { numeric: true }))[0];
-  return profileDisplayName(profileId, newest?.name);
+  return nameFromId(profileId, newest?.name);
 }
 
 /**

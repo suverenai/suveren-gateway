@@ -23,7 +23,7 @@
 
 import type { AgentProfile, ProfileBoundsField } from '@hap/core';
 import type { ExecutionReceipt, IntegrationManifest } from '../types';
-import { profileDisplayName } from './profile-display';
+import { profileDisplayName, profileIdChecked } from './profile-display';
 import { humanizeKey } from './approval-view';
 import { formatUnit, formatLimitValue } from './bound-format';
 import { isAttachmentSourceField, formatAttachmentSources, type SourceManifestLike } from './attachment-sources';
@@ -287,5 +287,6 @@ export function wasReviewed(receipt: ExecutionReceipt): boolean {
 export function profileVersionLabel(profileId: string): string {
   const short = profileDisplayName(profileId);
   const version = profileId.split('@')[1];
-  return version ? `${short}@${version}` : short;
+  // A version taken from an id the host did not check is not shown (the phone); the gateway always checks.
+  return version && profileIdChecked(profileId) ? `${short}@${version}` : short;
 }

@@ -5,7 +5,8 @@
 import { describe, it, expect } from 'vitest';
 import { computeIntentHash, encryptProposalContent } from '@hap/core';
 import { cardWorld, AUTHZ, MANDATE_ID } from './card-world';
-import { readMandateIntent } from './mandate-intent';
+import { readMandateIntent, openMandateBody } from './mandate-intent';
+import type { MandatePayload } from '@hap/core/browser';
 
 const INTENT = 'Why: quotes wait two days.';
 
@@ -54,5 +55,31 @@ describe('the intent of a mandate on the phone', () => {
     expect(await readMandateIntent({ api: other.rt.api, session: other.rt.session, accounts: other.rt.accounts, keys: other.rt.keys, now: other.as.now }, AUTHZ)).toBeNull();
     const none = await cardWorld({ grant: { none: true }, mandate: { gate_content_hashes: { intent: computeIntentHash(INTENT) } } });
     expect(await readMandateIntent({ api: none.rt.api, session: none.rt.session, accounts: none.rt.accounts, keys: none.rt.keys, now: none.as.now }, AUTHZ)).toBeNull();
+  });
+});
+
+describe('the opened body: title and extra members (0.51.2)', () => {
+  const open = (w: Awaited<ReturnType<typeof world>>) => openMandateBody(w.deps, w.rt.session.bearer()!, w.payload as unknown as MandatePayload, 1);
+
+  it('returns the sealed title with the intent and the scope', async () => {
+    const w = await world({ body: { title: '  Weekly supplier orders ' } });
+    expect(await open(w)).toEqual({ intent: INTENT, scope: { currency: 'EUR' }, title: 'Weekly supplier orders' });
+  });
+
+  it('accepts a body without a title, and members it does not know', async () => {
+    expect(await open(await world())).toEqual({ intent: INTENT, scope: { currency: 'EUR' } });
+    expect(await open(await world({ body: { future_member: { a: 1 } } }))).toMatchObject({ intent: INTENT });
+  });
+
+  it('drops a title that is not a string, empty, or longer than 200 characters; the intent still shows', async () => {
+    for (const title of [42, '', '   ', 'x'.repeat(201), { a: 1 }]) {
+      const b = await open(await world({ body: { title } }));
+      expect(b).toEqual({ intent: INTENT, scope: { currency: 'EUR' } });
+    }
+    expect((await open(await world({ body: { title: 'x'.repeat(200) } })))?.title).toHaveLength(200);
+  });
+
+  it('shows no title when the body does not match the signed intent hash', async () => {
+    expect(await open(await world({ signedIntent: 'Something else.', body: { title: 'Forged' } }))).toBeNull();
   });
 });

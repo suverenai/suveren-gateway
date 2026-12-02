@@ -9,6 +9,7 @@ import type { Kv } from './kv';
 
 const K_ACCOUNT = 'account';
 const K_BUILD = 'app.last_build';
+const K_GRANT_PINS = 'grant_pins';
 
 export interface HeadRef { seq: number; hash: string }
 
@@ -80,6 +81,39 @@ export class AccountStore {
 
   async clear(): Promise<void> {
     await this.kv.delete(K_ACCOUNT);
+    // The pins belong to this pairing: forgetting the account starts them fresh (see grant-check.ts, "Pinned version").
+    await this.kv.delete(K_GRANT_PINS);
+  }
+
+  /** Serialises the read-modify-write of the pins, so two concurrent checks of one mandate can never lower a pin. */
+  private pinQueue: Promise<unknown> = Promise.resolve();
+
+  /**
+   * The highest grant version of this mandate this phone has verified (0 = none yet).
+   * A storage READ ERROR throws: the check then fails closed (checkGrantPinned answers "not verified"), because "no pin" would let an
+   * older grant through exactly when the phone cannot tell. This cannot lock a person out for good that the app does not already break
+   * on: the account itself lives in the same store, so a store that cannot be read cannot open the app anyway. A record that reads but is
+   * malformed counts as no pin for that mandate (and the next verified grant overwrites it), because failing closed there would be permanent.
+   */
+  async grantPin(mandateId: string): Promise<number> {
+    const v = await this.kv.get<Record<string, unknown>>(K_GRANT_PINS);
+    const n = v && typeof v === 'object' ? v[mandateId] : undefined;
+    return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : 0;
+  }
+
+  /** Remember a verified grant version; the pin only moves up. */
+  notePin(mandateId: string, version: number): Promise<void> {
+    const run = async (): Promise<void> => {
+      const v = await this.kv.get<Record<string, unknown>>(K_GRANT_PINS);
+      const pins: Record<string, number> = {};
+      if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) if (typeof x === 'number' && Number.isSafeInteger(x) && x > 0) pins[k] = x;
+      if ((pins[mandateId] ?? 0) >= version) return;
+      pins[mandateId] = version;
+      await this.kv.set(K_GRANT_PINS, pins);
+    };
+    const next = this.pinQueue.then(run, run);
+    this.pinQueue = next.catch(() => undefined);
+    return next;
   }
 
   /** "The app was updated" (plan 8): true once, the first time a new build starts after an older one ran. */

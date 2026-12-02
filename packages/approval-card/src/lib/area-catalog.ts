@@ -10,7 +10,7 @@
 import { useEffect, useState } from 'react';
 import type { ProfileSummary } from '../types';
 import { hostData } from '../host';
-import { resolveAreaName, registerConnectorAreaIcons, type AreaCatalogEntry } from './area';
+import { resolveAreaName, registerConnectorAreaIcons, noteCheckedCatalog, type AreaCatalogEntry } from './area';
 
 let cache: Promise<ProfileSummary[]> | null = null;
 
@@ -29,7 +29,7 @@ export function loadAreaCatalog(): Promise<ProfileSummary[]> {
       hostData().getIntegrationManifests()
         .then(r => registerConnectorAreaIcons(r.manifests))
         .catch(() => undefined),
-    ]).then(([profiles]) => profiles);
+    ]).then(([profiles]) => { noteCheckedCatalog(profiles); return profiles; });
   }
   return cache;
 }

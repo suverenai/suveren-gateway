@@ -100,7 +100,7 @@ export interface GrantRowLike { mandate_version?: unknown; op?: unknown; grant?:
  * Check one opened give against this phone's own verified chain (the rules in the file header). Pure apart from the hashing.
  * `grants`: the grants already stored under that mandate id (the version rule).
  */
-export async function checkGive(content: Record<string, unknown>, row: PreparedRow, ctx: { chain: ChainState; ownKeyId: string; now: number; grants: GrantRowLike[] }): Promise<GiveCheck> {
+export async function checkGive(content: Record<string, unknown>, row: PreparedRow, ctx: { chain: ChainState; ownKeyId: string; now: number; grants: GrantRowLike[]; /** The highest grant version this phone verified for this mandate (grant-check.ts): a give must be above it. */ pin?: number }): Promise<GiveCheck> {
   const bad = (code: GiveCode, extra: { proposalId?: string; alreadyGiven?: boolean } = {}): GiveCheck => ({ ok: false, code, ...(typeof row.mandate_id === 'string' ? { mandateId: row.mandate_id } : {}), ...extra });
   const g = content.give;
   if (content.v !== 2 || !isObj(g) || content.mandate_id !== row.mandate_id || content.mandate_version !== row.mandate_version
@@ -149,6 +149,8 @@ export async function checkGive(content: Record<string, unknown>, row: PreparedR
     alreadyGiven: stored.some((r) => r.mandate_version === version && (r.op === 'grant' || r.op === 'change')),
     ...(typeof g.proposal_id === 'string' && PROPOSAL_ID.test(g.proposal_id) ? { proposalId: g.proposal_id } : {}),
   });
+  // The phone's pin: grants it verified before are still there; a server that serves fewer cannot make an older version the one to continue.
+  if (version <= (ctx.pin ?? 0)) return givenAlready();
   let previous: GiveItem['previous'];
   let diff: MandateDiff | undefined;
   if (g.op === 'grant') {
@@ -253,7 +255,10 @@ export async function readGives(d: Pick<GiveDeps, 'keys' | 'api' | 'accounts' | 
     if (content.v === 1) return null;
     const grants = typeof row.mandate_id === 'string' ? await d.api.grants(row.mandate_id, bearer) : null;
     const rows = grants && grants.ok && Array.isArray(grants.data.grants) ? grants.data.grants.filter(isObj) as GrantRowLike[] : [];
-    return checkGive(content, row, { chain: s.chain, ownKeyId: account.key_id, now: d.now(), grants: rows });
+    // A pin that cannot be read fails closed: the give is refused as unreadable.
+    let pin: number;
+    try { pin = typeof row.mandate_id === 'string' ? await d.accounts.grantPin(row.mandate_id) : 0; } catch { return { ok: false, code: 'give_unreadable' }; }
+    return checkGive(content, row, { chain: s.chain, ownKeyId: account.key_id, now: d.now(), grants: rows, pin });
   }));
   for (const c of checked) { if (!c) continue; if (c.ok) items.push(c.item); else refused.push(c); }
   items.sort((a, b) => a.preparedAt - b.preparedAt);
@@ -343,6 +348,8 @@ export class GiveDriver extends Driver<GiveState> {
       await verifyGrant({ grant, sig, check: proof }, { chain: s.chain, mandateFields: item.members, expect: { ops: [item.op], mandate_id: item.mandateId, mandate_version: item.version } });
       const res = await d.api.postGrant(item.mandateId, { grant, sig, check: proof }, bearer);
       d.session.noteUse();
+      // The phone signed this grant itself: its version is the new floor for this mandate (grant-check.ts).
+      if (res.ok) await d.accounts.notePin(item.mandateId, item.version).catch(() => { /* not a failed give */ });
       // The server's answer is a fact whatever the view did meanwhile (another card opened, closed): the app is told whenever it stored the grant.
       if (res.ok) { try { d.onGranted?.(item); } catch { /* a listener never breaks the give */ } }
       if (gen !== this.gen) return;

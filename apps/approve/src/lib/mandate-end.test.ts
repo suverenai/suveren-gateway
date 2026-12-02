@@ -6,7 +6,8 @@ import { describe, it, expect } from 'vitest';
 import { verifyGrant, buildGrant, signedBytes, b64uEncode, randomBytes, rootKeyFromRecoveryCode, buildReceipt, grantHash, signObject, type MandateGrant } from '@hap/core/device-keys';
 import { GRANT_FIXED_MEMBERS } from '@hap/core/mandate-grant';
 import { PeerComputer, addWithRoot } from './test-kit';
-import { cardWorld, AUTHZ, MANDATE_ID, PROFILE_ID } from './card-world';
+import { computeProfileHash } from '@hap/core';
+import { cardWorld, PROFILE, AUTHZ, MANDATE_ID, PROFILE_ID } from './card-world';
 import { readOwnMandates, EndDriver } from './mandate-end';
 
 async function world(o: Parameters<typeof cardWorld>[0] = {}) {
@@ -165,5 +166,57 @@ describe('on hold on the phone (mockup v2)', () => {
     w.as.receipts.set(MANDATE_ID, [{ receipt: r, sig: await signObject(r, computer.seed) }]);
     const late = await readOwnMandates({ ...w.deps, now: () => g.granted_at + 12 * 60 });
     expect(late.ok && late.items[0].notReceivedBy).toBeNull();
+  });
+});
+
+describe('expired mandates (Expired tab): what the phone verified', () => {
+  async function expiredWorld(o: { signedEnd?: number; grant?: boolean } = {}) {
+    const w = await world({ mandate: { issued_at: 999_000_000, expires_at: o.signedEnd ?? 1_000_000_000 }, ...(o.grant === false ? { grant: { none: true } } : {}) });
+    w.as.mine[0].status = 'expired';
+    return w;
+  }
+  const NOW = () => Math.floor(Date.now() / 1000);
+
+  it('lists an expired mandate whose signed end has passed and whose grant verifies', async () => {
+    const w = await expiredWorld();
+    const r = await readOwnMandates({ ...w.deps, now: NOW });
+    expect(r).toMatchObject({ ok: true, items: [], expired: [{ authorizationId: AUTHZ, profileId: PROFILE_ID, expiresAt: 1_000_000_000 }] });
+  });
+
+  it('does not list it when the signed end has NOT passed (the list\'s word "expired" is not evidence), has no verified grant, or is another person\'s', async () => {
+    expect(await readOwnMandates({ ...(await expiredWorld({ signedEnd: NOW() + 3600 })).deps, now: NOW })).toMatchObject({ expired: [] });
+    expect(await readOwnMandates({ ...(await expiredWorld({ grant: false })).deps, now: NOW })).toMatchObject({ expired: [] });
+    const other = await world({ ownerDid: 'did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK', mandate: { issued_at: 999_000_000, expires_at: 1_000_000_000 } });
+    other.as.mine[0].status = 'expired';
+    expect(await readOwnMandates({ ...other.deps, now: NOW })).toMatchObject({ expired: [] });
+  });
+
+  it('names a team mandate only from its signed approvers', async () => {
+    const approver = 'did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK';
+    const team = await world({
+      grant: { chainDids: [approver] },
+      mandate: { commitment_mode: 'review_above_cap', above_cap_caps: { amount_max: 10 }, above_cap_approvers: [approver], above_cap_approvals: 1, intent_disclosure_hash: 'sha256:' + 'd'.repeat(64), disclose_fields: [] },
+    });
+    expect(await readOwnMandates(team.deps)).toMatchObject({ items: [{ team: true }] });
+    expect(await readOwnMandates((await world()).deps)).toMatchObject({ items: [{ team: false }] });
+  });
+});
+
+describe('a revoke counts only for the signed mandate it was made for (review F1)', () => {
+  it('after a real revoke the server shows another signed mandate under the same id: it is not listed as revoked by a device, and its area is not taken as checked', async () => {
+    const w = await world();
+    const r = await readOwnMandates(w.deps);
+    if (!r.ok) throw new Error(r.code);
+    const d = new EndDriver(w.deps); d.open(r.items[0]); await d.end();
+    expect(d.get()).toMatchObject({ step: 'done' });
+    // the genuine mandate is listed as ended by this phone
+    w.as.mine[0].status = 'revoked';
+    expect(await readOwnMandates(w.deps)).toMatchObject({ ended: [{ profileId: PROFILE_ID, end: { by: expect.any(String) } }] });
+    // the server now serves a payload it signed itself: same mandate id and owner, its own area, hashes and dates
+    const forgedProfile = { ...(PROFILE as object), name: 'FORGED AREA NAME' };
+    const forged = { ...w.payload, profile_id: 'evil/area@9.9', profile_hash: computeProfileHash(forgedProfile as never), bounds_hash: 'sha256:' + 'f'.repeat(64), expires_at: w.as.now() + 999999 };
+    w.as.mandates.set(AUTHZ, { blobs: [await w.as.mandateBlob(forged)] });
+    const after = await readOwnMandates(w.deps);
+    expect(after).toMatchObject({ ok: true, ended: [] });
   });
 });

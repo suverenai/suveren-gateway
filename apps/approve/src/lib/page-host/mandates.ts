@@ -12,6 +12,7 @@ import { mandateRowFromMine } from '@suveren/approval-card/lib/mandate-rows';
 import type { CumulativeUsageEntry, ProfileSummary, ReceiptPage } from '@suveren/approval-card/types';
 import { pageBound } from './bound';
 import { readOwnMandates, type OwnMandate } from '../mandate-end';
+import { verifiedScope } from '../mandate-scope';
 import { profileMatchingHash, signedLimits } from '../mandate-limits';
 
 /** The signed-in session's bearer; throws when there is none (fail visibly). */
@@ -126,37 +127,53 @@ async function readMine(): Promise<MandateRow[]> {
   if (!own.ok) throw new Error('Your mandates could not be loaded.');
   const active = new Map(own.items.map((m) => [m.authorizationId, m]));
   const ended = new Map(own.ended.map((m) => [m.authorizationId, m]));
-  const r = await a.mine(bearer());
-  if (!r.ok) throw new Error('Your mandates could not be loaded.');
+  const expired = new Map(own.expired.map((m) => [m.authorizationId, m]));
   if (verified.for !== b) { verified.for = b; verified.profiles = new Map(); }
+  // The list the verification already read (not asked twice); each distinct area is downloaded once, all at the same time.
+  const listed = (own.list as Array<Record<string, unknown>>).filter((row) => {
+    const id = typeof row?.authorization_id === 'string' ? row.authorization_id : '';
+    return (active.get(id) ?? ended.get(id) ?? expired.get(id))?.profileId;
+  });
   const profiles = new Map<string, Promise<unknown>>();
   const profileOf = (id: string) => {
     let p = profiles.get(id);
     if (!p) { p = a.profile(id).then((x) => (x.ok ? x.data : null)).catch(() => null); profiles.set(id, p); }
     return p;
   };
+  const downloads = new Map<string, unknown>();
+  await Promise.all([...new Set(listed.map((row) => (active.get(row.authorization_id as string) ?? ended.get(row.authorization_id as string) ?? expired.get(row.authorization_id as string))!.profileId!))]
+    .map(async (id) => { downloads.set(id, await profileOf(id)); }));
   const rows: MandateRow[] = [];
-  for (const raw of Array.isArray(r.data.mandates) ? r.data.mandates : []) {
-    const row = raw as Record<string, unknown>;
-    const id = typeof row.authorization_id === 'string' ? row.authorization_id : '';
-    const m = active.get(id) ?? ended.get(id);
-    if (!m || !m.profileId) continue;
+  for (const row of listed) {
+    const id = row.authorization_id as string;
+    const m = active.get(id) ?? ended.get(id) ?? expired.get(id)!;
     const mapped = mandateRowFromMine(row);
     // The area is the signed mandate's; the list's `profileId` is not read. Its definition counts only when it hashes to the signed hash.
-    const profile = profileMatchingHash(await profileOf(m.profileId), m.profileHash);
-    if (profile) verified.profiles.set(m.profileId, profile);
+    const profile = profileMatchingHash(downloads.get(m.profileId!), m.profileHash);
+    if (profile) verified.profiles.set(m.profileId!, profile);
     const shown = profile ? signedLimits(mapped.frame, profile, { profileHash: m.profileHash, boundsHash: m.boundsHash }) : null;
+    // The scope comes from the sealed body and is shown only when it hashes to the signed `scope_hash` under the checked area; an area
+    // or a mandate without scope fields shows no Scope line at all, an unverifiable one shows nothing of it (never the server's value).
+    const sealedScope = 'sealedScope' in m ? verifiedScope(m.sealedScope, profile, m.scopeHash) : null;
+    const scopeShown = sealedScope ? Object.fromEntries(Object.entries(sealedScope).filter(([, v]) => v !== '')) : null;
+    const endedRow = ended.get(id);
+    const expiredRow = expired.get(id);
     // What the row shows comes from the signed mandate: area, end date, commitment, signing date, the limits that hash to the signed
     // bounds. A listed mandate has a verified grant, so it is "active"; the list's own state, domain badges and creation time are not shown.
     // An ended one is "revoked": checked when a revoke verified on this phone's chain, else only as the Authority Server reports it.
-    const endedRow = ended.get(id);
+    // An expired one is "expired" by the signed end date.
     rows.push({
-      ...mapped, profile_id: m.profileId, ...signedFacts(m.expiresAt, m.mode),
-      sp_status: endedRow ? 'revoked' : 'active',
+      ...mapped, profile_id: m.profileId!, ...signedFacts(m.expiresAt, m.mode),
+      // The title the computer sealed into the body when there is one (mandate-end.ts), else the list's, as before.
+      ...(active.get(id)?.sealedTitle ? { title: active.get(id)!.sealedTitle } : {}),
+      sp_status: endedRow ? 'revoked' : expiredRow ? 'expired' : 'active',
       ...(endedRow && !endedRow.end ? { end_reported_only: true } : {}),
       required_domains: [], attested_domains: [], missing_domains: [],
       created_at: typeof m.issuedAt === 'number' ? new Date(m.issuedAt * 1000).toISOString() : '',
       ...(shown ? { frame: shown } : { frame: {}, limits_unverified: true }),
+      ...(scopeShown && Object.keys(scopeShown).length > 0 ? { scope_shown: scopeShown } : {}),
+      // Where it applies: the signed mandate names other approvers (a team's), else nothing signed says. The page never prints "Personal".
+      applies_to: m.team ? 'team' : 'unknown',
     });
   }
   return rows;
