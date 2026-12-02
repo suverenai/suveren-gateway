@@ -137,7 +137,25 @@ function profileVersion(id: string): string {
  * "0.9". Falls back to today's behaviour (capitalised short id) when the
  * catalog carries no version of this profile family at all, or no `name`.
  */
+/**
+ * A host that does not trust the ticket's own profile id (the phone: the Authority Server writes it) switches this on once, at setup:
+ * an area then has a name and an icon only when its FULL id is in the catalog the host built from checked copies; anything else gets
+ * the neutral label and the neutral icon, never a name derived from the unchecked id.
+ */
+let exactAreaNames = false;
+export function setExactAreaNames(on: boolean): void { exactAreaNames = on; }
+export const AREA_NOT_CHECKED = 'Other area'; // DRAFT. Alternatives: 'Unknown area' / 'Another area' / 'Area not on this phone'
+
+/** The area's icon: the id's own, or (exact hosts) only for an id in the catalog. */
+export function areaIconFor(profileId: string, catalog: readonly AreaCatalogEntry[]): AreaIconName {
+  return exactAreaNames && !catalog.some(p => p.id === profileId) ? 'unknown' : areaIcon(profileId);
+}
+
 export function resolveAreaName(profileId: string, catalog: readonly AreaCatalogEntry[]): string {
+  if (exactAreaNames) {
+    const exact = catalog.find(p => p.id === profileId);
+    return exact ? profileDisplayName(profileId, exact.name) : AREA_NOT_CHECKED;
+  }
   const shortId = shortProfileId(profileId);
   const newest = catalog
     .filter(p => shortProfileId(p.id) === shortId)

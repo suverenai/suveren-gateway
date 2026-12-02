@@ -214,7 +214,7 @@ describe('the phone screens (both widths use the same markup and the same tokens
       expect(m).toContain("av3-rows");
       expect(m).toContain('av3-row');
       expect(text(m)).toContain('Send message');
-      expect(text(m)).toContain('Email'); // the gateway row's own area line, from the proposal's profile
+      expect(text(m)).toContain('Other area'); // the gateway row's own area line, from the proposal's profile
     });
 
     describe('the open request (stage D2)', () => {

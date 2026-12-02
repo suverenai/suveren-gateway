@@ -13,7 +13,7 @@ import { AreaFilterPills, type AreaFilterOption } from '../../components/AreaFil
 import { useVisiblePolling } from '../../hooks/useVisiblePolling';
 import { parseTicketFilter, matchesTicketFilter, isNewTicket, groupTicketsByDay, TICKET_FILTERS, type TicketFilter } from '../../lib/core-objects';
 import { useAreaCatalog } from '../../lib/area-catalog';
-import { resolveAreaName, areaIcon, parseAreaFilter, matchesAreaFilter } from '../../lib/area';
+import { resolveAreaName, areaIconFor, parseAreaFilter, matchesAreaFilter } from '../../lib/area';
 import { shortProfileId } from '../../lib/profile-identity';
 import { systemDisplayName, splitTool } from '../../lib/approval-view';
 
@@ -312,7 +312,7 @@ export function TicketsPage() {
       const shortId = shortProfileId(r.profileId);
       const found = m.get(shortId);
       if (found) found.count += 1;
-      else m.set(shortId, { shortId, icon: areaIcon(r.profileId), name: resolveAreaName(r.profileId, catalog), count: 1 });
+      else m.set(shortId, { shortId, icon: areaIconFor(r.profileId, catalog), name: resolveAreaName(r.profileId, catalog), count: 1 });
     }
     return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [filteredByKind, catalog]);
