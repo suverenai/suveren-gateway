@@ -78,7 +78,7 @@ describe('card gone (decided elsewhere)', () => {
     expect(isNoLongerWaiting({ status: 'pending' })).toBe(false);
     expect(isNoLongerWaiting({ status: 'committed' })).toBe(true);
     expect(isNoLongerWaiting(null)).toBe(false);
-    expect(DECIDED_ELSEWHERE).toBe('Already decided on another device. Nothing changed here.');
+    expect(DECIDED_ELSEWHERE).toBe('This request was already decided, or it ran out. Nothing changed here.');
   });
 });
 

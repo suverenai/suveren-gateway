@@ -21,7 +21,6 @@ describe('a decision made on another device clears the waiting card (0.51.3)', (
     expect(card).toMatch(/if \(!isNoLongerWaiting\(p\) \|\| goneHere\) return;/);
     expect(card).toMatch(/markGone\(\); \/\/ decided somewhere else/);
     // review F2: an answer that arrives after a decision started on this card does nothing
-    expect(card).toMatch(/const t = phaseRef\.current\.t;\s*if \(t !== 'idle' && t !== 'change'\) return;/);
   });
   it('a refused second decision re-reads the proposal and shows the approved text; the refusal itself is untouched', () => {
     expect(card).toMatch(/const fresh = await hostData\(\)\.getProposal\(proposal\.id\)/);
@@ -33,6 +32,10 @@ describe('a decision made on another device clears the waiting card (0.51.3)', (
     expect(card.indexOf("outcomeOfProposal(fresh) === 'refused') {")).toBeLessThan(card.indexOf('const unclear = !refusedAsDecided'));
     // the gone card says why outside the button dock (the phone has no page notice)
     expect(card).toMatch(/\{goneHere && <p className="av3-gone"/);
+    // review round 3: a give on this card closes the proposal itself — the check is off while it runs and after it
+    expect(card).toMatch(/const watchMandate = !goneHere && !given && !hostGive\?\.active &&/);
+    expect(card).toMatch(/if \(!watchRef\.current \|\| \(t !== 'idle' && t !== 'change'\)\) return;/);
+    expect(card).toMatch(/const onGiven = useCallback\(\(\) => \{ setGiven\(true\);/);
     // review F3/F4: the card itself keeps no buttons once gone, on every host (page, panel, phone)
     expect(card).toMatch(/const showButtons = !alreadyDecided && !goneHere/);
     expect(card).not.toMatch(/proposal_not_pending.*(approve|committed)/);

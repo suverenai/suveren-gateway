@@ -121,7 +121,9 @@ export function ApprovalCard({
   const onMandateArgs = useCallback((a: Record<string, unknown> | null) => setMandateArgs(a), []);
   // Given: the host keeps this card on screen with the result stamp (as after any decision) until the person presses Close —
   // told BEFORE the proposal is closed, or the queue would drop the card before "Signed" is seen.
-  const onGiven = useCallback(() => { onDecided?.('approve', {}); onOutcome?.('unknown'); }, [onDecided, onOutcome]);
+  // Given here: the give closes the proposal itself, so the "still waiting?" check must not read that as decided elsewhere.
+  const [given, setGiven] = useState(false);
+  const onGiven = useCallback(() => { setGiven(true); onDecided?.('approve', {}); onOutcome?.('unknown'); }, [onDecided, onOutcome]);
   const hostGive = (approvalHost().useMandateGive ?? noMandateGive)(proposal, mandateArgs, { onClose: () => onDismissResult?.(), onGiven });
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
@@ -218,14 +220,17 @@ export function ApprovalCard({
   // gateway revokes one; only what the server says is shown (`mandateEnded` on a waiting proposal).
   const [mandateEnded, setMandateEnded] = useState<Proposal['mandateEnded']>(proposal.mandateEnded);
   useEffect(() => { if (proposal.mandateEnded) setMandateEnded(proposal.mandateEnded); }, [proposal.mandateEnded]);
-  const watchMandate = !goneHere && (phase.t === 'idle' || phase.t === 'change');
+  const watchMandate = !goneHere && !given && !hostGive?.active && (phase.t === 'idle' || phase.t === 'change');
+  // Read when an answer arrives: a decision or a give started since the check left settles the card itself.
+  const watchRef = useRef(watchMandate);
+  watchRef.current = watchMandate;
   const checkMandate = () => {
     if (!watchMandate) return;
     hostData().getProposal(proposal.id)
       .then((p) => {
         // A decision started on this card since the poll left: its own answer settles the card, not this one.
         const t = phaseRef.current.t;
-        if (t !== 'idle' && t !== 'change') return;
+        if (!watchRef.current || (t !== 'idle' && t !== 'change')) return;
         if (p.status === 'pending') { setMandateEnded(p.mandateEnded); return; }
         if (!isNoLongerWaiting(p) || goneHere) return;
         // After a lost answer of this card's own decision, the server holding that decision is this card's result.

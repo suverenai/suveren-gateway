@@ -136,7 +136,7 @@ export function serverHoldsKind(kind: DecisionKind, fresh: { status: string }): 
   return fresh.status === 'rejected';
 }
 /** Shown on the card and, for a few seconds, on the page after the card closed. */
-export const DECIDED_ELSEWHERE = 'Already decided on another device. Nothing changed here.'; // approved 2026-12-02
+export const DECIDED_ELSEWHERE = 'This request was already decided, or it ran out. Nothing changed here.'; // approved 2026-12-02 (B)
 /** How long the page keeps that notice (long enough to read it). */
 export const DECIDED_ELSEWHERE_MS = 8_000;
 

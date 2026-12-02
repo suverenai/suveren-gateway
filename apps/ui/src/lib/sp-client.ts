@@ -547,7 +547,8 @@ class SPClient {
    */
   /** The thrown error of a refused decision: its words, plus the code and HTTP status the card reads (approval-flow.ts). */
   private decisionFailure(body: unknown, fallback: string, status: number): Error {
-    const raw = (body as { code?: unknown } | null)?.code;
+    // The Authority Server's v0.8 envelope ({ errors: [{ code }] }) or the gateway's own ({ code }).
+    const raw = readRefusal(body, fallback).code ?? (body as { code?: unknown } | null)?.code;
     return Object.assign(new Error(this.decisionError(body, fallback)), { status, ...(typeof raw === 'string' ? { code: raw } : {}) });
   }
 

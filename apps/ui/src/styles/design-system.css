@@ -4982,7 +4982,7 @@ a.dash-row:hover, .dash-row:not([open]):hover { box-shadow: var(--elevation-2); 
 .apr-bar button:focus-visible, .apr-btn:focus-visible, .apr-strip-open:focus-visible, .apr-menu-b:focus-visible, .apr-pop button:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
 .apr-bar button:focus-visible { outline-color: var(--bg-elevated); }
 
-/* "Already decided on another device": stays on the page after the card closed */
+/* "This request was already decided": stays on the page after the card closed */
 .apr-notice {
   position: fixed; z-index: 1700; left: 50%; bottom: var(--space-6); transform: translateX(-50%); max-width: calc(100vw - 2 * var(--space-4));
   padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--neutral); color: var(--bg-elevated); font-size: var(--text-body-sm);
