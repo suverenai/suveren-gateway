@@ -5,7 +5,7 @@
  * against a local stub server and reads the header the stub receives. If mcp-remote did not expand it, Mollie could not start.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { execFileSync } from 'node:child_process';
+import { runNpm } from './helpers/run-npm';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import http from 'node:http';
 import { mkdtempSync, rmSync, readFileSync, cpSync } from 'node:fs';
@@ -22,7 +22,7 @@ beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'suveren-mcp-remote-'));
   process.env.SUVEREN_MANIFESTS_DIR = join(__dirname, '..', '..', '..', 'content', 'integrations');
   cpSync(connectorLockDir(), join(work, 'tree'), { recursive: true });
-  execFileSync('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: join(work, 'tree'), stdio: 'pipe', shell: process.platform === 'win32' });
+  await runNpm(['ci', '--ignore-scripts', '--no-audit', '--no-fund'], join(work, 'tree'), 150_000);
   server = http.createServer((req, res) => { req.resume(); req.on('end', () => { seen.push(req.headers.authorization); res.writeHead(401, { 'content-type': 'application/json' }); res.end('{}'); }); });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
 }, 180_000);

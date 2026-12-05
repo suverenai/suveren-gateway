@@ -7,13 +7,14 @@
  * via its own `get_message` and compare filename/contentType/sha256/size.
  *
  * Installs the published package into a throwaway temp dir (network
- * required). If that install fails — no network in this environment — the
- * test is skipped with a clear message rather than failing CI; every OTHER
- * attachment mechanism is covered by the stub-IntegrationManager unit
- * tests in attachment-resolution.test.ts regardless.
+ * required). Under CI (the CI environment variable) a failed install FAILS the
+ * test: a test that silently skips there proves nothing. Elsewhere, with no
+ * network, it is skipped with a clear message; every OTHER attachment
+ * mechanism is covered by the stub-IntegrationManager unit tests in
+ * attachment-resolution.test.ts regardless.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { execFileSync } from 'node:child_process';
+import { runNpm } from './helpers/run-npm';
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -31,23 +32,21 @@ let installDir: string | undefined;
 let serverEntry: string | undefined;
 let dbPath: string;
 
-beforeAll(() => {
+beforeAll(async () => {
   const dir = mkdtempSync(join(tmpdir(), 'hap-email-mcp-install-'));
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'tmp', private: true }));
   try {
-    execFileSync('npm', ['install', '@humanagencyp/email-mcp@0.4.0', '--no-audit', '--no-fund'], {
-      cwd: dir,
-      stdio: 'pipe',
-      timeout: 60_000,
-    });
+    await runNpm(['install', '@humanagencyp/email-mcp@0.4.0', '--no-audit', '--no-fund'], dir, 120_000);
     const entry = join(dir, 'node_modules', '@humanagencyp', 'email-mcp', 'dist', 'index.js');
     if (existsSync(entry)) {
       installDir = dir;
       serverEntry = entry;
     }
   } catch (err) {
+    if (process.env.CI) throw new Error(`could not install @humanagencyp/email-mcp@0.4.0: ${err}`);
     console.error(`[test] could not install @humanagencyp/email-mcp@0.4.0 (no network?) — skipping real-stdio test: ${err}`);
   }
+  if (process.env.CI && !serverEntry) throw new Error('@humanagencyp/email-mcp@0.4.0 was installed but has no dist/index.js');
 
   registerProfile(PROFILE, {
     id: PROFILE,
@@ -91,7 +90,7 @@ beforeAll(() => {
   loadManifests(manifestDir);
 
   dbPath = join(mkdtempSync(join(tmpdir(), 'hap-email-mcp-db-')), 'email-test.db');
-}, 90_000);
+}, 180_000);
 
 afterAll(() => {
   if (installDir) rmSync(installDir, { recursive: true, force: true });
