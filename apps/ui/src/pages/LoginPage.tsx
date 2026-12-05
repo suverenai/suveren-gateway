@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { ResetGatewayPanel } from '../components/device/ResetGatewayPanel';
 import { TopNav } from '../components/TopNav';
 import { UpdateBanner } from '../components/UpdateBanner';
 import { SimulationBanner } from '../components/SimulationBanner';
@@ -30,17 +31,6 @@ export function LoginPage() {
         return;
       }
       // Other errors are surfaced via context.error
-    }
-  };
-
-  const handleConfirmWipe = async () => {
-    setWipeWarning(null);
-    clearError();
-    try {
-      // See handleLogin: AppRoutes redirects /login → / once `user` is set.
-      await login(apiKey, { confirmWipe: true });
-    } catch {
-      // error surfaced via context
     }
   };
 
@@ -107,6 +97,8 @@ export function LoginPage() {
               {isLoading ? 'Signing in...' : 'Sign In'}
             </button>
 
+            <ResetGatewayPanel />
+
             <div className="login-divider">New here?</div>
 
             <div style={{ textAlign: 'center', marginBottom: '2.5rem' }}>
@@ -166,30 +158,9 @@ export function LoginPage() {
               Sign in with a different account?
             </h3>
             <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
-              This gateway already holds data for another account. Signing in
-              with this API key will <strong>permanently wipe</strong> the
-              following local data:
-            </p>
-            <ul style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', marginBottom: '1rem', paddingLeft: '1.25rem', lineHeight: 1.6 }}>
-              <li>
-                {wipeWarning.credentialCount} stored service credential{wipeWarning.credentialCount === 1 ? '' : 's'}
-                {wipeWarning.credentialIds.length > 0 && (
-                  <span style={{ color: 'var(--text-tertiary)', fontSize: '0.825rem' }}>
-                    {' '}({wipeWarning.credentialIds.slice(0, 5).join(', ')}{wipeWarning.credentialIds.length > 5 ? `, +${wipeWarning.credentialIds.length - 5} more` : ''})
-                  </span>
-                )}
-              </li>
-              <li>{wipeWarning.serviceCount} configured integration{wipeWarning.serviceCount === 1 ? '' : 's'}</li>
-              <li>The local E2EE keypair (a new one will be generated for this account)</li>
-              <li>Any unsynchronised gate content stored locally</li>
-            </ul>
-            <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
-              Mandates and tickets on the Authority Server are NOT affected
-              — only this gateway's local state is wiped.
-            </p>
-            <p style={{ fontSize: '0.825rem', color: 'var(--text-tertiary)', marginBottom: '1rem' }}>
-              If this isn't what you wanted, cancel and sign back in with the
-              original API key, or use a different gateway instance for this account.
+              This gateway already holds data for another account
+              ({wipeWarning.credentialCount} stored login{wipeWarning.credentialCount === 1 ? '' : 's'}).
+              To use it for someone else, choose &ldquo;Start over for someone else&rdquo; below.
             </p>
             <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
               <button
@@ -198,13 +169,6 @@ export function LoginPage() {
                 disabled={isLoading}
               >
                 Cancel
-              </button>
-              <button
-                className="btn btn-outline-strong"
-                onClick={handleConfirmWipe}
-                disabled={isLoading}
-              >
-                {isLoading ? 'Signing in...' : 'Wipe local data and sign in'}
               </button>
             </div>
           </div>

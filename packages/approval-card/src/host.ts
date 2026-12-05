@@ -46,7 +46,7 @@ export interface SealedWire {
 
 export interface ApprovalHostData {
   /** Opens a sealed payload with THIS device's own key. Rejects when this device has no wrap for it. */
-  decryptProposalContent(wire: SealedWire): Promise<{ plaintext: string }>;
+  decryptProposalContent(wire: SealedWire): Promise<{ plaintext: string; context?: unknown }>;
   decryptIntent(params: { intentCiphertext: string; encryptedKey: { ct: string; enc: string }; approverId: string }): Promise<string>;
   getGateContent(path: string): Promise<GateContentEntry | null>;
   getAttestationIntent(authorizationId: string): Promise<{

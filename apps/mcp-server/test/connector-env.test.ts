@@ -45,6 +45,8 @@ describe('connector environment', () => {
         SUVEREN_AS_URL: 'https://www.suveren.ai',
         SUVEREN_DATA_DIR: join(workDir, 'data'),
         SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1',
+        // This suite adds its own fixture connector, which the gateway otherwise refuses (it runs only shipped manifests).
+        SUVEREN_ALLOW_CUSTOM_CONNECTORS: '1',
         SUVEREN_INTERNAL_SECRET: INTERNAL_SECRET,
         SUVEREN_AS_API_KEY: 'connector-env-test-as-key',
         SOME_SHELL_SECRET: 'from-the-users-shell',

@@ -12,6 +12,7 @@
  * to leak package.json + node_modules/ into the repo.
  */
 
+import { TIME_TRANSFORMS } from '@hap/core/execution-mapping';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { getProfile } from '@hap/core';
@@ -748,6 +749,9 @@ export function invalidMessageReason(toolName: string, entry: unknown): string |
       return `${at}.${key} must be a non-empty string`;
     }
   }
+  if (m.skipWhenAbsent !== undefined && typeof m.skipWhenAbsent !== 'boolean') {
+    return `${at}.skipWhenAbsent must be true or false`;
+  }
   return null;
 }
 
@@ -886,7 +890,31 @@ function mappingTargets(entry: unknown): Map<string, MappingTarget[]> {
   return targets;
 }
 
+/** The time transforms read their argument by property names the manifest declares (execution-mapping.ts TIME_TRANSFORMS). */
+function timeMappingReasonAt(at: string, entry: unknown): string | null {
+  const mapping = (entry as { executionMapping?: unknown } | null)?.executionMapping;
+  if (!mapping || typeof mapping !== 'object') return null;
+  for (const [arg, value] of Object.entries(mapping as Record<string, unknown>)) {
+    for (const m of Array.isArray(value) ? value : [value]) {
+      const x = m as { field?: unknown; transform?: unknown; item?: unknown; allDay?: unknown; with?: unknown } | null;
+      if (!x || typeof x !== 'object' || typeof x.transform !== 'string') continue;
+      const isTime = (TIME_TRANSFORMS as readonly string[]).includes(x.transform);
+      if (!isTime) {
+        if (x.allDay !== undefined || x.with !== undefined) return `${at}.executionMapping "${arg}" uses "allDay"/"with", which only ${TIME_TRANSFORMS.join(' and ')} read`;
+        continue;
+      }
+      const named = (v: unknown) => typeof v === 'string' && v.length > 0;
+      if (!named(x.item) && !named(x.allDay)) return `${at}.executionMapping "${arg}" uses ${x.transform} and must name "item" (the timed property) and/or "allDay" (the date property)`;
+      if (x.transform === 'minutesBetween' && (!named(x.with) || x.with === arg)) return `${at}.executionMapping "${arg}" uses minutesBetween and must name a different argument in "with"`;
+      if (x.transform === 'daysAhead' && x.with !== undefined) return `${at}.executionMapping "${arg}" uses daysAhead, which takes no "with"`;
+    }
+  }
+  return null;
+}
+
 function executionMappingReasonAt(at: string, entry: unknown): string | null {
+  const timeReason = timeMappingReasonAt(at, entry);
+  if (timeReason) return timeReason;
   for (const [field, writers] of mappingTargets(entry)) {
     for (const w of writers) {
       if (w.format !== undefined && !(MAPPING_ITEM_FORMATS as readonly unknown[]).includes(w.format)) {
@@ -993,6 +1021,33 @@ export function invalidArgDeclarationsReason(toolName: string, entry: unknown): 
       }
     }
   }
+  const mapped = new Set(Object.keys((e.executionMapping ?? {}) as object));
+  if (e.injectArgs !== undefined) {
+    const d = e.injectArgs;
+    if (d === null || typeof d !== 'object' || Array.isArray(d) || Object.keys(d).length === 0) {
+      return `${at}.injectArgs must be a non-empty object mapping connector arguments to execution fields`;
+    }
+    if (isRead) return `${at}.injectArgs is allowed on write tools only`;
+    const produced = new Set<string>();
+    for (const v of Object.values((e.executionMapping ?? {}) as Record<string, unknown>)) {
+      for (const m of Array.isArray(v) ? v : [v]) { const f = typeof m === 'string' ? m : (m as { field?: unknown } | null)?.field; if (typeof f === 'string') produced.add(f); }
+    }
+    for (const [a, field] of Object.entries(d as Record<string, unknown>)) {
+      if (typeof field !== 'string' || !produced.has(field)) return `${at}.injectArgs."${a}" must name an execution field the executionMapping produces`;
+      if (blocked.has(a) || mapped.has(a)) return `${at}.injectArgs names "${a}", which is blocked or mapped`;
+      if (GATEWAY_OWNED_ARGS.includes(a)) return `${at}.injectArgs names "${a}", which is owned by the gateway`;
+      if (e.argDefaults && typeof e.argDefaults === 'object' && a in (e.argDefaults as object)) return `${at}.injectArgs names "${a}", which has a default`;
+    }
+  }
+  if (e.completeArgs !== undefined) {
+    const c = e.completeArgs as { args?: unknown; tool?: unknown; readArgs?: unknown } | null;
+    const names = (v: unknown) => Array.isArray(v) && v.length >= 2 && v.every(a => typeof a === 'string' && a.length > 0);
+    if (!c || typeof c !== 'object' || !names(c.args) || typeof c.tool !== 'string' || !c.tool
+      || !c.readArgs || typeof c.readArgs !== 'object' || Array.isArray(c.readArgs) || Object.values(c.readArgs as object).some(v => typeof v !== 'string')) {
+      return `${at}.completeArgs must be { args: [two or more argument names], tool, readArgs: { readArgument: thisCallsArgument } }`;
+    }
+    if (isRead) return `${at}.completeArgs is allowed on write tools only`;
+  }
   return null;
 }
 
@@ -1096,11 +1151,20 @@ function invalidContextSourceReason(toolName: string, entry: unknown): string | 
   const s = entry as Record<string, unknown>;
   const readReason = invalidContextReadReason(`${label}.read`, s.read);
   if (readReason) return readReason;
-  for (const field of ['title', 'author', 'at', 'body'] as const) {
+  for (const field of ['title', 'author', 'at', 'body', 'ticket'] as const) {
     if (s[field] !== undefined) {
       const reason = invalidFieldPathReason(`${label}.${field}`, s[field]);
       if (reason) return reason;
     }
+  }
+  if (s.writtenBy !== undefined) {
+    const w = s.writtenBy as Record<string, unknown> | null;
+    if (w === null || typeof w !== 'object' || Array.isArray(w)) return `${label}.writtenBy must be an object`;
+    if (!Array.isArray(w.tools) || w.tools.length === 0 || !w.tools.every(isNonEmptyString)) {
+      return `${label}.writtenBy.tools must be a non-empty list of tool names`;
+    }
+    const reason = invalidFieldPathReason(`${label}.writtenBy.id`, w.id);
+    if (reason) return reason;
   }
   if (s.keys !== undefined) {
     if (s.keys === null || typeof s.keys !== 'object' || Array.isArray(s.keys)) {

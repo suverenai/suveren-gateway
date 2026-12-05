@@ -513,38 +513,25 @@ export function createAuthRouter(
           // encrypted store, so mandates and tickets count even without a
           // connector credential.
           if (vault.keyMatch(candidate) === 'conflict') {
-            if (!confirmWipe) {
-              // Build a summary of what would be lost so the UI can warn clearly.
-              const credentialIds = vault.listCredentials();
-              const services = vault.listServices();
-              // The vault is untouched: whoever is signed in stays signed in.
-              res.status(409).json({
-                error: 'different_account',
-                wouldWipe: true,
-                summary: {
-                  credentialCount: credentialIds.length,
-                  serviceCount: services.length,
-                  credentialIds,
-                },
-              });
-              return false;
-            }
-            console.error('[Control Plane] Different user confirmed — wiping vault and removing previous integrations');
-            // A different API key on this machine means a different person.
-            // Remove the prior user's integrations from the registry so their
-            // configuration doesn't leak into the new user's session.
-            try {
-              await stopAndRemoveAllIntegrations();
-            } catch (err) {
-              console.error('[Control Plane] Failed to remove integrations:', err);
-            }
-            // wipe() also clears the salt, so the candidate derived above no
-            // longer fits: derive again against the fresh salt.
-            vault.wipe();
-            vault.adopt(await vault.deriveCandidateFromApiKey(apiKey));
-          } else {
-            vault.adopt(candidate);
+            // The conflict is answered the same way whether or not the caller says it confirmed: this gateway never
+            // wipes over HTTP. Whatever can reach this port (a browser page, a script, an AI) could otherwise send
+            // `confirmWipe` and destroy the vault. Starting over for another person is done on the computer, in a
+            // terminal (`suveren-gateway reset-data`). The vault is untouched: whoever is signed in stays signed in.
+            const credentialIds = vault.listCredentials();
+            const services = vault.listServices();
+            res.status(409).json({
+              error: 'different_account',
+              wouldWipe: true,
+              message: 'This gateway already holds data for another account. To use it for someone else, choose "Start over for someone else" on the sign-in page.',
+              summary: {
+                credentialCount: credentialIds.length,
+                serviceCount: services.length,
+                credentialIds,
+              },
+            });
+            return false;
           }
+          vault.adopt(candidate);
         }
         return true;
       });

@@ -228,7 +228,7 @@ describe('executeCommitted — attachment finalize at execution time', () => {
     expect(result.isError).toBeUndefined();
     expect(callTool).toHaveBeenCalledWith('mail', 'send_message', expect.objectContaining({
       attachments: [{ filename: 'Rechnung-2026-0003.pdf', contentType: 'application/pdf', contentBase64: PDF_BASE64 }],
-    }));
+    }), expect.anything()); // the 4th argument is the approved-call context (proposal, ticket, args)
     // The sealed meta never reaches the downstream connector.
     const sentArgs = callTool.mock.calls[0][2] as Record<string, unknown>;
     expect(sentArgs[ATTACHMENTS_SEALED_META_KEY]).toBeUndefined();

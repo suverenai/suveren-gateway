@@ -17,7 +17,7 @@ import { setExactAreaNames } from '@suveren/approval-card/lib/area';
 import type { ProfileSummary } from '@suveren/approval-card/types';
 import type { DeviceKeyStore } from './key-store';
 import type { ProposalReader } from './proposals';
-import { openContent, type ContentWire } from './content';
+import { openContent, openContext, type ContentWire } from './content';
 import type { AsApi } from './as-api';
 import type { DeviceSession } from './session';
 import type { AccountStore } from './account-store';
@@ -65,7 +65,10 @@ export const phoneHost: ApprovalHost = {
     decryptProposalContent: async (wire: SealedWire) => {
       const b = live();
       const { plaintext } = await openContent(wire as unknown as ContentWire, b.ownKeyId, b.keys);
-      return { plaintext };
+      // The card context (bound to this proposal): the card reads the line the gateway adds at the end of the message from it.
+      // A context that cannot be opened is no line; the arguments are shown regardless.
+      const ctx = await openContext(wire as unknown as ContentWire, b.ownKeyId, b.keys).catch(() => null);
+      return { plaintext, ...(ctx && 'context' in ctx ? { context: ctx.context } : {}) };
     },
     decryptIntent: unavailable('a mandate\'s why'),
     getGateContent: async () => null,

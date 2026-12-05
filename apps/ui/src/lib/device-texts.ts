@@ -365,6 +365,7 @@ export const PASSWORD_CHECK_CODES: readonly string[] = ['check_password_required
  * Match on the body's `code`, never the HTTP status. Any other code falls to {@link textForCode}.
  */
 export function passwordCheckText(code: string | undefined, retryAfterSeconds?: number, fallback?: (code: string | undefined) => string): string {
+  if (code === 'claim_wrong') return 'The code does not match. Run `suveren-gateway open` to get a page that already has it.';
   if (code === 'check_password_required') return PW.required;
   if (code === 'wrong_password') return PW.wrong;
   if (code === 'too_many_attempts') return PW.tooMany(minutesText(retryAfterSeconds));

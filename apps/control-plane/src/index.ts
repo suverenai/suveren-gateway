@@ -61,7 +61,7 @@ import { requireAllowedHost } from './middleware/host-guard';
 import { refuseAmbiguousPath, isApiPath } from './middleware/request-path';
 import { OAuthStateStore } from './lib/oauth-state';
 import { mcpPublicPort } from './lib/mcp-public-port';
-import { getToolDisplay, mcpRekeyClient, pushGateContent, pushServiceCredentials, setInternalSecret, getManifests, getGateContent, getEnrichedAuthorizations, getSkippedCommitments, getMyPendingProposals, MCP_BASE, runCommittedProposals, setLiveStatus, resyncGates, setReadPolicy, configure as configureMcp, unconfigureSession, replaceIntegration, startPendingIntegrations, getProposalFacts, getHeldBack, getSignedMandate, recordReplacedMandate, listReplacedMandates, noteReplacedRevokeAttempt, clearReplacedMandate } from './lib/mcp-bridge';
+import { getToolFacts, getToolDisplay, mcpRekeyClient, pushGateContent, pushServiceCredentials, setInternalSecret, getManifests, getGateContent, getEnrichedAuthorizations, getSkippedCommitments, getMyPendingProposals, MCP_BASE, runCommittedProposals, setLiveStatus, resyncGates, setReadPolicy, configure as configureMcp, unconfigureSession, replaceIntegration, startPendingIntegrations, getProposalFacts, getHeldBack, getSignedMandate, recordReplacedMandate, listReplacedMandates, noteReplacedRevokeAttempt, clearReplacedMandate } from './lib/mcp-bridge';
 import { createEstablish } from './lib/device-session-establish';
 import { createSignInSweep } from './lib/device-signin-sweep';
 import { createAsKeyCheck, asPinning } from './lib/device-as-trust';
@@ -111,6 +111,9 @@ import { resolveAsUrl, resolvePinTls, validatePinTlsForUrl } from './lib/as-conf
 import { isSimulationMode } from './lib/simulation-mode';
 import { readPolicy } from './lib/policy';
 import { readPairing, clearPairing, fingerprintOf } from './lib/as-pairing';
+import { applyPendingReset } from './lib/reset-data';
+import { firstStartFragment } from './lib/first-start-claim';
+import { loadInternalSecret, internalSecret as internalSecretValue } from './lib/internal-secret';
 import { formatPinFingerprint, buildPinnedHttpsAgent, isPinCheckError, type AsFetchPinning } from './lib/as-tls-pin';
 import { asAuthHeaders } from './lib/as-credential';
 
@@ -118,6 +121,8 @@ import { asAuthHeaders } from './lib/as-credential';
 // …) — see as-config.ts's doc comment on why `resolveAsUrl` takes it
 // explicitly rather than reading the env var itself.
 const DATA_DIR = process.env.SUVEREN_DATA_DIR ?? join(homedir(), '.suveren');
+// A reset the person confirmed waits as a marker; the supervisor applies it before anything starts. Started on its own (a test or dev stack), this does it, before any file is opened.
+applyPendingReset(DATA_DIR);
 
 // Resolution order: IT policy > env SUVEREN_AS_URL > saved <dataDir>/config.json
 // > default suveren.ai. Throws (refusing to start) if an EXPLICITLY set
@@ -205,9 +210,9 @@ const shownSnapshotStore = new ShownSnapshotStore(DATA_DIR);
 })();
 
 // ─── CP↔MCP shared secret (generated once per process start) ────────────
-// In Docker, set SUVEREN_INTERNAL_SECRET env var so both containers share it.
 
-const internalSecret = process.env.SUVEREN_INTERNAL_SECRET ?? randomBytes(32).toString('hex');
+loadInternalSecret(); // from the supervisor's pipe (bundle/server.js); an explicit env value still counts where an operator sets one
+const internalSecret = internalSecretValue() || randomBytes(32).toString('hex');
 setInternalSecret(internalSecret);
 
 const app = express();
@@ -602,7 +607,7 @@ const mandateCeremonyDeps = (): Omit<CeremonyDeps, 'newAuthorizationId'> => ({
   ...(deviceGrants ? { grants: deviceGrants } : {}),
   replaced: { record: recordReplacedMandate, noteAttempt: noteReplacedRevokeAttempt, clear: clearReplacedMandate },
 });
-app.use('/internal', jsonParser, createInternalMandateRouter(() => internalSecret, mandateCeremonyDeps));
+app.use('/internal', jsonParser, createInternalMandateRouter(() => internalSecret, mandateCeremonyDeps, () => ({ pinnedKeyHex: () => readPairing(DATA_DIR)?.publicKeyHex ?? null, dataDir: DATA_DIR, toolFacts: getToolFacts })));
 
 // A replaced mandate whose revoke at the AS failed stays recorded on the MCP
 // server (not honoured here) and is retried until the AS confirms it.
@@ -1471,7 +1476,7 @@ app.listen(port, bindHost, () => {
     const { title, message, url } = lockedNotification(port, process.env, vault.hasPassword());
     // Pass the URL so the notification is clickable where the platform allows
     // it — otherwise clicking the "unlock me" notice opens Finder.
-    notify(title, message, process.platform, url);
+    notify(title, message, process.platform, url + firstStartFragment(DATA_DIR));
   }
 
   // Doorbell for pending reviews. Content-free and action-free by design — see

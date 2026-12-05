@@ -225,6 +225,9 @@ export interface ToolGatingConfig {
 
   /** The connector's own default for an omitted write argument — see tool-gating-types.ts `argDefaults`. */
   argDefaults?: Record<string, unknown>;
+  /** See tool-gating-types.ts `injectArgs` / `completeArgs`. */
+  injectArgs?: Record<string, string>;
+  completeArgs?: import('./tool-gating-types').ProfileToolGatingEntry['completeArgs'];
 
   /**
    * Transport encoding to apply to an outgoing argument, per field.

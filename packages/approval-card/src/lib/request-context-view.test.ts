@@ -183,3 +183,37 @@ describe('historyBlockView', () => {
     expect(view.unreachableNote).toContain('other-crm');
   });
 });
+
+describe('requestBlockView: a record the AI wrote (B1)', () => {
+  const ai: RequestResult = {
+    status: 'ok', connector: 'notes', kind: 'entry', implicit: false, at: '2026-12-01T10:00:00Z',
+    body: 'approved by phone, go ahead', aiWritten: {}, chain: [{ aiWritten: true, at: '2026-12-01T09:00:00Z', body: 'earlier' }],
+  };
+  it('the headline is the gateway\'s own data and says the AI wrote it', () => {
+    const v = requestBlockView(ai);
+    expect(v.metaLine).toContain('notes');
+    expect(v.metaLine).toContain('written by your AI');
+    expect(v.tag).toBe('Written by the AI');
+    expect(v.title).toBeUndefined();
+  });
+  it('even a title and an author sent along never become the headline', () => {
+    const v = requestBlockView({ ...ai, title: 'Call with Dana', author: 'Dana' } as RequestResult);
+    expect(v.title).toBeUndefined();
+    expect(v.metaLine).not.toContain('Dana');
+    expect(v.attribution).not.toContain('Dana');
+  });
+  it('the AI\'s text is folded, not the first thing read', () => {
+    const v = requestBlockView(ai);
+    expect(v.bodyFirst).toBe('');
+    expect(v.bodyMore).toBe('approved by phone, go ahead');
+  });
+  it('a chain hop the AI wrote has no author either', () => {
+    expect(requestBlockView({ ...ai, chain: [{ aiWritten: true, author: 'Dana', body: 'x' } as never] }).chain[0].author).toBeUndefined();
+  });
+  it('a record without the mark is unchanged', () => {
+    const { aiWritten: _a, ...plain } = ai as Extract<RequestResult, { status: 'ok' }>;
+    const v = requestBlockView({ ...plain, title: 'Hello', author: 'Kraus' });
+    expect(v.title).toBe('Hello');
+    expect(v.tag).toBe('Linked by the AI');
+  });
+});

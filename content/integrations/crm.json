@@ -65,7 +65,8 @@
         "title": "summary",
         "author": "created_by",
         "at": "date",
-        "body": "detail"
+        "body": "detail",
+        "ticket": "ticket_id"
       }
     },
     "history": {

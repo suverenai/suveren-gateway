@@ -76,23 +76,8 @@
         "actionLabel": "Post published"
       },
       "create_image_post": {
-        "message": { "text": "text", "verb": "Published" },
-        "summary": "LinkedIn image post: {text|short}",
-        "argDefaults": {"visibility": "PUBLIC"},
-        "executionMapping": {
-          "visibility": "audience"
-        },
-        "staticExecution": {
-          "allowed_platforms": "linkedin",
-          "content_type": "image",
-          "action_type": "post"
-        },
-        "actionLabel": "Image post published",
-        "approvalView": {
-          "imageUrl": { "label": "Image link", "note": "Preview — the image itself is not sealed, only its name" },
-          "imagePath": { "label": "Image file", "note": "Preview — the image itself is not sealed, only its name" },
-          "altText": { "label": "Image description" }
-        }
+        "category": "disabled",
+        "_reason": "Image posts are switched off for now, for safety."
       },
       "create_article_post": {
         "message": { "text": "text", "verb": "Published" },
@@ -120,7 +105,8 @@
           "allowed_platforms": "linkedin",
           "action_type": "delete"
         },
-        "actionLabel": "Post deleted"
+        "actionLabel": "Post deleted",
+        "preview": { "tool": "get_post", "args": { "postUrn": "postUrn" } }
       },
       "get_post": {
         "category": "read",

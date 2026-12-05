@@ -19,10 +19,13 @@ import { watchInactivity, npmInstallIdleMs } from './inactivity-watch';
 import { remotePreflightTarget, preflightRemoteAuth } from './remote-auth-preflight';
 import { isSimulationMode, connectorCurrentlySimulated, SIMULATION_BLOCK_REASON, PRODUCTION_BLOCK_REASON } from './simulation-mode';
 import { inheritedConnectorEnv } from './connector-env';
+import { lockRefusal, placeLock, installedDiffersFromLock } from './connector-install';
+import { activeTreeRoot, newTree, switchTo, removeOldTrees } from './connector-tree';
+import { customConnectorsAllowed } from './registry-check';
 import { withSourceLink } from './request-context';
 import { withAttachmentAndInsertSchema } from './attachment-reference';
 import { CONNECTOR_STDIO_MAX_BUFFER_BYTES } from './attachment-limits';
-import type { BuiltinIntegration, BuiltinStatus, MandateCandidate } from './builtin-integration';
+import type { BuiltinIntegration, BuiltinStatus, MandateCandidate, BuiltinCallContext } from './builtin-integration';
 
 const DEFAULT_DATA_DIR = process.env.SUVEREN_DATA_DIR ?? join(homedir(), '.suveren');
 // Runtime INSTALL directory for downstream MCP npm packages (e.g. crm-mcp,
@@ -89,7 +92,9 @@ export function withInstallLock<T>(task: () => Promise<T>): Promise<T> {
   installLock = run.then(() => undefined, () => undefined);
   return run;
 }
-const INTEGRATIONS_BIN = join(INTEGRATIONS_DIR, 'node_modules', '.bin');
+/** The tree in use now (see connector-tree.ts); read each time, because an install switches it. */
+function treeRoot(): string { return activeTreeRoot(INTEGRATIONS_DIR); }
+function integrationsBin(): string { return join(treeRoot(), 'node_modules', '.bin'); }
 
 /**
  * The same `node_modules/.bin` directory this module puts on PATH before
@@ -99,8 +104,13 @@ const INTEGRATIONS_BIN = join(INTEGRATIONS_DIR, 'node_modules', '.bin');
  * `INTEGRATIONS_DIR`'s resolution logic (env override, docker note, etc.) a
  * second time.
  */
+/** Remove connector trees an earlier install replaced. Call at start, before any connector runs. */
+export function removeOldConnectorTrees(): void {
+  removeOldTrees(INTEGRATIONS_DIR, (m) => console.error(`[IntegrationManager] ${m}`));
+}
+
 export function getIntegrationsBinDir(): string {
-  return INTEGRATIONS_BIN;
+  return integrationsBin();
 }
 
 /**
@@ -113,7 +123,7 @@ function buildPath(): string {
   // ':' mangled PATH on Windows — drive letters (C:) contain colons — so
   // cross-spawn couldn't find the connector .cmd shims in the integrations
   // .bin folder, and every "Activate" silently failed to spawn.
-  return [INTEGRATIONS_BIN, base].join(delimiter);
+  return [integrationsBin(), base].join(delimiter);
 }
 
 /**
@@ -250,6 +260,8 @@ interface RunningIntegration {
   statusError?: string;
   /** When the status check last ran (ms since epoch); 0 = never. */
   statusCheckedAt?: number;
+  /** The package version this process was started from (see `restartChangedConnectors`). */
+  startedVersion?: string;
 }
 
 /** A start or crash that left a connector not running, as the person sees it. */
@@ -447,8 +459,8 @@ export class IntegrationManager {
    * nothing, forever. So we verify the manifest parses and its entry points
    * exist, and treat anything else as not-installed (and reinstallable).
    */
-  private isUsableInstall(npmPackage: string): boolean {
-    const pkgDir = join(INTEGRATIONS_DIR, 'node_modules', ...npmPackage.split('/'));
+  private isUsableInstall(npmPackage: string, root: string = treeRoot()): boolean {
+    const pkgDir = join(root, 'node_modules', ...npmPackage.split('/'));
     const pkgJson = join(pkgDir, 'package.json');
     if (!existsSync(pkgDir) || !existsSync(pkgJson)) return false;
 
@@ -474,7 +486,7 @@ export class IntegrationManager {
         //    resolved via PATH, which includes node_modules/.bin), so a missing
         //    shim — the archetypal half-finished install — means the spawn
         //    fails with ENOENT no matter how intact the package dir looks.
-        if (!this.binShimExists(binName)) return false;
+        if (!this.binShimExists(binName, root)) return false;
       }
       if (binEntries.length === 0 && pkg.main && !existsSync(join(pkgDir, pkg.main))) return false;
       return true;
@@ -491,9 +503,9 @@ export class IntegrationManager {
    * same as "not installed", which is the safe direction: it drives a
    * (re)install rather than a false "already pinned".
    */
-  private readInstalledVersion(npmPackage: string): string | null {
-    if (!this.isUsableInstall(npmPackage)) return null;
-    const pkgJson = join(INTEGRATIONS_DIR, 'node_modules', ...npmPackage.split('/'), 'package.json');
+  private readInstalledVersion(npmPackage: string, root: string = treeRoot()): string | null {
+    if (!this.isUsableInstall(npmPackage, root)) return null;
+    const pkgJson = join(root, 'node_modules', ...npmPackage.split('/'), 'package.json');
     try {
       const pkg = JSON.parse(readFileSync(pkgJson, 'utf8')) as { version?: string };
       return typeof pkg.version === 'string' ? pkg.version : null;
@@ -507,12 +519,12 @@ export class IntegrationManager {
    * `<name>`, `<name>.cmd`, and `<name>.ps1`; the .cmd variant is what actually
    * runs, so any of them present counts.
    */
-  private binShimExists(binName: string): boolean {
+  private binShimExists(binName: string, root: string = treeRoot()): boolean {
     if (!binName) return false;
     const candidates = process.platform === 'win32'
       ? [binName, `${binName}.cmd`, `${binName}.CMD`, `${binName}.ps1`]
       : [binName];
-    return candidates.some(c => existsSync(join(INTEGRATIONS_BIN, c)));
+    return candidates.some(c => existsSync(join(root, 'node_modules', '.bin', c)));
   }
 
   /**
@@ -631,8 +643,10 @@ export class IntegrationManager {
    * nothing at all.
    */
   private async installNow(npmPackage: string, exactVersion?: string, cleanFirst = true): Promise<void> {
-    const pkgDir = join(INTEGRATIONS_DIR, 'node_modules', ...npmPackage.split('/'));
-    if (cleanFirst && existsSync(pkgDir)) {
+    const willUseLock = exactVersion !== undefined && lockRefusal(npmPackage, exactVersion) === null;
+    // An install from the lock goes into a fresh tree and never touches the one in use (connector-tree.ts).
+    const pkgDir = join(treeRoot(), 'node_modules', ...npmPackage.split('/'));
+    if (!willUseLock && cleanFirst && existsSync(pkgDir)) {
       console.error(`[IntegrationManager] Removing ${exactVersion ? 'outdated' : 'unusable'} install of ${npmPackage}`);
       try {
         rmSync(pkgDir, { recursive: true, force: true });
@@ -655,17 +669,33 @@ export class IntegrationManager {
     }
 
     const spec = exactVersion ? `${npmPackage}@${exactVersion}` : npmPackage;
-    console.error(`[IntegrationManager] Installing ${spec}...`);
+    // From the lockfile that ships with the gateway, scripts off (connector-install.ts). Only a development stack
+    // that runs its own connector (SUVEREN_ALLOW_CUSTOM_CONNECTORS=1) may still ask npm to resolve a bare name.
+    const fromLock = exactVersion !== undefined && lockRefusal(npmPackage, exactVersion) === null;
+    if (!fromLock && !customConnectorsAllowed()) {
+      const why = exactVersion === undefined ? 'it is not pinned by a shipped manifest' : lockRefusal(npmPackage, exactVersion);
+      throw new Error(`Refusing to install ${spec}: ${why}. Connectors install only from the lockfile that ships with the gateway.`);
+    }
+    const tree = fromLock ? newTree(INTEGRATIONS_DIR) : null;
+    const installRoot = tree ? tree.root : INTEGRATIONS_DIR;
+    if (tree) placeLock(tree.root);
+    console.error(`[IntegrationManager] Installing ${spec}${fromLock ? ' from the shipped lockfile' : ''}...`);
     const startedAt = Date.now();
     const isWin = process.platform === 'win32';
+    // npm sees the connector allowlist, not the gateway's environment; scripts stay off even if a flag is lost.
+    const npmEnv = { ...inheritedConnectorEnv(process.env), PATH: process.env.PATH ?? '', npm_config_ignore_scripts: 'true' };
+    const npmArgs = fromLock
+      ? ['ci', '--ignore-scripts', '--no-fund', '--no-audit', '--loglevel', 'http']
+      // `--loglevel http`: one line per request, so a working install shows progress to the watch below.
+      : ['install', '--ignore-scripts', '--no-fund', '--no-audit', '--loglevel', 'http', spec];
 
     await new Promise<void>((resolve, reject) => {
       const child = execFile(
         'npm',
-        // `--loglevel http`: one line per request, so a working install shows progress to the watch below.
-        ['install', '--no-fund', '--no-audit', '--loglevel', 'http', spec],
+        npmArgs,
         {
-          cwd: INTEGRATIONS_DIR,
+          cwd: installRoot,
+          env: npmEnv,
           // Windows: a shell so cmd.exe finds npm.cmd (see EINVAL note above).
           // POSIX: no shell — npm is a normal executable and keeping shell off
           // means the validated package spec is still passed as a bare argv.
@@ -689,7 +719,7 @@ export class IntegrationManager {
         },
       );
       let stalled = false;
-      const modules = join(INTEGRATIONS_DIR, 'node_modules');
+      const modules = join(installRoot, 'node_modules');
       const limit = npmInstallIdleMs();
       const watch = watchInactivity({
         limitMs: limit,
@@ -708,26 +738,50 @@ export class IntegrationManager {
       child.on('error', err => { watch.stop(); reject(new Error(`Failed to run npm for ${spec}: ${err.message}`)); });
     });
 
-    if (!this.isUsableInstall(npmPackage)) {
+    if (tree) {
+      const diff = installedDiffersFromLock(tree.root);
+      if (diff) { this.discardTree(tree.root); throw new Error(`Installed ${spec} but the result does not match the shipped lockfile: ${diff}.`); }
+    }
+    if (!this.isUsableInstall(npmPackage, installRoot)) {
+      if (tree) this.discardTree(tree.root);
       throw new Error(
         `Installed ${spec} but it is not usable — package.json or its bin target is missing. ` +
-        `Check ${INTEGRATIONS_DIR} for a partial install.`,
+        `Check ${installRoot} for a partial install.`,
       );
     }
     if (exactVersion !== undefined) {
-      const installed = this.readInstalledVersion(npmPackage);
+      const installed = this.readInstalledVersion(npmPackage, installRoot);
       if (installed !== exactVersion) {
-        // `npm install pkg@1.2.3` should only ever land exactly 1.2.3. If it
-        // didn't, something is wrong enough (registry inconsistency, a stale
-        // cache, a non-exact resolution we failed to catch) that running
-        // whatever DID land — a version the manifest never vouched for — is
-        // the wrong failure mode. Refuse instead of silently proceeding.
+        if (tree) this.discardTree(tree.root);
         throw new Error(
           `Installed ${npmPackage} but got version ${installed ?? 'unknown'}, expected the pinned ${exactVersion}.`,
         );
       }
     }
+    // Checked: from now on new starts use this tree. Running connectors stay in the tree they started in.
+    if (tree) switchTo(INTEGRATIONS_DIR, tree.name);
     console.error(`[IntegrationManager] Installed ${spec} (${((Date.now() - startedAt) / 1000).toFixed(1)}s)`);
+    if (tree) void this.restartChangedConnectors();
+  }
+
+  /** A tree that failed its checks was never active; remove it now (nothing runs from it). */
+  private discardTree(root: string): void {
+    try { rmSync(root, { recursive: true, force: true }); } catch { /* removed with the other old trees at the next start */ }
+  }
+
+  /**
+   * After a switch to a new tree: restart only the running connectors whose package version differs from the one the
+   * active tree holds (their manifest pin changed). The others keep running untouched.
+   */
+  private async restartChangedConnectors(): Promise<void> {
+    for (const [id, entry] of [...this.running.entries()]) {
+      const pkg = entry.config.npmPackage;
+      if (!pkg || entry.startedVersion === undefined) continue;
+      const now = this.readInstalledVersion(pkg);
+      if (now === null || now === entry.startedVersion) continue;
+      console.error(`[IntegrationManager] ${id}: ${pkg} ${entry.startedVersion} → ${now} — restarting it from the new install`);
+      try { await this.startIntegration(entry.config); } catch (err) { console.error(`[IntegrationManager] ${id}: restart failed:`, err); }
+    }
   }
 
   /**
@@ -918,23 +972,22 @@ export class IntegrationManager {
       }
     }
 
-    // Interpolate ${VAR} references in args from the resolved env. This lets a
-    // manifest bake a credential into an argument (e.g. mcp-remote's
-    // "Authorization: Bearer ${MOLLIE_ACCESS_TOKEN}" header) WITHOUT a shell —
-    // the old approach spawned `sh -c "... $VAR"`, which doesn't exist on
-    // Windows and left Mollie unstartable there. We spawn the binary directly
-    // and do the substitution ourselves so it works on every platform.
-    // Falls back only to the connector's inherited allowlist, never the full
-    // process env — a manifest arg must not be able to name a gateway secret.
+    // A credential never goes onto a command line: `ps` shows every argument to anything that can list
+    // processes. The manifest may name it as `${VAR}` in an argument (mcp-remote's header "Authorization: Bearer
+    // ${MOLLIE_ACCESS_TOKEN}"); the connector reads that placeholder from ITS OWN environment (mcp-remote does),
+    // so the spawned command line keeps the placeholder as written. The gateway fills the placeholder only to
+    // check the credential against the remote before starting (below) — never into what it spawns.
+    // Falls back only to the connector's inherited allowlist, never the full process env — a manifest arg must
+    // not be able to name a gateway secret.
     const inherited = inheritedConnectorEnv(process.env, getManifest(config.id)?.mcp.passEnv);
     const interpolate = (s: string): string =>
       s.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_m, name) => env[name] ?? inherited[name] ?? '');
-    const args = config.args.map(interpolate);
+    const checkedArgs = config.args.map(interpolate);
 
     // A remote connector whose credential the remote rejects must not be
     // spawned: mcp-remote answers a 401 by opening the system browser on the
     // remote's login page (see remote-auth-preflight.ts). Fail here, named.
-    const remote = remotePreflightTarget(config.command, args);
+    const remote = remotePreflightTarget(config.command, checkedArgs);
     if (remote) {
       const verdict = await preflightRemoteAuth(remote);
       if (!verdict.ok) throw new Error(`${config.id}: ${verdict.reason}`);
@@ -949,7 +1002,7 @@ export class IntegrationManager {
     // HOME=/root but the mounted volume is /app/data.
     const transport = new StdioClientTransport({
       command: config.command,
-      args,
+      args: config.args,
       // The SDK default (10 MiB) closes the connection on a document reply of
       // about 5 MiB or more — see attachment-limits.ts.
       maxBufferSize: CONNECTOR_STDIO_MAX_BUFFER_BYTES,
@@ -1028,7 +1081,7 @@ export class IntegrationManager {
       // agent ever sees it exists.
       let inputSchema = withoutBlockedArgs(
         (tool.inputSchema ?? {}) as Record<string, unknown>,
-        gating?.blockedArgs,
+        [...(gating?.blockedArgs ?? []), ...Object.keys(gating?.injectArgs ?? {})],
       );
       // AU10 — every non-read, non-disabled connector tool offers `_source`
       // (doc/au10-request-context.md §1), regardless of the mandate's
@@ -1075,6 +1128,7 @@ export class IntegrationManager {
       credentialEnv,
       stderrTail,
       statusCheckedAt: 0,
+      startedVersion: config.npmPackage ? (this.readInstalledVersion(config.npmPackage) ?? undefined) : undefined,
     };
     this.running.set(config.id, entry);
     // Ask the connector at once whether it can work, so the card never shows
@@ -1363,6 +1417,7 @@ export class IntegrationManager {
     integrationId: string,
     toolName: string,
     args: Record<string, unknown>,
+    ctx?: BuiltinCallContext,
   ): Promise<{
     content: Array<{ type: string; text: string }>;
     isError?: boolean;
@@ -1383,7 +1438,7 @@ export class IntegrationManager {
         return { content: [{ type: 'text', text: `Tool "${integrationId}__${toolName}" does not exist.` }], isError: true };
       }
       try {
-        const result = await tool.handler(args);
+        const result = await tool.handler(args, ctx);
         return {
           content: result.content.map(c => ({ type: c.type, text: c.text })),
           isError: result.isError,
@@ -1710,6 +1765,8 @@ export class IntegrationManager {
         nonContentArgs?: string[];
         sealedOnlyArgs?: string[];
         argDefaults?: Record<string, unknown>;
+        injectArgs?: Record<string, string>;
+        completeArgs?: import('./tool-gating-types').ProfileToolGatingEntry['completeArgs'];
         argEncoding?: Record<string, string>;
         argNormalization?: Record<string, string>;
         hideUnlessAuthorized?: boolean;
@@ -1765,6 +1822,8 @@ export class IntegrationManager {
         nonContentArgs: ext.nonContentArgs,
         sealedOnlyArgs: ext.sealedOnlyArgs,
         argDefaults: ext.argDefaults,
+        injectArgs: ext.injectArgs,
+        completeArgs: ext.completeArgs,
         argEncoding: ext.argEncoding,
         argNormalization: ext.argNormalization,
         hideUnlessAuthorized: ext.hideUnlessAuthorized,

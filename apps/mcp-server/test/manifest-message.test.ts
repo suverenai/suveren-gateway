@@ -46,7 +46,6 @@ describe('shipped manifests', () => {
       'calendar.json/create_event': { text: 'description', verb: 'Sent' },
       'calendar.json/update_event': { text: 'description', verb: 'Sent' },
       'linkedin.json/create_post': { text: 'text', verb: 'Published' },
-      'linkedin.json/create_image_post': { text: 'text', verb: 'Published' },
       'linkedin.json/create_article_post': { text: 'text', verb: 'Published' },
     };
     const declared: Record<string, { text: string; verb: string }> = {};

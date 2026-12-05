@@ -122,7 +122,7 @@ describe('executeCommitted — encrypted proposal content', () => {
 
     expect(result.isError).toBeUndefined();
     expect(cpDecryptContentMock).toHaveBeenCalledWith(PROPOSAL.content);
-    expect(callTool).toHaveBeenCalledWith('deploy-github', 'release', expect.objectContaining(TOOL_ARGS));
+    expect(callTool).toHaveBeenCalledWith('deploy-github', 'release', expect.objectContaining(TOOL_ARGS), expect.anything());
     expect(record).toHaveBeenCalledOnce();
 
     const sentToPostReceipt = postReceipt.mock.calls[0][0];

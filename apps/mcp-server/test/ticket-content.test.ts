@@ -35,6 +35,10 @@ const ARGS = { name: 'Anna Auto', company: 'Drautal Maschinenbau GmbH', type: 'c
 beforeAll(() => {
   registerProfile(PROFILE_ID, {
     id: PROFILE_ID, version: '0.5', description: 'test',
+    boundsSchema: { keyOrder: ['profile', 'act_daily_max'], actionTypes: ['write'], fields: {
+      profile: { type: 'string', required: true },
+      act_daily_max: { type: 'number', required: true, boundType: { kind: 'cumulative_count', window: 'daily' }, appliesTo: ['write'] },
+    } },
     executionContextSchema: { fields: {} }, requiredGates: [], ttl: { default: 1, max: 1 }, retention_minimum: 1,
   } as never);
 });
@@ -53,7 +57,7 @@ const AUTH = {
   authorizationId: 'authz_00000000-0000-4000-8000-0000000000c1',
   profileId: PROFILE_ID,
   path: 'crm-routine',
-  frame: { profile: PROFILE_ID, path: 'crm-routine' },
+  frame: { profile: PROFILE_ID, path: 'crm-routine', act_daily_max: 5 },
   attestations: [],
   requiredDomains: [],
   attestedDomains: [],

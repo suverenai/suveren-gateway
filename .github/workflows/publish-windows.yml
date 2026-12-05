@@ -36,24 +36,23 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v6
-
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Check out profile catalog
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: humanagencyprotocol/hap-profiles
           path: .hap-profiles
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 9
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           cache: pnpm
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: packages/unlock-helper/windows/go.mod
           cache-dependency-path: packages/unlock-helper/windows/go.sum
@@ -141,7 +140,7 @@ jobs:
           find bundle/windows/payload -type f | awk '{ print length, $0 }' | sort -rn | head -10
           echo "::endgroup::"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-payload
           path: bundle/windows/payload
@@ -165,9 +164,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: windows-payload
           path: bundle/windows/payload
@@ -209,7 +207,7 @@ jobs:
             -out bundle\windows\out\suveren-gateway.msi
           if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-msi-unsigned
           path: bundle/windows/out/suveren-gateway.msi
@@ -223,9 +221,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: windows-payload
           path: kit/payload
@@ -404,9 +401,8 @@ jobs:
       # Points at nothing — proves no step below ever needs the registry.
       npm_config_registry: 'http://127.0.0.1:9'
     steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: windows-msi-unsigned
           path: msi
@@ -860,9 +856,8 @@ jobs:
       # the upgrade.
       npm_config_registry: 'http://127.0.0.1:9'
     steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: windows-payload
           path: bundle/windows/payload
@@ -973,7 +968,7 @@ jobs:
 
       - name: a) Upload the upgrade install log on failure
         if: failure() && steps.upgrade.outputs.log != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: upgrade-install-log-${{ matrix.runner }}
           path: ${{ steps.upgrade.outputs.log }}
@@ -1069,7 +1064,7 @@ jobs:
 
       - name: b) Upload the uninstall log on failure
         if: failure() && steps.uninstall.outputs.log != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: upgrade-test-uninstall-log-${{ matrix.runner }}
           path: ${{ steps.uninstall.outputs.log }}
@@ -1103,9 +1098,8 @@ jobs:
     env:
       npm_config_registry: 'http://127.0.0.1:9'
     steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: windows-payload
           path: bundle/windows/payload
@@ -1301,14 +1295,26 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v6
+      # A release is only ever built from a tag that points at a commit on main.
+      - name: The tag must be on main
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          status=$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${GITHUB_SHA}" --jq .status)
+          if [ "$status" != "identical" ] && [ "$status" != "behind" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} is not on main (compare status: ${status}). Nothing is published."
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: windows-payload
           path: release/payload
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: windows-msi-unsigned
           path: release/msi
@@ -1347,14 +1353,14 @@ jobs:
           "kit=$kitZip" >> $env:GITHUB_OUTPUT
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v3
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
           subject-path: |
             ${{ steps.assets.outputs.msi }}
             ${{ steps.assets.outputs.kit }}
 
       - name: Create/update the GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}

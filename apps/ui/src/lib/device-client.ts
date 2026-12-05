@@ -142,6 +142,8 @@ export class DeviceClient {
   }
 
   // Probes that need no session
+  /** Start over for another account: confirmed by the unlock password; the gateway stops and sets the data aside at its next start. */
+  resetData(password: string) { return this.go<{ stopped: boolean }>('/auth/reset-data', json({ password })); }
   passwordStatus() { return this.go<PasswordStatus>('/auth/password/status'); }
   platformStatus() { return this.go<PlatformStatus>('/auth/platform/status'); }
   /** Is the gateway itself (its vault) open? `/health` answers without a session (DEC-95: the unlock screen's reason). */
@@ -159,8 +161,8 @@ export class DeviceClient {
 
   // One-time start access (DEC-93): a gateway nobody has used starts at Connect, without an account key.
   // Its own session: the token goes in START_HEADER, never in the page session's header.
-  startStatus() { return this.go<{ available: boolean }>('/auth/start/status'); }
-  startOpen() { return this.go<{ startToken: string }>('/auth/start/open', json({})); }
+  startStatus() { return this.go<{ available: boolean; claimRequired?: boolean }>('/auth/start/status'); }
+  startOpen(claim?: string) { return this.go<{ startToken: string }>('/auth/start/open', json({ claim })); }
   startConnect(token: string) { return this.go<ConnectStarted>('/auth/start/connect', { ...json({}), headers: { [START_HEADER]: token } }); }
   startConnectStatus(token: string) { return this.go<ConnectStatus>('/auth/start/connect/status', { headers: { [START_HEADER]: token } }); }
   startPassword(token: string, password: string) {

@@ -286,6 +286,47 @@ describe('executeCommitted × ExecutionJournal', () => {
     expect(callTool).not.toHaveBeenCalled();
   });
 
+  // A request filed by an older gateway and approved after an update: the manifest as it is now decides.
+  it('an argument the manifest now blocks is not run, and no ticket is requested', async () => {
+    const postReceipt = vi.fn().mockResolvedValue({ receipt: receiptFor('rcpt-1'), idempotent: false });
+    const { state } = buildState(dir, postReceipt);
+    const callTool = vi.fn().mockResolvedValue({ content: [{ type: 'text', text: 'dispatched' }] });
+    const blocking = { ...TOOL, gating: { ...TOOL.gating, blockedArgs: ['commit'] } } as unknown as DiscoveredTool;
+    const im = { getAllTools: () => [blocking], callTool } as unknown as IntegrationManager;
+    const r = await executeCommitted(PROPOSAL, state, im);
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/"commit".*now blocks/);
+    expect(r.text).toMatch(/no ticket was requested/);
+    expect(postReceipt).not.toHaveBeenCalled();
+    expect(callTool).not.toHaveBeenCalled();
+  });
+
+  it('a tool the manifest now disables is not run, and no ticket is requested', async () => {
+    const postReceipt = vi.fn().mockResolvedValue({ receipt: receiptFor('rcpt-1'), idempotent: false });
+    const { state } = buildState(dir, postReceipt);
+    const callTool = vi.fn();
+    const off = { ...TOOL, gating: { ...TOOL.gating, category: 'disabled', disabledReason: 'switched off for safety' } } as unknown as DiscoveredTool;
+    const im = { getAllTools: () => [off], callTool } as unknown as IntegrationManager;
+    const r = await executeCommitted(PROPOSAL, state, im);
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/switched off by the connector's manifest \(switched off for safety\)/);
+    expect(postReceipt).not.toHaveBeenCalled();
+    expect(callTool).not.toHaveBeenCalled();
+  });
+
+  it('a 503 with the server\'s own sentence reaches the AI as that sentence, with no "do not retry" and nothing journaled', async () => {
+    const said = 'The rules of this mandate could not be checked just now. Try again in a few minutes. Nothing ran.';
+    const postReceipt = vi.fn().mockRejectedValue(new SPReceiptError(said, 503, { approved: false, errors: [{ code: 'PROFILE_UNAVAILABLE', message: said }] }));
+    const { state } = buildState(dir, postReceipt);
+    const { im, callTool } = buildIntegrationManager();
+    const r = await executeCommitted(PROPOSAL, state, im);
+    expect(r.isError).toBe(true);
+    expect(r.text).toBe(`Proposal prop-1: ${said}`);
+    expect(r.text).not.toContain('Do not retry');
+    expect(state.executionJournal.get('as_refused:prop-1')).toBeUndefined();
+    expect(callTool).not.toHaveBeenCalled();
+  });
+
   // V8: fail-closed, write-ahead archive — same guarantee as the automatic
   // path (tools.test.ts), exercised here on the review path's executor.
   it('a failed local archive write blocks execution, even though the AS already issued the ticket', async () => {

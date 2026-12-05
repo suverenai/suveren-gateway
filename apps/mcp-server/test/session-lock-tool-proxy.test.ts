@@ -25,6 +25,10 @@ beforeAll(() => {
     id: PROFILE_ID,
     version: '0.5',
     description: 'test',
+    boundsSchema: { keyOrder: ['profile', 'act_daily_max'], actionTypes: ['charge'], fields: {
+      profile: { type: 'string', required: true },
+      act_daily_max: { type: 'number', required: true, boundType: { kind: 'cumulative_count', window: 'daily' }, appliesTo: ['charge'] },
+    } },
     executionContextSchema: { fields: {} },
     requiredGates: [],
     ttl: { default: 1, max: 1 },
@@ -53,7 +57,7 @@ const AUTH: CachedAuthorization = {
   authorizationId: 'authz_00000000-0000-4000-8000-00000000face',
   profileId: PROFILE_ID,
   path: 'charge-routine',
-  frame: { profile: PROFILE_ID, path: 'charge-routine' },
+  frame: { profile: PROFILE_ID, path: 'charge-routine', act_daily_max: 5 },
   attestations: [],
   requiredDomains: [],
   attestedDomains: [],
@@ -66,10 +70,10 @@ const AUTH: CachedAuthorization = {
  * does internally the moment it sees the 401, before the rejection even
  * reaches this handler's catch block.
  */
-function buildState(postReceiptError: unknown, reason: 'expired' | 'reconnecting' = 'expired') {
+function buildState(postReceiptError: unknown, reason: 'expired' | 'reconnecting' = 'expired', locksSession = true) {
   let unlocked = true;
   const postReceipt = vi.fn().mockImplementation(async () => {
-    unlocked = false;
+    if (locksSession) unlocked = false;
     throw postReceiptError;
   });
   const enriched: EnrichedAuthorization[] = [{ ...AUTH, gateContent: null } as EnrichedAuthorization];
@@ -111,6 +115,25 @@ describe('gated write tool — the AS session ending mid-call', () => {
     // The lock is real by the time the agent reads the notice — no execution.
     expect(state.spClient.isUnlocked()).toBe(false);
     expect(callTool).not.toHaveBeenCalled();
+  });
+
+  const RETRY_LATER = 'The rules of this mandate could not be checked just now. Try again in a few minutes. Nothing ran.';
+  it('a 503 that carries the server\'s own sentence: the AI is told that sentence, not "SP unavailable" (automatic path)', async () => {
+    const err = new SPReceiptError(RETRY_LATER, 503, { approved: false, errors: [{ code: 'PROFILE_UNAVAILABLE', message: RETRY_LATER }] });
+    const { state } = buildState(err, 'expired', false);
+    const { integrationManager, callTool } = buildIntegrationManager();
+    const result = await createGatedToolHandler(TOOL, integrationManager, state)({ amount: 10 });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toBe(RETRY_LATER);
+    expect(callTool).not.toHaveBeenCalled();
+  });
+
+  it('a bare 503 with no message is still an outage', async () => {
+    const err = new SPReceiptError('SP receipt request failed: 503', 503, {});
+    const { state } = buildState(err, 'expired', false);
+    const { integrationManager } = buildIntegrationManager();
+    const result = await createGatedToolHandler(TOOL, integrationManager, state)({ amount: 10 });
+    expect(result.content[0].text).toContain('SP unavailable');
   });
 
   it('a 401 on a device session (vault still open, reconnecting): the reconnecting notice, never LOCKED or a sign-in (approved copy A2)', async () => {

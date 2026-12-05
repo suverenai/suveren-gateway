@@ -221,6 +221,7 @@ function parseExplicitSourceLink(raw: unknown): SourceLink | 'invalid' | undefin
 }
 
 export interface RequestChainItem {
+  aiWritten?: true;
   author?: string;
   at?: string;
   title?: string;
@@ -242,6 +243,10 @@ export type RequestResult =
       at?: string;
       title?: string;
       body?: string;
+      /** The record was written under a ticket (by the AI through the gateway):
+       *  its own title and author are never carried, and the card says so
+       *  (security plan B1). `at` is the time the gateway's journal finished it. */
+      aiWritten?: { at?: number };
       chain: RequestChainItem[];
     };
 
@@ -296,6 +301,9 @@ export async function resolveRequestContext(
    *  that never set that connector up at all must say so plainly rather
    *  than guess at a manifest it merely happens to have on disk. */
   configuredConnectorIds: ReadonlySet<string>,
+  /** The gateway's own journal: when it knows the ticket a record was written
+   *  under, the time of that execution is added to the AI-written mark. */
+  executionJournal?: ExecutionJournal,
 ): Promise<{ result: RequestResult; keys: IdentityKey[] }> {
   const link = resolveSourceLink(toolArgs, actionConnectorId, sourceFromArg);
   if (link === undefined) return { result: { status: 'none' }, keys: [] };
@@ -321,12 +329,16 @@ export async function resolveRequestContext(
   }
 
   const implicit = toolArgs._source === undefined;
+  const aiWritten = aiWrittenMark(primary.record, sourceConfig, executionJournal, link.connector, link.id, link.kind);
   const base = {
     connector: link.connector,
     kind: link.kind,
     implicit,
-    ...(sourceConfig.title ? { title: asString(resolveFieldPath(primary.record, sourceConfig.title)) } : {}),
-    ...(sourceConfig.author ? { author: asString(resolveFieldPath(primary.record, sourceConfig.author)) } : {}),
+    // A record the AI wrote carries neither its own title nor its own author:
+    // both are the AI's words (it can set them), so neither may be a headline.
+    ...(aiWritten ? { aiWritten } : {}),
+    ...(!aiWritten && sourceConfig.title ? { title: asString(resolveFieldPath(primary.record, sourceConfig.title)) } : {}),
+    ...(!aiWritten && sourceConfig.author ? { author: asString(resolveFieldPath(primary.record, sourceConfig.author)) } : {}),
     ...(sourceConfig.at ? { at: asString(resolveFieldPath(primary.record, sourceConfig.at)) } : {}),
     ...(sourceConfig.body ? { body: asBody(resolveFieldPath(primary.record, sourceConfig.body)) } : {}),
   };
@@ -342,10 +354,12 @@ export async function resolveRequestContext(
       const hop = await readSourceOnce(integrationManager, hopLink, sourceConfig);
       hops++;
       if ('status' in hop) break; // chain stops here, primary result stands
+      const hopAi = aiWrittenMark(hop.record, sourceConfig, executionJournal, link.connector, hopLink.id, link.kind);
       chain.push({
-        ...(sourceConfig.author ? { author: asString(resolveFieldPath(hop.record, sourceConfig.author)) } : {}),
+        ...(hopAi ? { aiWritten: true as const } : {}),
+        ...(!hopAi && sourceConfig.author ? { author: asString(resolveFieldPath(hop.record, sourceConfig.author)) } : {}),
         ...(sourceConfig.at ? { at: asString(resolveFieldPath(hop.record, sourceConfig.at)) } : {}),
-        ...(sourceConfig.title ? { title: asString(resolveFieldPath(hop.record, sourceConfig.title)) } : {}),
+        ...(!hopAi && sourceConfig.title ? { title: asString(resolveFieldPath(hop.record, sourceConfig.title)) } : {}),
         ...(sourceConfig.body ? { body: asBody(resolveFieldPath(hop.record, sourceConfig.body)) } : {}),
       });
       currentId = sourceConfig.chain ? asString(getByDottedPath(hop.record, sourceConfig.chain.field)) : undefined;
@@ -353,6 +367,63 @@ export async function resolveRequestContext(
   }
 
   return { result: { status: 'ok', ...base, chain }, keys: primary.keys };
+}
+
+/**
+ * Was this record written under a ticket? The manifest's `ticket` path says
+ * where the record keeps the ticket id; any non-empty value means a gateway
+ * ran the write for an AI. Decided from that provenance only, never from a
+ * connector or field name, and not from the record's own author.
+ */
+function aiWrittenMark(
+  record: unknown,
+  source: ContextSourceConfig,
+  executionJournal: ExecutionJournal | undefined,
+  connectorId: string,
+  recordId: string,
+  kindName: string,
+): { at?: number } | undefined {
+  if (source.ticket) {
+    const ticketId = asString(resolveFieldPath(record, source.ticket));
+    if (ticketId) {
+      const entry = executionJournal?.get(ticketId);
+      return entry?.state === 'done' && entry.finishedAt ? { at: entry.finishedAt * 1000 } : {};
+    }
+  }
+  // No ticket id on the record: did one of THIS gateway's own writes create it? The journal row holds the
+  // record id read from the full result when the call finished (createdRecordsOf), so it needs no kept result.
+  if (source.writtenBy && executionJournal) {
+    const tools = new Set(source.writtenBy.tools.map((t) => `${connectorId}__${t}`));
+    const row = executionJournal.wasCreatedBy(tools, kindName, recordId);
+    if (row) return row.finishedAt ? { at: row.finishedAt * 1000 } : {};
+  }
+  return undefined;
+}
+
+/**
+ * Called when a tool call finishes, with the FULL result (before the result
+ * store cuts it): the records it created, for every manifest source whose
+ * `writtenBy` names this tool. Goes onto the journal row.
+ */
+export function createdRecordsOf(
+  integrationId: string,
+  toolName: string,
+  result: { content?: unknown; structuredContent?: unknown } | undefined,
+): Array<{ kind: string; id: string }> {
+  const sources = getManifest(integrationId)?.context?.sources;
+  if (!sources || !result) return [];
+  let body: unknown = result.structuredContent;
+  const out: Array<{ kind: string; id: string }> = [];
+  for (const [kind, src] of Object.entries(sources)) {
+    if (!src.writtenBy?.tools.includes(toolName)) continue;
+    if (body === undefined) {
+      const text = (result.content as Array<{ text?: string }> | undefined)?.[0]?.text;
+      try { body = text === undefined ? undefined : JSON.parse(text); } catch { body = undefined; }
+    }
+    const id = asString(resolveFieldPath(body, src.writtenBy.id));
+    if (id) out.push({ kind, id });
+  }
+  return out;
 }
 
 function asString(v: unknown): string | undefined {
@@ -639,6 +710,7 @@ export async function buildRequestContext(
     actionConnectorId,
     actionGating?.sourceFromArg,
     configuredConnectorIds,
+    executionJournal,
   );
   const actionKeys = await gatherContextKeysFromAction(
     integrationManager,

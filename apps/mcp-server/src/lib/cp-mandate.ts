@@ -4,6 +4,7 @@
  * control plane holds the person's Authority Server session and runs the sign
  * page's steps; this process only relays the request.
  */
+import { internalSecret } from './internal-secret';
 const CP_PORT = process.env.SUVEREN_CP_PORT ?? '3402';
 const CP_BASE = process.env.SUVEREN_CP_INTERNAL_URL ?? `http://127.0.0.1:${CP_PORT}`;
 
@@ -27,14 +28,17 @@ export interface MandateResult {
   /** This computer cannot grant it (no Touch ID): it was sent to the person's phone and goes live with their touch there (DEC-90). */
 }
 
-export async function controlPlaneMandate(dryRun: boolean, request: Record<string, unknown>): Promise<MandateResult> {
-  const secret = process.env.SUVEREN_INTERNAL_SECRET ?? '';
+/** What an approved call carries: the proposal, its signed ticket and the approved arguments (the control plane checks them). */
+export interface CommittedClaim { proposalId: string; tool: string; ticket: Record<string, unknown>; args: Record<string, unknown> }
+
+export async function controlPlaneMandate(dryRun: boolean, request: Record<string, unknown>, committed?: CommittedClaim): Promise<MandateResult> {
+  const secret = internalSecret();
   if (!secret) return { ok: false, message: 'the gateway is not fully started (no control plane connection).' };
   try {
     const res = await fetch(`${CP_BASE}/internal/mandate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': secret },
-      body: JSON.stringify({ dryRun, request }),
+      body: JSON.stringify({ dryRun, request, ...(committed ? { committed } : {}) }),
       signal: AbortSignal.timeout(30_000),
     });
     const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
@@ -54,7 +58,7 @@ export async function controlPlaneMandate(dryRun: boolean, request: Record<strin
  * /internal/mandate/offer), so the phone shows it in the request's place. Best effort: no answer changes the proposal.
  */
 export async function controlPlaneMandateOffer(o: { proposalId: string; tool: 'create' | 'change'; args: Record<string, unknown>; old?: unknown }): Promise<{ ok: boolean; code?: string }> {
-  const secret = process.env.SUVEREN_INTERNAL_SECRET ?? '';
+  const secret = internalSecret();
   if (!secret) return { ok: false, code: 'no_control_plane' };
   try {
     const res = await fetch(`${CP_BASE}/internal/mandate/offer`, {
@@ -75,7 +79,7 @@ export async function controlPlaneMandateOffer(o: { proposalId: string; tool: 'c
 
 /** What became of an AI proposal's give, as the control plane knows it (GET /internal/mandate/given/:id). Empty when unknown or unreachable. */
 export async function controlPlaneProposalGive(proposalId: string): Promise<{ given?: { authorizationId: string; op: 'grant' | 'change' }; waiting?: boolean }> {
-  const secret = process.env.SUVEREN_INTERNAL_SECRET ?? '';
+  const secret = internalSecret();
   if (!secret) return {};
   try {
     const res = await fetch(`${CP_BASE}/internal/mandate/given/${encodeURIComponent(proposalId)}`, { headers: { 'X-Internal-Secret': secret }, signal: AbortSignal.timeout(5_000) });

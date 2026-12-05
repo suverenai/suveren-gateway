@@ -253,7 +253,7 @@ describe('AM1 — create_customer approval survives a second VIES call', () => {
   it('shipped erp.json: the VIES read is not in the AU4 hash (only the stable duplicates read is); the customer is created', async () => {
     const { result, complete, callTool } = await approveThenExecute();
     expect(result.isError).toBeFalsy();
-    expect(callTool).toHaveBeenCalledWith('erp', 'create_customer', expect.objectContaining({ uid: 'ATU12345678' }));
+    expect(callTool).toHaveBeenCalledWith('erp', 'create_customer', expect.objectContaining({ uid: 'ATU12345678' }), expect.anything());
     expect(complete).toHaveBeenCalledWith('rcpt-am1', 'done');
   });
 

@@ -101,8 +101,10 @@ When a vault key is set, plaintext files are migrated to encrypted versions and 
 
 The MCP server exposes `/internal/*` endpoints for the control-plane:
 
-- **Loopback only** — restricted to `127.0.0.1`, `::1`, `::ffff:127.0.0.1`
-- **Shared secret** — `SUVEREN_INTERNAL_SECRET`, validated via the `X-Internal-Secret` header. The installed gateway generates a random one at every start; connectors never receive it (see below).
+- **Loopback only** — restricted to `127.0.0.1`, `::1`, `::ffff:127.0.0.1`, and the `Host` header must name this machine (a web page that points its own name at 127.0.0.1 is refused).
+- **Shared secret** — validated via the `X-Internal-Secret` header. The installed gateway makes a random one at every start and hands it to the control plane and the MCP server over a pipe (file descriptor 3). It is in no environment and on no command line, and connectors never receive it (see below). An operator who starts the two halves by hand (a test stack) may set `SUVEREN_INTERNAL_SECRET`; the development scripts make a random one per run. If no secret is configured at all, the secret check is off and only the loopback and Host checks remain.
+- **A mandate is only created from an approved request.** `/internal/mandate` accepts a create or change only with the approved proposal and the ticket the Authority Server signed for it; the control plane checks the ticket's signature against the pinned Authority Server key, reads the proposal at the Authority Server, compares its content fingerprint with the arguments, and accepts each ticket once.
+- **A connector starts only from its shipped manifest.** `/internal/add-integration` builds the entry (command, arguments, environment, credential mapping) from the manifest; the request contributes only its id and the person's own choices. At every start `integrations.json` is compared with the manifests: an entry no manifest vouches for does not start, and an entry that differs is put back to the manifest.
 - In Docker, both services run in the same container — loopback is sufficient
 
 ## Agent Port
@@ -128,6 +130,10 @@ The control plane (UI, `/auth`, `/api`, `/mcp`, `/internal`, `/events`) checks e
 ## Connector Credentials
 
 Your AI never sees a credential. Each connector receives only the credential for its own system, and holds it while it runs. A compromised connector could misuse that one system's credential — not others. That is why connectors are pinned to exact versions and should come from sources you trust.
+
+Connectors install from a lockfile that ships with the gateway (`content/connector-locks/`): exact versions and integrity hashes for the connector and everything below it, installed with `npm ci --ignore-scripts`, so no package runs an install script. A credential is never put on a connector's command line; a connector that needs one in an argument expands a `${VAR}` placeholder from its own environment (the real `mcp-remote` does this; a test starts it against a local stub and reads the header it sends).
+
+**What remains.** A connector's secret is in that connector's own environment while it runs. Each connector gets only the credentials its own entry maps (never another connector's, never the gateway's own secrets), but anything that can read that connector's process environment as the same user can read it. Passing connector secrets over a pipe would need a release of each connector; it is not done. An AI with a terminal under the same user account can therefore still take connector secrets (see "Not covered" in the security plan).
 
 A connector starts with a minimal environment: what the operating system needs to run a program, the proxy and company-certificate settings, variables its manifest names in `mcp.passEnv`, and its own credentials. It does not receive the gateway's own secrets or anything else from the environment the gateway was started in.
 

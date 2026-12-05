@@ -44,16 +44,19 @@ export function resolveAgentToken(env: NodeJS.ProcessEnv = process.env): string 
 
 /**
  * Startup check. Returns the reason the server must not start, or null.
- * A container is exempt: inside it, 0.0.0.0 is the only workable bind, and
- * whether the port reaches the network is decided where it is published.
+ * A container binds 0.0.0.0 (the only workable bind inside it) and so needs a token too: the port is
+ * reachable from every other container on the same Docker network.
  */
 export function bindRefusal(env: NodeJS.ProcessEnv = process.env): string | null {
   const host = resolveBindHost(env);
   if (isLoopbackBind(host)) return null;
   if (resolveAgentToken(env)) return null;
-  if (env.SUVEREN_CONTAINER === '1') return null;
-  return (
-    `SUVEREN_BIND_HOST=${host} would let other machines connect as this person's agent, ` +
+  // A container is no longer exempt: its port is reachable from every other container on the same Docker network,
+  // so a token is required there too (docker-compose.yml asks for one and publishes the port on loopback only).
+  const inContainer = env.SUVEREN_CONTAINER === '1';
+  return (inContainer
+    ? `This container listens on ${host} but SUVEREN_MCP_TOKEN is not set, so any container on the same network could connect as this person's agent. Set SUVEREN_MCP_TOKEN (long and random).`
+    : `SUVEREN_BIND_HOST=${host} would let other machines connect as this person's agent, ` +
     `but SUVEREN_MCP_TOKEN is not set. Set a token (long and random), or remove SUVEREN_BIND_HOST ` +
     `to listen on this machine only.`
   );

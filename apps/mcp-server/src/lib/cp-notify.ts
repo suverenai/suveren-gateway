@@ -16,6 +16,7 @@
  *   fail, or even be delayed, because a doorbell did not ring. Every error path
  *   here is a no-op.
  */
+import { internalSecret } from './internal-secret';
 
 /*
  * The default MUST match the control plane's own default (index.ts: 3402).
@@ -63,7 +64,7 @@ export type NotifiableEvent =
   | 'report-written';
 
 export async function notifyControlPlane(type: NotifiableEvent): Promise<void> {
-  const secret = process.env.SUVEREN_INTERNAL_SECRET ?? '';
+  const secret = internalSecret();
   // No secret means the pair was never wired together (e.g. a standalone MCP
   // server in a test). Stay silent rather than firing unauthenticated calls.
   if (!secret) return;

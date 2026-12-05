@@ -7,6 +7,7 @@
  */
 
 export interface RequestChainItem {
+  aiWritten?: true;
   author?: string;
   at?: string;
   title?: string;
@@ -26,6 +27,7 @@ export type RequestResult =
       at?: string;
       title?: string;
       body?: string;
+      aiWritten?: { at?: number };
       chain: RequestChainItem[];
     };
 

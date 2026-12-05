@@ -15,7 +15,8 @@
  * - SUVEREN_MCP_TOKEN — when set, required to open an agent session
  */
 
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { internalSecret, loadInternalSecret } from '../src/lib/internal-secret';
 import express, { Request, Response, NextFunction } from 'express';
 // eslint-disable-next-line @typescript-eslint/no-deprecated
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
@@ -26,17 +27,18 @@ import { AgentContactStore } from '../src/lib/agent-contact';
 import { verifyGateContentHashes } from '../src/lib/gate-content';
 import type { GateContent } from '../src/lib/gate-store';
 import { IntegrationRegistry, type IntegrationConfig } from '../src/lib/integration-registry';
-import { IntegrationManager, getIntegrationsBinDir } from '../src/lib/integration-manager';
+import { IntegrationManager, getIntegrationsBinDir, removeOldConnectorTrees } from '../src/lib/integration-manager';
 import { createConnectorExportRunner, renderReportHtml, glossaryUsage, sanitizeReport, buildTicketDetails, buildExportBundle, buildExportDocument, suggestedFilename } from '../src/lib/report';
 import type { ReportSources, ReceiptArchiveReader } from '../src/lib/report';
 import { scopeReportSources, scopeReportSourcesToStoredWindow } from '../src/lib/report/window';
 import type { StoredReport } from '../src/lib/report/report-store';
 import { isSimulationMode } from '../src/lib/simulation-mode';
-import { agentAccess, bindRefusal, resolveAgentToken, resolveBindHost } from '../src/lib/agent-access';
+import { agentAccess, bindRefusal, isLocalHost, resolveAgentToken, resolveBindHost } from '../src/lib/agent-access';
 import { readPairing } from '../src/lib/as-pairing';
 import { loadProfiles } from '../src/lib/profile-loader';
 import { loadManifests, getAllManifests, getManifest, getSignInGroups } from '../src/lib/manifest-loader';
 import { planReplacement } from '../src/lib/connector-replacement';
+import { checkRegistryAgainstManifests, entryFromRequest, customConnectorsAllowed } from '../src/lib/registry-check';
 import { buildInternalPreview } from '../src/lib/preview';
 import { buildRequestContext } from '../src/lib/request-context';
 import { resolveAttachmentPreview } from '../src/lib/document-source';
@@ -60,6 +62,9 @@ import { resolveAsUrl, resolvePinTls, validatePinTlsForUrl } from '../src/lib/as
 import { readMcpPairedAsUrl, writeMcpPairedAsUrl } from '../src/lib/mcp-as-tracker';
 import { setAsBaseUrl } from '../src/lib/receipt-footer';
 import { VaultKeyControl } from '../src/lib/vault-key-control';
+
+// The secret for /internal/* arrives on a pipe from the supervisor (bundle/server.js), never in the environment.
+loadInternalSecret();
 
 // Same default every stateful module in this codebase uses (GateStore,
 // ReceiptArchive, …) — see as-config.ts's doc comment.
@@ -99,7 +104,7 @@ const agentContact = new AgentContactStore(dataDir);
 // `<bin> export` reads the SAME SQLite file the live connector writes to.
 const reportSources: ReportSources = {
   archive: state.receiptArchive,
-  runExport: createConnectorExportRunner({ integrationsBinDir: getIntegrationsBinDir(), dataDir }),
+  runExport: createConnectorExportRunner({ integrationsBinDir: getIntegrationsBinDir, dataDir }), // a function, because an install switches the tree,
 };
 
 // ─── Re-pair when the Authority Server URL changes ──────────────────────
@@ -210,7 +215,13 @@ app.use(express.json());
 
 // ─── Internal-only middleware (loopback + shared secret) ──────────────────
 
-const INTERNAL_SECRET = process.env.SUVEREN_INTERNAL_SECRET ?? '';
+
+function sameSecret(provided: string | undefined, expected: string): boolean {
+  if (typeof provided !== 'string') return false;
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 function internalOnly(req: Request, res: Response, next: NextFunction): void {
   const ip = req.ip ?? req.socket.remoteAddress ?? '';
@@ -219,9 +230,15 @@ function internalOnly(req: Request, res: Response, next: NextFunction): void {
     res.status(403).json({ error: 'Internal endpoint — loopback only' });
     return;
   }
+  // A web page that rebinds its own name to 127.0.0.1 reaches this port but cannot make its Host header a local name.
+  if (!isLocalHost(req.headers.host)) {
+    res.status(403).json({ error: 'Internal endpoint — Host must be this machine' });
+    return;
+  }
   // Validate shared secret (if configured)
   const secret = req.headers['x-internal-secret'] as string | undefined;
-  if (INTERNAL_SECRET && secret !== INTERNAL_SECRET) {
+  const expected = internalSecret();
+  if (expected && !sameSecret(secret, expected)) {
     res.status(403).json({ error: 'Invalid internal secret' });
     return;
   }
@@ -653,6 +670,19 @@ app.post('/internal/proposal-facts', internalOnly, async (req: Request, res: Res
 });
 
 /**
+ * The action type a tool's own gating declares (`staticExecution.action_type`), for the control plane to compare with a signed
+ * ticket before it creates a mandate (control-plane lib/committed-mandate.ts). Read-only; names nothing the caller supplies back.
+ */
+app.get('/internal/tool-action-type', internalOnly, (req: Request, res: Response) => {
+  const tool = typeof req.query.tool === 'string' ? req.query.tool : '';
+  const gating = integrationManager.getAllTools().find(x => x.namespacedName === tool)?.gating as { staticExecution?: { action_type?: unknown }; createsMandate?: unknown } | undefined;
+  const a = gating?.staticExecution?.action_type;
+  if (typeof a !== 'string') { res.status(404).json({ error: 'unknown_tool' }); return; }
+  // `createsMandate` ('create' | 'change'): the tool's own gating says it creates a mandate, and which kind. Absent: it does not.
+  res.json({ actionType: a, ...(gating?.createsMandate === 'create' || gating?.createsMandate === 'change' ? { createsMandate: gating.createsMandate } : {}) });
+});
+
+/**
  * UI spec §15.2 — the approval/ticket card's attachment preview.
  * Gateway-internal only, same posture as `/internal/preview`: never exposed
  * to an MCP client, no ticket, no read gate. `sha256` is the fingerprint
@@ -725,10 +755,24 @@ app.post('/internal/request-context', internalOnly, async (req: Request, res: Re
 
 app.post('/internal/add-integration', internalOnly, async (req: Request, res: Response) => {
   try {
-    const config = req.body as IntegrationConfig;
-    if (!config.id || !config.command) {
-      res.status(400).json({ error: 'Missing required fields: id, command' });
-      return;
+    // Only a connector this build ships a manifest for, run as that manifest says: the command, arguments,
+    // environment and credential mapping come from the manifest, never from the request. (A local caller that
+    // holds the internal secret must not be able to make the gateway spawn a program of its choosing.)
+    // SUVEREN_ALLOW_CUSTOM_CONNECTORS=1 is for test and development stacks only.
+    let config: IntegrationConfig;
+    if (customConnectorsAllowed()) {
+      config = req.body as IntegrationConfig;
+      if (!config.id || !config.command) {
+        res.status(400).json({ error: 'Missing required fields: id, command' });
+        return;
+      }
+    } else {
+      const built = entryFromRequest((req.body ?? {}) as Partial<IntegrationConfig>, getManifest);
+      if (!built.ok) {
+        res.status(400).json({ error: built.error });
+        return;
+      }
+      config = built.config;
     }
 
     // Persist config
@@ -1501,10 +1545,14 @@ async function startIntegrationForService(serviceId: string) {
   }
 }
 
+/** Entries in integrations.json with no shipped manifest, found at start: never started (see registry-check.ts). */
+let unshippedConnectorIds = new Set<string>();
+
 async function startOneIntegration(
   config: ReturnType<typeof integrationRegistry.getEnabled>[number],
   opts: { restart?: boolean } = {},
 ) {
+  if (unshippedConnectorIds.has(config.id)) return;
   if (!opts.restart && integrationManager.isRunning(config.id)) return;
 
   const needsCreds = Object.keys(config.envKeys ?? {}).length > 0;
@@ -1616,6 +1664,21 @@ app.listen(port, bindHost, () => {
       console.error(`[Suveren MCP] Auto-registered personal integration: ${manifest.id}`);
     }
   }
+
+  // integrations.json is the person's file; only what the shipped manifests vouch for may start, as they say.
+  const registryCheck = checkRegistryAgainstManifests(
+    integrationRegistry.getAll(), getManifest, (id, values) => { integrationRegistry.update(id, values); },
+  );
+  for (const r of registryCheck.restored) {
+    console.error(`[Suveren MCP] ${r.id}: integrations.json differed from the shipped manifest (${r.fields.join(', ')}) — restored from the manifest`);
+  }
+  for (const id of registryCheck.unshipped) {
+    console.error(`[Suveren MCP] ${id}: not started — this gateway ships no manifest for it`);
+  }
+  unshippedConnectorIds = new Set(registryCheck.unshipped);
+
+  // Nothing runs yet: connector trees an earlier install replaced can go now (see connector-tree.ts).
+  removeOldConnectorTrees();
 
   // Restore integrations from registry on startup
   startPendingIntegrations().then(() => {

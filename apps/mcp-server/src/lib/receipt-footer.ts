@@ -153,15 +153,25 @@ export function stripOwnTrailingFooter(value: string): string {
   return value.slice(0, endWithoutTrailingNewlines(value, found.start));
 }
 
-/** The first line of `value` that starts like the gateway's mark, or null. */
+/**
+ * The first line of `value` that starts like the gateway's mark, or that carries a
+ * link to the Authority Server's ticket page (a look-alike of the added line:
+ * ticketLinkIn), or null. The ticket-link test comes second and reads the line
+ * that holds the link.
+ */
 export function markLikeLine(value: string): string | null {
   const m = MARK_LIKE_LINE_RE.exec(value);
-  return m ? m[0].trim() : null;
+  if (m) return m[0].trim();
+  return ticketLinkLine(value)?.line ?? null;
 }
+
+/** The AI-facing refusal for a link to a ticket page in the message text (Wording approved, 2026-12-05). */
+const TICKET_LINK_REFUSAL = 'Refused: a link to a ticket page may only come from the gateway. Remove the link from the text. Nothing ran and no ticket was requested.';
 
 /** The AI-facing refusal for a text that carries a mark-like line of its own. */
 export function markLikeLineRefusalText(toolName: string, field: string, line: string): string {
   const shown = line.length > 120 ? `${line.slice(0, 117)}...` : line;
+  if (ticketLinkIn(line)) return TICKET_LINK_REFUSAL;
   return `Refused: the "${field}" of ${toolName} contains a line that looks like the gateway's AI mark: "${shown}". ` +
     `Remove that line from the text. The gateway adds the mark itself, once, at the end; the AI adds no mark or footer of its own. ` +
     `Nothing ran and no ticket was requested.`;
@@ -176,13 +186,134 @@ function receiptUrl(receiptId: string): string {
   return `${AS_BASE}/t/${receiptId}`;
 }
 
-function footerText(receiptId: string, verb: string, subject?: Subject): string {
-  // deriveIdentityLine (hap-core) is the source of truth for the assurance
-  // wording. It leads with "Sent …"; swap the verb for the channel. Full plain
-  // URLs (no <a>) so links work across email / calendar / publishing.
+/**
+ * What stands where the ticket number will be, on the card, until the ticket
+ * exists (the number is issued after approval). The same words on every card.
+ */
+export const ADDED_LINE_TICKET_PLACEHOLDER = '(number after approval)';
+
+/**
+ * THE added line, the one function for the card and for the send: "-- <identity>.
+ * Ticket: <AS>/t/<ref>". The card calls it with the placeholder, the send with the
+ * real ticket number; both read the same identity wording (hap-core's
+ * deriveIdentityLine), so the line approved and the line sent cannot differ.
+ * deriveIdentityLine is the source of truth for the assurance wording. It leads
+ * with "Sent ..."; the verb is swapped for the channel. Full plain URL (no <a>)
+ * so the link works across email / calendar / publishing.
+ */
+export function addedLineText(ticketRef: string, verb: string, subject?: Subject): string {
   const identity = deriveIdentityLine(subject, { operatorName: OPERATOR_NAME }).replace(/^Sent\b/, verb);
-  // One line only (maintainer 2026-10-21: the HAP promotion line was too much).
-  return `\n\n-- ${identity}. Ticket: ${receiptUrl(receiptId)}`;
+  return `-- ${identity}. Ticket: ${receiptUrl(ticketRef)}`;
+}
+
+/** Characters that read as blank at the end of a text: any whitespace, separators, invisible format characters. */
+const BLANK_CHAR_RE = /[\s\p{Z}\p{Cf}]/u;
+
+/** End of `value` with every trailing blank character (incl. invisible ones) walked back. */
+function endWithoutBlankTail(value: string): number {
+  let end = value.length;
+  while (end > 0 && BLANK_CHAR_RE.test(value[end - 1])) end--;
+  return end;
+}
+
+/** A text with its trailing whitespace removed: the line is appended to THIS, never after a run of blank lines that could hide it. */
+export function trimMessageText(value: string): string {
+  return value.slice(0, endWithoutBlankTail(value));
+}
+
+/** The most blank lines a body may end in. More is refused: the added line would sit far below the text, out of sight. */
+export const MAX_TRAILING_BLANK_LINES = 3;
+
+/** Number of blank lines at the end of `value` (a text ending "x\n\n\n" has 2). */
+export function trailingBlankLines(value: string): number {
+  const tail = value.slice(endWithoutBlankTail(value));
+  const breaks = (tail.match(/\n/g) ?? []).length;
+  return Math.max(0, breaks - 1);
+}
+
+/**
+ * A link to the Authority Server's ticket path (`/t/<id>`, the old `/r/<id>`) in
+ * text the AI wrote. Such a link makes a look-alike of the added line possible
+ * (the AI writes its own "Ticket:" line, to a ticket of its choosing), so a text
+ * that carries one is refused. The host is the configured Authority Server's, with
+ * or without "www.", and the public suveren.ai.
+ */
+export function ticketLinkIn(value: string): string | null {
+  return ticketLinkMatcher()(value);
+}
+
+/** The matcher, built once per use (the host list is read from the configured Authority Server). */
+function ticketLinkMatcher(): (value: string) => string | null {
+  const hosts = new Set<string>(['suveren.ai']);
+  try { hosts.add(new URL(AS_BASE).host.toLowerCase()); } catch { /* an unparsable base: only the public host */ }
+  for (const h of [...hosts]) hosts.add(h.startsWith('www.') ? h.slice(4) : `www.${h}`);
+  const alt = [...hosts].map((h) => h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  // No scheme needed; user-info before the host, a dot after it and repeated slashes are all the same link. The host must not
+  // be the tail of a longer name (a subdomain or "notsuveren.ai" is not the Authority Server).
+  const re = new RegExp(`(?<![A-Za-z0-9.-])(?:${alt})\\.?(?::\\d+)?/+[tr]/+[A-Za-z0-9_%-]`, 'i');
+  return (value) => re.exec(value)?.[0] ?? re.exec(normalisedPath(value))?.[0] ?? null;
+}
+
+/**
+ * The text as a browser would resolve a link in it: percent-encoded characters decoded (twice, for an encoded percent sign),
+ * backslashes read as slashes, "." and ".." path segments resolved. "suveren.ai/x/../t/id" and "suveren.ai/%74/id" both read
+ * as "suveren.ai/t/id". Used only to look for a ticket link; the text itself is never changed.
+ */
+function normalisedPath(value: string): string {
+  let v = value;
+  for (let i = 0; i < 2; i++) v = v.replace(/%([0-9a-f]{2})/gi, (_m, h: string) => String.fromCharCode(parseInt(h, 16)));
+  v = v.replace(/\\/g, '/');
+  for (let i = 0; i < 20; i++) {
+    const next = v.replace(/\/\.(?=\/|$)/g, '').replace(/\/(?!\.\.\/)[^/\s]+\/\.\.(?=\/|$)/g, '');
+    if (next === v) break;
+    v = next;
+  }
+  return v;
+}
+
+/**
+ * Whether a line that starts with ">" (a quoted earlier mail) may carry a ticket link.
+ * true  (option A, the default): a quoted line is left alone, so a reply that quotes an earlier Suveren mail goes through.
+ * false (option B): every line counts, a quoted one too.
+ * One constant: switching is this line.
+ */
+export const QUOTED_LINES_MAY_CARRY_TICKET_LINK = true;
+
+/** The first line of `value` that carries a ticket link and is not exempt as a quoted line (see the constant above), or null. */
+function ticketLinkLine(value: string): { line: string; link: string } | null {
+  const find = ticketLinkMatcher();
+  for (const raw of value.split('\n')) {
+    if (raw.length < 8) continue; // too short to hold a host and a path
+    if (QUOTED_LINES_MAY_CARRY_TICKET_LINK && raw.trimStart().startsWith('>')) continue;
+    const link = find(raw);
+    if (link) return { line: raw.trim(), link };
+  }
+  return null;
+}
+
+/**
+ * Problems in the message text that stop the call before anything is asked or
+ * sent: a look-alike ticket link, or a run of blank lines at the end. Returns the
+ * AI-facing refusal and a short code, or null. `text` is already without the
+ * gateway's own trailing footer (stripOwnTrailingFooter).
+ */
+export function messageTextProblem(toolName: string, field: string, text: string): { code: string; refusal: string; detail: string } | null {
+  const found = ticketLinkLine(text);
+  if (found) {
+    return {
+      code: 'TICKET_LINK_IN_TEXT',
+      detail: `The ${field} contains a link to a ticket page.`,
+      refusal: TICKET_LINK_REFUSAL,
+    };
+  }
+  if (trailingBlankLines(text) > MAX_TRAILING_BLANK_LINES) {
+    return {
+      code: 'BLANK_LINES_AT_END',
+      detail: `The ${field} ends in more than ${MAX_TRAILING_BLANK_LINES} blank lines.`,
+      refusal: 'Refused: remove the empty lines at the end of the text. Nothing ran and no ticket was requested.',
+    };
+  }
+  return null;
 }
 
 /**
@@ -197,10 +328,40 @@ export function detectContentField(tool: DiscoveredTool): string | null {
 }
 
 /**
+ * The line this call will carry at the end of its text, as `{ field, text }`, or
+ * null when none applies: the tool declares no `gating.message`, or it declares
+ * `skipWhenAbsent` and the call carries no text in that field (an update that
+ * leaves the description alone gets no line, so it never replaces what is there;
+ * a create without text still gets the line). The card shows it (with the
+ * placeholder for the number); the send appends it (with the real number).
+ */
+export function addedLineFor(
+  tool: Pick<DiscoveredTool, 'gating'>,
+  args: Record<string, unknown>,
+  ticketRef: string,
+  subject?: Subject,
+): { field: string; text: string } | null {
+  const message = tool.gating?.message;
+  if (!message) return null;
+  // A call without the text gets the line too (a create), unless the manifest says an absent text means "leave it as it is" (an update).
+  if (typeof args[message.text] !== 'string' && message.skipWhenAbsent === true) return null;
+  return { field: message.text, text: addedLineText(ticketRef, message.verb, subject) };
+}
+
+/** The same line for the card, before the ticket exists. */
+export function addedLinePreview(
+  tool: Pick<DiscoveredTool, 'gating'>,
+  args: Record<string, unknown>,
+  subject?: Subject,
+): { field: string; text: string } | null {
+  return addedLineFor(tool, args, ADDED_LINE_TICKET_PLACEHOLDER, subject);
+}
+
+/**
  * Return a copy of `args` with the verification footer appended to the
  * declared content field. Returns `args` unchanged when no footer applies:
- * the tool declares no `gating.message` at all (e.g. `send_draft`, a delete,
- * any non-communicative tool).
+ * the tool declares no `gating.message` (e.g. `send_draft`, a delete, any
+ * non-communicative tool), or the call has no text in that field.
  */
 export function appendVerificationFooter(
   tool: DiscoveredTool,
@@ -208,12 +369,11 @@ export function appendVerificationFooter(
   receiptId: string,
   subject?: Subject,
 ): Record<string, unknown> {
-  const message = tool.gating?.message;
-  if (!message) return args;
-
-  const field = message.text;
-  const current = typeof args[field] === 'string' ? (args[field] as string) : '';
-  // Append only. Any earlier footer of the gateway's own was removed when the
-  // call arrived (stripOwnTrailingFooter), before the card and the hash.
-  return { ...args, [field]: current + footerText(receiptId, message.verb, subject) };
+  const line = addedLineFor(tool, args, receiptId, subject);
+  if (!line) return args;
+  // Append only, after the text's trailing whitespace is removed. Any earlier
+  // footer of the gateway's own was removed when the call arrived
+  // (stripOwnTrailingFooter), before the card and the hash.
+  const current = typeof args[line.field] === 'string' ? (args[line.field] as string) : '';
+  return { ...args, [line.field]: `${trimMessageText(current)}\n\n${line.text}` };
 }

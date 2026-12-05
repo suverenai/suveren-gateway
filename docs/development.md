@@ -76,7 +76,9 @@ By default, the gateway connects to `https://www.suveren.ai`. Just run `pnpm dev
 | `SUVEREN_CP_PORT` | `3402` (dev) / `3400` (npm CLI) | Control Plane port |
 | `SUVEREN_MCP_PORT` | `3431` (dev) / `3430` (npm CLI) | MCP Server port |
 | `SUVEREN_MCP_INTERNAL_URL` | `http://127.0.0.1:3431` (dev) / `:3430` (npm CLI) | MCP internal endpoint (Control Plane → MCP) |
-| `SUVEREN_INTERNAL_SECRET` | (empty = skip check) | Shared secret for internal endpoints |
+| `SUVEREN_INTERNAL_SECRET` | (empty = skip check) | Shared secret for internal endpoints. The installed gateway passes its own over a pipe and ignores this; `pnpm dev` makes a random one per run |
+| `SUVEREN_ALLOW_CUSTOM_CONNECTORS` | (off) | `1` lets a test or development stack run a connector with no shipped manifest. Never set on an installed gateway |
+| `SUVEREN_FIRST_START_CLAIM` | (random, printed at start) | Fixed first-start claim code for a stack with nobody at the terminal |
 | `HAP_UI_DIST` | `../../ui/dist` | Path to built UI assets |
 | `SUVEREN_DATA_DIR` | `~/.suveren-dev` (dev) / `~/.suveren` (npm CLI) | Persistent storage directory. Dev has its own folder so `pnpm dev` never writes into an installed gateway's data on the same machine |
 | `SUVEREN_PROFILES_DIR` | `../../hap-profiles` (relative to cwd) | HAP profiles directory |

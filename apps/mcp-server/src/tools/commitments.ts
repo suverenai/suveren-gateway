@@ -22,13 +22,14 @@ import type { SharedState } from '../lib/shared-state';
 import { lockedNoticeNow } from '../lib/locked-notice-now';
 import { endedFromRefusal, mandateEndedProposalText } from '../lib/guidance';
 import type { IntegrationManager } from '../lib/integration-manager';
-import { SPReceiptError, type SPProposal } from '../lib/sp-client';
+import { SPReceiptError, asRetryLaterMessage, type SPProposal } from '../lib/sp-client';
 import { appendVerificationFooter, shouldAttachFooter } from '../lib/receipt-footer';
 import { computeContentBinding, attachTicketId } from '../lib/content-binding';
 import { encodeOutgoingArgs } from '../lib/arg-encoding';
+import { injectComputedArgs, MappingRefusal } from '../lib/time-mapping';
 import { hashToolArgs } from '../lib/execution-journal';
 import { previewChangedSinceSubmission } from '../lib/preview';
-import { stripSourceLink } from '../lib/request-context';
+import { stripSourceLink, createdRecordsOf } from '../lib/request-context';
 import { finalizeAttachmentsForExecution, stripAttachmentsSealedMeta } from '../lib/attachment-resolution';
 import type { CommittedExecutor, ExecutionResult } from '../lib/committed-executor';
 import { ContentBindingError, getProfile } from '@hap/core';
@@ -271,6 +272,28 @@ export async function executeCommitted(
     }
   }
 
+  // The manifest as it is NOW decides what may run, not as it was when the request was filed: a request filed by an
+  // older gateway and approved after an update must not run a tool the manifest now disables, or an argument it now
+  // blocks. BEFORE the ticket request (asking for it marks the proposal executed on the Authority Server).
+  if (discovered?.gating?.category === 'disabled') {
+    const why = discovered.gating.disabledReason;
+    return {
+      text: `Proposal ${proposal.id}: blocked — "${proposal.tool}" is switched off by the connector's manifest${why ? ` (${why})` : ''}. ` +
+        `Nothing ran and no ticket was requested. The person can ask the AI for a new request once it is available.`,
+      isError: true,
+    };
+  }
+  {
+    const blockedNow = (discovered?.gating?.blockedArgs ?? []).filter(a => a in toolArgs);
+    if (blockedNow.length > 0) {
+      return {
+        text: `Proposal ${proposal.id}: blocked — the request carries ${blockedNow.map(x => `"${x}"`).join(', ')}, which the connector's manifest now blocks. ` +
+          `Nothing ran and no ticket was requested. Ask the AI for a new request without it.`,
+        isError: true,
+      };
+    }
+  }
+
   // Device keys (plan 4.2, step 12): a gateway with a device chain runs a committed proposal only
   // on device decisions it verified itself. BEFORE the ticket request: asking for the ticket is what
   // marks the proposal executed on the Authority Server. With the switch off, or without a chain,
@@ -374,6 +397,11 @@ export async function executeCommitted(
         text: `Proposal ${proposal.id}: blocked — the approved content cannot be bound to the receipt. ${err.message}`,
         isError: true,
       };
+    }
+    const retryLater = asRetryLaterMessage(err);
+    if (retryLater) {
+      // Not a refusal of the request: nothing is journaled, the proposal stays as it is, and the AI is told the server's own sentence.
+      return { text: `Proposal ${proposal.id}: ${retryLater}`, isError: true };
     }
     if (err instanceof SPReceiptError) {
       const code = readRefusal(err.body).code;
@@ -679,6 +707,15 @@ export async function executeCommitted(
       if (rebuildTransport) outgoingArgs = rebuildTransport(outgoingArgs);
       // LAST: transport encoding — see arg-encoding.ts for why order matters.
       outgoingArgs = encodeOutgoingArgs(discovered, outgoingArgs);
+      // The values the gateway computes (manifest `injectArgs`), as on the automatic path.
+      try { outgoingArgs = injectComputedArgs(discovered, outgoingArgs); } catch (err) {
+        if (!(err instanceof MappingRefusal)) throw err;
+        state.executionJournal.complete(receiptId, 'failed', 'changed', err.message);
+        recordExecutionOutcome(state, proposal.id, receiptId, false, err.message);
+        logExecutionOutcome(proposal.id, false, 'a time in the call can no longer be worked out');
+        void notifyControlPlane('execution-failed');
+        return { text: `Proposal ${proposal.id} was approved, but ${err.message}. Nothing was sent.`, isError: true };
+      }
     }
     // AU10 — `_source` never reaches the downstream tool (doc §1), on this
     // path too — the review/committed executor, not just the automatic one.
@@ -688,7 +725,7 @@ export async function executeCommitted(
     outgoingArgs = stripAttachmentsSealedMeta(outgoingArgs);
     let result;
     try {
-      result = await integrationManager.callTool(integrationId, toolName, outgoingArgs);
+      result = await integrationManager.callTool(integrationId, toolName, outgoingArgs, { committed: { proposalId: proposal.id, tool: proposal.tool, ticket: receipt as unknown as Record<string, unknown>, args: toolArgs } });
     } catch (err) {
       // The tool threw. Whether the effect happened is unknown — record that
       // honestly so no later trigger re-runs it on the same ticket. Retain
@@ -718,7 +755,9 @@ export async function executeCommitted(
         isError: true,
       };
     }
-    state.executionJournal.complete(receiptId, 'done');
+    const created = createdRecordsOf(integrationId, toolName, result as { content?: unknown; structuredContent?: unknown });
+    if (created.length > 0) state.executionJournal.complete(receiptId, 'done', undefined, undefined, created);
+    else state.executionJournal.complete(receiptId, 'done');
     recordExecutionOutcome(state, proposal.id, receiptId, true, resultText, (result as { structuredContent?: Record<string, unknown> }).structuredContent);
     logExecutionOutcome(proposal.id, true);
     // Record locally for cumulative tracking (parity with the automatic path).

@@ -10,6 +10,7 @@ import '../../ui/src/styles/tokens.css';
 import '../../ui/src/styles/design-system.css';
 import { configureApprovalHost, type ApprovalHost } from '../../../packages/approval-card/src/host';
 import { fixtureHost } from '../../../packages/approval-card/src/fixture/fixture-host';
+import { FIXTURE_TOOL_ARGS } from '../../../packages/approval-card/src/fixture/fixture-proposal';
 import { ApprovalCard } from '../../../packages/approval-card/src/components/ApprovalCard';
 import type { Proposal, PreviewResponse, RequestContextResponse } from '../../../packages/approval-card/src/types';
 import { MemoryRouter } from 'react-router-dom';
@@ -55,15 +56,36 @@ const preview: PreviewResponse = {
   } },
 };
 
+// ?evil=1: arguments the AI wrote that name pictures on the web (the card must draw none of them, security plan A4), and one inline picture.
+// ?line=<text>: the card context of the sealed content carries this added line for the field `body` (security plan A5).
+const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=';
+const EVIL_ARGS = {
+  image_url: 'https://tracker.example/pixel.png?who=approver',
+  photo: 'https://tracker.example/photo.jpg',
+  banner: 'https://tracker.example/banner.webp',
+  inline_image: PIXEL,
+  _imagePreview: 'data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=',
+};
+const sealedArgs = (): Record<string, unknown> => ({ ...FIXTURE_TOOL_ARGS, ...(params.get('evil') ? EVIL_ARGS : {}) });
+const lineText = params.get('line');
+
 const short = (id: string) => id.replace(/@.*$/, '').split('/').pop();
 const host: ApprovalHost = {
   ...fixtureHost,
   data: {
     ...fixtureHost.data,
+    decryptProposalContent: async (wire) => {
+      if (wire.ciphertext !== 'fixture-ciphertext') throw new Error('fixture host: no key wrap for this payload');
+      return {
+        plaintext: JSON.stringify(sealedArgs()),
+        ...(lineText ? { context: { display: null, execution_mapping: {}, linked_record: null, gateway_version: '0.0.0-test', added_line: { field: 'body', text: lineText } } } : {}),
+      };
+    },
     listProfiles: async () => Object.values(__PROFILES__).map((p) => ({ id: p.id, name: p.name ?? short(p.id), version: p.version } as never)),
     getProfile: async (id: string) => Object.values(__PROFILES__).find((p) => p.id === id) ?? Promise.reject(new Error('unknown profile')),
     getProposal: async () => proposal,
-    getProposalPreview: async () => preview,
+    // The action cards draw the sealed arguments themselves (no system read), as a card does when the preview read is not there.
+    getProposalPreview: async (id: string) => (id === 'action-proposal' ? Promise.reject(new Error('fixture host: no preview for the action card')) : preview),
     getProposalRequestContext: async () => requestContext,
   },
 };
@@ -107,7 +129,7 @@ async function boot() {
           <ApprovalCard proposal={actionProposal} currentUserId="fixture-owner" decide={async () => ({})} />
         ) : card === 'action-phone' ? (
           <RequestCard proposal={actionProposal} userId="fixture-owner" decide={async () => ({})}
-            check={{ ok: true, ready: { facts: { mandateId: 'm1', actionType: 'send' }, contentHash: 'sha256:' + '0'.repeat(64), args: { title: 'Test C - approve this action on the phone' }, executionContext: { title: 'Test C - approve this action on the phone' }, display: {}, route: { kind: 'domain', domain: 'owner' } } as never }} />
+            check={{ ok: true, ready: { facts: { mandateId: 'm1', actionType: 'send' }, contentHash: 'sha256:' + '0'.repeat(64), args: sealedArgs(), executionContext: { title: 'Test C - approve this action on the phone' }, display: {}, route: { kind: 'domain', domain: 'owner' } } as never }} />
         ) : card === 'phone-top' ? (
           <div className="ap-shell"><PhoneTop /><h1 style={{ padding: '0 var(--space-3)' }}>Your mandates</h1></div>
         ) : card === 'phone-panel' ? (
