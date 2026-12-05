@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { bundleLock } from '../../../../bundle/lib/pnpm-to-npm-lock.mjs';
+import { bundleLock, lockTextMatches } from '../../../../bundle/lib/pnpm-to-npm-lock.mjs';
 
 // A made-up pnpm-lock: two apps; "alpha" needs "shared" 1.x, "gamma" needs "shared" 2.x.
 const LOCK = () => `lockfileVersion: '9.0'
@@ -158,5 +158,23 @@ snapshots:
   '@humanagencyp/hap-core@0.5.0': {}
 `;
     expect(() => bundleLock(lock, { name: 'b', version: '0.0.0' })).toThrow(/two different peer sets/);
+  });
+});
+
+describe('the committed lock file against the generated text', () => {
+  const generated = JSON.stringify({ lockfileVersion: 3, packages: { '': { name: 'x' } } }, null, 2) + '\n';
+
+  it('the same text matches', () => {
+    expect(lockTextMatches(generated, generated)).toBe(true);
+  });
+
+  it('a Windows checkout that turned every line end into CRLF is still the same lock', () => {
+    expect(lockTextMatches(generated.replace(/\n/g, '\r\n'), generated)).toBe(true);
+  });
+
+  it('any other difference is a difference (a changed version, a missing final line end, a stray CR inside a line)', () => {
+    expect(lockTextMatches(generated.replace('"x"', '"y"'), generated)).toBe(false);
+    expect(lockTextMatches(generated.trimEnd(), generated)).toBe(false);
+    expect(lockTextMatches(generated.replace('"x"', '"x\r"'), generated)).toBe(false);
   });
 });

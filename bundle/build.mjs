@@ -35,7 +35,7 @@ import { execSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, chmodSync, realpathSync, lstatSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bundleLock, readPnpmLock } from './lib/pnpm-to-npm-lock.mjs';
+import { bundleLock, readPnpmLock, lockTextMatches } from './lib/pnpm-to-npm-lock.mjs';
 import { unallowedInstallScripts } from './lib/install-scripts.mjs';
 import { checkHelperBuild, checkWindowsHelperBuild, WINDOWS_ARCHS } from './lib/helper-check.mjs';
 
@@ -54,7 +54,7 @@ const BUNDLE_LOCK = join(__dirname, 'package-lock.json');
 const bundleLockResult = bundleLock(readPnpmLock(join(REPO_ROOT, 'pnpm-lock.yaml')), { name: '@suveren/gateway', version: '0.0.0' });
 const bundleLockText = JSON.stringify(bundleLockResult.lock, null, 2) + '\n';
 if (process.argv.includes('--write-lock')) { writeFileSync(BUNDLE_LOCK, bundleLockText); console.log(`[bundle] wrote ${BUNDLE_LOCK}`); process.exit(0); }
-if (!existsSync(BUNDLE_LOCK) || readFileSync(BUNDLE_LOCK, 'utf8') !== bundleLockText) {
+if (!existsSync(BUNDLE_LOCK) || !lockTextMatches(readFileSync(BUNDLE_LOCK, 'utf8'), bundleLockText)) {
   console.error('[bundle] bundle/package-lock.json does not match pnpm-lock.yaml. Run: node bundle/build.mjs --write-lock, and commit it.');
   process.exit(1);
 }

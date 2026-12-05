@@ -5,3 +5,4 @@ export interface BundleLockResult {
 export function parsePnpmLock(text: string): unknown;
 export function bundleLock(pnpmText: string, meta: { name: string; version: string }): BundleLockResult;
 export function readPnpmLock(path: string): string;
+export function lockTextMatches(committed: string, generated: string): boolean;

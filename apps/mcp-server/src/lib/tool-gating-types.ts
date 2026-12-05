@@ -455,6 +455,11 @@ export interface ProfileToolGatingEntry {
    */
   injectArgs?: Record<string, string>;
   /**
+   * This tool creates (`'create'`) or changes (`'change'`) a mandate once a person approved the call. The control plane reads it
+   * (through /internal/tool-action-type) before it creates a mandate from an approved call, so only a tool that declares it can.
+   */
+  createsMandate?: 'create' | 'change';
+  /**
    * Arguments the execution mapping needs together (e.g. a start and an end). When a call carries some of them but not all
    * (an update that moves only one), the gateway reads the target record with `tool` (args as in a preview: key = read
    * tool's argument, value = this call's argument) and takes each missing argument from the property of the same name in the

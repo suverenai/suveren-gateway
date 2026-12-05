@@ -186,3 +186,9 @@ export function bundleLock(pnpmText, meta) {
 }
 
 export function readPnpmLock(path) { return readFileSync(path, 'utf8'); }
+
+/**
+ * Whether the committed lock file's text is the generated one. A Windows checkout may turn the file's line ends into CRLF
+ * (git's autocrlf); that is the same lock, not a different one. Any other difference is a difference.
+ */
+export function lockTextMatches(committed, generated) { return committed.replace(/\r\n/g, '\n') === generated; }

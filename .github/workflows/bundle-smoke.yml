@@ -367,7 +367,23 @@ jobs:
       - name: Boot, probe, and assert the runtime posture
         run: |
           set -e
-          docker run -d --name suveren-ci -p 3000:3000 -p 3030:3030 suveren-gateway:ci
+
+          echo "::group::a container without SUVEREN_MCP_TOKEN refuses to start"
+          # The image listens on 0.0.0.0, so any container on the same network could connect as the signed-in person's
+          # agent: it must not run without a token (apps/mcp-server/src/lib/agent-access.ts).
+          docker run -d --name suveren-ci-notoken suveren-gateway:ci
+          for i in $(seq 1 30); do
+            [ "$(docker inspect --format '{{.State.Status}}' suveren-ci-notoken)" = "exited" ] && break
+            sleep 2
+          done
+          [ "$(docker inspect --format '{{.State.Status}}' suveren-ci-notoken)" = "exited" ] \
+            || { echo "::error::the container kept running without SUVEREN_MCP_TOKEN"; exit 1; }
+          docker logs suveren-ci-notoken 2>&1 | grep -q "SUVEREN_MCP_TOKEN is not set" \
+            || { echo "::error::the refusal did not name SUVEREN_MCP_TOKEN"; docker logs suveren-ci-notoken 2>&1 | tail -20; exit 1; }
+          docker rm -f suveren-ci-notoken >/dev/null
+          echo "::endgroup::"
+
+          docker run -d --name suveren-ci -e SUVEREN_MCP_TOKEN="$(openssl rand -hex 32)" -p 3000:3000 -p 3030:3030 suveren-gateway:ci
 
           echo "::group::wait for HEALTHCHECK"
           # Asserts the HEALTHCHECK itself, not just the endpoint: an

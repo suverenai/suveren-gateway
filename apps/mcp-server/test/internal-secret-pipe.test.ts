@@ -5,12 +5,13 @@
 import { describe, it, expect } from 'vitest';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const LOADER = join(__dirname, '..', 'src', 'lib', 'internal-secret.ts');
 
 function runChild(secret: string | null, env: Record<string, string>): Promise<{ out: string; code: number | null }> {
   const script = `
-    import { loadInternalSecret, internalSecret } from ${JSON.stringify(LOADER)};
+    import { loadInternalSecret, internalSecret } from ${JSON.stringify(pathToFileURL(LOADER).href)};
     loadInternalSecret();
     console.log(JSON.stringify({ secret: internalSecret(), envHasSecret: 'SUVEREN_INTERNAL_SECRET' in process.env, fdVarLeft: 'SUVEREN_INTERNAL_SECRET_FD' in process.env }));
   `;

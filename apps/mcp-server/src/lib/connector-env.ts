@@ -54,3 +54,19 @@ export function inheritedConnectorEnv(
   }
   return out;
 }
+
+/**
+ * The environment `npm` runs in when the gateway installs a connector: the connector allowlist, PATH, and npm's own
+ * settings (`npm_config_*`, in either case) so a company registry, proxy, certificate or token set for npm in the
+ * environment still applies. Nothing else of the gateway's environment reaches npm. Install scripts stay off whatever
+ * the environment says: the last entry wins.
+ */
+export function npmInstallEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
+  const out: Record<string, string> = { ...inheritedConnectorEnv(parent), PATH: parent.PATH ?? '' };
+  for (const [name, value] of Object.entries(parent)) {
+    if (value !== undefined && name.toLowerCase().startsWith('npm_config_')) out[name] = value;
+  }
+  for (const name of Object.keys(out)) if (name.toLowerCase() === 'npm_config_ignore_scripts') delete out[name];
+  out.npm_config_ignore_scripts = 'true';
+  return out;
+}

@@ -18,7 +18,7 @@ import { getManifest, isExactSemver } from './manifest-loader';
 import { watchInactivity, npmInstallIdleMs } from './inactivity-watch';
 import { remotePreflightTarget, preflightRemoteAuth } from './remote-auth-preflight';
 import { isSimulationMode, connectorCurrentlySimulated, SIMULATION_BLOCK_REASON, PRODUCTION_BLOCK_REASON } from './simulation-mode';
-import { inheritedConnectorEnv } from './connector-env';
+import { inheritedConnectorEnv, npmInstallEnv } from './connector-env';
 import { lockRefusal, placeLock, installedDiffersFromLock } from './connector-install';
 import { activeTreeRoot, newTree, switchTo, removeOldTrees } from './connector-tree';
 import { customConnectorsAllowed } from './registry-check';
@@ -682,8 +682,8 @@ export class IntegrationManager {
     console.error(`[IntegrationManager] Installing ${spec}${fromLock ? ' from the shipped lockfile' : ''}...`);
     const startedAt = Date.now();
     const isWin = process.platform === 'win32';
-    // npm sees the connector allowlist, not the gateway's environment; scripts stay off even if a flag is lost.
-    const npmEnv = { ...inheritedConnectorEnv(process.env), PATH: process.env.PATH ?? '', npm_config_ignore_scripts: 'true' };
+    // npm sees the connector allowlist plus its own npm_config_* settings, not the gateway's secrets; scripts stay off even if a flag is lost.
+    const npmEnv = npmInstallEnv(process.env);
     const npmArgs = fromLock
       ? ['ci', '--ignore-scripts', '--no-fund', '--no-audit', '--loglevel', 'http']
       // `--loglevel http`: one line per request, so a working install shows progress to the watch below.
@@ -1766,6 +1766,7 @@ export class IntegrationManager {
         sealedOnlyArgs?: string[];
         argDefaults?: Record<string, unknown>;
         injectArgs?: Record<string, string>;
+        createsMandate?: 'create' | 'change';
         completeArgs?: import('./tool-gating-types').ProfileToolGatingEntry['completeArgs'];
         argEncoding?: Record<string, string>;
         argNormalization?: Record<string, string>;
@@ -1823,6 +1824,7 @@ export class IntegrationManager {
         sealedOnlyArgs: ext.sealedOnlyArgs,
         argDefaults: ext.argDefaults,
         injectArgs: ext.injectArgs,
+        createsMandate: ext.createsMandate,
         completeArgs: ext.completeArgs,
         argEncoding: ext.argEncoding,
         argNormalization: ext.argNormalization,

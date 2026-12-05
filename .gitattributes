@@ -1,3 +1,6 @@
 # Windows batch files need CRLF: cmd.exe can mis-resolve goto/call labels in LF-only files.
 *.cmd text eol=crlf
 *.bat text eol=crlf
+# The bundle's lock is compared as text with what bundle/build.mjs generates, and npm reads it: keep it LF on every checkout.
+bundle/package-lock.json text eol=lf
+content/connector-locks/*.json text eol=lf
