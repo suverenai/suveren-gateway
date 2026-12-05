@@ -88,6 +88,13 @@ jobs:
         # card-checks 0.8 s alone, 6.5 s under the default, 1.8 s with --workspace-concurrency=1.
         run: pnpm -r --workspace-concurrency=1 test
 
+      # The tests that run a real `npm install` (`*.install.test.ts`) are not in the step above: beside the other tests they
+      # slowed every disk test by 5-60x on windows-latest (denial-log: 102 ms on main, 2-6 s). They run here on their own.
+      - name: Unit tests that install packages (alone)
+        env:
+          SUVEREN_PROFILES_DIR: ${{ github.workspace }}/.hap-profiles
+        run: pnpm --filter @suveren/mcp-server test:install
+
   smoke:
     name: ${{ matrix.os }}
     strategy:

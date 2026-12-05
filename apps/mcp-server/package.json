@@ -9,6 +9,7 @@
     "start": "node dist/http.mjs",
     "dev": "SUVEREN_INTERNAL_SECRET=${SUVEREN_INTERNAL_SECRET:-$(node -p \"require('node:crypto').randomBytes(32).toString('hex')\")} SUVEREN_DATA_DIR=${SUVEREN_DATA_DIR:-$HOME/.suveren-dev} SUVEREN_MCP_PORT=3431 SUVEREN_UI_PORT=${SUVEREN_UI_PORT:-3401} tsx --watch bin/http.ts",
     "test": "vitest run",
+    "test:install": "vitest run -c vitest.install.config.ts",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "report:post-sample": "node scripts/post-sample-report.mjs"

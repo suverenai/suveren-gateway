@@ -90,6 +90,12 @@ jobs:
           REPORT_BROWSER_TEST: required
         run: pnpm -r test
 
+      # The tests that run a real `npm install` (`*.install.test.ts`) are not in the step above: beside the other tests they
+      # slowed every disk test by 5-60x on Windows. They run here on their own, one file at a time. Both steps count.
+      - name: Unit tests that install packages (alone)
+        working-directory: suveren-gateway
+        run: pnpm --filter @suveren/mcp-server test:install
+
   # The native Touch ID helper (device-keys step 5a, packages/unlock-helper) is Swift for macOS on Apple silicon,
   # so it cannot be tested on the Linux runner above. This job builds it and runs:
   #   - the Swift tests (the Secure Enclave suite skips itself: a CI virtual machine has no Secure Enclave),

@@ -67,11 +67,7 @@ describe('DenialLog', () => {
     expect(log.size).toBe(200);
     // Oldest dropped: the newest 200 (ts 10050..10249) remain.
     expect(log.getRecent()[log.size - 1].ts).toBe(10_050);
-    // 250 records are 250 fsynced atomic writes (every record persists the file). On the Windows runner that took 100-150 ms
-    // alone on main (runs 46838989594, 46870478106); the same code took 2.0 s and 6.2 s once the suite also ran this
-    // release's tests that install packages (npm ci, tens of thousands of files under the virus scanner) in parallel.
-    // Nothing in denial-log.ts or atomic-write.ts changed. The default 5 s is a limit for a quiet disk, not for this test.
-  }, 30_000);
+  });
 
   it('drops records older than 30 days', () => {
     const log = new DenialLog(tmp());
