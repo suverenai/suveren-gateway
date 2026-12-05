@@ -376,6 +376,15 @@ export interface StartIntegrationOptions {
   skipIfRunning?: boolean;
 }
 
+/**
+ * Gating fields only the gateway's own in-process tools may carry. A connector manifest that declares one has it removed:
+ * `createsMandate` lets an approved call create a mandate (committed-mandate.ts), which no connector may claim.
+ */
+export function withoutBuiltinOnlyGating<T extends { createsMandate?: unknown } | null | undefined>(gating: T): T {
+  if (gating && gating.createsMandate !== undefined) delete gating.createsMandate;
+  return gating;
+}
+
 export class IntegrationManager {
   private running = new Map<string, RunningIntegration>();
   /** In-process tool groups (see builtin-integration.ts) — kept apart from `running` on purpose. */
@@ -1074,6 +1083,7 @@ export class IntegrationManager {
 
     const tools: DiscoveredTool[] = (toolsResult.tools ?? []).map(tool => {
       const gating = this.resolveToolGating(config.profile, profileGating, tool.name);
+      withoutBuiltinOnlyGating(gating);
 
       // A downstream schema otherwise reaches the agent verbatim, so a
       // connector can offer a control-bypassing argument and we would pass it

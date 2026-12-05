@@ -66,7 +66,7 @@ export function npmInstallEnv(parent: NodeJS.ProcessEnv): Record<string, string>
   for (const [name, value] of Object.entries(parent)) {
     if (value !== undefined && name.toLowerCase().startsWith('npm_config_')) out[name] = value;
   }
-  for (const name of Object.keys(out)) if (name.toLowerCase() === 'npm_config_ignore_scripts') delete out[name];
+  for (const name of Object.keys(out)) if (name.toLowerCase().replace(/-/g, '_') === 'npm_config_ignore_scripts') delete out[name];
   out.npm_config_ignore_scripts = 'true';
   return out;
 }

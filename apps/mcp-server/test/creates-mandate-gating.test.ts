@@ -5,7 +5,7 @@
  * Made-up built-in and tool names: nothing here depends on a real tool name.
  */
 import { describe, it, expect } from 'vitest';
-import { IntegrationManager } from '../src/lib/integration-manager';
+import { IntegrationManager, withoutBuiltinOnlyGating } from '../src/lib/integration-manager';
 import { builtinText, type BuiltinIntegration } from '../src/lib/builtin-integration';
 
 const handler = async () => builtinText('ok');
@@ -39,5 +39,17 @@ describe('createsMandate survives the gating resolver', () => {
 
   it('a tool that does not declare it has none', () => {
     expect(gatingOf('plain_write').createsMandate).toBeUndefined();
+  });
+});
+
+describe('a connector never carries createsMandate', () => {
+  it('the connector gating loses the flag; everything else stays', () => {
+    const g = { createsMandate: 'create', executionMapping: {}, staticExecution: { action_type: 'make' } };
+    const out = withoutBuiltinOnlyGating(g) as Record<string, unknown>;
+    expect(out.createsMandate).toBeUndefined();
+    expect(out.staticExecution).toEqual({ action_type: 'make' });
+  });
+  it('no gating stays no gating', () => {
+    expect(withoutBuiltinOnlyGating(null)).toBeNull();
   });
 });

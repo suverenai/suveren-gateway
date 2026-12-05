@@ -10,7 +10,7 @@ describe('npmInstallEnv', () => {
   const parent = {
     PATH: '/usr/bin', HOME: '/home/x',
     npm_config_registry: 'http://registry.example/', NPM_CONFIG_CAFILE: '/etc/ca.pem',
-    npm_config_ignore_scripts: 'false', NPM_CONFIG_IGNORE_SCRIPTS: 'false',
+    npm_config_ignore_scripts: 'false', NPM_CONFIG_IGNORE_SCRIPTS: 'false', 'npm_config_ignore-scripts': 'false',
     SUVEREN_INTERNAL_SECRET: 'secret', SUVEREN_AS_API_KEY: 'key', SOME_TOKEN: 't',
   };
 
@@ -33,5 +33,6 @@ describe('npmInstallEnv', () => {
     const env = npmInstallEnv(parent);
     expect(env.npm_config_ignore_scripts).toBe('true');
     expect(env.NPM_CONFIG_IGNORE_SCRIPTS).toBeUndefined();
+    expect(env['npm_config_ignore-scripts']).toBeUndefined();
   });
 });
