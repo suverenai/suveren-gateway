@@ -49,19 +49,18 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@v6
-
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Check out profile catalog
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: humanagencyprotocol/hap-profiles
           path: .hap-profiles
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 9
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           cache: pnpm
@@ -89,6 +88,13 @@ jobs:
         # card-checks 0.8 s alone, 6.5 s under the default, 1.8 s with --workspace-concurrency=1.
         run: pnpm -r --workspace-concurrency=1 test
 
+      # The tests that run a real `npm install` (`*.install.test.ts`) are not in the step above: beside the other tests they
+      # slowed every disk test by 5-60x on windows-latest (denial-log: 102 ms on main, 2-6 s). They run here on their own.
+      - name: Unit tests that install packages (alone)
+        env:
+          SUVEREN_PROFILES_DIR: ${{ github.workspace }}/.hap-profiles
+        run: pnpm --filter @suveren/mcp-server test:install
+
   smoke:
     name: ${{ matrix.os }}
     strategy:
@@ -109,21 +115,20 @@ jobs:
       SUVEREN_INTERNAL_SECRET: bundle-smoke-internal-secret
 
     steps:
-      - uses: actions/checkout@v6
-
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       # Profile catalog (single source of truth) — required for the bundle to
       # ship a non-empty profiles/ dir; build.mjs hard-fails without it.
       - name: Check out profile catalog
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: humanagencyprotocol/hap-profiles
           path: .hap-profiles
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 9
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           cache: pnpm
@@ -355,12 +360,10 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@v6
-
-      - uses: docker/setup-buildx-action@v3
-
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Build image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           load: true
@@ -371,7 +374,23 @@ jobs:
       - name: Boot, probe, and assert the runtime posture
         run: |
           set -e
-          docker run -d --name suveren-ci -p 3000:3000 -p 3030:3030 suveren-gateway:ci
+
+          echo "::group::a container without SUVEREN_MCP_TOKEN refuses to start"
+          # The image listens on 0.0.0.0, so any container on the same network could connect as the signed-in person's
+          # agent: it must not run without a token (apps/mcp-server/src/lib/agent-access.ts).
+          docker run -d --name suveren-ci-notoken suveren-gateway:ci
+          for i in $(seq 1 30); do
+            [ "$(docker inspect --format '{{.State.Status}}' suveren-ci-notoken)" = "exited" ] && break
+            sleep 2
+          done
+          [ "$(docker inspect --format '{{.State.Status}}' suveren-ci-notoken)" = "exited" ] \
+            || { echo "::error::the container kept running without SUVEREN_MCP_TOKEN"; exit 1; }
+          docker logs suveren-ci-notoken 2>&1 | grep -q "SUVEREN_MCP_TOKEN is not set" \
+            || { echo "::error::the refusal did not name SUVEREN_MCP_TOKEN"; docker logs suveren-ci-notoken 2>&1 | tail -20; exit 1; }
+          docker rm -f suveren-ci-notoken >/dev/null
+          echo "::endgroup::"
+
+          docker run -d --name suveren-ci -e SUVEREN_MCP_TOKEN="$(openssl rand -hex 32)" -p 3000:3000 -p 3030:3030 suveren-gateway:ci
 
           echo "::group::wait for HEALTHCHECK"
           # Asserts the HEALTHCHECK itself, not just the endpoint: an

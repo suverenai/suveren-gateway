@@ -1,0 +1,58 @@
+/**
+ * Starting a gateway over for another account, in two steps, so nothing is moved while a file is open.
+ *
+ * The page, once the person confirmed with the unlock password, only WRITES A MARKER (`reset-pending.json`) and the gateway
+ * stops. The data is moved at the NEXT START, by the supervisor (bundle/server.js) or the control plane before it opens
+ * anything: no SQLite file of a connector is open then, which matters on Windows, where an open file cannot be renamed.
+ *
+ * The move is all or nothing. Entries go one by one into `reset-<time>/`; if one fails, the ones already moved are put
+ * back, the new folder is removed and the marker is removed, so the data folder is exactly as it was and the gateway starts
+ * with it. Nothing is ever deleted. Kept in place: the install settings, process id and log files, the connectors'
+ * install folder, and earlier `reset-*` folders.
+ */
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export const RESET_MARKER = 'reset-pending.json';
+const STAY = new Set(['config.json', 'gateway.pid', 'gateway.log', 'integrations', 'install-method.json', RESET_MARKER]);
+
+export function writeResetMarker(dataDir, now = () => new Date()) {
+  writeFileSync(join(dataDir, RESET_MARKER), JSON.stringify({ at: now().toISOString() }), { mode: 0o600 });
+}
+
+/**
+ * Do a reset the person asked for, if one waits. Returns { moved: true, to } | { moved: false } | { failed: message }.
+ * `rename` is a parameter only so a test can make one rename fail.
+ */
+export function applyPendingReset(dataDir, { rename = renameSync, now = () => new Date(), log = (m) => console.error(m) } = {}) {
+  const marker = join(dataDir, RESET_MARKER);
+  if (!existsSync(marker)) return { moved: false };
+  const target = join(dataDir, `reset-${now().toISOString().replace(/[:.]/g, '-')}`);
+  const done = [];
+  try {
+    mkdirSync(target, { recursive: true, mode: 0o700 });
+    for (const name of readdirSync(dataDir)) {
+      if (STAY.has(name) || name.startsWith('reset-')) continue;
+      rename(join(dataDir, name), join(target, name));
+      done.push(name);
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const stuck = [];
+    for (const name of done.reverse()) {
+      try { rename(join(target, name), join(dataDir, name)); } catch { stuck.push(name); }
+    }
+    if (stuck.length === 0) {
+      try { rmSync(target, { recursive: true, force: true }); } catch { /* an empty folder is harmless */ }
+      rmSync(marker, { force: true });
+      log(`[suveren-gateway] The reset could not move the data aside (${message}). Nothing was changed.`);
+    } else {
+      // Could not put everything back: keep the marker, so the next start tries again, and say where the rest is.
+      log(`[suveren-gateway] The reset stopped half way (${message}) and could not put back: ${stuck.join(', ')}. They are in ${target}; the reset will be tried again at the next start.`);
+    }
+    return { failed: message };
+  }
+  rmSync(marker, { force: true });
+  log(`[suveren-gateway] The data was moved aside to ${target}; starting empty.`);
+  return { moved: true, to: target };
+}

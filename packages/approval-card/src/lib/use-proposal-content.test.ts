@@ -181,7 +181,7 @@ describe('plain toolArgs beside sealed content (H1: a server that shows one thin
 
   it('sealed content wins: the server\'s plain copy is never what is shown or hashed when it is the same, and never returned when it differs', async () => {
     open({ to: 'anna@example.com', amount: 10 });
-    expect(await openProposalArgs({ toolArgs: { to: 'anna@example.com', amount: 10 }, content: sealed })).toEqual({ args: { to: 'anna@example.com', amount: 10 }, mismatch: false });
+    expect(await openProposalArgs({ toolArgs: { to: 'anna@example.com', amount: 10 }, content: sealed })).toEqual({ args: { to: 'anna@example.com', amount: 10 }, mismatch: false, addedLine: null });
     // key order does not matter (the fingerprint is over the canonical form)
     expect((await openProposalArgs({ toolArgs: { amount: 10, to: 'anna@example.com' }, content: sealed })).mismatch).toBe(false);
     // the server shows "10 EUR to Anna" while the sealed content says another amount to another person

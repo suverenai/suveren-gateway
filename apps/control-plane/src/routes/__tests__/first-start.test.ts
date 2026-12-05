@@ -9,6 +9,9 @@ import { StubAs } from '../../__tests__/helpers/stub-as';
 import { bootGateway, call, sessionHeaders, sessionOf, tmpDir, type Reply } from '../../__tests__/helpers/device-rig';
 import { CLAIMED_MARKER, START_COOKIE, START_HEADER } from '../../lib/first-start';
 
+const CLAIM = 'TEST1-CLAIM';
+process.env.SUVEREN_FIRST_START_CLAIM = CLAIM;
+
 const open: Array<{ close: () => Promise<void> }> = [];
 afterEach(async () => { for (const o of open.splice(0).reverse()) await o.close(); });
 
@@ -33,7 +36,7 @@ const startHeaders = (s: { cookie: string; token: string }): Record<string, stri
 
 /** Open a start session and run Connect through the stub's browser step. */
 async function connected(w: Awaited<ReturnType<typeof pristine>>) {
-  const opened = await call(w.gw.port, 'POST', '/auth/start/open', { body: {} });
+  const opened = await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } });
   expect(opened.status).toBe(200);
   const s = startSessionOf(opened);
   const h = startHeaders(s);
@@ -46,16 +49,25 @@ async function connected(w: Awaited<ReturnType<typeof pristine>>) {
   return { s, h };
 }
 
+describe('B6: a start session needs the claim code printed on the terminal', () => {
+  it('refuses an open with no code or a wrong one, and accepts the right one', async () => {
+    const w = await pristine();
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: {} })).status).toBe(403);
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: 'WRONG-CODE0' } })).status).toBe(403);
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })).status).toBe(200);
+  });
+});
+
 describe('DEC-93: a gateway nobody has used starts at Connect, without an account key', () => {
   it('Connect → password → set-up finishes with the enrolment code Connect got, bound to the key now in the vault', async () => {
     const w = await pristine();
-    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toEqual({ available: true });
+    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toEqual({ available: true, claimRequired: true });
     const { h } = await connected(w);
     const st = await call(w.gw.port, 'GET', '/auth/start/connect/status', { headers: h });
     expect(st.body).toMatchObject({ state: 'ready', account: { email: expect.any(String) } });
     // Claimed: the marker is on disk, and the start access is gone for anyone else.
     expect(existsSync(join(w.dir, CLAIMED_MARKER))).toBe(true);
-    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toEqual({ available: false });
+    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false });
 
     const pw = await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } });
     expect(pw.status).toBe(200);
@@ -80,7 +92,7 @@ describe('DEC-93: a gateway nobody has used starts at Connect, without an accoun
 
   it('the start session reaches nothing but the start routes', async () => {
     const w = await pristine();
-    const opened = await call(w.gw.port, 'POST', '/auth/start/open', { body: {} });
+    const opened = await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } });
     const h = startHeaders(startSessionOf(opened));
     for (const [m, p] of [
       ['GET', '/auth/device/status'], ['POST', '/auth/device/setup/start'], ['POST', '/auth/password/set'],
@@ -98,16 +110,16 @@ describe('DEC-93: a gateway nobody has used starts at Connect, without an accoun
 
   it('a foreign Origin or Host is refused', async () => {
     const w = await pristine();
-    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: {}, origin: 'http://evil.example' })).status).toBe(403);
-    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: {}, host: 'evil.example' })).status).toBe(403);
-    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: {}, origin: null })).status).toBe(403);
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM }, origin: 'http://evil.example' })).status).toBe(403);
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM }, host: 'evil.example' })).status).toBe(403);
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM }, origin: null })).status).toBe(403);
   });
 
   it('once claimed it is refused, also after a restart; another start session cannot go on', async () => {
     const w = await pristine();
-    const other = startHeaders(startSessionOf(await call(w.gw.port, 'POST', '/auth/start/open', { body: {} })));
+    const other = startHeaders(startSessionOf(await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })));
     await connected(w);
-    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: {} })).status).toBe(409);
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })).status).toBe(409);
     // The session opened before the claim is out: it holds no Connect of its own.
     expect((await call(w.gw.port, 'POST', '/auth/start/connect', { headers: other, body: {} })).status).toBe(401);
     expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: other, body: { password: NEW_PW } })).status).toBe(401);
@@ -116,8 +128,8 @@ describe('DEC-93: a gateway nobody has used starts at Connect, without an accoun
     open.splice(open.indexOf(w.gw), 1);
     const gw2 = await bootGateway({ as: w.as, dir: w.dir, fresh: false });
     open.push(gw2);
-    expect((await call(gw2.port, 'GET', '/auth/start/status')).body).toEqual({ available: false });
-    expect((await call(gw2.port, 'POST', '/auth/start/open', { body: {} })).status).toBe(409);
+    expect((await call(gw2.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false });
+    expect((await call(gw2.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })).status).toBe(409);
   });
 
   it('a gateway with a vault (a password, or an account key) never offers it', async () => {
@@ -125,17 +137,17 @@ describe('DEC-93: a gateway nobody has used starts at Connect, without an accoun
     open.push(as);
     const withPw = await bootGateway({ as }); // fresh: a password vault
     open.push(withPw);
-    expect((await call(withPw.port, 'GET', '/auth/start/status')).body).toEqual({ available: false });
-    expect((await call(withPw.port, 'POST', '/auth/start/open', { body: {} })).status).toBe(409);
+    expect((await call(withPw.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false });
+    expect((await call(withPw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })).status).toBe(409);
     const legacy = await bootGateway({ as, dir: tmpDir(), fresh: false });
     open.push(legacy);
     await legacy.vault.deriveAndSetKey('hap_account_key');
-    expect((await call(legacy.port, 'GET', '/auth/start/status')).body).toEqual({ available: false });
+    expect((await call(legacy.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false });
   });
 
   it('the password step needs the Connect of this session, and a long enough password', async () => {
     const w = await pristine();
-    const h = startHeaders(startSessionOf(await call(w.gw.port, 'POST', '/auth/start/open', { body: {} })));
+    const h = startHeaders(startSessionOf(await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })));
     expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } })).body).toMatchObject({ code: 'connect_not_ready' });
     const c = await connected(w);
     expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: c.h, body: { password: 'short' } })).status).toBe(400);
@@ -148,5 +160,18 @@ describe('DEC-93: a gateway nobody has used starts at Connect, without an accoun
       expect((await call(w.gw.port, m, p, { body: m === 'POST' ? {} : undefined })).status, `${m} ${p}`).toBe(404);
     }
     expect(existsSync(join(w.dir, CLAIMED_MARKER))).toBe(false);
+  });
+});
+
+describe('B6: the code waits in an owner-only file for `suveren-gateway open`, and goes away once the gateway is claimed', () => {
+  it('writes first-start-claim, builds #claim= from it, and removes it after the claim', async () => {
+    const { firstStartFragment } = await import('../../lib/first-start-claim');
+    const w = await pristine();
+    expect(readFileSync(join(w.dir, 'first-start-claim'), 'utf8')).toBe(CLAIM);
+    expect(firstStartFragment(w.dir)).toBe(`#claim=${CLAIM}`);
+    await connected(w);
+    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toMatchObject({ available: false });
+    expect(existsSync(join(w.dir, 'first-start-claim'))).toBe(false);
+    expect(firstStartFragment(w.dir)).toBe('');
   });
 });

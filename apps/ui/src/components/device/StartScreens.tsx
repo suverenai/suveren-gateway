@@ -4,6 +4,7 @@ import { T, DRAFT, textForCode } from '../../lib/device-texts';
 import { deviceClient, type ConnectAccount } from '../../lib/device-client';
 import { checkNewPassword } from '../../lib/password-form';
 import { turnOnTouchUnlock } from '../../lib/touch-unlock';
+import { carriedClaim } from '../../lib/start-claim';
 import { useAuth } from '../../contexts/AuthContext';
 import { DeviceScreen, Notice } from './DeviceScreen';
 import { PasswordScreen } from './PasswordScreen';
@@ -29,6 +30,7 @@ export function StartPage() {
   const { openPageSession, refreshAccess } = useAuth();
   const [st, setSt] = useState<Step>({ step: 'connect', busy: false });
   const token = useRef<string | null>(null);
+  const [claim, setClaim] = useState(carriedClaim());
 
   // Only a gateway that may still start this way shows it; any other goes to the ordinary sign-in.
   useEffect(() => {
@@ -39,7 +41,7 @@ export function StartPage() {
     if (st.step !== 'connect' || st.busy) return;
     setSt({ step: 'connect', busy: true });
     if (!token.current) {
-      const o = await deviceClient.startOpen();
+      const o = await deviceClient.startOpen(claim);
       if (!o.ok) { setSt({ step: 'connect', busy: false, error: textForCode(o.code, { screen: 'connect' }) }); return; }
       token.current = o.data.startToken;
     }
@@ -97,6 +99,10 @@ export function StartPage() {
     <DeviceScreen title={DRAFT.startTitle}>
       <p>{DRAFT.startWhy}</p>
       <p>{T.connectHow}</p>
+      {(carriedClaim() === '' || !!st.error) && (<label>
+        Setup code
+        <input className="input" value={claim} onChange={e => setClaim(e.target.value)} autoComplete="off" spellCheck={false} />
+      </label>)}
       {st.error && <Notice kind="error">{st.error}</Notice>}
       <button className="btn btn-primary btn-full btn-lg" onClick={() => void connect()} disabled={st.busy}>{T.connectButton}</button>
       {/* No account-key link here (approved copy B6): this page is offered only on a pristine vault (vault.isPristine:

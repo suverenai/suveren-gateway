@@ -306,6 +306,7 @@
         "requiredValue": "unlimited"
       },
       "CreatePayment": {
+        "blockedArgs": ["extra_fields", "webhook_url"],
         "summary": "Payment of {amount|money}: {description|short}",
         "actionLabel": "Payment created",
         "executionMapping": {
@@ -317,6 +318,7 @@
         }
       },
       "CreatePaymentLink": {
+        "blockedArgs": ["extra_fields", "webhook_url", "redirect_url", "reusable"],
         "summary": "Payment link[ of {amount|money}]: {description|short}",
         "actionLabel": "Payment link created",
         "executionMapping": {

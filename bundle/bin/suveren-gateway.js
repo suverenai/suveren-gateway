@@ -12,7 +12,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createConnection } from 'node:net';
-import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync, unlinkSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync, unlinkSync, statSync, renameSync } from 'node:fs';
 import { homedir, platform, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -23,6 +23,7 @@ import { createInterface } from 'node:readline/promises';
 import { readPairing as readAsPairing, recordTlsPin, formatFingerprint, normalizeFingerprint } from '../lib/as-pairing.mjs';
 import { unsupportedNodeReason } from '../lib/node-version.mjs';
 import { readPolicy, isPolicyLocked } from '../lib/policy.mjs';
+import { claimFragment } from '../lib/claim-fragment.mjs';
 import { resolveInstallSettings, describeSource, installSettingsLocation, validatePort, validateDataDir, writeInstallSettings } from '../lib/install-settings.mjs';
 
 // Before any command: on an unsupported Node the connectors cannot run (see
@@ -374,13 +375,13 @@ async function start(args) {
 
     console.log(`suveren-gateway started (pid ${child.pid})`);
     console.log(``);
-    console.log(`  → Open in your browser:  http://localhost:${SUVEREN_PORT}`);
+    console.log(`  → Open in your browser:  http://localhost:${SUVEREN_PORT}${claimFragment(DATA_DIR)}   (or run: suveren-gateway open)`);
     console.log(``);
     console.log(`  Logs:  ${LOG_FILE}`);
     console.log(`  Stop:  suveren-gateway stop`);
   } else {
     // Foreground — replace this CLI process with server.js's stdio.
-    console.log(`Starting suveren-gateway… open http://localhost:${SUVEREN_PORT} once "up" appears below. Ctrl+C to stop.`);
+    console.log(`Starting suveren-gateway… open http://localhost:${SUVEREN_PORT} once "up" appears below, or run \`suveren-gateway open\` in another terminal. Ctrl+C to stop.`);
     console.log(``);
     const child = spawn(process.execPath, [SERVER_ENTRY], {
       stdio: 'inherit',
@@ -1605,8 +1606,18 @@ async function verifyReport(args) {
  * port is configured. The Windows Start Menu entry and the installer's
  * Finish checkbox use this (via launcher.cmd) instead of a hard-coded port.
  */
-function openUi() {
-  const url = `http://localhost:${SUVEREN_PORT}`;
+/** Right after a start the code file may not exist yet: wait (up to 15 s) until the gateway answers, which is after the file is written. */
+async function waitForGateway() {
+  for (let i = 0; i < 30; i++) {
+    try { const r = await fetch(`http://127.0.0.1:${SUVEREN_PORT}/health`, { signal: AbortSignal.timeout(1000) }); if (r.ok) return; } catch { /* not yet */ }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
+async function openUi() {
+  await waitForGateway();
+  const base = `http://localhost:${SUVEREN_PORT}`;
+  const url = base + claimFragment(DATA_DIR);
   const os = platform();
   let child;
   if (os === 'win32') {
@@ -1620,7 +1631,7 @@ function openUi() {
   }
   child.on('error', () => { console.log(`Open ${url} in your browser.`); });
   child.unref();
-  console.log(`Opening ${url}`);
+  console.log(`Opening ${base}`);
 }
 
 function printHelp() {
@@ -1659,6 +1670,7 @@ Usage:
                                               Verify an "Export with proof" report file offline —
                                               every signature and every value the page shows
                                               (see \`suveren-gateway verify-report --help\`)
+  suveren-gateway reset-data [--yes]          Move this gateway's data aside and start empty (stop it first)
   suveren-gateway help                        Print this help
 
 Environment:
@@ -1688,6 +1700,32 @@ saved as-url (\`config set as-url\`) > default (${DEFAULT_AS_URL}).
 `);
 }
 
+
+// ─── reset-data ─────────────────────────────────────────────────────────
+//
+// The page never erases a gateway (no wipe over HTTP). Starting over for a different person is done here, on
+// the computer: the data folder is MOVED aside, not deleted, so nothing is lost for good.
+async function resetData(args) {
+  const pid = readPid();
+  if (pid && isPidAlive(pid)) {
+    console.error(`The gateway is running (pid ${pid}). Stop it first: suveren-gateway stop`);
+    process.exit(1);
+  }
+  if (!existsSync(DATA_DIR)) { console.log(`Nothing to reset: ${DATA_DIR} does not exist.`); return; }
+  const target = `${DATA_DIR}.reset-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  if (!args.includes('--yes')) {
+    const { createInterface } = await import('node:readline/promises');
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    console.log(`This moves ${DATA_DIR} to ${target} and starts the gateway empty.`);
+    console.log('Its vault, mandates and connector logins stay in the moved folder; the gateway no longer uses them.');
+    const answer = (await rl.question('Type "reset" to continue: ')).trim();
+    rl.close();
+    if (answer !== 'reset') { console.log('Cancelled. Nothing changed.'); return; }
+  }
+  renameSync(DATA_DIR, target);
+  console.log(`Moved to ${target}. The next start begins empty.`);
+}
+
 // ─── Entry point ────────────────────────────────────────────────────────
 //
 // Called last so every declaration above is initialised first.
@@ -1701,11 +1739,12 @@ async function main() {
     case 'stop':    await stop(); break;
     case 'status':  await status(); break;
     case 'restart': await restart(); break;
-    case 'open':    openUi(); break;
+    case 'open':    await openUi(); break;
     case 'logs':    await logs(argv.slice(1)); break;
     case 'service': await service(argv.slice(1)); break;
     case 'config':  await config(argv.slice(1)); break;
     case 'simulation': await simulation(argv.slice(1)); break;
+    case 'reset-data': await resetData(argv.slice(1)); break;
     case 'verify-report': await verifyReport(argv.slice(1)); break;
     case 'help':
     case '--help':

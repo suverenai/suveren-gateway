@@ -20,6 +20,7 @@
  * server) — passing exactly `['export']` here is what selects that branch.
  */
 import { execFile } from 'node:child_process';
+import { inheritedConnectorEnv } from '../connector-env';
 import { delimiter } from 'node:path';
 import type { ExportSystem, RunConnectorExport } from './types';
 import { reportSystem } from './systems';
@@ -27,7 +28,7 @@ import { reportSystem } from './systems';
 export interface ConnectorExportConfig {
   /** `SUVEREN_INTEGRATIONS_DIR/node_modules/.bin` — where the connector's
    *  installed bin shim lives (see integration-manager.ts `INTEGRATIONS_BIN`). */
-  integrationsBinDir: string;
+  integrationsBinDir: string | (() => string);
   /** `HAP_DATA_DIR` — the gateway's `SUVEREN_DATA_DIR`, the same value
    *  integration-manager.ts injects when it spawns these connectors as MCP
    *  servers, so `<bin> export` reads the SAME SQLite file the live
@@ -70,9 +71,10 @@ export function createConnectorExportRunner(config: ConnectorExportConfig): RunC
     if (!bin) {
       throw new ConnectorExportError(`no connector declares the report system "${system}"`, system);
     }
+    // The same allowlist a running connector gets (connector-env.ts): never the gateway's own secrets or tokens.
     const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      PATH: [config.integrationsBinDir, process.env.PATH ?? ''].join(delimiter),
+      ...inheritedConnectorEnv(process.env),
+      PATH: [typeof config.integrationsBinDir === 'function' ? config.integrationsBinDir() : config.integrationsBinDir, process.env.PATH ?? ''].join(delimiter),
       HAP_DATA_DIR: config.dataDir,
     };
 

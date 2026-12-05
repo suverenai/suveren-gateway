@@ -513,38 +513,25 @@ export function createAuthRouter(
           // encrypted store, so mandates and tickets count even without a
           // connector credential.
           if (vault.keyMatch(candidate) === 'conflict') {
-            if (!confirmWipe) {
-              // Build a summary of what would be lost so the UI can warn clearly.
-              const credentialIds = vault.listCredentials();
-              const services = vault.listServices();
-              // The vault is untouched: whoever is signed in stays signed in.
-              res.status(409).json({
-                error: 'different_account',
-                wouldWipe: true,
-                summary: {
-                  credentialCount: credentialIds.length,
-                  serviceCount: services.length,
-                  credentialIds,
-                },
-              });
-              return false;
-            }
-            console.error('[Control Plane] Different user confirmed — wiping vault and removing previous integrations');
-            // A different API key on this machine means a different person.
-            // Remove the prior user's integrations from the registry so their
-            // configuration doesn't leak into the new user's session.
-            try {
-              await stopAndRemoveAllIntegrations();
-            } catch (err) {
-              console.error('[Control Plane] Failed to remove integrations:', err);
-            }
-            // wipe() also clears the salt, so the candidate derived above no
-            // longer fits: derive again against the fresh salt.
-            vault.wipe();
-            vault.adopt(await vault.deriveCandidateFromApiKey(apiKey));
-          } else {
-            vault.adopt(candidate);
+            // The conflict is answered the same way whether or not the caller says it confirmed: this gateway never
+            // wipes over HTTP. Whatever can reach this port (a browser page, a script, an AI) could otherwise send
+            // `confirmWipe` and destroy the vault. Starting over for another person is done on the computer, in a
+            // terminal (`suveren-gateway reset-data`). The vault is untouched: whoever is signed in stays signed in.
+            const credentialIds = vault.listCredentials();
+            const services = vault.listServices();
+            res.status(409).json({
+              error: 'different_account',
+              wouldWipe: true,
+              message: 'This gateway already holds data for another account. To use it for someone else, choose "Start over for someone else" on the sign-in page.',
+              summary: {
+                credentialCount: credentialIds.length,
+                serviceCount: services.length,
+                credentialIds,
+              },
+            });
+            return false;
           }
+          vault.adopt(candidate);
         }
         return true;
       });
@@ -603,6 +590,8 @@ export function createAuthRouter(
       // doesn't match the credId — so the sweep sees the updated credentials
       // and starts everything that's resolvable now. Silently-skipped
       // integrations log their missing keys on the MCP side.
+      // Background work of this sign-in: it stops when the vault is locked (see Vault.sessionStillOpen).
+      const stillOpen = vault.sessionStillOpen();
       (async () => {
         // P5.3: Auto-register E2EE public key on the SP (idempotent).
         try {
@@ -660,6 +649,7 @@ export function createAuthRouter(
           }
         }
 
+        if (!stillOpen()) return;
         // Manifests decide which entries are shared sign-ins; if they cannot be
         // read, every entry is pushed as it is stored (own credentials).
         let manifestList: unknown = [];
@@ -668,6 +658,7 @@ export function createAuthRouter(
         } catch (err) {
           console.error('[Control Plane] Could not read manifests for sign-in groups:', err);
         }
+        if (!stillOpen()) return;
         // A connector that is no longer offered moves to its replacement (manifest `replaces`)
         // BEFORE the credentials are pushed, so the old one is never started on the way.
         try {
@@ -682,6 +673,7 @@ export function createAuthRouter(
           console.error('[Control Plane] Connector replacement failed:', err);
         }
         for (const credId of vault.listCredentials()) {
+          if (!stillOpen()) return;
           try {
             for (const [id, creds] of credentialsToPush(credId, manifestList, n => vault.getCredential(n))) {
               await pushServiceCredentials(id, creds);
@@ -691,12 +683,14 @@ export function createAuthRouter(
             console.error(`[Control Plane] Failed to push ${credId} credentials:`, err);
           }
         }
+        if (!stillOpen()) return;
         try {
           const { running } = await startPendingIntegrations();
           console.error(`[Control Plane] Post-unlock sweep — running: ${running.join(', ') || '(none)'}`);
         } catch (err) {
           console.error('[Control Plane] Post-unlock sweep failed:', err);
         }
+        if (!stillOpen()) return;
         try {
           const { synced } = await resyncGates();
           if (synced > 0) {

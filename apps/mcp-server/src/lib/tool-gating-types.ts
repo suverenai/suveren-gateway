@@ -17,7 +17,7 @@
 import { LIST_TRANSFORMS as SHARED_LIST_TRANSFORMS } from '@hap/core/execution-mapping';
 
 /** How to transform an array-valued tool argument into one execution field. */
-export type ExecutionMappingTransform = 'join' | 'join_domains' | 'length';
+export type ExecutionMappingTransform = 'join' | 'join_domains' | 'length' | 'minutesBetween' | 'daysAhead';
 
 /** The list transforms — the only ones several arguments may share a field through. */
 export const LIST_TRANSFORMS: readonly ExecutionMappingTransform[] = SHARED_LIST_TRANSFORMS as readonly ExecutionMappingTransform[];
@@ -62,8 +62,8 @@ export const MAPPING_ITEM_FORMATS: readonly MappingItemFormat[] = ['email'];
 export type ExecutionMappingValue =
   | string
   | { field: string; divisor: number }
-  | { field: string; transform: ExecutionMappingTransform; item?: string; format?: MappingItemFormat }
-  | Array<{ field: string; divisor?: number; transform?: ExecutionMappingTransform; item?: string; format?: MappingItemFormat }>;
+  | { field: string; transform: ExecutionMappingTransform; item?: string; format?: MappingItemFormat; allDay?: string; with?: string }
+  | Array<{ field: string; divisor?: number; transform?: ExecutionMappingTransform; item?: string; format?: MappingItemFormat; allDay?: string; with?: string }>;
 
 /**
  * Preview declaration (AU3) — a manifest's description of how an action
@@ -447,6 +447,25 @@ export interface ProfileToolGatingEntry {
    * gateway-owned, or not a plain JSON value.
    */
   argDefaults?: Record<string, unknown>;
+  /**
+   * A connector argument the GATEWAY fills in, from an execution field it computed (key = connector argument, value =
+   * execution field), e.g. a duration the connector requires and the gateway computes from the call's own start and end.
+   * The argument is removed from the schema the AI sees; the gateway sends the computed value when the call runs. An
+   * argument that is mapped, blocked or defaulted cannot also be injected (refused at load).
+   */
+  injectArgs?: Record<string, string>;
+  /**
+   * This tool creates (`'create'`) or changes (`'change'`) a mandate once a person approved the call. The control plane reads it
+   * (through /internal/tool-action-type) before it creates a mandate from an approved call, so only a tool that declares it can.
+   */
+  createsMandate?: 'create' | 'change';
+  /**
+   * Arguments the execution mapping needs together (e.g. a start and an end). When a call carries some of them but not all
+   * (an update that moves only one), the gateway reads the target record with `tool` (args as in a preview: key = read
+   * tool's argument, value = this call's argument) and takes each missing argument from the property of the same name in the
+   * answer — for the computation only, never into what is sent. If the read fails, the call is refused.
+   */
+  completeArgs?: { args: string[]; tool: string; readArgs: Record<string, string> };
   /** D1 — see {@link CheckDeclaration}. Evaluated by checks.ts for the card. */
   checks?: CheckDeclaration[];
 }
@@ -603,6 +622,12 @@ export interface MessageGatingDeclaration {
   subject?: string;
   /** Presentation verb for the footer's leading word. */
   verb: MessageVerb;
+  /**
+   * An update tool whose `text` argument may be left out (leaving the existing text as it is): when the call
+   * carries no text, it gets no added line, so the line never replaces what is there. Absent or false: a call
+   * without the text still gets the line (a create without a description is still marked).
+   */
+  skipWhenAbsent?: boolean;
 }
 
 // ─── Documents, attachments-by-reference, inserted values ─────────────────
@@ -764,6 +789,21 @@ export interface ContextSourceConfig {
   author?: FieldPath;
   at?: FieldPath;
   body?: FieldPath;
+  /**
+   * Field path to the id of the ticket the record was written under (a write
+   * the gateway ran for an AI). A record that carries one is shown as written
+   * by the AI: its own title and author are dropped, never the headline
+   * (security plan B1). Declare it on every source an AI can write.
+   */
+  ticket?: FieldPath;
+  /**
+   * For a record that carries no ticket id of its own (a message in the
+   * person's own mailbox): the connector's write tools whose result names the
+   * record they created, and the path to that id in the result. A record the
+   * gateway itself wrote under a ticket (its own journal and kept results say
+   * so) is shown as written by the AI, same as `ticket`.
+   */
+  writtenBy?: { tools: string[]; id: FieldPath };
   /** Optional thread/reply chain to follow, same connector + kind. */
   chain?: { field: string; max: number };
 }

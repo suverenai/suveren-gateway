@@ -36,9 +36,15 @@ export interface CardContext {
   execution_mapping: unknown;
   /** The manifest's static execution fields; with `execution_mapping` a phone rebuilds the whole execution context. Absent in older contexts. */
   static_execution?: unknown;
+  /** The clock (ms) the gateway computed clock-dependent values at. Absent in older contexts. */
+  submitted_at_ms?: number;
+  /** The arguments the gateway read from the existing record to complete the call; a phone adds them to rebuild the execution context. Absent in older contexts. */
+  completed_args?: Record<string, unknown>;
   /** The AU10 snapshot (a record the gateway read itself), or null. */
   linked_record: unknown;
   gateway_version: string;
+  /** The line the gateway adds at the end of the message text, as the card shows it (receipt-footer.ts). Absent on older gateways and on tools with no message. */
+  added_line?: { field: string; text: string };
 }
 
 const suite = () => new CipherSuite({ kem: new DhkemX25519HkdfSha256(), kdf: new HkdfSha256(), aead: new Aes256Gcm() });

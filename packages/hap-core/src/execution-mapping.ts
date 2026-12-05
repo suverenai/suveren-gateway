@@ -13,8 +13,66 @@
 /** The list transforms: the only ones several arguments may share a field through. THE one copy (the manifest types re-export it). */
 export const LIST_TRANSFORMS: readonly string[] = ['length', 'join', 'join_domains'];
 
+/**
+ * The time transforms: computed from an argument that is an object holding a timed value and/or an all-day date, read by the
+ * property names the manifest declares (`item` = the timed property, `allDay` = the date-only property). The entry sits under the
+ * argument it starts from; `with` names the other argument of a pair.
+ *   - `minutesBetween`: whole minutes from this argument to `with` (an all-day event counts 1440 per day).
+ *   - `daysAhead`: whole days from today (UTC) until this argument.
+ */
+export const TIME_TRANSFORMS: readonly string[] = ['minutesBetween', 'daysAhead'];
+
 /** One entry of a mapping (a manifest's `executionMapping` value is a field name, one entry or a list of entries). */
-export type MappingEntry = { field: string; divisor?: number; transform?: string; item?: string; format?: string };
+export type MappingEntry = { field: string; divisor?: number; transform?: string; item?: string; format?: string; allDay?: string; with?: string };
+
+/** Thrown for a time value the gateway will not compute from: no offset, a mix of timed and all-day, an end not after the start. */
+export class MappingRefusal extends Error {
+  constructor(message: string) { super(message); this.name = 'MappingRefusal'; }
+}
+
+const DAY_MS = 86_400_000;
+const TIMED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** One time value: its instant (ms since epoch, UTC) and whether it is all-day. Refuses anything it cannot read exactly. */
+function readInstant(m: MappingEntry, arg: string, value: unknown): { ms: number; allDay: boolean } {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new MappingRefusal(`"${arg}" must be an object with a timed value or an all-day date`);
+  const o = value as Record<string, unknown>;
+  const timed = m.item ? o[m.item] : undefined;
+  const day = m.allDay ? o[m.allDay] : undefined;
+  const has = (v: unknown) => v !== undefined && v !== null && v !== '';
+  if (has(timed) && has(day)) throw new MappingRefusal(`"${arg}" has both a ${m.item} and a ${m.allDay}; give exactly one`);
+  if (!has(timed) && !has(day)) throw new MappingRefusal(`"${arg}" has neither a ${m.item} nor a ${m.allDay}`);
+  if (has(timed)) {
+    if (typeof timed !== 'string' || !TIMED.test(timed)) {
+      throw new MappingRefusal(`"${arg}.${m.item}" must be a full timestamp with a UTC offset (for example 2026-03-01T10:00:00+01:00 or ...Z); got ${JSON.stringify(timed)}`);
+    }
+    const ms = Date.parse(timed);
+    if (!Number.isFinite(ms)) throw new MappingRefusal(`"${arg}.${m.item}" is not a valid time`);
+    return { ms, allDay: false };
+  }
+  if (typeof day !== 'string' || !DATE_ONLY.test(day)) throw new MappingRefusal(`"${arg}.${m.allDay}" must be a date like 2026-03-01`);
+  const ms = Date.parse(`${day}T00:00:00Z`);
+  if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== day) throw new MappingRefusal(`"${arg}.${m.allDay}" is not a real date`);
+  return { ms, allDay: true };
+}
+
+/** The value of one time transform. Throws {@link MappingRefusal}. `nowMs` is the clock (injectable; the phone passes the proposal's). */
+export function computeTimeTransform(m: MappingEntry, arg: string, value: unknown, args: Record<string, unknown>, nowMs: number): number {
+  const start = readInstant(m, arg, value);
+  if (m.transform === 'daysAhead') {
+    const days = Math.floor(start.ms / DAY_MS) - Math.floor(nowMs / DAY_MS);
+    return Math.max(0, days);
+  }
+  // minutesBetween
+  if (!m.with) throw new MappingRefusal(`the mapping for "${arg}" names no second argument`);
+  const other = args[m.with];
+  if (other === undefined || other === null) throw new MappingRefusal(`"${m.with}" is missing, so the length cannot be computed`);
+  const end = readInstant(m, m.with, other);
+  if (start.allDay !== end.allDay) throw new MappingRefusal(`"${arg}" and "${m.with}" mix an all-day date with a timed value; use the same kind for both`);
+  if (end.ms <= start.ms) throw new MappingRefusal(`"${m.with}" must be after "${arg}"`);
+  return start.allDay ? ((end.ms - start.ms) / DAY_MS) * 1440 : Math.ceil((end.ms - start.ms) / 60_000);
+}
 export type MappingValue = string | MappingEntry | MappingEntry[];
 
 /** An argument's items as strings, read by the mapping's declared `item` — the same reading `applyMapping` does. */
@@ -83,6 +141,7 @@ export function applyMapping(
 export function mapExecutionArgs(
   executionMapping: Record<string, MappingValue>,
   args: Record<string, unknown>,
+  opts: { nowMs?: number } = {},
 ): Record<string, string | number> {
   const out: Record<string, string | number> = {};
   const lists = new Map<string, { transform: string; items: string[] }>();
@@ -96,7 +155,9 @@ export function mapExecutionArgs(
     }
     const entries: MappingEntry[] = Array.isArray(mapping) ? mapping : [mapping];
     for (const m of entries) {
-      if (m.transform && LIST_TRANSFORMS.includes(m.transform) && !m.divisor) {
+      if (m.transform && TIME_TRANSFORMS.includes(m.transform)) {
+        out[m.field] = computeTimeTransform(m, argName, value, args, opts.nowMs ?? Date.now());
+      } else if (m.transform && LIST_TRANSFORMS.includes(m.transform) && !m.divisor) {
         // Gather this argument's items (read by its own declared `item`);
         // the transform runs once below, over every argument on this field.
         const acc = lists.get(m.field) ?? { transform: m.transform, items: [] };

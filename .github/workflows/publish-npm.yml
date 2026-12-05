@@ -22,22 +22,34 @@ jobs:
       id-token: write    # for npm provenance
 
     steps:
-      - uses: actions/checkout@v6
+      # A release is only ever built from a tag that points at a commit on main.
+      - name: The tag must be on main
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          status=$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${GITHUB_SHA}" --jq .status)
+          if [ "$status" != "identical" ] && [ "$status" != "behind" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} is not on main (compare status: ${status}). Nothing is published."
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
 
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       # The npm bundle ships the profile catalog from hap-profiles (the single
       # source of truth — not vendored). Without this, build.mjs ships empty
       # profiles and the gateway rejects every gated action (the 0.2.8 bug).
       - name: Check out profile catalog
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: humanagencyprotocol/hap-profiles
           path: .hap-profiles
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 9
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           registry-url: 'https://registry.npmjs.org'

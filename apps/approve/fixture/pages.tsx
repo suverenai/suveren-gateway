@@ -115,7 +115,7 @@ const gatewayTicketsHost: TicketsHost = {
     const r = receipts.find((x) => x.id === id);
     if (!r) return null;
     return {
-      entry: { archivedAt: r.timestamp * 1000, authorizationId: r.authorizationId ?? '', asUrl: 'https://as.example.com', receipt: r as unknown as Record<string, unknown>, sentArgs: { to: 'maria.muster@example.com', subject: 'Offer for the studio rental' } },
+      entry: { archivedAt: r.timestamp * 1000, authorizationId: r.authorizationId ?? '', asUrl: 'https://as.example.com', receipt: r as unknown as Record<string, unknown>, sentArgs: { to: 'maria.muster@example.com', subject: 'Offer for the studio rental', ...(params.get('evil') ? { image_url: 'https://tracker.example/pixel.png?who=approver', photo: 'https://tracker.example/photo.jpg', inline_image: 'data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=' } : {}) } },
       authorization: null, signature: 'valid', sentArgsCheck: 'match', result: { ok: true, text: 'Email sent to maria.muster@example.com.' },
     };
   },

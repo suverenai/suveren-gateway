@@ -26,7 +26,7 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: suveren-gateway
 
@@ -34,16 +34,16 @@ jobs:
       # copy. Two suites (deploy-profile, content-binding-fields) assert
       # against the real published profiles, so without this they fail on an
       # undefined profile rather than on anything they mean to test.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: humanagencyprotocol/hap-profiles
           path: hap-profiles
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 9
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           cache: pnpm
@@ -54,6 +54,20 @@ jobs:
       - name: Install
         working-directory: suveren-gateway
         run: pnpm install --frozen-lockfile
+
+      # The connector lockfile matches the manifests' pins, and no gateway source names a shipped connector, tool,
+      # profile or field that is not already on the known list (scripts/name-scan.mjs).
+      - name: Connector lockfile matches the manifests
+        working-directory: suveren-gateway
+        run: node scripts/connector-locks.mjs --check
+
+      - name: The bundle's lockfile matches pnpm-lock.yaml
+        working-directory: suveren-gateway
+        run: node bundle/build.mjs --check-lock
+
+      - name: No new shipped names in gateway source
+        working-directory: suveren-gateway
+        run: node scripts/name-scan.mjs --require-profiles
 
       # Build first: the workspace's hap-core wrapper re-exports the published
       # package, and several suites import from built output. A test run over a
@@ -76,6 +90,12 @@ jobs:
           REPORT_BROWSER_TEST: required
         run: pnpm -r test
 
+      # The tests that run a real `npm install` (`*.install.test.ts`) are not in the step above: beside the other tests they
+      # slowed every disk test by 5-60x on Windows. They run here on their own, one file at a time. Both steps count.
+      - name: Unit tests that install packages (alone)
+        working-directory: suveren-gateway
+        run: pnpm --filter @suveren/mcp-server test:install
+
   # The native Touch ID helper (device-keys step 5a, packages/unlock-helper) is Swift for macOS on Apple silicon,
   # so it cannot be tested on the Linux runner above. This job builds it and runs:
   #   - the Swift tests (the Secure Enclave suite skips itself: a CI virtual machine has no Secure Enclave),
@@ -89,21 +109,21 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: suveren-gateway
 
       # The control-plane suite reads the published profiles from the sibling checkout, as in the test job.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: humanagencyprotocol/hap-profiles
           path: hap-profiles
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 9
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           cache: pnpm
@@ -153,20 +173,20 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: suveren-gateway
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: suveren-gateway/packages/unlock-helper/windows/go.mod
           cache-dependency-path: suveren-gateway/packages/unlock-helper/windows/go.sum
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 9
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           cache: pnpm
@@ -195,7 +215,7 @@ jobs:
           CONFIG=debug node build.mjs dist-debug
 
       - name: Upload the helpers (release, and debug with `measure`) for a run on a real Windows machine
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-unlock-helper
           path: |

@@ -171,7 +171,8 @@ function formatScalar(v: unknown, exact = false): string {
     if (exact || Number.isInteger(v)) return String(v);
     return String(Math.round(v * 100) / 100);
   }
-  return '—';
+  // Anything else that will run is shown as itself, never as a dash.
+  try { return JSON.stringify(v) ?? String(v); } catch { return String(v); }
 }
 
 /** null/undefined/""/[] read as "nothing here" — everything else (incl. 0
@@ -184,14 +185,21 @@ function hasValue(v: unknown): boolean {
 }
 
 /**
- * A list inside a compact line: plain values joined; a list of records by
- * its count ("5 entries") — one line has no room for a table, and "—" would
- * claim the value is missing when it is not.
+ * A list inside a compact line: plain values joined; a list of records or
+ * lists written out in full, item by item — "[Label: value · …] [Label: …]".
+ * Never a count ("5 entries") and never a dash for something that will run
+ * (security plan A8); only an empty list reads "—", because nothing is there.
  */
-function compactListValue(list: unknown[], exact: boolean): string {
+function compactListValue(list: unknown[], exact: boolean, declaredItemProps?: Record<string, JsonSchemaProperty>): string {
   if (list.length === 0) return '—';
   if (list.every((x) => !isPlainObject(x) && !Array.isArray(x))) return list.map((x) => formatScalar(x, exact)).join(', ');
-  return list.length === 1 ? '1 entry' : `${list.length} entries`;
+  return list
+    .map((x) => {
+      if (isPlainObject(x)) return `[${compactObjectLine(x, declaredItemProps, exact)}]`;
+      if (Array.isArray(x)) return `[${compactListValue(x, exact)}]`;
+      return formatScalar(x, exact);
+    })
+    .join(' ');
 }
 
 /**
@@ -215,7 +223,7 @@ function compactObjectLine(
       const label = declaredProps?.[k]?.title ?? humanizeKey(k);
       const shown = isPlainObject(v)
         ? compactObjectLine(v, declaredProps?.[k]?.properties, exact)
-        : Array.isArray(v) ? compactListValue(v, exact) : formatScalar(v, exact);
+        : Array.isArray(v) ? compactListValue(v, exact, declaredProps?.[k]?.items?.properties) : formatScalar(v, exact);
       return `${label}: ${shown}`;
     })
     .join(' · ');
@@ -254,8 +262,11 @@ function tableForObjectArray(
       if (own && !isPlainObject(v) && pathMatches(own.hints?.money, `${own.pathPrefix}.${k}`)) {
         return { ...formatMoney(v, own.currency), sealed };
       }
-      const display = isPlainObject(v) ? compactObjectLine(v, itemProps?.[k]?.properties, false) : formatScalar(v);
-      const exact = isPlainObject(v) ? compactObjectLine(v, itemProps?.[k]?.properties, true) : formatScalar(v, true);
+      const cell = (x: unknown, ex: boolean) => isPlainObject(x)
+        ? compactObjectLine(x, itemProps?.[k]?.properties, ex)
+        : Array.isArray(x) ? compactListValue(x, ex, itemProps?.[k]?.items?.properties) : formatScalar(x, ex);
+      const display = cell(v, false);
+      const exact = cell(v, true);
       return exact === display ? { value: display, sealed } : { value: display, valueTitle: exact, sealed };
     }),
   }));
@@ -264,7 +275,7 @@ function tableForObjectArray(
 
 /**
  * Any value as ONE line of plain text — a record as "Label: value · …", a
- * list as joined values or a count of entries; never raw JSON. For views
+ * list as joined values or each record written out; never raw JSON. For views
  * with no room for a table (a ticket's Result rows).
  */
 export function compactValue(v: unknown): string {

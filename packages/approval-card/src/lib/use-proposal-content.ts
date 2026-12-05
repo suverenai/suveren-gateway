@@ -18,9 +18,10 @@ import { useEffect, useState } from 'react';
 import type { Proposal } from '../types';
 import { hostData, type SealedWire } from '../host';
 import { computeContentHashBrowser } from './content-hash';
+import { addedLineOf, type AddedLine } from './added-line';
 
 /** Opens a sealed payload with this device's own key; rejects when this device has no wrap for it. */
-export type SealedDecryptor = (wire: SealedWire) => Promise<{ plaintext: string }>;
+export type SealedDecryptor = (wire: SealedWire) => Promise<{ plaintext: string; context?: unknown }>;
 
 export type ProposalForContent = Pick<Proposal, 'toolArgs' | 'content'>;
 
@@ -34,6 +35,8 @@ export interface ProposalContentState {
   mismatch: boolean;
   /** True once decryption has settled and failed (sealed, not loading, toolArgs null). */
   undecryptable: boolean;
+  /** The line the gateway adds at the end of the message text, from the sealed card context (null: none, or not readable). */
+  addedLine: AddedLine | null;
 }
 
 /**
@@ -55,6 +58,8 @@ export interface OpenedArgs {
   args: Record<string, unknown> | null;
   /** The row carries sealed content AND plain `toolArgs`, and they are not the same arguments. Nothing is shown or decided. */
   mismatch: boolean;
+  /** The added line from the opened card context, only when it names a text field these arguments carry. */
+  addedLine?: AddedLine | null;
 }
 
 /**
@@ -68,8 +73,11 @@ export async function openProposalArgs(
 ): Promise<OpenedArgs> {
   if (!proposal.content) return { args: proposal.toolArgs ?? null, mismatch: false };
   let opened: Record<string, unknown> | null = null;
+  let context: unknown;
   try {
-    const { plaintext } = await decrypt(proposal.content);
+    const result = await decrypt(proposal.content);
+    const { plaintext } = result;
+    context = result.context;
     const parsed = JSON.parse(plaintext);
     if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) opened = parsed as Record<string, unknown>;
   } catch {
@@ -79,7 +87,7 @@ export async function openProposalArgs(
   if (proposal.toolArgs && (await computeContentHashBrowser('jcs', proposal.toolArgs)) !== (await computeContentHashBrowser('jcs', opened))) {
     return { args: null, mismatch: true };
   }
-  return { args: opened, mismatch: false };
+  return { args: opened, mismatch: false, addedLine: addedLineOf(context, opened) };
 }
 
 /**
@@ -186,7 +194,7 @@ export function useDecryptedNote(by: NoteCarrier | null | undefined): string | n
   return note;
 }
 
-const INITIAL: ProposalContentState = { toolArgs: null, loading: false, sealed: false, undecryptable: false, mismatch: false };
+const INITIAL: ProposalContentState = { toolArgs: null, loading: false, sealed: false, undecryptable: false, mismatch: false, addedLine: null };
 
 export function useProposalContent(proposal: ProposalForContent): ProposalContentState {
   const [state, setState] = useState<ProposalContentState>(INITIAL);
@@ -194,14 +202,14 @@ export function useProposalContent(proposal: ProposalForContent): ProposalConten
   useEffect(() => {
     let live = true;
     if (!proposal.content) {
-      setState({ toolArgs: proposal.toolArgs ?? null, loading: false, sealed: false, undecryptable: false, mismatch: false });
+      setState({ toolArgs: proposal.toolArgs ?? null, loading: false, sealed: false, undecryptable: false, mismatch: false, addedLine: null });
       return;
     }
-    setState({ toolArgs: null, loading: true, sealed: true, undecryptable: false, mismatch: false });
+    setState({ toolArgs: null, loading: true, sealed: true, undecryptable: false, mismatch: false, addedLine: null });
     (async () => {
-      const { args, mismatch } = await openProposalArgs(proposal);
+      const { args, mismatch, addedLine } = await openProposalArgs(proposal);
       if (!live) return;
-      setState({ toolArgs: args, loading: false, sealed: true, undecryptable: args === null && !mismatch, mismatch });
+      setState({ toolArgs: args, loading: false, sealed: true, undecryptable: args === null && !mismatch, mismatch, addedLine: addedLine ?? null });
     })();
     return () => { live = false; };
     // Re-run exactly when the sealed payload (or the legacy field) actually

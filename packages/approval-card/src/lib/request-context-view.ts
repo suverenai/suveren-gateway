@@ -29,6 +29,7 @@ export function splitBodyPreview(body: string | undefined): { first: string; mor
 }
 
 export interface RequestChainItemView {
+  aiWritten?: boolean;
   author?: string;
   at?: string;
   title?: string;
@@ -45,6 +46,12 @@ export const REQUEST_LINKED_TAG = 'Linked by the AI';
 /** AU10 F3 — shown ONLY for an implicit (sourceFromArg) link, additionally
  *  to {@link REQUEST_LINKED_TAG} — explains HOW it was linked without
  *  changing WHO gets credit for it. */
+/** B1 — the tag and the one line under a record the AI wrote (a record written under a ticket). */
+export const REQUEST_AI_WRITTEN_TAG = 'Written by the AI';
+export const REQUEST_AI_WRITTEN_ATTRIBUTION = '— Written by the AI via Suveren, not checked';
+export const REQUEST_AI_WRITTEN_META = 'written by your AI';
+export const REQUEST_AI_WRITTEN_MORE = 'Show what the AI wrote';
+
 export const REQUEST_IMPLICIT_NOTE = "linked automatically — this action already carried a reference to it";
 
 export interface RequestBlockView {
@@ -61,6 +68,8 @@ export interface RequestBlockView {
   title?: string;
   bodyFirst?: string;
   bodyMore?: string;
+  /** Label of the fold holding `bodyMore` (default "Show more"). */
+  moreLabel?: string;
   attribution?: string;
   chain: RequestChainItemView[];
 }
@@ -76,6 +85,24 @@ export function requestBlockView(result: RequestResult): RequestBlockView {
   }
   if (result.status === 'not_found') {
     return { state: 'not_found', note: 'Request: this message no longer exists.', chain: [] };
+  }
+  if (result.aiWritten) {
+    // B1: the headline is the gateway's own data (connector, kind, date), never the record's title or author,
+    // which the AI can set. The AI's text sits folded, under its own label.
+    const aiMeta = [result.connector, result.kind, formatTime(result.at), REQUEST_AI_WRITTEN_META].filter((v): v is string => Boolean(v));
+    return {
+      state: 'ok',
+      implicit: result.implicit,
+      tag: REQUEST_AI_WRITTEN_TAG,
+      ...(result.implicit ? { implicitNote: REQUEST_IMPLICIT_NOTE } : {}),
+      metaLine: aiMeta.join(' · '),
+      bodyFirst: '',
+      ...(result.body ? { bodyMore: result.body, moreLabel: REQUEST_AI_WRITTEN_MORE } : {}),
+      attribution: REQUEST_AI_WRITTEN_ATTRIBUTION,
+      chain: result.chain.map((c) => c.aiWritten
+        ? { aiWritten: true, at: formatTime(c.at), body: c.body }
+        : { ...c, at: formatTime(c.at) }),
+    };
   }
   const { first, more } = splitBodyPreview(result.body);
   const metaParts = [result.connector, result.kind, result.author ? `from ${result.author}` : undefined, formatTime(result.at)]

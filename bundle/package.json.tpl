@@ -8,6 +8,7 @@
     "suveren-gateway": "bin/suveren-gateway.js"
   },
   "scripts": {
+    "start": "node server.js",
     "postinstall": "node scripts/postinstall.js"
   },
   "files": [

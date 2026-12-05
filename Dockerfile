@@ -4,7 +4,8 @@
 # `node server.js`).
 #
 # ─── Build stage ────────────────────────────────────────────────────────────
-FROM node:22-slim AS build
+# Base image pinned by digest (node:22-slim); a new base is taken on purpose, by changing this line.
+FROM node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS build
 
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN corepack enable && corepack prepare pnpm@9 --activate
@@ -17,7 +18,8 @@ COPY bundle/ bundle/
 # Integration manifests — bundle/build.mjs bundles them (content/integrations).
 COPY content/ content/
 
-RUN pnpm install --frozen-lockfile || pnpm install
+# No fallback: a lockfile that does not match package.json fails the build.
+RUN pnpm install --frozen-lockfile
 RUN pnpm build
 
 # Pull profiles BEFORE assembling the bundle — bundle/build.mjs copies the
@@ -31,7 +33,7 @@ RUN git clone --depth 1 https://github.com/humanagencyprotocol/hap-profiles.git 
 RUN HAP_PROFILES_SRC=/hap-profiles node bundle/build.mjs
 
 # ─── Production stage ──────────────────────────────────────────────────────
-FROM node:22-slim AS production
+FROM node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS production
 
 RUN apt-get update && apt-get install -y --no-install-recommends tini ca-certificates && rm -rf /var/lib/apt/lists/*
 
@@ -50,13 +52,15 @@ COPY --from=build /build/bundle/dist/ /app/
 # No pnpm workspace, no devDeps. The `@hap/core` workspace alias was
 # rewritten to `npm:@humanagencyp/hap-core@<pin>` by bundle/build.mjs so
 # this resolves cleanly without any source-code rewriting.
-RUN npm install --omit=dev --no-audit --no-fund && npm cache clean --force
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
 
-# Pre-install the integration MCP servers globally so the first
-# user-driven enable in the UI doesn't hit npm. The integration manager's
-# PATH includes /usr/local/lib/node_modules/.bin (Docker default).
-RUN npm install -g mcp-remote @humanagencyp/linkedin-mcp @humanagencyp/crm-mcp @humanagencyp/records-mcp \
-    && npm cache clean --force
+# Pre-install every connector from the lockfile that ships with the gateway (exact versions, integrity hashes, no
+# install scripts) into the writable runtime folder, so the first user-driven enable does not hit npm. The gateway
+# checks this tree against the same lock at start of each connector.
+COPY content/connector-locks/ /app/content/connector-locks/
+RUN mkdir -p /app/integrations && cp /app/content/connector-locks/package.json /app/content/connector-locks/package-lock.json /app/integrations/ \
+    && cd /app/integrations && npm ci --ignore-scripts --no-audit --no-fund && npm cache clean --force \
+    && chown -R node:node /app/integrations
 
 # Integration manifests (read-only source the gateway lists in the UI).
 # Distinct from /app/integrations which is a writable runtime install dir.
@@ -68,7 +72,7 @@ COPY content/guides/ /app/content/guides/
 COPY --from=build /hap-profiles /hap-profiles
 
 # Mount points — owned by the unprivileged runtime user (see USER below).
-RUN mkdir -p /app/data /app/integrations && chown -R node:node /app/data /app/integrations
+RUN mkdir -p /app/data && chown -R node:node /app/data
 
 ARG GIT_SHA=dev
 ENV HAP_BUILD_SHA=$GIT_SHA

@@ -223,7 +223,9 @@ export async function checkCard(d: CheckDeps, proposal: Proposal): Promise<CardC
   // 8. the execution context, rebuilt exactly as the gateway builds it, and reduced to what a bound reads on both sides
   let rebuilt: Record<string, string | number>;
   try {
-    const mapped = mapExecutionArgs(context.execution_mapping, args);
+    // A clock-dependent field (days ahead) is rebuilt at the instant the gateway computed it, sealed in the context: a request
+    // filed on one day and opened on the next must not mismatch. Without it (an older gateway) the phone's own clock is used.
+    const mapped = mapExecutionArgs(context.execution_mapping, isObj(context.completed_args) ? { ...args, ...context.completed_args } : args, typeof context.submitted_at_ms === 'number' ? { nowMs: context.submitted_at_ms } : {});
     coerceNumericFields(profile.data, mapped);
     rebuilt = wireFilter(mapped, profile.data) as Record<string, string | number>;
   } catch {

@@ -22,6 +22,7 @@ import { DEVICE_MESSAGES } from './device-setup';
 
 export const START_MESSAGES: Record<string, string> = {
   start_unavailable: 'This gateway is already set up or connected.',
+  claim_wrong: 'The code does not match. Run `suveren-gateway open` to get a page that already has it.',
   connect_not_ready: 'Connect first.',
   password_invalid: 'The password is not acceptable.',
   password_exists: 'A password is already set.',
@@ -72,9 +73,11 @@ export function createFirstStartRouter(deps: { firstStart: FirstStart; pageSessi
     }
   };
 
-  api.get('/status', run((_req, res) => { res.json({ available: firstStart.available() }); }));
+  api.get('/status', run((_req, res) => { res.json({ available: firstStart.available(), claimRequired: firstStart.claimRequired() }); }));
 
-  api.post('/open', run((_req, res) => {
+  api.post('/open', run((req, res) => {
+    if (!firstStart.available()) throw new SetupRefusal(409, 'start_unavailable');
+    if (!firstStart.claimMatches((req.body as { claim?: unknown } | undefined)?.claim)) throw new SetupRefusal(403, 'claim_wrong');
     const s = firstStart.open();
     res.setHeader('Set-Cookie', startCookieHeader(s.cookie));
     res.json({ ok: true, startToken: s.token });

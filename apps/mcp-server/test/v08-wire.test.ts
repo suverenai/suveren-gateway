@@ -31,9 +31,10 @@ const PROFILE: AgentProfile = {
   version: '1',
   description: 'test — a sum bound without appliesTo, plus a scope field',
   boundsSchema: {
-    keyOrder: ['profile', 'amount_max', 'amount_daily_max'],
+    keyOrder: ['profile', 'amount_max', 'amount_daily_max', 'charge_daily_max'],
     fields: {
       profile: { type: 'string', required: true },
+      charge_daily_max: { type: 'number', required: true, boundType: { kind: 'cumulative_count', window: 'daily' }, appliesTo: ['charge'] },
       amount_max: { type: 'number', required: true, boundType: { kind: 'per_transaction', of: 'amount' } },
       amount_daily_max: { type: 'number', required: true, boundType: { kind: 'cumulative_sum', of: 'amount', window: 'daily' } },
     },
@@ -68,7 +69,7 @@ const AUTH: CachedAuthorization = {
   boundsHash: 'sha256:bounds-v08',
   profileId: PROFILE_ID,
   path: 'charge-routine',
-  frame: { profile: PROFILE_ID, path: 'charge-routine' },
+  frame: { profile: PROFILE_ID, path: 'charge-routine', amount_daily_max: 1000, charge_daily_max: 5 },
   attestations: [],
   requiredDomains: [],
   attestedDomains: [],

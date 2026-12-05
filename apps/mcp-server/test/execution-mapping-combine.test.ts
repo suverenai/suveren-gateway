@@ -33,10 +33,11 @@ const PROFILE = {
   version: '1',
   description: 'made-up profile: several stop arguments, one count bound, two scope lists',
   boundsSchema: {
-    keyOrder: ['profile', 'stops_max'],
+    keyOrder: ['profile', 'stops_max', 'ship_daily_max'],
     actionTypes: ['ship'],
     fields: {
       profile: { type: 'string', required: true },
+      ship_daily_max: { type: 'number', required: true, boundType: { kind: 'cumulative_count', window: 'daily' }, appliesTo: ['ship'] },
       stops_max: { type: 'number', required: false, boundType: { kind: 'per_transaction', of: 'stop_count' } },
     },
   },
@@ -83,8 +84,8 @@ const AUTH = {
   authorizationId: 'authz_00000000-0000-4000-8000-0000000parc1',
   profileId: PROFILE_ID,
   path: 'parcel-routine',
-  frame: { profile: PROFILE_ID, stops_max: 5 },
-  bounds: { profile: PROFILE_ID, stops_max: 5 },
+  frame: { profile: PROFILE_ID, stops_max: 5, ship_daily_max: 5 },
+  bounds: { profile: PROFILE_ID, stops_max: 5, ship_daily_max: 5 },
   context: { allowed_regions: 'north.example' },
   attestations: [],
   requiredDomains: [],

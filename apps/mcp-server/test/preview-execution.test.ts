@@ -179,7 +179,7 @@ describe('executeCommitted — AU4 previewHash fallback', () => {
     const result = await executeCommitted(PROPOSAL, state, integrationManager);
 
     expect(result.isError).toBeFalsy();
-    expect(callTool).toHaveBeenCalledWith('gmail', 'send_message', expect.anything());
+    expect(callTool).toHaveBeenCalledWith('gmail', 'send_message', expect.anything(), expect.anything());
     expect(completeSpy).toHaveBeenCalledWith('rcpt-preview-1', 'done');
   });
 
@@ -210,7 +210,7 @@ describe('executeCommitted — AU4 previewHash fallback', () => {
     const result = await executeCommitted(PROPOSAL, state, integrationManager);
 
     expect(result.isError).toBeFalsy();
-    expect(callTool).toHaveBeenCalledWith('gmail', 'send_message', expect.anything());
+    expect(callTool).toHaveBeenCalledWith('gmail', 'send_message', expect.anything(), expect.anything());
     // No preview re-read happens when no hash was snapshotted at submission.
     expect(callTool).not.toHaveBeenCalledWith('gmail', 'get_message', expect.anything());
     expect(completeSpy).toHaveBeenCalledWith('rcpt-preview-1', 'done');

@@ -1,7 +1,7 @@
 import { resolveProposalLinks, type ProposalLink } from '@suveren/approval-card/lib/proposal-links';
 import type { ThreadItem } from '../lib/thread-aggregator';
 import { formatTimeLeft } from '../lib/time-left';
-import { ProposalArgs, NotSealedArgs, localPreviewIsUnsealed } from '@suveren/approval-card/components/ProposalArgs';
+import { ProposalArgs, NotSealedArgs } from '@suveren/approval-card/components/ProposalArgs';
 import { ProfileRail } from './ProfileRail';
 import { RefusalResult } from '@suveren/approval-card/components/RefusalResult';
 import { OutcomeBox } from './OutcomeBox';
@@ -298,27 +298,6 @@ function RecordCard({ item, proposalLinks, toolDisplay, manifests, currentUserId
           fontSize: '0.8rem', padding: '0.4rem 0.6rem', marginBottom: '0.75rem',
         }}>
           <span className="msg-attention">Irreversible action</span>
-        </div>
-      )}
-
-      {isProposal && typeof (args as Record<string, unknown>)?._imagePreview === 'string' && !localPreviewIsUnsealed(args as Record<string, unknown>, toolDisplay) && (
-        <div style={{ marginBottom: '0.75rem' }}>
-          <div style={{ fontSize: '0.7rem', fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.35rem' }}>
-            Preview
-          </div>
-          <img
-            src={(args as Record<string, string>)._imagePreview}
-            alt={typeof (args as Record<string, unknown>)?.altText === 'string'
-              ? (args as Record<string, string>).altText
-              : 'local image preview'}
-            style={{
-              display: 'block',
-              maxWidth: '100%',
-              maxHeight: '240px',
-              borderRadius: '0.375rem',
-              border: '1px solid var(--border)',
-            }}
-          />
         </div>
       )}
 

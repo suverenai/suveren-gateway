@@ -12,7 +12,7 @@ describe('noForeignFraming — clickjacking (2026-10-19)', () => {
       const port = (server.address() as { port: number }).port;
       const res = await fetch(`http://127.0.0.1:${port}/x`);
       expect(res.headers.get('x-frame-options')).toBe('SAMEORIGIN');
-      expect(res.headers.get('content-security-policy')).toBe("frame-ancestors 'self'");
+      expect(res.headers.get('content-security-policy')).toBe("frame-ancestors 'self'; img-src 'self' data: blob:");
     } finally {
       server.close();
     }

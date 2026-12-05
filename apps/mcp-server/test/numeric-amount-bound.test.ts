@@ -92,7 +92,7 @@ const AUTH: CachedAuthorization = {
   authorizationId: 'authz_00000000-0000-4000-8000-00000000cafe',
   profileId: PROFILE_ID,
   path: 'charge-routine',
-  frame: { profile: PROFILE_ID, path: 'charge-routine' },
+  frame: { profile: PROFILE_ID, path: 'charge-routine', amount_daily_max: 1000 },
   attestations: [],
   requiredDomains: [],
   attestedDomains: [],

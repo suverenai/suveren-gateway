@@ -35,6 +35,11 @@ export interface BuiltinToolResult {
   structuredContent?: Record<string, unknown>;
 }
 
+/** What an approved call carries to a built-in's handler (see {@link BuiltinTool.handler}). */
+export interface BuiltinCallContext {
+  committed?: { proposalId: string; tool: string; ticket: Record<string, unknown>; args: Record<string, unknown> };
+}
+
 export interface BuiltinTool {
   /** Tool name without the integration prefix (the agent sees `<id>__<name>`). */
   name: string;
@@ -72,7 +77,12 @@ export interface BuiltinTool {
    * for review mode, only after a person approved it, possibly in another trigger.
    * Throwing is reported to the agent as a failed call.
    */
-  handler: (args: Record<string, unknown>) => Promise<BuiltinToolResult>;
+  /**
+   * `ctx.committed` is set only when the call carries out an approved request: the proposal, the ticket the Authority
+   * Server signed for it and the approved arguments. A tool that changes who may act (a mandate) passes it on, so the
+   * control plane can check the approval itself before it creates anything.
+   */
+  handler: (args: Record<string, unknown>, ctx?: BuiltinCallContext) => Promise<BuiltinToolResult>;
   /**
    * Checks the arguments BEFORE anything is requested — no proposal, no ticket.
    * Return a refusal text, or nothing to let the call through to the gate. Use it

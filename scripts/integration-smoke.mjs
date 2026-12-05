@@ -310,17 +310,16 @@ function checkManifestPortability() {
         `Spawn the binary directly and pass arguments as an array instead.`,
       );
     }
-    // NOTE: ${VAR} in args is fine — the manager interpolates it from the
-    // resolved env before spawning (see startIntegration). We only flag BARE
-    // $VAR (shell-expansion syntax), which the manager does NOT interpolate and
-    // no shell is present to expand.
+    // NOTE: ${VAR} in args is fine — the connector expands it from its own environment (the gateway keeps
+    // the placeholder on the command line, never the credential: see startIntegration). We only flag BARE
+    // $VAR (shell-expansion syntax), which nothing expands because no shell is present.
     const args = manifest?.mcp?.args ?? [];
     const bareVar = args.filter(a => typeof a === 'string' && /(^|[^${])\$[A-Za-z_][A-Za-z0-9_]*/.test(a));
     if (bareVar.length > 0) {
       fail(
         'manifest-portability',
         `${file}: args use bare shell-variable syntax (${bareVar.join(', ')}). ` +
-        `Nothing expands it without a shell — use \${VAR} so the manager interpolates it.`,
+        `Nothing expands it without a shell — use \${VAR} so the connector expands it.`,
       );
     }
   }

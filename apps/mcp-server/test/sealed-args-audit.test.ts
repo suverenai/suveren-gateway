@@ -97,9 +97,6 @@ describe('shipped manifests: every argument of a sealed tool is classified', () 
     'linkedin.create_article_post[articleUrl]',   // publish@0.4-0.7 only (they bind the text only); bound from publish@0.8
     'linkedin.create_article_post[description]',  // publish@0.4-0.7 only
     'linkedin.create_article_post[title]',        // publish@0.4-0.7 only
-    'linkedin.create_image_post[altText]',        // publish@0.4-0.7 only
-    'linkedin.create_image_post[imagePath]',      // publish@0.4-0.7 only; the file NAME is bound from 0.8, not its bytes
-    'linkedin.create_image_post[imageUrl]',       // publish@0.4-0.7 only; the URL is bound from 0.8, not the image bytes
     'mail.send_message[cc]',                      // email@0.4 only — mapped for count/scope, but sealedOnlyArgs keeps the refusal
     'mail.send_message[subject]',                 // email@0.4 only
   ];
@@ -109,14 +106,15 @@ describe('shipped manifests: every argument of a sealed tool is classified', () 
     // from hap-profiles MAIN, which gets 0.8 only when gateway + profile are merged together.
     const p08 = readJson(join(import.meta.dirname, 'fixtures', 'profile-fixtures', 'publish-0.8.profile.json')).content_binding;
     const linkedin = readJson(join(MANIFESTS, 'linkedin.json'));
-    for (const [tool, args] of [['create_image_post', ['imageUrl', 'imagePath', 'altText']], ['create_article_post', ['articleUrl', 'title', 'description']]] as const) {
+    for (const [tool, args] of [['create_article_post', ['articleUrl', 'title', 'description']]] as const) {
       const c = classifySealedArgs(linkedin.toolGating.overrides[tool], p08);
       for (const a of args) expect(c.classes.get(a), `${tool}[${a}] under publish@0.8`).toBe('bound');
     }
     // ...and an older publish mandate still refuses them (it must be signed again).
     const cls = (c: string, t: string, v: string, a: string) =>
       rows.find(r => r.connector === c && r.tool === t && r.profile === v && r.arg === a)?.cls;
-    expect(cls('linkedin', 'create_image_post', 'publish@0.7', 'imageUrl')).toBe('UNCLASSIFIED');
+    // create_image_post is disabled (security plan A3): image posts pause until images travel as sealed files.
+    expect(cls('linkedin', 'create_image_post', 'publish@0.7', 'imageUrl')).toBeUndefined();
   });
 
   it('leaves no argument unclassified except the known, refused findings', () => {

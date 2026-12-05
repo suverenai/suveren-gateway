@@ -765,3 +765,13 @@ export async function getBrief(): Promise<{ brief: string }> {
   }
   return res.json() as Promise<{ brief: string }>;
 }
+
+/** What the MCP server's own gating declares for `tool`: its action type, and whether it creates a mandate (and which kind). Null: no such tool. */
+export async function getToolFacts(tool: string): Promise<{ actionType: string; createsMandate?: 'create' | 'change' } | null> {
+  const res = await fetch(`${MCP_BASE}/internal/tool-action-type?tool=${encodeURIComponent(tool)}`, { headers: internalHeaders(), signal: AbortSignal.timeout(5_000) });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`MCP tool-action-type failed: ${res.status}`);
+  const b = await res.json() as { actionType?: unknown; createsMandate?: unknown };
+  if (typeof b.actionType !== 'string') return null;
+  return { actionType: b.actionType, ...(b.createsMandate === 'create' || b.createsMandate === 'change' ? { createsMandate: b.createsMandate } : {}) };
+}

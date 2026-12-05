@@ -35,12 +35,30 @@ import { execSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, chmodSync, realpathSync, lstatSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { bundleLock, readPnpmLock, lockTextMatches } from './lib/pnpm-to-npm-lock.mjs';
+import { unallowedInstallScripts } from './lib/install-scripts.mjs';
 import { checkHelperBuild, checkWindowsHelperBuild, WINDOWS_ARCHS } from './lib/helper-check.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..');
 
 const buildApps = process.argv.includes('--build-apps');
+
+// The bundle's own dependencies come from a lockfile made from pnpm-lock.yaml (lib/pnpm-to-npm-lock.mjs), committed as
+// bundle/package-lock.json. `--write-lock` rewrites it; `--check-lock` (CI) and every build fail when it no longer
+// matches pnpm-lock.yaml. The bundle installs with --ignore-scripts; after the install, the installed tree is read and a package
+// that has an install-time script (or a binding.gyp) fails the build unless it is named in ALLOW_INSTALL_SCRIPTS (`name@version`;
+// none today). pnpm-lock.yaml (format 9) cannot tell, so the installed packages are what is checked.
+const ALLOW_INSTALL_SCRIPTS = [];
+const BUNDLE_LOCK = join(__dirname, 'package-lock.json');
+const bundleLockResult = bundleLock(readPnpmLock(join(REPO_ROOT, 'pnpm-lock.yaml')), { name: '@suveren/gateway', version: '0.0.0' });
+const bundleLockText = JSON.stringify(bundleLockResult.lock, null, 2) + '\n';
+if (process.argv.includes('--write-lock')) { writeFileSync(BUNDLE_LOCK, bundleLockText); console.log(`[bundle] wrote ${BUNDLE_LOCK}`); process.exit(0); }
+if (!existsSync(BUNDLE_LOCK) || !lockTextMatches(readFileSync(BUNDLE_LOCK, 'utf8'), bundleLockText)) {
+  console.error('[bundle] bundle/package-lock.json does not match pnpm-lock.yaml. Run: node bundle/build.mjs --write-lock, and commit it.');
+  process.exit(1);
+}
+if (process.argv.includes('--check-lock')) { console.log(`[bundle] bundle lock matches pnpm-lock.yaml (${Object.keys(bundleLockResult.lock.packages).length - 1} packages)`); process.exit(0); }
 
 // The native helper (opt-in) is checked FIRST, before anything is cleaned or built: a debug helper (software keys,
 // serves any caller) or a file that does not match its hash list never goes into the package.
@@ -135,6 +153,13 @@ if (existsSync(MANIFESTS_SRC)) {
   cpSync(MANIFESTS_SRC, join(OUT, 'content', 'integrations'), { recursive: true });
 }
 
+// Ship the lockfile connectors install from (npm ci --ignore-scripts; see scripts/connector-locks.mjs). A bundle
+// without it cannot install any connector, so it is also checked below.
+const LOCKS_SRC = join(REPO_ROOT, 'content/connector-locks');
+if (existsSync(LOCKS_SRC)) {
+  cpSync(LOCKS_SRC, join(OUT, 'content', 'connector-locks'), { recursive: true });
+}
+
 // Ship the default setup guides (setup__get_guide, simulation setup S10).
 // The Windows payload is built from this bundle, so it gets them too.
 const GUIDES_SRC = join(REPO_ROOT, 'content/guides');
@@ -173,6 +198,8 @@ for (const [label, indexPath, hint] of [
     `set HAP_PROFILES_SRC or check out hap-profiles next to the gateway (looked in ${PROFILES_SRC})`],
   ['integration manifests', join(OUT, 'content', 'integrations', 'index.json'),
     `expected ${MANIFESTS_SRC} to exist in-repo`],
+  ['connector lockfile', join(OUT, 'content', 'connector-locks', 'package-lock.json'),
+    `expected ${LOCKS_SRC} to exist in-repo (node scripts/connector-locks.mjs writes it)`],
   ['setup guides', join(OUT, 'content', 'guides', '1-interview.md'),
     `expected ${GUIDES_SRC} to exist in-repo`],
 ]) {
@@ -214,17 +241,8 @@ const mcpPkg  = JSON.parse(readFileSync(PKG_JSON.mcp, 'utf8'));
 // already pulls the same package. Declaring both makes npm fetch the
 // manifest twice and resolve two trees for one package, wasting HTTPS
 // round-trips.
-const aggregate = {};
-const corePin = readHapCoreVersionPin(REPO_ROOT) ?? '*';
-for (const [name, ver] of Object.entries({ ...cpPkg.dependencies, ...mcpPkg.dependencies })) {
-  if (name === '@hap/core') {
-    aggregate['@hap/core'] = `npm:@humanagencyp/hap-core@${corePin}`;
-  } else {
-    // Prefer whichever is more specific (last writer wins is fine — both apps
-    // tend to align since pnpm workspace dedupes).
-    aggregate[name] = ver;
-  }
-}
+// Exact versions, from the lock (see top of this file): package.json and package-lock.json agree by construction.
+const aggregate = bundleLockResult.dependencies;
 
 const tpl = JSON.parse(readFileSync(TPL, 'utf8'));
 tpl.version = rootPkg.version ?? '0.0.0';
@@ -237,15 +255,26 @@ tpl.bundledDependencies = Object.keys(aggregate);
 
 writeFileSync(join(OUT, 'package.json'), JSON.stringify(tpl, null, 2) + '\n', 'utf8');
 
+// The lock ships with the bundle (Docker installs from it too); npm ci installs exactly it, with no install scripts.
+const lockForDist = JSON.parse(bundleLockText);
+lockForDist.version = tpl.version;
+lockForDist.packages[''].version = tpl.version;
+writeFileSync(join(OUT, 'package-lock.json'), JSON.stringify(lockForDist, null, 2) + '\n', 'utf8');
+
 // Pre-install the runtime deps so npm pack will include them via
 // bundledDependencies. Skip if the dist already has node_modules from
 // a prior smoke run (idempotent).
 if (!existsSync(join(OUT, 'node_modules'))) {
   console.log('[bundle] installing runtime deps to embed in tarball …');
-  execSync('npm install --omit=dev --no-audit --no-fund', {
+  execSync('npm ci --omit=dev --ignore-scripts --no-audit --no-fund', {
     cwd: OUT,
     stdio: 'inherit',
   });
+}
+const withScripts = unallowedInstallScripts(join(OUT, 'node_modules'), ALLOW_INSTALL_SCRIPTS);
+if (withScripts.length) {
+  console.error(`[bundle] these installed packages run code at install time, which the bundle never allows: ${withScripts.map((p) => `${p.name}@${p.version} (${p.why})`).join(', ')}. Add one to ALLOW_INSTALL_SCRIPTS only after looking at what it does.`);
+  process.exit(1);
 }
 
 console.log(`[bundle] ✓ wrote ${OUT}`);
