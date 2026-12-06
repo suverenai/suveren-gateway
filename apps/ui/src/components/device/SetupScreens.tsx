@@ -12,6 +12,7 @@ import { DeviceScreen, Notice, PrintScope, useDriver } from './DeviceScreen';
 import { RecoverPage } from './RecoverScreens';
 import { AddThisComputer } from './PairingPages';
 import { PT } from '../../lib/pairing-texts';
+import { ACCOUNT_KEY_PARAM } from './StartScreens';
 import { ShellSkeleton } from './NextPageSkeleton';
 import { checkModesOf, passwordChoiceOf } from '../../lib/check-modes';
 import { isMacBrowser, touchIdNoticeOf } from '../../lib/touch-id-notice';
@@ -212,10 +213,12 @@ export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) 
 /**
  * A password gateway whose computer has no device key yet, after the unlock: the person connects it to the account
  * (the set-up of this computer, Connect first), or adds it from a device they have, or uses the master code. The
- * account-key sign-in (today's, inside the page session) stays behind "Sign in with an API key instead" (approved copy B7).
+ * account-key sign-in (today's, inside the page session) has no visible link (2026-12-06): `?account-key` in the address
+ * opens it, for test stacks and support.
  */
 export function NotSetUpScreen() {
-  const [view, setView] = useState<'choose' | 'connect' | 'key' | 'recover' | 'add'>('choose');
+  const wantsKey = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has(ACCOUNT_KEY_PARAM);
+  const [view, setView] = useState<'choose' | 'connect' | 'key' | 'recover' | 'add'>(wantsKey ? 'key' : 'choose');
   if (view === 'connect') return <SetupPage />;
   if (view === 'key') return <LoginPage />;
   if (view === 'recover') return <RecoverPage kind="reset" onBack={() => setView('choose')} />;
@@ -226,7 +229,6 @@ export function NotSetUpScreen() {
       <button className="btn btn-primary btn-full btn-lg" onClick={() => setView('connect')}>{T.connectButton}</button>
       <button className="btn btn-secondary btn-full" onClick={() => setView('add')}>{PT.addComputerLink}</button>
       <button className="btn btn-ghost btn-full" onClick={() => setView('recover')}>{DRAFT.recoverLink}</button>
-      <button className="btn btn-ghost btn-full" onClick={() => setView('key')}>{T.useApiKeyInstead}</button>
     </DeviceScreen>
   );
 }

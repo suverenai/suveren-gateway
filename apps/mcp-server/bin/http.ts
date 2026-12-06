@@ -60,7 +60,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { resolveAsUrl, resolvePinTls, validatePinTlsForUrl } from '../src/lib/as-config';
 import { readMcpPairedAsUrl, writeMcpPairedAsUrl } from '../src/lib/mcp-as-tracker';
-import { setAsBaseUrl } from '../src/lib/receipt-footer';
+import { setAsBaseUrl, addedLinePreview } from '../src/lib/receipt-footer';
 import { VaultKeyControl } from '../src/lib/vault-key-control';
 
 // The secret for /internal/* arrives on a pipe from the supervisor (bundle/server.js), never in the environment.
@@ -749,6 +749,26 @@ app.post('/internal/request-context', internalOnly, async (req: Request, res: Re
     configuredConnectorIds,
   );
   res.json(result);
+});
+
+/**
+ * The line the gateway adds at the end of a message, for the gateway page to show on a proposal whose sealed card context
+ * carries none (a v0.7 mandate has no context). The SAME function that builds the card context's line and appends it at
+ * send (receipt-footer.ts addedLinePreview); the identity wording reads the mandate's signed subject when the mandate is known.
+ * Gateway-internal only, never ticketed. `toolArgs` is the proposal's resolved content.
+ */
+app.post('/internal/added-line-preview', internalOnly, (req: Request, res: Response) => {
+  const { tool, toolArgs, authorizationId } = (req.body ?? {}) as { tool?: unknown; toolArgs?: unknown; authorizationId?: unknown };
+  if (typeof tool !== 'string' || !tool || typeof toolArgs !== 'object' || toolArgs === null || Array.isArray(toolArgs)) {
+    res.status(400).json({ error: 'Missing tool or toolArgs' });
+    return;
+  }
+  const found = integrationManager.getAllTools().find((t) => t.namespacedName === tool);
+  if (!found) { res.json({ addedLine: null }); return; }
+  const auth = typeof authorizationId === 'string' && authorizationId
+    ? state.cache.getAllAuthorizations().find((a) => a.authorizationId === authorizationId)
+    : undefined;
+  res.json({ addedLine: addedLinePreview(found, toolArgs as Record<string, unknown>, auth?.subjects?.[0]) });
 });
 
 // ─── Integration management endpoints ──────────────────────────────────────

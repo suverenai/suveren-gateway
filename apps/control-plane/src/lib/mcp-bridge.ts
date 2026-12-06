@@ -709,6 +709,27 @@ export async function getToolRequestContext(data: {
 }
 
 /**
+ * The line the gateway adds at the end of a message, as the MCP server's own function builds it
+ * (the same one the send uses), or null when none applies. Gateway-internal only.
+ */
+export async function getAddedLinePreview(data: {
+  tool: string;
+  toolArgs: Record<string, unknown>;
+  authorizationId?: string;
+}): Promise<{ field: string; text: string } | null> {
+  const res = await fetch(`${MCP_BASE}/internal/added-line-preview`, {
+    method: 'POST',
+    headers: internalHeaders(),
+    body: JSON.stringify(data),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) throw new Error(`MCP added-line-preview failed: ${res.status}`);
+  const body = await res.json() as { addedLine?: { field?: unknown; text?: unknown } | null };
+  const l = body.addedLine;
+  return l && typeof l.field === 'string' && typeof l.text === 'string' ? { field: l.field, text: l.text } : null;
+}
+
+/**
  * UI spec §15.2 — the approval/ticket card's attachment preview. `ref` is
  * the connector/kind/id/sha256 ALREADY found on the proposal/ticket's own
  * sealed meta (see attachment-preview-types.ts's `findSealedAttachment`) —

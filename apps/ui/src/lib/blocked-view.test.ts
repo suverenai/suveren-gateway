@@ -276,6 +276,13 @@ describe('card wording (UI spec §18.4)', () => {
     expect(reasonLead(base({ kind: 'scope' }))).toBe('Outside your mandate:');
     expect(reasonLead(base({ kind: 'bound' }))).toBe('Above your limit:');
   });
+  it('an action no limit covers (by its refusal code, any tool) gets its own lead, sentence and advice', () => {
+    const r = base({ kind: 'bound', code: 'UNGOVERNED_ACTION_TYPE', tool: 'made_up__frobnicate', detail: 'Refused locally by the Gatekeeper.' });
+    expect(reasonLead(r)).toBe('No limit for this action:');
+    const v = blockedView(r);
+    expect(v.sentence).toBe('this mandate does not allow it.');
+    expect(v.whatYouCanDo).toContain('grant a new mandate that sets a limit for it');
+  });
   it('refusedByLine says who refused, always "before anything ran"', () => {
     expect(refusedByLine({})).toBe('Refused by this gateway before anything ran.');
     expect(refusedByLine({ who: 'authority-server' })).toBe('Refused by the Authority Server before anything ran.');

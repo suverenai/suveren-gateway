@@ -1975,6 +1975,15 @@ class SPClient {
     return res.json();
   }
 
+  /** The line the gateway adds at the end of the message, from the gateway's own function (control-plane GET /proposal-status/:id/added-line). */
+  async getProposalAddedLine(id: string): Promise<{ field: string; text: string } | null> {
+    const res = await this.fetch(`/proposal-status/${encodeURIComponent(id)}/added-line`);
+    if (!res.ok) throw new Error(`Failed to fetch the added line: ${res.status}`);
+    const body = await res.json() as { addedLine?: { field?: unknown; text?: unknown } | null };
+    const l = body.addedLine;
+    return l && typeof l.field === 'string' && typeof l.text === 'string' ? { field: l.field, text: l.text } : null;
+  }
+
   /**
    * AU10 — the Request + History blocks for a pending proposal. Same
    * gateway-internal-only path as `getProposalPreview`.

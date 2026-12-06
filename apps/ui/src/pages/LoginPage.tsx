@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { ResetGatewayPanel } from '../components/device/ResetGatewayPanel';
 import { TopNav } from '../components/TopNav';
@@ -7,11 +7,25 @@ import { SimulationBanner } from '../components/SimulationBanner';
 import { HumanOnlyNote } from '../components/HumanOnlyNote';
 import { isAutomatedBrowser, AUTOMATION_REFUSAL } from '@suveren/approval-card/lib/automation';
 import { DifferentAccountError, type DifferentAccountSummary } from '../lib/sp-client';
+import { deviceClient } from '../lib/device-client';
+
+/** The sign-in dialog's text when the gateway holds another account's data (approved wording). */
+export function differentAccountText(storedLogins: number, passwordSet: boolean): string {
+  const head = `This gateway already holds data for another account (${storedLogins} stored login${storedLogins === 1 ? '' : 's'}). To use it for someone else, `;
+  return passwordSet
+    ? `${head}choose \u201CStart over for someone else\u201D below.`
+    : `${head}start over in a terminal on this computer: \`suveren-gateway reset-data\`.`;
+}
 
 export function LoginPage() {
   const [apiKey, setApiKey] = useState('');
   const { login, isLoading, error, clearError } = useAuth();
   const [wipeWarning, setWipeWarning] = useState<DifferentAccountSummary | null>(null);
+  const [passwordSet, setPasswordSet] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!wipeWarning) return;
+    void deviceClient.passwordStatus().then(r => setPasswordSet(r.ok ? r.data.passwordSet : false));
+  }, [wipeWarning]);
 
   // Automation that announces itself may not sign in (defense in depth — see lib/automation.ts).
   const automated = isAutomatedBrowser();
@@ -27,6 +41,7 @@ export function LoginPage() {
       await login(apiKey);
     } catch (e) {
       if (e instanceof DifferentAccountError) {
+        clearError();
         setWipeWarning(e.summary);
         return;
       }
@@ -157,10 +172,8 @@ export function LoginPage() {
             <h3 id="wipe-warning-title" className="card-title" style={{ marginBottom: '0.5rem' }}>
               Sign in with a different account?
             </h3>
-            <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
-              This gateway already holds data for another account
-              ({wipeWarning.credentialCount} stored login{wipeWarning.credentialCount === 1 ? '' : 's'}).
-              To use it for someone else, choose &ldquo;Start over for someone else&rdquo; below.
+            <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }} data-testid="wipe-warning-text">
+              {passwordSet === null ? '' : differentAccountText(wipeWarning.credentialCount, passwordSet).split('`').map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}
             </p>
             <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
               <button

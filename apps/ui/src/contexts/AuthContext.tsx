@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { setAsHost } from '@suveren/approval-card/lib/as-host';
-import { spClient, deviceDecisionsFromHealth, SESSION_GONE_EVENT, sessionEvents, type SessionGoneDetail, type SPUser, type SPGroup, type GroupMember, type PendingJoinRequest } from '../lib/sp-client';
+import { spClient, DifferentAccountError, deviceDecisionsFromHealth, SESSION_GONE_EVENT, sessionEvents, type SessionGoneDetail, type SPUser, type SPGroup, type GroupMember, type PendingJoinRequest } from '../lib/sp-client';
 import { deviceClient } from '../lib/device-client';
 import { accessFromProbe, LEGACY, sessionLockedText, RESTARTED_OR_ENDED, type Access, type AccessState } from '../lib/access';
 
@@ -240,7 +240,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       spClient.clearApiKey();
       hasApiKey.current = false;
-      setError(e instanceof Error ? e.message : 'Login failed');
+      // The different-account refusal has its own dialog; its internal code never goes into the page's error line.
+      if (!(e instanceof DifferentAccountError)) setError(e instanceof Error ? e.message : 'Login failed');
       throw e;
     } finally {
       setIsLoading(false);

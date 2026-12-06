@@ -7,7 +7,7 @@
  * as every other hook in this codebase.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { decryptProposalArgs, openProposalArgs, missingRecipients, contentHashForDecision, decisionButtonsVisible, noteRecipients } from './use-proposal-content';
+import { resolveAddedLine, decryptProposalArgs, openProposalArgs, missingRecipients, contentHashForDecision, decisionButtonsVisible, noteRecipients } from './use-proposal-content';
 import { computeContentHashBrowser } from './content-hash';
 import type { Proposal } from '../types';
 import { configureApprovalHost, type ApprovalHost } from '../host';
@@ -204,5 +204,28 @@ describe('plain toolArgs beside sealed content (H1: a server that shows one thin
 
   it('a legacy row (no sealed content) still uses its plain toolArgs', async () => {
     expect(await openProposalArgs({ toolArgs: { to: 'x@example.com' }, content: undefined })).toEqual({ args: { to: 'x@example.com' }, mismatch: false });
+  });
+});
+
+describe('resolveAddedLine: the card shows the line for every mandate version', () => {
+  const LINE = { field: 'memo', text: '-- Sent by an AI agent via Suveren. Ticket: https://as.example.test/t/(number after approval)' };
+  it('a v0.7-style proposal (sealed, no context) still shows the line the gateway reports', async () => {
+    const opened = await openProposalArgs({ content: { v: 1, alg: 'x', ciphertext: 'c', keys: {}, hash: 'h' } as never }, async () => ({ plaintext: '{"memo":"Hello"}' }));
+    expect(opened.addedLine).toBeNull();
+    const asked: string[] = [];
+    const line = await resolveAddedLine({ id: 'prop-7' }, opened.addedLine, async (id) => { asked.push(id); return LINE; });
+    expect(line).toEqual(LINE);
+    expect(asked).toEqual(['prop-7']);
+  });
+  it('a line already in the sealed context wins; the gateway is not asked', async () => {
+    const load = vi.fn(async () => LINE);
+    expect(await resolveAddedLine({ id: 'p' }, { field: 'memo', text: 'from context' }, load)).toEqual({ field: 'memo', text: 'from context' });
+    expect(load).not.toHaveBeenCalled();
+  });
+  it('no line when the gateway has none, cannot be asked, or answers badly', async () => {
+    expect(await resolveAddedLine({ id: 'p' }, null, async () => null)).toBeNull();
+    expect(await resolveAddedLine({ id: 'p' }, null, async () => { throw new Error('down'); })).toBeNull();
+    expect(await resolveAddedLine({ id: 'p' }, null, async () => ({ field: '', text: 'x' }))).toBeNull();
+    expect(await resolveAddedLine({}, null, async () => LINE)).toBeNull();
   });
 });

@@ -85,8 +85,6 @@ const T_BASE = liveTexts({
   unlockButton: 'Unlock', // 14
   /** The button after a failed device sign-in (approved 2026-11-30, B8). */
   unlockRetry: 'Try again',
-  /** The account-key sign-in behind Connect, on a gateway with a password but no device key yet (approved 2026-11-30, B7; the same words as suveren.ai). */
-  useApiKeyInstead: 'Sign in with an API key instead',
   unlockSigningIn: 'Signing in to your account...', // 16
   unlockTouchButton: 'Unlock with Touch ID', // 18
   unlockOr: 'or', // 19

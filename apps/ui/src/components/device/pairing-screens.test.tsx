@@ -184,14 +184,29 @@ describe('where "Add this computer" is offered', () => {
     activeGroup: null, activeDomain: '', groups: [], setActiveContext: () => {}, refreshGroups: async () => {},
   });
 
-  it('on the screen of a computer that is not set up: Connect first, then add this computer, the master code, and the API key last (B7)', () => {
+  it('on the screen of a computer that is not set up: Connect first, then add this computer, the master code, and no API key link (2026-12-06)', () => {
     const h = renderToStaticMarkup(<MemoryRouter><AuthContext.Provider value={auth()}><NotSetUpScreen /></AuthContext.Provider></MemoryRouter>);
     const t = text(h);
     expect(t).toContain(PT.addComputerLink);
     expect(h).toMatch(/class="btn btn-primary btn-full btn-lg"[^>]*>Connect</);
     expect(h.indexOf('>Connect<')).toBeLessThan(h.indexOf(PT.addComputerLink));
-    expect(h.indexOf(PT.addComputerLink)).toBeLessThan(h.indexOf('Sign in with an API key instead'));
+    expect(t).not.toContain('API key');
     expect(t).not.toContain('Sign In');
+  });
+});
+
+describe('the account-key sign-in has no link, only the address', () => {
+  const auth = () => ({ user: null, access: 'password', deviceKeysSwitch: true, passwordSet: true, pageSessionOpen: true, sessionEnd: null,
+    refreshAccess: async () => ({ access: 'password', switchOn: true, passwordSet: true }), openPageSession: () => {}, adoptSessionUser: async () => true, clearSessionEnd: () => {},
+    mode: 'personal', group: null, domain: '', groupId: null, activeTeam: null, activeMembership: null, pendingRequest: null,
+    isLoading: false, error: '', login: async () => {}, logout: async () => {}, clearError: () => {}, handleSessionLocked: () => {},
+    activeGroup: null, activeDomain: '', groups: [], setActiveContext: () => {}, refreshGroups: async () => {} }) as never;
+  it('?account-key opens the key form on a computer that is not set up', () => {
+    vi.stubGlobal('window', { location: { search: '?account-key' } });
+    try {
+      const h = renderToStaticMarkup(<MemoryRouter><AuthContext.Provider value={auth()}><NotSetUpScreen /></AuthContext.Provider></MemoryRouter>);
+      expect(h).toContain('hap_sk_');
+    } finally { vi.unstubAllGlobals(); }
   });
 });
 

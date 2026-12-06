@@ -99,10 +99,12 @@ export function StartPage() {
     <DeviceScreen title={DRAFT.startTitle}>
       <p>{DRAFT.startWhy}</p>
       <p>{T.connectHow}</p>
-      {(carriedClaim() === '' || !!st.error) && (<label>
-        Setup code
-        <input className="input" value={claim} onChange={e => setClaim(e.target.value)} autoComplete="off" spellCheck={false} />
-      </label>)}
+      {(carriedClaim() === '' || !!st.error) && (
+        <div className="form-group">
+          <label className="form-label" htmlFor="start-setup-code">Setup code</label>
+          <input id="start-setup-code" className="form-input" value={claim} onChange={e => setClaim(e.target.value)} autoComplete="off" spellCheck={false} />
+        </div>
+      )}
       {st.error && <Notice kind="error">{st.error}</Notice>}
       <button className="btn btn-primary btn-full btn-lg" onClick={() => void connect()} disabled={st.busy}>{T.connectButton}</button>
       {/* No account-key link here (approved copy B6): this page is offered only on a pristine vault (vault.isPristine:

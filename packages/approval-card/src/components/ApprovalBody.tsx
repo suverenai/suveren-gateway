@@ -142,7 +142,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
   // PE1 — decrypt this proposal's sealed toolArgs (or pass a legacy row's
   // plain ones through). `content.toolArgs` is null while loading AND when
   // this device has no key wrap for it — the two are told apart by `loading`.
-  const content = useProposalContent(proposal);
+  const content = useProposalContent(proposal, { askForAddedLine: true });
   const readable = content.toolArgs !== null;
   // UI spec §15.2 — "attachment from an allowed source" (computed, always
   // true once a card exists at all — see attachmentCheckEntries' doc
