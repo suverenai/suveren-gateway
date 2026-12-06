@@ -20,7 +20,7 @@
  * marks when it ISSUES the ticket — before the action runs).
  */
 import { Router, type Request, type Response } from 'express';
-import { getToolPreview, getToolRequestContext, getAttachmentPreview } from '../lib/mcp-bridge';
+import { getToolPreview, getToolRequestContext, getAttachmentPreview, getAddedLinePreview } from '../lib/mcp-bridge';
 import { findSealedAttachment } from '../lib/attachment-preview-types';
 import { decryptProposalContent, type ProposalContentWire } from '../lib/content-crypto';
 import { loadOrGenerateKeyPair } from '../lib/e2e-key-manager';
@@ -38,6 +38,7 @@ const AS_FETCH_TIMEOUT_MS = 10_000;
 
 interface ProposalForPreview {
   tool: string;
+  authorizationId?: string;
   /** Present only on a legacy (pre-encryption) row. */
   toolArgs?: Record<string, unknown>;
   /** PE1 — present iff `toolArgs` is absent. */
@@ -55,7 +56,7 @@ async function resolveProposalToolArgsForRoute(
   lockAsTlsMismatch: () => void,
   proposalId: string,
   res: Response,
-): Promise<{ tool: string; toolArgs: Record<string, unknown> } | undefined> {
+): Promise<{ tool: string; toolArgs: Record<string, unknown>; authorizationId?: string } | undefined> {
   const cookie = vault.getSpCookie();
   if (!cookie) {
     res.status(401).json({ error: 'No Authority Server session — sign in to preview this proposal.' });
@@ -105,14 +106,14 @@ async function resolveProposalToolArgsForRoute(
   // proposal was made (no key wrap for this user) cannot preview it —
   // answered as `unavailable`, same shape as a connector that refused.
   if (proposal.toolArgs) {
-    return { tool: proposal.tool, toolArgs: proposal.toolArgs };
+    return { tool: proposal.tool, toolArgs: proposal.toolArgs, authorizationId: proposal.authorizationId };
   }
   if (proposal.content) {
     try {
       const kp = await loadOrGenerateKeyPair(vault);
       const me = vault.getSessionUser();
       const plaintext = await decryptProposalContent(proposal.content, me?.id ?? '', kp.privateKey, me?.did);
-      return { tool: proposal.tool, toolArgs: JSON.parse(plaintext) as Record<string, unknown> };
+      return { tool: proposal.tool, toolArgs: JSON.parse(plaintext) as Record<string, unknown>, authorizationId: proposal.authorizationId };
     } catch (err) {
       res.json({ status: 'unavailable', reason: 'connector_error', message: `Could not decrypt this proposal's content on this device: ${err instanceof Error ? err.message : String(err)}` } satisfies PreviewResponse);
       return undefined;
@@ -186,6 +187,21 @@ export function createProposalStatusRouter(
     try {
       const result: RequestContextResult = await getToolRequestContext({ tool: resolved.tool, toolArgs: resolved.toolArgs });
       res.json(result);
+    } catch (err) {
+      res.status(502).json({ error: `MCP server unavailable: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  });
+
+  /**
+   * The line the gateway adds at the end of the message, for a proposal whose sealed card context has none
+   * (a v0.7 mandate): built by the MCP server's own function, the same one the send uses. `{ addedLine: null }` when none applies.
+   */
+  router.get('/:id/added-line', async (req: Request, res: Response) => {
+    const resolved = await resolveProposalToolArgsForRoute(spUrl, vault, dataDir, lockAsTlsMismatch, req.params.id, res);
+    if (!resolved) return;
+    try {
+      const addedLine = await getAddedLinePreview({ tool: resolved.tool, toolArgs: resolved.toolArgs, ...(resolved.authorizationId ? { authorizationId: resolved.authorizationId } : {}) });
+      res.json({ addedLine });
     } catch (err) {
       res.status(502).json({ error: `MCP server unavailable: ${err instanceof Error ? err.message : String(err)}` });
     }

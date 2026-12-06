@@ -67,7 +67,8 @@
         "staticExecution": {
           "action_type": "archive"
         },
-        "actionLabel": "Record archived"
+        "actionLabel": "Record archived",
+        "preview": { "tool": "get_record", "args": { "id": "id" } }
       },
       "update_record": {
         "summary": "Change record[: {title|short}]",
@@ -82,7 +83,8 @@
         "staticExecution": {
           "action_type": "delete"
         },
-        "actionLabel": "Record deleted"
+        "actionLabel": "Record deleted",
+        "preview": { "tool": "get_record", "args": { "id": "id" } }
       }
     }
   },

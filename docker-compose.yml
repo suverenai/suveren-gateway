@@ -4,13 +4,17 @@ services:
     ports:
       # Published on the host's loopback only: the agent port lets whoever
       # connects act under the signed-in person's mandates. To reach it from
-      # other machines, change 127.0.0.1 AND set SUVEREN_MCP_TOKEN below.
+      # other machines, change 127.0.0.1 (the token below is always required).
       - "127.0.0.1:${SUVEREN_UI_PORT:-7400}:3000"
       - "127.0.0.1:${SUVEREN_MCP_PORT:-7430}:3030"
     volumes:
       - ${HOME}/.suveren:/app/data
     environment:
       - SUVEREN_AS_URL=https://www.suveren.ai
+      # Required: whoever connects to the agent port acts under the signed-in person's mandates, and every other
+      # container on a shared Docker network could reach it. Use a long random value, e.g. `openssl rand -hex 32`,
+      # and give the same value to the AI assistant (Authorization: Bearer <token>).
+      - SUVEREN_MCP_TOKEN=${SUVEREN_MCP_TOKEN:?set SUVEREN_MCP_TOKEN to a long random value}
       # The host port AI assistants use (the container itself binds 3030) —
       # shown in the UI's "connect your assistant" snippet.
       - SUVEREN_MCP_PUBLIC_PORT=${SUVEREN_MCP_PORT:-7430}
@@ -18,5 +22,10 @@ services:
       # guard). Reaching it under a name (a reverse proxy, mybox.local)?
       # List that name here, comma-separated, without port.
       # - SUVEREN_ALLOWED_HOSTS=mybox.local
-    network_mode: bridge
+    # Its own network, not the shared default bridge: other containers on this host cannot reach it.
+    networks:
+      - suveren
     restart: unless-stopped
+
+networks:
+  suveren: {}

@@ -18,11 +18,12 @@ import { useEffect, useState } from 'react';
 import type { Proposal } from '../types';
 import { hostData, type SealedWire } from '../host';
 import { computeContentHashBrowser } from './content-hash';
+import { addedLineOf, type AddedLine } from './added-line';
 
 /** Opens a sealed payload with this device's own key; rejects when this device has no wrap for it. */
-export type SealedDecryptor = (wire: SealedWire) => Promise<{ plaintext: string }>;
+export type SealedDecryptor = (wire: SealedWire) => Promise<{ plaintext: string; context?: unknown }>;
 
-export type ProposalForContent = Pick<Proposal, 'toolArgs' | 'content'>;
+export type ProposalForContent = Pick<Proposal, 'toolArgs' | 'content'> & { id?: string };
 
 export interface ProposalContentState {
   /** Resolved toolArgs, or null while loading or when this device cannot decrypt it. */
@@ -34,6 +35,8 @@ export interface ProposalContentState {
   mismatch: boolean;
   /** True once decryption has settled and failed (sealed, not loading, toolArgs null). */
   undecryptable: boolean;
+  /** The line the gateway adds at the end of the message text, from the sealed card context (null: none, or not readable). */
+  addedLine: AddedLine | null;
 }
 
 /**
@@ -55,6 +58,8 @@ export interface OpenedArgs {
   args: Record<string, unknown> | null;
   /** The row carries sealed content AND plain `toolArgs`, and they are not the same arguments. Nothing is shown or decided. */
   mismatch: boolean;
+  /** The added line from the opened card context, only when it names a text field these arguments carry. */
+  addedLine?: AddedLine | null;
 }
 
 /**
@@ -68,8 +73,11 @@ export async function openProposalArgs(
 ): Promise<OpenedArgs> {
   if (!proposal.content) return { args: proposal.toolArgs ?? null, mismatch: false };
   let opened: Record<string, unknown> | null = null;
+  let context: unknown;
   try {
-    const { plaintext } = await decrypt(proposal.content);
+    const result = await decrypt(proposal.content);
+    const { plaintext } = result;
+    context = result.context;
     const parsed = JSON.parse(plaintext);
     if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) opened = parsed as Record<string, unknown>;
   } catch {
@@ -79,7 +87,7 @@ export async function openProposalArgs(
   if (proposal.toolArgs && (await computeContentHashBrowser('jcs', proposal.toolArgs)) !== (await computeContentHashBrowser('jcs', opened))) {
     return { args: null, mismatch: true };
   }
-  return { args: opened, mismatch: false };
+  return { args: opened, mismatch: false, addedLine: addedLineOf(context, opened) };
 }
 
 /**
@@ -186,22 +194,51 @@ export function useDecryptedNote(by: NoteCarrier | null | undefined): string | n
   return note;
 }
 
-const INITIAL: ProposalContentState = { toolArgs: null, loading: false, sealed: false, undecryptable: false, mismatch: false };
+/** Asks the gateway for the added line of one proposal; null when none applies. */
+export type AddedLineLoader = (proposalId: string) => Promise<AddedLine | null>;
 
-export function useProposalContent(proposal: ProposalForContent): ProposalContentState {
+/**
+ * The line to show under the message text. The sealed card context carries it for a v0.8 mandate with a device chain; every other
+ * proposal (a v0.7 mandate has no context) asks the gateway, whose function is the one the send appends the line with. A host that
+ * cannot ask (a phone) or an answer that is not a line shows none. Never a guess made here.
+ */
+export async function resolveAddedLine(
+  proposal: ProposalForContent,
+  fromContext: AddedLine | null | undefined,
+  load: AddedLineLoader | undefined = hostData().getProposalAddedLine?.bind(hostData()),
+): Promise<AddedLine | null> {
+  if (fromContext) return fromContext;
+  if (!load || !proposal.id) return null;
+  try {
+    const l = await load(proposal.id);
+    return l && typeof l.field === 'string' && l.field !== '' && typeof l.text === 'string' && l.text !== '' && l.text.length <= 2000 ? { field: l.field, text: l.text } : null;
+  } catch {
+    return null;
+  }
+}
+
+const INITIAL: ProposalContentState = { toolArgs: null, loading: false, sealed: false, undecryptable: false, mismatch: false, addedLine: null };
+
+/** `askForAddedLine`: ask the gateway for the added line when the sealed context has none. Only the full card shows it; lists and headlines do not ask. */
+export function useProposalContent(proposal: ProposalForContent, opts: { askForAddedLine?: boolean } = {}): ProposalContentState {
   const [state, setState] = useState<ProposalContentState>(INITIAL);
 
   useEffect(() => {
     let live = true;
     if (!proposal.content) {
-      setState({ toolArgs: proposal.toolArgs ?? null, loading: false, sealed: false, undecryptable: false, mismatch: false });
-      return;
+      setState({ toolArgs: proposal.toolArgs ?? null, loading: false, sealed: false, undecryptable: false, mismatch: false, addedLine: null });
+      if (proposal.toolArgs && opts.askForAddedLine) void resolveAddedLine(proposal, null).then(l => { if (live && l) setState(st => ({ ...st, addedLine: l })); });
+      return () => { live = false; };
     }
-    setState({ toolArgs: null, loading: true, sealed: true, undecryptable: false, mismatch: false });
+    setState({ toolArgs: null, loading: true, sealed: true, undecryptable: false, mismatch: false, addedLine: null });
     (async () => {
-      const { args, mismatch } = await openProposalArgs(proposal);
+      const { args, mismatch, addedLine } = await openProposalArgs(proposal);
       if (!live) return;
-      setState({ toolArgs: args, loading: false, sealed: true, undecryptable: args === null && !mismatch, mismatch });
+      setState({ toolArgs: args, loading: false, sealed: true, undecryptable: args === null && !mismatch, mismatch, addedLine: addedLine ?? null });
+      if (args && !addedLine && opts.askForAddedLine) {
+        const l = await resolveAddedLine(proposal, null);
+        if (live && l) setState(st => ({ ...st, addedLine: l }));
+      }
     })();
     return () => { live = false; };
     // Re-run exactly when the sealed payload (or the legacy field) actually

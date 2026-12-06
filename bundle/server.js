@@ -15,6 +15,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'no
 import { resolveCaFile, resolveProxyUrl, resolveSimulation, resolveDeviceKeysWithReason, saveFreshDeviceKeys } from './lib/config.mjs';
 import { readPolicy, isPolicyLocked } from './lib/policy.mjs';
 import { unsupportedNodeReason } from './lib/node-version.mjs';
+import { applyPendingReset } from './lib/reset-pending.mjs';
 import { resolveInstallSettings } from './lib/install-settings.mjs';
 
 // Docker and the login service start this file directly, not through the CLI,
@@ -77,6 +78,8 @@ try {
   process.exit(1);
 }
 const DATA_DIR = INSTALL.dataDir;
+// A reset the person confirmed on the page waits as a marker: the data is moved aside now, before anything opens a file.
+applyPendingReset(DATA_DIR);
 
 // Device keys for this run (see resolveDeviceKeys in lib/config.mjs). A new gateway starts with them on; that
 // choice is saved now, before the vault file exists, so the next start keeps it.
@@ -213,8 +216,10 @@ const env = {
   SUVEREN_MANIFESTS_DIR: MANIFESTS_DIR,
   SUVEREN_PROFILES_DIR: PROFILES_DIR,
   SUVEREN_BUILTIN_GUIDES_DIR: BUILTIN_GUIDES_DIR,
-  // Single shared internal secret so CP↔MCP authenticate the bridge.
-  SUVEREN_INTERNAL_SECRET: process.env.SUVEREN_INTERNAL_SECRET ?? randomHex(32),
+  // The shared CP↔MCP secret is NOT in this environment: it goes to each child over a pipe on file
+  // descriptor 3 (below), so it is on no command line and in no environment a process listing can show.
+  // The child is only told that a secret waits there.
+  SUVEREN_INTERNAL_SECRET_FD: '3',
   // Simulation mode — IT policy (see lib/policy.mjs) wins UNCONDITIONALLY,
   // ahead of even an explicit env var: that is what "locked" means. Below
   // that: an explicit env var (set directly, or by `start --simulation`
@@ -237,20 +242,28 @@ const env = {
   ...(process.argv.includes('--autostart') ? { SUVEREN_AUTOSTART: '1' } : {}),
 };
 
-const cp = spawn(
-  process.execPath,
-  [join(__dirname, 'dist', 'control-plane', 'index.mjs')],
-  // windowsHide: on Windows 11 ARM (x64 emulation) these children otherwise got
-  // their own visible console windows even under a hidden parent — seen in CI
-  // and in a real ARM VM. No effect on macOS/Linux; output still goes to stdio.
-  { env, stdio: 'inherit', windowsHide: true },
-);
+// One secret for both children. An operator may name one (the smoke tests call /internal from outside and
+// need to know it); it still travels by pipe, and the children's environment never carries it.
+const INTERNAL_SECRET = process.env.SUVEREN_INTERNAL_SECRET || randomHex(32);
+delete env.SUVEREN_INTERNAL_SECRET;
 
-const mcp = spawn(
-  process.execPath,
-  [join(__dirname, 'dist', 'mcp-server', 'http.mjs')],
-  { env, stdio: 'inherit', windowsHide: true },
-);
+/** Start a child with the secret on a pipe at fd 3, then close the pipe. */
+function spawnWithSecret(script) {
+  const child = spawn(
+    process.execPath,
+    [script],
+    // windowsHide: on Windows 11 ARM (x64 emulation) these children otherwise got
+    // their own visible console windows even under a hidden parent — seen in CI
+    // and in a real ARM VM. No effect on macOS/Linux; output still goes to stdio.
+    { env, stdio: ['inherit', 'inherit', 'inherit', 'pipe'], windowsHide: true },
+  );
+  child.stdio[3].on('error', () => {}); // a child that died before reading is handled by its exit event
+  child.stdio[3].end(INTERNAL_SECRET);
+  return child;
+}
+
+const cp = spawnWithSecret(join(__dirname, 'dist', 'control-plane', 'index.mjs'));
+const mcp = spawnWithSecret(join(__dirname, 'dist', 'mcp-server', 'http.mjs'));
 
 const children = [
   { name: 'control-plane', proc: cp },

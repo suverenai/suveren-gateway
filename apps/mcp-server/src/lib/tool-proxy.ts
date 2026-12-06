@@ -13,17 +13,17 @@ import type { IntegrationManager, DiscoveredTool } from './integration-manager';
 import type { SharedState, EnrichedAuthorization } from './shared-state';
 import { lockedNoticeNow } from './locked-notice-now';
 import type { DenialReason, DenialKind } from './denial-log';
-import { SPReceiptError, SPProposalError } from './sp-client';
+import { SPReceiptError, SPProposalError, asRetryLaterMessage } from './sp-client';
 import { isCommitmentDowngrade, AsKeyMismatchError } from './attestation-cache';
 import { ArchiveWriteError } from './receipt-archive';
-import { appendVerificationFooter, shouldAttachFooter, stripOwnTrailingFooter, markLikeLine, markLikeLineRefusalText } from './receipt-footer';
+import { appendVerificationFooter, shouldAttachFooter, stripOwnTrailingFooter, markLikeLine, markLikeLineRefusalText, messageTextProblem, trimMessageText, addedLinePreview } from './receipt-footer';
 import { computeContentBinding, attachTicketId } from './content-binding';
 import { unclassifiedArgs, sealedArgsRefusalText } from './sealed-args';
 import { hashToolArgs } from './execution-journal';
 import { computeSubmissionPreviewHash, failedBlockingChecks, getToolDisplayHints } from './preview';
 import { GATEWAY_VERSION } from './client-version';
 import { blockingRefusalReason } from './checks';
-import { stripSourceLink } from './request-context';
+import { stripSourceLink, createdRecordsOf } from './request-context';
 import { candidatesAllowingAttachments, isAttachmentSourceAllowed, attachmentSourcesField, attachmentSourcesValue } from './attachment-policy';
 import {
   resolveAttachmentsAndInserts,
@@ -39,6 +39,8 @@ import { wireExecutionContext as hapWireExecutionContext, checkExecutionValues, 
 import { notifyControlPlane } from './cp-notify';
 import { resolveWhoLabel } from './who-label';
 import { encodeOutgoingArgs } from './arg-encoding';
+import { checkAddressArgs, addressRefusalText } from './address-safety';
+import { completeMappingArgs, injectComputedArgs, mappingRefusalText, MappingRefusal } from './time-mapping';
 import { normalizeIncomingArgs } from './arg-normalization';
 import { selectAuthorization } from './scope-specificity';
 import { coerceDeclaredNumericFields } from './numeric-execution';
@@ -68,8 +70,6 @@ import {
 import { getProfile, listProfiles, ContentBindingError, boundActionTypes } from '@hap/core';
 import { readRefusal } from '@hap/core/refusal';
 import { unmetForAction, atLeastOneExecutionRefusal } from '@hap/core/scope-rules';
-import { readFile } from 'node:fs/promises';
-import { extname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { isSimulationMode, manifestIsSimulated } from './simulation-mode';
 import { getManifest } from './manifest-loader';
@@ -84,43 +84,6 @@ function cardNameOf(tool: DiscoveredTool): string | undefined {
 /** A document kind by the name the mandate form shows ("Saved files"), from its connector's manifest. */
 function sourceTitleOf(connector: string, kind: string): string {
   return sourceTitle(kind, getManifest(connector)?.documents?.[kind]);
-}
-
-const IMAGE_MIME: Record<string, string> = {
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.png': 'image/png',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.svg': 'image/svg+xml',
-  '.avif': 'image/avif',
-};
-
-// Cap preview payload: proposals are stored in Redis and fetched on every
-// thread poll. 1 MB file → ~1.3 MB base64. Larger files skip the preview
-// and the card just shows the path as text.
-const MAX_PREVIEW_BYTES = 1 * 1024 * 1024;
-
-/**
- * If the tool call passes a local image path, read the file and attach a
- * data-URL preview to toolArgs so the review card can render it. The actual
- * tool execution still uses the original imagePath (downstream MCP reads the
- * file at execute time). The _imagePreview key is informational only and is
- * ignored by the downstream tool's zod schema.
- */
-async function attachImagePreview(args: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const imagePath = typeof args.imagePath === 'string' ? args.imagePath : null;
-  if (!imagePath) return args;
-  if (args._imagePreview) return args; // already attached
-  try {
-    const mime = IMAGE_MIME[extname(imagePath).toLowerCase()];
-    if (!mime) return args;
-    const buf = await readFile(imagePath);
-    if (buf.byteLength > MAX_PREVIEW_BYTES) return args; // don't bloat proposals
-    return { ...args, _imagePreview: `data:${mime};base64,${buf.toString('base64')}` };
-  } catch {
-    return args; // file unreadable — show path only
-  }
 }
 
 /**
@@ -156,7 +119,11 @@ function unreadableReadersNote(readers: Array<{ did: string; code: string }> | u
 function cardContextOf(
   integrationManager: IntegrationManager,
   tool: { integrationId: string; originalName: string; gating?: { executionMapping?: unknown; staticExecution?: unknown } | null },
-): { display: unknown; execution_mapping: unknown; static_execution: unknown; linked_record: unknown; gateway_version: string } | undefined {
+  addedLine?: { field: string; text: string } | null,
+  /** The clock the gateway mapped the call at: a phone rebuilds a clock-dependent field (days ahead) at the same instant. */
+  submittedAtMs?: number,
+  completedArgs?: Record<string, unknown>,
+): { display: unknown; execution_mapping: unknown; static_execution: unknown; linked_record: unknown; gateway_version: string; added_line?: { field: string; text: string }; submitted_at_ms?: number; completed_args?: Record<string, unknown> } | undefined {
   // The context is optional (the Authority Server may drop it; the card then says so): reading a connector's display
   // rules must never stop a proposal from being filed.
   try {
@@ -168,6 +135,10 @@ function cardContextOf(
       static_execution: tool.gating?.staticExecution ?? {},
       linked_record: null,
       gateway_version: GATEWAY_VERSION,
+      ...(submittedAtMs !== undefined ? { submitted_at_ms: submittedAtMs } : {}),
+      ...(completedArgs && Object.keys(completedArgs).length > 0 ? { completed_args: completedArgs } : {}),
+      // The line the gateway adds at the end of the message text (receipt-footer.ts addedLinePreview), so a phone shows it too. Optional.
+      ...(addedLine ? { added_line: addedLine } : {}),
     };
   } catch {
     return undefined;
@@ -177,8 +148,11 @@ function cardContextOf(
 function cardContextArg(
   integrationManager: IntegrationManager,
   tool: { integrationId: string; originalName: string; gating?: { executionMapping?: unknown; staticExecution?: unknown } | null },
+  addedLine?: { field: string; text: string } | null,
+  submittedAtMs?: number,
+  completedArgs?: Record<string, unknown>,
 ): { cardContext?: NonNullable<ReturnType<typeof cardContextOf>> } {
-  const c = cardContextOf(integrationManager, tool);
+  const c = cardContextOf(integrationManager, tool, addedLine, submittedAtMs, completedArgs);
   return c ? { cardContext: c } : {};
 }
 
@@ -428,6 +402,50 @@ export function zeroCappedBound(
     if (v !== undefined && v !== '' && Number(v) <= 0) return n;
   }
   return null;
+}
+
+/**
+ * An action type that nothing in the mandate limits would be ticketed without
+ * end. A write is governed when the tool declares a capability switch (the enum
+ * bound the candidate check enforces) or when the mandate sets a value for at
+ * least one cumulative bound (count or sum) that its profile says governs the
+ * action type. A count bound left UNSET does not govern: the Authority Server
+ * reads an unset bound as no limit.
+ *
+ * Generic: the bounds come from the profile's own boundsSchema (appliesTo, or
+ * the prefix rule of hap-core's boundActionTypes), never from a field, action
+ * or profile name written here. Returns null when governed, else the names of
+ * the bounds that could govern the action type in this profile version (empty
+ * when this version has none at all).
+ */
+export function ungovernedActionType(
+  profileId: string,
+  bounds: Record<string, string | number> | undefined,
+  actionType: string,
+  hasCapabilitySwitch: boolean,
+  execution?: Record<string, string | number>,
+): { couldGovern: string[] } | null {
+  if (hasCapabilitySwitch) return null;
+  // A profile this gateway does not hold is refused by the Gatekeeper before this check is reached.
+  const profile = getProfile(profileId);
+  if (!profile) return null;
+  const fields = profile.boundsSchema?.fields ?? {};
+  const governing = Object.entries(fields)
+    .filter(([, def]) => def.boundType?.kind === 'cumulative_count' || def.boundType?.kind === 'cumulative_sum')
+    .filter(([name, def]) => {
+      const applies = boundActionTypes(name, def);
+      if (applies !== undefined) return applies.includes(actionType);
+      // A count with no stated action types counts every action. A sum with none counts only a call that produces the field
+      // it sums: without that value it adds nothing, so it limits nothing for this call.
+      if (def.boundType?.kind === 'cumulative_sum') {
+        const of = (def.boundType as { of?: string }).of;
+        return typeof of === 'string' && execution?.[of] !== undefined;
+      }
+      return true;
+    })
+    .map(([name]) => name);
+  const isSet = (v: unknown) => v !== undefined && v !== null && String(v).trim() !== '';
+  return governing.some(n => isSet(bounds?.[n])) ? null : { couldGovern: governing };
 }
 
 /**
@@ -1339,7 +1357,21 @@ function createGatedToolHandlerInner(
     // The connector's own default for an omitted argument (manifest
     // `argDefaults`), filled in FIRST: the scope check, the card, the content
     // hash and the downstream call all see the value that is really used.
-    const defaulted = withArgDefaults(tool.gating?.argDefaults, incomingArgs);
+    const withDefaults = withArgDefaults(tool.gating?.argDefaults, incomingArgs);
+    // Addresses are normalised (NFKC, punycode domain) or refused (invisible characters, mixed alphabets) before anything
+    // is shown, checked or sent: address-safety.ts.
+    const addressCheck = checkAddressArgs(executionMapping, withDefaults);
+    if (!addressCheck.ok) {
+      recordBlocked(state, tool, {
+        kind: 'scope',
+        detail: `An address in "${addressCheck.arg}" has ${addressCheck.reason}.`,
+        field: addressCheck.arg,
+        who: 'gateway',
+        code: 'SCOPE_INVALID_VALUE',
+      });
+      return { content: [{ type: 'text', text: addressRefusalText(tool.namespacedName, addressCheck.arg, addressCheck.reason) }], isError: true };
+    }
+    const defaulted = addressCheck.args;
     // The AI mark (receipt-footer.ts): the gateway's own trailing footer on
     // the message text (an edit carrying the old one) is removed NOW, before
     // the card and the content hash — at send it is only appended, so the
@@ -1361,8 +1393,18 @@ function createGatedToolHandlerInner(
         return { content: [{ type: 'text', text: markLikeLineRefusalText(tool.namespacedName, markField, line) }], isError: true };
       }
     }
-    const args = markField && cleanedText !== undefined && cleanedText !== markText
-      ? { ...defaulted, [markField]: cleanedText }
+    // A run of blank lines at the end would push the added line out of sight: refused (receipt-footer.ts messageTextProblem).
+    // Trailing whitespace is removed here, so the text approved, hashed and sent is one text.
+    if (markField && cleanedText !== undefined) {
+      const problem = messageTextProblem(tool.namespacedName, markField, cleanedText);
+      if (problem) {
+        recordBlocked(state, tool, { kind: 'check', detail: problem.detail, field: markField, who: 'gateway', code: problem.code });
+        return { content: [{ type: 'text', text: problem.refusal }], isError: true };
+      }
+    }
+    const trimmedText = cleanedText !== undefined ? trimMessageText(cleanedText) : undefined;
+    const args = markField && trimmedText !== undefined && trimmedText !== markText
+      ? { ...defaulted, [markField]: trimmedText }
       : defaulted;
     // Documents/inserts by reference (suveren-invoicing-plan.md §6/§7) —
     // shape-validate the `attachments`/`insert` arguments EARLY, before any
@@ -1413,7 +1455,32 @@ function createGatedToolHandlerInner(
 
     // Build execution context from tool args using the mapping. Several
     // arguments on one field combine (an email's to + cc): mapExecutionArgs.
-    Object.assign(execution, mapExecutionArgs(executionMapping, args));
+    // The one clock this call is mapped at; it travels in the sealed card context so a phone rebuilds the same values.
+    const mappedAtMs = Date.now();
+    // Only what completeArgs read from the existing record (the call left it out): sealed on the card so a phone can rebuild.
+    let completedForCard: Record<string, unknown> | undefined;
+    try {
+      const forMapping = await completeMappingArgs(integrationManager, tool, args);
+      const filled = Object.fromEntries(Object.entries(forMapping).filter(([k]) => args[k] === undefined || args[k] === null));
+      if (Object.keys(filled).length > 0) completedForCard = filled;
+      Object.assign(execution, mapExecutionArgs(executionMapping, forMapping, { nowMs: mappedAtMs }));
+    } catch (err) {
+      if (!(err instanceof MappingRefusal)) throw err;
+      recordBlocked(state, tool, {
+        kind: 'check',
+        detail: `A time in the call cannot be used: ${err.message}.`,
+        who: 'gateway',
+        code: 'TIME_INVALID',
+      });
+      return { content: [{ type: 'text', text: mappingRefusalText(tool.namespacedName, err.message) }], isError: true };
+    }
+    // The values the gateway will inject into the connector call must exist NOW, before any mandate, proposal or ticket.
+    for (const [injected, field] of Object.entries(tool.gating?.injectArgs ?? {})) {
+      if (execution[field] === undefined) {
+        recordBlocked(state, tool, { kind: 'check', detail: `"${injected}" cannot be worked out from this call.`, who: 'gateway', code: 'TIME_INVALID' });
+        return { content: [{ type: 'text', text: mappingRefusalText(tool.namespacedName, `"${injected}" cannot be worked out from this call (is the start or end missing?)`) }], isError: true };
+      }
+    }
 
     // Documents by reference, continued — the call's OWN attachment
     // sources, as an execution-context field named like the profile's
@@ -1638,6 +1705,7 @@ function createGatedToolHandlerInner(
     // (scope-specificity.ts / doc §7) — NOT first-pass-wins, which let an
     // overlapping grant silently override a stricter one by cache order.
     const errors: string[] = [];
+    let ungoverned: ReturnType<typeof ungovernedActionType> = null;
     const passers: EnrichedAuthorization[] = [];
     // AU2: the same checks, captured structurally (code/field/bound/actual)
     // alongside the strings above — for the "Blocked" record only, never for
@@ -1718,6 +1786,26 @@ function createGatedToolHandlerInner(
           code: 'BOUND_EXCEEDED',
           field: typeof execution.action_type === 'string' ? execution.action_type : undefined,
           bound: 0,
+        });
+      } else if (result.approved && (ungoverned = ungovernedActionType(
+        candidate.profileId,
+        (candidate.bounds ?? candidate.frame) as Record<string, string | number> | undefined,
+        String(execution.action_type),
+        Boolean(toolBoundField),
+        execution,
+      ))) {
+        // Wording approved, 2026-12-05. The limit is named by the profile's own display name.
+        const actionWord = String(execution.action_type);
+        const boundFields = (getProfile(candidate.profileId)?.boundsSchema?.fields ?? {}) as Record<string, { displayName?: string }>;
+        const limitNames = ungoverned.couldGovern.map((n) => boundFields[n]?.displayName ?? n);
+        errors.push(ungoverned.couldGovern.length > 0
+          ? `${candidate.path}: ${actionWord.charAt(0).toUpperCase()}${actionWord.slice(1)} is not allowed under this mandate until the person sets a limit for it (${limitNames.join(' or ')}). Nothing ran and no ticket was requested.`
+          : `${candidate.path}: This mandate is too old to cover ${actionWord}. The person grants a new one.`);
+        structuredRefusals.push({
+          authorizationId: candidate.authorizationId,
+          profileId: candidate.profileId,
+          code: 'UNGOVERNED_ACTION_TYPE',
+          field: String(execution.action_type),
         });
       } else if (result.approved) {
         const unmet = unmetForAction(getProfile(candidate.profileId) as never, candidate.context, typeof execution.action_type === 'string' ? execution.action_type : undefined);
@@ -1940,7 +2028,7 @@ function createGatedToolHandlerInner(
         // Check for deferred commitment domains — submit proposal instead of executing
         if ((auth.deferredCommitmentDomains ?? []).length > 0) {
           try {
-            const enrichedArgs = await attachImagePreview(callArgs);
+            const enrichedArgs = callArgs;
             // Item 7 — never put scope-constrained values on the wire; see
             // wireExecutionContext's doc comment. Both the submission and
             // this gateway's own record of it use the SAME filtered value,
@@ -1976,7 +2064,7 @@ function createGatedToolHandlerInner(
               boundsHash: auth.boundsHash,
               actionType: declaredActionType,
               ...v08ProposalReaders(auth),
-              ...cardContextArg(integrationManager, tool),
+              ...cardContextArg(integrationManager, tool, addedLinePreview(tool, enrichedArgs, auth.subjects?.[0]), mappedAtMs, completedForCard),
             });
             // AU4 — snapshot a preview read NOW, for a tool whose declared
             // preview carries no `version` (the connector has no revision
@@ -2445,7 +2533,7 @@ function createGatedToolHandlerInner(
               // never `finalArgs`, which may already carry embedded
               // attachment bytes: a proposal stored here must never carry
               // bytes (item 3 of "emails carry documents by reference").
-              const enrichedArgs = await attachImagePreview(callArgs);
+              const enrichedArgs = callArgs;
               // Item 7 — never put scope-constrained values on the wire;
               // see wireExecutionContext's doc comment.
               const wireExecCtx = wireExecutionContext(auth.profileId, execution);
@@ -2465,7 +2553,7 @@ function createGatedToolHandlerInner(
                 boundsHash: auth.boundsHash,
                 actionType: declaredActionType,
                 ...v08ProposalReaders(auth),
-                ...cardContextArg(integrationManager, tool),
+                ...cardContextArg(integrationManager, tool, addedLinePreview(tool, enrichedArgs, auth.subjects?.[0]), mappedAtMs, completedForCard),
               });
               // AU4 — see the deferred-commitment branch above for why.
               const previewHash = await computeSubmissionPreviewHash(
@@ -2544,6 +2632,9 @@ function createGatedToolHandlerInner(
               isError: true,
             };
           }
+          // The server answered 503 with its own sentence (rules could not be checked): the AI is told that, not "unreachable".
+          const retryLater = asRetryLaterMessage(err);
+          if (retryLater) return { content: [{ type: 'text', text: retryLater }], isError: true };
           // SP unreachable — fail closed
           return {
             content: [{ type: 'text', text: `SP unavailable — tool call blocked. ${err instanceof Error ? err.message : ''} Nothing ran. Tell the person the Authority Server cannot be reached; they check their connection and the gateway's sign-in on the page, then you try again.` }],
@@ -2573,6 +2664,11 @@ function createGatedToolHandlerInner(
         // LAST: transport encoding. After the hash and the footer, so the
         // binding stays over what was approved rather than over the wire form.
         outgoingArgs = encodeOutgoingArgs(tool, outgoingArgs);
+        // The values the gateway computed (manifest `injectArgs`), not the AI's: the connector requires them.
+        try { outgoingArgs = injectComputedArgs(tool, outgoingArgs); } catch (err) {
+          if (!(err instanceof MappingRefusal)) throw err;
+          return { content: [{ type: 'text', text: mappingRefusalText(tool.namespacedName, err.message) }], isError: true };
+        }
         // AU10 — `_source` (the AI's request link) is a card-display-only
         // field; the downstream tool never sees it (doc §1).
         outgoingArgs = stripSourceLink(outgoingArgs);
@@ -2604,7 +2700,9 @@ function createGatedToolHandlerInner(
           }
           try {
             const result = await integrationManager.callTool(tool.integrationId, tool.originalName, outgoingArgs);
-            state.executionJournal.complete(receiptId, 'done');
+            const created = createdRecordsOf(tool.integrationId, tool.originalName, result);
+            if (created.length > 0) state.executionJournal.complete(receiptId, 'done', undefined, undefined, created);
+            else state.executionJournal.complete(receiptId, 'done');
             recordAutomaticOutcome(state, receiptId, result);
             return result;
           } catch (err) {

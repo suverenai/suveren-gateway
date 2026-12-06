@@ -72,6 +72,50 @@ async function withServer(
   }
 }
 
+describe('GET /proposal-status/:id/added-line', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('asks the MCP server for the line of the proposal\'s tool and arguments (a v0.7 proposal has no sealed context)', async () => {
+    let asked: Record<string, unknown> | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/proposals/')) {
+        return new Response(JSON.stringify({ proposal: { tool: 'zeta__note_send', authorizationId: 'auth-1', toolArgs: { memo: 'Hello' } } }), { status: 200 });
+      }
+      if (url.includes('/internal/added-line-preview')) {
+        asked = JSON.parse(String(init?.body));
+        return new Response(JSON.stringify({ addedLine: { field: 'memo', text: '-- Sent by an AI agent via Suveren. Ticket: https://as.example.test/t/(number after approval)' } }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }));
+    const dir = mkdtempSync(join(tmpdir(), 'preview-route-'));
+    try {
+      await withServer(dir, 'cookie', async (base) => {
+        const res = await realFetch(`${base}/prop-1/added-line`);
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ addedLine: { field: 'memo', text: '-- Sent by an AI agent via Suveren. Ticket: https://as.example.test/t/(number after approval)' } });
+        expect(asked).toEqual({ tool: 'zeta__note_send', toolArgs: { memo: 'Hello' }, authorizationId: 'auth-1' });
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('answers null when the tool has no line', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('/api/proposals/')) return new Response(JSON.stringify({ proposal: { tool: 'zeta__note_drop', toolArgs: {} } }), { status: 200 });
+      return new Response(JSON.stringify({ addedLine: null }), { status: 200 });
+    }));
+    const dir = mkdtempSync(join(tmpdir(), 'preview-route-'));
+    try {
+      await withServer(dir, 'cookie', async (base) => {
+        expect(await (await realFetch(`${base}/prop-1/added-line`)).json()).toEqual({ addedLine: null });
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('GET /proposal-status/:id/preview', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 

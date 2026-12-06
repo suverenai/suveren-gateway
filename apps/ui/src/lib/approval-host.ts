@@ -30,6 +30,7 @@ configureApprovalHost({
     getProposalAttachmentPreview: (id, sha256) => spClient.getProposalAttachmentPreview(id, sha256),
     getProposalPreview: (id) => spClient.getProposalPreview(id),
     getProposalRequestContext: (id) => spClient.getProposalRequestContext(id),
+    getProposalAddedLine: (id) => spClient.getProposalAddedLine(id),
     listProfiles: () => spClient.listProfiles(),
     getProfile: (id) => spClient.getProfile(id),
     getEnrichedAuthorizations: () => spClient.getEnrichedAuthorizations(),

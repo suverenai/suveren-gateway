@@ -150,3 +150,12 @@ describe('the unlock password texts and the master code, as the owner approved t
     expect(DRAFT.deviceCardBody).toBe('This code is the master key to your account.');
   });
 });
+
+describe('a wrong first-start code on the Connect screen', () => {
+  it('is told as the code not matching, with where to get the right one, not as the generic refusal', () => {
+    const text = textForCode('claim_wrong', { screen: 'connect' });
+    expect(text).toMatch(/^The code does not match\./);
+    expect(text).toContain('suveren-gateway open');
+    expect(text).not.toBe(textForCode('some_unknown_code', { screen: 'connect' }));
+  });
+});

@@ -34,6 +34,10 @@ export interface WorldOptions {
   /** What the request carries as its execution context (the server's copy). */
   executionContext?: Record<string, unknown>;
   display?: unknown;
+  /** The clock (ms) the gateway sealed into the card context for clock-dependent values. */
+  submittedAtMs?: number;
+  /** What the gateway read from the existing record to complete the call, sealed in the card context. */
+  completedArgs?: Record<string, unknown>;
   /** Omit the card context altogether. */
   noContext?: boolean;
   actionType?: string | null;
@@ -109,7 +113,7 @@ export async function cardWorld(o: WorldOptions = {}) {
   if (!o.grant?.none) as.grants.set(MANDATE_ID, [await signGrant(rt, payload as unknown as MandatePayload, o.grant ?? {})]);
   as.mandateOf.set(PROPOSAL_ID, MANDATE_ID);
 
-  const context = o.noContext ? null : { display: o.display ?? DISPLAY, execution_mapping: o.mapping ?? MAPPING, linked_record: null, gateway_version: '0.0.0-test' };
+  const context = o.noContext ? null : { display: o.display ?? DISPLAY, execution_mapping: o.mapping ?? MAPPING, ...(o.submittedAtMs !== undefined ? { submitted_at_ms: o.submittedAtMs } : {}), ...(o.completedArgs ? { completed_args: o.completedArgs } : {}), linked_record: null, gateway_version: '0.0.0-test' };
   const content = await seal(rt, args, context, keys.keyId, keys.readPub);
   const proposal = {
     id: PROPOSAL_ID, authorizationId: AUTHZ, profileId: PROFILE_ID, path: 'test', pendingDomains: o.pendingDomains ?? ['owner'], committedBy: {}, rejectedBy: null,

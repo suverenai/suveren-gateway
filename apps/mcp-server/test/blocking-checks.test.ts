@@ -26,6 +26,10 @@ let dir: string;
 beforeAll(() => {
   registerProfile(PROFILE_ID, {
     id: PROFILE_ID, version: '0.1', description: 'test', executionContextSchema: { fields: {} },
+    boundsSchema: { keyOrder: ['profile', 'link_daily_max'], actionTypes: ['link'], fields: {
+      profile: { type: 'string', required: true },
+      link_daily_max: { type: 'number', required: true, boundType: { kind: 'cumulative_count', window: 'daily' }, appliesTo: ['link'] },
+    } },
     requiredGates: [], ttl: { default: 1, max: 1 }, retention_minimum: 1,
   } as never);
   registerProfile('blocking-test', { id: PROFILE_ID } as never);

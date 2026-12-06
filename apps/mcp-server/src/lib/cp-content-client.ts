@@ -9,6 +9,7 @@
  * direction and auth style as cp-notify.ts (MCP → CP, shared secret), not
  * mcp-bridge.ts (which runs CP → MCP).
  */
+import { internalSecret } from './internal-secret';
 
 /*
  * Same port-default reasoning as cp-notify.ts: must match the control
@@ -47,12 +48,18 @@ export interface CardContextInput {
   execution_mapping: unknown;
   /** The manifest's static execution fields (with the mapping, the whole execution context can be rebuilt). */
   static_execution?: unknown;
+  /** The clock (ms) the call's clock-dependent values were computed at; a phone rebuilds them at the same instant. */
+  submitted_at_ms?: number;
+  /** The arguments the gateway read from the existing record to complete the call (manifest `completeArgs`), only those the call left out. A phone adds them to the arguments to rebuild the execution context. */
+  completed_args?: Record<string, unknown>;
   linked_record: unknown;
   gateway_version: string;
+  /** The line added at the end of the message text, for the card. Optional. */
+  added_line?: { field: string; text: string };
 }
 
 async function postInternal(path: string, body: unknown): Promise<Record<string, unknown>> {
-  const secret = process.env.SUVEREN_INTERNAL_SECRET ?? '';
+  const secret = internalSecret();
   if (!secret) {
     throw new Error('No internal secret configured between the MCP server and the control plane.');
   }

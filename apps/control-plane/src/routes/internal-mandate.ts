@@ -21,6 +21,7 @@ import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { getToolRequestContext } from '../lib/mcp-bridge';
 import { planMandate, createMandate, checkMandateRight, planMandateChange, changeMandate, giveOnPhone, changeOnPhone, proposalGiveState, dropWaitingIfProposalEnded, MandateRefused, type CeremonyDeps, type MandateChangeRequest, type MandateRequest } from '../lib/mandate-ceremony';
 import { eventBus } from '../lib/event-bus';
+import { verifyCommitted, CommittedRefused, type CommittedDeps } from '../lib/committed-mandate';
 
 /** The workspace the Setup tools' mandates go to (the same name builtins/setup.ts declares; keep the two in step). */
 const DELEGATION_PROFILE = 'delegation';
@@ -62,6 +63,7 @@ async function requestContextOf(args: Record<string, unknown>): Promise<Record<s
 export function createInternalMandateRouter(
   getSecret: () => string,
   deps: () => Omit<CeremonyDeps, 'newAuthorizationId'>,
+  committedDeps?: () => Pick<CommittedDeps, 'pinnedKeyHex' | 'dataDir' | 'toolFacts'> & Partial<Pick<CommittedDeps, 'now'>>,
 ): Router {
   const router = Router();
   router.post('/mandate', async (req, res) => {
@@ -86,7 +88,27 @@ export function createInternalMandateRouter(
       res.status(403).json({ error: 'give_on_page', code: 'give_on_page', message: 'On this computer the person gives a mandate on the gateway page with Touch ID or the phone; nothing was created here. They give it from the approval card.' });
       return;
     }
-    const effective: MandateRequest = request;
+    let effective: MandateRequest = request;
+    let spent: { done: () => void; release: () => void } | null = null;
+    // Creating or changing (not a dry run) carries out an approved request: it needs the proposal and its signed ticket,
+    // and what is carried out is rebuilt from the approved arguments, never taken from this body.
+    if (dryRun !== true) {
+      try {
+        const claim = (req.body as { committed?: { proposalId?: unknown; ticket?: unknown; args?: unknown } }).committed;
+        if (!committedDeps) throw new CommittedRefused('committed_required', 'A mandate is created only from an approved request and its ticket.');
+        const wantsChange = !!(request as { change?: unknown }).change;
+        spent = await verifyCommitted(claim, { as: d.as, ...committedDeps() }, wantsChange);
+        const args = (claim as { args: Record<string, unknown> }).args;
+        effective = wantsChange
+          ? (changeRequestFrom(args, ((request as unknown as { change: { old: unknown } }).change.old)) as unknown as MandateRequest)
+          : createRequestFrom(args);
+      } catch (err) {
+        if (err instanceof CommittedRefused) { res.status(403).json({ error: 'committed_refused', code: err.code, message: err.message }); return; }
+        console.error('[Control Plane] /internal/mandate could not verify the approved request:', err);
+        res.status(502).json({ error: 'committed_unverifiable', message: 'The approved request could not be checked.' });
+        return;
+      }
+    }
     try {
       const change = (effective as { change?: MandateChangeRequest }).change;
       if (change) {
@@ -100,6 +122,7 @@ export function createInternalMandateRouter(
         // dashboard re-read it at once (this path never crosses the /api proxy,
         // which is where every other mandate write announces itself).
         eventBus.emit('attestation-changed');
+        spent?.done();
         res.json({ ok: true, authorizationId, profileId: plan.profile.id, groupName: plan.groupName, mode: plan.mode, ttlSeconds: plan.ttlSeconds, ...(revokeError ? { revokeError } : {}), ...(oldStoppedLocally ? { oldStoppedLocally } : {}) });
         return;
       }
@@ -116,8 +139,10 @@ export function createInternalMandateRouter(
       }
       const { authorizationId, plan } = await createMandate(effective, d);
       eventBus.emit('attestation-changed'); // see the change branch above
+      spent?.done();
       res.json({ ok: true, authorizationId, profileId: plan.profile.id, groupName: plan.groupName, mode: plan.mode, ttlSeconds: plan.ttlSeconds });
     } catch (err) {
+      spent?.release(); // nothing was created: the ticket stays usable for a retry
       if (err instanceof MandateRefused) {
         res.status(422).json({ error: 'mandate_refused', message: err.message, ...(err.code ? { code: err.code } : {}), ...(err.detail ?? {}) });
         return;

@@ -144,6 +144,16 @@ export class SPReceiptError extends Error {
 }
 
 /**
+ * The Authority Server answered 503 and said why in its own words (the rules of a mandate could not be checked just now):
+ * that sentence is what the AI is told, on both execution paths. A bare 503 with no message is an outage, handled as before.
+ */
+export function asRetryLaterMessage(err: unknown): string | null {
+  if (!(err instanceof SPReceiptError) || err.statusCode !== 503) return null;
+  const first = (err.body as { errors?: Array<{ message?: unknown }> } | undefined)?.errors?.[0];
+  return typeof first?.message === 'string' && first.message.length > 0 ? first.message : null;
+}
+
+/**
  * The Authority Server refused to CREATE a proposal. Same message as the plain
  * Error this replaced (it extends Error), plus what the refusal said.
  * Since the "no dead proposals" change the server refuses a proposal that

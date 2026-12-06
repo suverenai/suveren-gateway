@@ -46,7 +46,7 @@ export interface SealedWire {
 
 export interface ApprovalHostData {
   /** Opens a sealed payload with THIS device's own key. Rejects when this device has no wrap for it. */
-  decryptProposalContent(wire: SealedWire): Promise<{ plaintext: string }>;
+  decryptProposalContent(wire: SealedWire): Promise<{ plaintext: string; context?: unknown }>;
   decryptIntent(params: { intentCiphertext: string; encryptedKey: { ct: string; enc: string }; approverId: string }): Promise<string>;
   getGateContent(path: string): Promise<GateContentEntry | null>;
   getAttestationIntent(authorizationId: string): Promise<{
@@ -59,6 +59,11 @@ export interface ApprovalHostData {
   getProposalAttachmentPreview(id: string, sha256: string): Promise<AttachmentPreviewResult>;
   getProposalPreview(id: string): Promise<PreviewResponse>;
   getProposalRequestContext(id: string): Promise<RequestContextResponse>;
+  /**
+   * The line the gateway adds at the end of the message, from the gateway's own function, for a proposal whose sealed card context
+   * carries none (a v0.7 mandate). Only the gateway page has it; a phone reads the line from the sealed context.
+   */
+  getProposalAddedLine?(id: string): Promise<{ field: string; text: string } | null>;
   listProfiles(): Promise<ProfileSummary[]>;
   /** The full profile (schema) for an id. */
   getProfile(id: string): Promise<any>;

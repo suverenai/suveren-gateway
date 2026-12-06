@@ -86,6 +86,12 @@ export interface JournalEntry {
    * the agent/approver, never the record itself.
    */
   detail?: string;
+  /**
+   * Records this execution created, read from the FULL result of a tool a
+   * manifest source names in `writtenBy` (before any truncation). Durable like
+   * the row itself, so a record the gateway wrote stays recognisable as AI-written.
+   */
+  createdRecords?: Array<{ kind: string; id: string }>;
   /** Unix seconds. */
   startedAt: number;
   finishedAt?: number;
@@ -219,7 +225,13 @@ export class ExecutionJournal {
    * no-op. `detail` (capped to DETAIL_CAP) is stored only alongside outcome
    * 'refused' — see JournalEntry's doc comment.
    */
-  complete(ticketId: string, state: 'done' | 'failed', outcome?: 'refused' | 'changed' | 'as_refused', detail?: string): void {
+  complete(
+    ticketId: string,
+    state: 'done' | 'failed',
+    outcome?: 'refused' | 'changed' | 'as_refused',
+    detail?: string,
+    createdRecords?: Array<{ kind: string; id: string }>,
+  ): void {
     const file = this.load();
     const row = file.entries.find(e => e.ticketId === ticketId);
     if (!row) throw new Error(`execution journal: no row for ticket ${ticketId} to complete`);
@@ -228,8 +240,15 @@ export class ExecutionJournal {
     if (detail !== undefined) {
       row.detail = detail.length > DETAIL_CAP ? detail.slice(0, DETAIL_CAP) : detail;
     }
+    if (createdRecords && createdRecords.length > 0) row.createdRecords = createdRecords;
     row.finishedAt = nowSec();
     this.persist(file);
+  }
+
+  /** Did a finished execution of one of `tools` create this record? (journal row, never the kept result) */
+  wasCreatedBy(tools: Set<string>, kind: string, id: string): JournalEntry | undefined {
+    return this.load().entries.find(e =>
+      e.state === 'done' && tools.has(e.tool) && e.createdRecords?.some(r => r.kind === kind && r.id === id));
   }
 
   /** The newest row for a review-path proposal — what really happened when it

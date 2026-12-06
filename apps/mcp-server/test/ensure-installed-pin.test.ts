@@ -112,7 +112,14 @@ function config(id: string, npmPackage: string): import('../src/lib/integration-
   };
 }
 
+/** Steer the fake npm (it runs with a scrubbed environment, so a file next to the integrations dir carries the settings). */
+function setFakeNpm(c: { log: string; fail?: boolean }): void {
+  writeFileSync(join(workDir, 'fake-npm-control.json'), JSON.stringify(c));
+}
+
 beforeAll(async () => {
+  // Made-up packages and a fake npm: this suite is the development path, which the shipped lockfile does not cover.
+  process.env.SUVEREN_ALLOW_CUSTOM_CONNECTORS = '1';
   workDir = mkdtempSync(join(tmpdir(), 'hap-pin-test-'));
   integrationsDir = join(workDir, 'integrations');
   manifestsDir = join(workDir, 'manifests');
@@ -124,7 +131,7 @@ beforeAll(async () => {
   originalIntegrationsDir = process.env.SUVEREN_INTEGRATIONS_DIR;
   process.env.PATH = `${FAKE_NPM_DIR}${delimiter}${originalPath ?? ''}`;
   process.env.SUVEREN_INTEGRATIONS_DIR = integrationsDir;
-  process.env.FAKE_NPM_LOG = npmLog;
+  setFakeNpm({ log: npmLog });
 
   writeManifests({
     'older': manifest('older', 'older-pkg', '2.0.0'),
@@ -142,8 +149,6 @@ afterAll(() => {
   process.env.PATH = originalPath;
   if (originalIntegrationsDir === undefined) delete process.env.SUVEREN_INTEGRATIONS_DIR;
   else process.env.SUVEREN_INTEGRATIONS_DIR = originalIntegrationsDir;
-  delete process.env.FAKE_NPM_LOG;
-  delete process.env.FAKE_NPM_FAIL;
   rmSync(workDir, { recursive: true, force: true });
 });
 
@@ -199,11 +204,11 @@ describe('ensureInstalled — pin comes from the CURRENT manifest', () => {
 
   it('update failure → the integration does NOT start (fail closed, not "keep the old version silently")', async () => {
     preInstall('failing-pkg', '1.0.0');
-    process.env.FAKE_NPM_FAIL = '1';
+    setFakeNpm({ log: npmLog, fail: true });
     try {
       await expect(im.startIntegration(config('failing', 'failing-pkg'))).rejects.toThrow();
     } finally {
-      delete process.env.FAKE_NPM_FAIL;
+      setFakeNpm({ log: npmLog });
     }
 
     expect(im.isRunning('failing')).toBe(false);

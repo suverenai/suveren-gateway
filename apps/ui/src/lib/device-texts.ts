@@ -85,8 +85,6 @@ const T_BASE = liveTexts({
   unlockButton: 'Unlock', // 14
   /** The button after a failed device sign-in (approved 2026-11-30, B8). */
   unlockRetry: 'Try again',
-  /** The account-key sign-in behind Connect, on a gateway with a password but no device key yet (approved 2026-11-30, B7; the same words as suveren.ai). */
-  useApiKeyInstead: 'Sign in with an API key instead',
   unlockSigningIn: 'Signing in to your account...', // 16
   unlockTouchButton: 'Unlock with Touch ID', // 18
   unlockOr: 'or', // 19
@@ -357,6 +355,9 @@ export const PW = liveTexts({
   helloButton: 'Confirm with Windows Hello', // approved 2026-12-01
 });
 
+/** A first-start code that is not the gateway's (POST /auth/start/open answers claim_wrong). */
+const CLAIM_WRONG = 'The code does not match. Run `suveren-gateway open` to get a page that already has it.';
+
 /** The three codes a check by password can be refused with. */
 export const PASSWORD_CHECK_CODES: readonly string[] = ['check_password_required', 'wrong_password', 'too_many_attempts'];
 
@@ -365,6 +366,7 @@ export const PASSWORD_CHECK_CODES: readonly string[] = ['check_password_required
  * Match on the body's `code`, never the HTTP status. Any other code falls to {@link textForCode}.
  */
 export function passwordCheckText(code: string | undefined, retryAfterSeconds?: number, fallback?: (code: string | undefined) => string): string {
+  if (code === 'claim_wrong') return CLAIM_WRONG;
   if (code === 'check_password_required') return PW.required;
   if (code === 'wrong_password') return PW.wrong;
   if (code === 'too_many_attempts') return PW.tooMany(minutesText(retryAfterSeconds));
@@ -413,6 +415,7 @@ export function textForCode(code: string | undefined, ctx: TextContext = {}): st
     case 'not_local': return T.notLocal;
     // Password
     case 'wrong_password': return T.wrongPassword;
+    case 'claim_wrong': return CLAIM_WRONG; // the Connect screen's typed code
     case 'too_many_attempts':
     case 'rate_limited': return `Too many tries. Try again in ${minutesText(ctx.retryAfterSeconds)}.`; // 87
     case 'password_invalid': return T.passwordTooShort;

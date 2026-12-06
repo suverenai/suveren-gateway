@@ -1177,6 +1177,16 @@ export class Vault {
     return this.vaultKey !== null;
   }
 
+  /**
+   * A check for work that runs in the background after a sign-in: true only while the vault is still open under the key it has
+   * NOW. After a lock it is false, and stays false after a later unlock (that key is another object), so work started by an earlier
+   * sign-in does not carry on into a locked gateway or into the next person's session.
+   */
+  sessionStillOpen(): () => boolean {
+    const key = this.vaultKey;
+    return () => key !== null && this.vaultKey === key;
+  }
+
   getVaultKeyHex(): string {
     if (!this.vaultKey) throw new Error('Vault is locked');
     return this.vaultKey.toString('hex');

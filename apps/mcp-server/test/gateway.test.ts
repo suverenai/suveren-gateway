@@ -110,6 +110,8 @@ describe('MCP Gateway', () => {
         // Clean slate: don't auto-register/install the crm+records personal
         // defaults (the suite asserts an empty integration list and add/remove).
         SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1',
+        // This suite adds its own fixture connector, which the gateway otherwise refuses (it runs only shipped manifests).
+        SUVEREN_ALLOW_CUSTOM_CONNECTORS: '1',
         // This suite calls /internal/* without an X-Internal-Secret header, so
         // the guard must be off. It only engages for a NON-EMPTY secret — and
         // env is inherited, so an ambient SUVEREN_INTERNAL_SECRET (CI sets one

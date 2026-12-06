@@ -61,10 +61,27 @@ describe('nestedValueView — the ticket\'s "What was sent" uses the same rule',
 });
 
 describe('lists inside a record (load_simulation package — Rehearsal 2026-10-19)', () => {
-  it('a list of records inside a record shows its count, never "—"', async () => {
+  it('a list of records inside a record is written out in full, never a count or "—" (security plan A8)', async () => {
     const { nestedValueView } = await import('./preview-render');
     const v = nestedValueView({ name: 'Muster', cases: [{ id: 'c1' }, { id: 'c2' }], customers: [{ id: 'x' }], tags: ['a', 'b'], empty: [] });
-    expect(v && 'text' in v && v.text).toBe('Name: Muster · Cases: 2 entries · Customers: 1 entry · Tags: a, b · Empty: —');
+    expect(v && 'text' in v && v.text).toBe('Name: Muster · Cases: [Id: c1] [Id: c2] · Customers: [Id: x] · Tags: a, b · Empty: —');
+  });
+});
+
+describe('nested values that will run are shown whole (security plan A8)', () => {
+  it('a deep list inside a record keeps every value', async () => {
+    const { nestedValueView, compactValue } = await import('./preview-render');
+    const v = nestedValueView({ to: 'a@x.example', rules: [{ when: 'late', do: ['notify', 'refund'], limit: { max: 5, ccy: 'EUR' } }] });
+    const text = v && 'text' in v ? v.text : '';
+    for (const part of ['late', 'notify', 'refund', '5', 'EUR']) expect(text).toContain(part);
+    expect(text).not.toMatch(/entr(y|ies)|—/);
+    expect(compactValue([{ a: 1 }, { a: 2 }])).toBe('[A: 1] [A: 2]');
+  });
+  it('a table cell holding a list shows the list, not a dash', async () => {
+    const { nestedValueView } = await import('./preview-render');
+    const v = nestedValueView([{ name: 'x', parts: [{ sku: 'p1', qty: 2 }, { sku: 'p2', qty: 3 }] }]);
+    const cells = v && 'table' in v ? v.table.rows[0].cells.map((c) => c.value) : [];
+    expect(cells).toEqual(['x', '[Sku: p1 · Qty: 2] [Sku: p2 · Qty: 3]']);
   });
 });
 

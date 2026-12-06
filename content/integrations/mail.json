@@ -119,6 +119,7 @@
         "author": "from.name",
         "at": "received_at",
         "body": "body",
+        "writtenBy": { "tools": ["send_message"], "id": "id" },
         "chain": {
           "field": "in_reply_to",
           "max": 5

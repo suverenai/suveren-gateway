@@ -52,6 +52,7 @@ export function checkSentArgs(
   // The archive drops a review proposal's `_imagePreview` (receipt-archive.ts
   // stripPreviews) while the journal hashed it, so a proposal that carried
   // an image cannot be recomputed — honest `unchecked`, not a tamper alarm.
+  // `imagePath` is read here only to recognise proposals and archives written before image posts were switched off; no manifest names it any more.
   if (found.source === 'proposal' && typeof found.args.imagePath === 'string') return 'unchecked';
   return 'mismatch';
 }

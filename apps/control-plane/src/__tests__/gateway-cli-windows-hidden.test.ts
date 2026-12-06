@@ -21,7 +21,8 @@ describe('Windows: no console window for the running gateway', () => {
   it('server.js spawns the control plane, MCP server and CA re-exec with windowsHide', () => {
     const src = readFileSync(join(root, 'bundle/server.js'), 'utf8');
     const spawns = src.split('spawn(').slice(1).map(s => s.slice(0, s.indexOf(');')));
-    expect(spawns.length).toBe(3);
+    // The CA re-exec, and the one helper that starts both children with the secret on a pipe.
+    expect(spawns.length).toBe(2);
     for (const call of spawns) expect(call).toContain('windowsHide: true');
   });
 

@@ -128,8 +128,10 @@
         "summary": "New event: {summary|short}[ on {start.dateTime,start.date|date}]",
         "argDefaults": {"calendarId": "primary", "attendees": []},
         "executionMapping": {
-          "duration_minutes": "duration",
-          "lookahead_days": "lookahead",
+          "start": [
+            { "field": "lookahead", "transform": "daysAhead", "item": "dateTime", "allDay": "date" },
+            { "field": "duration", "transform": "minutesBetween", "with": "end", "item": "dateTime", "allDay": "date" }
+          ],
           "attendees": [
             {
               "field": "allowed_attendees",
@@ -146,16 +148,31 @@
           ],
           "calendarId": "allowed_calendars"
         },
+        "injectArgs": { "duration_minutes": "duration", "lookahead_days": "lookahead" },
         "staticExecution": {
           "action_type": "booking"
         },
         "actionLabel": "Event created"
       },
       "update_event": {
-        "message": { "text": "description", "verb": "Sent" },
+        "message": { "text": "description", "verb": "Sent", "skipWhenAbsent": true },
         "summary": "Change event[: {summary|short}]",
         "argDefaults": {"calendarId": "primary"},
+        "completeArgs": {
+          "args": ["start", "end"],
+          "tool": "get_event",
+          "readArgs": { "calendarId": "calendarId", "eventId": "eventId" }
+        },
+        "preview": {
+          "tool": "get_event",
+          "args": { "calendarId": "calendarId", "eventId": "eventId" },
+          "fields": ["summary", "start", "end", "location", "attendees", "description"]
+        },
         "executionMapping": {
+          "start": [
+            { "field": "lookahead", "transform": "daysAhead", "item": "dateTime", "allDay": "date" },
+            { "field": "duration", "transform": "minutesBetween", "with": "end", "item": "dateTime", "allDay": "date" }
+          ],
           "attendees": [
             {
               "field": "allowed_attendees",
@@ -182,6 +199,11 @@
       "delete_event": {
         "summary": "Delete an event",
         "argDefaults": {"calendarId": "primary"},
+        "preview": {
+          "tool": "get_event",
+          "args": { "calendarId": "calendarId", "eventId": "eventId" },
+          "fields": ["summary", "start", "end", "location", "attendees"]
+        },
         "executionMapping": {
           "calendarId": "allowed_calendars"
         },
@@ -202,6 +224,7 @@
       "mode": "automatic",
       "bounds": {
         "booking_daily_max": "0",
+        "delete_daily_max": "0",
         "booking_duration_max": "0",
         "lookahead_days_max": "0"
       },
@@ -224,6 +247,7 @@
       "mode": "review",
       "bounds": {
         "booking_daily_max": "3",
+        "delete_daily_max": "3",
         "booking_duration_max": "120",
         "lookahead_days_max": "30"
       },

@@ -56,6 +56,8 @@ export interface PasswordRouterDeps {
    * set up device keys signs in to the Authority Server by its device key
    * (lib/device-signin.ts). Unset where device keys are not set up.
    */
+  /** Start over for another account (POST /auth/reset-data): write the reset marker and stop the process. Unset: the route answers 404. */
+  reset?: { mark: () => void; stop: () => void };
   afterUnlock?: () => void;
 }
 
@@ -69,7 +71,7 @@ function passwordIn(body: unknown, field: string): string | null {
 }
 
 export function createPasswordRouter(deps: PasswordRouterDeps): Router {
-  const { vault, pageSession, limiter, confirmations, hasCheckKey, mcp, afterUnlock } = deps;
+  const { vault, pageSession, limiter, confirmations, hasCheckKey, mcp, afterUnlock, reset } = deps;
   const { sessions } = pageSession;
   const router = Router();
 
@@ -147,6 +149,36 @@ export function createPasswordRouter(deps: PasswordRouterDeps): Router {
     }
     res.json({ ok: true, ...(rekeyPending ? { rekeyPending } : {}), ...startSession(res) });
     afterUnlock?.();
+  });
+
+  /**
+   * Start over for another account. Only where an unlock password is set (no password: the terminal, `suveren-gateway reset-data`),
+   * and only with that password TYPED: a touch is a habit, and a habit must not empty a gateway. Nothing is moved here: a marker is
+   * written and the process stops; the data is moved aside, never deleted, at the next start (lib/reset-data.ts), when no connector
+   * has a file open.
+   */
+  router.post('/reset-data', sameOrigin, async (req, res) => {
+    if (!reset) { fail(res, 404, 'bad_request'); return; }
+    if (!vault.hasPassword()) { fail(res, 409, 'no_password'); return; }
+    const password = passwordIn(req.body, 'password');
+    if (!password) { fail(res, 400, 'bad_request'); return; }
+    const attempt = limiter.begin();
+    if (!attempt.allowed) {
+      res.setHeader('Retry-After', String(attempt.retryAfterSeconds));
+      fail(res, 429, 'too_many_attempts', { retryAfterSeconds: attempt.retryAfterSeconds });
+      return;
+    }
+    const ok = vault.isUnlocked() ? await vault.verifyPassword(password) : await vault.unlockWithPassword(password);
+    if (!ok) { fail(res, 401, 'wrong_password'); return; }
+    limiter.succeed();
+    try { reset.mark(); } catch (err) {
+      console.error('[Control Plane] Writing the reset marker failed:', err instanceof Error ? err.message : String(err));
+      fail(res, 500, 'bad_request');
+      return;
+    }
+    res.json({ ok: true, stopped: true });
+    // The answer is out; the process stops. The next start moves the data aside before opening anything.
+    res.on('finish', () => reset.stop());
   });
 
   router.post('/password/change', sameOrigin, withSession, async (req, res) => {

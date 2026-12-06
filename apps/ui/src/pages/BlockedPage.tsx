@@ -252,7 +252,7 @@ function BlockedCard({ record: r, view, area, unseen, mandateTitle, manifests }:
           <span><b>{reasonLead(r)}</b> {view.sentence}</span>
         </p>
         <p className="ob-quiet">{refusedByLine(r)}</p>
-        <ObFold title="What you can do" summary="change the mandate or ignore it" testId="blocked-advice">
+        <ObFold title="What you can do" summary={view.whatYouCanDoSummary} testId="blocked-advice">
           <p>{view.whatYouCanDo}</p>
         </ObFold>
         <ObFold title="Technical details" summary={r.code ?? undefined} testId="blocked-technical">
@@ -267,7 +267,9 @@ function BlockedCard({ record: r, view, area, unseen, mandateTitle, manifests }:
           </dl>
         </ObFold>
         <div className="ob-btns">
-          <Link className="ob-btn" to={r.mandateId ? `/mandates?highlight=${encodeURIComponent(r.mandateId)}` : '/mandates'}>Open mandate</Link>
+          {view.grantNew
+            ? <Link className="ob-btn" to={`/mandates?new=1${r.profile ? `&profile=${encodeURIComponent(r.profile)}` : ''}`}>Grant a mandate</Link>
+            : <Link className="ob-btn" to={r.mandateId ? `/mandates?highlight=${encodeURIComponent(r.mandateId)}` : '/mandates'}>Open mandate</Link>}
         </div>
       </div>
     </div>

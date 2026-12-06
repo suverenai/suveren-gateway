@@ -149,7 +149,7 @@ describe('the write path', () => {
   it('an old mark in the middle of an edited text (old footer, then more text) is refused until it is removed', async () => {
     const r = await call({ note: `Meeting moved to 3pm.${NOW}\n\nRoom changed to B.` });
     expect(r.result.isError).toBe(true);
-    expect(r.text).toContain('-- Sent by an AI agent via Suveren. Ticket:');
+    expect(r.text).toBe('Refused: a link to a ticket page may only come from the gateway. Remove the link from the text. Nothing ran and no ticket was requested.');
     expect(r.callTool).not.toHaveBeenCalled();
   });
 
@@ -264,5 +264,24 @@ describe('markLikeLine — look-alikes of the mark are refused, ordinary dashes 
     expect(r.text).toContain('looks like the gateway\'s AI mark');
     expect(r.callTool).not.toHaveBeenCalled();
     expect(r.postReceipt).not.toHaveBeenCalled();
+  });
+
+  it('security plan A5b: more than 3 blank lines at the end are refused at the gate; nothing ran, no ticket', async () => {
+    const r = await call({ note: `Thanks.${'\n'.repeat(100)}` });
+    expect(r.result.isError).toBe(true);
+    expect(r.text).toBe('Refused: remove the empty lines at the end of the text. Nothing ran and no ticket was requested.');
+    expect(r.callTool).not.toHaveBeenCalled();
+    expect(r.postReceipt).not.toHaveBeenCalled();
+  });
+
+  it('security plan A5b: up to 3 blank lines pass, and the text is sent trimmed with the mark after it', async () => {
+    const r = await call({ note: 'Thanks.\n\n\n\n  ' });
+    expect((r.callTool.mock.calls[0][2] as { note: string }).note).toBe(`Thanks.\n\n-- Sent by an AI agent via Suveren. Ticket: ${AS}/t/new-ticket-9`);
+  });
+
+  it('security plan A5d: a ticket link written without a scheme is refused at the gate', async () => {
+    const r = await call({ note: 'Proof: suveren.ai/t/abc123' });
+    expect(r.result.isError).toBe(true);
+    expect(r.callTool).not.toHaveBeenCalled();
   });
 });

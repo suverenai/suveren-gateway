@@ -18,7 +18,7 @@
 import { useEffect, useState } from 'react';
 import type { RequestContextResponse } from '../types';
 import { hostData } from '../host';
-import { requestBlockView, historyBlockView } from '../lib/request-context-view';
+import { requestBlockView, historyBlockView, REQUEST_AI_WRITTEN_ATTRIBUTION, REQUEST_AI_WRITTEN_META } from '../lib/request-context-view';
 
 function RequestInner({ req }: { req: ReturnType<typeof requestBlockView> }) {
   return req.state !== 'ok' ? (
@@ -33,7 +33,7 @@ function RequestInner({ req }: { req: ReturnType<typeof requestBlockView> }) {
       {req.bodyFirst && <p className="au10-req-quote">{req.bodyFirst}</p>}
       {req.bodyMore && (
         <details>
-          <summary>Show more</summary>
+          <summary>{req.moreLabel ?? 'Show more'}</summary>
           <p className="au10-req-quote">{req.bodyMore}</p>
         </details>
       )}
@@ -43,14 +43,16 @@ function RequestInner({ req }: { req: ReturnType<typeof requestBlockView> }) {
           <summary>Earlier in this thread ({req.chain.length})</summary>
           {req.chain.map((c, i) => (
             <div className="au10-chain-item" key={i}>
-              {(c.author || c.at) && (
+              {c.aiWritten && <p className="au10-req-meta">{REQUEST_AI_WRITTEN_META}{c.at ? ` · ${c.at}` : ''}</p>}
+              {(c.author || c.at) && !c.aiWritten && (
                 <p className="au10-req-meta">
                   {c.author ? <>from <b>{c.author}</b></> : null}{c.author && c.at ? ' · ' : ''}{c.at}
                 </p>
               )}
               {c.title && <p className="au10-req-meta"><b>{c.title}</b></p>}
               {c.body && <p className="au10-req-quote">{c.body}</p>}
-              {c.author && <p className="au10-req-attrib">— from {c.author}, not checked</p>}
+              {c.aiWritten && <p className="au10-req-attrib">{REQUEST_AI_WRITTEN_ATTRIBUTION}</p>}
+              {c.author && !c.aiWritten && <p className="au10-req-attrib">— from {c.author}, not checked</p>}
             </div>
           ))}
         </details>

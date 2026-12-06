@@ -68,6 +68,10 @@ export interface BlockedView {
   sentence: string;
   sourceLine: SourcePart[];
   whatYouCanDo: string;
+  /** The closed "What you can do" row. */
+  whatYouCanDoSummary: string;
+  /** The way forward is a new mandate (no mandate version covers the action), not a change of this one. */
+  grantNew: boolean;
 }
 
 const TITLE: Record<DenialKind, string> = {
@@ -96,6 +100,13 @@ const WHAT_YOU_CAN_DO: Record<DenialKind, string> = {
   read: 'Nothing was read.',
 };
 
+/** Refusal codes with their own wording (approved 2026-12-06). Generic: keyed by the refusal code, never by a connector or tool. */
+const UNGOVERNED = 'UNGOVERNED_ACTION_TYPE';
+const UNGOVERNED_LEAD = 'No limit for this action:';
+const UNGOVERNED_SENTENCE = 'this mandate does not allow it.';
+const UNGOVERNED_ADVICE = 'Nothing ran. To allow this, grant a new mandate that sets a limit for it.';
+const UNGOVERNED_SUMMARY = 'grant a new mandate or ignore it';
+
 /** "Allowed domains" → "allowed domains"; a raw key "allowed_domains" → "allowed domains". */
 function lowerFirst(label: string): string {
   const words = label.includes('_') ? label.replace(/_/g, ' ') : label;
@@ -113,6 +124,7 @@ function formatNum(v: number | string | undefined): string {
  * a document source by its manifest title, an area by the profile's name. */
 function sentenceFor(r: DenialRecord, label: string, profile: AgentProfile | undefined, names: NameSources): string {
   const kind = kindOf(r);
+  if (r.code === UNGOVERNED) return UNGOVERNED_SENTENCE;
   const scopeDef = r.field ? profile?.scopeSchema?.fields?.[r.field] : undefined;
   const value = kind === 'scope' && scopeDef && typeof r.value === 'string'
     ? scopeValueNames(scopeDef, r.value, names)
@@ -218,7 +230,9 @@ export function blockedView(
     title: TITLE[kind],
     sentence: sentenceFor(r, label, profile, names),
     sourceLine: sourceLine(r, mandateTitlesById, names),
-    whatYouCanDo: WHAT_YOU_CAN_DO[kind],
+    whatYouCanDo: r.code === UNGOVERNED ? UNGOVERNED_ADVICE : WHAT_YOU_CAN_DO[kind],
+    whatYouCanDoSummary: r.code === UNGOVERNED ? UNGOVERNED_SUMMARY : 'change the mandate or ignore it',
+    grantNew: r.code === UNGOVERNED,
   };
 }
 
@@ -290,6 +304,7 @@ const REASON_LEAD: Record<DenialKind, string> = {
 
 /** The bold lead of the one ✕ line (§18.4) — one phrase per refusal kind. */
 export function reasonLead(r: DenialRecord): string {
+  if (r.code === UNGOVERNED) return UNGOVERNED_LEAD;
   return REASON_LEAD[kindOf(r)];
 }
 

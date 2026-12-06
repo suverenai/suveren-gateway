@@ -161,6 +161,7 @@ export interface OutcomeResponse {
 }
 
 export interface RequestChainItem {
+  aiWritten?: true;
   author?: string;
   at?: string;
   title?: string;
@@ -180,6 +181,8 @@ export type RequestResult =
       at?: string;
       title?: string;
       body?: string;
+      /** The record was written under a ticket, so by the AI: shown as such, never under its own title or author. */
+      aiWritten?: { at?: number };
       chain: RequestChainItem[];
     };
 

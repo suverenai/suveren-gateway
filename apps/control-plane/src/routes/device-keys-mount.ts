@@ -17,6 +17,7 @@ import { type ChangeConfirmations, type LoginChangeGate, createLoginChangeGate, 
 import { PhoneConfirmations } from '../lib/phone-confirmation';
 import { createConfirmPhoneRouter } from './confirm-phone';
 import { createPasswordRouter } from './password';
+import { writeResetMarker } from '../lib/reset-data';
 import { createInternalOsSignalRouter } from './internal-os-signal';
 import { createDeviceSetupRouter, createConnectCallbackRouter } from './device-setup';
 import { createFirstStartRouter } from './first-start';
@@ -194,6 +195,7 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
     let recovery!: DeviceRecovery;
     // DEC-93: the one-time start access of a gateway nobody has used yet; its Connect hands over to set-up's finish.
     const firstStart = new FirstStart({ vault: o.vault, client, checkAs: o.device.checkAs, now: o.device.now ? () => o.device!.now!() * 1000 : undefined });
+    firstStart.announceClaim();
     const setup = new DeviceSetup({
       preConnected: firstStart,
       vault: o.vault, store, client, signin, checkAs: o.device.checkAs,
@@ -241,6 +243,7 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
     confirmations: o.confirmations,
     hasCheckKey: o.hasCheckKey,
     mcp: o.mcp,
+    reset: { mark: () => writeResetMarker(o.vault.directory()), stop: () => { setTimeout(() => process.exit(0), 300).unref?.(); } },
     // Only a gateway that set up device keys signs in by its device key after an unlock.
     afterUnlock: device ? () => signInAfterUnlock(device!) : undefined,
   }));

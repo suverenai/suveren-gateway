@@ -75,14 +75,11 @@ function stubFetch(serverUrl: string, sessionResponse: { status: number; body: u
   setInternalSecret('test-secret');
 }
 
-describe('POST /auth/login — the Authority Server session must survive a confirmed vault wipe', () => {
-  it('a login that WIPES the vault (a different API key than the stored one) still leaves ' +
-    'vault.getSpCookie() populated — the real regression (reproduced live: "Different user ' +
-    'confirmed — wiping vault…" immediately followed by "no Authority Server session")', async () => {
+describe('POST /auth/login — no gateway wipe over HTTP', () => {
+  it('a different API key with confirmWipe:true is still refused (409) and the vault keeps its credentials', async () => {
     const vault = new Vault(tmp());
 
-    // Seed a credential encrypted under the FIRST user's key, exactly what
-    // makes a later login with a DIFFERENT key trip isVaultFromDifferentKey().
+    // Seed a credential encrypted under the FIRST user's key, exactly what trips the "different key" conflict.
     await vault.deriveAndSetKey('hap_old_user_key');
     vault.setCredential('gmail', { token: 'old-user-secret' });
     vault.clearKey(); // simulate a fresh process boot — locked, nothing cached
@@ -94,21 +91,16 @@ describe('POST /auth/login — the Authority Server session must survive a confi
     const res = await fetch(`${url}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-API-Key': 'hap_new_user_key' },
-      // The UI already showed the "different account" warning and the
-      // person confirmed — same as a real wipe-triggering login.
       body: JSON.stringify({ confirmWipe: true }),
     });
 
-    expect(res.status).toBe(200);
-    // The real regression: this was null after a wipe-triggering login.
-    expect(vault.getSpCookie()).toBe(newCookie);
-    // sessionUser already worked before this fix (set unconditionally,
-    // after the wipe) — asserted here too so a future regression that
-    // breaks THIS one is caught by the same test.
-    expect(vault.getSessionUser()).toEqual({ id: 'u-new', did: 'did:key:new' });
-    // The vault is usable (re-derived key) and the old credential is gone.
-    expect(vault.isUnlocked()).toBe(true);
-    expect(vault.listCredentials()).toEqual([]);
+    expect(res.status).toBe(409);
+    expect((await res.json() as { error?: string }).error).toBe('different_account');
+    expect(vault.isUnlocked()).toBe(false);
+    expect(vault.getSpCookie()).toBeNull();
+    // Nothing was erased: the old key still opens the vault and its credential is there.
+    await vault.deriveAndSetKey('hap_old_user_key');
+    expect(vault.listCredentials()).toEqual(['gmail']);
   });
 
   it('a login that does NOT wipe (same key, or an empty vault) still sets the cookie — unchanged', async () => {

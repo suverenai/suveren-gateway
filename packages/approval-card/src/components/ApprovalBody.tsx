@@ -23,7 +23,7 @@ import { approvalHost } from '../host';
 import { resolveProposalLinks, type ProposalLink } from '../lib/proposal-links';
 import type { IntegrationManifest, Proposal, PreviewResponse, RequestContextResponse, ShownSnapshotPayload } from '../types';
 import { hostData } from '../host';
-import { ProposalArgs, NotSealedArgs, localPreviewIsUnsealed } from './ProposalArgs';
+import { ProposalArgs, NotSealedArgs } from './ProposalArgs';
 import { PreviewBoxShow, useProposalPreview } from './PreviewBox';
 import { RequestContextBox } from './RequestContextBox';
 import { useAreaCatalog } from '../lib/area-catalog';
@@ -40,6 +40,7 @@ import type { FactSchema } from '../lib/mandate-facts';
 import { isTestSetupAction, profileIdentity, shortProfileId } from '../lib/profile-identity';
 import { AttachmentsSealedBox } from './AttachmentsSealedBox';
 import { AiTextBox } from './AiTextBox';
+import { AddedLineBox } from './AddedLineBox';
 import { SharedLimitRows } from './SharedLimitRows';
 import { extractAttachmentsSealed, attachmentCheckEntries, type LimitCheckLike } from '../lib/attachment-sealed';
 import { boundValuesOpen } from '../lib/approval-preview-view';
@@ -141,7 +142,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
   // PE1 — decrypt this proposal's sealed toolArgs (or pass a legacy row's
   // plain ones through). `content.toolArgs` is null while loading AND when
   // this device has no key wrap for it — the two are told apart by `loading`.
-  const content = useProposalContent(proposal);
+  const content = useProposalContent(proposal, { askForAddedLine: true });
   const readable = content.toolArgs !== null;
   // UI spec §15.2 — "attachment from an allowed source" (computed, always
   // true once a card exists at all — see attachmentCheckEntries' doc
@@ -372,7 +373,6 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
   // Restored from the pre-v3 card: an irreversible tool is said so, and a local image preview is shown.
   const lowerTool = proposal.tool.toLowerCase();
   const destructive = ['delete', 'refund', 'cancel', 'revoke'].some((w) => lowerTool.includes(w));
-  const imagePreview = typeof content.toolArgs?._imagePreview === 'string' ? (content.toolArgs._imagePreview as string) : null;
   const sealedHeading = sealedTileHeading(previewView, isMandate);
   // The facts the person signs, as every device shows them (lib/mandate-card-model.ts): the same rows, summary line and "Valid" text.
   const grantedSeconds = typeof mandateArgs?.duration_hours === 'number' ? Math.round(mandateArgs.duration_hours * 3600) : (targetProfile?.ttl?.default ?? null);
@@ -541,13 +541,6 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
             <dt>{mode.label}</dt><dd>{mode.title}</dd>
           </dl>
         )}
-        {imagePreview && !(content.toolArgs && localPreviewIsUnsealed(content.toolArgs, toolDisplay)) && (
-          <img
-            src={imagePreview}
-            alt={typeof content.toolArgs?.altText === 'string' ? (content.toolArgs.altText as string) : 'local image preview'}
-            className="av3-image"
-          />
-        )}
         {boundOpen && readable && (
           <div className="preview-box preview-box-ok" data-testid="bound-values-open">
             <h4>What will be sent <span className="src-tag src-tag-sealed">sealed</span></h4>
@@ -560,6 +553,8 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
         {readable && content.toolArgs && aiTextValue(content.toolArgs, toolDisplay) !== undefined && (
           <AiTextBox text={aiTextValue(content.toolArgs, toolDisplay)!} />
         )}
+        {/* Security plan A5 — the line the gateway adds at the end of the message, under the text. Same box on the gateway page and the phone. */}
+        {readable && content.addedLine && <AddedLineBox line={content.addedLine} />}
         {/* UI spec §15.2 — a sealed block per attachment/inserted value. */}
         {readable && (
           <AttachmentsSealedBox

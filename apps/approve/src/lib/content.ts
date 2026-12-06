@@ -102,8 +102,14 @@ export async function openContent(wire: ContentWire, ownKeyId: string, keys: Dev
 export interface CardContext {
   display: unknown;
   execution_mapping: unknown;
+  /** The clock (ms) the gateway computed clock-dependent values at (days ahead); absent in older contexts. */
+  submitted_at_ms?: number;
+  /** What the gateway read from the existing record to complete the call; added to the arguments to rebuild the context. */
+  completed_args?: Record<string, unknown>;
   linked_record: unknown;
   gateway_version: string;
+  /** The line the gateway adds at the end of the message text; absent from older gateways. */
+  added_line?: { field: string; text: string };
 }
 
 export type ContextResult = { context: CardContext } | { contextError: 'context_unreadable' } | null;

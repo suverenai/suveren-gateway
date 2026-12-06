@@ -34,10 +34,11 @@ const AREA_A: AgentProfile = {
   version: '1',
   description: 'area A — no read-side switch',
   boundsSchema: {
-    keyOrder: ['profile', 'value_max'],
+    keyOrder: ['profile', 'value_max', 'write_a_daily_max'],
     actionTypes: ['write_a'],
     fields: {
       profile: { type: 'string', required: true },
+      write_a_daily_max: { type: 'number', required: true, boundType: { kind: 'cumulative_count', window: 'daily' }, appliesTo: ['write_a'] },
       value_max: { type: 'number', required: true, boundType: { kind: 'per_transaction', of: 'value', requiredFor: ['write_a'] } },
     },
   },
@@ -244,7 +245,7 @@ describe('area isolation — a mandate for area A does not unlock area B\'s tool
 
   it('calling the area-A tool WITH the area-A mandate proceeds normally', async () => {
     const toolA = toolFor('area-a-test', 'do_a', 'write_a');
-    const state = buildState(authFor('area-a-test', { value_max: 1000 }));
+    const state = buildState(authFor('area-a-test', { value_max: 1000, write_a_daily_max: 5 }));
     const manager = managerFor(toolA);
 
     const result = await createGatedToolHandler(toolA, manager, state)({ value: 10 });

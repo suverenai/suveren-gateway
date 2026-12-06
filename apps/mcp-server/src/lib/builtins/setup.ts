@@ -512,6 +512,8 @@ export function setupBuiltin(deps: BuiltinDeps): BuiltinIntegration {
         },
         get_guide: readGate,
         create_mandate: {
+          // Declared here, read by the control plane before it creates a mandate from an approved call (committed-mandate.ts).
+          createsMandate: 'create',
           executionMapping: { ...PROPOSAL_SCOPE },
           staticExecution: { action_type: MANDATE_ACTION },
           actionLabel: 'Mandate proposed',
@@ -536,6 +538,7 @@ export function setupBuiltin(deps: BuiltinDeps): BuiltinIntegration {
         describe_mandate_proposal: { category: 'disabled' },
         describe_brief_proposal: { category: 'disabled' },
         change_mandate: {
+          createsMandate: 'change',
           // The scope check reads `profile` and `mode`: filled in by `prepare` from the
           // signed mandate, never taken from the AI.
           executionMapping: { ...PROPOSAL_SCOPE },
@@ -645,12 +648,12 @@ export function setupBuiltin(deps: BuiltinDeps): BuiltinIntegration {
         },
         // A gateway with a device chain: the give goes to the person's phone at once, in the request's place (they give it there or on the card).
         proposed: async (args, proposalId) => { await controlPlaneMandateOffer({ proposalId, tool: 'create', args }); },
-        handler: async (args) => {
+        handler: async (args, ctx) => {
           // Approval can come long after the proposal: check the fixed rule again before creating.
           const fixed = proposalTargetRefusal(args);
           if (fixed) return { ...builtinText(`Refused: ${fixed.message}`), isError: true };
           // A gateway with a device chain refuses this (the person gives the mandate on the gateway page from the card).
-          const r = await controlPlaneMandate(false, mandateRequest(args));
+          const r = await controlPlaneMandate(false, mandateRequest(args), ctx?.committed);
           if (!r.ok) return { ...builtinText(`Refused: ${r.message}`), isError: true };
           return builtinText(
             `Mandate created: ${r.authorizationId} — profile ${r.profileId}, ${r.groupName}, mode ${r.mode}, ` +
@@ -669,13 +672,13 @@ export function setupBuiltin(deps: BuiltinDeps): BuiltinIntegration {
           if ('refusal' in read) return;
           await controlPlaneMandateOffer({ proposalId, tool: 'change', args, old: read.old });
         },
-        handler: async (args: Record<string, unknown>) => {
+        handler: async (args: Record<string, unknown>, ctx) => {
           // Approval can come long after the proposal: everything is checked again.
           const read = signedOldMandate(deps, args.mandate_id);
           if ('refusal' in read) return { ...builtinText(`Refused: ${read.refusal}`), isError: true };
           const fixed = proposalTargetRefusal({ profile: read.short });
           if (fixed) return { ...builtinText(`Refused: ${fixed.message}`), isError: true };
-          const r = await controlPlaneMandate(false, { change: { old: read.old, changes: changesFrom(args), sealedDiff: args.change } });
+          const r = await controlPlaneMandate(false, { change: { old: read.old, changes: changesFrom(args), sealedDiff: args.change } }, ctx?.committed);
           if (!r.ok) return { ...builtinText(`Refused: ${r.message}`), isError: true };
           if (r.revokeError && r.oldStoppedLocally) {
             // The change happened: the new mandate is in place and the old one is no

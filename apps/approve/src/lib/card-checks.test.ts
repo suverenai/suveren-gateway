@@ -288,3 +288,53 @@ describe('the card is ready quickly over a slow network (dev lane 2026-11-23: a 
     expect(ms, `ready after ${ms} ms`).toBeLessThan(150 * 2.8);
   });
 });
+
+describe('a clock-dependent field is rebuilt at the instant the gateway sealed (audit A2)', () => {
+  // A made-up profile with a limit on `horizon`, a field computed from a start time and the clock (days ahead, UTC).
+  const profile = { id: 'test/slots@0.1', boundsSchema: { fields: { horizon_max: { boundType: { kind: 'per_transaction', of: 'horizon' } } }, actionTypes: ['send'] }, executionContextSchema: { fields: { horizon: { source: 'declared', constraint: { type: 'number' } } } } };
+  const mapping = { from: { field: 'horizon', transform: 'daysAhead', item: 'at', allDay: 'day' } };
+  const args = { from: { at: '2099-01-04T09:00:00Z' } };
+  const filedOn = Date.parse('2099-01-01T23:59:59Z'); // the request was filed on one UTC day ...
+
+  it('... and opened on the next: it does not mismatch, because the phone uses the sealed clock', async () => {
+    const w = await cardWorld({ args, mapping, profile, executionContext: { horizon: 3 }, submittedAtMs: filedOn });
+    expect(await reason(w)).toBe('ok');
+  });
+
+  it('a wrong carried value still mismatches under the sealed clock', async () => {
+    const w = await cardWorld({ args, mapping, profile, executionContext: { horizon: 0 }, submittedAtMs: filedOn });
+    expect(await reason(w)).toBe('context_mismatch');
+  });
+
+  it('with no sealed clock (an older gateway) the phone\'s own clock is used, so an old request mismatches', async () => {
+    const w = await cardWorld({ args, mapping, profile, executionContext: { horizon: 3 } });
+    expect(await reason(w)).toBe('context_mismatch');
+  });
+});
+
+describe('a change that moves only the start or only the end (the gateway completed the other time from the existing record)', () => {
+  // A made-up profile with a limit on `span`, the minutes between `from` and `until`.
+  const profile = { id: 'test/slots@0.1', boundsSchema: { fields: { span_max: { boundType: { kind: 'per_transaction', of: 'span' } } }, actionTypes: ['send'] }, executionContextSchema: { fields: { span: { source: 'declared', constraint: { type: 'number' } } } } };
+  const mapping = { from: { field: 'span', transform: 'minutesBetween', with: 'until', item: 'at', allDay: 'day' } };
+  const existing = { from: { at: '2099-01-04T09:00:00Z' }, until: { at: '2099-01-04T10:00:00Z' } };
+
+  it('only the start moves: the phone rebuilds the length from the sealed end', async () => {
+    const w = await cardWorld({ args: { from: { at: '2099-01-04T08:00:00Z' } }, mapping, profile, executionContext: { span: 120 }, completedArgs: { until: existing.until } });
+    expect(await reason(w)).toBe('ok');
+  });
+
+  it('only the end moves: the phone rebuilds the length from the sealed start', async () => {
+    const w = await cardWorld({ args: { until: { at: '2099-01-04T10:30:00Z' } }, mapping, profile, executionContext: { span: 90 }, completedArgs: { from: existing.from } });
+    expect(await reason(w)).toBe('ok');
+  });
+
+  it('a sealed completion cannot hide a wrong carried value', async () => {
+    const w = await cardWorld({ args: { from: { at: '2099-01-04T08:00:00Z' } }, mapping, profile, executionContext: { span: 60 }, completedArgs: { until: existing.until } });
+    expect(await reason(w)).toBe('context_mismatch');
+  });
+
+  it('without the sealed completion (an older gateway) a half change cannot be rebuilt and is refused', async () => {
+    const w = await cardWorld({ args: { from: { at: '2099-01-04T08:00:00Z' } }, mapping, profile, executionContext: { span: 120 } });
+    expect(await reason(w)).not.toBe('ok');
+  });
+});

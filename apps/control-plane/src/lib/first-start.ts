@@ -24,7 +24,7 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { existsSync, writeFileSync, renameSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Vault } from './vault';
 import { PageSessions } from './page-session';
@@ -37,6 +37,8 @@ import { CONNECT_TTL_MS, SetupRefusal, type ConnectAccount } from './device-setu
 export const START_COOKIE = 'suveren_start_session';
 export const START_HEADER = 'x-suveren-start';
 export const CLAIMED_MARKER = 'first-start-claimed.json';
+/** Where the code waits for `suveren-gateway open` (and the installers' shortcuts), which put it in the address they open. Owner-only; removed once the gateway is claimed. */
+export const CLAIM_FILE = 'first-start-claim';
 
 /** The account Connect named: its id binds the vault (DEC-93). */
 export interface ConnectedAccount extends ConnectAccount { id: string }
@@ -76,10 +78,53 @@ export class FirstStart {
   /** After the password: what set-up's finish posts. Memory only. */
   private handover: { enrolmentCode: string; account: ConnectAccount } | null = null;
 
+  /** The one-time claim code: printed to the terminal where the gateway runs, asked by the page before a start session opens. */
+  private claim: string | null = null;
+  private claimMisses = 0;
+
   constructor(private readonly d: FirstStartDeps) {
     this.sessions = d.sessions ?? new PageSessions();
     this.now = d.now ?? Date.now;
   }
+
+  /**
+   * Make the claim code (once per start, and again after too many wrong tries) and say it on the terminal. Whatever can reach
+   * this port (another page, a script, an AI on this computer) cannot read a terminal it does not own, so it cannot become
+   * the one who connects this gateway to an account first.
+   */
+  announceClaim(say: (line: string) => void = (l) => console.error(l)): void {
+    if (!this.available()) { this.claim = null; this.removeClaimFile(); return; }
+    // An operator driving a gateway with no person at the terminal (a test stack, a rehearsal copy) names the code.
+    const named = process.env.SUVEREN_FIRST_START_CLAIM?.trim();
+    this.claim = named ? named.toUpperCase() : randomBytes(5).toString('hex').toUpperCase().replace(/(.{5})(.{5})/, '$1-$2');
+    this.claimMisses = 0;
+    this.writeClaimFile();
+    if (named) return;
+    say(`Your gateway is ready to be set up. Run \`suveren-gateway open\`, or type this code on the page: ${this.claim}`);
+  }
+
+  /** Does the page's code match? Wrong answers are counted; after five the code is replaced and said again. */
+  claimMatches(provided: unknown): boolean {
+    if (!this.claim) return false;
+    const a = Buffer.from(typeof provided === 'string' ? provided.trim().toUpperCase() : '');
+    const b = Buffer.from(this.claim);
+    const ok = a.length === b.length && timingSafeEqual(a, b);
+    if (!ok && ++this.claimMisses >= 5) this.announceClaim();
+    return ok;
+  }
+
+  /** The page needs the code only while a start session could still open. */
+  claimRequired(): boolean {
+    const need = this.available();
+    if (!need) this.removeClaimFile();
+    return need;
+  }
+
+  private claimFilePath(): string { return join(this.d.vault.directory(), CLAIM_FILE); }
+  private writeClaimFile(): void {
+    try { writeFileSync(this.claimFilePath(), this.claim ?? '', { mode: 0o600 }); } catch { /* the typed code still works */ }
+  }
+  private removeClaimFile(): void { try { rmSync(this.claimFilePath(), { force: true }); } catch { /* ignore */ } }
 
   private markerPath(): string { return join(this.d.vault.directory(), CLAIMED_MARKER); }
 

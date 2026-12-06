@@ -31,10 +31,16 @@ export interface DeviceContentDeps {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+/** The added line the card shows: a field name and one line of text, both short strings. Anything else is dropped. */
+function isAddedLine(v: unknown): v is { field: string; text: string } {
+  return isObj(v) && typeof v.field === 'string' && v.field.length > 0 && v.field.length <= 200
+    && typeof v.text === 'string' && v.text.length > 0 && v.text.length <= 2000;
+}
+
 /** The card context the MCP server hands over: the gateway's own four members, nothing else (plan 5). */
 function cardContextOf(v: unknown): CardContext | null {
   if (!isObj(v) || typeof v.gateway_version !== 'string' || !('display' in v) || !('execution_mapping' in v) || !('linked_record' in v)) return null;
-  return { display: v.display, execution_mapping: v.execution_mapping, ...('static_execution' in v ? { static_execution: v.static_execution } : {}), linked_record: v.linked_record, gateway_version: v.gateway_version };
+  return { display: v.display, execution_mapping: v.execution_mapping, ...('static_execution' in v ? { static_execution: v.static_execution } : {}), ...(typeof v.submitted_at_ms === 'number' && Number.isFinite(v.submitted_at_ms) ? { submitted_at_ms: v.submitted_at_ms } : {}), ...(isObj(v.completed_args) ? { completed_args: v.completed_args } : {}), linked_record: v.linked_record, gateway_version: v.gateway_version, ...(isAddedLine(v.added_line) ? { added_line: { field: v.added_line.field, text: v.added_line.text } } : {}) };
 }
 
 /** The wire contract's cap (PE1 brief): ≤ 50 recipients per proposal. */

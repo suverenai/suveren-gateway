@@ -1,0 +1,377 @@
+{
+  "_comment": "Hits of shipped connector, tool, profile and field names in gateway source that existed when scripts/name-scan.mjs was added. They are NOT approved: they are known, and listed so no new one is added. Shrink this file; never grow it to get a build through.",
+  "hits": {
+    "apps/approve/src/App.tsx": {
+      "start": 3
+    },
+    "apps/approve/src/lib/app-world.ts": {
+      "discount_max": 1,
+      "order_daily_max": 1,
+      "order_value_daily_max": 1,
+      "quote_daily_max": 1,
+      "read_access": 1,
+      "sales": 1,
+      "send_daily_max": 1,
+      "setup_daily_max": 1,
+      "value_max": 1
+    },
+    "apps/approve/src/lib/card-world.ts": {
+      "amount_max": 1
+    },
+    "apps/approve/src/lib/key-store.ts": {
+      "start": 1
+    },
+    "apps/approve/src/lib/remove-driver.ts": {
+      "start": 1
+    },
+    "apps/approve/src/lib/rotate-driver.ts": {
+      "start": 1
+    },
+    "apps/approve/src/lib/scan.ts": {
+      "start": 1
+    },
+    "apps/approve/src/screens/ScanView.tsx": {
+      "start": 1
+    },
+    "apps/control-plane/src/index.ts": {
+      "start": 6
+    },
+    "apps/control-plane/src/lib/client-version.ts": {
+      "start": 2
+    },
+    "apps/control-plane/src/lib/device-setup.ts": {
+      "start": 1
+    },
+    "apps/control-plane/src/lib/live-events-client.ts": {
+      "start": 1
+    },
+    "apps/control-plane/src/lib/managed-team.ts": {
+      "start": 1
+    },
+    "apps/control-plane/src/lib/notification-dispatcher.ts": {
+      "start": 2
+    },
+    "apps/control-plane/src/lib/oauth-state.ts": {
+      "start": 2
+    },
+    "apps/control-plane/src/lib/platform-helper.ts": {
+      "start": 3
+    },
+    "apps/control-plane/src/lib/rekey-retry.ts": {
+      "start": 1
+    },
+    "apps/control-plane/src/lib/request-context-types.ts": {
+      "email": 1
+    },
+    "apps/control-plane/src/lib/session-expiry-scheduler.ts": {
+      "start": 1
+    },
+    "apps/control-plane/src/routes/auth.ts": {
+      "start": 1
+    },
+    "apps/control-plane/src/routes/device-pairing.ts": {
+      "start": 2
+    },
+    "apps/control-plane/src/routes/device-recovery.ts": {
+      "start": 2
+    },
+    "apps/control-plane/src/routes/device-setup.ts": {
+      "start": 2
+    },
+    "apps/control-plane/src/routes/first-start.ts": {
+      "start": 1
+    },
+    "apps/control-plane/src/routes/internal-mandate.ts": {
+      "delegation": 1
+    },
+    "apps/control-plane/src/routes/oauth-flow.ts": {
+      "start": 3
+    },
+    "apps/mcp-server/bin/http.ts": {
+      "start": 6
+    },
+    "apps/mcp-server/bin/report-verify-cli.ts": {
+      "start": 1
+    },
+    "apps/mcp-server/src/index.ts": {
+      "charge": 2,
+      "deploy": 1
+    },
+    "apps/mcp-server/src/lib/address-safety.ts": {
+      "email": 1
+    },
+    "apps/mcp-server/src/lib/agent-rules.ts": {
+      "start": 1
+    },
+    "apps/mcp-server/src/lib/attachment-reference.ts": {
+      "erp": 1,
+      "mollie": 1
+    },
+    "apps/mcp-server/src/lib/builtins/report.ts": {
+      "in_reply_to": 1,
+      "start": 2
+    },
+    "apps/mcp-server/src/lib/builtins/setup.ts": {
+      "allowed_modes": 1,
+      "allowed_profiles": 1,
+      "delegation": 1,
+      "load_simulation": 1,
+      "mandate_daily_max": 1,
+      "sales": 1,
+      "start": 1
+    },
+    "apps/mcp-server/src/lib/client-version.ts": {
+      "start": 2
+    },
+    "apps/mcp-server/src/lib/guidance.ts": {
+      "start": 2
+    },
+    "apps/mcp-server/src/lib/guides.ts": {
+      "load_simulation": 2
+    },
+    "apps/mcp-server/src/lib/integration-manager.ts": {
+      "start": 2
+    },
+    "apps/mcp-server/src/lib/manifest-loader.ts": {
+      "email": 11
+    },
+    "apps/mcp-server/src/lib/read-gate.ts": {
+      "email": 1
+    },
+    "apps/mcp-server/src/lib/receipt-footer.ts": {
+      "start": 12
+    },
+    "apps/mcp-server/src/lib/remote-auth-preflight.ts": {
+      "mcp-remote": 1
+    },
+    "apps/mcp-server/src/lib/report-brief.ts": {
+      "start": 3,
+      "value_max": 1
+    },
+    "apps/mcp-server/src/lib/report/case-resolvers.ts": {
+      "email": 2,
+      "in_reply_to": 1,
+      "start": 20
+    },
+    "apps/mcp-server/src/lib/report/export-report.ts": {
+      "start": 2
+    },
+    "apps/mcp-server/src/lib/report/format.ts": {
+      "convert_quote_to_order": 1,
+      "create_contact": 1,
+      "create_deal": 1,
+      "create_event": 1,
+      "create_quote": 1,
+      "create_record": 1,
+      "create_task": 1,
+      "delete_event": 1,
+      "delete_record": 1,
+      "log_activity": 1,
+      "send_message": 1,
+      "send_quote": 1,
+      "start": 2,
+      "update_contact": 1,
+      "update_deal": 1,
+      "update_event": 1,
+      "update_quote": 1,
+      "update_record": 1
+    },
+    "apps/mcp-server/src/lib/report/metric-resolvers.ts": {
+      "start": 1
+    },
+    "apps/mcp-server/src/lib/report/render-report.ts": {
+      "start": 21
+    },
+    "apps/mcp-server/src/lib/report/sanitize.ts": {
+      "start": 3
+    },
+    "apps/mcp-server/src/lib/report/types.ts": {
+      "customer_id": 2,
+      "in_reply_to": 1,
+      "net_total": 3,
+      "start": 1
+    },
+    "apps/mcp-server/src/lib/report/verify-drawn.ts": {
+      "email": 1,
+      "start": 21
+    },
+    "apps/mcp-server/src/lib/report/verify-report.ts": {
+      "start": 5
+    },
+    "apps/mcp-server/src/lib/report/window.ts": {
+      "reporting": 1,
+      "start": 18
+    },
+    "apps/mcp-server/src/lib/request-context.ts": {
+      "email": 2,
+      "mail": 1
+    },
+    "apps/mcp-server/src/lib/time-mapping.ts": {
+      "start": 1
+    },
+    "apps/mcp-server/src/lib/tool-gating-types.ts": {
+      "email": 3
+    },
+    "apps/mcp-server/src/lib/tool-proxy.ts": {
+      "email": 1,
+      "read_max_age_days": 2,
+      "start": 1
+    },
+    "apps/ui/src/App.tsx": {
+      "start": 2
+    },
+    "apps/ui/src/components/BoundsEditor.tsx": {
+      "email": 5
+    },
+    "apps/ui/src/components/CoreColumns.tsx": {
+      "start": 1
+    },
+    "apps/ui/src/components/device/PairingPages.tsx": {
+      "start": 2
+    },
+    "apps/ui/src/components/device/RecoverScreens.tsx": {
+      "start": 1
+    },
+    "apps/ui/src/components/device/ResetGatewayPanel.tsx": {
+      "start": 3
+    },
+    "apps/ui/src/components/device/SetupScreens.tsx": {
+      "start": 1
+    },
+    "apps/ui/src/components/device/StartScreens.tsx": {
+      "start": 1
+    },
+    "apps/ui/src/components/FirstRunCard.tsx": {
+      "start": 1
+    },
+    "apps/ui/src/components/IntegrationCard.tsx": {
+      "start": 3
+    },
+    "apps/ui/src/lib/card-change-give.ts": {
+      "start": 1
+    },
+    "apps/ui/src/lib/card-give.tsx": {
+      "start": 2
+    },
+    "apps/ui/src/lib/device-client.ts": {
+      "start": 10
+    },
+    "apps/ui/src/lib/device-texts.ts": {
+      "start": 6
+    },
+    "apps/ui/src/lib/integration-card-view.ts": {
+      "start": 2
+    },
+    "apps/ui/src/lib/mcp-connect-configs.ts": {
+      "mcp-remote": 1
+    },
+    "apps/ui/src/lib/pairing-driver.ts": {
+      "start": 1
+    },
+    "apps/ui/src/lib/pairing-texts.ts": {
+      "start": 1
+    },
+    "apps/ui/src/lib/recover-driver.ts": {
+      "start": 1
+    },
+    "apps/ui/src/lib/report-news.ts": {
+      "start": 3
+    },
+    "apps/ui/src/lib/setup-driver.ts": {
+      "start": 11
+    },
+    "apps/ui/src/lib/sp-client.ts": {
+      "start": 2
+    },
+    "apps/ui/src/pages/AgentBriefPage.tsx": {
+      "start": 2
+    },
+    "apps/ui/src/pages/DashboardPage.tsx": {
+      "delegation": 3
+    },
+    "apps/ui/src/pages/IntegrationsPage.tsx": {
+      "start": 1
+    },
+    "apps/ui/src/pages/LoginPage.tsx": {
+      "start": 2
+    },
+    "apps/ui/src/pages/ReportsPage.tsx": {
+      "start": 3
+    },
+    "apps/ui/src/pages/SettingsServicesPage.tsx": {
+      "start": 1
+    },
+    "bundle/bin/suveren-gateway.js": {
+      "start": 24
+    },
+    "bundle/build.mjs": {
+      "start": 1
+    },
+    "bundle/lib/install-settings.mjs": {
+      "start": 1
+    },
+    "bundle/lib/node-version.mjs": {
+      "start": 1
+    },
+    "bundle/lib/reset-pending.mjs": {
+      "start": 1
+    },
+    "bundle/scripts/postinstall.js": {
+      "start": 2
+    },
+    "packages/approval-card/src/components/ApprovalCard.tsx": {
+      "start": 1
+    },
+    "packages/approval-card/src/components/ObjectCard.tsx": {
+      "start": 1
+    },
+    "packages/approval-card/src/components/ProposalArgs.tsx": {
+      "start": 1
+    },
+    "packages/approval-card/src/components/RenderedCreationView.tsx": {
+      "start": 1
+    },
+    "packages/approval-card/src/components/RenderedPreviewView.tsx": {
+      "start": 1
+    },
+    "packages/approval-card/src/components/RequestContextBox.tsx": {
+      "in_reply_to": 1
+    },
+    "packages/approval-card/src/hooks/useVisiblePolling.ts": {
+      "start": 3
+    },
+    "packages/approval-card/src/host.ts": {
+      "start": 1
+    },
+    "packages/approval-card/src/lib/area.ts": {
+      "calendar": 3,
+      "customers": 3,
+      "email": 3,
+      "files": 2,
+      "invoicing": 2,
+      "master-data": 1,
+      "records": 3,
+      "sales": 3
+    },
+    "packages/approval-card/src/lib/profile-identity.ts": {
+      "delegation": 1
+    },
+    "packages/approval-card/src/pages/mandates/MandatesPage.tsx": {
+      "start": 1
+    },
+    "packages/approval-card/src/types.ts": {
+      "email": 1
+    },
+    "packages/hap-core/src/execution-mapping.ts": {
+      "start": 7
+    },
+    "packages/unlock-helper/src/client.ts": {
+      "start": 2
+    },
+    "scripts/integration-smoke.mjs": {
+      "records": 1,
+      "records-mcp": 2,
+      "start": 1
+    }
+  }
+}
