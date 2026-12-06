@@ -117,7 +117,7 @@ suveren-gateway status             # check it's up
 suveren-gateway stop               # stop a detached run
 ```
 
-Open `http://localhost:3400`. The MCP server is at `http://localhost:3430`.
+Run `suveren-gateway open`. It opens the gateway page with your setup code already filled in. The MCP server is at `http://localhost:3430`.
 
 To upgrade later, run these two commands:
 
@@ -142,7 +142,7 @@ For laptops managed by a company's IT: no admin rights, no Node.js and no access
 
 **The installer is not signed by us.** IT checks where it comes from (`sha256sum -c SHA256SUMS` and `gh attestation verify <file> -R suverenai/suveren-gateway`, which shows the exact commit it was built from), signs it, and distributes it, e.g. with Intune. IT can preset the Authority Server, simulation mode, proxy and certificate centrally; the employee cannot change them, and updates come from IT. Step by step: [Windows IT guide](docs/windows-it-guide.md) · settings: [Managed settings](docs/managed-settings.md).
 
-Open `http://localhost:3400` (Start menu: *Suveren Gateway*). The MCP server is at `http://localhost:3430`. Other ports or another data folder: `msiexec /i suveren-gateway.msi PORT=3500 MCP_PORT=3530 DATA_DIR="D:\Suveren"`, or the "Gateway settings" page of a double-click install — see the [IT guide](docs/windows-it-guide.md#port-and-data-folder-optional).
+Open *Suveren Gateway* from the Start menu. It opens the gateway page with your setup code already filled in. The MCP server is at `http://localhost:3430`. Other ports or another data folder: `msiexec /i suveren-gateway.msi PORT=3500 MCP_PORT=3530 DATA_DIR="D:\Suveren"`, or the "Gateway settings" page of a double-click install — see the [IT guide](docs/windows-it-guide.md#port-and-data-folder-optional).
 
 ### First run
 
@@ -154,7 +154,9 @@ On a new install (npm or the Windows installer) the page leads you through the s
 4. **Touch ID** (on a Mac, optional): unlock with your touch instead of the password.
 5. **The Suveren app** (optional): add your phone under **Devices**. The app at `https://app.suveren.ai` shows your AI's requests on your phone, and you approve or reject them there.
 
-The Docker image, and gateways installed before device keys, keep the sign-in with an API key.
+Last way out, if both the unlock password and the master code are lost: `suveren-gateway stop`, then `suveren-gateway reset-data`. The old data is kept in a folder beside it, not deleted.
+
+The Docker image still signs in with an API key, so it can't be used with an account that uses the phone or Touch ID.
 
 ### Ports and data folder
 
