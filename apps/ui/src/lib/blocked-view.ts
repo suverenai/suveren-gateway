@@ -68,6 +68,10 @@ export interface BlockedView {
   sentence: string;
   sourceLine: SourcePart[];
   whatYouCanDo: string;
+  /** The closed "What you can do" row. */
+  whatYouCanDoSummary: string;
+  /** The way forward is a new mandate (no mandate version covers the action), not a change of this one. */
+  grantNew: boolean;
 }
 
 const TITLE: Record<DenialKind, string> = {
@@ -101,6 +105,7 @@ const UNGOVERNED = 'UNGOVERNED_ACTION_TYPE';
 const UNGOVERNED_LEAD = 'No limit for this action:';
 const UNGOVERNED_SENTENCE = 'this mandate does not allow it.';
 const UNGOVERNED_ADVICE = 'Nothing ran. To allow this, grant a new mandate that sets a limit for it.';
+const UNGOVERNED_SUMMARY = 'grant a new mandate or ignore it';
 
 /** "Allowed domains" → "allowed domains"; a raw key "allowed_domains" → "allowed domains". */
 function lowerFirst(label: string): string {
@@ -226,6 +231,8 @@ export function blockedView(
     sentence: sentenceFor(r, label, profile, names),
     sourceLine: sourceLine(r, mandateTitlesById, names),
     whatYouCanDo: r.code === UNGOVERNED ? UNGOVERNED_ADVICE : WHAT_YOU_CAN_DO[kind],
+    whatYouCanDoSummary: r.code === UNGOVERNED ? UNGOVERNED_SUMMARY : 'change the mandate or ignore it',
+    grantNew: r.code === UNGOVERNED,
   };
 }
 

@@ -282,6 +282,14 @@ describe('card wording (UI spec §18.4)', () => {
     const v = blockedView(r);
     expect(v.sentence).toBe('this mandate does not allow it.');
     expect(v.whatYouCanDo).toContain('grant a new mandate that sets a limit for it');
+    // One instruction on the whole card: the closed row and the button lead to a new mandate.
+    expect(v.whatYouCanDoSummary).toBe('grant a new mandate or ignore it');
+    expect(v.grantNew).toBe(true);
+  });
+  it('other refusals keep "change the mandate" and open the mandate', () => {
+    const v = blockedView(base({ kind: 'bound', code: 'BOUND_EXCEEDED' }));
+    expect(v.whatYouCanDoSummary).toBe('change the mandate or ignore it');
+    expect(v.grantNew).toBe(false);
   });
   it('refusedByLine says who refused, always "before anything ran"', () => {
     expect(refusedByLine({})).toBe('Refused by this gateway before anything ran.');

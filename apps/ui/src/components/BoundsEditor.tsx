@@ -1210,7 +1210,11 @@ export function BoundsEditor({
 
       {!readOnly && requiredEmptyKeys.length > 0 && (
         <p className="cta-helper" data-testid="required-limits-empty">
-          {REQUIRED_EMPTY(requiredEmptyKeys.map(k => humanizeFieldName(k, boundsFields.find(([f]) => f === k)![1])))}
+          {REQUIRED_EMPTY(requiredEmptyKeys.map(k => {
+            // The name the field shows above its input: a shared (cumulative) limit reads by its shared name.
+            const shared = cumulativeBound(profile, k) ? sharedLimitLabel({ profile, key: k, team: mode === 'team', limit: boundsValues[k], words: limitWords }) : null;
+            return shared?.name ?? humanizeFieldName(k, boundsFields.find(([f]) => f === k)![1]);
+          }))}
         </p>
       )}
       <button
