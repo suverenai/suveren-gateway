@@ -36,6 +36,7 @@ import type { ChainState, Decision } from '@hap/core/device-keys';
 import type { CachedAuthorization } from './attestation-cache';
 import type { SPProposal } from './sp-client';
 import type { GrantCheck, GrantGate } from './mandate-grants';
+import { internalSecret } from './internal-secret';
 
 export type DeviceKeys = typeof import('@hap/core/device-keys');
 let loaded: Promise<DeviceKeys> | null = null;
@@ -257,7 +258,8 @@ export const controlPlaneDevice: DeviceCpClient = {
 };
 
 async function cpCall(method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
-  const secret = process.env.SUVEREN_INTERNAL_SECRET ?? '';
+  // The secret in force: the installed gateway hands it over the descriptor-3 pipe, never in the environment.
+  const secret = internalSecret();
   if (!secret) throw new Error('no control plane connection');
   const res = await fetch(`${cpBase()}${path}`, {
     method,
