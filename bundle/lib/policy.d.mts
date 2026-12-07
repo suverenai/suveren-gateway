@@ -39,3 +39,6 @@ export declare function policyFilePath(): string;
 export declare function readPolicy(): ResolvedPolicy;
 export declare function isPolicyLocked(key: PolicyKey): boolean;
 export declare function _resetPolicyCacheForTests(): void;
+export declare function systemPolicyFilePath(): string;
+export declare function _setSystemPolicyLocationsForTests(locations: { file?: string; registryBaseKey?: string } | null): void;
+export declare function windowsSystemDrive(): string;

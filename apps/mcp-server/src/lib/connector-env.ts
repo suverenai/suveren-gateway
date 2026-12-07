@@ -18,6 +18,8 @@
  * What a connector still holds is its own system's credential, for as long as
  * it runs — inherent to a local MCP connector, and stated in docs/security.md.
  */
+import { readPolicy, type ResolvedPolicy } from './policy';
+
 
 /** Needed to run a program at all, per platform. Superset of the MCP SDK's
  *  `getDefaultEnvironment()` list. */
@@ -61,12 +63,27 @@ export function inheritedConnectorEnv(
  * environment still applies. Nothing else of the gateway's environment reaches npm. Install scripts stay off whatever
  * the environment says: the last entry wins.
  */
-export function npmInstallEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
+export function npmInstallEnv(parent: NodeJS.ProcessEnv, it: ResolvedPolicy = readPolicy()): Record<string, string> {
   const out: Record<string, string> = { ...inheritedConnectorEnv(parent), PATH: parent.PATH ?? '' };
   for (const [name, value] of Object.entries(parent)) {
     if (value !== undefined && name.toLowerCase().startsWith('npm_config_')) out[name] = value;
   }
-  for (const name of Object.keys(out)) if (name.toLowerCase().replace(/-/g, '_') === 'npm_config_ignore_scripts') delete out[name];
+  // npm's own settings must not route around what IT locked: with `Proxy`
+  // locked, npm uses IT's proxy (and IT's `NoProxy`, or none); with `CaFile`
+  // locked, IT's CA file; wherever IT has a policy, certificate checks stay on.
+  const proxyLocked = it.locked.has('proxy');
+  const caLocked = it.locked.has('caFile');
+  const drop = new Set(['npm_config_ignore_scripts']);
+  if (proxyLocked) for (const k of ['proxy', 'https_proxy', 'http_proxy', 'noproxy', 'no_proxy']) drop.add(`npm_config_${k}`);
+  if (caLocked) for (const k of ['cafile', 'ca']) drop.add(`npm_config_${k}`);
+  if (it.locked.size > 0) drop.add('npm_config_strict_ssl');
+  for (const name of Object.keys(out)) if (drop.has(name.toLowerCase().replace(/-/g, '_'))) delete out[name];
+  if (proxyLocked && it.policy.proxy) {
+    out.npm_config_proxy = it.policy.proxy;
+    out.npm_config_https_proxy = it.policy.proxy;
+    if (it.policy.noProxy) out.npm_config_noproxy = it.policy.noProxy;
+  }
+  if (caLocked && it.policy.caFile) out.npm_config_cafile = it.policy.caFile;
   out.npm_config_ignore_scripts = 'true';
   return out;
 }

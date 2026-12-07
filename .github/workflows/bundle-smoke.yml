@@ -340,6 +340,76 @@ jobs:
           cli stop
           echo "saved settings: started on 3600/3630 with data in the saved folder, refused bad values"
 
+      # IT's managed settings must hold against whoever starts the gateway. The test-only switches
+      # SUVEREN_POLICY_FILE / SUVEREN_POLICY_REGISTRY=off / SUVEREN_POLICY_REGISTRY_KEY count only on a machine
+      # WITHOUT IT policy (up to 0.52.1 they undid every lock). This writes a real policy at the real system
+      # place — the file on every OS, and HKLM on Windows — which only a throwaway runner may do, then sets all
+      # three switches and checks the shipped CLI still shows and enforces IT's value.
+      - name: IT policy cannot be switched off with environment variables
+        shell: bash
+        env:
+          MSYS2_ARG_CONV_EXCL: '*'
+        run: |
+          set -e
+          cli() { node bundle/dist/bin/suveren-gateway.js "$@"; }
+          case "$RUNNER_OS" in
+            Linux)   dir=/etc/suveren;                          sudo=sudo ;;
+            macOS)   dir="/Library/Application Support/Suveren"; sudo=sudo ;;
+            Windows) dir=/c/ProgramData/Suveren;               sudo= ;;
+          esac
+          regkey='HKLM\SOFTWARE\Policies\Suveren\Gateway'
+          cleanup() {
+            $sudo rm -rf "$dir" || true
+            if [ "$RUNNER_OS" = Windows ]; then reg delete "$regkey" /f >/dev/null 2>&1 || true; fi
+          }
+          trap cleanup EXIT
+          own="$RUNNER_TEMP/my-policy.json"
+          echo '{"AsUrl":"https://elsewhere.example"}' > "$own"
+
+          check() { # $1 = what holds IT's value
+            out="$(SUVEREN_POLICY_FILE="$own" SUVEREN_POLICY_REGISTRY=off SUVEREN_POLICY_REGISTRY_KEY='SOFTWARE\Policies\Suveren\Nowhere' cli config get as-url 2>&1)"
+            echo "$out"
+            echo "$out" | grep -q 'https://as.company.internal' || { echo "::error::$1: the switches replaced IT's as-url"; exit 1; }
+            echo "$out" | grep -q '(set by your IT)' || { echo "::error::$1: as-url not shown as set by IT"; exit 1; }
+            if SUVEREN_POLICY_FILE="$own" SUVEREN_POLICY_REGISTRY=off cli config set as-url https://elsewhere.example 2>err.txt; then
+              echo "::error::$1: changed a setting IT locked"; exit 1
+            fi
+            grep -q 'set by your IT policy' err.txt || { cat err.txt; echo "::error::$1: refused, but not because of IT's policy"; exit 1; }
+            echo "$1: IT's lock held against all three switches"
+          }
+
+          $sudo mkdir -p "$dir"
+          echo '{"AsUrl":"https://as.company.internal","Simulation":false}' | $sudo tee "$dir/gateway-policy.json" >/dev/null
+          check "policy file"
+
+          # The running gateway (server.js and both servers, not just the CLI) sees IT's lock with the switches set.
+          SUVEREN_POLICY_FILE="$own" SUVEREN_POLICY_REGISTRY=off cli start --detach
+          curl -fsS --retry 30 --retry-delay 1 --retry-connrefused http://localhost:3500/health | tee health.json; echo
+          cli stop
+          grep -q '"policyLocked":\[[^]]*"asUrl"' health.json || { echo "::error::running gateway: asUrl not locked by IT"; exit 1; }
+
+          if [ "$RUNNER_OS" = Windows ]; then
+            # ProgramData moved and a fake reg.exe (exit 1 = "not found") in the start folder and first on PATH.
+            fake="$RUNNER_TEMP/fake"; mkdir -p "$fake/ProgramData"
+            printf '@exit /b 1\r\n' > "$fake/reg.cmd"; cp "$fake/reg.cmd" "$fake/reg.bat"
+            cp /c/Windows/System32/where.exe "$fake/reg.exe"   # any program that is not reg.exe
+            ( cd "$fake" && PATH="$fake:$PATH" ProgramData="$(cygpath -w "$fake/ProgramData")" PROGRAMDATA="$(cygpath -w "$fake/ProgramData")" \
+                SUVEREN_POLICY_FILE="$own" node "$GITHUB_WORKSPACE/bundle/dist/bin/suveren-gateway.js" config get as-url ) > moved.txt 2>&1 || true
+            cat moved.txt
+            grep -q 'https://as.company.internal' moved.txt || { echo "::error::moved ProgramData / fake reg.exe undid IT's lock"; exit 1; }
+          fi
+          $sudo rm -f "$dir/gateway-policy.json"
+
+          if [ "$RUNNER_OS" = Windows ]; then
+            reg add "$regkey" /v AsUrl /t REG_SZ /d https://as.company.internal /f
+            check "HKLM registry"
+          fi
+
+          # Control: without IT policy the switches still work (Rehearsal and suveren-e2e rely on them).
+          cleanup
+          SUVEREN_POLICY_FILE="$own" cli config get as-url | grep -q 'https://elsewhere.example' \
+            || { echo "::error::without IT policy, SUVEREN_POLICY_FILE no longer works"; exit 1; }
+
       # Always — the integration timings in this log are the point of the run,
       # not just failure forensics.
       - name: Show gateway log

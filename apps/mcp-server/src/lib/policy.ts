@@ -10,8 +10,9 @@
  *      entirely on non-Windows.
  *   2. A JSON file: `%ProgramData%\Suveren\gateway-policy.json` (Windows),
  *      `/Library/Application Support/Suveren/gateway-policy.json` (macOS),
- *      `/etc/suveren/gateway-policy.json` (Linux) — overridable for tests
- *      via `SUVEREN_POLICY_FILE`.
+ *      `/etc/suveren/gateway-policy.json` (Linux).
+ *   Test-only environment switches can redirect both, but only on a machine
+ *   with no IT policy — see "Where IT's policy lives" below.
  *
  * A key present in EITHER source is LOCKED: every resolver in this codebase
  * (as-config.ts's resolveAsUrl/resolveCaFile/resolvePinTls,
@@ -49,7 +50,7 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+
 import { spawnSync } from 'node:child_process';
 
 export type PolicyKey = 'asUrl' | 'caFile' | 'pinTls' | 'proxy' | 'noProxy' | 'simulation' | 'installMethod' | 'team';
@@ -76,7 +77,8 @@ export interface ResolvedPolicy {
 const POLICY_KEYS = ['AsUrl', 'CaFile', 'PinTls', 'Proxy', 'NoProxy', 'Simulation', 'InstallMethod', 'Team'] as const;
 
 /** The documented production path, relative to the hive — never changes for
- *  a real install. Overridable ONLY via `SUVEREN_POLICY_REGISTRY_KEY`, which
+ *  a real install. The test switch `SUVEREN_POLICY_REGISTRY_KEY` (ignored
+ *  wherever IT has set a policy — see readPolicy) moves it; it
  *  exists purely so `gateway-policy-windows-registry.test.ts` can point at a
  *  unique per-run key instead of the real one: `pnpm -r test` runs every
  *  workspace package in parallel, so a test writing to the REAL key would
@@ -217,41 +219,52 @@ interface SourcedRaw {
   source: string;
 }
 
-/** `{ values, source }` for one registry hive, or `{ values: {}, source }`
- *  on any failure (key absent — the normal "no policy set" case — missing
- *  `reg` binary, or a platform that isn't Windows at all). Never throws: an
- *  operator without IT policy must see the gateway behave exactly as it
- *  always has.
- *
- *  `SUVEREN_POLICY_REGISTRY=off` skips the registry entirely, returning
- *  `{}` without even spawning `reg` — unit tests set this globally (see
- *  vitest.setup.ts) so a real IT policy on the machine running the suite,
- *  or another package's test writing to the registry concurrently, cannot
- *  change what these tests see. Production never sets this. */
-function readRegistryHive(hive: 'HKLM' | 'HKCU'): SourcedRaw {
-  const path = registryKeyPath(hive);
-  const source = `the registry policy (${path})`;
-  // Checked BEFORE the platform branch so the switch is testable on any OS,
-  // not just Windows — see gateway-policy.test.ts.
-  if (process.env.SUVEREN_POLICY_REGISTRY === 'off') return { values: {}, source };
-  if (process.platform !== 'win32') return { values: {}, source };
-  let result;
-  try {
-    result = spawnSync('reg', ['query', path], { encoding: 'utf8' });
-  } catch {
-    return { values: {}, source };
-  }
-  if (!result || result.status !== 0 || !result.stdout) return { values: {}, source };
-  return { values: parseRegQueryOutput(result.stdout), source };
+// ─── Where IT's policy lives, and the test switches ─────────────────────
+//
+// IT's policy lives at fixed places a normal user cannot write: the registry
+// key `DEFAULT_REGISTRY_BASE_KEY` under HKLM and HKCU (Windows) and the
+// system file `systemPolicyFilePath()`. Three environment variables exist
+// for tests only — `SUVEREN_POLICY_FILE`, `SUVEREN_POLICY_REGISTRY=off` and
+// `SUVEREN_POLICY_REGISTRY_KEY` (unit tests, Rehearsal, suveren-e2e). They
+// take effect ONLY on a machine that has no IT policy at all. Wherever IT has
+// set a policy, the gateway reads exactly that policy and ignores the three
+// variables, so whoever starts the gateway cannot switch IT's lock off with
+// an environment variable. (Up to 0.52.1 the three were honoured always.)
+
+interface SourceRead {
+  values: RawPolicy;
+  source: string;
+  /** The key or file exists at all — even empty, it is IT's. */
+  present: boolean;
 }
 
-// ─── Policy file ────────────────────────────────────────────────────────
+let systemLocationsForTests: { file?: string; registryBaseKey?: string } | null = null;
 
-export function policyFilePath(): string {
-  if (process.env.SUVEREN_POLICY_FILE) return process.env.SUVEREN_POLICY_FILE;
+/** Test-only, in-process: move where the gateway looks for IT's own policy,
+ *  so a unit test can put a "real" IT policy somewhere writable. Not an
+ *  environment variable on purpose — nothing outside this process can call it. */
+export function _setSystemPolicyLocationsForTests(locations: { file?: string; registryBaseKey?: string } | null): void {
+  systemLocationsForTests = locations;
+  cached = null;
+}
+
+/** The Windows system drive, e.g. `C:`. Not from `ProgramData`, `SystemRoot`
+ *  or `SystemDrive`: anyone can set those for the processes they start, which
+ *  would move where the gateway looks for IT's policy and which `reg.exe` it
+ *  runs. `C:` whenever Windows lives there; only otherwise `SystemDrive`,
+ *  and only if that drive really has Windows on it. */
+export function windowsSystemDrive(): string {
+  if (existsSync('C:\\Windows\\System32\\reg.exe')) return 'C:';
+  const drive = (process.env.SystemDrive || '').trim();
+  if (/^[A-Za-z]:$/.test(drive) && existsSync(`${drive}\\Windows\\System32\\reg.exe`)) return drive;
+  return 'C:';
+}
+
+/** Where IT puts the policy file. Never redirected by an environment variable. */
+export function systemPolicyFilePath(): string {
+  if (systemLocationsForTests?.file) return systemLocationsForTests.file;
   if (process.platform === 'win32') {
-    const programData = process.env.ProgramData || process.env.PROGRAMDATA || 'C:\\ProgramData';
-    return join(programData, 'Suveren', 'gateway-policy.json');
+    return `${windowsSystemDrive()}\\ProgramData\\Suveren\\gateway-policy.json`;
   }
   if (process.platform === 'darwin') {
     return '/Library/Application Support/Suveren/gateway-policy.json';
@@ -259,13 +272,53 @@ export function policyFilePath(): string {
   return '/etc/suveren/gateway-policy.json';
 }
 
-/** Throws (fail closed, audibly — same rule as as-config.ts's
- *  readAsConfigStrict) when the file exists but is not valid JSON. A
- *  missing file is the normal "no policy set" case and returns `{}`. */
-function readPolicyFile(): SourcedRaw {
-  const path = policyFilePath();
+/** The policy file the test switch points at, else IT's own. */
+export function policyFilePath(): string {
+  if (process.env.SUVEREN_POLICY_FILE) return process.env.SUVEREN_POLICY_FILE;
+  return systemPolicyFilePath();
+}
+
+/** One registry key (`HIVE\base\key`). Not Windows, or `reg` answering
+ *  "not found" (exit 1) = not present. Anything else — `reg.exe` missing or
+ *  failing in another way — THROWS: counting an unreadable key as "no
+ *  policy" would switch IT's lock off. `reg.exe` is run by its full System32
+ *  path, never looked up through PATH or the current folder, where anyone
+ *  could put a program of that name. */
+function readRegistryKey(path: string): SourceRead {
+  const source = `the registry policy (${path})`;
+  if (process.platform !== 'win32') return { values: {}, source, present: false };
+  const reg = `${windowsSystemDrive()}\\Windows\\System32\\reg.exe`;
+  const query = (key: string) => spawnSync(reg, ['query', key], { encoding: 'utf8', windowsHide: true });
+  const fail = (result: ReturnType<typeof query>): never => {
+    const why = result.error ? result.error.message : `exit ${result.status ?? result.signal}${result.stderr ? `: ${String(result.stderr).trim()}` : ''}`;
+    throw new Error(`Could not read ${source} with ${reg} (${why}), so IT's settings cannot be checked. The gateway stops here rather than run without them.`);
+  };
+  const result = query(path);
+  if (result.status === 0) return { values: parseRegQueryOutput(result.stdout || ''), source, present: true };
+  if (result.status !== 1) fail(result);
+  // `reg` exits 1 for "not found" AND for "access denied" or "registry
+  // editing disabled by your administrator". Counting the latter as "no
+  // policy" would switch IT's lock off exactly on locked-down laptops, so
+  // "not found" is confirmed by reading upward: the nearest readable parent
+  // must list no child on the way down (`SOFTWARE` always exists).
+  const parts = path.split('\\');
+  for (let depth = parts.length - 1; depth >= 2; depth -= 1) {
+    const parent = query(parts.slice(0, depth).join('\\'));
+    if (parent.status === 1) continue;
+    if (parent.status !== 0) fail(parent);
+    const child = `\\${parts.slice(1, depth + 1).join('\\')}`.toLowerCase();
+    const listed = String(parent.stdout || '').split(/\r?\n/).some((line) => line.trim().toLowerCase().endsWith(child));
+    if (listed) fail(result);
+    return { values: {}, source, present: false };
+  }
+  return fail(result);
+}
+
+/** Throws (fail closed, audibly) when the file exists but is not valid JSON.
+ *  A missing file is the normal "no policy set" case. */
+function readPolicyFileAt(path: string): SourceRead {
   const source = `the policy file (${path})`;
-  if (!existsSync(path)) return { values: {}, source };
+  if (!existsSync(path)) return { values: {}, source, present: false };
   let data: Record<string, unknown>;
   try {
     data = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
@@ -278,7 +331,35 @@ function readPolicyFile(): SourcedRaw {
       values[key] = data[key] as string | number | boolean;
     }
   }
-  return { values, source };
+  return { values, source, present: true };
+}
+
+/** IT's own policy, in precedence order: HKLM, HKCU, file. */
+function readSystemSources(): SourceRead[] {
+  const baseKey = systemLocationsForTests?.registryBaseKey ?? DEFAULT_REGISTRY_BASE_KEY;
+  return [
+    readRegistryKey(`HKLM\\${baseKey}`),
+    readRegistryKey(`HKCU\\${baseKey}`),
+    readPolicyFileAt(systemPolicyFilePath()),
+  ];
+}
+
+function testSwitchesSet(): boolean {
+  return Boolean(
+    process.env.SUVEREN_POLICY_FILE || process.env.SUVEREN_POLICY_REGISTRY || process.env.SUVEREN_POLICY_REGISTRY_KEY,
+  );
+}
+
+/** The sources as the test switches redirect them. Used only on a machine
+ *  without IT policy (see readPolicy). */
+function readSwitchedSources(): SourceRead[] {
+  const registryOff = process.env.SUVEREN_POLICY_REGISTRY === 'off';
+  const none = (hive: string): SourceRead => ({ values: {}, source: `the registry policy (${registryKeyPath(hive as 'HKLM' | 'HKCU')})`, present: false });
+  return [
+    registryOff ? none('HKLM') : readRegistryKey(registryKeyPath('HKLM')),
+    registryOff ? none('HKCU') : readRegistryKey(registryKeyPath('HKCU')),
+    readPolicyFileAt(policyFilePath()),
+  ];
 }
 
 // ─── Merge + validate ───────────────────────────────────────────────────
@@ -319,11 +400,19 @@ let cached: ResolvedPolicy | null = null;
 export function readPolicy(): ResolvedPolicy {
   if (cached) return cached;
 
-  const hklm = readRegistryHive('HKLM');
-  const hkcu = readRegistryHive('HKCU');
-  const file = readPolicyFile(); // may throw — propagated, not swallowed
+  // IT's policy first. The test switches count only where IT has none
+  // (see "Where IT's policy lives" above). Both reads may throw on a bad
+  // policy file — propagated, not swallowed.
+  const system = readSystemSources();
+  const itPolicyPresent = system.some((entry) => entry.present);
+  if (itPolicyPresent && testSwitchesSet()) {
+    process.stderr.write(
+      'Suveren gateway: IT has set a policy on this computer, so SUVEREN_POLICY_FILE, SUVEREN_POLICY_REGISTRY and SUVEREN_POLICY_REGISTRY_KEY are ignored.\n',
+    );
+  }
+  const entries = !itPolicyPresent && testSwitchesSet() ? readSwitchedSources() : system;
 
-  const { merged, sourceOf } = mergeBySource([hklm, hkcu, file]);
+  const { merged, sourceOf } = mergeBySource(entries);
 
   const policy: GatewayPolicy = {};
   const locked = new Set<PolicyKey>();
