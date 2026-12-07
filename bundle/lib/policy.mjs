@@ -281,7 +281,7 @@ function readRegistryKey(path) {
   if (result.status === 0) return { values: parseRegQueryOutput(result.stdout || ''), source, present: true };
   if (result.status === 1) return { values: {}, source, present: false };
   const why = result.error ? result.error.message : `exit ${result.status ?? result.signal}`;
-  throw new Error(`Could not read ${source} with ${reg} (${why}), so IT's settings cannot be checked. The gateway does not start without them.`);
+  throw new Error(`Could not read ${source} with ${reg} (${why}), so IT's settings cannot be checked. The gateway stops here rather than run without them.`);
 }
 
 /** Throws (fail closed, audibly) when the file exists but is not valid JSON.

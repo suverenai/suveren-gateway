@@ -355,7 +355,7 @@ jobs:
           case "$RUNNER_OS" in
             Linux)   dir=/etc/suveren;                          sudo=sudo ;;
             macOS)   dir="/Library/Application Support/Suveren"; sudo=sudo ;;
-            Windows) dir="$(cygpath "$PROGRAMDATA")/Suveren";   sudo= ;;
+            Windows) dir=/c/ProgramData/Suveren;               sudo= ;;
           esac
           regkey='HKLM\SOFTWARE\Policies\Suveren\Gateway'
           cleanup() {
@@ -392,7 +392,7 @@ jobs:
             # ProgramData moved and a fake reg.exe (exit 1 = "not found") in the start folder and first on PATH.
             fake="$RUNNER_TEMP/fake"; mkdir -p "$fake/ProgramData"
             printf '@exit /b 1\r\n' > "$fake/reg.cmd"; cp "$fake/reg.cmd" "$fake/reg.bat"
-            cp "$(cygpath "$SYSTEMROOT")/System32/where.exe" "$fake/reg.exe"   # any program that is not reg.exe
+            cp /c/Windows/System32/where.exe "$fake/reg.exe"   # any program that is not reg.exe
             ( cd "$fake" && PATH="$fake:$PATH" ProgramData="$(cygpath -w "$fake/ProgramData")" PROGRAMDATA="$(cygpath -w "$fake/ProgramData")" \
                 SUVEREN_POLICY_FILE="$own" node "$GITHUB_WORKSPACE/bundle/dist/bin/suveren-gateway.js" config get as-url ) > moved.txt 2>&1 || true
             cat moved.txt
