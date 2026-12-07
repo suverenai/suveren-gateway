@@ -97,7 +97,8 @@ const savedCaFile = resolveCaFile(DATA_DIR);
 // unless NODE_EXTRA_CA_CERTS already IS IT's file.
 const caFileLockedByIt = isPolicyLocked('caFile');
 const caReexecNeeded = savedCaFile && (
-  !process.env.SUVEREN_CA_REEXEC_DONE || (caFileLockedByIt && process.env.NODE_EXTRA_CA_CERTS !== savedCaFile)
+  !process.env.SUVEREN_CA_REEXEC_DONE ||
+  (caFileLockedByIt && (process.env.NODE_EXTRA_CA_CERTS !== savedCaFile || process.env.NODE_USE_SYSTEM_CA !== undefined))
 );
 if (caReexecNeeded) {
   let effectiveCaFile = savedCaFile;
@@ -107,6 +108,12 @@ if (caReexecNeeded) {
   const existingCaFile = process.env.NODE_EXTRA_CA_CERTS;
   // Never merged when IT locked the CA file: an extra CA of one's own would
   // let a proxy of one's own read the gateway's traffic.
+  // Newer Node versions add the user's own certificate store with this
+  // variable; a user can add a CA of their own there.
+  if (caFileLockedByIt && process.env.NODE_USE_SYSTEM_CA !== undefined) {
+    delete process.env.NODE_USE_SYSTEM_CA;
+    console.error('[suveren-gateway] IT has set the CA file on this computer, so NODE_USE_SYSTEM_CA is ignored.');
+  }
   if (caFileLockedByIt && existingCaFile && existingCaFile !== savedCaFile) {
     console.error('[suveren-gateway] IT has set the CA file on this computer, so NODE_EXTRA_CA_CERTS is ignored.');
   }

@@ -35,4 +35,34 @@ describe('npmInstallEnv', () => {
     expect(env.NPM_CONFIG_IGNORE_SCRIPTS).toBeUndefined();
     expect(env['npm_config_ignore-scripts']).toBeUndefined();
   });
+
+  describe('where IT has locked Proxy and CaFile', () => {
+    const it_ = {
+      policy: { proxy: 'http://proxy.corp.example:8080', caFile: '/it/ca.pem' },
+      locked: new Set(['proxy', 'caFile'] as const),
+    };
+    const own = {
+      PATH: '/usr/bin',
+      npm_config_proxy: 'http://mine:1', NPM_CONFIG_HTTPS_PROXY: 'http://mine:1', npm_config_noproxy: '*',
+      'npm_config_strict-ssl': 'false', npm_config_cafile: '/mine.pem', NPM_CONFIG_CA: 'pem', npm_config_registry: 'http://registry.example/',
+    };
+
+    it("npm uses IT's proxy and CA file, never the user's, and keeps certificate checks on", () => {
+      const env = npmInstallEnv(own, it_ as never);
+      expect(env.npm_config_proxy).toBe('http://proxy.corp.example:8080');
+      expect(env.npm_config_https_proxy).toBe('http://proxy.corp.example:8080');
+      expect(env.NPM_CONFIG_HTTPS_PROXY).toBeUndefined();
+      expect(env.npm_config_noproxy).toBeUndefined();
+      expect(env['npm_config_strict-ssl']).toBeUndefined();
+      expect(env.npm_config_cafile).toBe('/it/ca.pem');
+      expect(env.NPM_CONFIG_CA).toBeUndefined();
+      // Not an IT setting; the lockfile's integrity hashes pin what is installed.
+      expect(env.npm_config_registry).toBe('http://registry.example/');
+    });
+
+    it("IT's NoProxy passes to npm", () => {
+      const env = npmInstallEnv(own, { ...it_, policy: { ...it_.policy, noProxy: 'corp.internal' } } as never);
+      expect(env.npm_config_noproxy).toBe('corp.internal');
+    });
+  });
 });

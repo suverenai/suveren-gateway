@@ -288,11 +288,30 @@ function readRegistryKey(path: string): SourceRead {
   const source = `the registry policy (${path})`;
   if (process.platform !== 'win32') return { values: {}, source, present: false };
   const reg = `${windowsSystemDrive()}\\Windows\\System32\\reg.exe`;
-  const result = spawnSync(reg, ['query', path], { encoding: 'utf8', windowsHide: true });
+  const query = (key: string) => spawnSync(reg, ['query', key], { encoding: 'utf8', windowsHide: true });
+  const fail = (result: ReturnType<typeof query>): never => {
+    const why = result.error ? result.error.message : `exit ${result.status ?? result.signal}${result.stderr ? `: ${String(result.stderr).trim()}` : ''}`;
+    throw new Error(`Could not read ${source} with ${reg} (${why}), so IT's settings cannot be checked. The gateway stops here rather than run without them.`);
+  };
+  const result = query(path);
   if (result.status === 0) return { values: parseRegQueryOutput(result.stdout || ''), source, present: true };
-  if (result.status === 1) return { values: {}, source, present: false };
-  const why = result.error ? result.error.message : `exit ${result.status ?? result.signal}`;
-  throw new Error(`Could not read ${source} with ${reg} (${why}), so IT's settings cannot be checked. The gateway stops here rather than run without them.`);
+  if (result.status !== 1) fail(result);
+  // `reg` exits 1 for "not found" AND for "access denied" or "registry
+  // editing disabled by your administrator". Counting the latter as "no
+  // policy" would switch IT's lock off exactly on locked-down laptops, so
+  // "not found" is confirmed by reading upward: the nearest readable parent
+  // must list no child on the way down (`SOFTWARE` always exists).
+  const parts = path.split('\\');
+  for (let depth = parts.length - 1; depth >= 2; depth -= 1) {
+    const parent = query(parts.slice(0, depth).join('\\'));
+    if (parent.status === 1) continue;
+    if (parent.status !== 0) fail(parent);
+    const child = `\\${parts.slice(1, depth + 1).join('\\')}`.toLowerCase();
+    const listed = String(parent.stdout || '').split(/\r?\n/).some((line) => line.trim().toLowerCase().endsWith(child));
+    if (listed) fail(result);
+    return { values: {}, source, present: false };
+  }
+  return fail(result);
 }
 
 /** Throws (fail closed, audibly) when the file exists but is not valid JSON.
