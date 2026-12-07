@@ -32,10 +32,12 @@
  * override) is the documented production path — this file never exercises
  * that default, on purpose.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { readPolicy, registryKeyPath, _resetPolicyCacheForTests } from '../lib/policy';
+import { readPolicy, registryKeyPath, _resetPolicyCacheForTests, _setSystemPolicyLocationsForTests } from '../lib/policy';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 
 /** A fresh, never-before-used base key per test — set as
  *  SUVEREN_POLICY_REGISTRY_KEY so registryKeyPath()/readPolicy() use it
@@ -102,5 +104,24 @@ describe.skipIf(process.platform !== 'win32')('policy.ts — real Windows regist
     _resetPolicyCacheForTests();
     expect(readPolicy().policy.simulation).toBeUndefined();
     expect(readPolicy().locked.size).toBe(0);
+  });
+
+  it('REFUSAL: IT\'s registry key wins — SUVEREN_POLICY_REGISTRY=off and a moved key do not unlock it', () => {
+    // The test's unique key plays IT's real key (in-process hook, not an
+    // environment variable); the switches then try to look away from it.
+    regAdd('AsUrl', 'REG_SZ', 'https://as.company.internal');
+    _setSystemPolicyLocationsForTests({ registryBaseKey: baseKey, file: join(tmpdir(), `absent-${randomUUID()}.json`) });
+    process.env.SUVEREN_POLICY_REGISTRY = 'off';
+    process.env.SUVEREN_POLICY_REGISTRY_KEY = `SOFTWARE\\Policies\\Suveren\\Nowhere-${randomUUID()}`;
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const r = readPolicy();
+      expect(r.policy.asUrl).toBe('https://as.company.internal');
+      expect(r.locked.has('asUrl')).toBe(true);
+    } finally {
+      stderr.mockRestore();
+      process.env.SUVEREN_POLICY_REGISTRY_KEY = baseKey; // so afterEach deletes the right key
+      _setSystemPolicyLocationsForTests(null);
+    }
   });
 });
