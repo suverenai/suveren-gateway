@@ -99,10 +99,11 @@ Requires [Docker](https://docs.docker.com/get-docker/).
 docker run -d --name suveren-gateway \
   -p 127.0.0.1:7400:3000 -p 127.0.0.1:7430:3030 \
   -v $HOME/.suveren:/app/data \
+  -e SUVEREN_MCP_TOKEN="$(openssl rand -hex 32)" \
   ghcr.io/suverenai/suveren-gateway
 ```
 
-Open `http://localhost:7400`. The MCP server is at `http://localhost:7430`.
+Open `http://localhost:7400`. The MCP server is at `http://localhost:7430`. The container does not run without `SUVEREN_MCP_TOKEN`: your AI sends the same value as `Authorization: Bearer <token>` (read it back with `docker inspect suveren-gateway`).
 
 ### Option B — npm
 

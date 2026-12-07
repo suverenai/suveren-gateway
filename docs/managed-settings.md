@@ -14,8 +14,11 @@ setup guide (Windows installer track) links here rather than duplicating it.
    - Windows: `%ProgramData%\Suveren\gateway-policy.json`
    - macOS: `/Library/Application Support/Suveren/gateway-policy.json`
    - Linux: `/etc/suveren/gateway-policy.json`
-   - Overridable for tests/automation via the `SUVEREN_POLICY_FILE` env var
-     (any platform).
+
+   On Windows the gateway looks on the system drive (`C:` whenever Windows is
+   there), never where the `ProgramData` variable points, and runs `reg.exe`
+   by its full System32 path. A registry read that fails in any other way
+   than "not found" stops the gateway.
 
 Registry value names = JSON file keys (PascalCase):
 
@@ -74,9 +77,18 @@ port|mcp-port|data-dir` — in `HKCU\Software\Suveren\Gateway` on Windows,
 `~/Library/Application Support/Suveren/gateway.json` on macOS,
 `~/.config/suveren/gateway.json` on Linux.
 
-A key present in **either** source is **locked**: nothing running on that
-machine can override it — not a CLI flag, not an env var, not a saved
-`config.json`, not even setting `SUVEREN_SIMULATION` directly in the shell.
+A key present in **either** source is **locked**. No CLI flag, environment
+variable or saved setting changes it. This stops changes made by the person
+using the gateway. It does not stop someone who can run programs of their own
+on that computer: they could start a changed copy of the gateway. Against
+that, IT blocks unapproved programs, and the Authority Server's own checks
+still apply.
+
+Where IT has set a policy, the gateway also ignores the environment variables
+that would loosen it: `http_proxy`/`https_proxy` and `NO_PROXY`/`no_proxy`
+when `Proxy` is locked (unless IT sets `NoProxy`), an own
+`NODE_EXTRA_CA_CERTS` when `CaFile` is locked, and
+`NODE_TLS_REJECT_UNAUTHORIZED` whenever any key is locked.
 
 ## Overall precedence
 
@@ -154,6 +166,14 @@ check the same release versions as `npm`; only the banner differs.
 
 ## Test-only env vars — never set these in production
 
+These three count **only on a machine without IT policy** (no policy file at
+the system place, no registry key). Wherever IT has set a policy, the gateway
+reads exactly that policy, ignores all three, and says so in one line on
+stderr. Gateways up to 0.52.1 honoured them always.
+
+- `SUVEREN_POLICY_FILE` points the gateway at another policy file. Used by
+  the unit tests, Rehearsal and suveren-e2e.
+
 - `SUVEREN_POLICY_REGISTRY=off` disables the registry source entirely
   (returns nothing, without even spawning `reg`). Set globally for every
   test file via each app's `vitest.setup.ts`, so a real IT policy already
@@ -171,6 +191,16 @@ defaults (HKLM then HKCU at the documented path) are covered by their own
 test asserting exactly that.
 
 ## Testing
+
+- `apps/control-plane/src/__tests__/policy-it-wins.test.ts` and
+  `apps/mcp-server/test/policy-it-wins.test.ts` — IT's policy wins over all
+  three test switches, in all three copies of the reader (IT's place is moved
+  with the in-process hook `_setSystemPolicyLocationsForTests`, not an env var).
+- `.github/workflows/bundle-smoke.yml`, step "IT policy cannot be switched off
+  with environment variables" — a real policy at the real system place (the
+  file on every OS, HKLM on Windows), the shipped CLI and the running gateway
+  with all three switches set; on Windows also a moved `ProgramData` and a
+  fake `reg.exe` in the start folder and on PATH.
 
 - `apps/control-plane/src/__tests__/gateway-policy.test.ts` — precedence,
   per-key locking, invalid-value refusal, registry-output parsing (against
