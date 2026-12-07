@@ -92,13 +92,25 @@ const DEVICE_KEYS = (() => {
   return r.value;
 })();
 const savedCaFile = resolveCaFile(DATA_DIR);
-if (savedCaFile && !process.env.SUVEREN_CA_REEXEC_DONE) {
+// IT-locked CaFile: the child must trust exactly IT's file. The marker alone
+// is not enough there — anyone starting the gateway can set it — so re-exec
+// unless NODE_EXTRA_CA_CERTS already IS IT's file.
+const caFileLockedByIt = isPolicyLocked('caFile');
+const caReexecNeeded = savedCaFile && (
+  !process.env.SUVEREN_CA_REEXEC_DONE || (caFileLockedByIt && process.env.NODE_EXTRA_CA_CERTS !== savedCaFile)
+);
+if (caReexecNeeded) {
   let effectiveCaFile = savedCaFile;
   /** Set only when a combined-CA temp dir was actually created, so it can be
    *  cleaned up on exit rather than left behind on every restart. */
   let combinedDirToClean = null;
   const existingCaFile = process.env.NODE_EXTRA_CA_CERTS;
-  if (existingCaFile && existingCaFile !== savedCaFile && existsSync(existingCaFile)) {
+  // Never merged when IT locked the CA file: an extra CA of one's own would
+  // let a proxy of one's own read the gateway's traffic.
+  if (caFileLockedByIt && existingCaFile && existingCaFile !== savedCaFile) {
+    console.error('[suveren-gateway] IT has set the CA file on this computer, so NODE_EXTRA_CA_CERTS is ignored.');
+  }
+  if (!caFileLockedByIt && existingCaFile && existingCaFile !== savedCaFile && existsSync(existingCaFile)) {
     try {
       const combined =
         readFileSync(existingCaFile, 'utf8').trimEnd() + '\n' + readFileSync(savedCaFile, 'utf8').trimEnd() + '\n';
@@ -170,6 +182,11 @@ delete process.env.SUVEREN_CA_REEXEC_DONE;
 const resolvedProxyUrl = resolveProxyUrl(DATA_DIR);
 if (resolvedProxyUrl) {
   if (isPolicyLocked('proxy')) {
+    // The apps read the lower-case names first (proxy-env.ts), so those go.
+    // Deleted BEFORE the upper-case ones are set: on Windows the names are
+    // one and the same variable.
+    delete process.env.http_proxy;
+    delete process.env.https_proxy;
     process.env.HTTP_PROXY = resolvedProxyUrl;
     process.env.HTTPS_PROXY = resolvedProxyUrl;
   } else {
@@ -181,9 +198,21 @@ if (resolvedProxyUrl) {
 // `NoProxy` has no saved-config/CLI counterpart at all (see policy.mjs) —
 // NO_PROXY stays env-only except for this one IT-policy override, which (like
 // `Proxy` above) overrides an operator's own NO_PROXY unconditionally when set.
+// With `Proxy` locked and no `NoProxy` from IT, nothing bypasses IT's proxy:
+// an own NO_PROXY=* would otherwise send everything around it. (Loopback
+// never goes through a proxy anyway — see proxy-env.ts.)
 const policyNoProxy = readPolicy().policy.noProxy;
-if (policyNoProxy) {
-  process.env.NO_PROXY = policyNoProxy;
+if (policyNoProxy || isPolicyLocked('proxy')) {
+  delete process.env.no_proxy; // read first by the apps; same variable as NO_PROXY on Windows
+  delete process.env.NO_PROXY;
+  if (policyNoProxy) process.env.NO_PROXY = policyNoProxy;
+}
+
+// Wherever IT has set a policy, the gateway always checks TLS certificates:
+// NODE_TLS_REJECT_UNAUTHORIZED=0 would switch that off for every connection.
+if (readPolicy().locked.size > 0 && process.env.NODE_TLS_REJECT_UNAUTHORIZED !== undefined) {
+  delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+  console.error('[suveren-gateway] IT has set a policy on this computer, so NODE_TLS_REJECT_UNAUTHORIZED is ignored.');
 }
 
 const CP_PORT = String(INSTALL.cpPort);

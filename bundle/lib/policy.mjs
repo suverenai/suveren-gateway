@@ -48,7 +48,7 @@
  */
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 // Port, McpPort and DataDir exist ONLY here, not in the two apps' TS
@@ -237,12 +237,23 @@ export function _setSystemPolicyLocationsForTests(locations) {
   cached = null;
 }
 
+/** The Windows system drive, e.g. `C:`. Not from `ProgramData`, `SystemRoot`
+ *  or `SystemDrive`: anyone can set those for the processes they start, which
+ *  would move where the gateway looks for IT's policy and which `reg.exe` it
+ *  runs. `C:` whenever Windows lives there; only otherwise `SystemDrive`,
+ *  and only if that drive really has Windows on it. */
+export function windowsSystemDrive() {
+  if (existsSync('C:\\Windows\\System32\\reg.exe')) return 'C:';
+  const drive = (process.env.SystemDrive || '').trim();
+  if (/^[A-Za-z]:$/.test(drive) && existsSync(`${drive}\\Windows\\System32\\reg.exe`)) return drive;
+  return 'C:';
+}
+
 /** Where IT puts the policy file. Never redirected by an environment variable. */
 export function systemPolicyFilePath() {
   if (systemLocationsForTests?.file) return systemLocationsForTests.file;
   if (process.platform === 'win32') {
-    const programData = process.env.ProgramData || process.env.PROGRAMDATA || 'C:\\ProgramData';
-    return join(programData, 'Suveren', 'gateway-policy.json');
+    return `${windowsSystemDrive()}\\ProgramData\\Suveren\\gateway-policy.json`;
   }
   if (process.platform === 'darwin') {
     return '/Library/Application Support/Suveren/gateway-policy.json';
@@ -256,20 +267,21 @@ export function policyFilePath() {
   return systemPolicyFilePath();
 }
 
-/** One registry key (`HIVE\base\key`). Absent key, missing `reg` binary or a
- *  platform that isn't Windows = not present, no values. Never throws: an
- *  operator without IT policy must see the gateway behave as it always has. */
+/** One registry key (`HIVE\base\key`). Not Windows, or `reg` answering
+ *  "not found" (exit 1) = not present. Anything else — `reg.exe` missing or
+ *  failing in another way — THROWS: counting an unreadable key as "no
+ *  policy" would switch IT's lock off. `reg.exe` is run by its full System32
+ *  path, never looked up through PATH or the current folder, where anyone
+ *  could put a program of that name. */
 function readRegistryKey(path) {
   const source = `the registry policy (${path})`;
   if (process.platform !== 'win32') return { values: {}, source, present: false };
-  let result;
-  try {
-    result = spawnSync('reg', ['query', path], { encoding: 'utf8' });
-  } catch {
-    return { values: {}, source, present: false };
-  }
-  if (!result || result.status !== 0) return { values: {}, source, present: false };
-  return { values: parseRegQueryOutput(result.stdout || ''), source, present: true };
+  const reg = `${windowsSystemDrive()}\\Windows\\System32\\reg.exe`;
+  const result = spawnSync(reg, ['query', path], { encoding: 'utf8', windowsHide: true });
+  if (result.status === 0) return { values: parseRegQueryOutput(result.stdout || ''), source, present: true };
+  if (result.status === 1) return { values: {}, source, present: false };
+  const why = result.error ? result.error.message : `exit ${result.status ?? result.signal}`;
+  throw new Error(`Could not read ${source} with ${reg} (${why}), so IT's settings cannot be checked. The gateway does not start without them.`);
 }
 
 /** Throws (fail closed, audibly) when the file exists but is not valid JSON.
