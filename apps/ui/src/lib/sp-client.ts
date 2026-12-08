@@ -994,6 +994,20 @@ class SPClient {
     return { html, filename };
   }
 
+  /** "Suveren for Claude Desktop" — the .mcpb file built for this gateway (control-plane routes/mcp.ts). */
+  async fetchClaudeDesktopExtension(): Promise<{ file: Blob; filename: string }> {
+    const res = await this.fetch('/mcp/claude-desktop-extension');
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: `Download failed (${res.status})` }));
+      throw new Error(asErrorMessage(err, `Download failed (${res.status})`));
+    }
+    const file = await res.blob();
+    const filename =
+      /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ??
+      'suveren-for-claude-desktop.mcpb';
+    return { file, filename };
+  }
+
   async revokeAttestation(authorizationId: string, reason?: string): Promise<void> {
     const res = await this.fetch(`/api/authorizations/${encodeURIComponent(authorizationId)}/revoke`, {
       method: 'POST',

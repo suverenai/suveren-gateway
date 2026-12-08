@@ -252,6 +252,28 @@ jobs:
           node bundle/dist/bin/suveren-gateway.js service status
           echo "::endgroup::"
 
+      # "Suveren for Claude Desktop" (.mcpb) carries this program; Claude
+      # Desktop runs it with its own Node.js. The release must ship it, it must
+      # run on its own (everything bundled) and reach the started gateway.
+      - name: Claude Desktop go-between reaches the gateway
+        shell: bash
+        run: |
+          set -e
+          BRIDGE=bundle/dist/dist/mcp-server/claude-desktop/stdio-bridge.mjs
+          test -f "$BRIDGE" || { echo "::error::$BRIDGE is missing from the bundle"; exit 1; }
+          MCP_PORT=$(curl -fsS http://localhost:3500/health | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(String(JSON.parse(s).mcpPort)))')
+          echo "MCP port: $MCP_PORT"
+          # Copied out of the bundle: it must not need the bundle's node_modules.
+          cp "$BRIDGE" "$RUNNER_TEMP/stdio-bridge.mjs"
+          OUT=$( (echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}'; sleep 5) \
+            | SUVEREN_MCP_URL="http://127.0.0.1:${MCP_PORT}/mcp" node "$RUNNER_TEMP/stdio-bridge.mjs" 2>&1 || true)
+          echo "$OUT" | head -c 400; echo
+          echo "$OUT" | grep -q '"name":"suveren-gateway"' || { echo "::error::the go-between did not reach the gateway"; exit 1; }
+          # The page hands the file out only to a signed-in session.
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3500/mcp/claude-desktop-extension)
+          echo "unauthenticated download -> $CODE"
+          test "$CODE" = "401" || { echo "::error::extension download without a session answered $CODE"; exit 1; }
+
       - name: Stop gateway
         if: always()
         shell: bash

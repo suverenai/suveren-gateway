@@ -139,7 +139,9 @@ describe('writeFileAtomic', () => {
       writeFileAtomic(f, JSON.stringify({ n: i, pad: 'x'.repeat(200_000) }));
       expect(() => JSON.parse(readFileSync(f, 'utf-8'))).not.toThrow();
     }
-  });
+    // 200 synced rewrites of 200 KB: ~1 s on macOS and Linux, 5-6 s on the Windows CI disk,
+    // which ran into vitest's 5 s default. Same checks, a time budget that fits the slowest runner.
+  }, 30_000);
 });
 
 describe('keyMatch: review findings', () => {
