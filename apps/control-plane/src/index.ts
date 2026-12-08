@@ -99,6 +99,7 @@ import { completeWaitingGives, anyGiveWaiting, pageIsWaiting, type CeremonyDeps 
 import { encryptIntentForRecipients } from './lib/intent-encryption';
 import { LiveEventsClient, type LiveKind } from './lib/live-events-client';
 import { fetchAs as fetchAsForMandate, AsTlsMismatchError as MandateTlsMismatch } from './lib/as-tls-pin';
+import { proxiedFetch } from './lib/proxied-fetch';
 import { startNotificationDispatcher } from './lib/notification-dispatcher';
 import { eventBus } from './lib/event-bus';
 import { createSessionLock, createAsKeyMismatchLock, createAsTlsMismatchLock, createManagedWrongTeamLock } from './lib/session-lock';
@@ -509,7 +510,7 @@ app.get('/auth/oauth/:integrationId/health', authGuard, async (req: Request, res
     const hc = oauth.healthCheck;
     if (!hc?.url) { res.json({ status: 'unverified', account }); return; }
     try {
-      const r = await fetch(hc.url, { headers: { Authorization: `Bearer ${token}` } });
+      const r = await proxiedFetch(hc.url, { headers: { Authorization: `Bearer ${token}` } });
       if (r.ok) {
         const data = await r.json().catch(() => ({})) as Record<string, unknown>;
         const probed = (hc.accountFields ?? [])
@@ -532,7 +533,7 @@ app.get('/auth/oauth/:integrationId/health', authGuard, async (req: Request, res
   }
 
   try {
-    const r = await fetch(oauth.tokenUrl, {
+    const r = await proxiedFetch(oauth.tokenUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
@@ -898,7 +899,7 @@ app.get('/integrations/:id/discover/:field', authGuard, async (req: Request, res
     if (oauth && credField === oauth.tokenStorage && oauth.tokenUrl) {
       const clientIdKey = oauth.credentialKeys?.clientId ?? 'clientId';
       const clientSecretKey = oauth.credentialKeys?.clientSecret ?? 'clientSecret';
-      const tokRes = await fetch(oauth.tokenUrl, {
+      const tokRes = await proxiedFetch(oauth.tokenUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -923,7 +924,7 @@ app.get('/integrations/:id/discover/:field', authGuard, async (req: Request, res
 
     // Call the service endpoint
     const url = `${discovery.baseUrl.replace(/\/$/, '')}/${discovery.endpoint.replace(/^\//, '')}`;
-    const apiRes = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+    const apiRes = await proxiedFetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
     if (!apiRes.ok) {
       const body = await apiRes.text();
       res.status(502).json({ error: `Discovery call failed (${apiRes.status}): ${body.slice(0, 500)}` });

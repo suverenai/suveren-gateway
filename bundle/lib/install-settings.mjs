@@ -35,7 +35,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { readPolicy } from './policy.mjs';
+import { readPolicy, readRegistryKeySure, windowsRegExe } from './policy.mjs';
 
 export const DEFAULT_CP_PORT = 3400;
 export const DEFAULT_MCP_PORT = 3430;
@@ -161,15 +161,22 @@ export function readInstallSettings() {
     }
     return out;
   }
-  let result;
+  // Read for sure, like IT's policy (policy.mjs's readRegistryKeySure): reg.exe, else PowerShell where IT
+  // disabled registry tools. Only a confirmed "no key" means "nothing saved"; an unreadable key throws, so
+  // the gateway does not quietly start on the default port with an empty default data folder.
+  let read;
   try {
-    result = spawnSync('reg', ['query', installSettingsRegistryKey()], { encoding: 'utf8', windowsHide: true });
-  } catch {
-    return {};
+    read = readRegistryKeySure(installSettingsRegistryKey());
+  } catch (err) {
+    throw new Error(`Could not read the saved settings in ${installSettingsLocation()} (${err instanceof Error ? err.message : String(err)}).`);
   }
-  // Exit 1 = key absent: the normal "nothing saved" case.
-  if (!result || result.status !== 0 || !result.stdout) return {};
-  return parseInstallSettingsRegQuery(result.stdout);
+  const out = {};
+  for (const [field, { reg }] of Object.entries(FIELDS)) {
+    const v = read.values[reg];
+    // The installer writes an empty value when a field was left blank — "not set", not "set to nothing".
+    if (v !== undefined && v !== null && String(v).trim() !== '') out[field] = String(v).trim();
+  }
+  return out;
 }
 
 /**
@@ -201,7 +208,7 @@ export function writeInstallSettings(patch) {
     const args = clearing
       ? ['delete', key, '/v', name, '/f']
       : ['add', key, '/v', name, '/t', 'REG_SZ', '/d', String(value), '/f'];
-    const r = spawnSync('reg', args, { encoding: 'utf8', windowsHide: true });
+    const r = spawnSync(windowsRegExe(), args, { encoding: 'utf8', windowsHide: true });
     if (r.status === 0) continue;
     // Clearing a value that was never there fails `reg delete` — that is
     // the result we wanted. (Checked by reading back, not by matching the

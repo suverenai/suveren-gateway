@@ -17,6 +17,7 @@ import { readPolicy, isPolicyLocked } from './lib/policy.mjs';
 import { unsupportedNodeReason } from './lib/node-version.mjs';
 import { applyPendingReset } from './lib/reset-pending.mjs';
 import { resolveInstallSettings } from './lib/install-settings.mjs';
+import { childEnv } from './lib/child-env.mjs';
 
 // Docker and the login service start this file directly, not through the CLI,
 // so it checks the Node version too (see lib/node-version.mjs).
@@ -78,6 +79,21 @@ try {
   process.exit(1);
 }
 const DATA_DIR = INSTALL.dataDir;
+
+// Wherever IT has set a policy, the gateway does not start with NODE_OPTIONS set. Node applied it to this process
+// before any gateway code ran, so `--use-openssl-ca` with SSL_CERT_FILE, `--use-system-ca` or `--require` would
+// make the gateway trust a CA or run code IT did not choose (the CA lock, by another name). Refusing here is the
+// only place it can still be stopped. The children never get these names either (POLICY_REMOVED_ENV, below).
+// Without IT policy NODE_OPTIONS stays: it is the person's own computer, it already applies to this process, and
+// it carries ordinary tuning such as --max-old-space-size.
+const IT_POLICY_SET = readPolicy().locked.size > 0;
+if (IT_POLICY_SET && (process.env.NODE_OPTIONS ?? '').trim() !== '') {
+  console.error('[suveren-gateway] IT has set a policy on this computer, so the gateway refuses to run while NODE_OPTIONS is set. Remove NODE_OPTIONS and try again.');
+  process.exit(1);
+}
+const POLICY_REMOVED_ENV = IT_POLICY_SET
+  ? { NODE_OPTIONS: undefined, SSL_CERT_FILE: undefined, SSL_CERT_DIR: undefined, NODE_COMPILE_CACHE: undefined }
+  : {};
 // A reset the person confirmed on the page waits as a marker: the data is moved aside now, before anything opens a file.
 applyPendingReset(DATA_DIR);
 
@@ -141,7 +157,7 @@ if (caReexecNeeded) {
   const child = spawn(
     process.execPath,
     [THIS_FILE, ...process.argv.slice(2)],
-    { env: { ...process.env, NODE_EXTRA_CA_CERTS: effectiveCaFile, SUVEREN_CA_REEXEC_DONE: '1' }, stdio: 'inherit', windowsHide: true },
+    { env: childEnv(process.env, { ...POLICY_REMOVED_ENV, NODE_EXTRA_CA_CERTS: effectiveCaFile, SUVEREN_CA_REEXEC_DONE: '1' }), stdio: 'inherit', windowsHide: true },
   );
   child.on('exit', (code, signal) => {
     if (combinedDirToClean) {
@@ -234,8 +250,10 @@ const PROFILES_DIR = process.env.SUVEREN_PROFILES_DIR ?? join(__dirname, 'profil
 // Default setup guides; SUVEREN_GUIDES_DIR (an override folder) is read on top.
 const BUILTIN_GUIDES_DIR = process.env.SUVEREN_BUILTIN_GUIDES_DIR ?? join(__dirname, 'content', 'guides');
 
-const env = {
-  ...process.env,
+// childEnv: on Windows a lower- or mixed-case copy of any name set here
+// (`suveren_simulation`, say) is dropped, so only the gateway's value reaches the children.
+const env = childEnv(process.env, {
+  ...POLICY_REMOVED_ENV,
   NODE_ENV: 'production',
   SUVEREN_CP_PORT: CP_PORT,
   SUVEREN_MCP_PORT: MCP_PORT,
@@ -276,12 +294,13 @@ const env = {
   // control-plane knows a human is NOT sitting in front of a terminal watching
   // it start — that is when a locked gateway needs to announce itself.
   ...(process.argv.includes('--autostart') ? { SUVEREN_AUTOSTART: '1' } : {}),
-};
+  // One secret for both children (below). It travels by pipe; the children's environment never carries it,
+  // in any spelling.
+  SUVEREN_INTERNAL_SECRET: undefined,
+});
 
-// One secret for both children. An operator may name one (the smoke tests call /internal from outside and
-// need to know it); it still travels by pipe, and the children's environment never carries it.
+// An operator may name the secret (the smoke tests call /internal from outside and need to know it).
 const INTERNAL_SECRET = process.env.SUVEREN_INTERNAL_SECRET || randomHex(32);
-delete env.SUVEREN_INTERNAL_SECRET;
 
 /** Start a child with the secret on a pipe at fd 3, then close the pipe. */
 function spawnWithSecret(script) {

@@ -380,9 +380,62 @@ jobs:
             Windows) dir=/c/ProgramData/Suveren;               sudo= ;;
           esac
           regkey='HKLM\SOFTWARE\Policies\Suveren\Gateway'
+          regtools='HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System'
+          enable_regtools() { # reg.exe cannot undo its own block: PowerShell removes it
+            powershell.exe -NoProfile -NonInteractive -Command "Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\System' -Name DisableRegistryTools -ErrorAction SilentlyContinue"
+          }
+          # A policy key this user may not read (HKCU, values and subkeys denied to the runner user); undone by cleanup.
+          # Test setup only (never the product's reader). Windows PowerShell 5.1 runs with no inherited PSModulePath (a
+          # PowerShell 7 one breaks its module loading) and loads the ACL cmdlets by their full path.
+          ps_file() {
+            f="$RUNNER_TEMP/$1.ps1"
+            { echo "\$ErrorActionPreference = 'Stop'"
+              echo "Import-Module -Name (\$PSHOME + '\\Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1')"
+              cat; } > "$f"
+            env -u PSModulePath -u PSMODULEPATH powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$f")"
+          }
+          # The rule is changed through a handle opened only for ReadPermissions + ChangePermissions (the owner always has
+          # both): Get-Acl cannot read a key whose values are denied.
+          acl_rule() { # $1 = Add|Remove
+            ps_file "acl-$1" <<PS
+          \$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('SOFTWARE\Policies\Suveren\Gateway', [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [System.Security.AccessControl.RegistryRights]'ReadPermissions, ChangePermissions')
+          if (\$null -eq \$k) { return }
+          \$sec = \$k.GetAccessControl()
+          \$r = New-Object System.Security.AccessControl.RegistryAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().Name, 'QueryValues,EnumerateSubKeys', 'Deny')
+          \$null = \$sec.$1AccessRule(\$r)
+          \$k.SetAccessControl(\$sec); \$k.Close()
+          PS
+          }
+          deny_hkcu_policy() {
+            ps_file deny-create <<'PS'
+          $p = 'HKCU:\SOFTWARE\Policies\Suveren\Gateway'
+          New-Item -Path $p -Force | Out-Null
+          New-ItemProperty -Path $p -Name AsUrl -Value 'https://elsewhere.example' -Force | Out-Null
+          PS
+            acl_rule Add
+            ps_file deny-check <<'PS'
+          # The deny must really hold, or the check below would test nothing.
+          $denied = $false
+          try { $null = Get-ItemProperty -LiteralPath 'HKCU:\SOFTWARE\Policies\Suveren\Gateway' } catch { $denied = $true }
+          if (-not $denied) { throw 'setup failed: the policy key is still readable after the deny rule' }
+          Write-Output 'setup: the HKCU policy key is unreadable for this user'
+          PS
+          }
+          remove_hkcu_policy() {
+            acl_rule Remove
+            ps_file remove <<'PS'
+          $p = 'HKCU:\SOFTWARE\Policies\Suveren\Gateway'
+          if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
+          PS
+          }
           cleanup() {
             $sudo rm -rf "$dir" || true
-            if [ "$RUNNER_OS" = Windows ]; then reg delete "$regkey" /f >/dev/null 2>&1 || true; fi
+            if [ "$RUNNER_OS" = Windows ]; then
+              remove_hkcu_policy || true
+              enable_regtools || true
+              reg delete "$regkey" /f >/dev/null 2>&1 || true
+              reg delete 'HKCU\Software\Suveren\Gateway' /v McpPort /f >/dev/null 2>&1 || true
+            fi
           }
           trap cleanup EXIT
           own="$RUNNER_TEMP/my-policy.json"
@@ -415,7 +468,8 @@ jobs:
             fake="$RUNNER_TEMP/fake"; mkdir -p "$fake/ProgramData"
             printf '@exit /b 1\r\n' > "$fake/reg.cmd"; cp "$fake/reg.cmd" "$fake/reg.bat"
             cp /c/Windows/System32/where.exe "$fake/reg.exe"   # any program that is not reg.exe
-            ( cd "$fake" && PATH="$fake:$PATH" ProgramData="$(cygpath -w "$fake/ProgramData")" PROGRAMDATA="$(cygpath -w "$fake/ProgramData")" \
+            # SystemDrive moved too: the gateway asks the kernel where Windows is (\\?\GLOBALROOT\SystemRoot), never the environment.
+            ( cd "$fake" && PATH="$fake:$PATH" ProgramData="$(cygpath -w "$fake/ProgramData")" PROGRAMDATA="$(cygpath -w "$fake/ProgramData")" SystemDrive='Z:' \
                 SUVEREN_POLICY_FILE="$own" node "$GITHUB_WORKSPACE/bundle/dist/bin/suveren-gateway.js" config get as-url ) > moved.txt 2>&1 || true
             cat moved.txt
             grep -q 'https://as.company.internal' moved.txt || { echo "::error::moved ProgramData / fake reg.exe undid IT's lock"; exit 1; }
@@ -425,6 +479,34 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             reg add "$regkey" /v AsUrl /t REG_SZ /d https://as.company.internal /f
             check "HKLM registry"
+
+            # Where IT disables registry tools (policy DisableRegistryTools), reg.exe refuses every read; up to 0.52.2
+            # the gateway then stopped. It now reads IT's key with PowerShell. Simulated for this runner's own user
+            # (HKCU) on a throwaway runner; the HKLM policy above stays in place.
+            # A saved personal setting, to be read the same way (not quietly dropped) while registry tools are off.
+            reg add 'HKCU\Software\Suveren\Gateway' /v McpPort /t REG_SZ /d 3631 /f
+            reg add "$regtools" /v DisableRegistryTools /t REG_DWORD /d 2 /f
+            if reg query 'HKLM\SOFTWARE' >/dev/null 2>&1; then
+              echo "::error::control failed: reg.exe still reads the registry with DisableRegistryTools=2, so this check proves nothing"; exit 1
+            fi
+            check "HKLM registry, registry tools disabled"
+            # The running gateway too: server.js, the control plane and the MCP server each read IT's key.
+            SUVEREN_POLICY_FILE="$own" SUVEREN_POLICY_REGISTRY=off cli start --detach
+            curl -fsS --retry 60 --retry-delay 1 --retry-connrefused http://localhost:3500/health | tee health.json; echo
+            cli stop
+            grep -q '"policyLocked":\[[^]]*"asUrl"' health.json || { echo "::error::registry tools disabled: running gateway did not lock asUrl"; exit 1; }
+            ( unset SUVEREN_MCP_PORT; cli config get mcp-port ) 2>&1 | tee saved.txt
+            grep -q 3631 saved.txt || { echo "::error::registry tools disabled: the saved mcp-port was not read"; exit 1; }
+
+            # A policy key this user may not read: reg.exe is refused and PowerShell is denied, so the gateway stops.
+            deny_hkcu_policy || { echo "::error::test setup failed: could not deny reading the HKCU policy key (not a gateway result)"; exit 1; }
+            rc=0; timeout 60 node bundle/dist/server.js > denied.txt 2>&1 || rc=$?
+            cat denied.txt
+            [ "$rc" = 1 ] || { echo "::error::denied policy key: server.js exit $rc, expected 1 (it must stop)"; exit 1; }
+            grep -q 'Could not read the registry policy' denied.txt || { echo "::error::denied policy key: stopped, but not because the key was unreadable"; exit 1; }
+            remove_hkcu_policy
+            enable_regtools
+            reg query 'HKLM\SOFTWARE' >/dev/null || { echo "::error::could not switch registry tools back on"; exit 1; }
           fi
 
           # Control: without IT policy the switches still work (Rehearsal and suveren-e2e rely on them).

@@ -35,7 +35,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { readPolicy, registryKeyPath, _resetPolicyCacheForTests, _setSystemPolicyLocationsForTests } from '../lib/policy';
+import {
+  readPolicy,
+  registryKeyPath,
+  readRegistryKeyWithPowerShell,
+  windowsSystemRoot,
+  _resetPolicyCacheForTests,
+  _setSystemPolicyLocationsForTests,
+} from '../lib/policy';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -44,7 +51,7 @@ import { tmpdir } from 'node:os';
  *  instead of the real documented one. */
 let baseKey: string;
 
-function regAdd(name: string, type: 'REG_SZ' | 'REG_DWORD', value: string): void {
+function regAdd(name: string, type: 'REG_SZ' | 'REG_DWORD' | 'REG_EXPAND_SZ', value: string): void {
   const path = registryKeyPath('HKCU');
   const res = spawnSync('reg', ['add', path, '/v', name, '/t', type, '/d', value, '/f'], { encoding: 'utf8' });
   if (res.status !== 0) {
@@ -58,7 +65,29 @@ function regDeleteKey(): void {
   spawnSync('reg', ['delete', registryKeyPath('HKCU'), '/f'], { encoding: 'utf8' });
 }
 
-describe.skipIf(process.platform !== 'win32')('policy.ts — real Windows registry (HKCU)', () => {
+/** Deny (or allow again) reading the test key's values and subkeys to the user running the tests. PowerShell, with
+ *  the key passed through the environment; READ_CONTROL stays allowed, so the rule can be taken off again. */
+function denyReading(on: boolean): void {
+  // Windows PowerShell 5.1 with a clean module path: a PowerShell 7 PSModulePath inherited from the runner breaks
+  // its own module loading.
+  // Get-Acl cannot read a key whose values are denied (it returns nothing), so the rule is changed through a handle
+  // opened only for ReadPermissions + ChangePermissions, which the key's owner always has.
+  const script =
+    "$ErrorActionPreference = 'Stop'; " +
+    "$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($env:K, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [System.Security.AccessControl.RegistryRights]'ReadPermissions, ChangePermissions'); " +
+    "if ($null -eq $k) { throw 'test key not found' }; $sec = $k.GetAccessControl(); " +
+    "$r = New-Object System.Security.AccessControl.RegistryAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().Name, 'QueryValues,EnumerateSubKeys', 'Deny'); " +
+    (on ? '$sec.AddAccessRule($r); ' : '$null = $sec.RemoveAccessRule($r); ') +
+    '$k.SetAccessControl($sec); $k.Close()';
+  const res = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8',
+    env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PSMODULEPATH')), K: baseKey },
+  });
+  if (res.status !== 0) throw new Error(`could not change the test key's ACL: ${res.stderr || res.stdout}`);
+}
+
+// Starting Windows PowerShell takes seconds on a CI runner: real-registry tests get room, their checks are unchanged.
+describe.skipIf(process.platform !== 'win32')('policy.ts — real Windows registry (HKCU)', { timeout: 30_000 }, () => {
   beforeEach(() => {
     baseKey = `SOFTWARE\\Policies\\Suveren\\GatewayTest-${randomUUID()}`;
     process.env.SUVEREN_POLICY_REGISTRY_KEY = baseKey;
@@ -122,6 +151,53 @@ describe.skipIf(process.platform !== 'win32')('policy.ts — real Windows regist
       stderr.mockRestore();
       process.env.SUVEREN_POLICY_REGISTRY_KEY = baseKey; // so afterEach deletes the right key
       _setSystemPolicyLocationsForTests(null);
+    }
+  });
+
+  it('finds the Windows folder through the kernel (\\\\?\\GLOBALROOT\\SystemRoot): the same folder Windows reports', () => {
+    const root = windowsSystemRoot();
+    expect(root).toMatch(/^[A-Za-z]:\\[^\\]/);
+    expect(root.toLowerCase()).toBe(String(process.env.SystemRoot).toLowerCase());
+  });
+
+  it('PowerShell reads the same key reg.exe wrote: text (also non-ASCII) and DWORD', () => {
+    regAdd('AsUrl', 'REG_SZ', 'https://as.company.internal');
+    regAdd('Team', 'REG_SZ', 'Équipe Nord – Größe ✓');
+    regAdd('Simulation', 'REG_DWORD', '1');
+    const r = readRegistryKeyWithPowerShell(registryKeyPath('HKCU'));
+    expect(r.present).toBe(true);
+    expect(r.values).toEqual({ AsUrl: 'https://as.company.internal', Team: 'Équipe Nord – Größe ✓', Simulation: 1 });
+  });
+
+  it('PowerShell: a key that does not exist is "not present"; an empty key is present', () => {
+    expect(readRegistryKeyWithPowerShell(registryKeyPath('HKCU'))).toEqual({ present: false, values: {} });
+    expect(readRegistryKeyWithPowerShell(`HKCU\\SOFTWARE\\Suveren-NoSuchParent-${randomUUID()}\\Gateway`)).toEqual({ present: false, values: {} });
+    regAdd('Unrelated', 'REG_SZ', 'x');
+    expect(readRegistryKeyWithPowerShell(registryKeyPath('HKCU'))).toEqual({ present: true, values: {} });
+  });
+  it('PowerShell expands a REG_EXPAND_SZ value only with fixed values, never with the gateway\'s own environment', () => {
+    regAdd('Team', 'REG_EXPAND_SZ', '%USERPROFILE%\\x');
+    const before = process.env.USERPROFILE;
+    process.env.USERPROFILE = 'C:\\chosen-by-someone';
+    try {
+      const r = readRegistryKeyWithPowerShell(registryKeyPath('HKCU'));
+      expect(r.values.Team).toBe(`${windowsSystemRoot().slice(0, 2)}\\Users\\Default\\x`);
+    } finally {
+      process.env.USERPROFILE = before;
+    }
+  });
+
+  it('REFUSAL: a key whose values this user may not read stops the gateway — reg.exe and PowerShell both refused', () => {
+    regAdd('AsUrl', 'REG_SZ', 'https://as.company.internal');
+    denyReading(true);
+    try {
+      expect(() => readRegistryKeyWithPowerShell(registryKeyPath('HKCU'))).toThrow();
+      _setSystemPolicyLocationsForTests({ registryBaseKey: baseKey, file: join(tmpdir(), `absent-${randomUUID()}.json`) });
+      _resetPolicyCacheForTests();
+      expect(() => readPolicy()).toThrow(/Could not read the registry policy .*The gateway stops here/s);
+    } finally {
+      _setSystemPolicyLocationsForTests(null);
+      denyReading(false);
     }
   });
 });

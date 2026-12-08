@@ -280,7 +280,7 @@ export function createVaultRouter(vault: Vault, gate?: LoginChangeGate): Router 
     // Basic connectivity test based on credential type
     try {
       if (name === 'github-pat' && cred.pat) {
-        const ghRes = await fetch('https://api.github.com/user', {
+        const ghRes = await proxiedFetch('https://api.github.com/user', {
           headers: { Authorization: `Bearer ${cred.pat}` },
           signal: AbortSignal.timeout(5000),
         });

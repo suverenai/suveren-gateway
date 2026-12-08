@@ -7,18 +7,45 @@ setup guide (Windows installer track) links here rather than duplicating it.
 ## Policy sources, highest precedence first
 
 1. **Windows registry** — `HKLM\SOFTWARE\Policies\Suveren\Gateway`, then
-   `HKCU\SOFTWARE\Policies\Suveren\Gateway` (HKLM wins over HKCU). Read via
-   `reg query` (child_process) — no native modules. Skipped entirely on
-   non-Windows.
+   `HKCU\SOFTWARE\Policies\Suveren\Gateway` (HKLM wins over HKCU). Read with
+   `reg.exe`. Where `reg.exe` gives no sure answer — for example because IT
+   disabled registry tools (`DisableRegistryTools`) — the key is read with
+   Windows PowerShell 5.1 instead
+   (`<Windows>\System32\WindowsPowerShell\v1.0\powershell.exe`); standard
+   users must be allowed to run it. Either way, "the key does not exist"
+   counts only when its parent key is readable and does not list it. Skipped
+   on non-Windows.
 2. **A JSON policy file**:
-   - Windows: `%ProgramData%\Suveren\gateway-policy.json`
+   - Windows: `C:\ProgramData\Suveren\gateway-policy.json` (the `ProgramData`
+     folder on the drive Windows is installed on). Create the `Suveren` folder
+     as administrator; standard users must not be able to write to it.
    - macOS: `/Library/Application Support/Suveren/gateway-policy.json`
    - Linux: `/etc/suveren/gateway-policy.json`
 
-   On Windows the gateway looks on the system drive (`C:` whenever Windows is
-   there), never where the `ProgramData` variable points, and runs `reg.exe`
-   by its full System32 path. A registry read that fails in any other way
-   than "not found" stops the gateway.
+**On Windows** the gateway asks the kernel where Windows is installed
+(`\\?\GLOBALROOT\SystemRoot`), never the `SystemRoot`, `SystemDrive`, `windir`
+or `ProgramData` variables, and runs `reg.exe` and `powershell.exe` by their
+full paths in that folder.
+
+**When the gateway stops.** Only "the key does not exist" or "the file does
+not exist" counts as no policy. The gateway stops if:
+
+- neither `reg.exe` nor PowerShell can read the key (for example PowerShell is
+  also blocked by AppLocker or WDAC, or does not answer within 60 seconds);
+- the Windows folder cannot be determined;
+- the policy file cannot be checked (for example a folder this account may
+  not open);
+- a policy value or the policy file is invalid.
+
+**Values.** Use `REG_SZ` or `REG_DWORD`. Do not use variables in policy values.
+
+**Node.js settings.** Where any policy is set, the gateway does not run while
+`NODE_OPTIONS` is set. Its own processes never receive `NODE_OPTIONS`,
+`SSL_CERT_FILE`, `SSL_CERT_DIR` or `NODE_COMPILE_CACHE`.
+
+**A person's saved settings** (port, data folder, in
+`HKCU\Software\Suveren\Gateway`) are read the same way as IT's policy. If
+they cannot be read, the gateway stops instead of starting with the defaults.
 
 Registry value names = JSON file keys (PascalCase):
 
@@ -199,16 +226,20 @@ test asserting exactly that.
 - `.github/workflows/bundle-smoke.yml`, step "IT policy cannot be switched off
   with environment variables" — a real policy at the real system place (the
   file on every OS, HKLM on Windows), the shipped CLI and the running gateway
-  with all three switches set; on Windows also a moved `ProgramData` and a
-  fake `reg.exe` in the start folder and on PATH.
+  with all three switches set; on Windows also a moved `ProgramData` and
+  `SystemDrive`, a fake `reg.exe` in the start folder and on PATH, and
+  registry tools disabled (`DisableRegistryTools`) while an HKLM policy is set.
+- `apps/control-plane/src/__tests__/policy-registry-not-found.test.ts` — the
+  "not found" decision, the PowerShell fallback and its refusals, and the
+  Windows folder taken from the kernel, with Windows' answers simulated.
 
 - `apps/control-plane/src/__tests__/gateway-policy.test.ts` — precedence,
   per-key locking, invalid-value refusal, registry-output parsing (against
   captured fixture text), and that `registryKeyPath()` defaults to the
   documented path when no test override is set.
 - `apps/control-plane/src/__tests__/gateway-policy-windows-registry.test.ts`
-  — the real `reg add` / `reg query` / `reg delete` path, against a unique
-  per-test registry key; skipped on non-Windows, runs on
+  — the real `reg add` / `reg query` / `reg delete` path and the real
+  PowerShell reader, against a unique per-test registry key; skipped on non-Windows, runs on
   `.github/workflows/bundle-smoke.yml`'s `unit` job (windows-latest leg).
 - `apps/control-plane/src/__tests__/gateway-cli-managed-settings.test.ts` —
   spawns the real CLI to prove the refusals end to end, incl. `config
