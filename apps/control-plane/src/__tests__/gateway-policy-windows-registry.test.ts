@@ -51,7 +51,7 @@ import { tmpdir } from 'node:os';
  *  instead of the real documented one. */
 let baseKey: string;
 
-function regAdd(name: string, type: 'REG_SZ' | 'REG_DWORD', value: string): void {
+function regAdd(name: string, type: 'REG_SZ' | 'REG_DWORD' | 'REG_EXPAND_SZ', value: string): void {
   const path = registryKeyPath('HKCU');
   const res = spawnSync('reg', ['add', path, '/v', name, '/t', type, '/d', value, '/f'], { encoding: 'utf8' });
   if (res.status !== 0) {
@@ -63,6 +63,21 @@ function regDeleteKey(): void {
   // /f suppresses the confirmation prompt; a missing key exits non-zero,
   // which is fine — there is nothing left to clean up either way.
   spawnSync('reg', ['delete', registryKeyPath('HKCU'), '/f'], { encoding: 'utf8' });
+}
+
+/** Deny (or allow again) reading the test key's values and subkeys to the user running the tests. PowerShell, with
+ *  the key passed through the environment; READ_CONTROL stays allowed, so the rule can be taken off again. */
+function denyReading(on: boolean): void {
+  const script =
+    "$p = 'Registry::HKEY_CURRENT_USER\\' + $env:K; $acl = Get-Acl -LiteralPath $p; " +
+    "$r = New-Object System.Security.AccessControl.RegistryAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().Name, 'QueryValues,EnumerateSubKeys', 'Deny'); " +
+    (on ? '$acl.AddAccessRule($r); ' : '$null = $acl.RemoveAccessRule($r); ') +
+    'Set-Acl -LiteralPath $p -AclObject $acl';
+  const res = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8',
+    env: { ...process.env, K: baseKey },
+  });
+  if (res.status !== 0) throw new Error(`could not change the test key's ACL: ${res.stderr || res.stdout}`);
 }
 
 describe.skipIf(process.platform !== 'win32')('policy.ts — real Windows registry (HKCU)', () => {
@@ -152,5 +167,30 @@ describe.skipIf(process.platform !== 'win32')('policy.ts — real Windows regist
     expect(readRegistryKeyWithPowerShell(`HKCU\\SOFTWARE\\Suveren-NoSuchParent-${randomUUID()}\\Gateway`)).toEqual({ present: false, values: {} });
     regAdd('Unrelated', 'REG_SZ', 'x');
     expect(readRegistryKeyWithPowerShell(registryKeyPath('HKCU'))).toEqual({ present: true, values: {} });
+  });
+  it('PowerShell expands a REG_EXPAND_SZ value only with fixed values, never with the gateway\'s own environment', () => {
+    regAdd('Team', 'REG_EXPAND_SZ', '%USERPROFILE%\\x');
+    const before = process.env.USERPROFILE;
+    process.env.USERPROFILE = 'C:\\chosen-by-someone';
+    try {
+      const r = readRegistryKeyWithPowerShell(registryKeyPath('HKCU'));
+      expect(r.values.Team).toBe(`${windowsSystemRoot().slice(0, 2)}\\Users\\Default\\x`);
+    } finally {
+      process.env.USERPROFILE = before;
+    }
+  });
+
+  it('REFUSAL: a key whose values this user may not read stops the gateway — reg.exe and PowerShell both refused', () => {
+    regAdd('AsUrl', 'REG_SZ', 'https://as.company.internal');
+    denyReading(true);
+    try {
+      expect(() => readRegistryKeyWithPowerShell(registryKeyPath('HKCU'))).toThrow();
+      _setSystemPolicyLocationsForTests({ registryBaseKey: baseKey, file: join(tmpdir(), `absent-${randomUUID()}.json`) });
+      _resetPolicyCacheForTests();
+      expect(() => readPolicy()).toThrow(/Could not read the registry policy .*The gateway stops here/s);
+    } finally {
+      _setSystemPolicyLocationsForTests(null);
+      denyReading(false);
+    }
   });
 });

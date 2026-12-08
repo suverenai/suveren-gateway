@@ -35,7 +35,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { readPolicy, windowsRegExe } from './policy.mjs';
+import { readPolicy, readRegistryKeySure, windowsRegExe } from './policy.mjs';
 
 export const DEFAULT_CP_PORT = 3400;
 export const DEFAULT_MCP_PORT = 3430;
@@ -161,16 +161,22 @@ export function readInstallSettings() {
     }
     return out;
   }
-  let result;
+  // Read for sure, like IT's policy (policy.mjs's readRegistryKeySure): reg.exe, else PowerShell where IT
+  // disabled registry tools. Only a confirmed "no key" means "nothing saved"; an unreadable key throws, so
+  // the gateway does not quietly start on the default port with an empty default data folder.
+  let read;
   try {
-    // By its full path in the real Windows folder, never through PATH (see policy.mjs's windowsRegExe).
-    result = spawnSync(windowsRegExe(), ['query', installSettingsRegistryKey()], { encoding: 'utf8', windowsHide: true });
-  } catch {
-    return {};
+    read = readRegistryKeySure(installSettingsRegistryKey());
+  } catch (err) {
+    throw new Error(`Could not read the saved settings in ${installSettingsLocation()} (${err instanceof Error ? err.message : String(err)}).`);
   }
-  // Exit 1 = key absent: the normal "nothing saved" case.
-  if (!result || result.status !== 0 || !result.stdout) return {};
-  return parseInstallSettingsRegQuery(result.stdout);
+  const out = {};
+  for (const [field, { reg }] of Object.entries(FIELDS)) {
+    const v = read.values[reg];
+    // The installer writes an empty value when a field was left blank — "not set", not "set to nothing".
+    if (v !== undefined && v !== null && String(v).trim() !== '') out[field] = String(v).trim();
+  }
+  return out;
 }
 
 /**

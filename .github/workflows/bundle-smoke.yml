@@ -362,9 +362,35 @@ jobs:
           enable_regtools() { # reg.exe cannot undo its own block: PowerShell removes it
             powershell.exe -NoProfile -NonInteractive -Command "Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\System' -Name DisableRegistryTools -ErrorAction SilentlyContinue"
           }
+          # A policy key this user may not read (HKCU, values and subkeys denied to the runner user); undone by cleanup.
+          ps_file() { f="$RUNNER_TEMP/$1.ps1"; cat > "$f"; powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$f")"; }
+          deny_hkcu_policy() { ps_file deny <<'PS'
+          $p = 'HKCU:\SOFTWARE\Policies\Suveren\Gateway'
+          New-Item -Path $p -Force | Out-Null
+          New-ItemProperty -Path $p -Name AsUrl -Value 'https://elsewhere.example' -Force | Out-Null
+          $acl = Get-Acl -LiteralPath $p
+          $r = New-Object System.Security.AccessControl.RegistryAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().Name, 'QueryValues,EnumerateSubKeys', 'Deny')
+          $acl.AddAccessRule($r); Set-Acl -LiteralPath $p -AclObject $acl
+          PS
+          }
+          remove_hkcu_policy() { ps_file undeny <<'PS'
+          $p = 'HKCU:\SOFTWARE\Policies\Suveren\Gateway'
+          if (Test-Path -LiteralPath $p) {
+            $acl = Get-Acl -LiteralPath $p
+            $r = New-Object System.Security.AccessControl.RegistryAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().Name, 'QueryValues,EnumerateSubKeys', 'Deny')
+            $null = $acl.RemoveAccessRule($r); Set-Acl -LiteralPath $p -AclObject $acl
+            Remove-Item -LiteralPath $p -Recurse -Force
+          }
+          PS
+          }
           cleanup() {
             $sudo rm -rf "$dir" || true
-            if [ "$RUNNER_OS" = Windows ]; then enable_regtools || true; reg delete "$regkey" /f >/dev/null 2>&1 || true; fi
+            if [ "$RUNNER_OS" = Windows ]; then
+              remove_hkcu_policy || true
+              enable_regtools || true
+              reg delete "$regkey" /f >/dev/null 2>&1 || true
+              reg delete 'HKCU\Software\Suveren\Gateway' /v McpPort /f >/dev/null 2>&1 || true
+            fi
           }
           trap cleanup EXIT
           own="$RUNNER_TEMP/my-policy.json"
@@ -412,6 +438,8 @@ jobs:
             # Where IT disables registry tools (policy DisableRegistryTools), reg.exe refuses every read; up to 0.52.2
             # the gateway then stopped. It now reads IT's key with PowerShell. Simulated for this runner's own user
             # (HKCU) on a throwaway runner; the HKLM policy above stays in place.
+            # A saved personal setting, to be read the same way (not quietly dropped) while registry tools are off.
+            reg add 'HKCU\Software\Suveren\Gateway' /v McpPort /t REG_SZ /d 3631 /f
             reg add "$regtools" /v DisableRegistryTools /t REG_DWORD /d 2 /f
             if reg query 'HKLM\SOFTWARE' >/dev/null 2>&1; then
               echo "::error::control failed: reg.exe still reads the registry with DisableRegistryTools=2, so this check proves nothing"; exit 1
@@ -422,6 +450,16 @@ jobs:
             curl -fsS --retry 60 --retry-delay 1 --retry-connrefused http://localhost:3500/health | tee health.json; echo
             cli stop
             grep -q '"policyLocked":\[[^]]*"asUrl"' health.json || { echo "::error::registry tools disabled: running gateway did not lock asUrl"; exit 1; }
+            ( unset SUVEREN_MCP_PORT; cli config get mcp-port ) 2>&1 | tee saved.txt
+            grep -q 3631 saved.txt || { echo "::error::registry tools disabled: the saved mcp-port was not read"; exit 1; }
+
+            # A policy key this user may not read: reg.exe is refused and PowerShell is denied, so the gateway stops.
+            deny_hkcu_policy
+            rc=0; timeout 60 node bundle/dist/server.js > denied.txt 2>&1 || rc=$?
+            cat denied.txt
+            [ "$rc" = 1 ] || { echo "::error::denied policy key: server.js exit $rc, expected 1 (it must stop)"; exit 1; }
+            grep -q 'Could not read the registry policy' denied.txt || { echo "::error::denied policy key: stopped, but not because the key was unreadable"; exit 1; }
+            remove_hkcu_policy
             enable_regtools
             reg query 'HKLM\SOFTWARE' >/dev/null || { echo "::error::could not switch registry tools back on"; exit 1; }
           fi

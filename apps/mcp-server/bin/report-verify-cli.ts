@@ -13,6 +13,7 @@
  * human-readable output only.
  */
 import { readFileSync } from 'node:fs';
+import { fetchAs } from '../src/lib/as-tls-pin';
 import { verifyExportBundle, type VerifyExportResult } from '../src/lib/report/verify-export';
 import { isExportBundle, type ExportBundle } from '../src/lib/report/export-types';
 
@@ -159,7 +160,8 @@ export async function runVerifyReportCli(argv: string[]): Promise<number> {
   if (online) {
     try {
       const url = `${bundle.authorityServer.url.replace(/\/+$/, '')}/api/as/pubkey`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+      // fetchAs (not a bare fetch): honours HTTP(S)_PROXY / NO_PROXY like every other Authority Server call.
+      const { res } = await fetchAs(url, { signal: AbortSignal.timeout(10_000) }, { enforce: false });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { publicKey?: unknown };
       if (typeof data.publicKey !== 'string') throw new Error('Response had no publicKey field.');

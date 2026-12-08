@@ -10,7 +10,8 @@
  */
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { childEnv } from '../../../../bundle/lib/child-env.mjs';
 
@@ -54,6 +55,36 @@ describe('childEnv', () => {
     expect(server).not.toMatch(/env:\s*\{\s*\.\.\.process\.env/);
     expect(server).toMatch(/const env = childEnv\(process\.env, \{/);
     expect(server).toMatch(/SUVEREN_INTERNAL_SECRET: undefined/);
+  });
+
+  it('under IT policy, both child environments drop NODE_OPTIONS and the CA-changing variables', () => {
+    const server = readFileSync(join(__dirname, '..', '..', '..', '..', 'bundle', 'server.js'), 'utf8');
+    expect(server).toMatch(/NODE_OPTIONS: undefined, SSL_CERT_FILE: undefined, SSL_CERT_DIR: undefined, NODE_COMPILE_CACHE: undefined/);
+    expect(server.match(/childEnv\(process\.env, \{\s*\.\.\.POLICY_REMOVED_ENV,/g)).toHaveLength(2);
+  });
+
+  it('REFUSAL: with IT policy set, server.js refuses to run when NODE_OPTIONS is set (real process)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'suveren-node-options-'));
+    try {
+      const policy = join(dir, 'policy.json');
+      writeFileSync(policy, JSON.stringify({ AsUrl: 'https://as.company.internal' }));
+      const r = spawnSync(process.execPath, [join(__dirname, '..', '..', '..', '..', 'bundle', 'server.js')], {
+        env: {
+          ...process.env,
+          SUVEREN_POLICY_FILE: policy,
+          SUVEREN_DATA_DIR: join(dir, 'data'),
+          SUVEREN_CP_PORT: '3951',
+          SUVEREN_MCP_PORT: '3952',
+          NODE_OPTIONS: '--no-warnings',
+        },
+        encoding: 'utf8',
+        timeout: 30_000,
+      });
+      expect(r.status, r.stderr).toBe(1);
+      expect(r.stderr).toContain('refuses to run while NODE_OPTIONS is set');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it.skipIf(process.platform !== 'win32')('Windows, real child: it sees the gateway\'s values, not the lower-case ones', () => {

@@ -50,7 +50,7 @@
  * `apps/control-plane/src/lib/policy.ts`. Keep all three in step.
  */
 
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 
 import { spawnSync } from 'node:child_process';
 
@@ -305,12 +305,14 @@ export function policyFilePath(): string {
   return systemPolicyFilePath();
 }
 
-type RegRead = { ok: true; read: SourceRead } | { ok: false; why: string };
+/** A registry key as read: does it exist, and its values (of the names this module knows). */
+export type RegistryRead = { present: boolean; values: RawPolicy };
+type RegRead = { ok: true; read: RegistryRead } | { ok: false; why: string };
 
 /** One registry key read with `reg.exe`. `ok: false` when `reg.exe` gives no
  *  sure answer — it is missing, refused ("registry editing has been disabled
  *  by your administrator", access denied) or failed in another way. */
-function readRegistryKeyWithReg(path: string, source: string): RegRead {
+function readRegistryKeyWithReg(path: string): RegRead {
   const reg = windowsRegExe();
   const query = (key: string) => spawnSync(reg, ['query', key], { encoding: 'utf8', windowsHide: true });
   const failed = (result: ReturnType<typeof query>): RegRead => {
@@ -318,7 +320,7 @@ function readRegistryKeyWithReg(path: string, source: string): RegRead {
     return { ok: false, why: `with ${reg}: ${why}` };
   };
   const result = query(path);
-  if (result.status === 0) return { ok: true, read: { values: parseRegQueryOutput(result.stdout || ''), source, present: true } };
+  if (result.status === 0) return { ok: true, read: { values: parseRegQueryOutput(result.stdout || ''), present: true } };
   if (result.status !== 1) return failed(result);
   // `reg` exits 1 for "not found" AND for "access denied" or "registry
   // editing disabled by your administrator". Counting the latter as "no
@@ -333,7 +335,7 @@ function readRegistryKeyWithReg(path: string, source: string): RegRead {
     const child = `\\${parts.slice(1, depth + 1).join('\\')}`.toLowerCase();
     const listed = String(parent.stdout || '').split(/\r?\n/).some((line) => line.trim().toLowerCase().endsWith(child));
     if (listed) return failed(result);
-    return { ok: true, read: { values: {}, source, present: false } };
+    return { ok: true, read: { values: {}, present: false } };
   }
   return failed(result);
 }
@@ -356,7 +358,15 @@ function powerShellReadScript(): string {
     `$ErrorActionPreference='Stop'; try { ` +
     `Import-Module -Name ($PSHOME + '\\Modules\\${mm}\\${mm}.psd1'); ` +
     `$k = 'Registry::' + $env:SUVEREN_POLICY_READ_KEY; ` +
-    `try { $null = ${mm}\\Get-Item -LiteralPath $k } catch { if ($_.FullyQualifiedErrorId -like 'PathNotFound*') { 'SUVEREN-ABSENT'; exit 0 }; throw }; ` +
+    // "Not found" is confirmed the way the reg.exe path confirms it: the nearest parent that exists is listed,
+    // and it must not list the next key on the way down (the registry can answer "no key" for other reasons).
+    `try { $null = ${mm}\\Get-Item -LiteralPath $k } catch { if ($_.FullyQualifiedErrorId -notlike 'PathNotFound*') { throw }; ` +
+    `$parts = $env:SUVEREN_POLICY_READ_KEY -split '\\\\'; ` +
+    `for ($d = $parts.Count - 1; $d -ge 2; $d--) { ` +
+    `$parent = 'Registry::' + ($parts[0..($d - 1)] -join '\\'); ` +
+    `try { $names = @(${mm}\\Get-ChildItem -LiteralPath $parent -Name) } catch { if ($_.FullyQualifiedErrorId -like 'PathNotFound*') { continue }; throw }; ` +
+    `if ($names -contains $parts[$d]) { 'SUVEREN-ERROR listed-but-unreadable'; exit 3 }; 'SUVEREN-ABSENT'; exit 0 }; ` +
+    `'SUVEREN-ERROR no-readable-parent'; exit 3 }; ` +
     `$p = ${mm}\\Get-ItemProperty -LiteralPath $k; ` +
     `'SUVEREN-PRESENT'; ` +
     `foreach ($n in @(${names})) { ` +
@@ -390,17 +400,44 @@ export function parsePowerShellRegistryOutput(stdout: string): { present: boolea
   return { present: true, values };
 }
 
+/** The PowerShell child's whole environment, every value fixed or derived
+ *  from the kernel's Windows folder. Nothing comes from whoever started the
+ *  gateway: no PSModulePath (a module of their own), and the variables Node
+ *  on Windows would otherwise copy from the gateway's own environment when
+ *  they are missing (PATH, TEMP, USERPROFILE, HOMEDRIVE, HOMEPATH, USERNAME,
+ *  USERDOMAIN, LOGONSERVER, SYSTEMDRIVE) are set here instead. So a
+ *  %VARIABLE% in a REG_EXPAND_SZ value, which PowerShell expands, can only
+ *  become one of these fixed values. (Refusing REG_EXPAND_SZ instead would
+ *  need the value's type, which PowerShell in Constrained Language mode
+ *  cannot report without .NET method calls.) */
+export function powerShellEnv(root: string, key: string): Record<string, string> {
+  const drive = root.slice(0, 2);
+  return {
+    SystemRoot: root,
+    windir: root,
+    SystemDrive: drive,
+    PATH: `${root}\\System32;${root};${root}\\System32\\WindowsPowerShell\\v1.0`,
+    TEMP: `${root}\\Temp`,
+    TMP: `${root}\\Temp`,
+    USERPROFILE: `${drive}\\Users\\Default`,
+    HOMEDRIVE: drive,
+    HOMEPATH: '\\Users\\Default',
+    USERNAME: 'Default',
+    USERDOMAIN: 'WORKGROUP',
+    LOGONSERVER: '\\\\localhost',
+    SUVEREN_POLICY_READ_KEY: key,
+  };
+}
+
 /** One registry key read with Windows PowerShell, by its full path in the
  *  real Windows folder. Used when `reg.exe` gives no sure answer: where IT
  *  disables registry tools (policy DisableRegistryTools), `reg.exe` refuses
  *  every read, but PowerShell's registry access is not covered by that
  *  policy. Only "the key does not exist" (PathNotFound) counts as no policy;
  *  every other outcome — PowerShell blocked (AppLocker, WDAC), access denied,
- *  an answer this code does not recognise — throws. The child gets a bare
- *  environment: the real Windows folder and the key, plus the few variables
- *  Node always passes on Windows — no PSModulePath, no profile, and
- *  %ProgramData%-style variables in a REG_EXPAND_SZ value cannot be expanded
- *  from values whoever starts the gateway has set. */
+ *  an answer this code does not recognise — throws. "Not found" is
+ *  confirmed by listing the nearest parent, as on the reg.exe path. The
+ *  child's environment is fixed (see powerShellEnv). */
 export function readRegistryKeyWithPowerShell(path: string): { present: boolean; values: RawPolicy } {
   const [hive, ...rest] = path.split('\\');
   const hiveName = HIVE_NAMES[hive.toUpperCase()];
@@ -412,7 +449,7 @@ export function readRegistryKeyWithPowerShell(path: string): { present: boolean;
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 60_000,
-    env: { SystemRoot: root, windir: root, SUVEREN_POLICY_READ_KEY: [hiveName, ...rest].join('\\') },
+    env: powerShellEnv(root, [hiveName, ...rest].join('\\')),
   });
   if (result.error) throw new Error(`with ${exe}: ${result.error.message}`);
   if (result.status !== 0) {
@@ -426,31 +463,49 @@ export function readRegistryKeyWithPowerShell(path: string): { present: boolean;
   }
 }
 
-/** One registry key (`HIVE\base\key`). Not Windows = not present. Read with
- *  `reg.exe`; where `reg.exe` gives no sure answer, with PowerShell. Only a
- *  confirmed "the key does not exist" counts as no policy. When neither tool
- *  can read the key, this THROWS: counting an unreadable key as "no policy"
+/** One registry key read for sure: with `reg.exe`, and where `reg.exe` gives
+ *  no sure answer, with PowerShell. Only a confirmed "the key does not exist"
+ *  is `present: false`. When neither tool can read the key, THROWS with both
+ *  reasons. Windows only. Also used for the person's saved settings
+ *  (bundle/lib/install-settings.mjs). */
+export function readRegistryKeySure(path: string): RegistryRead {
+  const viaReg = readRegistryKeyWithReg(path);
+  if (viaReg.ok) return viaReg.read;
+  try {
+    return readRegistryKeyWithPowerShell(path);
+  } catch (err) {
+    throw new Error(`${viaReg.why}; ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/** One registry key (`HIVE\base\key`) of IT's policy. Not Windows = not
+ *  present. Unreadable THROWS: counting an unreadable key as "no policy"
  *  would switch IT's lock off. */
 function readRegistryKey(path: string): SourceRead {
   const source = `the registry policy (${path})`;
   if (process.platform !== 'win32') return { values: {}, source, present: false };
-  const viaReg = readRegistryKeyWithReg(path, source);
-  if (viaReg.ok) return viaReg.read;
   try {
-    const viaPowerShell = readRegistryKeyWithPowerShell(path);
-    return { values: viaPowerShell.values, source, present: viaPowerShell.present };
+    const read = readRegistryKeySure(path);
+    return { values: read.values, source, present: read.present };
   } catch (err) {
     throw new Error(
-      `Could not read ${source} (${viaReg.why}; ${err instanceof Error ? err.message : String(err)}), so IT's settings cannot be checked. The gateway stops here rather than run without them.`,
+      `Could not read ${source} (${err instanceof Error ? err.message : String(err)}), so IT's settings cannot be checked. The gateway stops here rather than run without them.`,
     );
   }
 }
 
-/** Throws (fail closed, audibly) when the file exists but is not valid JSON.
- *  A missing file is the normal "no policy set" case. */
+/** Throws (fail closed, audibly) when the file exists but is not valid JSON,
+ *  or when it cannot be checked at all (say, a folder on the way that this
+ *  account may not enter). Only "no such file" (ENOENT) is the normal "no
+ *  policy set" case — `existsSync` would say "no file" on any error. */
 function readPolicyFileAt(path: string): SourceRead {
   const source = `the policy file (${path})`;
-  if (!existsSync(path)) return { values: {}, source, present: false };
+  try {
+    statSync(path);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return { values: {}, source, present: false };
+    throw new Error(`Could not check ${source} (${err instanceof Error ? err.message : String(err)}), so IT's settings cannot be checked. The gateway stops here rather than run without them.`);
+  }
   let data: Record<string, unknown>;
   try {
     data = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;

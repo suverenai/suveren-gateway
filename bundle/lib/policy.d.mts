@@ -46,3 +46,5 @@ export declare function windowsSystemDrive(): string;
 export declare function windowsRegExe(): string;
 export declare function parsePowerShellRegistryOutput(stdout: string): { present: boolean; values: Record<string, string | number> };
 export declare function readRegistryKeyWithPowerShell(path: string): { present: boolean; values: Record<string, string | number> };
+export declare function readRegistryKeySure(path: string): { present: boolean; values: Record<string, string | number> };
+export declare function powerShellEnv(root: string, key: string): Record<string, string>;

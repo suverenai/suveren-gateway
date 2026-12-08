@@ -197,14 +197,36 @@ describe.each([
     expect(psCalls).toHaveLength(2);
     for (const call of psCalls) {
       expect(call.cmd).toBe('D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
-      expect(Object.keys(call.env).sort()).toEqual(['SUVEREN_POLICY_READ_KEY', 'SystemRoot', 'windir']);
-      expect(call.env.SystemRoot).toBe('D:\\Windows');
+      // Every variable Node on Windows would otherwise copy from the gateway's own environment is set, to fixed
+      // values from the kernel's Windows folder, so a REG_EXPAND_SZ value cannot expand to anything a user chose.
+      expect(call.env).toEqual({
+        SystemRoot: 'D:\\Windows',
+        windir: 'D:\\Windows',
+        SystemDrive: 'D:',
+        PATH: 'D:\\Windows\\System32;D:\\Windows;D:\\Windows\\System32\\WindowsPowerShell\\v1.0',
+        TEMP: 'D:\\Windows\\Temp',
+        TMP: 'D:\\Windows\\Temp',
+        USERPROFILE: 'D:\\Users\\Default',
+        HOMEDRIVE: 'D:',
+        HOMEPATH: '\\Users\\Default',
+        USERNAME: 'Default',
+        USERDOMAIN: 'WORKGROUP',
+        LOGONSERVER: '\\\\localhost',
+        SUVEREN_POLICY_READ_KEY: call.env.SUVEREN_POLICY_READ_KEY,
+      });
+      for (const name of ['PATH', 'TEMP', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'USERNAME', 'USERDOMAIN', 'LOGONSERVER', 'SYSTEMDRIVE', 'SYSTEMROOT', 'WINDIR']) {
+        expect(Object.keys(call.env).some((k) => k.toUpperCase() === name), name).toBe(true);
+      }
       const script = call.args[call.args.length - 1];
       expect(call.args).toEqual(['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script]);
       expect(script).not.toContain('"'); // no quoting trouble on the command line
       expect(script).not.toMatch(/\r|\n/);
       expect(script).not.toContain('Suveren\\Gateway'); // the key comes through the environment
       expect(script).toContain("$PSHOME + '\\Modules\\Microsoft.PowerShell.Management\\Microsoft.PowerShell.Management.psd1'");
+      // "Not found" is confirmed by listing the nearest parent, like the reg.exe path.
+      expect(script).toContain("Get-ChildItem -LiteralPath $parent -Name");
+      expect(script).toContain("if ($names -contains $parts[$d]) { 'SUVEREN-ERROR listed-but-unreadable'; exit 3 }");
+      expect(script).toContain("$parts = $env:SUVEREN_POLICY_READ_KEY -split '\\\\'");
     }
     expect(psCalls.map((c) => c.env.SUVEREN_POLICY_READ_KEY)).toEqual([`HKEY_LOCAL_MACHINE\\${KEY}`, `HKEY_CURRENT_USER\\${KEY}`]);
   });
