@@ -408,9 +408,13 @@ export function zeroCappedBound(
  * An action type that nothing in the mandate limits would be ticketed without
  * end. A write is governed when the tool declares a capability switch (the enum
  * bound the candidate check enforces) or when the mandate sets a value for at
- * least one cumulative bound (count or sum) that its profile says governs the
- * action type. A count bound left UNSET does not govern: the Authority Server
- * reads an unset bound as no limit.
+ * least one bound that its profile says governs the action type: a cumulative
+ * bound (count or sum), or a per-transaction bound that lists the action type in
+ * its `requiredFor`. These are the bounds the Authority Server counts as
+ * governing (suveren-as apps/as/src/lib/ticket-governance.ts,
+ * isUngovernedActionType; parity table in test/governing-bounds-parity.test.ts).
+ * A bound left UNSET does not govern: the Authority Server reads an unset bound
+ * as no limit.
  *
  * Generic: the bounds come from the profile's own boundsSchema (appliesTo, or
  * the prefix rule of hap-core's boundActionTypes), never from a field, action
@@ -431,8 +435,14 @@ export function ungovernedActionType(
   if (!profile) return null;
   const fields = profile.boundsSchema?.fields ?? {};
   const governing = Object.entries(fields)
-    .filter(([, def]) => def.boundType?.kind === 'cumulative_count' || def.boundType?.kind === 'cumulative_sum')
+    .filter(([, def]) => {
+      const kind = def.boundType?.kind;
+      return kind === 'cumulative_count' || kind === 'cumulative_sum' || kind === 'per_transaction';
+    })
     .filter(([name, def]) => {
+      // A per-transaction bound governs only the action types it requires its value for: for those the
+      // Authority Server refuses a call without the value, for every other type an absent value is skipped.
+      if (def.boundType?.kind === 'per_transaction') return def.boundType.requiredFor?.includes(actionType) === true;
       const applies = boundActionTypes(name, def);
       if (applies !== undefined) return applies.includes(actionType);
       // A count with no stated action types counts every action. A sum with none counts only a call that produces the field
@@ -446,6 +456,23 @@ export function ungovernedActionType(
     .map(([name]) => name);
   const isSet = (v: unknown) => v !== undefined && v !== null && String(v).trim() !== '';
   return governing.some(n => isSet(bounds?.[n])) ? null : { couldGovern: governing };
+}
+
+/**
+ * Whether a newer known version of the profile has a bound that could govern
+ * `actionType` (ungovernedActionType's rule, nothing set). Only then is a mandate
+ * that cannot cover the action type "too old": a new mandate on that version can
+ * set a limit for it.
+ */
+export function newerVersionCanLimit(
+  profileId: string,
+  actionType: string,
+  execution?: Record<string, string | number>,
+): boolean {
+  const own = getProfile(profileId);
+  const newestId = (newestProfileOf(own?.id ?? profileId)?.profile as { id?: unknown } | undefined)?.id;
+  if (typeof newestId !== 'string' || !own || newestId === own.id) return false;
+  return (ungovernedActionType(newestId, undefined, actionType, false, execution)?.couldGovern.length ?? 0) > 0;
 }
 
 /**
@@ -1794,13 +1821,18 @@ function createGatedToolHandlerInner(
         Boolean(toolBoundField),
         execution,
       ))) {
-        // Wording approved, 2026-12-05. The limit is named by the profile's own display name.
+        // Wording of the first two approved, 2026-12-05. The limit is named by the profile's own display name.
+        // "Too old" only when a newer version of the profile has a limit for this action type; when none
+        // has, a new mandate would not help either.
         const actionWord = String(execution.action_type);
+        const Action = `${actionWord.charAt(0).toUpperCase()}${actionWord.slice(1)}`;
         const boundFields = (getProfile(candidate.profileId)?.boundsSchema?.fields ?? {}) as Record<string, { displayName?: string }>;
         const limitNames = ungoverned.couldGovern.map((n) => boundFields[n]?.displayName ?? n);
         errors.push(ungoverned.couldGovern.length > 0
-          ? `${candidate.path}: ${actionWord.charAt(0).toUpperCase()}${actionWord.slice(1)} is not allowed under this mandate until the person sets a limit for it (${limitNames.join(' or ')}). Nothing ran and no ticket was requested.`
-          : `${candidate.path}: This mandate is too old to cover ${actionWord}. The person grants a new one.`);
+          ? `${candidate.path}: ${Action} is not allowed under this mandate until the person sets a limit for it (${limitNames.join(' or ')}). Nothing ran and no ticket was requested.`
+          : newerVersionCanLimit(candidate.profileId, actionWord, execution)
+            ? `${candidate.path}: This mandate is too old to cover ${actionWord}. The person grants a new one.`
+            : `${candidate.path}: ${Action} is not allowed under this mandate, and no limit can be set for it. Nothing ran and no ticket was requested.`);
         structuredRefusals.push({
           authorizationId: candidate.authorizationId,
           profileId: candidate.profileId,
