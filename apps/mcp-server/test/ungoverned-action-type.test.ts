@@ -1,8 +1,8 @@
 /**
  * An action type that no bound governs was ticketed without limit (audit H2:
  * calendar delete, LinkedIn delete). The gateway now refuses a gated write
- * whose action type no cumulative bound the mandate sets, and no capability
- * switch, governs.
+ * whose action type no bound the mandate sets (cumulative, or per-transaction
+ * with the type in its requiredFor), and no capability switch, governs.
  *
  * Generic by construction: made-up profile `ledger-test` and connector
  * `vaultbooks` (tool `purge_entry`, action type `purge`), so a name written
@@ -10,14 +10,14 @@
  */
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { registerProfile, clearProfiles, type AgentProfile } from '@hap/core';
-import { createGatedToolHandler, ungovernedActionType } from '../src/lib/tool-proxy';
+import { createGatedToolHandler, ungovernedActionType, newerVersionCanLimit } from '../src/lib/tool-proxy';
 import type { SharedState, EnrichedAuthorization } from '../src/lib/shared-state';
 import type { CachedAuthorization } from '../src/lib/attestation-cache';
 import type { IntegrationManager, DiscoveredTool } from '../src/lib/integration-manager';
 import { testReceiptKeypair, makeSignedReceipt, echoTicketRequest } from './helpers/real-receipt';
 
-const V2 = 'ledger-test';      // has a purge limit
-const V1 = 'ledger-test-old';  // action type declared, no bound for it
+const V2 = 'ledger-test@2';    // has a purge limit
+const V1 = 'ledger-test@1';    // action type declared, no bound for it (an older version of V2)
 
 const base = (fields: AgentProfile['boundsSchema']['fields'], id: string): AgentProfile => ({
   id, version: '1', description: 'made-up',
@@ -32,6 +32,11 @@ beforeAll(() => {
   registerProfile(V1, base({ file_daily_max: count(['file']) }, V1));
   registerProfile('ledger-sum', base({ file_daily_max: count(['file']), purge_value_max: { type: 'number', required: false, boundType: { kind: 'cumulative_sum', of: 'value', window: 'daily' }, appliesTo: ['purge'] } }, 'ledger-sum'));
   registerProfile('ledger-switch', base({ purge_access: { type: 'string', required: true, boundType: { kind: 'enum', values: ['allowed', 'none'] } } }, 'ledger-switch'));
+  // A per-transaction bound governs the action types it lists in requiredFor, and only those (the Authority Server's rule).
+  const perCall = (requiredFor?: string[]) => ({ type: 'number', required: false, boundType: { kind: 'per_transaction', of: 'value', ...(requiredFor ? { requiredFor } : {}) } });
+  registerProfile('ledger-percall', base({ file_daily_max: count(['file']), purge_value_max: perCall(['purge']) }, 'ledger-percall'));
+  registerProfile('ledger-percall-other', base({ file_daily_max: count(['file']), purge_value_max: perCall(['file']) }, 'ledger-percall-other'));
+  registerProfile('ledger-percall-none', base({ file_daily_max: count(['file']), purge_value_max: perCall() }, 'ledger-percall-none'));
 });
 afterAll(() => clearProfiles());
 
@@ -104,6 +109,30 @@ describe('a gated write whose action type nothing in the mandate governs', () =>
     expect(postReceipt).not.toHaveBeenCalled();
   });
 
+  it('no version of the profile has a bound for the action type: refused, and the text does not say "too old"', async () => {
+    const { result, postReceipt, callTool } = await run('ledger-percall-none', { file_daily_max: 5, purge_value_max: 100 });
+    expect(result.isError).toBe(true);
+    const text = (result.content[0] as { text: string }).text;
+    expect(text).not.toMatch(/too old/);
+    expect(text).toMatch(/Purge is not allowed under this mandate, and no limit can be set for it\. Nothing ran and no ticket was requested\./);
+    expect(postReceipt).not.toHaveBeenCalled();
+    expect(callTool).not.toHaveBeenCalled();
+  });
+
+  it('a per-transaction bound that requires its value for the action type, set: governs it, the call runs', async () => {
+    const { result, postReceipt, callTool } = await run('ledger-percall', { file_daily_max: 5, purge_value_max: 100 });
+    expect(result.isError).toBeFalsy();
+    expect(postReceipt).toHaveBeenCalledOnce();
+    expect(callTool).toHaveBeenCalledOnce();
+  });
+
+  it('that per-transaction bound left unset: refused with the set-a-limit text naming it', async () => {
+    const { result, postReceipt } = await run('ledger-percall', { file_daily_max: 5 });
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as { text: string }).text).toMatch(/until the person sets a limit for it \(purge_value_max\)/);
+    expect(postReceipt).not.toHaveBeenCalled();
+  });
+
   it('a cumulative sum bound that is set governs it', async () => {
     const { result } = await run('ledger-sum', { file_daily_max: 5, purge_value_max: 100 });
     expect(result.isError).toBeFalsy();
@@ -121,5 +150,20 @@ describe('ungovernedActionType', () => {
     expect(ungovernedActionType(V2, { purge_daily_max: 0 }, 'purge', false)).toBeNull();
     expect(ungovernedActionType('unknown-profile', {}, 'purge', false)).toBeNull(); // the Gatekeeper refuses an unknown profile first
     expect(ungovernedActionType('ledger-switch', {}, 'purge', false)).toEqual({ couldGovern: [] });
+  });
+
+  it('counts a per-transaction bound only for the action types in its requiredFor', () => {
+    expect(ungovernedActionType('ledger-percall', { purge_value_max: 1 }, 'purge', false)).toBeNull();
+    expect(ungovernedActionType('ledger-percall', {}, 'purge', false)).toEqual({ couldGovern: ['purge_value_max'] });
+    expect(ungovernedActionType('ledger-percall-other', { purge_value_max: 1 }, 'purge', false)).toEqual({ couldGovern: [] });
+    expect(ungovernedActionType('ledger-percall-none', { purge_value_max: 1 }, 'purge', false)).toEqual({ couldGovern: [] });
+  });
+});
+
+describe('newerVersionCanLimit', () => {
+  it('is true only when a newer version of the same profile has a bound for the action type', () => {
+    expect(newerVersionCanLimit(V1, 'purge')).toBe(true);
+    expect(newerVersionCanLimit(V2, 'purge')).toBe(false);          // already the newest
+    expect(newerVersionCanLimit('ledger-switch', 'purge')).toBe(false); // no newer version
   });
 });
