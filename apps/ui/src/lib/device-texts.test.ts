@@ -9,7 +9,7 @@ import { DECISION_MESSAGES } from '../../../control-plane/src/routes/device-deci
 /** Codes whose text is deliberately the generic one (103) or silent: no text of their own in the recommendation. */
 const GENERIC_OR_SILENT = new Set([
   'bad_request', 'no_biometry', 'helper_unavailable', 'already_unlocked', 'confirmation_required',
-  'establish_failed', 'signin_failed', 'use_device_signin', 'vault_unreadable', 'password_changed', 'wipe_refused',
+  'establish_failed', 'signin_failed', 'use_device_signin', 'vault_unreadable', 'wipe_refused',
 ]);
 
 describe('every code of the control plane has a text of its own', () => {
@@ -39,6 +39,14 @@ describe('every code of the control plane has a text of its own', () => {
     expect(textForCode('session_missing')).toBe(T.sessionClosed);
     expect(textForCode('session_invalid')).toBe(T.sessionClosed);
     expect(textForCode('locked')).toBe(T.locked);
+  });
+
+  it('another account\'s key and a password changed mid-sign-in have their own words, the same on page and in the answer', async () => {
+    const { ACCOUNT_MISMATCH, PASSWORD_CHANGED } = await import('../../../control-plane/src/lib/signin-texts');
+    expect(textForCode('account_mismatch')).toBe('This gateway belongs to another account. Sign in with that account\'s key.');
+    expect(textForCode('password_changed')).toBe('The unlock password of this gateway changed while you were signing in. Please sign in again.');
+    expect(textForCode('account_mismatch')).toBe(ACCOUNT_MISMATCH);
+    expect(textForCode('password_changed')).toBe(PASSWORD_CHANGED);
   });
 
   it('an unknown code reads as the generic text, never the code', () => {

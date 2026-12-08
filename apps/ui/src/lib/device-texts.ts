@@ -134,6 +134,10 @@ const T_BASE = liveTexts({
   notLocal: 'This gateway can be reached from other computers, so passwords are off. Ask whoever runs it.', // 101 (B)
   originRefused: 'Request refused. Open the gateway page in your own browser and try again.', // 102
   generic: 'This did not work. Nothing was changed. Try again.', // 103 (B)
+  // Approved 2026-12-08 (option A): a key of another account on a gateway whose unlock password belongs to one account.
+  accountMismatch: 'This gateway belongs to another account. Sign in with that account\'s key.',
+  // Approved 2026-12-08 (option A): the unlock password was set or removed while this sign-in was under way.
+  passwordChanged: 'The unlock password of this gateway changed while you were signing in. Please sign in again.',
 
   // Touch ID, unlock path
   touchCancelled: 'Cancelled. Use Touch ID again, or type your password.', // 21
@@ -425,7 +429,8 @@ export function textForCode(code: string | undefined, ctx: TextContext = {}): st
     case 'password_required': return T.setupPasswordFirst;
     case 'rekey_pending':
     case 'rekey_incomplete': return T.setupNotFinished;
-    case 'password_changed':
+    case 'account_mismatch': return T.accountMismatch;
+    case 'password_changed': return T.passwordChanged;
     case 'wipe_refused': return T.generic;
     // Set-up
     case 'already_set_up': return T.setupAlreadyDone;
