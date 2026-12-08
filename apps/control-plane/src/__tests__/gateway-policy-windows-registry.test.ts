@@ -68,19 +68,24 @@ function regDeleteKey(): void {
 /** Deny (or allow again) reading the test key's values and subkeys to the user running the tests. PowerShell, with
  *  the key passed through the environment; READ_CONTROL stays allowed, so the rule can be taken off again. */
 function denyReading(on: boolean): void {
+  // Windows PowerShell 5.1 with a clean module path: a PowerShell 7 PSModulePath inherited from the runner breaks
+  // its own module loading (Get-Acl: CouldNotAutoloadMatchingModule). The module is also loaded by its full path.
   const script =
+    "$ErrorActionPreference = 'Stop'; " +
+    "Import-Module -Name ($PSHOME + '\\Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1'); " +
     "$p = 'Registry::HKEY_CURRENT_USER\\' + $env:K; $acl = Get-Acl -LiteralPath $p; " +
     "$r = New-Object System.Security.AccessControl.RegistryAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().Name, 'QueryValues,EnumerateSubKeys', 'Deny'); " +
     (on ? '$acl.AddAccessRule($r); ' : '$null = $acl.RemoveAccessRule($r); ') +
     'Set-Acl -LiteralPath $p -AclObject $acl';
   const res = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
     encoding: 'utf8',
-    env: { ...process.env, K: baseKey },
+    env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PSMODULEPATH')), K: baseKey },
   });
   if (res.status !== 0) throw new Error(`could not change the test key's ACL: ${res.stderr || res.stdout}`);
 }
 
-describe.skipIf(process.platform !== 'win32')('policy.ts — real Windows registry (HKCU)', () => {
+// Starting Windows PowerShell takes seconds on a CI runner: real-registry tests get room, their checks are unchanged.
+describe.skipIf(process.platform !== 'win32')('policy.ts — real Windows registry (HKCU)', { timeout: 30_000 }, () => {
   beforeEach(() => {
     baseKey = `SOFTWARE\\Policies\\Suveren\\GatewayTest-${randomUUID()}`;
     process.env.SUVEREN_POLICY_REGISTRY_KEY = baseKey;

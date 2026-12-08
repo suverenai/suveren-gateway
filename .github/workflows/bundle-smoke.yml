@@ -363,7 +363,15 @@ jobs:
             powershell.exe -NoProfile -NonInteractive -Command "Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\System' -Name DisableRegistryTools -ErrorAction SilentlyContinue"
           }
           # A policy key this user may not read (HKCU, values and subkeys denied to the runner user); undone by cleanup.
-          ps_file() { f="$RUNNER_TEMP/$1.ps1"; cat > "$f"; powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$f")"; }
+          # Test setup only (never the product's reader). Windows PowerShell 5.1 runs with no inherited PSModulePath (a
+          # PowerShell 7 one breaks its module loading) and loads the ACL cmdlets by their full path.
+          ps_file() {
+            f="$RUNNER_TEMP/$1.ps1"
+            { echo "\$ErrorActionPreference = 'Stop'"
+              echo "Import-Module -Name (\$PSHOME + '\\Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1')"
+              cat; } > "$f"
+            env -u PSModulePath -u PSMODULEPATH powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$f")"
+          }
           deny_hkcu_policy() { ps_file deny <<'PS'
           $p = 'HKCU:\SOFTWARE\Policies\Suveren\Gateway'
           New-Item -Path $p -Force | Out-Null
@@ -371,6 +379,11 @@ jobs:
           $acl = Get-Acl -LiteralPath $p
           $r = New-Object System.Security.AccessControl.RegistryAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().Name, 'QueryValues,EnumerateSubKeys', 'Deny')
           $acl.AddAccessRule($r); Set-Acl -LiteralPath $p -AclObject $acl
+          # The deny must really hold, or the check below would test nothing.
+          $denied = $false
+          try { $null = Get-ItemProperty -LiteralPath $p } catch { $denied = $true }
+          if (-not $denied) { throw 'setup failed: the policy key is still readable after the deny rule' }
+          Write-Output 'setup: the HKCU policy key is unreadable for this user'
           PS
           }
           remove_hkcu_policy() { ps_file undeny <<'PS'
@@ -454,7 +467,7 @@ jobs:
             grep -q 3631 saved.txt || { echo "::error::registry tools disabled: the saved mcp-port was not read"; exit 1; }
 
             # A policy key this user may not read: reg.exe is refused and PowerShell is denied, so the gateway stops.
-            deny_hkcu_policy
+            deny_hkcu_policy || { echo "::error::test setup failed: could not deny reading the HKCU policy key (not a gateway result)"; exit 1; }
             rc=0; timeout 60 node bundle/dist/server.js > denied.txt 2>&1 || rc=$?
             cat denied.txt
             [ "$rc" = 1 ] || { echo "::error::denied policy key: server.js exit $rc, expected 1 (it must stop)"; exit 1; }
