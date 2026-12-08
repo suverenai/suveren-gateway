@@ -36,6 +36,7 @@ import {
   MAPPING_ITEM_FORMATS,
 } from './tool-gating-types';
 import { GATEWAY_OWNED_ARGS } from './sealed-args';
+import { SETTING_FORMATS } from './setting-args';
 import { uncoveredReadSwitchReason, type BoundsSchemaLike } from './read-gate';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -46,6 +47,13 @@ export interface ManifestCredentialField {
   type: 'text' | 'password';
   placeholder?: string;
   optional?: boolean;
+  /** One line under the field in the connector's settings: what the value is for. */
+  hint?: string;
+  /**
+   * The value's format, checked when it is saved (control-plane) and again when a call uses it
+   * (setting-args.ts). `text` fields only. See `SETTING_FORMATS`.
+   */
+  format?: string;
 }
 
 export interface ManifestOAuthConfig {
@@ -1047,6 +1055,57 @@ export function invalidArgDeclarationsReason(toolName: string, entry: unknown): 
       return `${at}.completeArgs must be { args: [two or more argument names], tool, readArgs: { readArgument: thisCallsArgument } }`;
     }
     if (isRead) return `${at}.completeArgs is allowed on write tools only`;
+  }
+  return null;
+}
+
+/**
+ * `settingArgs` (tool-gating-types.ts) and the credential fields' own `hint` / `format`. A setting argument is a write
+ * argument the gateway fills from a `text` credential field (never a secret: its value is shown on the card and sent
+ * to the connector). It may not also be blocked, mapped, injected, defaulted, declared not-content or sealed-only, nor
+ * owned by the gateway — each of those already says where the value comes from.
+ */
+export function invalidManifestSettingArgsReason(manifest: Pick<IntegrationManifest, 'toolGating' | 'credentials'>): string | null {
+  const fields = manifest.credentials?.fields ?? [];
+  for (const f of fields) {
+    if (f.hint !== undefined && (typeof f.hint !== 'string' || f.hint.trim() === '')) {
+      return `credentials field "${f.key}".hint must be a non-empty string`;
+    }
+    if (f.format !== undefined) {
+      if (!(SETTING_FORMATS as readonly string[]).includes(f.format as string)) {
+        return `credentials field "${f.key}".format must be one of ${SETTING_FORMATS.join(', ')}`;
+      }
+      if (f.type !== 'text') return `credentials field "${f.key}".format is allowed on text fields only`;
+    }
+  }
+  for (const [toolName, entry] of Object.entries(manifest.toolGating?.overrides ?? {})) {
+    if (entry === null || typeof entry !== 'object') continue;
+    const e = entry as unknown as Record<string, unknown>;
+    if (e.settingArgs === undefined) continue;
+    const at = `override "${toolName}"`;
+    const d = e.settingArgs;
+    if (d === null || typeof d !== 'object' || Array.isArray(d) || Object.keys(d).length === 0) {
+      return `${at}.settingArgs must be a non-empty object mapping connector arguments to settings fields`;
+    }
+    if (e.category === 'read' || e.category === 'disabled') return `${at}.settingArgs is allowed on write tools only`;
+    const list = (v: unknown) => new Set(Array.isArray(v) ? v as string[] : []);
+    const keys = (v: unknown) => new Set(v && typeof v === 'object' ? Object.keys(v as object) : []);
+    const taken: Array<[Set<string>, string]> = [
+      [list(e.blockedArgs), 'blocked (blockedArgs)'],
+      [keys(e.executionMapping), 'mapped (executionMapping)'],
+      [keys(e.injectArgs), 'injected (injectArgs)'],
+      [keys(e.argDefaults), 'defaulted (argDefaults)'],
+      [list(e.nonContentArgs), 'declared not content (nonContentArgs)'],
+      [list(e.sealedOnlyArgs), 'sealed-only (sealedOnlyArgs)'],
+      [new Set(GATEWAY_OWNED_ARGS), 'owned by the gateway'],
+    ];
+    for (const [arg, key] of Object.entries(d as Record<string, unknown>)) {
+      for (const [set, why] of taken) if (set.has(arg)) return `${at}.settingArgs names "${arg}", which is ${why}`;
+      if (typeof key !== 'string' || key === '') return `${at}.settingArgs."${arg}" must name a credentials field`;
+      const field = fields.find(f => f.key === key);
+      if (!field) return `${at}.settingArgs."${arg}" names "${key}", which is not a credentials field`;
+      if (field.type !== 'text') return `${at}.settingArgs."${arg}" names "${key}", which is not a text field (a secret is never shown or sent as an argument)`;
+    }
   }
   return null;
 }
@@ -2141,6 +2200,11 @@ function readManifestDir(dir: string, into: Map<string, IntegrationManifest>): n
       const mappingReason = invalidManifestExecutionMappingReason(manifest);
       if (mappingReason) {
         console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${mappingReason}`);
+        continue;
+      }
+      const settingArgsReason = invalidManifestSettingArgsReason(manifest);
+      if (settingArgsReason) {
+        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${settingArgsReason}`);
         continue;
       }
       const contextReason = invalidManifestContextReason(manifest);

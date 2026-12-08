@@ -285,7 +285,8 @@ export interface IntegrationManifest {
   profile: string;
   mcp: { command: string; args: string[]; env?: Record<string, string> };
   credentials: {
-    fields: Array<{ key: string; label: string; type: 'text' | 'password'; placeholder?: string; optional?: boolean }>;
+    /** `hint`: one line under the field; `format`: checked when saved (e.g. 'https-url'). */
+    fields: Array<{ key: string; label: string; type: 'text' | 'password'; placeholder?: string; optional?: boolean; hint?: string; format?: string }>;
     envMapping: Record<string, string>;
   };
   oauth: {
