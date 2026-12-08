@@ -23,7 +23,11 @@ import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+// The gateway binds 127.0.0.1 only (agent-access.ts). Not "localhost": Node
+// resolves it to ::1 first, where any other program on this computer could
+// listen on the same port and receive the agent's traffic and token
+// (security review 2026-12-08).
+const GATEWAY_HOST = '127.0.0.1';
 
 export function bridgeUrl(raw: string | undefined): URL {
   let url: URL;
@@ -34,8 +38,8 @@ export function bridgeUrl(raw: string | undefined): URL {
   }
   // The gateway listens on this computer only; a different host would send
   // the person's agent traffic somewhere else.
-  if (url.protocol !== 'http:' || !LOOPBACK.has(url.hostname)) {
-    throw new Error(`SUVEREN_MCP_URL must be http://localhost:<port>/mcp, not ${url.origin}.`);
+  if (url.protocol !== 'http:' || url.hostname !== GATEWAY_HOST) {
+    throw new Error(`SUVEREN_MCP_URL must be http://${GATEWAY_HOST}:<port>/mcp, not ${url.origin}.`);
   }
   return url;
 }
@@ -54,60 +58,122 @@ export function failureText(err: unknown): string {
   return code === 401 || code === 403 ? REFUSED : UNREACHABLE;
 }
 
+/** The gateway no longer knows our session (it restarted): worth opening a new one once. */
+export function isSessionLost(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === 404;
+}
+
 function idOf(message: JSONRPCMessage): string | number | undefined {
   return 'id' in message && 'method' in message ? message.id : undefined;
 }
 
+const REINIT_ID = 'suveren-bridge-reinitialize';
+
 async function main(): Promise<void> {
   const url = bridgeUrl(process.env.SUVEREN_MCP_URL);
   const token = process.env.SUVEREN_MCP_TOKEN?.trim();
-  const remote = new StreamableHTTPClientTransport(url, {
-    requestInit: token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
-  });
   const local = new StdioServerTransport();
 
   // The HTTP transport must send the negotiated protocol version on every
   // request after initialize (an SDK Client does this itself; a pass-through
   // has to read it from the initialize answer).
   let initializeId: string | number | undefined;
+  // The person's initialize request, kept to open a new session after the
+  // gateway restarted (update, unlock): the gateway then answers our old
+  // session id with 404, and Claude Desktop would otherwise need a restart.
+  let initializeRequest: JSONRPCMessage | undefined;
   // Until the gateway has answered initialize it has no session for us and
   // refuses everything else; hold later messages until then.
   let ready: Promise<void> = Promise.resolve();
   let markReady: () => void = () => {};
+  // A pending re-initialize: resolved with the gateway's answer.
+  let reinitAnswer: ((message: JSONRPCMessage) => void) | undefined;
 
-  const forward = (message: JSONRPCMessage) =>
-    remote.send(message).catch((err: unknown) => {
-      process.stderr.write(`suveren bridge: ${err instanceof Error ? err.message : String(err)}\n`);
-      const id = idOf(message);
-      if (id !== undefined) {
-        void local.send({ jsonrpc: '2.0', id, error: { code: -32000, message: failureText(err) } });
-      }
-      if (id !== undefined && id === initializeId) markReady();
+  const newRemote = () => {
+    const t = new StreamableHTTPClientTransport(url, {
+      requestInit: token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
     });
+    t.onmessage = (message) => {
+      if (reinitAnswer && 'id' in message && message.id === REINIT_ID) {
+        reinitAnswer(message);
+        return; // our own request: Claude Desktop never asked it
+      }
+      if (initializeId !== undefined && 'id' in message && message.id === initializeId) {
+        if ('result' in message) {
+          const version = (message.result as { protocolVersion?: unknown }).protocolVersion;
+          if (typeof version === 'string') t.setProtocolVersion(version);
+        }
+        initializeId = undefined;
+        markReady();
+      }
+      void local.send(message);
+    };
+    t.onerror = (err) => process.stderr.write(`suveren bridge: ${err.message}\n`);
+    return t;
+  };
+  let remote = newRemote();
+
+  /** Open a new session with the person's original initialize; true when the gateway accepted it. */
+  const reopen = async (): Promise<boolean> => {
+    if (!initializeRequest || !('params' in initializeRequest)) return false;
+    const fresh = newRemote();
+    await fresh.start();
+    const answer = new Promise<JSONRPCMessage>((resolve) => { reinitAnswer = resolve; });
+    try {
+      await fresh.send({ ...initializeRequest, id: REINIT_ID } as JSONRPCMessage);
+      const reply = await answer;
+      if (!('result' in reply)) return false;
+      const version = (reply.result as { protocolVersion?: unknown }).protocolVersion;
+      if (typeof version === 'string') fresh.setProtocolVersion(version);
+      await fresh.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    } catch {
+      return false;
+    } finally {
+      reinitAnswer = undefined;
+    }
+    const old = remote;
+    remote = fresh;
+    void old.close().catch(() => {});
+    return true;
+  };
+
+  const fail = (message: JSONRPCMessage, err: unknown) => {
+    process.stderr.write(`suveren bridge: ${err instanceof Error ? err.message : String(err)}\n`);
+    const id = idOf(message);
+    if (id !== undefined) {
+      void local.send({ jsonrpc: '2.0', id, error: { code: -32000, message: failureText(err) } });
+    }
+    if (id !== undefined && id === initializeId) markReady();
+  };
+
+  const forward = async (message: JSONRPCMessage): Promise<void> => {
+    try {
+      await remote.send(message);
+    } catch (err) {
+      if (isSessionLost(err) && message !== initializeRequest && (await reopen())) {
+        try {
+          await remote.send(message);
+          return;
+        } catch (again) {
+          fail(message, again);
+          return;
+        }
+      }
+      fail(message, err);
+    }
+  };
 
   local.onmessage = (message) => {
     if ('method' in message && message.method === 'initialize') {
       initializeId = idOf(message);
+      initializeRequest = message;
       ready = new Promise<void>((resolve) => { markReady = resolve; });
       void forward(message);
       return;
     }
     void ready.then(() => forward(message));
   };
-  remote.onmessage = (message) => {
-    if (initializeId !== undefined && 'id' in message && message.id === initializeId && !('result' in message)) {
-      initializeId = undefined;
-      markReady();
-    }
-    if (initializeId !== undefined && 'id' in message && message.id === initializeId && 'result' in message) {
-      const version = (message.result as { protocolVersion?: unknown }).protocolVersion;
-      if (typeof version === 'string') remote.setProtocolVersion(version);
-      initializeId = undefined;
-      markReady();
-    }
-    void local.send(message);
-  };
-  remote.onerror = (err) => process.stderr.write(`suveren bridge: ${err.message}\n`);
   const shutdown = () => { void remote.close().finally(() => process.exit(0)); };
   local.onclose = shutdown;
   // Claude Desktop closing our stdin means it is done with us.

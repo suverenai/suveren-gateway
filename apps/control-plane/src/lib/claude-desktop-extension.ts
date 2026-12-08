@@ -41,7 +41,9 @@ export interface ExtensionOptions {
 }
 
 export function extensionManifest({ mcpPort, version, tokenRequired }: ExtensionOptions): Record<string, unknown> {
-  const env: Record<string, string> = { SUVEREN_MCP_URL: `http://localhost:${mcpPort}/mcp` };
+  // 127.0.0.1, not localhost: the gateway binds 127.0.0.1 only, and localhost
+  // may resolve to ::1, where another program could listen (review 2026-12-08).
+  const env: Record<string, string> = { SUVEREN_MCP_URL: `http://127.0.0.1:${mcpPort}/mcp` };
   if (tokenRequired) env.SUVEREN_MCP_TOKEN = '${user_config.gateway_token}';
   return {
     manifest_version: '0.3',

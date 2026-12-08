@@ -266,7 +266,7 @@ jobs:
           # Copied out of the bundle: it must not need the bundle's node_modules.
           cp "$BRIDGE" "$RUNNER_TEMP/stdio-bridge.mjs"
           OUT=$( (echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}'; sleep 5) \
-            | SUVEREN_MCP_URL="http://localhost:${MCP_PORT}/mcp" node "$RUNNER_TEMP/stdio-bridge.mjs" 2>&1 || true)
+            | SUVEREN_MCP_URL="http://127.0.0.1:${MCP_PORT}/mcp" node "$RUNNER_TEMP/stdio-bridge.mjs" 2>&1 || true)
           echo "$OUT" | head -c 400; echo
           echo "$OUT" | grep -q '"name":"suveren-gateway"' || { echo "::error::the go-between did not reach the gateway"; exit 1; }
           # The page hands the file out only to a signed-in session.

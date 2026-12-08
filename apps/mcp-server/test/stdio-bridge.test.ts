@@ -82,10 +82,13 @@ function bridgeClient(env: Record<string, string>): { client: Client; transport:
 
 describe('bridgeUrl', () => {
   it('takes this computer only', () => {
-    expect(bridgeUrl('http://localhost:3430/mcp').port).toBe('3430');
-    expect(bridgeUrl('http://127.0.0.1:3430/mcp').hostname).toBe('127.0.0.1');
-    expect(() => bridgeUrl('http://example.com:3430/mcp')).toThrow(/localhost/);
-    expect(() => bridgeUrl('https://localhost:3430/mcp')).toThrow(/localhost/);
+    expect(bridgeUrl('http://127.0.0.1:3430/mcp').port).toBe('3430');
+    // Not localhost: it may resolve to ::1, where another program could listen on the same port.
+    expect(() => bridgeUrl('http://localhost:3430/mcp')).toThrow(/127\.0\.0\.1/);
+    expect(() => bridgeUrl('http://[::1]:3430/mcp')).toThrow(/127\.0\.0\.1/);
+    expect(() => bridgeUrl('http://example.com:3430/mcp')).toThrow(/127\.0\.0\.1/);
+    expect(() => bridgeUrl('http://localhost@evil.example:3430/mcp')).toThrow(/127\.0\.0\.1/);
+    expect(() => bridgeUrl('https://127.0.0.1:3430/mcp')).toThrow(/127\.0\.0\.1/);
     expect(() => bridgeUrl(undefined)).toThrow(/missing/);
   });
 });
@@ -101,7 +104,7 @@ describe('stdio bridge to a gateway without a token', () => {
   afterAll(async () => { await stop(server); });
 
   it('passes initialize and tools/list through unchanged', async () => {
-    const { client, transport } = bridgeClient({ SUVEREN_MCP_URL: `http://localhost:${port}/mcp` });
+    const { client, transport } = bridgeClient({ SUVEREN_MCP_URL: `http://127.0.0.1:${port}/mcp` });
     await client.connect(transport);
     try {
       expect(client.getServerVersion()?.name).toBe('suveren-gateway');
@@ -111,6 +114,27 @@ describe('stdio bridge to a gateway without a token', () => {
       await client.close();
     }
   }, 60000);
+});
+
+describe('stdio bridge when the gateway restarts', () => {
+  it('opens a new session by itself, so Claude Desktop needs no restart', async () => {
+    const port = await freePort();
+    let server = startServer(port, {});
+    await waitForServer(port);
+    const { client, transport } = bridgeClient({ SUVEREN_MCP_URL: `http://127.0.0.1:${port}/mcp` });
+    try {
+      await client.connect(transport);
+      expect((await client.listTools()).tools.length).toBeGreaterThan(0);
+      await stop(server);
+      server = startServer(port, {});
+      await waitForServer(port);
+      const { tools } = await client.listTools();
+      expect(tools.map(t => t.name)).toContain('list-authorizations');
+    } finally {
+      await client.close().catch(() => {});
+      await stop(server);
+    }
+  }, 120000);
 });
 
 describe('stdio bridge to a gateway that requires a token', () => {
@@ -124,7 +148,7 @@ describe('stdio bridge to a gateway that requires a token', () => {
   afterAll(async () => { await stop(server); rmSync(workDir, { recursive: true, force: true }); });
 
   it('connects with the token', async () => {
-    const { client, transport } = bridgeClient({ SUVEREN_MCP_URL: `http://localhost:${port}/mcp`, SUVEREN_MCP_TOKEN: TOKEN });
+    const { client, transport } = bridgeClient({ SUVEREN_MCP_URL: `http://127.0.0.1:${port}/mcp`, SUVEREN_MCP_TOKEN: TOKEN });
     await client.connect(transport);
     try {
       const { tools } = await client.listTools();
@@ -135,7 +159,7 @@ describe('stdio bridge to a gateway that requires a token', () => {
   }, 60000);
 
   it('is refused without it, and says so', async () => {
-    const { client, transport } = bridgeClient({ SUVEREN_MCP_URL: `http://localhost:${port}/mcp` });
+    const { client, transport } = bridgeClient({ SUVEREN_MCP_URL: `http://127.0.0.1:${port}/mcp` });
     await expect(client.connect(transport)).rejects.toThrow(/refused the connection/);
     await client.close().catch(() => {});
   }, 60000);
@@ -144,7 +168,7 @@ describe('stdio bridge to a gateway that requires a token', () => {
 describe('stdio bridge with no gateway', () => {
   it('answers initialize with a plain error', async () => {
     const port = await freePort();
-    const { client, transport } = bridgeClient({ SUVEREN_MCP_URL: `http://localhost:${port}/mcp` });
+    const { client, transport } = bridgeClient({ SUVEREN_MCP_URL: `http://127.0.0.1:${port}/mcp` });
     await expect(client.connect(transport)).rejects.toThrow(/did not answer/);
     await client.close().catch(() => {});
   }, 60000);

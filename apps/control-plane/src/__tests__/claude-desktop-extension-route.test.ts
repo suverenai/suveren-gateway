@@ -32,7 +32,7 @@ it('hands out the .mcpb for this gateway, without the token', async () => {
     const body = Buffer.from(await res.arrayBuffer());
     expect(body.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))).toBe(true);
     const text = body.toString('latin1');
-    expect(text).toContain('http://localhost:3430/mcp');
+    expect(text).toContain('http://127.0.0.1:3430/mcp');
     expect(text).toContain('${user_config.gateway_token}');
     expect(text).not.toContain('secret-token-value-that-must-not-leak');
   } finally {

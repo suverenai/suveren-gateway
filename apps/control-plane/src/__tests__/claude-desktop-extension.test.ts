@@ -50,7 +50,7 @@ describe('extensionManifest', () => {
     expect(m.server.entry_point).toBe('server/stdio-bridge.mjs');
     expect(m.server.mcp_config.command).toBe('node');
     expect(m.server.mcp_config.args).toEqual(['${__dirname}/server/stdio-bridge.mjs']);
-    expect(m.server.mcp_config.env).toEqual({ SUVEREN_MCP_URL: 'http://localhost:3430/mcp' });
+    expect(m.server.mcp_config.env).toEqual({ SUVEREN_MCP_URL: 'http://127.0.0.1:3430/mcp' });
     expect(m.user_config).toBeUndefined();
   });
 
@@ -75,7 +75,7 @@ describe('buildExtension', () => {
       expect([...files.keys()]).toEqual(['manifest.json', 'server/stdio-bridge.mjs']);
       expect(files.get('server/stdio-bridge.mjs')!.toString()).toBe('console.log("bridge")\n');
       const manifest = JSON.parse(files.get('manifest.json')!.toString());
-      expect(manifest.server.mcp_config.env.SUVEREN_MCP_URL).toBe('http://localhost:3430/mcp');
+      expect(manifest.server.mcp_config.env.SUVEREN_MCP_URL).toBe('http://127.0.0.1:3430/mcp');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
