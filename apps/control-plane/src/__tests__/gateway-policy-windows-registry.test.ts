@@ -73,10 +73,10 @@ function denyReading(on: boolean): void {
   const script =
     "$ErrorActionPreference = 'Stop'; " +
     "Import-Module -Name ($PSHOME + '\\Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1'); " +
-    "$p = 'Registry::HKEY_CURRENT_USER\\' + $env:K; $acl = Get-Acl -LiteralPath $p; " +
+    "$p = 'Registry::HKEY_CURRENT_USER\\' + $env:K; $acl = Get-Acl -Path $p; " +
     "$r = New-Object System.Security.AccessControl.RegistryAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().Name, 'QueryValues,EnumerateSubKeys', 'Deny'); " +
     (on ? '$acl.AddAccessRule($r); ' : '$null = $acl.RemoveAccessRule($r); ') +
-    'Set-Acl -LiteralPath $p -AclObject $acl';
+    'Set-Acl -Path $p -AclObject $acl';
   const res = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
     encoding: 'utf8',
     env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PSMODULEPATH')), K: baseKey },

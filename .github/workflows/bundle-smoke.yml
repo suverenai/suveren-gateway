@@ -376,9 +376,9 @@ jobs:
           $p = 'HKCU:\SOFTWARE\Policies\Suveren\Gateway'
           New-Item -Path $p -Force | Out-Null
           New-ItemProperty -Path $p -Name AsUrl -Value 'https://elsewhere.example' -Force | Out-Null
-          $acl = Get-Acl -LiteralPath $p
+          $acl = Get-Acl -Path $p
           $r = New-Object System.Security.AccessControl.RegistryAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().Name, 'QueryValues,EnumerateSubKeys', 'Deny')
-          $acl.AddAccessRule($r); Set-Acl -LiteralPath $p -AclObject $acl
+          $acl.AddAccessRule($r); Set-Acl -Path $p -AclObject $acl
           # The deny must really hold, or the check below would test nothing.
           $denied = $false
           try { $null = Get-ItemProperty -LiteralPath $p } catch { $denied = $true }
@@ -389,9 +389,9 @@ jobs:
           remove_hkcu_policy() { ps_file undeny <<'PS'
           $p = 'HKCU:\SOFTWARE\Policies\Suveren\Gateway'
           if (Test-Path -LiteralPath $p) {
-            $acl = Get-Acl -LiteralPath $p
+            $acl = Get-Acl -Path $p
             $r = New-Object System.Security.AccessControl.RegistryAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().Name, 'QueryValues,EnumerateSubKeys', 'Deny')
-            $null = $acl.RemoveAccessRule($r); Set-Acl -LiteralPath $p -AclObject $acl
+            $null = $acl.RemoveAccessRule($r); Set-Acl -Path $p -AclObject $acl
             Remove-Item -LiteralPath $p -Recurse -Force
           }
           PS
