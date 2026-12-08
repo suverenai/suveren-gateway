@@ -7,6 +7,7 @@
  * Logout: requires auth (prevents anonymous DoS).
  */
 
+import { ACCOUNT_MISMATCH, PASSWORD_CHANGED } from '../lib/signin-texts';
 import { withTransientRetry } from '../lib/transient-retry';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { credentialsToPush } from '../lib/sign-in-group';
@@ -218,6 +219,7 @@ export async function checkAsKeyBeforeLogin(asUrl: string, dataDir: string): Pro
 
 /** Shown to the person exactly as written (approved by maintainer, 2026-11-12). */
 export const SIGNED_IN_ELSEWHERE = 'This gateway is signed in to another account. Sign out first, then sign in with the new one.';
+
 
 export function createAuthRouter(
   vault: Vault,
@@ -482,14 +484,14 @@ export function createAuthRouter(
       // just got a password. The password check is made AGAIN, after the round-trip.
       const proceed = await vault.exclusive(async () => {
         if (vault.hasPassword() !== passwordVault) {
-          res.status(409).json({ error: 'password_changed', code: 'password_changed', message: 'Refused.' });
+          res.status(409).json({ error: 'password_changed', code: 'password_changed', message: PASSWORD_CHANGED });
           return false;
         }
         if (passwordVault) {
           // The vault belongs to the account the password was set for.
           const bound = vault.getPasswordAccountId();
           if (bound && sessionUser?.id !== bound) {
-            res.status(409).json({ error: 'account_mismatch', code: 'account_mismatch', message: 'Refused.' });
+            res.status(409).json({ error: 'account_mismatch', code: 'account_mismatch', message: ACCOUNT_MISMATCH });
             return false;
           }
         } else if (vault.isUnlocked() && !vault.isCurrentApiKey(apiKey)) {
