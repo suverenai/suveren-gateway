@@ -3783,6 +3783,8 @@ body.is-updating .simulation-banner {
   white-space: pre-wrap;
   margin: 0 0 0.75rem;
 }
+.mcp-text { font-size: 0.82rem; color: var(--text-secondary); line-height: 1.6; margin: 0 0 0.75rem; max-width: 40rem; }
+.mcp-error { font-size: 0.82rem; color: var(--check-failed); margin: 0.5rem 0 0; }
 
 /* ══════════════════════════════════════════════
    FIRST-RUN CARD — dashboard, no mandate besides (maybe) Delegation yet.

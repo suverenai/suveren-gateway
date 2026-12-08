@@ -741,7 +741,7 @@ app.use('/ai', jsonParser, authGuard, createAIRouter(vault));
 app.use('/ai-prompts', jsonParser, authGuard, createAIPromptsRouter());
 
 // MCP integration management routes
-app.use('/mcp', jsonParser, authGuard, createMCPRouter());
+app.use('/mcp', jsonParser, authGuard, createMCPRouter({ version: () => RUNNING_VERSION }));
 
 // "Keep the gateway running" — the CLI's `service` command as an HTTP
 // surface, so the UI can offer it as a switch instead of a terminal command.

@@ -12,9 +12,33 @@ import {
   getAgentContact,
 } from '../lib/mcp-bridge';
 import { eventBus } from '../lib/event-bus';
+import { mcpPublicPort } from '../lib/mcp-public-port';
+import { buildExtension, findBridge, EXTENSION_FILENAME } from '../lib/claude-desktop-extension';
 
-export function createMCPRouter(): Router {
+export function createMCPRouter(opts: { version?: () => string; bridgePath?: () => string | null } = {}): Router {
   const router = Router();
+
+  /**
+   * GET /mcp/claude-desktop-extension — "Suveren for Claude Desktop", the
+   * .mcpb file built for this gateway's MCP port (lib/claude-desktop-extension.ts).
+   */
+  router.get('/claude-desktop-extension', (_req: Request, res: Response) => {
+    const port = mcpPublicPort();
+    const bridge = (opts.bridgePath ?? findBridge)();
+    if (port === null || bridge === null) {
+      res.status(503).json({ error: port === null ? 'The MCP port is not known.' : 'This gateway build has no Claude Desktop extension.' });
+      return;
+    }
+    const file = buildExtension({
+      mcpPort: port,
+      version: opts.version?.() ?? '0.0.0',
+      tokenRequired: Boolean(process.env.SUVEREN_MCP_TOKEN?.trim()),
+    }, bridge);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${EXTENSION_FILENAME}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(file);
+  });
 
   router.get('/health', async (_req: Request, res: Response) => {
     try {
