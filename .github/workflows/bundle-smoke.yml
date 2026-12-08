@@ -372,28 +372,38 @@ jobs:
               cat; } > "$f"
             env -u PSModulePath -u PSMODULEPATH powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$f")"
           }
-          deny_hkcu_policy() { ps_file deny <<'PS'
+          # The rule is changed through a handle opened only for ReadPermissions + ChangePermissions (the owner always has
+          # both): Get-Acl cannot read a key whose values are denied.
+          acl_rule() { # $1 = Add|Remove
+            ps_file "acl-$1" <<PS
+          \$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('SOFTWARE\Policies\Suveren\Gateway', [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [System.Security.AccessControl.RegistryRights]'ReadPermissions, ChangePermissions')
+          if (\$null -eq \$k) { return }
+          \$sec = \$k.GetAccessControl()
+          \$r = New-Object System.Security.AccessControl.RegistryAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().Name, 'QueryValues,EnumerateSubKeys', 'Deny')
+          \$null = \$sec.$1AccessRule(\$r)
+          \$k.SetAccessControl(\$sec); \$k.Close()
+          PS
+          }
+          deny_hkcu_policy() {
+            ps_file deny-create <<'PS'
           $p = 'HKCU:\SOFTWARE\Policies\Suveren\Gateway'
           New-Item -Path $p -Force | Out-Null
           New-ItemProperty -Path $p -Name AsUrl -Value 'https://elsewhere.example' -Force | Out-Null
-          $acl = Get-Acl -Path $p
-          $r = New-Object System.Security.AccessControl.RegistryAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().Name, 'QueryValues,EnumerateSubKeys', 'Deny')
-          $acl.AddAccessRule($r); Set-Acl -Path $p -AclObject $acl
+          PS
+            acl_rule Add
+            ps_file deny-check <<'PS'
           # The deny must really hold, or the check below would test nothing.
           $denied = $false
-          try { $null = Get-ItemProperty -LiteralPath $p } catch { $denied = $true }
+          try { $null = Get-ItemProperty -LiteralPath 'HKCU:\SOFTWARE\Policies\Suveren\Gateway' } catch { $denied = $true }
           if (-not $denied) { throw 'setup failed: the policy key is still readable after the deny rule' }
           Write-Output 'setup: the HKCU policy key is unreadable for this user'
           PS
           }
-          remove_hkcu_policy() { ps_file undeny <<'PS'
+          remove_hkcu_policy() {
+            acl_rule Remove
+            ps_file remove <<'PS'
           $p = 'HKCU:\SOFTWARE\Policies\Suveren\Gateway'
-          if (Test-Path -LiteralPath $p) {
-            $acl = Get-Acl -Path $p
-            $r = New-Object System.Security.AccessControl.RegistryAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().Name, 'QueryValues,EnumerateSubKeys', 'Deny')
-            $null = $acl.RemoveAccessRule($r); Set-Acl -Path $p -AclObject $acl
-            Remove-Item -LiteralPath $p -Recurse -Force
-          }
+          if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
           PS
           }
           cleanup() {

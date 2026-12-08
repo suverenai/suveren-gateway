@@ -69,14 +69,16 @@ function regDeleteKey(): void {
  *  the key passed through the environment; READ_CONTROL stays allowed, so the rule can be taken off again. */
 function denyReading(on: boolean): void {
   // Windows PowerShell 5.1 with a clean module path: a PowerShell 7 PSModulePath inherited from the runner breaks
-  // its own module loading (Get-Acl: CouldNotAutoloadMatchingModule). The module is also loaded by its full path.
+  // its own module loading.
+  // Get-Acl cannot read a key whose values are denied (it returns nothing), so the rule is changed through a handle
+  // opened only for ReadPermissions + ChangePermissions, which the key's owner always has.
   const script =
     "$ErrorActionPreference = 'Stop'; " +
-    "Import-Module -Name ($PSHOME + '\\Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1'); " +
-    "$p = 'Registry::HKEY_CURRENT_USER\\' + $env:K; $acl = Get-Acl -Path $p; " +
+    "$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($env:K, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [System.Security.AccessControl.RegistryRights]'ReadPermissions, ChangePermissions'); " +
+    "if ($null -eq $k) { throw 'test key not found' }; $sec = $k.GetAccessControl(); " +
     "$r = New-Object System.Security.AccessControl.RegistryAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().Name, 'QueryValues,EnumerateSubKeys', 'Deny'); " +
-    (on ? '$acl.AddAccessRule($r); ' : '$null = $acl.RemoveAccessRule($r); ') +
-    'Set-Acl -Path $p -AclObject $acl';
+    (on ? '$sec.AddAccessRule($r); ' : '$null = $sec.RemoveAccessRule($r); ') +
+    '$k.SetAccessControl($sec); $k.Close()';
   const res = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
     encoding: 'utf8',
     env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PSMODULEPATH')), K: baseKey },
