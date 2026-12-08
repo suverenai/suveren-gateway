@@ -14,7 +14,8 @@
  *   2. a declared reference  — shown on the card: the attachments argument,
  *                              `insert`, the source link, a mapped bound
  *                              (executionMapping), the gateway's own
- *                              `_source` / `ticket_id`,
+ *                              `_source` / `ticket_id`, an argument the
+ *                              gateway fills from a setting (`settingArgs`),
  *   3. declared "not content" — the manifest's `nonContentArgs`
  *                              (ids, paging, flags that change nothing sent).
  *
@@ -53,6 +54,7 @@ export interface SealedArgsGating {
   blockedArgs?: string[];
   nonContentArgs?: string[];
   sealedOnlyArgs?: string[];
+  settingArgs?: Record<string, string>;
 }
 
 export type ArgClass = 'bound' | 'reference' | 'not-content';
@@ -104,6 +106,8 @@ export function classifySealedArgs(
   const sealedOnly = new Set(gating.sealedOnlyArgs ?? []);
   for (const name of Object.keys(gating.executionMapping ?? {})) if (!sealedOnly.has(name)) ref(name);
   for (const name of GATEWAY_OWNED_ARGS) ref(name);
+  // Filled by the gateway from the person's own setting (setting-args.ts), shown on the card.
+  for (const name of Object.keys(gating.settingArgs ?? {})) ref(name);
   for (const name of gating.nonContentArgs ?? []) if (!classes.has(name)) classes.set(name, 'not-content');
   return { sealed: true, classes };
 }

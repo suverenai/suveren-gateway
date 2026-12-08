@@ -19,6 +19,7 @@ import { ArchiveWriteError } from './receipt-archive';
 import { appendVerificationFooter, shouldAttachFooter, stripOwnTrailingFooter, markLikeLine, markLikeLineRefusalText, messageTextProblem, trimMessageText, addedLinePreview } from './receipt-footer';
 import { computeContentBinding, attachTicketId } from './content-binding';
 import { unclassifiedArgs, sealedArgsRefusalText } from './sealed-args';
+import { applySettingArgs, settingArgsRefusalText } from './setting-args';
 import { hashToolArgs } from './execution-journal';
 import { computeSubmissionPreviewHash, failedBlockingChecks, getToolDisplayHints } from './preview';
 import { GATEWAY_VERSION } from './client-version';
@@ -1384,7 +1385,28 @@ function createGatedToolHandlerInner(
     // The connector's own default for an omitted argument (manifest
     // `argDefaults`), filled in FIRST: the scope check, the card, the content
     // hash and the downstream call all see the value that is really used.
-    const withDefaults = withArgDefaults(tool.gating?.argDefaults, incomingArgs);
+    // The values the PERSON set in the connector's settings (manifest `settingArgs`), put in before anything else:
+    // the card, the content hash, the proposal, the ticket and the downstream call carry the setting, never a value
+    // of the AI's. Empty, malformed or contradicted by the AI: refused before any mandate, proposal or ticket.
+    let fromSettings = incomingArgs;
+    if (tool.gating?.settingArgs) {
+      const fieldInfo = Object.fromEntries((getManifest(tool.integrationId)?.credentials?.fields ?? []).map(f => [f.key, { label: f.label, format: f.format }]));
+      const applied = applySettingArgs(tool.gating.settingArgs, integrationManager.connectorSettings?.(tool.integrationId), fieldInfo, incomingArgs);
+      if (!applied.ok) {
+        recordBlocked(state, tool, {
+          kind: applied.reason === 'differs' ? 'unsealed_arg' : 'check',
+          detail: applied.reason === 'differs'
+            ? `"${applied.arg}" comes from the setting "${applied.label}"; the AI sent a different value.`
+            : `The setting "${applied.label}" ${applied.reason === 'unset' ? 'is empty' : applied.problem}.`,
+          field: applied.arg,
+          who: 'gateway',
+          code: applied.reason === 'differs' ? 'SETTING_ARG' : 'SETTING_MISSING',
+        });
+        return { content: [{ type: 'text', text: settingArgsRefusalText(tool.namespacedName, applied) }], isError: true };
+      }
+      fromSettings = applied.args;
+    }
+    const withDefaults = withArgDefaults(tool.gating?.argDefaults, fromSettings);
     // Addresses are normalised (NFKC, punycode domain) or refused (invisible characters, mixed alphabets) before anything
     // is shown, checked or sent: address-safety.ts.
     const addressCheck = checkAddressArgs(executionMapping, withDefaults);

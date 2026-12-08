@@ -1,6 +1,6 @@
 import { useState, useEffect, Fragment } from 'react';
 import { Link } from 'react-router-dom';
-import { spClient, ConfirmationCancelled, type IntegrationManifest, type McpIntegrationStatus } from '../lib/sp-client';
+import { spClient, ConfirmationCancelled, CredentialRefused, type IntegrationManifest, type McpIntegrationStatus } from '../lib/sp-client';
 import { T, DRAFT, textForCode } from '../lib/device-texts';
 import type { IntegrationState } from '../contexts/IntegrationStatusContext';
 import { isSimulated, modeLabel, modeNote } from '../lib/simulation';
@@ -265,8 +265,8 @@ export function IntegrationCard({ manifest, areas, integration, state, onStatusC
       } else {
         onSuccess(`${manifest.name} credentials saved!`);
       }
-    } catch {
-      onSuccess(`Failed to save ${manifest.name} credentials`);
+    } catch (e) {
+      onSuccess(e instanceof CredentialRefused && e.invalidValue ? `Not saved: ${e.message}` : `Failed to save ${manifest.name} credentials`);
     } finally {
       setSaving(false);
     }
@@ -335,7 +335,9 @@ export function IntegrationCard({ manifest, areas, integration, state, onStatusC
         await activate();
       }
     } catch (e) {
-      onSuccess(e instanceof ConfirmationCancelled ? T.confirmCancelled : `Failed to update ${manifest.name} credentials`);
+      onSuccess(e instanceof ConfirmationCancelled ? T.confirmCancelled
+        : e instanceof CredentialRefused && e.invalidValue ? `Not saved: ${e.message}`
+        : `Failed to update ${manifest.name} credentials`);
     } finally {
       setSaving(false);
     }
@@ -496,6 +498,7 @@ export function IntegrationCard({ manifest, areas, integration, state, onStatusC
           onChange={e => setCredValues(v => ({ ...v, [field.key]: e.target.value }))}
         />
       )}
+      {field.hint && <p className="ob-quiet">{field.hint}</p>}
     </div>
   );
 

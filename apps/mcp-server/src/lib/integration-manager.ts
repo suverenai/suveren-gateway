@@ -13,7 +13,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import type { ProfileToolGating } from './tool-gating-types';
-import type { IntegrationConfig, ToolGatingConfig } from './integration-registry';
+import type { IntegrationConfig, ToolGatingConfig, ApprovalView } from './integration-registry';
 import { getManifest, isExactSemver } from './manifest-loader';
 import { watchInactivity, npmInstallIdleMs } from './inactivity-watch';
 import { remotePreflightTarget, preflightRemoteAuth } from './remote-auth-preflight';
@@ -224,6 +224,30 @@ export function readAgeOf(config: Pick<IntegrationConfig, 'readAgeDays'>): numbe
  * server, and a leftover `required` entry naming a property that no longer
  * exists makes the schema invalid for strict clients.
  */
+/**
+ * The approval card's label for each `settingArgs` argument: the label of the setting it comes from (the manifest's
+ * credential field), so the card names it as the person named it in the settings. The argument is not in the schema
+ * the AI sees, so the card has no other label for it. A label the manifest's own `approvalView` gives wins. The card
+ * lists the view's keys first, so the schema's own arguments are listed before the setting (empty entries: no change
+ * to how they show) — the setting reads last, not first.
+ */
+export function withSettingLabels(
+  view: ApprovalView | undefined,
+  settingArgs: Record<string, string> | undefined,
+  fields: Array<{ key: string; label: string }> | undefined,
+  inputSchema?: Record<string, unknown>,
+): ApprovalView | undefined {
+  if (!settingArgs || Object.keys(settingArgs).length === 0) return view;
+  const out: ApprovalView = { ...(view ?? {}) };
+  const props = (inputSchema as { properties?: Record<string, unknown> } | undefined)?.properties ?? {};
+  for (const k of Object.keys(props)) if (!(k in out) && !(k in settingArgs)) out[k] = {};
+  for (const [arg, key] of Object.entries(settingArgs)) {
+    const label = fields?.find(f => f.key === key)?.label;
+    if (label && !out[arg]?.label) out[arg] = { ...(out[arg] ?? {}), label };
+  }
+  return Object.keys(out).length > 0 ? out : view;
+}
+
 export function withoutBlockedArgs(
   schema: Record<string, unknown>,
   blocked: string[] | undefined,
@@ -1091,7 +1115,7 @@ export class IntegrationManager {
       // agent ever sees it exists.
       let inputSchema = withoutBlockedArgs(
         (tool.inputSchema ?? {}) as Record<string, unknown>,
-        [...(gating?.blockedArgs ?? []), ...Object.keys(gating?.injectArgs ?? {})],
+        [...(gating?.blockedArgs ?? []), ...Object.keys(gating?.injectArgs ?? {}), ...Object.keys(gating?.settingArgs ?? {})],
       );
       // AU10 — every non-read, non-disabled connector tool offers `_source`
       // (doc/au10-request-context.md §1), regardless of the mandate's
@@ -1255,9 +1279,10 @@ export class IntegrationManager {
     const out: ReturnType<IntegrationManager['getToolDisplay']> = {};
     for (const t of this.getAllTools()) {
       const mapping = t.gating?.executionMapping;
+      const approvalView = withSettingLabels(t.gating?.approvalView, t.gating?.settingArgs, getManifest(t.integrationId)?.credentials?.fields, t.inputSchema);
       out[t.namespacedName] = {
         inputSchema: t.inputSchema,
-        ...(t.gating?.approvalView ? { approvalView: t.gating.approvalView } : {}),
+        ...(approvalView ? { approvalView } : {}),
         ...(t.gating?.nonContentArgs?.length ? { nonContentArgs: t.gating.nonContentArgs } : {}),
         // UI spec §14.1 — which sent values the signed ticket also carries
         // (arg → executionContext field), for the "in the ticket" tag.
@@ -1684,6 +1709,14 @@ export class IntegrationManager {
   }
 
   /**
+   * The connector's own stored settings, for the values its manifest's `settingArgs` put into a call
+   * (setting-args.ts). Undefined while none are known (vault locked): every setting then reads as empty.
+   */
+  connectorSettings(id: string): Record<string, string> | undefined {
+    return this.serviceCredentials.get(id);
+  }
+
+  /**
    * Gracefully shut down all running integrations.
    */
   async shutdown(): Promise<void> {
@@ -1776,6 +1809,7 @@ export class IntegrationManager {
         sealedOnlyArgs?: string[];
         argDefaults?: Record<string, unknown>;
         injectArgs?: Record<string, string>;
+        settingArgs?: Record<string, string>;
         createsMandate?: 'create' | 'change';
         completeArgs?: import('./tool-gating-types').ProfileToolGatingEntry['completeArgs'];
         argEncoding?: Record<string, string>;
@@ -1834,6 +1868,7 @@ export class IntegrationManager {
         sealedOnlyArgs: ext.sealedOnlyArgs,
         argDefaults: ext.argDefaults,
         injectArgs: ext.injectArgs,
+        settingArgs: ext.settingArgs,
         createsMandate: ext.createsMandate,
         completeArgs: ext.completeArgs,
         argEncoding: ext.argEncoding,

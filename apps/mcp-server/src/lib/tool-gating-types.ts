@@ -455,6 +455,17 @@ export interface ProfileToolGatingEntry {
    */
   injectArgs?: Record<string, string>;
   /**
+   * A connector argument whose value the PERSON sets once in the connector's settings, never the AI (key = connector
+   * argument, value = the key of a `text` field in the manifest's `credentials.fields`), e.g. the page a customer lands
+   * on after paying. On every call the gateway puts the setting's current value into the argument before the card, the
+   * content hash, the proposal and the ticket; a call with a different value from the AI is refused, and so is a call
+   * while the setting is empty or does not match its field's `format` — before any mandate, proposal or ticket
+   * (setting-args.ts). The argument is removed from the schema the AI sees. Write tools only; refused at load on an
+   * argument that is blocked, mapped, injected, defaulted, declared not-content or gateway-owned, and on a field that is
+   * missing or secret (manifest-loader.ts `invalidManifestSettingArgsReason`).
+   */
+  settingArgs?: Record<string, string>;
+  /**
    * This tool creates (`'create'`) or changes (`'change'`) a mandate once a person approved the call. The control plane reads it
    * (through /internal/tool-action-type) before it creates a mandate from an approved call, so only a tool that declares it can.
    */

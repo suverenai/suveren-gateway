@@ -351,6 +351,11 @@ export class ConfirmationCancelled extends Error {
   constructor() { super('confirmation_cancelled'); this.name = 'ConfirmationCancelled'; }
 }
 
+/** A credential save the gateway refused. `invalidValue`: a value is wrong, and the message says which and why. */
+export class CredentialRefused extends Error {
+  constructor(message: string, readonly invalidValue: boolean) { super(message); this.name = 'CredentialRefused'; }
+}
+
 /** Requests whose 401 means "wrong credentials", not "session gone". */
 export function isAuthPath(path: string): boolean {
   return /^\/(api\/)?auth\//.test(path);
@@ -1444,7 +1449,11 @@ class SPClient {
       method: 'PUT',
       body: JSON.stringify(fields),
     }, { route: 'credentials', op: 'put-merge', fields });
-    if (!res.ok) throw new Error(`Failed to save credential: ${res.status}`);
+    if (!res.ok) {
+      // A 400 names what is wrong with a value (e.g. a setting that must be an https address): pass it on.
+      const body = await res.json().catch(() => null) as { error?: unknown } | null;
+      throw new CredentialRefused(res.status === 400 && typeof body?.error === 'string' ? body.error : `Failed to save credential: ${res.status}`, res.status === 400);
+    }
   }
 
   async testCredential(name: string): Promise<{ ok: boolean; message: string }> {

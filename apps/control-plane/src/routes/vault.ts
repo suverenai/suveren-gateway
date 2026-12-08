@@ -13,6 +13,7 @@ import { Router, type Request, type Response } from 'express';
 import type { Vault, ServiceDef } from '../lib/vault';
 import { getManifests, pushServiceCredentials } from '../lib/mcp-bridge';
 import { credentialView, textFieldsFor, META_KEY } from '../lib/credential-meta';
+import { settingFormatRefusal } from '../lib/setting-format';
 import { proxiedFetch } from '../lib/proxied-fetch';
 import { type LoginChangeGate, type ChangeKind, confirmationRequired } from '../lib/change-confirmation';
 import {
@@ -125,6 +126,13 @@ export function createVaultRouter(vault: Vault, gate?: LoginChangeGate): Router 
   router.put('/credentials/:name', async (req: Request, res: Response) => {
     const { name } = req.params;
     const incoming = req.body as Record<string, string>;
+
+    // A setting whose manifest field declares a format (e.g. an https address) is checked before it is stored.
+    const formatRefusal = settingFormatRefusal(name, incoming ?? {}, await cachedManifests());
+    if (formatRefusal) {
+      res.status(400).json({ error: formatRefusal });
+      return;
+    }
 
     // Merge, don't replace: secret fields (API keys, PATs) are masked in the UI
     // and can't be read back, so an edit that only changes non-secret fields

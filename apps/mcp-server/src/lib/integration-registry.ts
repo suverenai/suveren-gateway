@@ -229,6 +229,8 @@ export interface ToolGatingConfig {
   createsMandate?: 'create' | 'change';
   /** See tool-gating-types.ts `injectArgs` / `completeArgs`. */
   injectArgs?: Record<string, string>;
+  /** See tool-gating-types.ts `settingArgs` (setting-args.ts). */
+  settingArgs?: Record<string, string>;
   completeArgs?: import('./tool-gating-types').ProfileToolGatingEntry['completeArgs'];
 
   /**

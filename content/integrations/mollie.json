@@ -22,6 +22,16 @@
         "label": "Access Token",
         "type": "password",
         "placeholder": "access_org_..."
+      },
+      {
+        "key": "redirectUrl",
+        "_wording": "Label and hint approved by the owner, 2026-12-08.",
+        "label": "Page after payment",
+        "hint": "Where your customer lands after paying, for example your website's thank-you page.",
+        "type": "text",
+        "format": "https-url",
+        "placeholder": "https://",
+        "optional": true
       }
     ],
     "envMapping": {
@@ -307,6 +317,7 @@
       },
       "CreatePayment": {
         "blockedArgs": ["extra_fields", "webhook_url"],
+        "settingArgs": { "redirect_url": "redirectUrl" },
         "summary": "Payment of {amount|money}: {description|short}",
         "actionLabel": "Payment created",
         "executionMapping": {
