@@ -1,26 +1,56 @@
 /**
  * `reg query` exits 1 both for "not found" and for "access denied" /
  * "registry editing has been disabled by your administrator". Only a real
- * "not found" may count as "no IT policy"; everything else stops the gateway.
+ * "not found" may count as "no IT policy". When `reg.exe` gives no sure
+ * answer, the key is read with Windows PowerShell instead (registry tools
+ * disabled by IT block `reg.exe`, not PowerShell); when that fails too, the
+ * gateway stops.
  *
- * Windows' `reg.exe` answers are simulated here (this decision cannot run on
- * macOS or Linux); the real `reg` path runs in
- * gateway-policy-windows-registry.test.ts and bundle-smoke on windows-latest.
+ * Windows' `reg.exe` and PowerShell answers are simulated here (this decision
+ * cannot run on macOS or Linux), and so is the kernel's answer for the
+ * Windows folder; the real tools run in gateway-policy-windows-registry.test.ts
+ * and bundle-smoke on windows-latest.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 
 type Answer = { status: number | null; stdout?: string; stderr?: string; error?: Error };
 let answers: Record<string, Answer> = {};
 const asked: string[] = [];
 const commands: string[] = [];
+type PsCall = { cmd: string; args: string[]; env: Record<string, string | undefined> };
+const psCalls: PsCall[] = [];
+/** What PowerShell answers, per key (upper case). Default: it cannot read either. */
+let psAnswers: Record<string, Answer> = {};
+const psDenied: Answer = { status: 3, stdout: 'SUVEREN-ERROR System.Security.SecurityException,Microsoft.PowerShell.Commands.GetItemCommand\r\n' };
+
+// The kernel puts Windows on D: here, while a user planted C:\Windows\System32\reg.exe
+// and set SystemDrive/SystemRoot to C:. The gateway must follow the kernel.
+const KERNEL_ROOT = 'D:\\Windows';
+vi.mock('node:fs', async (orig) => {
+  const real = await orig<typeof import('node:fs')>();
+  const realpathSync = Object.assign((p: string) => real.realpathSync(p), {
+    native: (p: string) => (p === '\\\\?\\GLOBALROOT\\SystemRoot' ? `\\\\?\\${KERNEL_ROOT}` : real.realpathSync.native(p)),
+  });
+  return {
+    ...real,
+    realpathSync,
+    existsSync: (p: string) => (/^C:\\Windows\\System32\\reg\.exe$/i.test(p) ? true : real.existsSync(p)),
+  };
+});
 
 vi.mock('node:child_process', async (orig) => {
   const real = await orig<typeof import('node:child_process')>();
   return {
     ...real,
-    spawnSync: (cmd: string, args: string[]) => {
+    spawnSync: (cmd: string, args: string[], opts?: { env?: Record<string, string | undefined> }) => {
+      if (/powershell\.exe$/i.test(cmd)) {
+        const env = opts?.env ?? {};
+        psCalls.push({ cmd, args, env });
+        return psAnswers[String(env.SUVEREN_POLICY_READ_KEY ?? '').toUpperCase()] ?? psDenied;
+      }
       if (!/reg\.exe$/i.test(cmd) || args[0] !== 'query') return real.spawnSync(cmd, args);
       asked.push(args[1]);
       commands.push(cmd);
@@ -48,9 +78,15 @@ beforeEach(() => {
   };
   asked.length = 0;
   commands.length = 0;
+  psCalls.length = 0;
+  psAnswers = {};
+  process.env.SystemDrive = 'C:';
+  process.env.SystemRoot = 'C:\\Windows';
 });
 afterEach(() => {
   Object.defineProperty(process, 'platform', { value: realPlatform });
+  delete process.env.SystemDrive;
+  delete process.env.SystemRoot;
   for (const m of [bundle, controlPlane]) m._setSystemPolicyLocationsForTests(null);
 });
 
@@ -87,14 +123,90 @@ describe.each([
     expect(() => m.readPolicy()).toThrow(/Could not read the registry policy/);
   });
 
-  it('REFUSAL: registry editing disabled by the administrator (nothing readable) — stops', () => {
-    noFile();
+  const disableRegistryTools = () => {
     const disabled: Answer = { status: 1, stderr: 'ERROR: Registry editing has been disabled by your administrator.' };
     answers = {};
     for (const k of ['HKLM\\SOFTWARE', 'HKCU\\SOFTWARE', 'HKLM\\SOFTWARE\\POLICIES', 'HKCU\\SOFTWARE\\POLICIES']) answers[k] = disabled;
     answers[`HKLM\\${KEY}`.toUpperCase()] = disabled;
+    answers[`HKCU\\${KEY}`.toUpperCase()] = disabled;
     answers['HKLM\\SOFTWARE\\POLICIES\\SUVEREN'] = disabled;
-    expect(() => m.readPolicy()).toThrow(/Registry editing has been disabled/);
+    answers['HKCU\\SOFTWARE\\POLICIES\\SUVEREN'] = disabled;
+  };
+  const absent: Answer = { status: 0, stdout: 'SUVEREN-ABSENT\r\n' };
+
+  it('registry editing disabled by the administrator: PowerShell reads IT\'s key — its values lock', () => {
+    noFile();
+    disableRegistryTools();
+    // "https://as.company.internal" as UTF-16 hex, the way the script sends text.
+    const hex = [...'https://as.company.internal'].map((c) => c.charCodeAt(0).toString(16).padStart(4, '0')).join('');
+    psAnswers[`HKEY_LOCAL_MACHINE\\${KEY}`.toUpperCase()] = { status: 0, stdout: `SUVEREN-PRESENT\r\nS AsUrl ${hex}\r\nD Simulation 0\r\nSUVEREN-END\r\n` };
+    psAnswers[`HKEY_CURRENT_USER\\${KEY}`.toUpperCase()] = absent;
+    const r = m.readPolicy();
+    expect(r.policy.asUrl).toBe('https://as.company.internal');
+    expect(r.policy.simulation).toBe(false);
+  });
+
+  it('registry editing disabled: PowerShell confirms the key does not exist — no policy, the gateway runs', () => {
+    noFile();
+    disableRegistryTools();
+    psAnswers[`HKEY_LOCAL_MACHINE\\${KEY}`.toUpperCase()] = absent;
+    psAnswers[`HKEY_CURRENT_USER\\${KEY}`.toUpperCase()] = absent;
+    expect(m.readPolicy().locked.size).toBe(0);
+  });
+
+  it('REFUSAL: registry editing disabled and PowerShell blocked too (AppLocker) — stops', () => {
+    noFile();
+    disableRegistryTools();
+    psAnswers[`HKEY_LOCAL_MACHINE\\${KEY}`.toUpperCase()] = { status: null, error: new Error('spawnSync powershell.exe EACCES') };
+    expect(() => m.readPolicy()).toThrow(/Registry editing has been disabled.*EACCES.*The gateway stops here/s);
+  });
+
+  it('REFUSAL: registry editing disabled and PowerShell cannot read the key (access denied) — stops', () => {
+    noFile();
+    disableRegistryTools();
+    expect(() => m.readPolicy()).toThrow(/SecurityException/);
+  });
+
+  it('REFUSAL: PowerShell answers something it should not — stops', () => {
+    noFile();
+    disableRegistryTools();
+    for (const stdout of ['', 'SUVEREN-PRESENT\r\nS AsUrl 0068\r\n', 'SUVEREN-PRESENT\r\nS Unknown 0068\r\nSUVEREN-END', 'SUVEREN-PRESENT\r\nS AsUrl xyz\r\nSUVEREN-END', 'SUVEREN-ABSENT\r\nextra']) {
+      m._resetPolicyCacheForTests();
+      psAnswers[`HKEY_LOCAL_MACHINE\\${KEY}`.toUpperCase()] = { status: 0, stdout };
+      expect(() => m.readPolicy(), JSON.stringify(stdout)).toThrow(/Could not read the registry policy/);
+    }
+  });
+
+  it('PowerShell is only asked when reg.exe gives no sure answer', () => {
+    noFile();
+    m.readPolicy();
+    expect(psCalls).toHaveLength(0);
+  });
+
+  it('PowerShell runs from the real Windows folder with a bare environment; the key is data, not code', () => {
+    noFile();
+    disableRegistryTools();
+    psAnswers[`HKEY_LOCAL_MACHINE\\${KEY}`.toUpperCase()] = absent;
+    psAnswers[`HKEY_CURRENT_USER\\${KEY}`.toUpperCase()] = absent;
+    process.env.PSModulePath = 'C:\\Users\\someone\\my-modules';
+    try {
+      m.readPolicy();
+    } finally {
+      delete process.env.PSModulePath;
+    }
+    expect(psCalls).toHaveLength(2);
+    for (const call of psCalls) {
+      expect(call.cmd).toBe('D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+      expect(Object.keys(call.env).sort()).toEqual(['SUVEREN_POLICY_READ_KEY', 'SystemRoot', 'windir']);
+      expect(call.env.SystemRoot).toBe('D:\\Windows');
+      const script = call.args[call.args.length - 1];
+      expect(call.args).toEqual(['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script]);
+      expect(script).not.toContain('"'); // no quoting trouble on the command line
+      expect(script).not.toMatch(/\r|\n/);
+      expect(script).not.toContain('Suveren\\Gateway'); // the key comes through the environment
+      expect(script).toContain("$PSHOME + '\\Modules\\Microsoft.PowerShell.Management\\Microsoft.PowerShell.Management.psd1'");
+    }
+    expect(psCalls.map((c) => c.env.SUVEREN_POLICY_READ_KEY)).toEqual([`HKEY_LOCAL_MACHINE\\${KEY}`, `HKEY_CURRENT_USER\\${KEY}`]);
   });
 
   it('REFUSAL: reg.exe cannot run at all — stops', () => {
@@ -103,10 +215,32 @@ describe.each([
     expect(() => m.readPolicy()).toThrow(/ENOENT/);
   });
 
-  it('runs reg.exe by its full System32 path, never through PATH', () => {
+  it('runs reg.exe by its full path in the Windows folder the kernel reports — not a planted C:\\Windows, not SystemDrive/SystemRoot', () => {
     noFile();
     m.readPolicy();
     expect(commands.length).toBeGreaterThan(0);
-    for (const c of commands) expect(c).toMatch(/^[A-Z]:\\Windows\\System32\\reg\.exe$/);
+    for (const c of commands) expect(c).toBe('D:\\Windows\\System32\\reg.exe');
+    expect(m.windowsSystemDrive()).toBe('D:');
+    expect(m.windowsRegExe()).toBe('D:\\Windows\\System32\\reg.exe');
+    m._setSystemPolicyLocationsForTests(null);
+    expect(m.systemPolicyFilePath()).toBe('D:\\ProgramData\\Suveren\\gateway-policy.json');
+  });
+});
+
+describe('parsePowerShellRegistryOutput', () => {
+  it('decodes text sent as UTF-16 hex, including non-ASCII, and numbers', () => {
+    const hex = (t: string) => [...t].map((c) => c.charCodeAt(0).toString(16).padStart(4, '0')).join('');
+    const out = bundle.parsePowerShellRegistryOutput(`SUVEREN-PRESENT\r\nS DataDir ${hex('C:\\Daten\\Größe ✓')}\r\nD Port 3600\r\nS Team \r\nSUVEREN-END\r\n`);
+    expect(out).toEqual({ present: true, values: { DataDir: 'C:\\Daten\\Größe ✓', Port: 3600, Team: '' } });
+    expect(bundle.parsePowerShellRegistryOutput('SUVEREN-ABSENT\r\n')).toEqual({ present: false, values: {} });
+    expect(controlPlane.parsePowerShellRegistryOutput('SUVEREN-PRESENT\r\nSUVEREN-END')).toEqual({ present: true, values: {} });
+  });
+});
+
+describe('the two app mirrors of policy.ts', () => {
+  it('are identical (control-plane and mcp-server)', () => {
+    const cp = readFileSync(join(__dirname, '..', 'lib', 'policy.ts'), 'utf8');
+    const mcp = readFileSync(join(__dirname, '..', '..', '..', 'mcp-server', 'src', 'lib', 'policy.ts'), 'utf8');
+    expect(mcp).toBe(cp);
   });
 });

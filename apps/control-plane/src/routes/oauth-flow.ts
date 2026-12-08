@@ -14,6 +14,7 @@ import { SESSION_COOKIE, parseCookie } from '../lib/page-session';
 import type { OAuthStartTickets } from '../lib/oauth-start-ticket';
 import { pageSessionCookieVerdict, type PageSessionDeps } from '../middleware/auth';
 import { oauthResultPage } from '../lib/html-escape';
+import { proxiedFetch } from '../lib/proxied-fetch';
 import { pushServiceCredentials } from '../lib/mcp-bridge';
 import {
   groupOfMember, unionScopes, oauthApplies, withoutSignIn, resolveGroupClient,
@@ -242,7 +243,7 @@ router.get('/auth/oauth/:integrationId/callback', async (req: Request, res: Resp
   // The redirect URI /start sent: the token exchange must repeat it exactly.
   const redirectUri = started.redirectUri;
   try {
-    const tokenRes = await fetch(oauth.tokenUrl, {
+    const tokenRes = await proxiedFetch(oauth.tokenUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({

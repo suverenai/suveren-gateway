@@ -35,7 +35,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { readPolicy } from './policy.mjs';
+import { readPolicy, windowsRegExe } from './policy.mjs';
 
 export const DEFAULT_CP_PORT = 3400;
 export const DEFAULT_MCP_PORT = 3430;
@@ -163,7 +163,8 @@ export function readInstallSettings() {
   }
   let result;
   try {
-    result = spawnSync('reg', ['query', installSettingsRegistryKey()], { encoding: 'utf8', windowsHide: true });
+    // By its full path in the real Windows folder, never through PATH (see policy.mjs's windowsRegExe).
+    result = spawnSync(windowsRegExe(), ['query', installSettingsRegistryKey()], { encoding: 'utf8', windowsHide: true });
   } catch {
     return {};
   }
@@ -201,7 +202,7 @@ export function writeInstallSettings(patch) {
     const args = clearing
       ? ['delete', key, '/v', name, '/f']
       : ['add', key, '/v', name, '/t', 'REG_SZ', '/d', String(value), '/f'];
-    const r = spawnSync('reg', args, { encoding: 'utf8', windowsHide: true });
+    const r = spawnSync(windowsRegExe(), args, { encoding: 'utf8', windowsHide: true });
     if (r.status === 0) continue;
     // Clearing a value that was never there fails `reg delete` — that is
     // the result we wanted. (Checked by reading back, not by matching the

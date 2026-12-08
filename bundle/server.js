@@ -17,6 +17,7 @@ import { readPolicy, isPolicyLocked } from './lib/policy.mjs';
 import { unsupportedNodeReason } from './lib/node-version.mjs';
 import { applyPendingReset } from './lib/reset-pending.mjs';
 import { resolveInstallSettings } from './lib/install-settings.mjs';
+import { childEnv } from './lib/child-env.mjs';
 
 // Docker and the login service start this file directly, not through the CLI,
 // so it checks the Node version too (see lib/node-version.mjs).
@@ -141,7 +142,7 @@ if (caReexecNeeded) {
   const child = spawn(
     process.execPath,
     [THIS_FILE, ...process.argv.slice(2)],
-    { env: { ...process.env, NODE_EXTRA_CA_CERTS: effectiveCaFile, SUVEREN_CA_REEXEC_DONE: '1' }, stdio: 'inherit', windowsHide: true },
+    { env: childEnv(process.env, { NODE_EXTRA_CA_CERTS: effectiveCaFile, SUVEREN_CA_REEXEC_DONE: '1' }), stdio: 'inherit', windowsHide: true },
   );
   child.on('exit', (code, signal) => {
     if (combinedDirToClean) {
@@ -234,8 +235,9 @@ const PROFILES_DIR = process.env.SUVEREN_PROFILES_DIR ?? join(__dirname, 'profil
 // Default setup guides; SUVEREN_GUIDES_DIR (an override folder) is read on top.
 const BUILTIN_GUIDES_DIR = process.env.SUVEREN_BUILTIN_GUIDES_DIR ?? join(__dirname, 'content', 'guides');
 
-const env = {
-  ...process.env,
+// childEnv: on Windows a lower- or mixed-case copy of any name set here
+// (`suveren_simulation`, say) is dropped, so only the gateway's value reaches the children.
+const env = childEnv(process.env, {
   NODE_ENV: 'production',
   SUVEREN_CP_PORT: CP_PORT,
   SUVEREN_MCP_PORT: MCP_PORT,
@@ -276,12 +278,13 @@ const env = {
   // control-plane knows a human is NOT sitting in front of a terminal watching
   // it start — that is when a locked gateway needs to announce itself.
   ...(process.argv.includes('--autostart') ? { SUVEREN_AUTOSTART: '1' } : {}),
-};
+  // One secret for both children (below). It travels by pipe; the children's environment never carries it,
+  // in any spelling.
+  SUVEREN_INTERNAL_SECRET: undefined,
+});
 
-// One secret for both children. An operator may name one (the smoke tests call /internal from outside and
-// need to know it); it still travels by pipe, and the children's environment never carries it.
+// An operator may name the secret (the smoke tests call /internal from outside and need to know it).
 const INTERNAL_SECRET = process.env.SUVEREN_INTERNAL_SECRET || randomHex(32);
-delete env.SUVEREN_INTERNAL_SECRET;
 
 /** Start a child with the secret on a pipe at fd 3, then close the pipe. */
 function spawnWithSecret(script) {

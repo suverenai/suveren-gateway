@@ -358,9 +358,13 @@ jobs:
             Windows) dir=/c/ProgramData/Suveren;               sudo= ;;
           esac
           regkey='HKLM\SOFTWARE\Policies\Suveren\Gateway'
+          regtools='HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System'
+          enable_regtools() { # reg.exe cannot undo its own block: PowerShell removes it
+            powershell.exe -NoProfile -NonInteractive -Command "Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\System' -Name DisableRegistryTools -ErrorAction SilentlyContinue"
+          }
           cleanup() {
             $sudo rm -rf "$dir" || true
-            if [ "$RUNNER_OS" = Windows ]; then reg delete "$regkey" /f >/dev/null 2>&1 || true; fi
+            if [ "$RUNNER_OS" = Windows ]; then enable_regtools || true; reg delete "$regkey" /f >/dev/null 2>&1 || true; fi
           }
           trap cleanup EXIT
           own="$RUNNER_TEMP/my-policy.json"
@@ -393,7 +397,8 @@ jobs:
             fake="$RUNNER_TEMP/fake"; mkdir -p "$fake/ProgramData"
             printf '@exit /b 1\r\n' > "$fake/reg.cmd"; cp "$fake/reg.cmd" "$fake/reg.bat"
             cp /c/Windows/System32/where.exe "$fake/reg.exe"   # any program that is not reg.exe
-            ( cd "$fake" && PATH="$fake:$PATH" ProgramData="$(cygpath -w "$fake/ProgramData")" PROGRAMDATA="$(cygpath -w "$fake/ProgramData")" \
+            # SystemDrive moved too: the gateway asks the kernel where Windows is (\\?\GLOBALROOT\SystemRoot), never the environment.
+            ( cd "$fake" && PATH="$fake:$PATH" ProgramData="$(cygpath -w "$fake/ProgramData")" PROGRAMDATA="$(cygpath -w "$fake/ProgramData")" SystemDrive='Z:' \
                 SUVEREN_POLICY_FILE="$own" node "$GITHUB_WORKSPACE/bundle/dist/bin/suveren-gateway.js" config get as-url ) > moved.txt 2>&1 || true
             cat moved.txt
             grep -q 'https://as.company.internal' moved.txt || { echo "::error::moved ProgramData / fake reg.exe undid IT's lock"; exit 1; }
@@ -403,6 +408,22 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             reg add "$regkey" /v AsUrl /t REG_SZ /d https://as.company.internal /f
             check "HKLM registry"
+
+            # Where IT disables registry tools (policy DisableRegistryTools), reg.exe refuses every read; up to 0.52.2
+            # the gateway then stopped. It now reads IT's key with PowerShell. Simulated for this runner's own user
+            # (HKCU) on a throwaway runner; the HKLM policy above stays in place.
+            reg add "$regtools" /v DisableRegistryTools /t REG_DWORD /d 2 /f
+            if reg query 'HKLM\SOFTWARE' >/dev/null 2>&1; then
+              echo "::error::control failed: reg.exe still reads the registry with DisableRegistryTools=2, so this check proves nothing"; exit 1
+            fi
+            check "HKLM registry, registry tools disabled"
+            # The running gateway too: server.js, the control plane and the MCP server each read IT's key.
+            SUVEREN_POLICY_FILE="$own" SUVEREN_POLICY_REGISTRY=off cli start --detach
+            curl -fsS --retry 60 --retry-delay 1 --retry-connrefused http://localhost:3500/health | tee health.json; echo
+            cli stop
+            grep -q '"policyLocked":\[[^]]*"asUrl"' health.json || { echo "::error::registry tools disabled: running gateway did not lock asUrl"; exit 1; }
+            enable_regtools
+            reg query 'HKLM\SOFTWARE' >/dev/null || { echo "::error::could not switch registry tools back on"; exit 1; }
           fi
 
           # Control: without IT policy the switches still work (Rehearsal and suveren-e2e rely on them).

@@ -35,7 +35,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { readPolicy, registryKeyPath, _resetPolicyCacheForTests, _setSystemPolicyLocationsForTests } from '../lib/policy';
+import {
+  readPolicy,
+  registryKeyPath,
+  readRegistryKeyWithPowerShell,
+  windowsSystemRoot,
+  _resetPolicyCacheForTests,
+  _setSystemPolicyLocationsForTests,
+} from '../lib/policy';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -123,5 +130,27 @@ describe.skipIf(process.platform !== 'win32')('policy.ts — real Windows regist
       process.env.SUVEREN_POLICY_REGISTRY_KEY = baseKey; // so afterEach deletes the right key
       _setSystemPolicyLocationsForTests(null);
     }
+  });
+
+  it('finds the Windows folder through the kernel (\\\\?\\GLOBALROOT\\SystemRoot): the same folder Windows reports', () => {
+    const root = windowsSystemRoot();
+    expect(root).toMatch(/^[A-Za-z]:\\[^\\]/);
+    expect(root.toLowerCase()).toBe(String(process.env.SystemRoot).toLowerCase());
+  });
+
+  it('PowerShell reads the same key reg.exe wrote: text (also non-ASCII) and DWORD', () => {
+    regAdd('AsUrl', 'REG_SZ', 'https://as.company.internal');
+    regAdd('Team', 'REG_SZ', 'Équipe Nord – Größe ✓');
+    regAdd('Simulation', 'REG_DWORD', '1');
+    const r = readRegistryKeyWithPowerShell(registryKeyPath('HKCU'));
+    expect(r.present).toBe(true);
+    expect(r.values).toEqual({ AsUrl: 'https://as.company.internal', Team: 'Équipe Nord – Größe ✓', Simulation: 1 });
+  });
+
+  it('PowerShell: a key that does not exist is "not present"; an empty key is present', () => {
+    expect(readRegistryKeyWithPowerShell(registryKeyPath('HKCU'))).toEqual({ present: false, values: {} });
+    expect(readRegistryKeyWithPowerShell(`HKCU\\SOFTWARE\\Suveren-NoSuchParent-${randomUUID()}\\Gateway`)).toEqual({ present: false, values: {} });
+    regAdd('Unrelated', 'REG_SZ', 'x');
+    expect(readRegistryKeyWithPowerShell(registryKeyPath('HKCU'))).toEqual({ present: true, values: {} });
   });
 });

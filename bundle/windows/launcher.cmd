@@ -16,6 +16,14 @@ setlocal enabledelayedexpansion
 
 set "HERE=%~dp0"
 
+rem NODE_OPTIONS is cleared for the gateway's own processes (defence in depth).
+rem Node reads it before any gateway code runs, so a value set for this account
+rem (--require of a script, --inspect, an extra CA) would run inside the gateway
+rem and its children. Nothing here or in the gateway uses it, and the unlock
+rem helper refuses to serve a gateway that was started with it. setlocal above
+rem keeps this to the gateway: the caller's own NODE_OPTIONS stays as it was.
+set "NODE_OPTIONS="
+
 rem Tells `service install` (in the forwarded CLI, see bundle/bin/
 rem suveren-gateway.js's serviceInstallWindows) to register the scheduled
 rem task against THIS launcher (`run`) instead of node.exe+server.js

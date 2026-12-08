@@ -6,8 +6,9 @@
  * Sources, highest precedence first:
  *   1. Windows registry `HKLM\SOFTWARE\Policies\Suveren\Gateway`, then
  *      `HKCU\SOFTWARE\Policies\Suveren\Gateway` (HKLM wins over HKCU).
- *      Read via `reg query` (child_process) — no native modules. Skipped
- *      entirely on non-Windows.
+ *      Read via `reg query` (child_process) — no native modules; where
+ *      IT disabled registry tools, via Windows PowerShell instead (see
+ *      readRegistryKey). Skipped entirely on non-Windows.
  *   2. A JSON file: `%ProgramData%\Suveren\gateway-policy.json` (Windows),
  *      `/Library/Application Support/Suveren/gateway-policy.json` (macOS),
  *      `/etc/suveren/gateway-policy.json` (Linux).
@@ -49,7 +50,7 @@
  * `apps/control-plane/src/lib/policy.ts`. Keep all three in step.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 
 import { spawnSync } from 'node:child_process';
 
@@ -238,26 +239,52 @@ interface SourceRead {
   present: boolean;
 }
 
-let systemLocationsForTests: { file?: string; registryBaseKey?: string } | null = null;
+let systemLocationsForTests: { file?: string; registryBaseKey?: string; systemRoot?: string } | null = null;
 
 /** Test-only, in-process: move where the gateway looks for IT's own policy,
  *  so a unit test can put a "real" IT policy somewhere writable. Not an
  *  environment variable on purpose — nothing outside this process can call it. */
-export function _setSystemPolicyLocationsForTests(locations: { file?: string; registryBaseKey?: string } | null): void {
+export function _setSystemPolicyLocationsForTests(locations: { file?: string; registryBaseKey?: string; systemRoot?: string } | null): void {
   systemLocationsForTests = locations;
   cached = null;
 }
 
-/** The Windows system drive, e.g. `C:`. Not from `ProgramData`, `SystemRoot`
- *  or `SystemDrive`: anyone can set those for the processes they start, which
- *  would move where the gateway looks for IT's policy and which `reg.exe` it
- *  runs. `C:` whenever Windows lives there; only otherwise `SystemDrive`,
- *  and only if that drive really has Windows on it. */
+/** The Windows folder as the kernel knows it, e.g. `C:\Windows`. Not from
+ *  `SystemRoot`, `windir`, `SystemDrive` or `ProgramData`: anyone can set
+ *  those for the processes they start. Not from a guess like "C: if
+ *  `C:\Windows` exists" either: on a PC with Windows on another drive, a
+ *  user who can write to C: could put a `C:\Windows\System32\reg.exe` there.
+ *  `\\?\GLOBALROOT\SystemRoot` is the kernel's own link to the Windows
+ *  folder, set at boot; no user can move it. Resolving it finds the real
+ *  folder. If that fails, the gateway stops (fail closed). */
+let systemRootCache: string | null = null;
+export function windowsSystemRoot(): string {
+  if (systemLocationsForTests?.systemRoot) return systemLocationsForTests.systemRoot;
+  if (systemRootCache) return systemRootCache;
+  let resolved: string;
+  try {
+    resolved = realpathSync.native('\\\\?\\GLOBALROOT\\SystemRoot');
+  } catch (err) {
+    throw new Error(`Could not find the Windows folder (${err instanceof Error ? err.message : String(err)}), so IT's settings cannot be checked. The gateway stops here rather than run without them.`);
+  }
+  const root = resolved.replace(/^\\\\\?\\/, '');
+  if (!/^[A-Za-z]:\\[^\\]/.test(root)) {
+    throw new Error(`Could not find the Windows folder (it resolved to "${resolved}"), so IT's settings cannot be checked. The gateway stops here rather than run without them.`);
+  }
+  systemRootCache = root;
+  return root;
+}
+
+/** The Windows system drive, e.g. `C:` — the drive of `windowsSystemRoot()`. */
 export function windowsSystemDrive(): string {
-  if (existsSync('C:\\Windows\\System32\\reg.exe')) return 'C:';
-  const drive = (process.env.SystemDrive || '').trim();
-  if (/^[A-Za-z]:$/.test(drive) && existsSync(`${drive}\\Windows\\System32\\reg.exe`)) return drive;
-  return 'C:';
+  return windowsSystemRoot().slice(0, 2);
+}
+
+/** `reg.exe` by its full path in the real Windows folder — never looked up
+ *  through PATH or the current folder, where anyone could put a program of
+ *  that name. */
+export function windowsRegExe(): string {
+  return `${windowsSystemRoot()}\\System32\\reg.exe`;
 }
 
 /** Where IT puts the policy file. Never redirected by an environment variable. */
@@ -278,24 +305,21 @@ export function policyFilePath(): string {
   return systemPolicyFilePath();
 }
 
-/** One registry key (`HIVE\base\key`). Not Windows, or `reg` answering
- *  "not found" (exit 1) = not present. Anything else — `reg.exe` missing or
- *  failing in another way — THROWS: counting an unreadable key as "no
- *  policy" would switch IT's lock off. `reg.exe` is run by its full System32
- *  path, never looked up through PATH or the current folder, where anyone
- *  could put a program of that name. */
-function readRegistryKey(path: string): SourceRead {
-  const source = `the registry policy (${path})`;
-  if (process.platform !== 'win32') return { values: {}, source, present: false };
-  const reg = `${windowsSystemDrive()}\\Windows\\System32\\reg.exe`;
+type RegRead = { ok: true; read: SourceRead } | { ok: false; why: string };
+
+/** One registry key read with `reg.exe`. `ok: false` when `reg.exe` gives no
+ *  sure answer — it is missing, refused ("registry editing has been disabled
+ *  by your administrator", access denied) or failed in another way. */
+function readRegistryKeyWithReg(path: string, source: string): RegRead {
+  const reg = windowsRegExe();
   const query = (key: string) => spawnSync(reg, ['query', key], { encoding: 'utf8', windowsHide: true });
-  const fail = (result: ReturnType<typeof query>): never => {
+  const failed = (result: ReturnType<typeof query>): RegRead => {
     const why = result.error ? result.error.message : `exit ${result.status ?? result.signal}${result.stderr ? `: ${String(result.stderr).trim()}` : ''}`;
-    throw new Error(`Could not read ${source} with ${reg} (${why}), so IT's settings cannot be checked. The gateway stops here rather than run without them.`);
+    return { ok: false, why: `with ${reg}: ${why}` };
   };
   const result = query(path);
-  if (result.status === 0) return { values: parseRegQueryOutput(result.stdout || ''), source, present: true };
-  if (result.status !== 1) fail(result);
+  if (result.status === 0) return { ok: true, read: { values: parseRegQueryOutput(result.stdout || ''), source, present: true } };
+  if (result.status !== 1) return failed(result);
   // `reg` exits 1 for "not found" AND for "access denied" or "registry
   // editing disabled by your administrator". Counting the latter as "no
   // policy" would switch IT's lock off exactly on locked-down laptops, so
@@ -305,13 +329,121 @@ function readRegistryKey(path: string): SourceRead {
   for (let depth = parts.length - 1; depth >= 2; depth -= 1) {
     const parent = query(parts.slice(0, depth).join('\\'));
     if (parent.status === 1) continue;
-    if (parent.status !== 0) fail(parent);
+    if (parent.status !== 0) return failed(parent);
     const child = `\\${parts.slice(1, depth + 1).join('\\')}`.toLowerCase();
     const listed = String(parent.stdout || '').split(/\r?\n/).some((line) => line.trim().toLowerCase().endsWith(child));
-    if (listed) fail(result);
-    return { values: {}, source, present: false };
+    if (listed) return failed(result);
+    return { ok: true, read: { values: {}, source, present: false } };
   }
-  return fail(result);
+  return failed(result);
+}
+
+const HIVE_NAMES: Record<string, string> = { HKLM: 'HKEY_LOCAL_MACHINE', HKCU: 'HKEY_CURRENT_USER' };
+
+/** The PowerShell script that reads one key. Only single quotes (no quoting
+ *  trouble on the command line); the key comes in through an environment
+ *  variable, never as code. Works in Constrained Language mode: cmdlets,
+ *  string and int only. The cmdlet module is loaded by its full path inside
+ *  PowerShell's own folder ($PSHOME), so a module of the same name in the
+ *  user's own Modules folder cannot stand in for it. Answers with marker
+ *  lines; text values are sent as UTF-16 code units in hex, so no console
+ *  code page can garble them. */
+function powerShellReadScript(): string {
+  const names = POLICY_KEYS.map((k) => `'${k}'`).join(',');
+  const mm = 'Microsoft.PowerShell.Management';
+  // One line, statements separated by `;` (a line break inside a command-line argument is asking for trouble).
+  return (
+    `$ErrorActionPreference='Stop'; try { ` +
+    `Import-Module -Name ($PSHOME + '\\Modules\\${mm}\\${mm}.psd1'); ` +
+    `$k = 'Registry::' + $env:SUVEREN_POLICY_READ_KEY; ` +
+    `try { $null = ${mm}\\Get-Item -LiteralPath $k } catch { if ($_.FullyQualifiedErrorId -like 'PathNotFound*') { 'SUVEREN-ABSENT'; exit 0 }; throw }; ` +
+    `$p = ${mm}\\Get-ItemProperty -LiteralPath $k; ` +
+    `'SUVEREN-PRESENT'; ` +
+    `foreach ($n in @(${names})) { ` +
+    `if ($null -eq $p) { break }; $v = $p.$n; if ($null -eq $v) { continue }; ` +
+    `if ($v -is [int] -or $v -is [long]) { 'D ' + $n + ' ' + [string]$v } ` +
+    `else { $h = ''; foreach ($c in ([string]$v).ToCharArray()) { $h += '{0:x4}' -f [int]$c }; 'S ' + $n + ' ' + $h } }; ` +
+    `'SUVEREN-END' } catch { 'SUVEREN-ERROR ' + $_.FullyQualifiedErrorId; exit 3 }`
+  );
+}
+
+/** Read what `powerShellReadScript` printed. Anything unexpected throws. */
+export function parsePowerShellRegistryOutput(stdout: string): { present: boolean; values: RawPolicy } {
+  const lines = stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length === 1 && lines[0] === 'SUVEREN-ABSENT') return { present: false, values: {} };
+  if (lines[0] !== 'SUVEREN-PRESENT' || lines[lines.length - 1] !== 'SUVEREN-END') {
+    throw new Error(`unexpected answer: ${JSON.stringify(stdout.slice(0, 300))}`);
+  }
+  const values: RawPolicy = {};
+  for (const line of lines.slice(1, -1)) {
+    const m = /^([DS]) (\S+) ?(.*)$/.exec(line);
+    if (!m || !(POLICY_KEYS as readonly string[]).includes(m[2])) throw new Error(`unexpected line: ${JSON.stringify(line)}`);
+    const [, kind, name, raw] = m;
+    if (kind === 'D') {
+      if (!/^-?\d+$/.test(raw)) throw new Error(`unexpected number: ${JSON.stringify(line)}`);
+      values[name as RawPolicyKey] = Number(raw);
+    } else {
+      if (!/^(?:[0-9a-f]{4})*$/.test(raw)) throw new Error(`unexpected text: ${JSON.stringify(line)}`);
+      values[name as RawPolicyKey] = (raw.match(/.{4}/g) ?? []).map((h) => String.fromCharCode(parseInt(h, 16))).join('');
+    }
+  }
+  return { present: true, values };
+}
+
+/** One registry key read with Windows PowerShell, by its full path in the
+ *  real Windows folder. Used when `reg.exe` gives no sure answer: where IT
+ *  disables registry tools (policy DisableRegistryTools), `reg.exe` refuses
+ *  every read, but PowerShell's registry access is not covered by that
+ *  policy. Only "the key does not exist" (PathNotFound) counts as no policy;
+ *  every other outcome — PowerShell blocked (AppLocker, WDAC), access denied,
+ *  an answer this code does not recognise — throws. The child gets a bare
+ *  environment: the real Windows folder and the key, plus the few variables
+ *  Node always passes on Windows — no PSModulePath, no profile, and
+ *  %ProgramData%-style variables in a REG_EXPAND_SZ value cannot be expanded
+ *  from values whoever starts the gateway has set. */
+export function readRegistryKeyWithPowerShell(path: string): { present: boolean; values: RawPolicy } {
+  const [hive, ...rest] = path.split('\\');
+  const hiveName = HIVE_NAMES[hive.toUpperCase()];
+  if (!hiveName) throw new Error(`unknown registry hive ${hive}`);
+  const root = windowsSystemRoot();
+  const exe = `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+  const result = spawnSync(exe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', powerShellReadScript()], {
+    encoding: 'utf8',
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 60_000,
+    env: { SystemRoot: root, windir: root, SUVEREN_POLICY_READ_KEY: [hiveName, ...rest].join('\\') },
+  });
+  if (result.error) throw new Error(`with ${exe}: ${result.error.message}`);
+  if (result.status !== 0) {
+    const said = `${String(result.stdout || '').trim()} ${String(result.stderr || '').trim()}`.trim();
+    throw new Error(`with ${exe}: exit ${result.status ?? result.signal}${said ? `: ${said.slice(0, 300)}` : ''}`);
+  }
+  try {
+    return parsePowerShellRegistryOutput(String(result.stdout || ''));
+  } catch (err) {
+    throw new Error(`with ${exe}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/** One registry key (`HIVE\base\key`). Not Windows = not present. Read with
+ *  `reg.exe`; where `reg.exe` gives no sure answer, with PowerShell. Only a
+ *  confirmed "the key does not exist" counts as no policy. When neither tool
+ *  can read the key, this THROWS: counting an unreadable key as "no policy"
+ *  would switch IT's lock off. */
+function readRegistryKey(path: string): SourceRead {
+  const source = `the registry policy (${path})`;
+  if (process.platform !== 'win32') return { values: {}, source, present: false };
+  const viaReg = readRegistryKeyWithReg(path, source);
+  if (viaReg.ok) return viaReg.read;
+  try {
+    const viaPowerShell = readRegistryKeyWithPowerShell(path);
+    return { values: viaPowerShell.values, source, present: viaPowerShell.present };
+  } catch (err) {
+    throw new Error(
+      `Could not read ${source} (${viaReg.why}; ${err instanceof Error ? err.message : String(err)}), so IT's settings cannot be checked. The gateway stops here rather than run without them.`,
+    );
+  }
 }
 
 /** Throws (fail closed, audibly) when the file exists but is not valid JSON.
