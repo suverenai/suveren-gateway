@@ -26,12 +26,14 @@ describe('A7: Mollie payment creation takes no webhook and no free extra fields'
   it.each(['CreatePayment', 'CreatePaymentLink'])('%s blocks extra_fields and webhook_url', t => {
     expect(tool('mollie', t).blockedArgs).toEqual(expect.arrayContaining(['extra_fields', 'webhook_url']));
   });
-  it('CreatePaymentLink also blocks reusable (a reusable link is paid many times, only the first counts)', () => {
-    expect(tool('mollie', 'CreatePaymentLink').blockedArgs).toEqual(expect.arrayContaining(['reusable']));
+  it('CreatePaymentLink also blocks redirect_url and reusable (a reusable link is paid many times, only the first counts)', () => {
+    expect(tool('mollie', 'CreatePaymentLink').blockedArgs).toEqual(expect.arrayContaining(['redirect_url', 'reusable']));
+    expect(tool('mollie', 'CreatePaymentLink').settingArgs).toBeUndefined();
   });
-  // 2026-12-08: where the customer lands after paying is a fixed setting the person makes once; the AI never sets it.
-  it.each(['CreatePayment', 'CreatePaymentLink'])('%s takes redirect_url from the person\'s setting, never from the AI', t => {
-    expect(tool('mollie', t).settingArgs).toEqual({ redirect_url: 'redirectUrl' });
+  // 2026-12-08: where the customer lands after a single payment is a fixed setting the person makes once; the AI never sets it.
+  it('CreatePayment takes redirect_url from the person\'s setting, never from the AI', () => {
+    expect(tool('mollie', 'CreatePayment').settingArgs).toEqual({ redirect_url: 'redirectUrl' });
+    expect(tool('mollie', 'CreatePayment').blockedArgs).not.toContain('redirect_url');
   });
 });
 

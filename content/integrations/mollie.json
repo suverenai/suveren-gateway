@@ -329,8 +329,7 @@
         }
       },
       "CreatePaymentLink": {
-        "blockedArgs": ["extra_fields", "webhook_url", "reusable"],
-        "settingArgs": { "redirect_url": "redirectUrl" },
+        "blockedArgs": ["extra_fields", "webhook_url", "redirect_url", "reusable"],
         "summary": "Payment link[ of {amount|money}]: {description|short}",
         "actionLabel": "Payment link created",
         "executionMapping": {

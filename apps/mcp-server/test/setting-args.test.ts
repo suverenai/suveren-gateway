@@ -301,10 +301,15 @@ describe('the write path', () => {
 describe('the shipped payment manifest', () => {
   const ROOT = join(import.meta.dirname, '..', '..', '..');
   const mollie = JSON.parse(readFileSync(join(ROOT, 'content', 'integrations', 'mollie.json'), 'utf8'));
-  it.each(['CreatePayment', 'CreatePaymentLink'])('%s takes redirect_url only from the person\'s setting', name => {
-    const o = mollie.toolGating.overrides[name];
+  it('CreatePayment takes redirect_url only from the person\'s setting', () => {
+    const o = mollie.toolGating.overrides.CreatePayment;
     expect(o.settingArgs).toEqual({ redirect_url: 'redirectUrl' });
     expect(o.blockedArgs).not.toContain('redirect_url');
+  });
+  it('CreatePaymentLink keeps redirect_url blocked: the payment provider shows its own page, no setting needed', () => {
+    const o = mollie.toolGating.overrides.CreatePaymentLink;
+    expect(o.blockedArgs).toContain('redirect_url');
+    expect(o.settingArgs).toBeUndefined();
   });
   it('the setting is a text field checked as an https address', () => {
     const f = mollie.credentials.fields.find((x: { key: string }) => x.key === 'redirectUrl');
