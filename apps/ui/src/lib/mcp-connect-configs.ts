@@ -60,8 +60,11 @@ export const MCP_CONFIGS: Record<string, McpClientConfig> = {
     snippet: (ep) => JSON.stringify({ mcpServers: { suveren: { type: 'http', url: `${ep}/mcp` } } }, null, 2),
   },
   other: {
-    label: 'Other',
-    snippet: (ep) => `Streamable HTTP:  POST ${ep}/mcp\nSSE transport:    GET  ${ep}/sse\nHealth check:     GET  ${ep}/health`,
+    // Any MCP-capable app on this computer can connect; only apps whose steps were checked get a tab of their own.
+    // Label and sentence approved 2026-12-08 (option A).
+    label: 'Any other AI app',
+    intro: 'Works with any AI app on this computer that supports MCP. In the app\'s settings, add an MCP server with this address:',
+    snippet: (ep) => `${ep}/mcp`,
   },
 };
 
