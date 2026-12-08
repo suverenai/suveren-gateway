@@ -7,23 +7,45 @@ setup guide (Windows installer track) links here rather than duplicating it.
 ## Policy sources, highest precedence first
 
 1. **Windows registry** — `HKLM\SOFTWARE\Policies\Suveren\Gateway`, then
-   `HKCU\SOFTWARE\Policies\Suveren\Gateway` (HKLM wins over HKCU). Read via
-   `reg query` (child_process) — no native modules. Where `reg.exe` gives no
-   sure answer — for example because IT disabled registry tools
-   (`DisableRegistryTools`), which blocks `reg.exe` — the key is read with
-   Windows PowerShell instead. Skipped entirely on non-Windows.
+   `HKCU\SOFTWARE\Policies\Suveren\Gateway` (HKLM wins over HKCU). Read with
+   `reg.exe`. Where `reg.exe` gives no sure answer — for example because IT
+   disabled registry tools (`DisableRegistryTools`) — the key is read with
+   Windows PowerShell 5.1 instead
+   (`<Windows>\System32\WindowsPowerShell\v1.0\powershell.exe`); standard
+   users must be allowed to run it. Either way, "the key does not exist"
+   counts only when its parent key is readable and does not list it. Skipped
+   on non-Windows.
 2. **A JSON policy file**:
-   - Windows: `%ProgramData%\Suveren\gateway-policy.json`
+   - Windows: `C:\ProgramData\Suveren\gateway-policy.json` (the `ProgramData`
+     folder on the drive Windows is installed on). Create the `Suveren` folder
+     as administrator; standard users must not be able to write to it.
    - macOS: `/Library/Application Support/Suveren/gateway-policy.json`
    - Linux: `/etc/suveren/gateway-policy.json`
 
-   On Windows the gateway asks the kernel where Windows is installed
-   (`\\?\GLOBALROOT\SystemRoot`), never the `SystemRoot`, `SystemDrive` or
-   `ProgramData` variables. It looks for the file on that drive and runs
-   `reg.exe` and `powershell.exe` by their full paths in that Windows folder.
-   Only "the key does not exist" counts as no policy: if neither `reg.exe`
-   nor PowerShell can read the key (for example PowerShell is also blocked by
-   AppLocker), the gateway stops.
+**On Windows** the gateway asks the kernel where Windows is installed
+(`\\?\GLOBALROOT\SystemRoot`), never the `SystemRoot`, `SystemDrive`, `windir`
+or `ProgramData` variables, and runs `reg.exe` and `powershell.exe` by their
+full paths in that folder.
+
+**When the gateway stops.** Only "the key does not exist" or "the file does
+not exist" counts as no policy. The gateway stops if:
+
+- neither `reg.exe` nor PowerShell can read the key (for example PowerShell is
+  also blocked by AppLocker or WDAC, or does not answer within 60 seconds);
+- the Windows folder cannot be determined;
+- the policy file cannot be checked (for example a folder this account may
+  not open);
+- a policy value or the policy file is invalid.
+
+**Values.** Use `REG_SZ` or `REG_DWORD`. Do not use variables in policy values.
+
+**Node.js settings.** Where any policy is set, the gateway does not run while
+`NODE_OPTIONS` is set. Its own processes never receive `NODE_OPTIONS`,
+`SSL_CERT_FILE`, `SSL_CERT_DIR` or `NODE_COMPILE_CACHE`.
+
+**A person's saved settings** (port, data folder, in
+`HKCU\Software\Suveren\Gateway`) are read the same way as IT's policy. If
+they cannot be read, the gateway stops instead of starting with the defaults.
 
 Registry value names = JSON file keys (PascalCase):
 
