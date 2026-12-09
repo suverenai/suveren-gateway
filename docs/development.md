@@ -10,7 +10,7 @@
 Development/
 ├── suveren-gateway/ ← you are here
 ├── hap-profiles/    ← must exist
-├── suveren-as/     ← optional, for local AS
+├── suveren-authority-server/ ← optional, for local AS
 └── suveren-e2e/     ← optional, for E2E tests
 ```
 
@@ -58,7 +58,7 @@ To run against a local Authority Server instead of production:
 
 ```bash
 # Terminal 1 — start local AS
-cd ../suveren-as && pnpm dev
+cd ../suveren-authority-server && npm run dev   # port 4100
 
 # Terminal 2 — start gateway pointing to local AS
 SUVEREN_AS_URL=http://localhost:4100 pnpm dev
@@ -236,7 +236,7 @@ After restarting services, a single login in the UI restores the full state:
 | Repo | Purpose |
 |------|---------|
 | [hap-core](https://github.com/humanagencyprotocol/hap-core) | Shared protocol types, hashing, verification |
-| suveren-as (private: `suverenai/suveren-as`) | Suveren Authority Server — local dir: `suveren-as/` |
+| suveren-authority-server (private: `suverenai/suveren-authority-server`) | Suveren Authority Server — local dir: `suveren-authority-server/` |
 | [hap-profiles](https://github.com/humanagencyprotocol/hap-profiles) | Profile definitions (calendar, charge, customers, delegation, deploy, email, files, invoicing, master-data, publish, purchase, records, reporting, sales) |
 | [suveren-e2e](https://github.com/suverenai/suveren-e2e) | Cross-service E2E test suite |
 | [hap-protocol](https://github.com/humanagencyprotocol/hap-protocol) | Protocol specification + website |
