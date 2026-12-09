@@ -6,6 +6,6 @@ import { SETTINGS_SECTIONS } from './SettingsServicesPage';
 // what actually ships, not a parallel copy that can drift.
 describe('SettingsServicesPage section order', () => {
   it('orders sections Authority Server → This computer → Security → Version → AI Assistant (last, optional)', () => {
-    expect(SETTINGS_SECTIONS).toEqual(['Authority Server', 'This computer', 'Security', 'Version', 'AI Assistant']);
+    expect(SETTINGS_SECTIONS).toEqual(['Authority Server', 'This computer', 'Connect your AI app', 'Security', 'Version', 'AI Assistant']);
   });
 });

@@ -11,6 +11,8 @@ import { DeviceKeysCard } from '../components/device/DeviceKeysCard';
 import { AuthorityServerCard } from '../components/AuthorityServerCard';
 import { SimulationLockCard } from '../components/SimulationLockCard';
 import { ObTypeLine, ObFold, ObLock } from '@suveren/approval-card/components/ObjectCard';
+import { McpConnectDetails } from '../components/McpConnectDetails';
+import { useMcpEndpoint } from '../hooks/useMcpEndpoint';
 
 const PROVIDER_CONFIG: Record<string, { provider: string; endpoint: string; models: string[] }> = {
   ollama: {
@@ -43,9 +45,11 @@ const PROVIDER_CONFIG: Record<string, { provider: string; endpoint: string; mode
 // Single ordered list of this page's section headings. The JSX below renders
 // these by index rather than hardcoding the strings a second time, so a test
 // asserting the order can't drift from what's actually on screen.
-export const SETTINGS_SECTIONS = ['Authority Server', 'This computer', 'Security', 'Version', 'AI Assistant'] as const;
+// 'Connect your AI app': approved 2026-12-08 (option A) — the connect tabs need a home that stays after the first-run card.
+export const SETTINGS_SECTIONS = ['Authority Server', 'This computer', 'Connect your AI app', 'Security', 'Version', 'AI Assistant'] as const;
 
 export function SettingsServicesPage() {
+  const mcpEndpoint = useMcpEndpoint();
   const [successMsg, setSuccessMsg] = useState('');
   // Links to the AI Assistant (last section) arrive as /settings#ai-assistant.
   useEffect(() => {
@@ -212,8 +216,15 @@ export function SettingsServicesPage() {
       {/* Only renders when IT policy has locked simulation mode */}
       <SimulationLockCard />
 
-      {/* 3. Security */}
-      <h2 className="su-sec">{SETTINGS_SECTIONS[2]}</h2>
+      {/* 3. Connect your AI app — the same tabs as the first-run card's "Set it up by hand", which
+          disappears once the first mandates exist; people who switch or add an AI app later need them too. */}
+      <h2 className="su-sec" id="connect-ai-app" style={{ scrollMarginTop: 'calc(var(--nav-height) + 1rem)' }}>{SETTINGS_SECTIONS[2]}</h2>
+      <article className="ob-card su-card" data-testid="settings-connect-ai-app">
+        {mcpEndpoint ? <McpConnectDetails mcpEndpoint={mcpEndpoint} /> : null}
+      </article>
+
+      {/* 4. Security */}
+      <h2 className="su-sec">{SETTINGS_SECTIONS[3]}</h2>
       <article className="ob-card su-card">
         <ObTypeLine parts={['Security']} />
         <h3 className="ob-title">What the gateway does and does not cover</h3>
@@ -237,13 +248,13 @@ export function SettingsServicesPage() {
         </section>
       </article>
 
-      {/* 4. Version */}
-      <h2 className="su-sec">{SETTINGS_SECTIONS[3]}</h2>
+      {/* 5. Version */}
+      <h2 className="su-sec">{SETTINGS_SECTIONS[4]}</h2>
       <VersionCard />
 
-      {/* 5. AI Assistant — last (maintainer, 2026-10-24): optional; until it is set up it shows as a
+      {/* 6. AI Assistant — last (maintainer, 2026-10-24): optional; until it is set up it shows as a
           missing setup step (Get started, dashboard, Settings nav count). */}
-      <h2 className="su-sec" id="ai-assistant" style={{ scrollMarginTop: 'calc(var(--nav-height) + 1rem)' }}>{SETTINGS_SECTIONS[4]}</h2>
+      <h2 className="su-sec" id="ai-assistant" style={{ scrollMarginTop: 'calc(var(--nav-height) + 1rem)' }}>{SETTINGS_SECTIONS[5]}</h2>
       <article className="ob-card su-card">
         <ObTypeLine
           parts={[
