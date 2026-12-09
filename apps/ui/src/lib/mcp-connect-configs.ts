@@ -43,7 +43,7 @@ export const MCP_CONFIGS: Record<string, McpClientConfig> = {
     label: 'Claude Desktop',
     snippet: null,
     download: { button: 'Suveren for Claude Desktop' },
-    intro: 'Download the file and double-click it. Claude Desktop asks whether to install it: click Install. Then start a new chat.',
+    intro: "Download the file and double-click it. Claude Desktop shows a warning, because the file comes from this gateway, not from Anthropic's directory. Click Install. Then start a new chat.",
   },
   codex: {
     label: 'Codex',
