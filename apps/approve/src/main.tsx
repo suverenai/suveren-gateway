@@ -5,6 +5,11 @@ import('./boot').catch((e: unknown) => {
   if (!root) return;
   const p = document.createElement('p');
   p.setAttribute('role', 'alert');
-  p.textContent = e instanceof Error ? e.message : 'The app could not start.';
+  // The technical reason is for IT, in the browser console; the person gets one plain sentence.
+  console.error(e);
+  const wrongAddress = e instanceof Error && e.message.includes('suveren-as-url');
+  p.textContent = wrongAddress
+    ? 'The app cannot start because its server address is not set up correctly. Contact your administrator.'
+    : 'The app could not start.';
   root.replaceChildren(p);
 });
