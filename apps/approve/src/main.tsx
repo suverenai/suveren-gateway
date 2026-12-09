@@ -1,21 +1,10 @@
-import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
-// The same tokens and rules as the gateway page, so the shared approval card is drawn by the same CSS on every device.
-import '../../ui/src/styles/tokens.css';
-import '../../ui/src/styles/design-system.css';
-import './approve.css';
-import { configurePhoneHost } from './lib/app-host';
-import App from './App';
-
-configurePhoneHost();
-
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
-
-// Step 1 results: the service worker keeps the app's static files and fetches a new version behind them; it also shows notifications (stage D4, public/sw.js).
-if ('serviceWorker' in navigator) {
-  void navigator.serviceWorker.register('/sw.js').catch(() => { /* the app works without it */ });
-}
+// The app's start. The real start is boot.tsx; it is loaded here so that a wrong Authority Server address on the page (config.ts throws)
+// is shown to the person as plain text (no inline style: the CSP forbids it) instead of an empty white page. No server is guessed in its place.
+import('./boot').catch((e: unknown) => {
+  const root = document.getElementById('root');
+  if (!root) return;
+  const p = document.createElement('p');
+  p.setAttribute('role', 'alert');
+  p.textContent = e instanceof Error ? e.message : 'The app could not start.';
+  root.replaceChildren(p);
+});

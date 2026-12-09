@@ -126,6 +126,16 @@ describe('this phone joins an account that exists (pairing 4.3, phone as joiner)
     expect(join.get()).toMatchObject({ error: errorText('qr_other_server') });
   });
 
+  it('a QR naming the same server with a trailing slash or other letter case is not refused as another server', async () => {
+    const { as, mac, rt } = await world();
+    const admitter = new PeerAdmitter(as, mac);
+    await admitter.open({ as_url: 'https://AS.test/' });
+    const join = driverOf(rt);
+    await join.scanned(admitter.qrText);
+    expect(join.get()).not.toMatchObject({ error: errorText('qr_other_server') });
+    expect(join.get()).not.toMatchObject({ error: errorText('qr_invalid') });
+  });
+
   it('a QR whose as_key is not the key the server proves it holds is refused before the mailbox is read', async () => {
     const { as, mac, rt } = await world();
     const other = await FakeAs.create();
