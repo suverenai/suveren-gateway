@@ -3,7 +3,7 @@
  * 401 happens to arrive first, and it must still catch up promptly after a
  * laptop sleeps through the precise moment.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import { SessionExpiryScheduler } from '../lib/session-expiry-scheduler';
 
 /** A controllable clock: `now` is read live, timers are driven manually. */
@@ -54,7 +54,7 @@ function fakeClock(startMs: number) {
 }
 
 describe('SessionExpiryScheduler', () => {
-  let onExpired: ReturnType<typeof vi.fn>;
+  let onExpired: Mock<() => void>;
   beforeEach(() => { onExpired = vi.fn(); });
 
   it('fires when the precise moment arrives', () => {
