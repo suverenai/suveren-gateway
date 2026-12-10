@@ -57,3 +57,19 @@ export function loadInternalSecret(env: NodeJS.ProcessEnv = process.env): void {
 export function internalSecret(): string {
   return fromPipe ?? process.env.SUVEREN_INTERNAL_SECRET ?? '';
 }
+
+/**
+ * The secret, or a refusal to start. The MCP server serves `/internal/*` only behind this secret, so it does not
+ * start without one: the installed gateway hands it over the pipe, the development scripts and test stacks set
+ * SUVEREN_INTERNAL_SECRET.
+ */
+export function requireInternalSecret(): string {
+  const secret = internalSecret();
+  if (!secret) {
+    throw new Error(
+      'No internal secret. Start the gateway with `suveren-gateway start` (it hands one over), ' +
+        'or set SUVEREN_INTERNAL_SECRET when starting the MCP server by hand.',
+    );
+  }
+  return secret;
+}
