@@ -48,10 +48,23 @@ const HOSTED_NAME = /(?<![\w.@-])suveren\.ai(?![\w-]|\.\w)/g;
 const SUPPORT = /\b(tell|contact) support\b/gi;
 const ADMINISTRATOR = 'ontact your administrator';
 
+/**
+ * Phrases that assume Suveren runs the server, and how they read on a company's own server (before the host is named). The
+ * same list on the server side: bundle/lib/as-host-words.mjs.
+ */
+const OWN_SERVER_WORDS: ReadonlyArray<readonly [string, string]> = [
+  ['another suveren.ai than this app uses', 'another server, not suveren.ai'],
+  ['From your Suveren account.', 'From your account on suveren.ai.'],
+  ['Create an account on Suveren, then come back to sign in.', 'Ask your administrator for an account.'],
+  ['Create an account at Suveren', 'Get an account from your administrator'],
+];
+
 /** One sentence, naming the server in use; on a company's own server it sends the person to their administrator, not to support. */
 export function hostText(text: string): string {
   if (host === DEFAULT_AS_HOST) return text;
-  return text
+  let out = text;
+  for (const [hosted, own] of OWN_SERVER_WORDS) out = out.split(hosted).join(own);
+  return out
     .replace(HOSTED_NAME, () => host)
     .replace(SUPPORT, (_m, verb: string) => (verb[0] === verb[0].toUpperCase() ? 'C' : 'c') + ADMINISTRATOR);
 }

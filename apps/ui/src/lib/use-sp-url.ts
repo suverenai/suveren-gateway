@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { asHostOf, DEFAULT_AS_HOST } from '@suveren/approval-card/lib/as-host';
 
 /** The Authority Server's address as the gateway reports it (`/health` → `spUrl`); '' until known or when unreadable. */
 export function useSpUrl(): string {
@@ -20,10 +19,3 @@ export function teamSettingsHref(spUrl: string, groupId: string | null | undefin
 
 /** DRAFT: the link text next to an admin's "not enabled" line. */
 export const ENABLE_IN_TEAM_SETTINGS = 'Open the team settings';
-
-/** Where "Create Account" on the sign-in page leads: suveren.ai's sign-up (as always), or the same page on the company's own server. */
-export const HOSTED_GET_STARTED = 'https://www.suveren.ai/get-started';
-export function getStartedHref(spUrl: string): string {
-  if (asHostOf(spUrl) === DEFAULT_AS_HOST) return HOSTED_GET_STARTED;
-  return `${new URL(spUrl).origin}/get-started`;
-}

@@ -19,6 +19,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildLaunchAgentPlist, buildMacLauncher, buildSystemdUnit, buildWindowsTaskXml, serviceOwnsInstall } from '../lib/autostart-templates.mjs';
 import { DEFAULT_AS_URL, readConfig, writeConfig, validateAsUrl, validateCaFile, validateProxyUrl, validatePinTls, resolveAsUrl, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation, resolveDeviceKeys } from '../lib/config.mjs';
 import { unlockWith } from '../lib/unlock-words.mjs';
+import { asHostOf, asHostText, HOSTED_AS_HOST } from '../lib/as-host-words.mjs';
 import { createInterface } from 'node:readline/promises';
 import { readPairing as readAsPairing, recordTlsPin, formatFingerprint, normalizeFingerprint } from '../lib/as-pairing.mjs';
 import { unsupportedNodeReason } from '../lib/node-version.mjs';
@@ -1494,13 +1495,22 @@ function runQuiet(bin, args) {
  * What a restart means, after a service install. Device keys on (decided as bundle/server.js decides it): the unlock
  * password, or Touch ID on a Mac (approved copy C3). Off: the account key, as before.
  */
+/** The configured Authority Server's host, for the texts that name it; suveren.ai's when the setting cannot be read (that error has its own message elsewhere). */
+function cliAsHost() {
+  try {
+    return asHostOf(resolveAsUrl(DATA_DIR));
+  } catch {
+    return HOSTED_AS_HOST;
+  }
+}
+
 function printAfterRestart() {
   if (resolveDeviceKeys(DATA_DIR) === 'on') {
     console.log(`  After a restart the gateway is locked. Open http://localhost:${SUVEREN_PORT} and unlock it with ${unlockWith(process.platform)}.`);
     return;
   }
   console.log(`  After a reboot it comes up LOCKED — open http://localhost:${SUVEREN_PORT} and`);
-  console.log('  enter your Suveren API key once to unlock it (your key is never stored).');
+  console.log(asHostText('  enter your Suveren API key once to unlock it (your key is never stored).', cliAsHost()));
 }
 
 /** The `service` help's paragraph on what a restart means (approved copy C3 with device keys on; the account key otherwise). */
@@ -1510,9 +1520,9 @@ function serviceHelpLockText() {
 (or Touch ID on a Mac, if you turned it on). Autostart only starts the gateway
 again; it cannot unlock it for you.`;
   }
-  return `The gateway boots LOCKED after a reboot: you enter your Suveren API key once to
+  return asHostText(`The gateway boots LOCKED after a reboot: you enter your Suveren API key once to
 unlock it, and the key is never stored. Autostart keeps the PROCESS alive; it
-cannot unlock your credentials for you.`;
+cannot unlock your credentials for you.`, cliAsHost());
 }
 
 function printServiceHelp() {

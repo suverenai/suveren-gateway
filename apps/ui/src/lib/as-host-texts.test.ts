@@ -2,7 +2,6 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { setAsHost } from '@suveren/approval-card/lib/as-host';
 import { T, DRAFT, textForCode, DRAFT_CODE_LIST } from './device-texts';
 import { PT, pairingErrorText, PAIRING_ERROR_CODES } from './pairing-texts';
-import { getStartedHref, HOSTED_GET_STARTED } from './use-sp-url';
 
 /** Every plain sentence of the gateway page's text objects and error codes, read now (with the host now in use). */
 function allTexts(): string[] {
@@ -87,17 +86,5 @@ describe('the server named in the gateway page texts', () => {
   it('an argument passed into a text keeps its own "support" (an email)', () => {
     setAsHost('https://as.example-company.com');
     expect(T.connectedAs('Ann', 'tell support@example.com')).toBe('Connected as Ann (tell support@example.com). You are signed in.');
-  });
-});
-
-describe('"Create Account" on the sign-in page', () => {
-  it('opens suveren.ai\'s sign-up as before on the hosted server, and before the gateway reported one', () => {
-    for (const url of ['', 'https://suveren.ai', 'https://www.suveren.ai/', 'not a url']) expect(getStartedHref(url)).toBe(HOSTED_GET_STARTED);
-    expect(HOSTED_GET_STARTED).toBe('https://www.suveren.ai/get-started');
-  });
-
-  it('opens the same page on the company\'s own server', () => {
-    expect(getStartedHref('https://as.example-company.com/')).toBe('https://as.example-company.com/get-started');
-    expect(getStartedHref('http://localhost:4100')).toBe('http://localhost:4100/get-started');
   });
 });

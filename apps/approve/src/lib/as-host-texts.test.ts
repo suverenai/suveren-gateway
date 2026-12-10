@@ -57,5 +57,14 @@ describe('the server named in the phone app texts', () => {
     expect(errorText('fork')).toBe('Your list of devices does not match what as.example-company.com holds. Nothing was decided. Contact your administrator.');
     expect(P.noticeRotated('Ann')).toBe('Ann replaced your master code. The old code no longer works. If this was not you, contact your administrator.');
   });
-});
 
+  it('a code from another server: on suveren.ai as before; on an own server it names this app\'s server', async () => {
+    vi.stubEnv('VITE_AS_URL', 'https://www.suveren.ai');
+    await import('./config');
+    expect((await import('../texts')).errorText('qr_other_server')).toBe('This code is for another suveren.ai than this app uses. Nothing changed.');
+    vi.resetModules();
+    vi.stubEnv('VITE_AS_URL', 'https://as.example-company.com');
+    await import('./config');
+    expect((await import('../texts')).errorText('qr_other_server')).toBe('This code is for another server, not as.example-company.com. Nothing changed.');
+  });
+});
