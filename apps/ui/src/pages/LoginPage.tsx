@@ -8,6 +8,7 @@ import { HumanOnlyNote } from '../components/HumanOnlyNote';
 import { isAutomatedBrowser, AUTOMATION_REFUSAL } from '@suveren/approval-card/lib/automation';
 import { DifferentAccountError, type DifferentAccountSummary } from '../lib/sp-client';
 import { deviceClient } from '../lib/device-client';
+import { hostText, DEFAULT_AS_HOST } from '@suveren/approval-card/lib/as-host';
 
 /** The sign-in dialog's text when the gateway holds another account's data (approved wording). */
 export function differentAccountText(storedLogins: number, passwordSet: boolean): string {
@@ -19,7 +20,9 @@ export function differentAccountText(storedLogins: number, passwordSet: boolean)
 
 export function LoginPage() {
   const [apiKey, setApiKey] = useState('');
-  const { login, isLoading, error, clearError } = useAuth();
+  const { login, isLoading, error, clearError, asHost } = useAuth();
+  // A company's own Authority Server has no public sign-up: the person gets an account from their administrator.
+  const ownServer = asHost !== undefined && asHost !== DEFAULT_AS_HOST;
   const [wipeWarning, setWipeWarning] = useState<DifferentAccountSummary | null>(null);
   const [passwordSet, setPasswordSet] = useState<boolean | null>(null);
   useEffect(() => {
@@ -100,7 +103,7 @@ export function LoginPage() {
                 disabled={isLoading}
                 style={{ padding: '0.75rem' }}
               />
-              <div className="form-hint">From your Suveren account.</div>
+              <div className="form-hint">{hostText('From your Suveren account.')}</div>
             </div>
 
             <button
@@ -117,6 +120,11 @@ export function LoginPage() {
             <div className="login-divider">New here?</div>
 
             <div style={{ textAlign: 'center', marginBottom: '2.5rem' }}>
+              {ownServer ? (
+                <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginBottom: 0, lineHeight: 1.5 }}>
+                  {hostText('Create an account on Suveren, then come back to sign in.')}
+                </p>
+              ) : (<>
               <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginBottom: '1rem', lineHeight: 1.5 }}>
                 Create an account on Suveren,<br />then come back to sign in.
               </p>
@@ -129,6 +137,7 @@ export function LoginPage() {
               >
                 Create Account
               </a>
+              </>)}
             </div>
 
             <div style={{ paddingTop: '1.75rem', borderTop: '1px solid var(--border)' }}>
@@ -137,7 +146,9 @@ export function LoginPage() {
               </div>
               <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.8 }}>
                 {[
-                  <>Create an account at <a href="https://www.suveren.ai/get-started" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>Suveren</a></>,
+                  ownServer
+                    ? hostText('Create an account at Suveren')
+                    : <>Create an account at <a href="https://www.suveren.ai/get-started" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>Suveren</a></>,
                   'Join or create a team to get domain authority',
                   'Sign in here with your API key to start giving mandates',
                 ].map((text, i) => (
