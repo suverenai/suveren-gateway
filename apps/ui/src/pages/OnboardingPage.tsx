@@ -7,6 +7,7 @@ import { JoinMemberHost } from '../components/device/JoinHosts';
 import { useDeviceChain } from '../lib/use-device-chain';
 import { S13 } from '@suveren/approval-card/mandate-screens';
 import { shouldRestoreWaitingState, shouldLeaveOnboardingForTeam, declinedGroupName, type OnboardingScreen } from '../lib/onboarding-view';
+import { GROW_TEXT } from '../lib/grow-texts';
 
 /**
  * Join / create a team — work-plan "Added 2026-10-11 — an account is
@@ -63,6 +64,15 @@ export function OnboardingPage() {
   const [declinedFor, setDeclinedFor] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  // Option B: whether creating a team keeps the mandates is the Authority Server's answer, read once up front so the
+  // choose screen says the right thing. Without an answer the screen keeps today's text.
+  const [growsInPlace, setGrowsInPlace] = useState(false);
+  useEffect(() => {
+    let live = true;
+    spClient.getCreatePreview().then(p => { if (live) setGrowsInPlace(p.growsInPlace === true); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
 
   // Reloading the page restores the waiting state from backend truth
   // (pendingRequest), not anything stored locally.
@@ -199,9 +209,11 @@ export function OnboardingPage() {
             <>
               <div style={{ textAlign: 'center', marginBottom: '2.5rem' }}>
                 <h2 style={{ fontSize: '1.5rem', marginBottom: '0.5rem' }}>Join or create a team</h2>
-                <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+                <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', lineHeight: 1.6 }} data-testid="onboarding-intro">
+                  {growsInPlace ? GROW_TEXT.intro : <>
                   An account is Personal or in one team — never both. Joining or creating a team moves your
                   account: your personal mandates end (kept in your history).
+                  </>}
                 </p>
               </div>
 
@@ -229,7 +241,7 @@ export function OnboardingPage() {
               <div className="card">
                 <h4 style={{ fontSize: '0.95rem', marginBottom: '0.25rem' }}>Create a new team</h4>
                 <p style={{ fontSize: '0.825rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
-                  Start a new team and invite members.
+                  {growsInPlace ? GROW_TEXT.createLine : 'Start a new team and invite members.'}
                 </p>
                 <button className="btn btn-secondary" onClick={openCreate} disabled={loading}>Create a team</button>
               </div>
@@ -320,15 +332,22 @@ export function OnboardingPage() {
                   autoFocus
                 />
               </div>
-              {createPreview && (
-                <div className="alert alert-info" style={{ color: 'white' }}>
+              {createPreview && createPreview.growsInPlace === true && (
+                <div className="alert alert-info" data-testid="grow-kept">
+                  <p style={{ margin: 0 }}>{GROW_TEXT.createKept(createPreview.keptMandates?.length ?? 0)}</p>
+                  {(createPreview.keptMandates?.length ?? 0) > 0 && <p style={{ margin: '0.5rem 0 0' }}>{GROW_TEXT.createColleagues}</p>}
+                  {(createPreview.signAgain ?? 0) > 0 && <p style={{ margin: '0.5rem 0 0' }} data-testid="grow-sign-again">{GROW_TEXT.createSignAgain(createPreview.signAgain ?? 0)}</p>}
+                </div>
+              )}
+              {createPreview && createPreview.growsInPlace !== true && (
+                <div className="alert alert-info">
                   Your account moves to the new team. Your {pluralMandates(createPreview.personalMandates.length)} end
                   (kept in your history).
                 </div>
               )}
               <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1rem' }}>
                 <button className="btn btn-primary" onClick={handleCreate} disabled={loading || !groupName.trim()}>
-                  {loading ? 'Creating…' : 'Create team and move my account'}
+                  {loading ? 'Creating…' : createPreview?.growsInPlace === true ? GROW_TEXT.createButton : 'Create team and move my account'}
                 </button>
                 <button className="btn btn-ghost" onClick={resetToChoose} disabled={loading}>Cancel</button>
               </div>
