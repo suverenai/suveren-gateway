@@ -114,7 +114,7 @@ Still true against v0.8 where v0.8 kept the rule:
 - *Ticket Verification* — the redacted public ticket page presents a "valid" indicator the specification forbids on a redacted view; v0.8's projection is the remedy and is not served yet.
 - *Mandate Payload* — no signing-key rotation. *Validation Steps* — on the review path the Gateway re-checks the manifest's disabled tools and blocked arguments and the device decisions before the ticket request (`apps/mcp-server/src/tools/commitments.ts:275-330`), but does not re-run its local bounds and scope verification.
 - *Read Authorization* — per-correspondent overrides not built; post-fetch age enforcement omitted for list/search tools; NFKC normalization absent on the read side; the mail container control is a denylist.
-- *Content Binding* — displayed-must-be-bound: a blind-copy recipient is displayed and not bound; the v1 `jcs` content hash includes the Gateway's own `_`-prefixed fields when present.
+- *Content Binding* — displayed-must-be-bound: a blind-copy recipient is refused when the tool's content is sealed (`apps/mcp-server/src/lib/sealed-args.ts`); the v1 `jcs` content hash includes the Gateway's own `_`-prefixed fields when present.
 - *Gatekeeper custody* — no owner deletion after the retention floor. *Multi-Owner Coverage Rule* — coverage is checked per record, not as the union of live mandates, and not against identical approval conditions. The enforcement-class annotations — not implemented.
 
 ## The three specification-led surfaces of v0.8

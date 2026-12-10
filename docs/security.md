@@ -61,12 +61,9 @@ The SP receives and stores:
 - **Attestation** — signed blob with all hashes
 - **Execution receipts** — amount, action, cumulative state per tool call
 
-### What the SP never sees
+### What the Authority Server never sees
 
-- **Context content** — `currency: USD`, `action_type: charge`, `target_env: staging.acme.internal`
-- **Gate content plaintext** — the human's problem statement, objective, tradeoff assessment
-- **Tool call details** — what specific tool was called, what arguments were passed (beyond amount/action)
-- **Agent conversation** — what the agent discussed with the human before the call
+For each action the Authority Server gets the tool's name, its action type, the values your limits check and fingerprints. It never gets what the AI wrote: that stays on your computer, or travels encrypted to the people who approve it. Read-only calls are not reported at all.
 
 ### What stays local (MCP server)
 
