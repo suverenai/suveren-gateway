@@ -17,6 +17,8 @@ import { ShellSkeleton } from './NextPageSkeleton';
 import { checkModesOf, passwordChoiceOf } from '../../lib/check-modes';
 import { isMacBrowser, touchIdNoticeOf } from '../../lib/touch-id-notice';
 import { PasswordField, usePasswordInput } from './PasswordField';
+import { TestServerNote } from './TestServerNote';
+import { useSpUrl } from '../../lib/use-sp-url';
 
 export interface SetupScreenProps {
   state: SetupState;
@@ -38,6 +40,8 @@ export interface SetupScreenProps {
   touchForCheckKey?: boolean;
   /** A Mac whose Touch ID program is missing or damaged (lib/touch-id-notice.ts): said on every set-up screen but the master code. */
   helperNotice?: string | null;
+  /** The Authority Server's address as the gateway reports it: the Connect screen says when it is Suveren's test server. */
+  asUrl?: string;
 }
 
 /** DEC-91: Connect, the master code with its tick and the one condition on one screen, Connected. No name screen. */
@@ -83,6 +87,7 @@ export function SetupScreen(p: SetupScreenProps) {
           {p.helperNotice && <Notice kind="error">{p.helperNotice}</Notice>}
           <p>{T.connectWhy}</p>
           <p>{T.connectHow}</p>
+          <TestServerNote asUrl={p.asUrl} />
           {st.error && <Notice kind="error">{st.error}</Notice>}
           <button className="btn btn-primary btn-full btn-lg" onClick={p.onConnect} disabled={st.busy}>{T.connectButton}</button>
           <button className="btn btn-ghost btn-full" onClick={p.onCancel}>{T.connectCancel}</button>
@@ -143,6 +148,7 @@ export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) 
   // An Apple silicon Mac without Touch ID right now: offered, never begun by itself.
   const passwordChoice = useRef(false);
   const [helperNotice, setHelperNotice] = useState<string | null>(null);
+  const spUrl = useSpUrl();
   const driver = useMemo(() => new SetupDriver({ client, open: url => { window.open(url, '_blank', 'noopener'); }, passwordCheck: () => passwordCheck.current, passwordChoice: () => passwordChoice.current, wantCheckKey: () => wantCheckKey.current }), [client]);
   const state = useDriver(driver);
 
@@ -186,6 +192,7 @@ export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) 
     <SetupScreen
       state={state}
       code={driver.recoveryCode()}
+      asUrl={spUrl}
       onBegin={pw => void driver.begin(pw)}
       onChoosePassword={() => driver.choosePassword()}
       onConnect={() => void driver.connect()}
