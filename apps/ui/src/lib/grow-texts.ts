@@ -35,11 +35,11 @@ export const GROW_TEXT = {
   // G9 (b) — also shown to the mandate's owner on the Team page
   signAgainTag: 'Older rules',
   signAgainLine: 'Sign it again so its limits are fixed in the mandate.',
-  // Not in the approved list: the title of a member's own list (G9's context). Owner to confirm.
+  // Approved 2026-12-10: the title of a member's own list (G9's context).
   ownSignAgainTitle: 'Your mandates to sign again',
   // G10 (owner's choice)
   end: 'End mandate',
-  // Not in the approved list: the button while ending, and the confirm dialog. Owner to confirm.
+  // Approved 2026-12-10: the button while ending, and the confirm dialog.
   ending: 'Ending…',
   endConfirm: 'End this mandate? This cannot be undone. It stays in the history.',
   hide: 'I have checked them',
