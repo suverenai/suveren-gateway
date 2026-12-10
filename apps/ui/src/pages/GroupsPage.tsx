@@ -8,6 +8,8 @@ import { TeamChangesHost } from '../components/device/TeamChangesHost';
 import { useDeviceChain } from '../lib/use-device-chain';
 import { ObTypeLine, ObFold, useFoldAccordion } from '@suveren/approval-card/components/ObjectCard';
 import { TEAM_INVITE, teamInviteCodeOf } from '../lib/team-invite';
+import { EarlierRulesNotice } from '../components/EarlierRulesNotice';
+import { GROW_TEXT } from '../lib/grow-texts';
 
 interface GroupDetail {
   id: string;
@@ -42,6 +44,15 @@ export function GroupsPage() {
   const [spUrl, setSpUrl] = useState('');
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  // Option B: on a solo account, whether creating a team keeps the mandates (the Authority Server's answer).
+  const [growsInPlace, setGrowsInPlace] = useState(false);
+  useEffect(() => {
+    if (activeTeam) return;
+    let live = true;
+    spClient.getCreatePreview().then(p => { if (live) setGrowsInPlace(p.growsInPlace === true); }).catch(() => {});
+    return () => { live = false; };
+  }, [activeTeam?.id]);
 
   // Fetch SP base URL once so we can build "Manage in your Service Provider" links.
   useEffect(() => {
@@ -86,6 +97,8 @@ export function GroupsPage() {
     activeTeam?.isAdmin === true &&
     adminMembers.length <= 1 &&
     adminMembers.some(m => m.id === user?.id);
+
+  const isTeamAdmin = activeTeam?.isAdmin === true;
 
   const teamName = activeTeam?.name ?? '';
   const confirmReady = confirmText.trim() === teamName && !loading;
@@ -155,7 +168,7 @@ export function GroupsPage() {
             </TileList>
           )}
 
-          {inviteCode && activeTeam.isAdmin === true && (
+          {inviteCode && isTeamAdmin && (
             <div className="ob-part su-row" data-testid="team-invite-code">
               <div>
                 <h3 className="ob-title">{TEAM_INVITE.label}</h3>
@@ -167,6 +180,9 @@ export function GroupsPage() {
               </div>
             </div>
           )}
+
+          {/* Option B: mandates signed before the team grew from a Personal workspace, or before this admin took over. */}
+          <EarlierRulesNotice teamId={activeTeam.id} />
 
           {/* DEC-73: the admin of a team with device keys compares identity codes with each person who asks to join, then adds them with Touch ID. */}
           {deviceChain && activeTeam.isAdmin === true && (
@@ -231,9 +247,11 @@ export function GroupsPage() {
         <article className="ob-card su-card">
           <ObTypeLine tag="TEAM" parts={[<span className="ob-st">Personal</span>]} />
           <h2 className="ob-title is-h3">You are working solo.</h2>
-          <p className="ob-one">
+          <p className="ob-one" data-testid="solo-text">
+            {growsInPlace ? GROW_TEXT.soloText : <>
             Every mandate you create here is in your personal context. An account is Personal or in
             one team — joining or creating a team moves it.
+            </>}
           </p>
           <div className="ob-btns">
             <button className="ob-btn is-solid" onClick={() => navigate('/onboarding')}>
