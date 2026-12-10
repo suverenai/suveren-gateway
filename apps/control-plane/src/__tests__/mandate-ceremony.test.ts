@@ -28,11 +28,14 @@ const LIMITS = {
   quote_daily_max: 10, send_daily_max: 10, order_daily_max: 0, setup_daily_max: 0,
 };
 
-function fakeAs(opts: { approvers?: string[]; grantors?: string[] | 'all'; attestStatus?: number; attestBody?: unknown; delegationIn?: string[] } = {}) {
+function fakeAs(opts: { approvers?: string[]; grantors?: string[] | 'all'; attestStatus?: number; attestBody?: unknown; delegationIn?: string[]; teamOnly?: { activeTeam: string | null } } = {}) {
   const calls: Array<{ method: string; path: string; body?: any }> = [];
   const profiles = [SALES, DELEGATION, REPORTING, { ...SALES, id: SALES.id.replace('@0.4', '@0.2'), version: '0.2' }];
   const as: CeremonyDeps['as'] = async (method, path, body) => {
     calls.push({ method, path, body });
+    // A team-only (self-hosted) Authority Server: no Personal workspace, the account is in the company team.
+    if (opts.teamOnly && path === '/api/groups') return { status: 200, body: { groups: [{ id: 'g_team', name: 'Sales Vienna', isPersonal: false }] } };
+    if (opts.teamOnly && path === '/api/groups/me') return { status: 200, body: { group: opts.teamOnly.activeTeam ? { id: opts.teamOnly.activeTeam } : null } };
     if (path === '/api/groups') return { status: 200, body: { groups: [
       { id: 'g_personal', name: 'Anna', isPersonal: true },
       { id: 'g_team', name: 'Sales Vienna', isPersonal: false },
@@ -508,5 +511,41 @@ describe('device keys (step 13): a gateway without a device chain creates mandat
     await createMandate({ ...REQ, replaces: 'authz_old' }, deps(e.as, { grants: inactive }).d);
     expect(e.calls).toEqual(c.calls);
     expect(e.calls.some((x) => x.path === '/api/authorizations/authz_old/revoke')).toBe(true);
+  });
+});
+
+describe('team only (a self-hosted Authority Server gives no account a Personal workspace)', () => {
+  it('no team named: the mandate goes to the account\'s team, as a team mandate', async () => {
+    const { as, calls } = fakeAs({ approvers: ['u_anna'], teamOnly: { activeTeam: 'g_team' } });
+    await createMandate(REQ, deps(as).d);
+    const attest = calls.find((c) => c.path === '/api/as/mandate')!.body;
+    expect(attest).toMatchObject({ group_id: 'g_team', domain: 'u_anna' });
+    // The team's rights were checked, as for any team mandate.
+    expect(calls.some((c) => c.path.includes('/profile-config/'))).toBe(true);
+  });
+
+  it('a Setup-profile request with no Setup mandate yet also goes to the team', async () => {
+    const { as, calls } = fakeAs({ approvers: ['u_anna'], teamOnly: { activeTeam: 'g_team' } });
+    await createMandate({ ...REQ, workspaceOf: 'delegation' }, deps(as).d);
+    expect(calls.find((c) => c.path === '/api/as/mandate')!.body).toMatchObject({ group_id: 'g_team' });
+  });
+
+  it('team "personal": refused, naming the team; nothing created', async () => {
+    const { as, calls } = fakeAs({ approvers: ['u_anna'], teamOnly: { activeTeam: 'g_team' } });
+    await expect(planMandate({ ...REQ, team: 'personal' }, deps(as).d)).rejects.toThrow('There is no personal workspace here. Leave out `team` and the mandate goes to "Sales Vienna".');
+    expect(calls.some((c) => c.path === '/api/as/mandate')).toBe(false);
+  });
+
+  it('an account in no team: refused, nothing created', async () => {
+    const { as, calls } = fakeAs({ approvers: ['u_anna'], teamOnly: { activeTeam: null } });
+    await expect(planMandate(REQ, deps(as).d)).rejects.toThrow('No workspace found for this account. Ask its administrator to add it to the team.');
+    expect(calls.some((c) => c.path === '/api/as/mandate')).toBe(false);
+  });
+
+  it('hosted twin: with a Personal workspace nothing changes and the active team is never asked for', async () => {
+    const { as, calls } = fakeAs({ approvers: ['u_anna'] });
+    await createMandate(REQ, deps(as).d);
+    expect(calls.find((c) => c.path === '/api/as/mandate')!.body).toMatchObject({ group_id: 'g_personal', domain: 'owner' });
+    expect(calls.some((c) => c.path === '/api/groups/me')).toBe(false);
   });
 });

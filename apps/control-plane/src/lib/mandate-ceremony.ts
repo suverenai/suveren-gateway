@@ -258,6 +258,16 @@ async function delegationWorkspace<G extends { id: string; name: string; isPerso
   refuse(`Setup mandates exist in several workspaces (${names}): say which in \`team\` — a team's name, or "personal".`);
 }
 
+/** A team-only account in no team (approved wording, 2026-12-10). */
+const NO_TEAM_YET = 'No workspace found for this account. Ask its administrator to add it to the team.';
+
+/** The account's active team (`GET /api/groups/me`), as an entry of `groups`; undefined when it has none. */
+async function activeTeamOf<G extends { id: string }>(deps: CeremonyDeps, groups: G[]): Promise<G | undefined> {
+  const me = await deps.as('GET', '/api/groups/me');
+  const id = me.status === 200 ? (me.body?.group as { id?: unknown } | null | undefined)?.id : undefined;
+  return typeof id === 'string' ? groups.find(g => g.id === id) : undefined;
+}
+
 /** The workspace, the profile and the person's right to give it — everything before limits and scope. */
 async function resolveWorkspaceAndRight(req: Pick<MandateRequest, 'team' | 'profile' | 'workspaceOf'>, deps: CeremonyDeps) {
   const user = deps.user;
@@ -269,12 +279,22 @@ async function resolveWorkspaceAndRight(req: Pick<MandateRequest, 'team' | 'prof
   // requests to a queue the person is not looking at (found 2026-10-05).
   const groupsRes = await deps.as('GET', '/api/groups');
   const groups = (groupsRes.body?.groups ?? []) as Array<{ id: string; name: string; isPersonal?: boolean; allowLazyEnable?: boolean }>;
+  // A team-only Authority Server (self-hosted) gives an account no personal workspace: there, "personal" or "no
+  // workspace named" means the account's active team. An account that has a personal workspace (every hosted one)
+  // never reaches this.
+  const teamOnly = groupsRes.status === 200 && Array.isArray(groupsRes.body?.groups) && !groups.some(g => g.isPersonal);
+  const activeTeam = teamOnly ? await activeTeamOf(deps, groups) : undefined;
+  if (teamOnly && req.team === 'personal') {
+    refuse(activeTeam
+      ? `There is no personal workspace here. Leave out \`team\` and the mandate goes to "${activeTeam.name}".`
+      : NO_TEAM_YET);
+  }
   const group = req.team === 'personal'
     ? groups.find(g => g.isPersonal)
     : req.team
       ? groups.find(g => !g.isPersonal && (g.id === req.team || g.name === req.team))
-      : await delegationWorkspace(deps, groups, req.workspaceOf);
-  if (!group) refuse(req.team && req.team !== 'personal' ? `You are not a member of a team "${req.team}".` : 'No personal workspace found.');
+      : (await delegationWorkspace(deps, groups, req.workspaceOf)) ?? activeTeam;
+  if (!group) refuse(req.team && req.team !== 'personal' ? `You are not a member of a team "${req.team}".` : teamOnly ? NO_TEAM_YET : 'No personal workspace found.');
   const isPersonal = !!group.isPersonal;
 
   const profile = await resolveProfile(deps.as, req.profile);
