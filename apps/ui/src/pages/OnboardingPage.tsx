@@ -340,7 +340,7 @@ export function OnboardingPage() {
                 </div>
               )}
               {createPreview && createPreview.growsInPlace !== true && (
-                <div className="alert alert-info" style={{ color: 'white' }}>
+                <div className="alert alert-info">
                   Your account moves to the new team. Your {pluralMandates(createPreview.personalMandates.length)} end
                   (kept in your history).
                 </div>

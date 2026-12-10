@@ -34,7 +34,7 @@ export function EarlierRulesNotice({ teamId }: { teamId: string }) {
   if (!showAdmin && !showOwn) return null;
 
   const end = async (id: string) => {
-    if (!confirm('End this mandate? This cannot be undone. It stays in the history.')) return;
+    if (!confirm(GROW_TEXT.endConfirm)) return;
     setBusy(id);
     setError('');
     try {

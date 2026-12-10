@@ -98,9 +98,7 @@ export function GroupsPage() {
     adminMembers.length <= 1 &&
     adminMembers.some(m => m.id === user?.id);
 
-  // GET /api/groups/me carries `createdBy` (the admin) but no `isAdmin`, so `activeTeam.isAdmin` is never true when the
-  // team came from there; the Team page reads the admin from `createdBy` as well.
-  const isTeamAdmin = activeTeam?.isAdmin === true || (!!activeTeam?.createdBy && activeTeam.createdBy === user?.id);
+  const isTeamAdmin = activeTeam?.isAdmin === true;
 
   const teamName = activeTeam?.name ?? '';
   const confirmReady = confirmText.trim() === teamName && !loading;

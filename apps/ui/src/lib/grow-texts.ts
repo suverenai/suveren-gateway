@@ -3,42 +3,48 @@
  * place — their mandates stay. Shown ONLY when the Authority Server says so (`growsInPlace` on the create preview,
  * the earlier-rules answer); an Authority Server without it keeps today's texts.
  *
- * DRAFT — every text here waits for the owner's approval before merge. The options are in
- * HAP/temp/open-items-2026-12-10/grow-personal-design.md (ids G1–G11); the first option is used.
+ * Approved by the owner 2026-12-10 (ids G1–G11, A3 in HAP/temp/open-items-2026-12-10/grow-personal-design.md):
+ * option (b) word for word, except G6 (a) and G10 "End mandate" / "I have checked them". Only the singular forms
+ * ("1 mandate keeps") are adapted for a count of one.
  */
-const s = (n: number) => (n === 1 ? '' : 's');
+const one = (n: number) => n === 1;
 
 export const GROW_TEXT = {
-  // G1 DRAFT
-  intro: 'Create a team from your workspace and your mandates stay. Join someone else\'s team and your mandates end (kept in your history).',
-  // G2 DRAFT
-  createLine: 'Your workspace becomes a team you run. Invite colleagues with a code.',
-  // G3 DRAFT
+  // G1 (b)
+  intro: 'Creating a team keeps your mandates. Joining another team ends them (kept in your history).',
+  // G2 (b)
+  createLine: 'Turn your workspace into a team and invite colleagues.',
+  // G3 (b)
   createKept: (n: number) =>
-    `Your workspace becomes this team and you are its admin. Your ${n} mandate${s(n)} stay as you signed ${n === 1 ? 'it' : 'them'}. New mandates follow the team settings you set.`,
-  // G4 DRAFT
-  createColleagues: 'A colleague who joins does not see requests under these mandates.',
-  // G5 DRAFT
+    `Nothing ends. Your ${n} mandate${one(n) ? ' keeps' : 's keep'} working as signed. New mandates need team settings, which you set as admin.`,
+  // G4 (b)
+  createColleagues: 'Requests under your current mandates stay yours: colleagues do not see them.',
+  // G5 (b)
   createSignAgain: (n: number) =>
-    `${n} of them use${n === 1 ? 's' : ''} an older protocol version. Sign ${n === 1 ? 'it' : 'them'} again in the team so ${n === 1 ? 'its' : 'their'} limits are fixed.`,
-  // G6 DRAFT
+    one(n)
+      ? '1 mandate follows older rules. Sign it again so the team settings apply to it clearly.'
+      : `${n} mandates follow older rules. Sign them again so the team settings apply to them clearly.`,
+  // G6 (a)
   createButton: 'Create team',
-  // G7 DRAFT
-  grownTitle: 'Mandates from before the team',
-  grownBody: 'These were signed before your workspace became a team. They keep their terms. A colleague does not see their requests. End any you no longer want.',
-  // G8 DRAFT
-  handoverTitle: 'You are now the admin: check these mandates',
-  handoverBody: 'They were signed before you took over and keep their terms. You can end any of them.',
-  // G9 DRAFT (also shown to the mandate's owner on the Team page)
-  signAgainTag: 'Sign again',
-  signAgainLine: 'Older protocol version: it reads the team settings when it is used, so it may now need a team approver.',
+  // G7 (b)
+  grownTitle: 'Signed before the team',
+  grownBody: 'They keep working as signed. Review them and end what you no longer need.',
+  // G8 (b)
+  handoverTitle: 'Mandates from before you were admin',
+  handoverBody: 'Review each one. Ending one is final; it stays in history.',
+  // G9 (b) — also shown to the mandate's owner on the Team page
+  signAgainTag: 'Older rules',
+  signAgainLine: 'Sign it again so its limits are fixed in the mandate.',
+  // Not in the approved list: the title of a member's own list (G9's context). Owner to confirm.
   ownSignAgainTitle: 'Your mandates to sign again',
-  // G10 DRAFT
-  end: 'End',
+  // G10 (owner's choice)
+  end: 'End mandate',
+  // Not in the approved list: the button while ending, and the confirm dialog. Owner to confirm.
   ending: 'Ending…',
-  hide: 'Done, hide this',
-  // G11 DRAFT
-  soloText: 'Every mandate you create here is in your personal workspace. Create a team and your workspace becomes the team, mandates included. Join another team and your mandates end.',
-  // A3 DRAFT — the revocation reason kept in the mandate's history
-  endReason: 'Ended by the team admin after a review of earlier mandates',
+  endConfirm: 'End this mandate? This cannot be undone. It stays in the history.',
+  hide: 'I have checked them',
+  // G11 (b)
+  soloText: 'You work alone here. Create a team to bring colleagues in (your mandates stay), or join one (your mandates end).',
+  // A3 (b) — the revocation reason kept in the mandate's history
+  endReason: "Ended in the admin's review",
 } as const;

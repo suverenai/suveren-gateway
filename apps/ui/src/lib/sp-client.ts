@@ -1324,8 +1324,13 @@ class SPClient {
     const res = await this.fetch('/api/groups/me');
     if (!res.ok) return { group: null, membership: null, pendingRequest: null };
     const data = await res.json();
+    // `isAdmin`: the Authority Server's answer (added 2026-12-10). An older Authority Server omits it; the same fact
+    // is then `createdBy` (the admin) against this account's membership. Every admin view reads activeTeam.isAdmin.
+    const group = data.group
+      ? { ...data.group, isAdmin: typeof data.group.isAdmin === 'boolean' ? data.group.isAdmin : (!!data.group.createdBy && data.group.createdBy === data.membership?.userId) }
+      : null;
     return {
-      group: data.group ?? null,
+      group,
       membership: data.membership ?? null,
       pendingRequest: data.pendingRequest ?? null,
     };
