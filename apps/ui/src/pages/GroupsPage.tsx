@@ -8,6 +8,7 @@ import { TeamChangesHost } from '../components/device/TeamChangesHost';
 import { useDeviceChain } from '../lib/use-device-chain';
 import { ObTypeLine, ObFold, useFoldAccordion } from '@suveren/approval-card/components/ObjectCard';
 import { TEAM_INVITE, teamInviteCodeOf } from '../lib/team-invite';
+import { TEAM_ONLY_NO_TEAM, groupsView, hasPersonalWorkspace, offerLeave } from '../lib/team-only';
 
 interface GroupDetail {
   id: string;
@@ -42,6 +43,9 @@ export function GroupsPage() {
   const [spUrl, setSpUrl] = useState('');
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  // false = the Authority Server answered that this account has no Personal workspace (team only, self-hosted):
+  // there is nothing to go back to, so leaving is not offered (its administrator removes the account instead).
+  const [hasPersonal, setHasPersonal] = useState<boolean | null>(null);
 
   // Fetch SP base URL once so we can build "Manage in your Service Provider" links.
   useEffect(() => {
@@ -49,6 +53,14 @@ export function GroupsPage() {
       if (typeof data.spUrl === 'string') setSpUrl(data.spUrl);
     }).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    let live = true;
+    spClient.getGroups()
+      .then(groups => { if (live) setHasPersonal(hasPersonalWorkspace(groups)); })
+      .catch(() => { /* unknown: keep showing Leave, as before */ });
+    return () => { live = false; };
+  }, [activeTeam]);
 
   useEffect(() => {
     if (!activeTeam) { setGroupDetail(null); setInviteCode(null); return; }
@@ -178,6 +190,7 @@ export function GroupsPage() {
             <TeamChangesHost teamId={activeTeam.id} teamName={activeTeam.name} onChanged={() => { void refreshGroups(); }} />
           )}
 
+          {offerLeave(hasPersonal) && (
           <ObFold
             title="Leave team"
             summary={isSoleAdmin ? 'you are the only admin' : 'revokes your mandates in this team'}
@@ -218,6 +231,7 @@ export function GroupsPage() {
               </>
             )}
           </ObFold>
+          )}
 
           {manageHref && (
             <div className="ob-btns">
@@ -226,6 +240,12 @@ export function GroupsPage() {
               </a>
             </div>
           )}
+        </article>
+      ) : groupsView(activeTeam, hasPersonal) === 'team-only-no-team' ? (
+        // A team-only Authority Server (self-hosted) and an account in no team: its administrator removed it. There is
+        // no Personal workspace and no team to join or create here.
+        <article className="ob-card su-card" data-testid="team-only-no-team">
+          <p className="ob-one">{TEAM_ONLY_NO_TEAM}</p>
         </article>
       ) : (
         <article className="ob-card su-card">
