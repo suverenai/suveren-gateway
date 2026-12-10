@@ -45,6 +45,9 @@ const T_BASE = liveTexts({
   connectWhy: 'This gateway is not yet connected to your account. This step connects it. You do it once on every computer.', // 106
   connectHow: 'The button opens suveren.ai in your browser. Enter your email there and open the link we send you. Then press Connect there and come back to this page.', // 53 (approved 2026-11-30, B5)
   connectButton: 'Connect', // 54
+  // Shown only while the gateway uses the hosted Authority Server (isHostedAs); never sent to the AI. Approved 2026-12-10 (B1, B2).
+  testServerNote: 'This gateway uses Suveren\'s test server. It is for trying Suveren out, not for real work. For real work, your company runs its own server.', // B1
+  testServerCardNote: 'This is Suveren\'s test server. It is for testing only. Your IT can set your company\'s own server instead.', // B2
   connectBadStart: 'Connect does not work with the way this gateway was started. Ask whoever set it up.', // 56
   connectWaiting: 'Finish in the browser window that just opened. This page goes on by itself.', // 57
   connectCancel: 'Cancel', // 58

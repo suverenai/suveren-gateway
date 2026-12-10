@@ -10,6 +10,8 @@ import { DeviceScreen, Notice } from './DeviceScreen';
 import { PasswordScreen } from './PasswordScreen';
 import { UnlockSkeleton } from './UnlockScreen';
 import { ConnectWaiting } from './ConnectWaiting';
+import { TestServerNote } from './TestServerNote';
+import { useSpUrl } from '../../lib/use-sp-url';
 
 /** `/login?account-key`: the ordinary sign-in, without the move to /start (DEC-93's way back to today's sign-in). */
 export const ACCOUNT_KEY_PARAM = 'account-key';
@@ -31,6 +33,7 @@ export function StartPage() {
   const [st, setSt] = useState<Step>({ step: 'connect', busy: false });
   const token = useRef<string | null>(null);
   const [claim, setClaim] = useState(carriedClaim());
+  const spUrl = useSpUrl();
 
   // Only a gateway that may still start this way shows it; any other goes to the ordinary sign-in.
   useEffect(() => {
@@ -99,6 +102,7 @@ export function StartPage() {
     <DeviceScreen title={DRAFT.startTitle}>
       <p>{DRAFT.startWhy}</p>
       <p>{T.connectHow}</p>
+      <TestServerNote asUrl={spUrl} />
       {(carriedClaim() === '' || !!st.error) && (
         <div className="form-group">
           <label className="form-label" htmlFor="start-setup-code">Setup code</label>
