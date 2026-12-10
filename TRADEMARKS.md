@@ -1,9 +1,9 @@
 # Trademarks and marks
 
-The MIT license in [`LICENSE`](./LICENSE) covers the **software in this
+The Apache License 2.0 in [`LICENSE`](./LICENSE) covers the **software in this
 repository**. It does not license names, logos, or other marks.
 
-Specifically, the MIT grant does **not** cover:
+Specifically, the Apache License 2.0 grant does **not** cover:
 
 - the names **"Suveren"** and **"Human Agency Protocol"**, or the abbreviation
   **"HAP"** as used to refer to that protocol;
@@ -11,7 +11,7 @@ Specifically, the MIT grant does **not** cover:
   those names, including the files under `apps/ui/public/` and
   `apps/ui/src/components/BrandMark.tsx`.
 
-Copying this repository under the MIT license therefore gives you the code —
+Copying this repository under the Apache License 2.0 therefore gives you the code —
 not permission to present your fork or product as Suveren, or as the Human
 Agency Protocol.
 
@@ -21,8 +21,8 @@ Agency Protocol.
   protocol by name — "built on the Human Agency Protocol", "works with the
   Suveren Gateway", "a fork of the Suveren Gateway" — is nominative use and
   needs no permission.
-- **Fork, modify, and redistribute the code**, under the terms of the MIT
-  license.
+- **Fork, modify, and redistribute the code**, under the terms of the Apache
+  License 2.0.
 - **Run the software unmodified**, marks and all, for your own use.
 
 ## What needs permission

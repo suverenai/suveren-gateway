@@ -55,7 +55,7 @@ export function extensionManifest({ mcpPort, version, tokenRequired }: Extension
     description: 'Lets Claude work for you within the limits you set in Suveren.',
     author: { name: 'Suveren', url: 'https://www.suveren.ai' },
     homepage: 'https://www.suveren.ai',
-    license: 'MIT',
+    license: 'Apache-2.0',
     server: {
       type: 'node',
       entry_point: `server/${BRIDGE_NAME}`,

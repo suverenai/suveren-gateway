@@ -317,4 +317,4 @@ Protocol specification: [humanagencyprotocol.org](https://humanagencyprotocol.or
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+Apache-2.0 — see [LICENSE](LICENSE).

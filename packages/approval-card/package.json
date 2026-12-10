@@ -2,6 +2,7 @@
   "name": "@suveren/approval-card",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "The approval card and the browser-side code that decrypts proposal content. Shared by the gateway page (apps/ui) and the phone app (apps/approve). Source-only: the host app's bundler compiles it.",
   "type": "module",
   "main": "./src/index.ts",
