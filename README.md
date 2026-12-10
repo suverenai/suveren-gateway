@@ -145,6 +145,8 @@ For laptops managed by a company's IT: no admin rights, no Node.js and no access
 
 Open *Suveren Gateway* from the Start menu. It opens the gateway page with your setup code already filled in. The MCP server is at `http://localhost:3430`. Other ports or another data folder: `msiexec /i suveren-gateway.msi PORT=3500 MCP_PORT=3530 DATA_DIR="D:\Suveren"`, or the "Gateway settings" page of a double-click install — see the [IT guide](docs/windows-it-guide.md#port-and-data-folder-optional).
 
+By default the gateway connects to Suveren's test server at suveren.ai. It is for testing only. For real work, your company runs its own Authority Server and sets its address: `suveren-gateway config set as-url <url>`.
+
 ### First run
 
 On a new install (npm or the Windows installer) the page leads you through the set-up, once per computer:

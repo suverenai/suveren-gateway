@@ -17,7 +17,7 @@ import { homedir, platform, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildLaunchAgentPlist, buildMacLauncher, buildSystemdUnit, buildWindowsTaskXml, serviceOwnsInstall } from '../lib/autostart-templates.mjs';
-import { DEFAULT_AS_URL, readConfig, writeConfig, validateAsUrl, validateCaFile, validateProxyUrl, validatePinTls, resolveAsUrl, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation, resolveDeviceKeys } from '../lib/config.mjs';
+import { DEFAULT_AS_URL, describeAsUrl, testServerStartNote, readConfig, writeConfig, validateAsUrl, validateCaFile, validateProxyUrl, validatePinTls, resolveAsUrl, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation, resolveDeviceKeys } from '../lib/config.mjs';
 import { unlockWith } from '../lib/unlock-words.mjs';
 import { createInterface } from 'node:readline/promises';
 import { readPairing as readAsPairing, recordTlsPin, formatFingerprint, normalizeFingerprint } from '../lib/as-pairing.mjs';
@@ -379,10 +379,14 @@ async function start(args) {
     console.log(``);
     console.log(`  Logs:  ${LOG_FILE}`);
     console.log(`  Stop:  suveren-gateway stop`);
+    const note = startTestServerNote();
+    if (note) { console.log(``); console.log(note); }
   } else {
     // Foreground — replace this CLI process with server.js's stdio.
     console.log(`Starting suveren-gateway… open http://localhost:${SUVEREN_PORT} once "up" appears below, or run \`suveren-gateway open\` in another terminal. Ctrl+C to stop.`);
     console.log(``);
+    const note = startTestServerNote();
+    if (note) { console.log(note); console.log(``); }
     const child = spawn(process.execPath, [SERVER_ENTRY], {
       stdio: 'inherit',
       env: process.env,
@@ -395,6 +399,11 @@ async function start(args) {
       process.on(sig, () => child.kill(sig));
     }
   }
+}
+
+/** The test-server note for the Authority Server this start uses (flag and env already applied above); none for another server. */
+function startTestServerNote() {
+  try { return testServerStartNote(resolveAsUrl(DATA_DIR)); } catch { return null; }
 }
 
 async function stop() {
@@ -595,7 +604,7 @@ data folder does NOT move existing data. Precedence: IT policy > env var
 (SUVEREN_CP_PORT / SUVEREN_MCP_PORT / SUVEREN_DATA_DIR) > saved > default.
 Stop a gateway started with --detach before changing them.
 Precedence at start: IT policy > --as-url flag > env SUVEREN_AS_URL > saved
-as-url > default (${DEFAULT_AS_URL}).
+as-url > ${describeAsUrl(DEFAULT_AS_URL)}.
 
 A setting your organization's IT has set centrally (Windows registry policy,
 or a policy file — see docs/managed-settings.md) is LOCKED: \`config get\`
@@ -787,7 +796,7 @@ async function config(args) {
     const policyCaFile = readPolicy().policy.caFile;
     const policyProxy = readPolicy().policy.proxy;
     if (!key) {
-      console.log(`as-url:  ${resolveAsUrl(DATA_DIR)}${policySuffix('asUrl')}`);
+      console.log(`as-url:  ${describeAsUrl(resolveAsUrl(DATA_DIR))}${policySuffix('asUrl')}`);
       console.log(`ca-file: ${(policyCaFile ?? saved.caFile) ?? '(not set)'}${policySuffix('caFile')}`);
       console.log(`pin-tls: ${resolvePinTls(DATA_DIR) ? 'on' : 'off'}${policySuffix('pinTls')}`);
       console.log(`proxy:   ${(policyProxy ?? saved.proxyUrl) ?? '(not set)'}${policySuffix('proxy')}`);
@@ -1696,7 +1705,7 @@ Environment:
                       over both (see docs/managed-settings.md).
 
 Authority Server resolution order: --as-url flag > SUVEREN_AS_URL env >
-saved as-url (\`config set as-url\`) > default (${DEFAULT_AS_URL}).
+saved as-url (\`config set as-url\`) > ${describeAsUrl(DEFAULT_AS_URL)}.
 `);
 }
 

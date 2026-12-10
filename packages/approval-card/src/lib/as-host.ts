@@ -28,6 +28,21 @@ export function asHostOf(url: string | undefined | null): string {
   }
 }
 
+/**
+ * Whether an address is the hosted server, Suveren's test server: compared by origin, so only `https://suveren.ai` or
+ * `https://www.suveren.ai` (any path) count. False for none, for one that does not parse, and for any other server
+ * (`http://`, another port, `staging.suveren.ai`, a company's own).
+ */
+export function isHostedAs(url: string | undefined | null): boolean {
+  if (!url) return false;
+  try {
+    const origin = new URL(url).origin;
+    return origin === `https://${DEFAULT_AS_HOST}` || origin === `https://www.${DEFAULT_AS_HOST}`;
+  } catch {
+    return false;
+  }
+}
+
 /** Say which Authority Server this app uses. Without an address (an older gateway) the hosted server's name stays. */
 export function setAsHost(url: string | undefined | null): void {
   host = asHostOf(url);
