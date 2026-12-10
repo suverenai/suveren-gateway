@@ -122,19 +122,15 @@ export function groupSatisfied(group: AtLeastOneGroup, scope: Record<string, unk
 }
 
 /**
- * The action types a bound governs: its `appliesTo`, else — for a cumulative
- * count named `<action>_<window>_max` — that action, else every action type
- * (undefined). The same reading as hap-core's `boundActionTypes` (copied, so this
- * module stays free of the crypto library for the browser bundle; a test pins the
- * two together for every shipped profile).
+ * The action types a bound governs: its `appliesTo`, else every action type
+ * (undefined). Read from the profile only (protocol.md → Bounds Schema, rules 3
+ * and 7): the field name is never read, so a bound is never narrowed or skipped
+ * because of what it is called. The Authority Server reads it the same way
+ * (apps/as/src/lib/bound-selection.ts). `fieldName` is kept so callers need no change.
  */
-export function boundGovernsActions(fieldName: string, def: unknown): readonly string[] | undefined {
-  const d = def as { appliesTo?: unknown; boundType?: { kind?: unknown } } | undefined;
-  if (Array.isArray(d?.appliesTo)) return d!.appliesTo as string[];
-  if (d?.boundType?.kind !== 'cumulative_count') return undefined;
-  const prefix = fieldName.replace(/_(?:daily|monthly|weekly)_max$/, '');
-  if (prefix === fieldName || prefix.startsWith('transaction')) return undefined;
-  return [prefix];
+export function boundGovernsActions(_fieldName: string, def: unknown): readonly string[] | undefined {
+  const d = def as { appliesTo?: unknown } | undefined;
+  return Array.isArray(d?.appliesTo) ? (d!.appliesTo as string[]) : undefined;
 }
 
 /**

@@ -68,9 +68,9 @@ import {
   hasBlockedValue,
   type BoundsSchemaLike,
 } from './read-gate';
-import { getProfile, listProfiles, ContentBindingError, boundActionTypes } from '@hap/core';
+import { getProfile, listProfiles, ContentBindingError } from '@hap/core';
 import { readRefusal } from '@hap/core/refusal';
-import { unmetForAction, atLeastOneExecutionRefusal } from '@hap/core/scope-rules';
+import { unmetForAction, atLeastOneExecutionRefusal, boundGovernsActions } from '@hap/core/scope-rules';
 import { randomUUID } from 'node:crypto';
 import { isSimulationMode, manifestIsSimulated } from './simulation-mode';
 import { getManifest } from './manifest-loader';
@@ -352,10 +352,10 @@ export function wireExecutionContext(
  * Whether a `hideUnlessAuthorized` tool should be listed in `tools/list`,
  * given the COMPLETE authorizations already matched to its profile.
  *
- * Generic by construction — reads the profile's OWN boundsSchema and
- * hap-core's `boundActionTypes` (never a connector or bound-field literal in
- * code), the same helper the Authority Server uses to decide what a
- * cumulative bound counts. A tool without the flag is unaffected: always
+ * Generic by construction — reads the profile's OWN boundsSchema through
+ * `boundGovernsActions` (never a connector or bound-field literal in code),
+ * the same reading the Authority Server uses to decide what a cumulative
+ * bound counts. A tool without the flag is unaffected: always
  * visible once `matchingAuths` is non-empty, exactly as before this existed.
  *
  * "Authorized for display" means: at least one matching mandate sets EVERY
@@ -365,7 +365,7 @@ export function wireExecutionContext(
  */
 /**
  * The cumulative_count bounds of a profile that govern `actionType` (by appliesTo,
- * or all action types when it is absent — see hap-core's boundActionTypes).
+ * or all action types when it is absent — boundGovernsActions; never the field name).
  */
 function countBoundsFor(profileId: string, actionType: string): string[] | null {
   const fields = getProfile(profileId)?.boundsSchema?.fields;
@@ -373,7 +373,7 @@ function countBoundsFor(profileId: string, actionType: string): string[] | null 
   return Object.entries(fields)
     .filter(([, def]) => def.boundType?.kind === 'cumulative_count')
     .filter(([name, def]) => {
-      const applies = boundActionTypes(name, def);
+      const applies = boundGovernsActions(name, def);
       return applies === undefined || applies.includes(actionType);
     })
     .map(([name]) => name);
@@ -418,8 +418,8 @@ export function zeroCappedBound(
  * as no limit.
  *
  * Generic: the bounds come from the profile's own boundsSchema (appliesTo, or
- * the prefix rule of hap-core's boundActionTypes), never from a field, action
- * or profile name written here. Returns null when governed, else the names of
+ * every action type when it is absent), never from a field, action or profile
+ * name. Returns null when governed, else the names of
  * the bounds that could govern the action type in this profile version (empty
  * when this version has none at all).
  */
@@ -444,7 +444,7 @@ export function ungovernedActionType(
       // A per-transaction bound governs only the action types it requires its value for: for those the
       // Authority Server refuses a call without the value, for every other type an absent value is skipped.
       if (def.boundType?.kind === 'per_transaction') return def.boundType.requiredFor?.includes(actionType) === true;
-      const applies = boundActionTypes(name, def);
+      const applies = boundGovernsActions(name, def);
       if (applies !== undefined) return applies.includes(actionType);
       // A count with no stated action types counts every action. A sum with none counts only a call that produces the field
       // it sums: without that value it adds nothing, so it limits nothing for this call.
