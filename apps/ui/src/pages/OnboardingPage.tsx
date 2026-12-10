@@ -333,7 +333,7 @@ export function OnboardingPage() {
                 />
               </div>
               {createPreview && createPreview.growsInPlace === true && (
-                <div className="alert alert-info" style={{ color: 'white' }} data-testid="grow-kept">
+                <div className="alert alert-info" data-testid="grow-kept">
                   <p style={{ margin: 0 }}>{GROW_TEXT.createKept(createPreview.keptMandates?.length ?? 0)}</p>
                   {(createPreview.keptMandates?.length ?? 0) > 0 && <p style={{ margin: '0.5rem 0 0' }}>{GROW_TEXT.createColleagues}</p>}
                   {(createPreview.signAgain ?? 0) > 0 && <p style={{ margin: '0.5rem 0 0' }} data-testid="grow-sign-again">{GROW_TEXT.createSignAgain(createPreview.signAgain ?? 0)}</p>}

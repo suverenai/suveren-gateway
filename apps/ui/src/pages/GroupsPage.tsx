@@ -98,6 +98,10 @@ export function GroupsPage() {
     adminMembers.length <= 1 &&
     adminMembers.some(m => m.id === user?.id);
 
+  // GET /api/groups/me carries `createdBy` (the admin) but no `isAdmin`, so `activeTeam.isAdmin` is never true when the
+  // team came from there; the Team page reads the admin from `createdBy` as well.
+  const isTeamAdmin = activeTeam?.isAdmin === true || (!!activeTeam?.createdBy && activeTeam.createdBy === user?.id);
+
   const teamName = activeTeam?.name ?? '';
   const confirmReady = confirmText.trim() === teamName && !loading;
 
@@ -166,7 +170,7 @@ export function GroupsPage() {
             </TileList>
           )}
 
-          {inviteCode && activeTeam.isAdmin === true && (
+          {inviteCode && isTeamAdmin && (
             <div className="ob-part su-row" data-testid="team-invite-code">
               <div>
                 <h3 className="ob-title">{TEAM_INVITE.label}</h3>
@@ -180,7 +184,7 @@ export function GroupsPage() {
           )}
 
           {/* Option B: mandates signed before the team grew from a Personal workspace, or before this admin took over. */}
-          <EarlierRulesNotice teamId={activeTeam.id} isAdmin={activeTeam.isAdmin === true} />
+          <EarlierRulesNotice teamId={activeTeam.id} />
 
           {/* DEC-73: the admin of a team with device keys compares identity codes with each person who asks to join, then adds them with Touch ID. */}
           {deviceChain && activeTeam.isAdmin === true && (

@@ -102,6 +102,8 @@ export interface EarlierRulesMandate {
 }
 
 export interface EarlierRules {
+  /** What the Authority Server answered for: the team's admin (every member's mandates) or a member (their own). */
+  role: 'admin' | 'member';
   notice: { kind: 'grown' | 'handover'; since: number } | null;
   mandates: EarlierRulesMandate[];
 }

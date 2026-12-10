@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { spClient, type EarlierRules } from '../lib/sp-client';
 import { GROW_TEXT } from '../lib/grow-texts';
+import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
 
 /**
  * Option B: the Team page's review of mandates signed under earlier rules — after a Personal workspace grew into
  * this team, or after admin changed hands. Backend truth only: the list and the notice are what the Authority Server
  * answers (`GET /api/groups/:id/earlier-rules`); an Authority Server without it answers 404 and nothing shows.
  *
- * Admin with an open notice: the notice, every listed mandate with "End", and "hide". A member: only their own
+ * The view follows the answer's `role`. Admin with an open notice: the notice, every listed mandate with "End", and "hide". A member: only their own
  * mandates flagged "sign again". Ending uses the existing revoke route (creator or team admin), history kept.
  */
-export function EarlierRulesNotice({ teamId, isAdmin }: { teamId: string; isAdmin: boolean }) {
+export function EarlierRulesNotice({ teamId }: { teamId: string }) {
   const [rules, setRules] = useState<EarlierRules | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -19,10 +20,17 @@ export function EarlierRulesNotice({ teamId, isAdmin }: { teamId: string; isAdmi
     spClient.getEarlierRules(teamId).then(setRules).catch(e => setError(e instanceof Error ? e.message : String(e)));
   }, [teamId]);
   useEffect(() => { load(); }, [load]);
+  // Admin may change hands in another browser or on the Authority Server: read again when the tab comes back.
+  useEffect(() => {
+    const onVisible = () => { if (document.visibilityState === 'visible') load(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [load]);
 
   if (!rules) return error ? <div className="error-message">{error}</div> : null;
-  const showAdmin = isAdmin && rules.notice !== null;
-  const showOwn = !isAdmin && rules.mandates.length > 0;
+  // The Authority Server's answer decides which view this is, never a cached admin flag.
+  const showAdmin = rules.role === 'admin' && rules.notice !== null;
+  const showOwn = rules.role === 'member' && rules.mandates.length > 0;
   if (!showAdmin && !showOwn) return null;
 
   const end = async (id: string) => {
@@ -61,7 +69,7 @@ export function EarlierRulesNotice({ teamId, isAdmin }: { teamId: string; isAdmi
         <div key={m.authorizationId} className="su-row" data-testid="earlier-rules-row" style={{ padding: '0.5rem 0', borderTop: '1px solid var(--border)' }}>
           <div>
             <p className="ob-one" style={{ margin: 0 }}>
-              <strong>{m.title || m.profileId}</strong>
+              <strong>{m.title || profileDisplayName(m.profileId)}</strong>
               {m.signAgain && <span className="ob-st" style={{ marginLeft: '0.5rem' }} data-testid="sign-again-tag">{GROW_TEXT.signAgainTag}</span>}
             </p>
             <p className="ob-lbl" style={{ margin: 0 }}>
