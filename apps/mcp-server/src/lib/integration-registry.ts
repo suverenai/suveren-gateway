@@ -271,7 +271,7 @@ export interface ToolGatingConfig {
    * the connector's profile grants every cumulative_count bound that applies
    * to this tool's `staticExecution.action_type` a value > 0 (see
    * `toolIsAuthorizedForDisplay` in tool-proxy.ts, which does the generic
-   * check via hap-core's `boundActionTypes` — never a per-connector name).
+   * check via `boundGovernsActions` — never a per-connector or field name).
    *
    * Opt-in, manifest-declared — e.g. the simulation-only `load_simulation`
    * setup tool (erp/crm/mail manifests): exposing it to an agent whose
