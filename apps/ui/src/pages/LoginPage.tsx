@@ -8,6 +8,7 @@ import { HumanOnlyNote } from '../components/HumanOnlyNote';
 import { isAutomatedBrowser, AUTOMATION_REFUSAL } from '@suveren/approval-card/lib/automation';
 import { DifferentAccountError, type DifferentAccountSummary } from '../lib/sp-client';
 import { deviceClient } from '../lib/device-client';
+import { useSpUrl, getStartedHref } from '../lib/use-sp-url';
 
 /** The sign-in dialog's text when the gateway holds another account's data (approved wording). */
 export function differentAccountText(storedLogins: number, passwordSet: boolean): string {
@@ -20,6 +21,7 @@ export function differentAccountText(storedLogins: number, passwordSet: boolean)
 export function LoginPage() {
   const [apiKey, setApiKey] = useState('');
   const { login, isLoading, error, clearError } = useAuth();
+  const getStarted = getStartedHref(useSpUrl());
   const [wipeWarning, setWipeWarning] = useState<DifferentAccountSummary | null>(null);
   const [passwordSet, setPasswordSet] = useState<boolean | null>(null);
   useEffect(() => {
@@ -121,7 +123,7 @@ export function LoginPage() {
                 Create an account on Suveren,<br />then come back to sign in.
               </p>
               <a
-                href="https://www.suveren.ai/get-started"
+                href={getStarted}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn btn-secondary btn-full"
@@ -137,7 +139,7 @@ export function LoginPage() {
               </div>
               <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.8 }}>
                 {[
-                  <>Create an account at <a href="https://www.suveren.ai/get-started" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>Suveren</a></>,
+                  <>Create an account at <a href={getStarted} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>Suveren</a></>,
                   'Join or create a team to get domain authority',
                   'Sign in here with your API key to start giving mandates',
                 ].map((text, i) => (
