@@ -29,8 +29,8 @@ export const CASES: ParityCase[] = [
   { id: 'email-test', folder: 'email', version: '0.11', title: 'Email test', mode: 'automatic', durationHours: 168,
     limits: { read_access: 'unlimited', read_max_age_days: 30, recipient_max: 1, send_daily_max: 10, send_weekly_max: 40, setup_daily_max: 0 }, scope: { allowed_recipients: 'test@example.com' },
     intent: 'Test mail to my own test address while the studio is being set up.' },
-  { id: 'website', folder: 'deploy', version: '0.12', title: 'Website release', mode: 'review', durationHours: 720,
-    limits: { release_daily_max: 3, rollback_allowed: 'no' },
+  { id: 'website', folder: 'deploy', version: '0.13', title: 'Website release', mode: 'review', durationHours: 720,
+    limits: { release_daily_max: 3 },
     scope: { allowed_repos: 'humanagencyprotocol/hap-protocol', allowed_environments: 'production', allowed_workflows: 'deploy-website.yml', allowed_branches: 'main' },
-    intent: 'Put the current CI-built website from main live, once the build is green. No rollbacks.' },
+    intent: 'Put the current CI-built website from main live, once the build is green.' },
 ];
