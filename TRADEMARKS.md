@@ -39,7 +39,7 @@ Agency Protocol.
 "HAP-compliant" is free to say **and must be true**: it means the
 implementation satisfies the normative requirements of the specification
 version it names. No permission is required to make the claim; it is simply
-expected to hold. Compliance is demonstrated by verifiable receipts, not by
+expected to hold. Compliance is demonstrated by verifiable tickets, not by
 displaying a mark.
 
 ## Questions
