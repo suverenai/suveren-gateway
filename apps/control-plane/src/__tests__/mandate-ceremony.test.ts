@@ -532,13 +532,13 @@ describe('team only (a self-hosted Authority Server gives no account a Personal 
 
   it('team "personal": refused, naming the team; nothing created', async () => {
     const { as, calls } = fakeAs({ approvers: ['u_anna'], teamOnly: { activeTeam: 'g_team' } });
-    await expect(planMandate({ ...REQ, team: 'personal' }, deps(as).d)).rejects.toThrow(/no personal workspace.*"Sales Vienna"/);
+    await expect(planMandate({ ...REQ, team: 'personal' }, deps(as).d)).rejects.toThrow('There is no personal workspace here. Leave out `team` and the mandate goes to "Sales Vienna".');
     expect(calls.some((c) => c.path === '/api/as/mandate')).toBe(false);
   });
 
   it('an account in no team: refused, nothing created', async () => {
     const { as, calls } = fakeAs({ approvers: ['u_anna'], teamOnly: { activeTeam: null } });
-    await expect(planMandate(REQ, deps(as).d)).rejects.toThrow(/in no team yet/);
+    await expect(planMandate(REQ, deps(as).d)).rejects.toThrow('No workspace found for this account. Ask its administrator to add it to the team.');
     expect(calls.some((c) => c.path === '/api/as/mandate')).toBe(false);
   });
 

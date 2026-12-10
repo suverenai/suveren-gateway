@@ -8,6 +8,7 @@ import { TeamChangesHost } from '../components/device/TeamChangesHost';
 import { useDeviceChain } from '../lib/use-device-chain';
 import { ObTypeLine, ObFold, useFoldAccordion } from '@suveren/approval-card/components/ObjectCard';
 import { TEAM_INVITE, teamInviteCodeOf } from '../lib/team-invite';
+import { TEAM_ONLY_NO_TEAM, groupsView, hasPersonalWorkspace, offerLeave } from '../lib/team-only';
 
 interface GroupDetail {
   id: string;
@@ -54,10 +55,9 @@ export function GroupsPage() {
   }, []);
 
   useEffect(() => {
-    if (!activeTeam) return;
     let live = true;
     spClient.getGroups()
-      .then(groups => { if (live) setHasPersonal(groups.some(g => g.isPersonal)); })
+      .then(groups => { if (live) setHasPersonal(hasPersonalWorkspace(groups)); })
       .catch(() => { /* unknown: keep showing Leave, as before */ });
     return () => { live = false; };
   }, [activeTeam]);
@@ -190,7 +190,7 @@ export function GroupsPage() {
             <TeamChangesHost teamId={activeTeam.id} teamName={activeTeam.name} onChanged={() => { void refreshGroups(); }} />
           )}
 
-          {hasPersonal !== false && (
+          {offerLeave(hasPersonal) && (
           <ObFold
             title="Leave team"
             summary={isSoleAdmin ? 'you are the only admin' : 'revokes your mandates in this team'}
@@ -240,6 +240,12 @@ export function GroupsPage() {
               </a>
             </div>
           )}
+        </article>
+      ) : groupsView(activeTeam, hasPersonal) === 'team-only-no-team' ? (
+        // A team-only Authority Server (self-hosted) and an account in no team: its administrator removed it. There is
+        // no Personal workspace and no team to join or create here.
+        <article className="ob-card su-card" data-testid="team-only-no-team">
+          <p className="ob-one">{TEAM_ONLY_NO_TEAM}</p>
         </article>
       ) : (
         <article className="ob-card su-card">

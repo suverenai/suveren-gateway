@@ -258,8 +258,8 @@ async function delegationWorkspace<G extends { id: string; name: string; isPerso
   refuse(`Setup mandates exist in several workspaces (${names}): say which in \`team\` — a team's name, or "personal".`);
 }
 
-// DRAFT(team-only) T10: wording awaiting owner approval.
-const NO_TEAM_YET = 'This account is in no team yet. Its administrator adds it.';
+/** A team-only account in no team (approved wording, 2026-12-10). */
+const NO_TEAM_YET = 'No workspace found for this account. Ask its administrator to add it to the team.';
 
 /** The account's active team (`GET /api/groups/me`), as an entry of `groups`; undefined when it has none. */
 async function activeTeamOf<G extends { id: string }>(deps: CeremonyDeps, groups: G[]): Promise<G | undefined> {
@@ -285,9 +285,8 @@ async function resolveWorkspaceAndRight(req: Pick<MandateRequest, 'team' | 'prof
   const teamOnly = groupsRes.status === 200 && Array.isArray(groupsRes.body?.groups) && !groups.some(g => g.isPersonal);
   const activeTeam = teamOnly ? await activeTeamOf(deps, groups) : undefined;
   if (teamOnly && req.team === 'personal') {
-    // DRAFT(team-only) T9/T10: wording awaiting owner approval.
     refuse(activeTeam
-      ? `This account has no personal workspace; its mandates go to its team "${activeTeam.name}". Leave out \`team\`.`
+      ? `There is no personal workspace here. Leave out \`team\` and the mandate goes to "${activeTeam.name}".`
       : NO_TEAM_YET);
   }
   const group = req.team === 'personal'
