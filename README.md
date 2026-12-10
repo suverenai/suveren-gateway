@@ -54,11 +54,11 @@ Gateway                                   |
   |              3. Connect via MCP ----->|
   |              4. Tool call <-----------|
   |                                       |
-  | 5. Fully committed:                   |
+  | 5. Automatic:                         |
   |    Gatekeeper checks bounds, asks AS  |
   |    -> AS signs ticket, execute        |
   |                                       |
-  |    Deferred commitment:               |
+  |    Review:                            |
   |    -> proposal created                |
   |    -> human reviews in UI             |
   |    -> commit or reject                |
@@ -71,19 +71,16 @@ The agent never holds credentials or signing authority. It acts within the bound
 
 ## What the Agent Sees
 
-When an agent connects, it receives a compact authority brief — active authorizations with bounds, live consumption, and available tools:
+When an agent connects, it receives a compact authority brief — one line per active mandate with its bounds, live consumption, gated tools and time left:
 
 ```
 === ACTIVE AUTHORITIES ===
 
-[spend-routine] charge@0.7 (45 min remaining)
-  Bounds: amount_max: 100, currency: USD, action_type: charge
-  Usage: $234/$500 daily, $1280/$5000 monthly, 8/20 tx
-  Intent: Enable automated purchasing for business operations.
-  4 gated tools, 19 read-only
+[calendar@0.6] booking_daily_max:10 · lookahead_days_max:90 · booking_duration_max:240 · 0/10 daily · 7 gated tools · 41938 min remaining
+  → list-authorizations(domain: "calendar") for intent & details
 ```
 
-No credentials. No signing keys. Just the scope of what the agent is allowed to do — and the human's stated reason for granting it.
+No credentials. No signing keys. Just the bounds of what the agent is allowed to do. The human's stated reason (the intent) is not in the brief; the agent reads it with `list-authorizations(domain)`.
 
 ---
 
@@ -116,7 +113,11 @@ suveren-gateway start              # runs in foreground; Ctrl+C stops
 suveren-gateway start --detach     # runs in the background; data + logs in ~/.suveren/
 suveren-gateway status             # check it's up
 suveren-gateway stop               # stop a detached run
+suveren-gateway logs --tail        # follow the log
+suveren-gateway service install    # start at login, survive reboots
 ```
+
+`suveren-gateway help` lists every command, including `verify-report` (checks an "Export with proof" report file offline).
 
 Run `suveren-gateway open`. It opens the gateway page with your setup code already filled in. The MCP server is at `http://localhost:3430`.
 
@@ -168,6 +169,8 @@ suveren-gateway stop                          # if you started it with --detach
 suveren-gateway config set port 3500
 suveren-gateway config set mcp-port 3530
 suveren-gateway config set data-dir /Volumes/Data/suveren
+suveren-gateway config set as-url https://as.example.com   # another Authority Server
+suveren-gateway config set ca-file /path/to/company-ca.pem  # its CA, if internal
 suveren-gateway config get                    # shows each value and where it comes from
 suveren-gateway config unset port             # back to the default
 ```
@@ -183,6 +186,8 @@ Streamable HTTP:  POST http://localhost:<port>/mcp
 SSE transport:    GET  http://localhost:<port>/sse
 ```
 
+The gateway page shows the steps for each AI app under **Settings → Connect your AI app** (Claude Code, Claude Desktop, Codex, GitHub Copilot, any other MCP app). For Claude Desktop it gives you a file, `suveren-for-claude-desktop.mcpb`: double-click it and Claude Desktop installs the connection.
+
 ### Local development
 
 Running from source gives you hot-reload across all three services:
@@ -190,7 +195,7 @@ Running from source gives you hot-reload across all three services:
 ```bash
 cd suveren-gateway
 pnpm install
-pnpm dev          # UI on :3400, control plane on :3402, MCP on :3430
+pnpm dev          # UI on :3401, control plane on :3402, MCP on :3431
 ```
 
 See [`docs/development.md`](docs/development.md) for environment variables, testing, and per-service dev commands.
@@ -304,12 +309,14 @@ for the full command reference.
 | Document | Contents |
 |---|---|
 | [Architecture](docs/architecture.md) | System overview, services, data storage, project structure |
-| [Authorization Flow](docs/authorization-flow.md) | Data flow, gate wizard, tool execution, agent context |
+| [Authorization Flow](docs/authorization-flow.md) | Creating a mandate, what goes where, tool execution, agent context |
 | [Security Model](docs/security.md) | Enforcement layers, verification, encryption, fail-closed design |
 | [Give the AI its own place](docs/sandbox.md) | A container with one door: an AI with a terminal reaches the gateway and its AI provider, nothing else |
 | [Development](docs/development.md) | Local setup, env vars, Docker, testing |
 | [Windows IT guide](docs/windows-it-guide.md) | Verify, sign and distribute the Windows installer; network and updates |
 | [Managed settings](docs/managed-settings.md) | Settings IT presets and locks (registry or policy file) |
+| [Conformance](docs/CONFORMANCE.md) | Suveren's implementation report against the HAP specification |
+| [Trademarks](TRADEMARKS.md) | What the licence does not cover: the Suveren and HAP names and marks |
 
 ---
 

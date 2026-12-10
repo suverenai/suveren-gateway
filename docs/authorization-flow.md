@@ -2,199 +2,120 @@
 
 ## Overview
 
-An authorization is created through the UI gate wizard and involves three systems. Each handles different data according to the privacy model.
+A mandate is created on the gateway page (or by the AI through `setup__create_mandate`, after a person approves) and involves three systems. Each handles different data according to the privacy model.
 
 **Systems involved:**
-- **Browser UI** — human enters bounds, context, and gate content; computes hashes
-- **SP (Service Provider)** — signs attestations, stores bounds + hashes, enforces limits at runtime
-- **MCP Server** — stores gate content + context locally (encrypted), serves tools to agents
+- **Gateway page and control plane** — the person sets bounds, scope and intent; the control plane computes the hashes
+- **Authority Server** — signs the mandate, stores bounds + hashes, enforces limits and signs a ticket before each consequential action
+- **MCP Server** — stores the intent + scope locally (encrypted), serves tools to agents
 
-**Privacy rule:** The SP sees bounds (enforceable limits) and hashes. It never sees context content or gate content plaintext.
+**Privacy rule:** The Authority Server sees bounds (enforceable limits) and hashes. It never sees scope values or the intent in plaintext; the intent reaches it only encrypted for the team's approvers.
 
-## Data Flow
+## Creating a mandate
 
-```
-Step  Browser UI                   SP (remote)              MCP Server (local)
-----  ----------                   ----------               ------------------
+The steps (`apps/control-plane/src/lib/mandate-ceremony.ts`; the sign page runs the same steps, `apps/ui/src/pages/AgentReviewPage.tsx` `handleCommit`):
 
- 1    Human sets bounds            .                        .
-      Human sets context           .                        .
-      Human writes gate content    .                        .
-                                   .                        .
- 2    Compute:                     .                        .
-      - bounds_hash                .                        .
-      - context_hash               .                        .
-      - gate_content_hashes        .                        .
-                                   .                        .
- 3    POST /api/sp/attest -------> Validate:                .
-      sends:                       - gates closed           .
-      - bounds (plaintext)         - domain authorized      .
-      - bounds_hash                - group membership       .
-      - context_hash               Sign attestation         .
-      - gate_content_hashes        Store bounds + hashes    .
-                                   .                        .
-      <-- attestation blob ------- Return signed blob       .
-                                   .                        .
- 4    POST /gate-content ---------------------------------> Receive:
-      sends:                                                - gate content (plaintext)
-      - boundsHash                                          - context (plaintext)
-      - contextHash                                         - boundsHash, contextHash
-      - context (plaintext)                                 .
-      - gateContent (plaintext)                             Sync attestation from SP
-                                                            Store gate content + context
-                                                            (encrypted at rest)
-                                                            Refresh agent tools
-```
-
-**Order matters:** Step 3 (attest) must complete before step 4 (push gate content). The MCP server syncs the attestation from the SP during step 4 — the attestation must exist first.
+1. Resolve the workspace (personal or team) and the profile
+2. Check rights, bounds, scope, commitment mode and duration against the profile
+3. Compute `bounds_hash`, `scope_hash` and the intent hash
+4. Encrypt the intent for the team's approvers
+5. `POST /api/as/mandate` — the Authority Server checks again (team authority, commitment modes, bounds against the profile, TTL) and signs the mandate under the person's account
+6. Deliver the intent and scope to the MCP server, which stores them (encrypted at rest) and enables the gated tools
 
 ## What Goes Where
 
-| Data | Browser | SP | MCP Server |
+| Data | Gateway page | Authority Server | MCP Server |
 |------|---------|-----|------------|
-| Bounds (amount_max, daily limits) | Entered by human | Stored, enforced in receipts | Cached from SP |
-| Bounds hash | Computed (SHA-256) | In attestation payload | Verified by gatekeeper |
-| Context (currency, action_type, target_env) | Entered by human | **Never sent** (hash only) | Stored locally, encrypted |
-| Context hash | Computed (SHA-256) | In attestation payload | Verified by gatekeeper |
-| Gate content (problem, objective, tradeoffs) | Written by human | **Never sent** (hashes only) | Stored locally, encrypted |
-| Gate content hashes | Computed (SHA-256) | In attestation payload | Verified against plaintext |
-| Attestation blob | Received from SP | Stored (Ed25519 signed) | Cached in memory |
+| Bounds (e.g. `amount_max`, daily limits) | Entered by the person | Stored, enforced before each ticket | Cached from the Authority Server |
+| Bounds hash | Computed (SHA-256) | In the mandate | Verified by the gatekeeper |
+| Scope (e.g. `currency`, allowed recipients) | Entered by the person | **Never sent** (hash only) | Stored locally, encrypted |
+| Scope hash | Computed (SHA-256) | In the mandate | Verified by the gatekeeper |
+| Intent | Written by the person | Hash, plus the text encrypted for approvers | Stored locally, encrypted |
+| Mandate | Received from the Authority Server | Stored (Ed25519 signed) | Cached in memory |
 
-## The Gate Wizard
+## The mandate page
 
-### Step 1: Profile & Path
+The profile defines the fields the page renders (`apps/ui/src/pages/GateWizardPage.tsx`, `AgentReviewPage.tsx`):
 
-The human selects:
-- **Profile** — what type of action: `spend@0.4`, `ship@0.4`, `data@0.4`, `publish@0.4`, `provision@0.4`
-- **Execution path** — which domains must attest: e.g., `spend-routine` (finance only) or `spend-reviewed` (finance + compliance)
-- **Group** — which organization this authorization belongs to (determines domain membership)
+- **Scope and limits** — `boundsSchema` fields (sent to the Authority Server) and `scopeSchema` fields (stay local). Fields with an `enum` render as dropdowns.
+- **Intent** — what the AI should achieve and why, in the person's words. The plaintext stays local.
+- **Review & commit** — the commitment mode (automatic or review each action) and the duration, then **Sign mandate** (on an account with device keys: **Give this mandate**).
 
-### Step 2: Bounds + Context
-
-The profile defines two schemas that the UI renders as form fields:
-
-**Bounds** (`boundsSchema`) — enforceable limits, sent to SP:
-- `profile`, `path` — structural (auto-filled)
-- Numeric limits: `amount_max`, `amount_daily_max`, `amount_monthly_max`, `transaction_count_daily_max`
-- Fields with an `enum` array in the profile render as dropdowns
-
-**Context** (`contextSchema`) — operational details, stays local:
-- `currency`, `action_type` (for spend)
-- `target_env`, `app`, `branch` (for ship)
-- Fields with an `enum` array render as dropdowns
-- Context is optional — spend profiles have context fields, but some profiles may have empty context
-
-### Steps 3-5: Gate Questions
-
-Three structured questions capture the human's direction:
-
-| Gate | Question |
-|------|----------|
-| **Problem** | Why is this authorization needed? What problem does it solve? |
-| **Objective** | What should the agent achieve? What does success look like? |
-| **Tradeoffs** | What risks are you accepting? What constraints limit exposure? |
-
-These are Direction State. The plaintext stays local (MCP server only). Only SHA-256 hashes go to the SP.
-
-### Step 6: Review & Commit
-
-The human reviews all inputs and clicks "Commit — Sign Attestation." This triggers:
-
-1. Browser computes `bounds_hash`, `context_hash`, and `gate_content_hashes` using SHA-256
-2. Browser calls SP `POST /api/sp/attest` with bounds (plaintext) + all hashes
-3. SP validates gates are closed, domain is authorized, signs attestation with Ed25519
-4. Browser calls gateway `POST /gate-content` with gate content + context (plaintext) + hashes
-5. MCP server syncs attestation from SP using `boundsHash` as lookup key
-6. MCP server stores gate content + context (encrypted if vault key is set)
-7. MCP server enables gated tools and refreshes agent sessions
-
-## Tool Execution (after authorization exists)
+## Tool Execution (after a mandate exists)
 
 When an agent calls a gated tool:
 
 ```
-Agent calls tool (e.g., create_payment_link)
+Agent calls tool (e.g. a payment tool)
   |
   v
-Gateway builds execution context
-  - Maps tool arguments to execution fields
-  - e.g., unit_amount / 100 -> amount, currency -> currency
+Gateway builds the execution context
+  - Maps tool arguments to execution fields (connector manifest, toolGating)
+  - e.g. amount in cents / 100 -> amount, currency -> currency
   |
   v
 Gatekeeper verifies locally
   - Ed25519 signature valid?
   - TTL not expired?
-  - All required domains attested?
-  - bounds_hash matches?
-  - context_hash matches?
-  - Enum constraints (currency, action_type) match context?
+  - All required domains covered by a mandate?
+  - bounds_hash and scope_hash match?
+  - Scope constraints (e.g. currency, recipients) met?
   |
   v
-Gateway requests SP receipt (pre-flight, fail-closed)
-  - SP checks: per-transaction bounds (amount <= amount_max)
-  - SP checks: cumulative bounds (daily amount, monthly amount, tx count)
-  - SP checks: group limits (optional, org policy)
-  - SP checks: not revoked
+Gateway requests a ticket from the Authority Server (pre-flight, fail-closed)
+  - POST /api/as/ticket with the action, its action type and the execution context
+  - Authority Server checks: per-action bounds (amount <= amount_max)
+  - Authority Server checks: cumulative bounds (daily and monthly amounts, counts)
+  - Authority Server checks: team limits, mandate not revoked or expired
   |
   v
-SP returns signed receipt + consumption state
-  - daily: { amount: 234, count: 8 }
-  - monthly: { amount: 1280, count: 42 }
+Authority Server signs and returns the ticket
   |
   v
-Gateway proxies tool call to downstream MCP server
+Gateway runs the tool on the connector
   |
   v
 Result returned to agent
 ```
 
-If the SP rejects (limit exceeded, revoked) or is unreachable, the tool call is blocked. **No receipt, no execution.**
+In review mode, the gateway first creates a proposal; the ticket is requested only after a person approves it.
+
+If the Authority Server refuses (bounds exceeded, revoked) or is unreachable, the tool call is blocked. **No ticket, no execution.**
 
 ## What the Agent Sees
 
 ### Tier 1: Mandate Brief (loaded on connect)
 
-```
-You are connected to Suveren — the gateway that gates every privileged tool call you make.
-Suveren implements the bounded-authority model from the open Human Agency Protocol (HAP).
-You have bounded authorities granted by human decision owners.
+One line per active mandate (`apps/mcp-server/src/lib/mandate-brief.ts`):
 
+```
 === ACTIVE AUTHORITIES ===
 
-[spend-routine] spend@0.4 (28 min remaining)
-  Bounds: amount_max: 100, amount_daily_max: 500, transaction_count_daily_max: 20
-  Usage: $234/$500 daily, $1280/$5000 monthly, 8/20 tx
-  Problem: Monthly supplier invoices need timely processing.
-  3 gated tools, 19 read-only — call list-authorizations(domain: "spend") for details
+[calendar@0.6] booking_daily_max:10 · lookahead_days_max:90 · booking_duration_max:240 · 0/10 daily · 7 gated tools · 41938 min remaining
+  → list-authorizations(domain: "calendar") for intent & details
 ```
-
-Each tool description includes a gating tag:
-- `[HAP: ungated]` — no authorization needed
-- `[HAP: spend — charge, amount, currency checked]` — gated with specific checks
-- `[HAP: spend — no active authorization]` — gated but unavailable
 
 ### Tier 2: list-authorizations (on demand)
 
-The agent calls `list-authorizations(domain: "spend")` to get full detail:
+The agent calls `list-authorizations(domain: "calendar")` to get full detail:
 - Bounds with all parameters
-- Live consumption (daily/monthly amounts and counts from SP receipts)
-- Gate content (problem, objective, tradeoffs)
-- Capability map (which tools are gated, read-only, or default-gated)
+- Live consumption (daily and monthly amounts and counts)
+- The intent
+- The tools and how their arguments are checked
 
 ## Revocation
 
-A human can revoke an authorization at any time through the SP interface. After revocation:
-- The SP refuses to issue execution receipts for the revoked attestation
-- The next tool call is blocked with a `REVOKED` error
-- The attestation remains cryptographically valid for audit purposes
+A person can revoke a mandate at any time. After revocation:
+- The Authority Server refuses to sign tickets under the revoked mandate (`MANDATE_REVOKED`)
+- The next gated tool call is blocked
 - No TTL waiting — revocation is immediate
 
 ## Login Re-sync
 
-After an MCP server restart, a single login through the control-plane UI restores the full state:
+After an MCP server restart, a single sign-in through the control plane restores the full state:
 
-1. Control-plane pushes SP session cookie + vault key to MCP server
-2. Control-plane re-pushes all stored service credentials (e.g., Mollie access token)
-3. Control-plane triggers gate re-sync — MCP server re-fetches attestations from SP using stored gate entries
+1. The control plane pushes the Authority Server session + vault key to the MCP server
+2. The control plane re-pushes all stored service credentials (e.g., Mollie access token)
+3. The control plane triggers a gate re-sync — the MCP server re-fetches the mandates from the Authority Server for its stored gate entries
 
-No need to re-create authorizations or re-enter credentials.
+No need to re-create mandates or re-enter credentials.
