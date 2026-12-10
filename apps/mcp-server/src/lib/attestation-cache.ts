@@ -244,6 +244,13 @@ export class AttestationCache {
   private personalGroupId: string | null = null;
 
   /**
+   * True once the Authority Server ANSWERED that this account has no Personal workspace (a team-only, self-hosted
+   * server: every account is in the company team). Then every workspace an authorization names is a team. Never set
+   * on a failed or malformed answer, and never on a hosted account (it always has a Personal workspace).
+   */
+  private personalKnownAbsent = false;
+
+  /**
    * Re-resolve {@link activeWorkspaceGroupId} and {@link personalGroupId}
    * from the Authority Server. Called by the resync-gates flow (http.ts's
    * `/internal/resync-gates`), never on the hot tool-call path — it makes up
@@ -273,7 +280,10 @@ export class AttestationCache {
       const personalId = await this.spClient.getPersonalGroupId();
       if (personalId) {
         this.personalGroupId = personalId;
+        this.personalKnownAbsent = false;
         if (!activeTeam) this.activeWorkspaceGroupId = personalId;
+      } else if (personalId === null) {
+        this.personalKnownAbsent = true;
       }
     } catch {
       // leave the previous value.
@@ -300,7 +310,10 @@ export class AttestationCache {
    * "team" — that would apply a ceiling nobody has actually confirmed).
    */
   isTeamGroup(groupId: string | undefined): boolean | undefined {
-    if (groupId === undefined || this.personalGroupId === null) return undefined;
+    if (groupId === undefined) return undefined;
+    // Team only (no Personal workspace on this server): every known workspace is a team.
+    if (this.personalGroupId === null && this.personalKnownAbsent) return true;
+    if (this.personalGroupId === null) return undefined;
     return groupId !== this.personalGroupId;
   }
 

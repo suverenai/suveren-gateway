@@ -42,6 +42,9 @@ export function GroupsPage() {
   const [spUrl, setSpUrl] = useState('');
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  // false = the Authority Server answered that this account has no Personal workspace (team only, self-hosted):
+  // there is nothing to go back to, so leaving is not offered (its administrator removes the account instead).
+  const [hasPersonal, setHasPersonal] = useState<boolean | null>(null);
 
   // Fetch SP base URL once so we can build "Manage in your Service Provider" links.
   useEffect(() => {
@@ -49,6 +52,15 @@ export function GroupsPage() {
       if (typeof data.spUrl === 'string') setSpUrl(data.spUrl);
     }).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!activeTeam) return;
+    let live = true;
+    spClient.getGroups()
+      .then(groups => { if (live) setHasPersonal(groups.some(g => g.isPersonal)); })
+      .catch(() => { /* unknown: keep showing Leave, as before */ });
+    return () => { live = false; };
+  }, [activeTeam]);
 
   useEffect(() => {
     if (!activeTeam) { setGroupDetail(null); setInviteCode(null); return; }
@@ -178,6 +190,7 @@ export function GroupsPage() {
             <TeamChangesHost teamId={activeTeam.id} teamName={activeTeam.name} onChanged={() => { void refreshGroups(); }} />
           )}
 
+          {hasPersonal !== false && (
           <ObFold
             title="Leave team"
             summary={isSoleAdmin ? 'you are the only admin' : 'revokes your mandates in this team'}
@@ -218,6 +231,7 @@ export function GroupsPage() {
               </>
             )}
           </ObFold>
+          )}
 
           {manageHref && (
             <div className="ob-btns">
