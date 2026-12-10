@@ -133,8 +133,6 @@ Your AI never sees a credential. Each connector receives only the credential for
 
 Connectors install from a lockfile that ships with the gateway (`content/connector-locks/`): exact versions and integrity hashes for the connector and everything below it, installed with `npm ci --ignore-scripts`, so no package runs an install script. A credential is never put on a connector's command line; a connector that needs one in an argument expands a `${VAR}` placeholder from its own environment (the real `mcp-remote` does this; a test starts it against a local stub and reads the header it sends).
 
-**What remains.** A connector's secret is in that connector's own environment while it runs. Each connector gets only the credentials its own entry maps (never another connector's, never the gateway's own secrets), but anything that can read that connector's process environment as the same user can read it. Passing connector secrets over a pipe would need a release of each connector; it is not done. An AI with a terminal under the same user account can therefore still take connector secrets (see "Not covered" in the security plan).
-
 A connector starts with a minimal environment: what the operating system needs to run a program, the proxy and company-certificate settings, variables its manifest names in `mcp.passEnv`, and its own credentials. It does not receive the gateway's own secrets or anything else from the environment the gateway was started in.
 
 ## Authentication
