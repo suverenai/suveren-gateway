@@ -109,3 +109,33 @@ describe('deploy@0.6', () => {
     expect(new Set(p().contextSchema.keyOrder)).toEqual(new Set(Object.keys(p().contextSchema.fields)));
   });
 });
+
+describe('deploy@0.13', () => {
+  // 0.13 is 0.12 without rollback_allowed: a bound declared `enforced: false`
+  // that nothing checked. A rollback is a release of older bytes and counts
+  // against release_daily_max. Older versions keep the field.
+  const p = () => getProfile('github.com/humanagencyprotocol/hap-profiles/deploy@0.13') as unknown as {
+    version: string;
+    boundsSchema: { keyOrder: string[]; fields: Record<string, { enforced?: boolean }> };
+  };
+
+  it('loads through the profile loader', () => {
+    expect(p()?.version).toBe('0.13');
+  });
+
+  it('declares no bound that nothing enforces', () => {
+    expect(p().boundsSchema.fields).not.toHaveProperty('rollback_allowed');
+    for (const [name, def] of Object.entries(p().boundsSchema.fields)) {
+      expect(def.enforced, `bound "${name}" is declared unenforced`).not.toBe(false);
+    }
+  });
+
+  it('keyOrder covers exactly the declared bounds', () => {
+    expect(new Set(p().boundsSchema.keyOrder)).toEqual(new Set(Object.keys(p().boundsSchema.fields)));
+  });
+
+  it('0.12 keeps rollback_allowed, so mandates signed under it still verify', () => {
+    const old = getProfile('github.com/humanagencyprotocol/hap-profiles/deploy@0.12') as unknown as { boundsSchema: { fields: Record<string, unknown> } };
+    expect(old.boundsSchema.fields).toHaveProperty('rollback_allowed');
+  });
+});
