@@ -19,6 +19,31 @@ import { readPolicy } from './policy.mjs';
 
 export const DEFAULT_AS_URL = 'https://www.suveren.ai';
 
+/**
+ * Whether an Authority Server address is the default one, Suveren's test server: compared by origin with
+ * DEFAULT_AS_URL (with or without its `www.`), so a company's own server, another port or `http://` never counts.
+ */
+export function isDefaultAsUrl(url) {
+  if (!url) return false;
+  let origin;
+  try { origin = new URL(url).origin; } catch { return false; }
+  const def = new URL(DEFAULT_AS_URL).origin;
+  return origin === def || origin === def.replace('://www.', '://');
+}
+
+/** Printed by `start` while the gateway uses the default Authority Server (approved 2026-12-10, B3). Never sent to the AI. */
+export const TEST_SERVER_START_NOTE = "Note: this gateway uses Suveren's test server, for testing only. To use your own: suveren-gateway config set as-url <address>";
+
+/** The start note for this address, or null for any other Authority Server than the default. */
+export function testServerStartNote(url) {
+  return isDefaultAsUrl(url) ? TEST_SERVER_START_NOTE : null;
+}
+
+/** How help and `config get` name an Authority Server address: the default one says it is the test server. */
+export function describeAsUrl(url) {
+  return isDefaultAsUrl(url) ? `default (${url}, Suveren's test server, for testing only)` : url;
+}
+
 function configPath(dataDir) {
   return join(dataDir, 'config.json');
 }

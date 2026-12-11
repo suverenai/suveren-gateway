@@ -16,6 +16,8 @@ import { spClient } from '../lib/sp-client';
 import { LockedByItBadge } from './LockedByItBadge';
 import { isPolicyLocked } from '../lib/policy-lock';
 import { ObTypeLine, ObFold } from '@suveren/approval-card/components/ObjectCard';
+import { isHostedAs } from '@suveren/approval-card/lib/as-host';
+import { T } from '../lib/device-texts';
 
 interface AsPairing {
   asUrl: string;
@@ -29,6 +31,12 @@ interface AsPairing {
   // treats that exactly like "not locked".
   asUrlLockedByPolicy?: boolean;
   pinTlsLockedByPolicy?: boolean;
+}
+
+/** Under the URL: says that the hosted server is Suveren's test server. Only for that server (compared by origin); any other shows nothing. */
+export function TestServerCardNote({ asUrl }: { asUrl: string }) {
+  if (!isHostedAs(asUrl)) return null;
+  return <p className="ob-one ob-bold" data-testid="test-server-card-note">{T.testServerCardNote}</p>;
 }
 
 export function AuthorityServerCard() {
@@ -93,6 +101,8 @@ export function AuthorityServerCard() {
               )}
             </dl>
           </section>
+
+          <TestServerCardNote asUrl={state.asUrl} />
 
           {state.paired && state.fingerprint ? (
             <p className="ob-one">
