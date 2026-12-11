@@ -1,7 +1,7 @@
 {
   "integration": "erp",
   "npmPackage": "@humanagencyp/erp-mcp",
-  "npmVersion": "0.10.0",
+  "npmVersion": "0.10.1",
   "tools": {
     "clear_simulation": {
       "type": "object",
