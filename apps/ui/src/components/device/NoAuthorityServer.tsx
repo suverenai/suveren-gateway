@@ -11,6 +11,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { DeviceFrame, Notice } from '@suveren/approval-card/components/DeviceFrame';
 import { setAsHost } from '@suveren/approval-card/lib/as-host';
 import { NO_AS } from '../../lib/no-as-texts';
+import { BrandBar } from '../TopNav';
 
 /** true / false from /health; undefined while asking or when it does not say (an older gateway: configured). */
 export function useAsConfigured(): boolean | undefined {
@@ -32,6 +33,8 @@ export function useAsConfigured(): boolean | undefined {
 
 export function NoAuthorityServerScreen() {
   return (
+    <>
+    <BrandBar />
     <div className="device-page no-as-page">
       <DeviceFrame title={NO_AS.title}>
         <p>{NO_AS.lead}</p>
@@ -42,6 +45,7 @@ export function NoAuthorityServerScreen() {
         <Notice kind="info">{NO_AS.it}</Notice>
       </DeviceFrame>
     </div>
+    </>
   );
 }
 
