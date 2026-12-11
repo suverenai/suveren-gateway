@@ -64,7 +64,8 @@ describe('suveren-gateway reset-data keeps the Authority Server choice', () => {
     expect(r.stdout).toContain('uses this Authority Server: https://as.example.com');
 
     expect(readFileSync(join(dir, 'config.json'), 'utf8')).toBe(config);
-    expect(statSync(join(dir, 'config.json')).mode & 0o777).toBe(0o600);
+    // Owner-only, where the file system has POSIX modes (Windows reports none).
+    if (process.platform !== 'win32') expect(statSync(join(dir, 'config.json')).mode & 0o777).toBe(0o600);
     expect(readdirSync(dir)).toEqual(['config.json']);
     // The person's data is in the moved folder, untouched, with its own copy of the settings.
     const moved = movedFolder(dir);
