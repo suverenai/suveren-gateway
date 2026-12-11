@@ -6,7 +6,7 @@ import { PT, pairingErrorText } from './pairing-texts';
 afterEach(() => setAsHost(undefined));
 
 describe('the server named in the gateway page texts', () => {
-  it('names no server until the gateway reports one (there is no default): neutral words, DRAFT', () => {
+  it('names no server until the gateway reports one (there is no default): neutral words (approved)', () => {
     setAsHost(null); // the gateway reported none (/health spUrl: null)
     expect(textForCode('as_unreachable')).toBe('Cannot reach your Authority Server. Check your internet connection and try again.');
     expect(textForCode('recovery_not_done')).toBe('Your Authority Server does not have the new entry yet. Finish in the browser, then try again.');

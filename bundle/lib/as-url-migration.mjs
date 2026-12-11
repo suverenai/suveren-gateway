@@ -86,7 +86,7 @@ export function keepUsedAuthorityServer(dataDir, { env = process.env, installAsU
   return { skipped: 'fresh' };
 }
 
-/** The one log line (DRAFT wording). */
+/** The one log line (approved wording, 2026-12-11). */
 export function keptAuthorityServerLine(url) {
   return `Kept Authority Server ${url}, which this gateway already used.`;
 }

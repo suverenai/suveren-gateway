@@ -73,7 +73,7 @@ export interface NoticeContext {
   asUrl?: string;
 }
 
-/** DRAFT: the words for an Authority Server whose address is not known. Never a server's name. */
+/** The words for an Authority Server whose address is not known (approved, 2026-12-11). Never a server's name. */
 export const NEUTRAL_AS_NAME = 'the Authority Server';
 
 /**
@@ -204,7 +204,7 @@ function asUrlChangedNotice(what: string): string {
   );
 }
 
-// DRAFT wording (no Authority Server set). Never the page's address: the person opens the page themselves.
+// Approved wording, 2026-12-11 (no Authority Server set). Never the page's address: the person opens the page themselves.
 function asNotConfiguredNotice(what: string): string {
   return (
     `${what} Suveren gateway has no Authority Server set, so it cannot sign in or read any mandates. Nothing ran. ` +

@@ -13,7 +13,7 @@ import type { Request, Response, NextFunction, RequestHandler } from 'express';
 
 export const AS_NOT_CONFIGURED = 'as_not_configured';
 
-/** DRAFT wording: what the refusal says, to the page and to anyone calling the API. */
+/** What the refusal says, to the page and to anyone calling the API (approved wording, 2026-12-11). */
 export const AS_NOT_CONFIGURED_MESSAGE =
   'No Authority Server is set for this gateway, so it cannot sign in or connect. ' +
   'Set one on this computer with: suveren-gateway config set as-url <address>, then restart the gateway. ' +

@@ -597,7 +597,7 @@ function effectiveAsUrlOrExit() {
   process.exit(1);
 }
 
-/** DRAFT wording. Printed by `start` and `pin-tls` when no Authority Server is set. */
+/** Printed by `start`, `pin-tls` and `reset-data` when no Authority Server is set (approved wording, 2026-12-11). */
 const NO_AS_HINT = [
   'No Authority Server is set. The gateway starts, but cannot sign in until one is set:',
   '  suveren-gateway config set as-url <address>     (then: suveren-gateway restart)',

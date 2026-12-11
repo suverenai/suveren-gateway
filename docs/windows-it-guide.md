@@ -94,14 +94,14 @@ Start Menu.
 
 `AS_URL` names the Authority Server the gateway uses. There is no default: a
 gateway installed without it (and without the `AsUrl` policy key, §5) starts,
-but signs nothing in until one is set; its page says how. <!-- DRAFT -->
+but signs nothing in until one is set; its page says how.
 
 The other three install options change where the gateway listens and keeps its
 data. Each is optional; leave it out for the default.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `AS_URL` | (none) | Address of the Authority Server, `https://…` (`http://` only for localhost) <!-- DRAFT --> |
+| `AS_URL` | (none) | Address of the Authority Server, `https://…` (`http://` only for localhost) |
 | `PORT` | `3400` | Port of the gateway app in the browser |
 | `MCP_PORT` | `3430` | Port AI assistants connect to (`http://localhost:<MCP_PORT>/mcp`) |
 | `DATA_DIR` | `%USERPROFILE%\.suveren` | Folder for the vault, mandates and logs — a full path |
@@ -166,7 +166,7 @@ it uses are already inside the `.msi`. Installing and running it needs:
   tested version.
 - **Access to your Authority Server's address only** — the one your policy
   settings (`AsUrl`, see §5) or the installer's `AS_URL` name; there is no
-  default, and a gateway with none set signs nothing in <!-- DRAFT -->, reached either directly or through a
+  default, and a gateway with none set signs nothing in, reached either directly or through a
   corporate proxy set via the `Proxy` policy key (§5) — the gateway contacts
   nothing else. Behind a TLS-inspecting proxy, point the gateway at your root
   certificate via the same policy settings.

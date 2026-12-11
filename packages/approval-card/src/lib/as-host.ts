@@ -17,7 +17,7 @@
 /** The name the texts are written with: the hosted server. Shown as it is only when that server is the one in use. */
 export const HOSTED_AS_HOST = 'suveren.ai';
 
-/** DRAFT wording: the words for the server when no address is known (none set yet). Never a server's name. */
+/** The words for the server when no address is known (none set yet; approved, 2026-12-11). Never a server's name. */
 export const NEUTRAL_AS_NAME = 'Authority Server';
 
 /**

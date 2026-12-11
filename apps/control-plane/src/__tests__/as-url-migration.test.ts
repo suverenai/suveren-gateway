@@ -130,7 +130,7 @@ describe('keepUsedAuthorityServer', () => {
     expect(keepUsedAuthorityServer(d, { env: noEnv })).toEqual({ skipped: 'saved' });
   });
 
-  it('the log line (DRAFT)', () => {
+  it('the log line (approved wording)', () => {
     expect(keptAuthorityServerLine('https://www.suveren.ai')).toBe('Kept Authority Server https://www.suveren.ai, which this gateway already used.');
   });
 });

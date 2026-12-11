@@ -66,13 +66,13 @@ SUVEREN_AS_URL=http://localhost:4100 pnpm dev
 
 ### With another AS
 
-There is no default Authority Server: without `SUVEREN_AS_URL` (or a saved `as-url`) the gateway starts unconfigured, shows only how to set one, and refuses sign-in and Connect (`as_not_configured`). Set `SUVEREN_AS_URL=<address>` for the server you develop against. <!-- DRAFT -->
+There is no default Authority Server: without `SUVEREN_AS_URL` (or a saved `as-url`) the gateway starts unconfigured, shows only how to set one, and refuses sign-in and Connect (`as_not_configured`). Set `SUVEREN_AS_URL=<address>` for the server you develop against.
 
 ## Environment Variables
 
 | Variable | Default | Description |
 |---|---|---|
-| `SUVEREN_AS_URL` | (none: unconfigured) | Authority Server URL. No default; see above <!-- DRAFT --> |
+| `SUVEREN_AS_URL` | (none: unconfigured) | Authority Server URL. No default; see above |
 | `SUVEREN_CP_PORT` | `3402` (dev) / `3400` (npm CLI) | Control Plane port |
 | `SUVEREN_MCP_PORT` | `3431` (dev) / `3430` (npm CLI) | MCP Server port |
 | `SUVEREN_MCP_INTERNAL_URL` | `http://127.0.0.1:3431` (dev) / `:3430` (npm CLI) | MCP internal endpoint (Control Plane → MCP) |

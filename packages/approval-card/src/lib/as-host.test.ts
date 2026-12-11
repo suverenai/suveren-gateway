@@ -1,6 +1,6 @@
 /**
  * The server's name in the texts. There is no default server: with no address known the texts say "your Authority
- * Server" (DRAFT), fitted to the words around it; suveren.ai is named only when it is the server in use.
+ * Server" (approved, 2026-12-11), fitted to the words around it; suveren.ai is named only when it is the server in use.
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { setAsHost, hostText, asHostOf, liveTexts } from './as-host';
