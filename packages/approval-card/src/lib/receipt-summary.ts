@@ -130,9 +130,7 @@ export function allowedSummary(
  * `boundActionTypes`, but its ESM bundle imports `node:crypto` at module level
  * (see lib/frame.ts) and cannot be pulled into this browser bundle even for
  * one unrelated function — so this is a deliberately minimal, browser-safe
- * copy of just the `appliesTo` read, with none of hap-core's own legacy
- * name-suffix fallback for pre-registry profiles (that fallback is itself the
- * pattern this rule forbids, so it has no place in the UI's display code).
+ * copy of just the `appliesTo` read.
  */
 function cumulativeAppliesTo(fieldDef: ProfileBoundsField): readonly string[] | undefined {
   return fieldDef.appliesTo;
