@@ -24,6 +24,7 @@ import { readPairing as readAsPairing, recordTlsPin, formatFingerprint, normaliz
 import { unsupportedNodeReason } from '../lib/node-version.mjs';
 import { readPolicy, isPolicyLocked } from '../lib/policy.mjs';
 import { claimFragment } from '../lib/claim-fragment.mjs';
+import { keepSettingsAfterMove, SETTINGS_FILE } from '../lib/reset-pending.mjs';
 import { resolveInstallSettings, describeSource, installSettingsLocation, validatePort, validateDataDir, writeInstallSettings } from '../lib/install-settings.mjs';
 
 // Before any command: on an unsupported Node the connectors cannot run (see
@@ -1704,7 +1705,9 @@ saved as-url (\`config set as-url\`) > default (${DEFAULT_AS_URL}).
 // ─── reset-data ─────────────────────────────────────────────────────────
 //
 // The page never erases a gateway (no wipe over HTTP). Starting over for a different person is done here, on
-// the computer: the data folder is MOVED aside, not deleted, so nothing is lost for good.
+// the computer: the data folder is MOVED aside, not deleted, so nothing is lost for good. The settings file
+// (config.json: which Authority Server, CA file, proxy, TLS pin, simulation) is copied back, exactly as the page's
+// reset keeps it in place (lib/reset-pending.mjs): it says which server this gateway uses, not whose data it holds.
 async function resetData(args) {
   const pid = readPid();
   if (pid && isPidAlive(pid)) {
@@ -1724,6 +1727,20 @@ async function resetData(args) {
   }
   renameSync(DATA_DIR, target);
   console.log(`Moved to ${target}. The next start begins empty.`);
+  try {
+    keepSettingsAfterMove(target, DATA_DIR);
+  } catch (err) {
+    // Never leave the gateway to quietly use the default server: say what to do before the next start.
+    console.error(`Could not keep this gateway's settings (${err instanceof Error ? err.message : String(err)}).`);
+    console.error(`Before starting it again, copy ${join(target, SETTINGS_FILE)} to ${join(DATA_DIR, SETTINGS_FILE)}.`);
+    process.exit(1);
+  }
+  try {
+    console.log(`It keeps its settings and uses this Authority Server: ${resolveAsUrl(DATA_DIR)}`);
+  } catch (err) {
+    console.error(`It keeps its settings, but they cannot be used: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
 }
 
 // ─── Entry point ────────────────────────────────────────────────────────
