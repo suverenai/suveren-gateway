@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
-import { setAsHost } from '@suveren/approval-card/lib/as-host';
+import { setAsHost, asHost as currentAsHost } from '@suveren/approval-card/lib/as-host';
 import { spClient, DifferentAccountError, deviceDecisionsFromHealth, SESSION_GONE_EVENT, sessionEvents, type SessionGoneDetail, type SPUser, type SPGroup, type GroupMember, type PendingJoinRequest } from '../lib/sp-client';
 import { deviceClient } from '../lib/device-client';
 import { accessFromProbe, LEGACY, sessionLockedText, RESTARTED_OR_ENDED, type Access, type AccessState } from '../lib/access';
@@ -8,6 +8,12 @@ export type GatewayMode = 'personal' | 'team';
 
 export interface AuthContextValue {
   user: SPUser | null;
+  /**
+   * The host of the Authority Server the sentences name (lib/as-host.ts), once the gateway reported it. In the context so
+   * that every screen already drawn is drawn again when it arrives: the texts read it at render time, but nothing else
+   * would make a screen drawn before `/health` answered render again.
+   */
+  asHost?: string;
   /**
    * How this page gets in (lib/access.ts). `legacy` is the account-key sign-in of every gateway without an unlock
    * password; `password` is the unlock password or Touch ID and a page session. `null` until the gateway answered.
@@ -88,6 +94,7 @@ export const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SPUser | null>(null);
+  const [asHost, setAsHostState] = useState(currentAsHost);
   const [accessState, setAccessState] = useState<AccessState | null>(null);
   const [pageSessionOpen, setPageSessionOpen] = useState(false);
   const [sessionEnd, setSessionEnd] = useState<string | null>(null);
@@ -169,6 +176,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         spClient.setDeviceDecisions(deviceDecisionsFromHealth(health));
         // The sentences name the Authority Server this gateway uses, not always suveren.ai.
         setAsHost(health.spUrl);
+        setAsHostState(currentAsHost());
         if (health.session?.lockedReason === 'as-url-changed') {
           setError(`Authority Server changed to ${health.spUrl ?? 'a new server'} — sign in again.`);
         }
@@ -325,7 +333,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider value={{
-      user, mode, group, domain,
+      user, asHost, mode, group, domain,
       access: accessState ? accessState.access : null,
       deviceKeysSwitch: accessState?.switchOn ?? LEGACY.switchOn,
       passwordSet: accessState?.passwordSet ?? false,

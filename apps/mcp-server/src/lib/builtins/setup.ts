@@ -50,6 +50,7 @@ import type { IntegrationManager } from '../integration-manager';
 import { readSwitchGate } from './read-switch';
 import { classifyEnumSwitches, type BoundsSchemaLike } from '../read-gate';
 import { newestProfileOf } from '../guidance-runtime';
+import { asHostOf, asHostText } from '../../../../../bundle/lib/as-host-words.mjs';
 
 /**
  * A proposal that leaves out the target profile's read switch (the enum bound of exactly
@@ -693,7 +694,7 @@ export function setupBuiltin(deps: BuiltinDeps): BuiltinIntegration {
             // The change happened: the new mandate is in place and the old one is no
             // longer used on this gateway. Only its revoke at the Authority Server is
             // still open, and the gateway retries it — not a failed action.
-            return builtinText(changeRevokePendingText(r.authorizationId!, read.old.authorizationId, r.revokeError));
+            return builtinText(changeRevokePendingText(r.authorizationId!, read.old.authorizationId, r.revokeError, deps.state?.spClient?.url));
           }
           if (r.revokeError) {
             return {
@@ -809,10 +810,10 @@ function mandateRequest(args: Record<string, unknown>): Record<string, unknown> 
  * ends it there by itself (approved wording, maintainer 2026-11-20). The id pair
  * and the reason follow for the AI's own record. Exported for its test.
  */
-export function changeRevokePendingText(newId: string, oldId: string, revokeError: string): string {
+export function changeRevokePendingText(newId: string, oldId: string, revokeError: string, asUrl?: string): string {
   return (
     'The change is in place. The old mandate is no longer used on this computer. ' +
-    'It will be ended on suveren.ai as soon as possible.' +
+    asHostText('It will be ended on suveren.ai as soon as possible.', asHostOf(asUrl)) +
     ` (New mandate ${newId}, old mandate ${oldId}; ending it there did not go through yet: ${revokeError})`
   );
 }
