@@ -6,8 +6,12 @@ import { PT, pairingErrorText } from './pairing-texts';
 afterEach(() => setAsHost(undefined));
 
 describe('the server named in the gateway page texts', () => {
-  it('is suveren.ai until the gateway reports another', () => {
-    expect(textForCode('as_unreachable')).toBe('Cannot reach suveren.ai. Check your internet connection and try again.');
+  it('names no server until the gateway reports one (there is no default): neutral words, DRAFT', () => {
+    setAsHost(null); // the gateway reported none (/health spUrl: null)
+    expect(textForCode('as_unreachable')).toBe('Cannot reach your Authority Server. Check your internet connection and try again.');
+    expect(textForCode('recovery_not_done')).toBe('Your Authority Server does not have the new entry yet. Finish in the browser, then try again.');
+    expect(T.asWrongServer).toBe('The server that answered is not the Authority Server this gateway was set up with. Nothing was sent. Do not go on, and tell whoever runs your gateway.');
+    expect(T.connectHow).toBe('The button opens your Authority Server in your browser. Enter your email there and open the link we send you. Then press Connect there and come back to this page.');
   });
 
   it('is the host of the Authority Server the gateway reports, also after the texts were loaded', () => {
@@ -19,10 +23,12 @@ describe('the server named in the gateway page texts', () => {
     expect(PT.devicesTitle).toBe('Your devices');
   });
 
-  it('an older gateway that reports no address keeps suveren.ai', () => {
+  it('a gateway that reports no address (none set, or an older gateway): never suveren.ai', () => {
     setAsHost('https://as.example-company.com');
     setAsHost(undefined);
-    expect(T.asUnreachable).toContain('suveren.ai');
+    expect(T.asUnreachable).toBe('Cannot reach your Authority Server. Check your internet connection and try again.');
+    setAsHost(null);
+    expect(T.asUnreachable).not.toContain('suveren.ai');
   });
 
   it('the hosted server is suveren.ai however it is written: nothing is rewritten', () => {

@@ -10,7 +10,8 @@ services:
     volumes:
       - ${HOME}/.suveren:/app/data
     environment:
-      - SUVEREN_AS_URL=https://www.suveren.ai
+      # Required: the address of the Authority Server this gateway uses. There is no default.
+      - SUVEREN_AS_URL=${SUVEREN_AS_URL:?set SUVEREN_AS_URL to the address of your Authority Server}
       # Required: whoever connects to the agent port acts under the signed-in person's mandates, and every other
       # container on a shared Docker network could reach it. Use a long random value, e.g. `openssl rand -hex 32`,
       # and give the same value to the AI assistant (Authorization: Bearer <token>).

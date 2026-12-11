@@ -120,8 +120,13 @@ when `Proxy` is locked (unless IT sets `NoProxy`), an own
 ## Overall precedence
 
 ```
-IT policy  >  env var  >  saved config.json  >  built-in default
+IT policy  >  env var  >  saved config.json  >  installer setting  >  built-in default
 ```
+
+The Authority Server has no built-in default: with none set the gateway starts
+unconfigured and refuses sign-in and Connect (`as_not_configured`). Set it with
+the `AsUrl` policy key, the installer's `AS_URL`, or `config set as-url`.
+<!-- DRAFT -->
 
 A policy value is validated with the exact same rules as `config set` (e.g.
 `AsUrl` must be `https://`, or `http://localhost`/`http://127.0.0.1`) —

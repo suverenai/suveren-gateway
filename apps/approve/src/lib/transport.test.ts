@@ -56,7 +56,9 @@ describe('the one network module', () => {
 describe('the configured server address', () => {
   it('https, or http for localhost only, and no trailing slash', () => {
     expect(asUrlOf('https://suveren.ai/')).toBe('https://suveren.ai');
-    expect(asUrlOf(undefined)).toBe('https://suveren.ai');
+    // There is no default server: a build that names none refuses to start.
+    expect(() => asUrlOf(undefined)).toThrow(/VITE_AS_URL is not set/);
+    expect(() => asUrlOf('  ')).toThrow(/VITE_AS_URL is not set/);
     expect(asUrlOf('http://localhost:4100')).toBe('http://localhost:4100');
     expect(() => asUrlOf('http://suveren.ai')).toThrow();
     expect(() => asUrlOf('https://suveren.ai/path')).toThrow();

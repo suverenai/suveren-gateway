@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { setAsHost } from '@suveren/approval-card/lib/as-host';
 import { T, textForCode } from './device-texts';
 import { PT, PAIRING_ERROR_CODES, pairingErrorText, whenText } from './pairing-texts';
 import { PAIRING_CODES } from '../../../control-plane/src/lib/device-pairing';
@@ -35,6 +36,8 @@ describe('every code of the pairing has words', () => {
 });
 
 describe('the words follow the rules (DEC-78, DEC-79, the golden rule)', () => {
+  // As the page reads them: with the server the gateway reports (the page shows nothing else while none is set).
+  setAsHost('https://www.suveren.ai');
   const all: string[] = [];
   for (const v of Object.values(PT)) all.push(...strings(v));
   for (const c of PAIRING_ERROR_CODES) all.push(pairingErrorText(c));

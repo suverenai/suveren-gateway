@@ -12,7 +12,7 @@
  * (test/gateway-account-switch.test.ts). This pins the vault rule and the
  * route's ordering with a stubbed Authority Server answer.
  */
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeAll, afterAll } from 'vitest';
 import express from 'express';
 import type { Server } from 'node:http';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
@@ -21,6 +21,13 @@ import { join } from 'node:path';
 import { Vault } from '../../lib/vault';
 import { createAuthRouter, SIGNED_IN_ELSEWHERE } from '../auth';
 import { setInternalSecret } from '../../lib/mcp-bridge';
+
+// There is no default Authority Server: these routes are tested against a set one (the SUVEREN_AS_URL tier), as on an
+// installed gateway. auth.ts refuses every route with `as_not_configured` without one (as-not-configured.test.ts).
+const __asUrlBefore = process.env.SUVEREN_AS_URL;
+beforeAll(() => { process.env.SUVEREN_AS_URL = 'https://www.suveren.ai'; });
+afterAll(() => { if (__asUrlBefore === undefined) delete process.env.SUVEREN_AS_URL; else process.env.SUVEREN_AS_URL = __asUrlBefore; });
+
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'auth-account-switch-'));
 const realFetch = globalThis.fetch;

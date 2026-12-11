@@ -1,7 +1,7 @@
 /**
  * Verification footer — appends a "Verified by Suveren · <link>" line to the
  * content of communicative agent actions, so a recipient can confirm on
- * suveren.ai that the action was authorized (link-only / Level 1).
+ * the Authority Server that the action was authorized (link-only / Level 1).
  *
  * Design (see doc/receipt-verification-implementation-plan.md):
  *  - Applies to a tool IFF it declares `gating.message` (tool-gating-
@@ -21,17 +21,18 @@
 import { deriveIdentityLine, type Subject } from '@hap/core';
 import type { DiscoveredTool } from './integration-manager';
 
-// Env-only default so this module stays disk-free and independently
-// testable (see receipt-footer.test.ts, which never sets SUVEREN_DATA_DIR
-// and must not go looking for a real ~/.suveren/config.json). The real
-// process (bin/http.ts) resolves the full precedence chain — env > saved
-// config > default — via as-config.ts ONCE at startup and injects it here
-// with setAsBaseUrl, so the footer's link and the resolver never disagree.
-let AS_BASE = (process.env.SUVEREN_AS_URL ?? 'https://www.suveren.ai').replace(/\/$/, '');
+// Env only, so this module stays disk-free and independently testable (see
+// receipt-footer.test.ts, which never sets SUVEREN_DATA_DIR and must not go
+// looking for a real ~/.suveren/config.json). The real process (bin/http.ts)
+// resolves the full precedence chain — policy > env > saved config — via
+// as-config.ts ONCE at startup and injects it here with setAsBaseUrl, so the
+// footer's link and the resolver never disagree. There is no default: with no
+// Authority Server set, no ticket link can be made (receiptUrl throws).
+let AS_BASE: string | undefined = process.env.SUVEREN_AS_URL ? process.env.SUVEREN_AS_URL.replace(/\/$/, '') : undefined;
 
-/** Set once at process startup (bin/http.ts) to the fully-resolved AS URL. */
-export function setAsBaseUrl(url: string): void {
-  AS_BASE = url.replace(/\/$/, '');
+/** Set once at process startup (bin/http.ts) to the fully-resolved AS URL. Undefined: none is set (tests). */
+export function setAsBaseUrl(url: string | undefined): void {
+  AS_BASE = url ? url.replace(/\/$/, '') : undefined;
 }
 
 // TODO(public-verification): once suveren.ai's public check page ships (see
@@ -183,6 +184,8 @@ export function shouldAttachFooter(): boolean {
 }
 
 function receiptUrl(receiptId: string): string {
+  // Never a link to a server nobody set: no ticket exists without one, and nothing is sent without a ticket.
+  if (!AS_BASE) throw new Error('No Authority Server is set for this gateway, so no ticket link can be made.');
   return `${AS_BASE}/t/${receiptId}`;
 }
 
@@ -245,7 +248,8 @@ export function ticketLinkIn(value: string): string | null {
 /** The matcher, built once per use (the host list is read from the configured Authority Server). */
 function ticketLinkMatcher(): (value: string) => string | null {
   const hosts = new Set<string>(['suveren.ai']);
-  try { hosts.add(new URL(AS_BASE).host.toLowerCase()); } catch { /* an unparsable base: only the public host */ }
+  // The hosted server's host stays in the list whatever server is set: a look-alike ticket link to it is refused too.
+  if (AS_BASE) { try { hosts.add(new URL(AS_BASE).host.toLowerCase()); } catch { /* an unparsable base: only the public host */ } }
   for (const h of [...hosts]) hosts.add(h.startsWith('www.') ? h.slice(4) : `www.${h}`);
   const alt = [...hosts].map((h) => h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
   // No scheme needed; user-info before the host, a dot after it and repeated slashes are all the same link. The host must not

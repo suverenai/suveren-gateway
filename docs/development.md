@@ -64,15 +64,15 @@ cd ../suveren-authority-server && npm run dev   # port 4100
 SUVEREN_AS_URL=http://localhost:4100 pnpm dev
 ```
 
-### With live AS
+### With another AS
 
-By default, the gateway connects to `https://www.suveren.ai`. Just run `pnpm dev` and log in with your AS API key.
+There is no default Authority Server: without `SUVEREN_AS_URL` (or a saved `as-url`) the gateway starts unconfigured, shows only how to set one, and refuses sign-in and Connect (`as_not_configured`). Set `SUVEREN_AS_URL=<address>` for the server you develop against. <!-- DRAFT -->
 
 ## Environment Variables
 
 | Variable | Default | Description |
 |---|---|---|
-| `SUVEREN_AS_URL` | `https://www.suveren.ai` | Authority Server URL |
+| `SUVEREN_AS_URL` | (none: unconfigured) | Authority Server URL. No default; see above <!-- DRAFT --> |
 | `SUVEREN_CP_PORT` | `3402` (dev) / `3400` (npm CLI) | Control Plane port |
 | `SUVEREN_MCP_PORT` | `3431` (dev) / `3430` (npm CLI) | MCP Server port |
 | `SUVEREN_MCP_INTERNAL_URL` | `http://127.0.0.1:3431` (dev) / `:3430` (npm CLI) | MCP internal endpoint (Control Plane → MCP) |
@@ -201,7 +201,7 @@ Or manually:
 ```bash
 docker build -t suveren-gateway .
 docker run -p 7400:3000 -p 7430:3030 \
-  -e SUVEREN_AS_URL=https://www.suveren.ai \
+  -e SUVEREN_AS_URL=https://<your Authority Server> \
   -v $HOME/.suveren:/app/data \
   suveren-gateway
 ```

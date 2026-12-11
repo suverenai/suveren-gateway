@@ -7,8 +7,6 @@
  * autostart-templates.d.mts for the established precedent).
  */
 
-export declare const DEFAULT_AS_URL: string;
-
 export interface SavedConfig {
   asUrl?: string;
   caFile?: string;
@@ -47,7 +45,10 @@ export interface ProxyUrlValidation {
 
 export declare function validateProxyUrl(candidate: string): ProxyUrlValidation;
 
-export declare function resolveAsUrl(dataDir: string): string;
+/** Undefined when nothing is set: there is no default Authority Server. */
+export declare function resolveAsUrl(dataDir: string, installAsUrl?: string): string | undefined;
+export type AsUrlSource = 'policy' | 'env' | 'saved' | 'install' | 'none';
+export declare function resolveAsUrlWithSource(dataDir: string, installAsUrl?: string): { url: string | undefined; source: AsUrlSource };
 export declare function resolveCaFile(dataDir: string): string | undefined;
 export declare function resolveProxyUrl(dataDir: string): string | undefined;
 export declare function resolveSimulation(dataDir: string): boolean;

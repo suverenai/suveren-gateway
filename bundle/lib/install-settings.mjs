@@ -49,6 +49,9 @@ const FIELDS = {
   cpPort: { reg: 'Port', env: 'SUVEREN_CP_PORT', label: 'port' },
   mcpPort: { reg: 'McpPort', env: 'SUVEREN_MCP_PORT', label: 'mcp-port' },
   dataDir: { reg: 'DataDir', env: 'SUVEREN_DATA_DIR', label: 'data-dir' },
+  // The Authority Server's address as the Windows installer saved it (MSI `AS_URL`). Read only: `config set as-url`
+  // saves to config.json, which ranks above it (config.mjs's resolveAsUrl: policy > env > config.json > this).
+  asUrl: { reg: 'AsUrl', env: 'SUVEREN_AS_URL', label: 'as-url' },
 };
 
 // ─── Validation ─────────────────────────────────────────────────────────
@@ -120,7 +123,7 @@ export function installSettingsRegistryKey() {
   return 'HKCU\\Software\\Suveren\\Gateway';
 }
 
-/** Parse `reg query` output down to the three values this module owns. */
+/** Parse `reg query` output down to the values this module owns. */
 export function parseInstallSettingsRegQuery(stdout) {
   const out = {};
   const lineRe = /^ {4}(\S+)\s+(REG_SZ|REG_EXPAND_SZ|REG_DWORD)\s*(.*)$/;
@@ -194,7 +197,7 @@ export function writeInstallSettings(patch) {
     for (const [key, value] of Object.entries(patch)) {
       if (!(key in FIELDS)) continue;
       if (value === null || value === undefined) delete current[key];
-      else current[key] = key === 'dataDir' ? String(value) : Number(value);
+      else current[key] = key === 'dataDir' || key === 'asUrl' ? String(value) : Number(value);
     }
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     writeFileSync(file, JSON.stringify(current, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
@@ -223,8 +226,9 @@ export function writeInstallSettings(patch) {
 /**
  * The effective ports + data folder, with where each one came from.
  *
- * Returns `{ cpPort, mcpPort, dataDir, source: { cpPort, mcpPort, dataDir },
- * errors }`, source being 'policy' | 'env' | 'saved' | 'default'.
+ * Returns `{ cpPort, mcpPort, dataDir, asUrl?, source: { cpPort, mcpPort, dataDir },
+ * errors }`, source being 'policy' | 'env' | 'saved' | 'default'. `asUrl` is the
+ * installer's saved Authority Server address, unvalidated (see config.mjs).
  *
  * Strict (the default): throws a named error on any invalid value, or when
  * both ports end up equal — the gateway must not start on a guess.
@@ -305,6 +309,10 @@ export function resolveInstallSettings({ tolerant = false } = {}) {
     out.dataDir = defaultDataDir();
     out.source.dataDir = 'default';
   }
+
+  // The installer's Authority Server address: passed on as given; config.mjs's resolveAsUrl validates it and ranks it
+  // last (below IT policy, SUVEREN_AS_URL and config.json). Absent: none was set there.
+  if (saved.asUrl !== undefined) out.asUrl = saved.asUrl;
 
   if (out.cpPort === out.mcpPort) {
     fail(

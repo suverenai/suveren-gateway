@@ -9,7 +9,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_AS_URL, writeAsConfig, validateAsUrl, resolveAsUrl, resolveCaFile, resolvePinTls } from '../lib/as-config';
+import { writeAsConfig, validateAsUrl, resolveAsUrl, resolveCaFile, resolvePinTls } from '../lib/as-config';
 import { _resetPolicyCacheForTests } from '../lib/policy';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'as-config-cp-'));
@@ -71,9 +71,9 @@ describe('control-plane as-config (mirror)', () => {
     writeAsConfig(dir, { asUrl: 'https://a.example.com' });
     expect(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf-8'))).toEqual({ simulation: true, proxyUrl: 'http://proxy:8080', deviceKeys: 'on', somethingNew: 1, asUrl: 'https://a.example.com' });
   });
-  it('defaults to suveren.ai', () => {
+  it('has no default: nothing set is undefined (the gateway starts unconfigured), never a server', () => {
     const dir = tmp(); dirs.push(dir);
-    expect(resolveAsUrl(dir)).toBe(DEFAULT_AS_URL);
+    expect(resolveAsUrl(dir)).toBeUndefined();
   });
 
   it('precedence: flag > env > saved > default', () => {

@@ -14,6 +14,8 @@ export interface SavedInstallSettings {
   cpPort?: string;
   mcpPort?: string;
   dataDir?: string;
+  /** The installer's Authority Server address (MSI AS_URL), unvalidated. */
+  asUrl?: string;
 }
 
 export declare function installSettingsFilePath(): string | null;
@@ -25,6 +27,7 @@ export declare function writeInstallSettings(patch: {
   cpPort?: number | null;
   mcpPort?: number | null;
   dataDir?: string | null;
+  asUrl?: string | null;
 }): void;
 
 export type InstallSettingSource = 'policy' | 'env' | 'saved' | 'default';
@@ -33,6 +36,8 @@ export interface ResolvedInstallSettings {
   cpPort: number;
   mcpPort: number;
   dataDir: string;
+  /** The installer's Authority Server address (MSI AS_URL), unvalidated; absent when none was set. */
+  asUrl?: string;
   source: { cpPort: InstallSettingSource; mcpPort: InstallSettingSource; dataDir: InstallSettingSource };
   errors: string[];
 }

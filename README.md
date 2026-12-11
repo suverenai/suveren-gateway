@@ -99,9 +99,12 @@ Requires [Docker](https://docs.docker.com/get-docker/).
 docker run -d --name suveren-gateway \
   -p 127.0.0.1:7400:3000 -p 127.0.0.1:7430:3030 \
   -v $HOME/.suveren:/app/data \
+  -e SUVEREN_AS_URL="https://<your Authority Server>" \
   -e SUVEREN_MCP_TOKEN="$(openssl rand -hex 32)" \
   ghcr.io/suverenai/suveren-gateway
 ```
+
+`SUVEREN_AS_URL` is the address of the Authority Server the gateway uses. There is no default. <!-- DRAFT -->
 
 Open `http://localhost:7400`. The MCP server is at `http://localhost:7430`. The container does not run without `SUVEREN_MCP_TOKEN`: your AI sends the same value as `Authorization: Bearer <token>` (read it back with `docker inspect suveren-gateway`).
 
@@ -111,6 +114,7 @@ Requires [Node.js 22+](https://nodejs.org/).
 
 ```bash
 npm install -g @suveren/gateway
+suveren-gateway config set as-url https://<your Authority Server>   # once; there is no default
 suveren-gateway start              # runs in foreground; Ctrl+C stops
 # or
 suveren-gateway start --detach     # runs in the background; data + logs in ~/.suveren/
@@ -143,13 +147,13 @@ For laptops managed by a company's IT: no admin rights, no Node.js and no access
 
 **The installer is not signed by us.** IT checks where it comes from (`sha256sum -c SHA256SUMS` and `gh attestation verify <file> -R suverenai/suveren-gateway`, which shows the exact commit it was built from), signs it, and distributes it, e.g. with Intune. IT can preset the Authority Server, simulation mode, proxy and certificate centrally; the employee cannot change them, and updates come from IT. Step by step: [Windows IT guide](docs/windows-it-guide.md) · settings: [Managed settings](docs/managed-settings.md).
 
-Open *Suveren Gateway* from the Start menu. It opens the gateway page with your setup code already filled in. The MCP server is at `http://localhost:3430`. Other ports or another data folder: `msiexec /i suveren-gateway.msi PORT=3500 MCP_PORT=3530 DATA_DIR="D:\Suveren"`, or the "Gateway settings" page of a double-click install — see the [IT guide](docs/windows-it-guide.md#port-and-data-folder-optional).
+Open *Suveren Gateway* from the Start menu. It opens the gateway page with your setup code already filled in. The MCP server is at `http://localhost:3430`. The Authority Server's address: IT presets it (policy `AsUrl`), or it is given at install, `msiexec /i suveren-gateway.msi AS_URL=https://<your Authority Server>`, or in the "Gateway settings" page of a double-click install. There is no default. <!-- DRAFT --> Other ports or another data folder: `msiexec /i suveren-gateway.msi PORT=3500 MCP_PORT=3530 DATA_DIR="D:\Suveren"`, or the same settings page — see the [IT guide](docs/windows-it-guide.md#authority-server-port-and-data-folder).
 
 ### First run
 
-On a new install (npm or the Windows installer) the page leads you through the set-up, once per computer:
+On a new install (npm or the Windows installer) the page leads you through the set-up, once per computer. It needs the address of your Authority Server first: until one is set, the page only says how to set it (`suveren-gateway config set as-url <address>`, then `suveren-gateway restart`), and the gateway signs nothing in. <!-- DRAFT -->
 
-1. **Connect.** The button opens suveren.ai in your browser and links this computer's gateway to your Suveren account.
+1. **Connect.** The button opens your Authority Server in your browser and links this computer's gateway to your account there. <!-- DRAFT -->
 2. **Set your unlock password.** After every restart the gateway is locked until you unlock it with this password; nothing stored on the computer can unlock it for you.
 3. **Write down your master code.** It is shown only once. It gets you back in if you lose this computer or forget your password.
 4. **Touch ID** (on a Mac, optional): unlock with your touch instead of the password.
