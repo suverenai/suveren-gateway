@@ -32,7 +32,7 @@ function start(): ChildProcess {
       SUVEREN_AS_URL: 'https://www.suveren.ai',
       SUVEREN_DATA_DIR: dataDir,
       SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1',
-      SUVEREN_INTERNAL_SECRET: '',
+      SUVEREN_INTERNAL_SECRET: 'test-internal-secret', // the MCP server does not start without one
       SUVEREN_BIND_HOST: '',
       SUVEREN_MCP_TOKEN: '',
     },
