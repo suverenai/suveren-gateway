@@ -770,16 +770,21 @@ class SPClient {
 
   /**
    * Who is signed in, on a gateway whose page signed in by device key (no account key was typed, so `login()`
-   * never returned the person). The control plane has no route for it, so it is read from the person's own
-   * Personal workspace, which has exactly one member: the person. Null when it cannot be read.
+   * never returned the person). The control plane has no route for it, so it is read from the Authority Server:
+   *   - an account with a Personal workspace: that workspace, whose owner is the person (unchanged);
+   *   - an account without one (a self-hosted server's accounts are team only): `GET /api/groups/me`, where the
+   *     Authority Server names the caller's own team membership (`membership.userId`, from the session itself),
+   *     and the name from `GET /api/users`. A team has no owner and many members, so it never says who is asking.
+   * Null when it cannot be read.
    */
   async loadSessionUser(): Promise<SPUser | null> {
     try {
       const groups = await this.getGroups();
-      const personal = groups.find(g => g.isPersonal) ?? groups[0];
-      if (!personal) return null;
-      const detail = await this.getGroupById(personal.id);
-      return sessionUserFromGroup(detail);
+      const personal = groups.find(g => g.isPersonal);
+      if (personal) return sessionUserFromGroup(await this.getGroupById(personal.id));
+      const { membership } = await this.getMyTeam();
+      if (!membership?.userId) return null;
+      return sessionUserFromDirectory(membership.userId, await this.listUsers());
     } catch { return null; }
   }
 
@@ -2634,6 +2639,17 @@ class SPClient {
 }
 
 export const spClient = new SPClient();
+
+/**
+ * The signed-in person by the id the Authority Server gave for the session (`GET /api/groups/me` → `membership.userId`),
+ * with the name and email from its list of people the caller may see (`GET /api/users`, which always includes the caller).
+ * Null when the id is not in that list.
+ */
+export function sessionUserFromDirectory(userId: string, users: Array<{ id: string; name?: string; email?: string; did?: string }>): SPUser | null {
+  const me = users.find((u) => u.id === userId);
+  if (!me) return null;
+  return { id: me.id, name: typeof me.name === 'string' ? me.name : '', email: typeof me.email === 'string' ? me.email : '', did: typeof me.did === 'string' ? me.did : '' };
+}
 
 /**
  * The signed-in person from their personal workspace's detail. The Authority Server answers `{ group, members, isAdmin }` with each
