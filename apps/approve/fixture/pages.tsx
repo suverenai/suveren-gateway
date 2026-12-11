@@ -36,7 +36,7 @@ const ME = 'user-me';
 
 const email = __PROFILES__['email@0.11'];
 const customers = __PROFILES__['customers@0.12'];
-const deploy = __PROFILES__['deploy@0.12'];
+const deploy = __PROFILES__['deploy@0.13'];
 const profiles = [email, customers, deploy];
 
 const EMAIL_AUTH = 'auth-email-1', CRM_AUTH = 'auth-crm-1', DEPLOY_AUTH = 'auth-deploy-1', OLD_AUTH = 'auth-email-old';
@@ -133,7 +133,7 @@ const row = (o: { id: string; profile: AgentProfile; title: string; frame: Recor
 const mandateRows: MandateRow[] = [
   row({ id: EMAIL_AUTH, profile: email, title: titles[EMAIL_AUTH], created: 10 * D, expires: 20 * D, review: true, frame: { read_access: 'unlimited', recipient_max: 1, send_daily_max: 20, send_weekly_max: 60, setup_daily_max: 0 } }),
   row({ id: CRM_AUTH, profile: customers, title: titles[CRM_AUTH], created: 15 * D, expires: 9 * D, frame: { read_access: 'unlimited', export_access: 'none', write_daily_max: 50, delete_daily_max: 0, setup_daily_max: 0 } }),
-  row({ id: DEPLOY_AUTH, profile: deploy, title: titles[DEPLOY_AUTH], created: 5 * D, expires: 2 * D, review: true, frame: { release_daily_max: 2, rollback_allowed: 'no' } }),
+  row({ id: DEPLOY_AUTH, profile: deploy, title: titles[DEPLOY_AUTH], created: 5 * D, expires: 2 * D, review: true, frame: { release_daily_max: 2 } }),
   row({ id: OLD_AUTH, profile: email, title: titles[OLD_AUTH], created: 60 * D, expires: -3 * D, status: 'expired', frame: { read_access: 'none', recipient_max: 3, send_daily_max: 5, send_weekly_max: 20 } }),
 ];
 const INTENTS: Record<string, string> = {
