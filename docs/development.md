@@ -54,7 +54,7 @@ pnpm dev:mcp       # MCP server only (port 3431, auto-restart)
 
 ### With local AS
 
-To run against a local Authority Server instead of production:
+To run against a local Authority Server instead of suveren.ai:
 
 ```bash
 # Terminal 1 — start local AS
@@ -66,7 +66,7 @@ SUVEREN_AS_URL=http://localhost:4100 pnpm dev
 
 ### With live AS
 
-By default, the gateway connects to `https://www.suveren.ai`. Just run `pnpm dev` and log in with your AS API key.
+By default, the gateway connects to `https://www.suveren.ai`. Just run `pnpm dev` and sign in from the gateway page.
 
 ## Environment Variables
 
@@ -82,7 +82,7 @@ By default, the gateway connects to `https://www.suveren.ai`. Just run `pnpm dev
 | `HAP_UI_DIST` | `../../ui/dist` | Path to built UI assets |
 | `SUVEREN_DATA_DIR` | `~/.suveren-dev` (dev) / `~/.suveren` (npm CLI) | Persistent storage directory. Dev has its own folder so `pnpm dev` never writes into an installed gateway's data on the same machine |
 | `SUVEREN_PROFILES_DIR` | `../../hap-profiles` (relative to cwd) | HAP profiles directory |
-| `SUVEREN_MANIFESTS_DIR` | `content/integrations` (resolved from repo) | Integration manifest JSON directory (read-only source) |
+| `SUVEREN_MANIFESTS_DIR` | `content/integrations` (resolved from repo) | Connector manifest JSON directory (read-only source) |
 | `SUVEREN_INTEGRATIONS_DIR` | `<data dir>/integrations` | Runtime install target for on-demand MCP npm packages. Must NOT be the manifest dir — the installer writes `package.json` and `node_modules/` here. |
 | `SUVEREN_SIMULATION` | `0` | `1` blocks every connector without a manifest `simulation` marker and forces simulated ones into that mode. Normally set by `bundle/server.js` from the CLI's saved config (`suveren-gateway simulation on\|off`), not by hand — see README's "Simulation mode" section. |
 | `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` | (unset) | Corporate proxy, upper or lower case (lower wins if both set). Honoured for every outbound call to the Authority Server, the update checker, and a remote AI assistant endpoint — see `proxy-env.ts` in both apps and README's "Behind a company proxy" section. A loopback target (incl. control-plane ↔ MCP-server, and a local AI assistant) is never proxied, independent of these. |
@@ -209,7 +209,7 @@ docker run -p 7400:3000 -p 7430:3030 \
 ## Reports page — posting a sample report without an AI
 
 To see the Reports page (`/reports` in the UI) render its six verifiable
-elements without wiring up an AI/tool integration first:
+elements without wiring up an AI or a connector first:
 
 ```bash
 cd apps/mcp-server
@@ -217,7 +217,7 @@ pnpm report:post-sample
 ```
 
 Posts `test/fixtures/sample-report.html` to the running dev MCP server's
-`/internal/report`. On a gateway with no matching receipt archive, every
+`/internal/report`. On a gateway with no matching ticket archive, every
 element correctly renders "not verifiable" — that is the fail-closed
 behaviour working, not a bug in the fixture. `test/report/sample-report.test.ts`
 is where the same fixture is checked against a matching archive/export,
@@ -227,9 +227,9 @@ proving what it resolves to when the evidence actually exists.
 
 After restarting services, a single login in the UI restores the full state:
 
-1. Pushes SP session cookie and vault key to the MCP server
+1. Pushes the Authority Server session cookie and vault key to the MCP server
 2. Re-pushes all stored service credentials (Mollie access token, etc.)
-3. Re-syncs all stored gate content with the SP attestation cache
+3. Re-syncs all stored gate content with the mandates from the Authority Server
 
 ## Related Repositories
 
