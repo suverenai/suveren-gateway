@@ -21,6 +21,7 @@ import type { ProofSummary, CoverageSummary, ReceiptArchiveReader } from './type
 import type { StoredReport } from './report-store';
 import type { ArchivedAuthorization } from '../receipt-archive';
 import type { ExportBundle } from './export-types';
+import { asHostOf, asHostText } from '../../../../../bundle/lib/as-host-words.mjs';
 
 export interface BuildExportBundleParams {
   stored: StoredReport;
@@ -371,7 +372,7 @@ function drawExportDocument(bundle: ExportBundle): string {
   const headerHtml =
     `<div class="sv-export-header">` +
     `<p class="sv-export-meta">Suveren Gateway ${escapeHtml(bundle.gatewayVersion)} — exported ${escapeHtml(exportedLabel)} &middot; checked ${escapeHtml(checkedLabel)} (times in ${escapeHtml(tzLabel)})</p>` +
-    `<p class="sv-export-howto">How to check this report: each ticket below links to its public record on suveren.ai ("Check on suveren.ai ↗"). ` +
+    `<p class="sv-export-howto">${asHostText('How to check this report: each ticket below links to its public record on suveren.ai ("Check on suveren.ai ↗"). ', asHostOf(bundle.authorityServer.url))}` +
     `To verify this entire file offline (every signature, and every value the boxes show), run <code>suveren-gateway verify-report ${escapeHtml(suggestedFilename(bundle))}</code> from a terminal with the Suveren gateway CLI installed.</p>` +
     // The legend, once, in the gateway-owned header (no outside UI exists
     // around an exported file). The report body itself carries none.

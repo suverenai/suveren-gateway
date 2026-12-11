@@ -79,6 +79,33 @@ export interface PersonalMandateSummary {
 export interface PersonalEndingPreview {
   personalMandates: PersonalMandateSummary[];
   pendingPersonalProposals: number;
+  /** Option B (Authority Server switch SUVEREN_GROW_PERSONAL): creating a team turns this workspace into the team
+   *  in place and ends nothing. Absent on an Authority Server without it. Create preview only. */
+  growsInPlace?: boolean;
+  keptMandates?: Array<PersonalMandateSummary & { version: string | null; signAgain: boolean }>;
+  keptPendingProposals?: number;
+  /** How many kept mandates are v0.7 and should be signed again. */
+  signAgain?: number;
+}
+
+/** A mandate of a team signed under earlier rules (before the team grew from a Personal workspace, or before the
+ *  current admin took over). `GET /api/groups/:id/earlier-rules`. */
+export interface EarlierRulesMandate {
+  authorizationId: string;
+  profileId: string;
+  title: string | null;
+  commitmentMode: string | null;
+  version: string | null;
+  createdAt: number;
+  owner: { userId: string; name: string | null };
+  signAgain: boolean;
+}
+
+export interface EarlierRules {
+  /** What the Authority Server answered for: the team's admin (every member's mandates) or a member (their own). */
+  role: 'admin' | 'member';
+  notice: { kind: 'grown' | 'handover'; since: number } | null;
+  mandates: EarlierRulesMandate[];
 }
 
 export interface JoinPreview extends PersonalEndingPreview {
@@ -1257,6 +1284,29 @@ class SPClient {
     return data.withdrawn === true;
   }
 
+  /**
+   * Mandates of this team signed under earlier rules — null when the Authority Server does not offer it (404: an
+   * older server, or its switch is off). Never throws for that case; the Team page then shows nothing new.
+   */
+  async getEarlierRules(groupId: string): Promise<EarlierRules | null> {
+    const res = await this.fetch(`/api/groups/${encodeURIComponent(groupId)}/earlier-rules`);
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: 'Unknown error' }));
+      throw new Error(asErrorMessage(err, `Failed to load earlier mandates: ${res.status}`));
+    }
+    return res.json();
+  }
+
+  /** The admin hides the earlier-rules notice; nothing about any mandate changes. */
+  async dismissEarlierRules(groupId: string): Promise<void> {
+    const res = await this.fetch(`/api/groups/${encodeURIComponent(groupId)}/earlier-rules/dismiss`, { method: 'POST' });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: 'Unknown error' }));
+      throw new Error(asErrorMessage(err, `Failed to hide the notice: ${res.status}`));
+    }
+  }
+
   async inviteToGroup(groupId: string): Promise<{ inviteCode?: string; code?: string }> {
     const res = await this.fetch(`/api/groups/${encodeURIComponent(groupId)}/invite`, {
       method: 'POST',
@@ -1279,8 +1329,13 @@ class SPClient {
     const res = await this.fetch('/api/groups/me');
     if (!res.ok) return { group: null, membership: null, pendingRequest: null };
     const data = await res.json();
+    // `isAdmin`: the Authority Server's answer (added 2026-12-10). An older Authority Server omits it; the same fact
+    // is then `createdBy` (the admin) against this account's membership. Every admin view reads activeTeam.isAdmin.
+    const group = data.group
+      ? { ...data.group, isAdmin: typeof data.group.isAdmin === 'boolean' ? data.group.isAdmin : (!!data.group.createdBy && data.group.createdBy === data.membership?.userId) }
+      : null;
     return {
-      group: data.group ?? null,
+      group,
       membership: data.membership ?? null,
       pendingRequest: data.pendingRequest ?? null,
     };

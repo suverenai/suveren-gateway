@@ -108,7 +108,16 @@ describe('renderReportHtml — frames', () => {
     const out = renderReportHtml(result.html, result.elements);
     expect(out).not.toMatch(/target="_top"/);
     expect(out).not.toMatch(/\/reports\?element=/);
-    expect(out).toMatch(/<a href="https:\/\/as\.example\/r\/s1" target="_blank" rel="noopener noreferrer">Check on suveren\.ai ↗<\/a>/);
+    // A company's own Authority Server: the link names its host.
+    expect(out).toMatch(/<a href="https:\/\/as\.example\/r\/s1" target="_blank" rel="noopener noreferrer">Check on as\.example ↗<\/a>/);
+  });
+
+  it('on suveren.ai the link reads "Check on suveren.ai ↗", exactly as before', async () => {
+    const { result } = await fullScenario(ALL_KINDS_HTML);
+    const hosted = JSON.parse(JSON.stringify(result.elements).split('https://as.example').join('https://www.suveren.ai'));
+    const out = renderReportHtml(result.html, hosted);
+    expect(out).toMatch(/<a href="https:\/\/www\.suveren\.ai\/r\/s1" target="_blank" rel="noopener noreferrer">Check on suveren\.ai ↗<\/a>/);
+    expect(out).not.toContain('as.example');
   });
 });
 
@@ -137,7 +146,7 @@ describe('renderReportHtml — verified boxes carry no interpretation', () => {
       'Owner (name not disclosed)', 'a person (name not disclosed)',
       // gateway frame: seal, source types, step tags, link
       '✓ verified · signed', '✓ verified · archive', '✓ verified · database', '✓ verified · computed',
-      'database', 'archive', 'signed · goal', 'signed', 'Check on suveren.ai ↗',
+      'database', 'archive', 'signed · goal', 'signed', 'Check on as.example ↗',
       // formulas over visible fields
       ...Object.values(METRIC_FIELDS).flatMap(f => [f.name, `= ${f.formula}`]),
       '= decidedAt − createdAt', '= goal.timestamp − max(start.received_at, simulation_load.loaded_at)',

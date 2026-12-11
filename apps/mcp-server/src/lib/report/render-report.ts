@@ -35,6 +35,7 @@ import { parseDocument } from 'htmlparser2';
 import type { VerifiedElement } from './types';
 import { formatTimestamp } from './format';
 import { sanitizeReport, STRUCTURE_TAGS } from './sanitize';
+import { asHostOf, asHostText } from '../../../../../bundle/lib/as-host-words.mjs';
 
 export function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -183,7 +184,7 @@ type Data = Record<string, unknown>;
 
 function checkLink(href: unknown): string {
   return typeof href === 'string' && href
-    ? `<div class="sv-link"><a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">Check on suveren.ai ↗</a></div>`
+    ? `<div class="sv-link"><a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${asHostText('Check on suveren.ai ↗', asHostOf(href))}</a></div>`
     : '';
 }
 

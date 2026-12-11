@@ -15,7 +15,33 @@ export function asUrlOf(raw: string | undefined): string {
   return url;
 }
 
-export const AS_URL: string = asUrlOf(import.meta.env.VITE_AS_URL);
+/** The name of the page's `<meta>` tag that carries the Authority Server address at run time (self-hosted: one build, any server). */
+export const AS_URL_META = 'suveren-as-url';
+
+/**
+ * Order: the page's meta tag (non-empty), else the build's VITE_AS_URL, else https://suveren.ai. An empty tag (app.suveren.ai)
+ * is "not set". A non-empty tag that is not a valid address THROWS: it is never replaced by the build's address, because the
+ * phone would then quietly talk to a server the company did not name. main.tsx shows the error on the page.
+ */
+export function resolveAsUrl(meta: string | null | undefined, build: string | undefined): string {
+  const m = (meta ?? '').trim();
+  if (m !== '') {
+    try {
+      return asUrlOf(m);
+    } catch {
+      throw new Error(`The page names an Authority Server address this app cannot use (<meta name="${AS_URL_META}">): it must be an https:// address (http:// only for localhost).`);
+    }
+  }
+  return asUrlOf(build);
+}
+
+/** Read synchronously at module load, before anything uses the address. No document (node tests): no tag. */
+function metaAsUrl(): string | null {
+  if (typeof document === 'undefined') return null;
+  return document.querySelector(`meta[name="${AS_URL_META}"]`)?.getAttribute('content') ?? null;
+}
+
+export const AS_URL: string = resolveAsUrl(metaAsUrl(), import.meta.env.VITE_AS_URL);
 /** The server's name in every sentence the person reads (suveren.ai in production; a company's own server names itself). */
 setAsHost(AS_URL);
 export const BUILD_COMMIT: string = import.meta.env.VITE_BUILD_COMMIT ?? 'dev';

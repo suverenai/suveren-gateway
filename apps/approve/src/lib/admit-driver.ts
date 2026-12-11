@@ -20,6 +20,7 @@ import {
 } from '@hap/core/device-keys';
 import { checkOpen, codeChoices, OpenCheckError } from '@suveren/pairing';
 import { Driver } from './driver';
+import { sameAsOrigin } from './same-origin';
 import type { DeviceKeyStore } from './key-store';
 import type { CheckDevice } from './check';
 import { CheckError } from './check';
@@ -112,7 +113,7 @@ export class AdmitDriver extends Driver<AdmitState> {
       }
       // A QR shown by a device that already holds the account is for a phone that joins, not for this phone to admit.
       if (qr.shown_by !== 'joiner') return this.setScanError('qr_wrong_kind');
-      if (qr.as_url !== account.as_url) return this.setScanError('qr_other_server');
+      if (!sameAsOrigin(qr.as_url, account.as_url)) return this.setScanError('qr_other_server');
       // Plan 4.3 step 2: the phone that admits compares `as_key` with its own pin and refuses a difference.
       if (qr.as_key !== account.as_key) return this.setScanError('as_key_mismatch');
       if (activeDevices(session.chain).length >= MAX_ACTIVE_DEVICES) return this.setScanError('too_many_devices');
