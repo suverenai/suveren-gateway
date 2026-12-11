@@ -343,16 +343,74 @@ jobs:
             Write-Host "$arch helper: signed, matches its rewritten list ($have; unsigned was $unsigned)"
           }
 
-      - name: Uninstall the kit's msi
-        if: always()
-        # A hung msiexec once ran into the job's 30-minute limit (v0.51.0) and cancelled the job, so the release assets were not
-        # published. Five minutes is far more than an uninstall takes; a hang now fails this step with its own name.
+      # The install's commit action starts the gateway through the launcher, which first unpacks runtime.zip with tar.exe
+      # (launcher.cmd :prepare). Uninstalling while that still runs is the suspected cause of the intermittent msiexec /x
+      # hang. Wait until the unpack is done and the gateway answers, and log how long that took. Bounded; never fails the
+      # job, so the uninstall below still runs and leaves its evidence.
+      - name: Wait for the installed gateway before uninstalling
         timeout-minutes: 5
         shell: pwsh
         run: |
+          $root = "$env:LOCALAPPDATA\Programs\Suveren"
+          $start = Get-Date; $deadline = $start.AddSeconds(240)
+          $extractedAt = $null; $healthyAt = $null
+          while ((Get-Date) -lt $deadline -and -not ($extractedAt -and $healthyAt)) {
+            if (-not $extractedAt -and (Test-Path "$root\runtime.extracted")) { $extractedAt = (Get-Date) - $start }
+            if (-not $healthyAt) {
+              try { $h = Invoke-RestMethod -Uri 'http://localhost:3400/health' -TimeoutSec 5; if ($h.status -eq 'ok') { $healthyAt = (Get-Date) - $start } } catch {}
+            }
+            if (-not ($extractedAt -and $healthyAt)) { Start-Sleep -Seconds 2 }
+          }
+          $fmt = { param($t) if ($t) { '{0:N1} s' -f $t.TotalSeconds } else { 'not within 240 s' } }
+          Write-Host "runtime.extracted: $(& $fmt $extractedAt); /health ok on 3400: $(& $fmt $healthyAt)"
+          Get-Process | Where-Object { $_.Name -match '^(msiexec|node|tar|cmd|conhost|schtasks)$' } |
+            Select-Object Id, Name, Path | Format-Table -AutoSize | Out-String -Width 400 | Write-Host
+          if (-not ($extractedAt -and $healthyAt)) { Write-Host "::warning::the installed gateway was not ready within 240 s; uninstalling anyway" }
+
+      - name: Uninstall the kit's msi
+        if: always()
+        # A hung msiexec once ran into the job's 30-minute limit (v0.51.0) and cancelled the job, so the release assets were not
+        # published. Bounded wait with a heartbeat: on a hang this step prints the msiexec log tail and the process list
+        # before it fails, so the run keeps evidence (an unbounded -Wait left none).
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
           $msi = Join-Path (Resolve-Path kit\out) 'suveren-gateway.msi'
-          if (Test-Path $msi) { Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart" -Wait | Out-Null }
-          Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*gateway\server.js*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          $log = "$env:RUNNER_TEMP\kit-uninstall.log"
+          function Show-Processes {
+            Get-Process | Where-Object { $_.Name -match '^(msiexec|node|tar|cmd|conhost|powershell|pwsh|schtasks)$' } |
+              Select-Object Id, Name, Path | Format-Table -AutoSize | Out-String -Width 400 | Write-Host
+          }
+          if (Test-Path $msi) {
+            $proc = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart /l*v `"$log`"" -PassThru
+            $waited = 0; $done = $false
+            while ($waited -lt 240000) {
+              if ($proc.WaitForExit(30000)) { $done = $true; break }
+              $waited += 30000
+              $last = if (Test-Path $log) { Get-Content $log -Tail 1 } else { '(no log yet)' }
+              Write-Host "heartbeat: msiexec /x still running after $($waited / 1000) s; log tail: $last"
+            }
+            if (-not $done) {
+              Write-Host "::error::msiexec /x did not finish within 4 minutes"
+              Write-Host "::group::processes"; Show-Processes; Write-Host "::endgroup::"
+              Write-Host "::group::uninstall log (last 150 lines)"; Get-Content $log -Tail 150 -ErrorAction SilentlyContinue | Write-Host; Write-Host "::endgroup::"
+              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+              throw "msiexec /x hung"
+            }
+            Write-Host "msiexec /x finished, exit code $($proc.ExitCode)"
+            if ($proc.ExitCode -ne 0) { Get-Content $log -Tail 80 | Write-Host; throw "msiexec /x exited $($proc.ExitCode)" }
+          }
+          Get-Process -Name node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*\Programs\Suveren\*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+
+      - name: Upload the kit's msiexec logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: kit-msiexec-logs
+          path: |
+            ${{ runner.temp }}/kit-install.log
+            ${{ runner.temp }}/kit-uninstall.log
+          if-no-files-found: warn
 
       - name: SHA256SUMS present and non-empty
         shell: pwsh
@@ -1248,11 +1306,18 @@ jobs:
           # Bounded wait, like upgrade-test: an unbounded -Wait hung this step until the job
           # timed out, and a timed-out job keeps no log to diagnose it from.
           $proc = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart /l*v `"$log`"" -PassThru
-          if (-not $proc.WaitForExit(300000)) {
+          $waited = 0; $done = $false
+          while ($waited -lt 300000) {
+            if ($proc.WaitForExit(30000)) { $done = $true; break }
+            $waited += 30000
+            $last = if (Test-Path $log) { Get-Content $log -Tail 1 } else { '(no log yet)' }
+            Write-Host "heartbeat: msiexec /x still running after $($waited / 1000) s; log tail: $last"
+          }
+          if (-not $done) {
             Write-Host "::error::msiexec /x did not finish within 5 minutes"
             Write-Host "::group::processes"
-            Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msiexec|node|cmd|conhost|powershell|schtasks|tar' } |
-              ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name) $($_.CommandLine)" } | Write-Host
+            Get-Process | Where-Object { $_.Name -match '^(msiexec|node|tar|cmd|conhost|powershell|pwsh|schtasks)$' } |
+              Select-Object Id, Name, Path | Format-Table -AutoSize | Out-String -Width 400 | Write-Host
             Write-Host "::endgroup::"
             Write-Host "::group::uninstall log (last 150 lines)"; Get-Content $log -Tail 150 | Write-Host; Write-Host "::endgroup::"
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
@@ -1268,6 +1333,17 @@ jobs:
         if: always()
         shell: pwsh
         run: Get-Content "$env:SUVEREN_TEST_DATA\gateway.log" -ErrorAction SilentlyContinue
+
+      - name: Upload the settings job's msiexec logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: settings-msiexec-logs
+          path: |
+            ${{ runner.temp }}/install-old.log
+            ${{ runner.temp }}/install-new.log
+            ${{ runner.temp }}/uninstall.log
+          if-no-files-found: warn
 
       - name: Final cleanup
         if: always()
