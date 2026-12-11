@@ -8,7 +8,7 @@
  * loopback. Who may connect as the agent: see src/lib/agent-access.ts.
  *
  * Environment variables:
- * - SUVEREN_AS_URL — AS server URL (default: https://www.suveren.ai)
+ * - SUVEREN_AS_URL — AS server URL (no default: unset everywhere, the gateway starts unconfigured)
  * - SUVEREN_AS_API_KEY — AS API key for receipt requests (optional)
  * - SUVEREN_MCP_PORT — HTTP port (default: 3430)
  * - SUVEREN_BIND_HOST — listen address (default: 127.0.0.1)
@@ -58,7 +58,8 @@ import { makeGrantGate, resyncVerdict } from '../src/lib/mandate-grants';
 import { checkSentArgs, resultView, headlineArgs, approvedHeadlineArgs, archivedApprovedArgs } from '../src/lib/ticket-content';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { resolveAsUrl, resolvePinTls, validatePinTlsForUrl } from '../src/lib/as-config';
+import { resolveAsUrl, resolvePinTls, validatePinTlsForUrl, AS_NOT_CONFIGURED_URL } from '../src/lib/as-config';
+import { setAsConfigured } from '../src/lib/locked-notice-now';
 import { readMcpPairedAsUrl, writeMcpPairedAsUrl } from '../src/lib/mcp-as-tracker';
 import { setAsBaseUrl, addedLinePreview } from '../src/lib/receipt-footer';
 import { VaultKeyControl } from '../src/lib/vault-key-control';
@@ -70,13 +71,19 @@ loadInternalSecret();
 // ReceiptArchive, …) — see as-config.ts's doc comment.
 const dataDir = process.env.SUVEREN_DATA_DIR ?? join(homedir(), '.suveren');
 
-// Resolution order: env SUVEREN_AS_URL > saved <dataDir>/config.json >
-// default suveren.ai. Throws (refusing to start) if an explicitly set source
-// is malformed.
-const spUrl = resolveAsUrl(dataDir);
+// Resolution order: IT policy > env SUVEREN_AS_URL > saved <dataDir>/config.json
+// > NOT SET (there is no default Authority Server). Throws (refusing to start)
+// if an explicitly set source is malformed.
+const spUrlSet = resolveAsUrl(dataDir);
+/** False: no Authority Server is set. Every tool then says so (locked-notice.ts, 'as-not-configured'). */
+const asConfigured = spUrlSet !== undefined;
+setAsConfigured(asConfigured);
+// Where a URL is needed for typing: a stand-in that never resolves (as-config.ts). Nothing calls it: the control plane
+// refuses every sign-in while no server is set, so this process never gets a session.
+const spUrl = spUrlSet ?? AS_NOT_CONFIGURED_URL;
 // Refuses to start (throws) when pinTls is on for a non-https AS URL — not
 // just a CLI-flag-time check, so a hand-edited config.json is caught too.
-validatePinTlsForUrl(resolvePinTls(dataDir), spUrl);
+validatePinTlsForUrl(resolvePinTls(dataDir), spUrlSet);
 const port = parseInt(process.env.SUVEREN_MCP_PORT ?? '3430', 10);
 
 // Who may connect as the agent — see agent-access.ts. Refuse to start rather
@@ -89,8 +96,8 @@ if (bindProblem) {
   process.exit(1);
 }
 
-// The receipt footer's link uses the SAME resolved URL — see receipt-footer.ts.
-setAsBaseUrl(spUrl);
+// The receipt footer's link uses the SAME resolved URL — see receipt-footer.ts. None set: no link can be made.
+if (spUrlSet) setAsBaseUrl(spUrlSet);
 
 // ─── Shared state (one instance for all connections) ───────────────────────
 
@@ -125,6 +132,8 @@ const reportSources: ReportSources = {
 // Kept: vault credentials (owned by the control plane, untouched here) and
 // the local receipt archive (each entry already stores its own asUrl).
 (function repairIfAsUrlChanged() {
+  // No server set: nothing to compare with; cached mandates and the record are left as they are.
+  if (!asConfigured) return;
   const lastKnown = readMcpPairedAsUrl(dataDir);
   // No tracker record at all (lastKnown === null) is deliberately NOT treated
   // as a change: every 0.8.7-and-earlier data dir has none, so clearing here
@@ -153,7 +162,7 @@ const reportSources: ReportSources = {
 // already read `state.asVersionRefusal` lazily, so nothing here needs to
 // block the server from starting — it only needs to have RUN before the
 // first gated call could plausibly arrive, which this easily beats.
-void state.checkAsCompat();
+if (asConfigured) void state.checkAsCompat();
 
 const spApiKey = process.env.SUVEREN_AS_API_KEY ?? '';
 if (spApiKey) {
@@ -1057,7 +1066,8 @@ app.get('/health', async (req: Request, res: Response) => {
   res.json({
     status: 'ok',
     transports: ['sse', 'streamable-http'],
-    sp: spUrl,
+    sp: spUrlSet ?? null,
+    asConfigured,
     profilesLoaded,
     activeSessions: activeSessions.size,
     storedGates: state.gateStore.getAll().length,
@@ -1435,7 +1445,7 @@ function resolveExportAuthorityServer(): { url: string; publicKeyHex: string } {
     .filter((r): r is typeof r & { asPublicKey: string } => !!r.asPublicKey)
     .sort((a, b) => b.archivedAt - a.archivedAt);
   if (withKey.length > 0) return { url: withKey[0].asUrl, publicKeyHex: withKey[0].asPublicKey };
-  return { url: spUrl, publicKeyHex: '' };
+  return { url: spUrlSet ?? '', publicKeyHex: '' };
 }
 
 app.get('/internal/report/export', internalOnly, async (req: Request, res: Response) => {
@@ -1640,7 +1650,7 @@ app.listen(port, bindHost, () => {
   console.error(`[Suveren MCP]   SSE:        http://${bindHost}:${port}/sse`);
   console.error(`[Suveren MCP]   Streamable: http://${bindHost}:${port}/mcp`);
   console.error(`[Suveren MCP]   Agent token: ${agentToken ? 'required' : 'not set (this machine only)'}`);
-  console.error(`[Suveren MCP]   SP server:  ${spUrl}`);
+  console.error(`[Suveren MCP]   SP server:  ${spUrlSet ?? 'not set (every tool says so until one is set)'}`);
 
   // Load profiles and integration manifests before starting integrations
   profilesLoaded = loadProfiles();

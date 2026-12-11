@@ -12,7 +12,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  DEFAULT_AS_URL,
   readAsConfig,
   writeAsConfig,
   validateAsUrl,
@@ -113,9 +112,9 @@ describe('validateAsUrl', () => {
 });
 
 describe('resolveAsUrl — precedence', () => {
-  it('defaults to suveren.ai when nothing is configured', () => {
+  it('has no default: nothing configured is undefined (the gateway starts unconfigured)', () => {
     const dir = dataDir();
-    expect(resolveAsUrl(dir)).toBe(DEFAULT_AS_URL);
+    expect(resolveAsUrl(dir)).toBeUndefined();
   });
 
   it('saved config beats the default', () => {

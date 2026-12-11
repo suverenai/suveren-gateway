@@ -16,15 +16,55 @@ function formatVersion(v: string): string {
 }
 
 
+/** The product name and the running version: the left of the top bar, signed in or not. */
+function LogoGroup() {
+  const { version, updateAvailable, latestVersion } = useUpdateCheck();
+  const versionLabel = formatVersion(version);
+  return (
+    <div className="logo-group">
+      <BrandMark size={20} />
+      <span className="logo">Suveren</span>
+      <span className="version-badge">Local Gateway</span>
+      {versionLabel && (
+        <span
+          className="gw-version"
+          title={updateAvailable && latestVersion
+            ? `Running v${versionLabel} — v${latestVersion} is available`
+            : 'Running gateway version'}
+          data-stale={updateAvailable ? 'true' : undefined}
+        >
+          v{versionLabel}{updateAvailable && latestVersion ? ` → ${latestVersion}` : ''}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The bar of a page that has no sign-in state at all (no Authority Server set: components/device/NoAuthorityServer.tsx).
+ * The same bar as the signed-out sign-in screens: name, version, theme switch. Needs no AuthContext.
+ */
+export function BrandBar() {
+  return (
+    <nav className="top-nav">
+      <div className="top-nav-inner">
+        <LogoGroup />
+        <div className="nav-spacer" />
+        <div className="nav-actions nav-actions-desktop">
+          <ThemeToggle />
+        </div>
+      </div>
+    </nav>
+  );
+}
+
 interface TopNavProps {
   onMenuToggle?: () => void;
 }
 
 export function TopNav({ onMenuToggle }: TopNavProps) {
   const { user, logout, mode, activeTeam } = useAuth();
-  const { version, updateAvailable, latestVersion } = useUpdateCheck();
   const { managed } = useWorkspacePolicy();
-  const versionLabel = formatVersion(version);
   // WS3 (work-plan "Added 2026-10-11 — an account is Personal OR in one
   // team"): no picker — the gateway shows the account's OWN workspace,
   // taken from the Authority Server (AuthContext.refreshGroups), never a
@@ -46,22 +86,7 @@ export function TopNav({ onMenuToggle }: TopNavProps) {
             was repeated verbatim in the sidebar's "Active context", and the
             second copy was a raw UUID, which is the least readable thing that
             was on the page. */}
-        <div className="logo-group">
-          <BrandMark size={20} />
-          <span className="logo">Suveren</span>
-          <span className="version-badge">Local Gateway</span>
-          {versionLabel && (
-            <span
-              className="gw-version"
-              title={updateAvailable && latestVersion
-                ? `Running v${versionLabel} — v${latestVersion} is available`
-                : 'Running gateway version'}
-              data-stale={updateAvailable ? 'true' : undefined}
-            >
-              v{versionLabel}{updateAvailable && latestVersion ? ` → ${latestVersion}` : ''}
-            </span>
-          )}
-        </div>
+        <LogoGroup />
         <div className="nav-spacer" />
         <div className="nav-actions nav-actions-desktop">
           {user ? (

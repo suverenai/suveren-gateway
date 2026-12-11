@@ -9,7 +9,11 @@
  *      module ever starts, see bundle/bin/suveren-gateway.js)
  *   2. env var `SUVEREN_AS_URL`
  *   3. saved config (`<dataDir>/config.json`, written by `config set as-url`)
- *   4. default `https://www.suveren.ai`
+ *   4. NOT SET — there is no default Authority Server (decided 2026-12-11).
+ *      The gateway then starts "unconfigured": /health says `asConfigured:
+ *      false` and every Authority Server call is refused (`as_not_configured`).
+ *      (The Windows installer's AS_URL reaches this process as the env tier:
+ *      bundle/server.js passes it on when it is the one in force.)
  *
  * Mirrors `apps/mcp-server/src/lib/as-config.ts` (same logic, duplicated
  * because the two apps are separate published bundles with no shared internal
@@ -26,7 +30,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { readPolicy } from './policy';
 
-export const DEFAULT_AS_URL = 'https://www.suveren.ai';
+/**
+ * Where a URL is needed for typing while no Authority Server is set. The `.invalid` top-level domain never resolves
+ * (RFC 2606), so a call that slipped past the `as_not_configured` refusal fails instead of reaching any server.
+ * Never shown to anyone and never saved: /health reports `spUrl: null`.
+ */
+export const AS_NOT_CONFIGURED_URL = 'https://as-not-configured.invalid';
 
 export interface AsConfig {
   asUrl?: string;
@@ -174,15 +183,12 @@ export function validateAsUrl(candidate: string): AsUrlValidation {
  * Throws if ANY explicitly-set source — flag, env, OR a saved value that is
  * present but invalid/corrupt — is bad. An operator who typed a bad URL, or
  * whose config.json got hand-edited or corrupted, must be told loudly, never
- * silently redirected to the public default (see doc/engineering.md, "fail
- * closed, and audibly") — for a self-hosted customer, silently falling back
- * to `https://www.suveren.ai` means their real API key gets sent to the
- * public SaaS instead of their own server. Only a genuinely ABSENT saved
- * value (no config.json, or no `asUrl` key in it — nothing was ever set)
- * falls through to the default; that is the one case with nothing to have
- * gotten wrong.
+ * silently sent somewhere else ("fail closed, and audibly"). Only a genuinely
+ * ABSENT value (no config.json, or no `asUrl` key in it — nothing was ever
+ * set) returns undefined: the gateway starts unconfigured and never guesses a
+ * server.
  */
-export function resolveAsUrl(dataDir: string, flag?: string): string {
+export function resolveAsUrl(dataDir: string, flag?: string): string | undefined {
   // IT policy wins unconditionally — that is what "locked" means — ahead of
   // even an explicit --as-url flag. Already validated by readPolicy(),
   // which throws on a bad policy value the same way this function throws
@@ -212,7 +218,7 @@ export function resolveAsUrl(dataDir: string, flag?: string): string {
     return v.url!;
   }
 
-  return DEFAULT_AS_URL;
+  return undefined;
 }
 
 /** Resolve the saved CA file path, if any. No env/flag tier here — CA
@@ -243,8 +249,10 @@ export function resolvePinTls(dataDir: string): boolean {
  * caught too, loudly, before the gateway starts believing it is pinning
  * something it never checks.
  */
-export function validatePinTlsForUrl(pinTls: boolean, asUrl: string): void {
+export function validatePinTlsForUrl(pinTls: boolean, asUrl: string | undefined): void {
   if (!pinTls) return;
+  // No Authority Server set: nothing is pinned or called. The pin applies once a server is set.
+  if (asUrl === undefined) return;
   if (!asUrl.startsWith('https:')) {
     throw new Error(
       `config.json sets "pinTls": true, but the Authority Server URL (${asUrl}) is not https:// — ` +

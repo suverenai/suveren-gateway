@@ -481,6 +481,16 @@ jobs:
           & bundle\windows\ci-assert-connectors.ps1 -Label 'fresh-install' -Mode production -ControlPlanePort 3400 -Hint ' — nobody ran start or logged in'
           Write-Host "confirmed: gateway came up on its own after a SILENT install, connectors running offline, with no manual start/service-install call."
 
+          # No AS_URL given and no IT policy: there is no default Authority Server, so the gateway runs UNCONFIGURED —
+          # it starts, but names no server and refuses sign-in.
+          $h = Invoke-RestMethod -Uri 'http://localhost:3400/health' -TimeoutSec 5
+          if ($h.asConfigured -ne $false) { throw "/health asConfigured=$($h.asConfigured), expected false after an install without AS_URL" }
+          if ($null -ne $h.spUrl) { throw "/health spUrl=$($h.spUrl), expected none after an install without AS_URL" }
+          $refused = $null
+          try { Invoke-RestMethod -Method Post -Uri 'http://localhost:3400/auth/login' -Headers @{ 'X-API-Key' = 'hap_x' } -TimeoutSec 5 | Out-Null } catch { $refused = $_.Exception.Response.StatusCode.value__ }
+          if ($refused -ne 503) { throw "sign-in on an unconfigured gateway answered $refused, expected 503 as_not_configured" }
+          Write-Host "confirmed: no AS_URL -> unconfigured (asConfigured false, spUrl none, sign-in refused 503)"
+
           & bundle\windows\ci-assert-no-console-window.ps1   # while the gateway is still running
           # Clean up before the rest of this job's scenarios run — they
           # assume the default ports and the scheduled task's run state are
@@ -1145,7 +1155,7 @@ jobs:
         shell: pwsh
         run: |
           $msi = (Resolve-Path bundle\windows\out\old.msi).Path
-          foreach ($bad in @('PORT=80', 'PORT=15600 MCP_PORT=15600', 'MCP_PORT=3400', 'DATA_DIR=relative\folder', 'PORT=abc')) {
+          foreach ($bad in @('PORT=80', 'PORT=15600 MCP_PORT=15600', 'MCP_PORT=3400', 'DATA_DIR=relative\folder', 'PORT=abc', 'AS_URL=ftp://as.example.com', 'AS_URL=http://as.example.com')) {
             $log = "$env:RUNNER_TEMP\refused.log"
             $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart $bad /l*v `"$log`"" -Wait -PassThru
             if ($p.ExitCode -eq 0) { throw "msiexec accepted invalid settings: $bad" }
@@ -1157,7 +1167,7 @@ jobs:
             Write-Host "refused as expected: $bad (exit $($p.ExitCode))"
           }
 
-      - name: Install OLD with custom port, MCP port and data folder (silent, the Intune path)
+      - name: Install OLD with an Authority Server, custom port, MCP port and data folder (silent, the Intune path)
         shell: pwsh
         run: |
           # A space in the folder name on purpose — quoting is where this breaks.
@@ -1167,12 +1177,13 @@ jobs:
           "SUVEREN_DEFAULT_EXISTED=$(Test-Path $defaultDir)" >> $env:GITHUB_ENV
           $msi = (Resolve-Path bundle\windows\out\old.msi).Path
           $log = "$env:RUNNER_TEMP\install-old.log"
-          $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart PORT=15600 MCP_PORT=15630 DATA_DIR=`"$data`" /l*v `"$log`"" -Wait -PassThru
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart AS_URL=https://as.example.com PORT=15600 MCP_PORT=15630 DATA_DIR=`"$data`" /l*v `"$log`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content $log | Select-Object -Last 80; throw "msiexec /i exited $($p.ExitCode)" }
 
           $reg = Get-ItemProperty 'HKCU:\Software\Suveren\Gateway'
-          Write-Host "registry: Port=$($reg.Port) McpPort=$($reg.McpPort) DataDir=$($reg.DataDir)"
+          Write-Host "registry: AsUrl=$($reg.AsUrl) Port=$($reg.Port) McpPort=$($reg.McpPort) DataDir=$($reg.DataDir)"
           if ($reg.Port -ne '15600' -or $reg.McpPort -ne '15630' -or $reg.DataDir -ne $data) { throw "installer did not save the settings" }
+          if ($reg.AsUrl -ne 'https://as.example.com') { throw "installer did not save AS_URL" }
 
       - name: The installer-started gateway uses them — no env, no CLI involved
         shell: pwsh
@@ -1190,6 +1201,8 @@ jobs:
           }
           $h = Wait-Gateway
           if ($h.mcpPort -ne 15630) { throw "/health reports mcpPort=$($h.mcpPort), expected 15630" }
+          # The installer's AS_URL is the Authority Server in force (no policy, no env, nothing in config.json).
+          if ($h.asConfigured -ne $true -or $h.spUrl -ne 'https://as.example.com') { throw "/health asConfigured=$($h.asConfigured) spUrl=$($h.spUrl), expected the installer's AS_URL" }
           foreach ($port in 3400, 3430) {
             if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { throw "something listens on the default port $port" }
           }
@@ -1202,6 +1215,7 @@ jobs:
           $get = & $cli config get | Out-String
           Write-Host $get
           if ($get -notmatch 'port:\s+15600\s+\(saved\)' -or $get -notmatch 'mcp-port:\s+15630\s+\(saved\)') { throw "config get does not show the saved ports" }
+          if ($get -notmatch 'as-url:\s+https://as\.example\.com') { throw "config get does not show the installer's AS_URL" }
           $status = & $cli status | Out-String
           Write-Host $status
           if ($status -notmatch 'localhost:15600') { throw "status does not use the saved port" }
@@ -1226,8 +1240,9 @@ jobs:
           $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart /l*v `"$log`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content $log | Select-Object -Last 80; throw "upgrade exited $($p.ExitCode)" }
           $reg = Get-ItemProperty 'HKCU:\Software\Suveren\Gateway'
-          Write-Host "after upgrade: Port=$($reg.Port) McpPort=$($reg.McpPort) DataDir=$($reg.DataDir)"
+          Write-Host "after upgrade: AsUrl=$($reg.AsUrl) Port=$($reg.Port) McpPort=$($reg.McpPort) DataDir=$($reg.DataDir)"
           if ($reg.Port -ne '15600' -or $reg.McpPort -ne '15630' -or $reg.DataDir -ne $env:SUVEREN_TEST_DATA) { throw "upgrade lost the settings" }
+          if ($reg.AsUrl -ne 'https://as.example.com') { throw "upgrade lost AS_URL" }
 
           $deadline = (Get-Date).AddSeconds(240); $h = $null
           while ((Get-Date) -lt $deadline) {
@@ -1238,6 +1253,7 @@ jobs:
           # what matters is that the restarted gateway is back on the saved port.
           if (-not $h -or $h.status -ne 'ok') { throw "gateway not serving on 15600 after the upgrade" }
           if ($h.mcpPort -ne 15630) { throw "after the upgrade /health reports mcpPort=$($h.mcpPort)" }
+          if ($h.spUrl -ne 'https://as.example.com') { throw "after the upgrade /health reports spUrl=$($h.spUrl)" }
           Write-Host "upgraded, still on 15600/15630"
 
       - name: Uninstall removes the settings, keeps the data folder
@@ -1260,7 +1276,7 @@ jobs:
           }
           if ($proc.ExitCode -ne 0) { Get-Content $log -Tail 80 | Write-Host; throw "msiexec /x exited $($proc.ExitCode)" }
           $reg = Get-ItemProperty 'HKCU:\Software\Suveren\Gateway' -ErrorAction SilentlyContinue
-          if ($reg -and ($reg.Port -or $reg.McpPort -or $reg.DataDir)) { throw "settings left in the registry after uninstall" }
+          if ($reg -and ($reg.AsUrl -or $reg.Port -or $reg.McpPort -or $reg.DataDir)) { throw "settings left in the registry after uninstall" }
           if (-not (Test-Path "$env:SUVEREN_TEST_DATA\integrations.json")) { throw "uninstall touched the data folder" }
           Write-Host "uninstalled: settings gone, data folder kept"
 

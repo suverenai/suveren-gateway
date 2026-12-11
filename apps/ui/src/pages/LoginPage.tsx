@@ -27,6 +27,14 @@ export function LoginPage() {
     void deviceClient.passwordStatus().then(r => setPasswordSet(r.ok ? r.data.passwordSet : false));
   }, [wipeWarning]);
 
+  // Where to create an account: the Authority Server this gateway uses (never a fixed one). Unknown: no link.
+  const [getStarted, setGetStarted] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    fetch('/health').then(r => r.json()).then((h: { spUrl?: string | null }) => {
+      if (h.spUrl) setGetStarted(`${h.spUrl.replace(/\/+$/, '')}/get-started`);
+    }).catch(() => { /* no link */ });
+  }, []);
+
   // Automation that announces itself may not sign in (defense in depth — see lib/automation.ts).
   const automated = isAutomatedBrowser();
   const handleLogin = async () => {
@@ -121,7 +129,7 @@ export function LoginPage() {
                 Create an account on Suveren,<br />then come back to sign in.
               </p>
               <a
-                href="https://www.suveren.ai/get-started"
+                href={getStarted}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn btn-secondary btn-full"
@@ -137,7 +145,7 @@ export function LoginPage() {
               </div>
               <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.8 }}>
                 {[
-                  <>Create an account at <a href="https://www.suveren.ai/get-started" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>Suveren</a></>,
+                  <>Create an account at <a href={getStarted} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>Suveren</a></>,
                   'Join or create a team to get domain authority',
                   'Sign in here with your API key to start giving mandates',
                 ].map((text, i) => (

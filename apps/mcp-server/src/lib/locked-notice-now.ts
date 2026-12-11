@@ -19,6 +19,12 @@ async function hasPasswordNow(wait: (ms: number) => Promise<void>): Promise<bool
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
+/** False when no Authority Server is set for this gateway (bin/http.ts says so once at start). */
+let asConfigured = true;
+export function setAsConfigured(value: boolean): void {
+  asConfigured = value;
+}
+
 /**
  * The locked notice for the agent, as it is true right now. Device keys on: the unlock password (or Touch ID on a Mac) when one is
  * set, "finish setting it up" when none is set yet; asked of the control plane. Device keys off: the account key, as before, and
@@ -30,6 +36,8 @@ export async function lockedNoticeNow(
   asUrl?: string,
   wait: (ms: number) => Promise<void> = sleep,
 ): Promise<string> {
+  // No Authority Server set: that is the one thing to say, whatever else the lock state is.
+  if (!asConfigured) return lockedNotice(action, 'as-not-configured', process.env, false, {});
   const asks = (reason === 'restart' || reason === 'locked') && deviceKeysEnabled();
   const hasPassword = asks ? await hasPasswordNow(wait) : false;
   return lockedNotice(action, reason, process.env, hasPassword, { asUrl });

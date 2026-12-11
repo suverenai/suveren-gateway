@@ -41,3 +41,12 @@ process.env.SUVEREN_INSTALL_SETTINGS_FILE ??= __join(__tmpdir(), `suveren-test-i
  */
 import { mkdtempSync as __mkdtemp } from 'node:fs';
 process.env.SUVEREN_DATA_DIR ??= __mkdtemp(__join(__tmpdir(), 'suveren-test-data-'));
+
+/**
+ * There is no default Authority Server (src/lib/as-config.ts): an installed gateway names its own, and
+ * bin/http.ts hands it to the ticket line once at start. The unit tests here were written against the
+ * hosted server's ticket link, so they name it the same way — as a set server, never a fallback. A test
+ * about the unconfigured case clears it with setAsBaseUrl / a fresh module.
+ */
+import { setAsBaseUrl as __setAsBaseUrl } from './src/lib/receipt-footer';
+__setAsBaseUrl('https://www.suveren.ai');

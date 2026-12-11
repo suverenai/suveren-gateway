@@ -77,12 +77,24 @@ describe('suveren-gateway reset-data keeps the Authority Server choice', () => {
     expect(run(dir, ['config', 'get', 'as-url']).stdout.trim()).toBe('https://as.example.com');
   });
 
-  it('a gateway that never chose a server: nothing to keep, and the default server is named, not implied', () => {
+  it('a gateway that never saved a server keeps the one it already used (set up while there was a default)', () => {
     const dir = dataDir();
     usedGateway(dir, null);
     const r = run(dir, ['reset-data', '--yes']);
     expect(r.status).toBe(0);
-    expect(r.stdout).toContain('uses this Authority Server: https://www.suveren.ai');
+    expect(r.stdout).toContain('Kept Authority Server https://as.example.com, which this gateway already used.');
+    expect(r.stdout).toContain('uses this Authority Server: https://as.example.com');
+    expect(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).asUrl).toBe('https://as.example.com');
+  });
+
+  it('a folder with no server and nothing it used: says none is set (there is no default)', () => {
+    const dir = dataDir();
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'integrations.json'), '{}');
+    const r = run(dir, ['reset-data', '--yes']);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('No Authority Server is set');
+    expect(r.stdout).not.toContain('suveren.ai');
     expect(existsSync(join(dir, 'config.json'))).toBe(false);
   });
 

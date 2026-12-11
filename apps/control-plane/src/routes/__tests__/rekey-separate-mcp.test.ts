@@ -12,7 +12,7 @@
  * real GateStore through the same re-seal; a test here cannot import it, the
  * packages do not share a source root.)
  */
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeAll, afterAll } from 'vitest';
 import express from 'express';
 import http from 'node:http';
 import type { Server } from 'node:http';
@@ -31,6 +31,13 @@ import { rekeyDirectory, sealedWith, CONTROL_PLANE_FILES } from '../../lib/rekey
 import { mcpRekeyClient } from '../../lib/mcp-bridge';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+
+// There is no default Authority Server: these routes are tested against a set one (the SUVEREN_AS_URL tier), as on an
+// installed gateway. auth.ts refuses every route with `as_not_configured` without one (as-not-configured.test.ts).
+const __asUrlBefore = process.env.SUVEREN_AS_URL;
+beforeAll(() => { process.env.SUVEREN_AS_URL = 'https://www.suveren.ai'; });
+afterAll(() => { if (__asUrlBefore === undefined) delete process.env.SUVEREN_AS_URL; else process.env.SUVEREN_AS_URL = __asUrlBefore; });
+
 
 const FAST = { scrypt: { N: 1024, r: 8, p: 1 } };
 const PW = 'correct horse battery';

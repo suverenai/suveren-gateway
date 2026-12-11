@@ -6,6 +6,7 @@ import { ConfirmDriver } from './confirm-driver';
 import { RecoverDriver } from './recover-driver';
 import { ResetDriver } from './reset-driver';
 import { T, DRAFT } from './device-texts';
+import { setAsHost } from '@suveren/approval-card/lib/as-host';
 
 describe('set up this computer (screens 2 and 3)', () => {
   const happy = () => fakeClient({
@@ -558,10 +559,12 @@ describe('the alarm for a pending request for a new identity', () => {
       '/auth/device/status': [{ body: { setUp: true, setupPending: false, signedIn: true, pendingIdentityReset: { id: 'q', effectiveAt: 1 } } }, refuse(401, 'unauthorized')],
       '/auth/device/identity-reset/cancel': refuse(409, 'cancel_refused'),
     });
+    setAsHost('https://www.suveren.ai'); // the server this gateway reports; the text names it
     const d = new ResetDriver(client);
     await d.refresh(); await d.cancel();
     expect(d.get().pending).not.toBeNull();
     expect(d.get().error).toBe('suveren.ai refused the cancel. Try again; if it repeats, tell support.');
+    setAsHost(undefined);
     await d.refresh();
     expect(d.get().pending).not.toBeNull();
   });
