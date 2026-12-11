@@ -20,7 +20,9 @@
     "content",
     "profiles",
     "server.js",
-    "README.md"
+    "README.md",
+    "LICENSE",
+    "NOTICE"
   ],
   "engines": {
     "node": ">=22"
@@ -31,7 +33,7 @@
     "url": "git+https://github.com/suverenai/suveren-gateway.git"
   },
   "homepage": "https://www.suveren.ai",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "keywords": [
     "suveren",
     "hap",

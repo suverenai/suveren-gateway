@@ -31,6 +31,7 @@ describe('the published package carries no personal data', () => {
   it('accepts a clean tree, the licence files and API paths like /api/users/', () => {
     const root = tree({
       'LICENSE': 'Copyright (c) 2026 Andreas Schadauer',
+      'NOTICE': 'Copyright 2026 Andreas Schadauer',
       'dist/z.js': 'fetch(`${url}/api/users/me/pubkey`); const to = "owner@example.com";',
       'node_modules/dep/readme.md': 'andreas',
     });

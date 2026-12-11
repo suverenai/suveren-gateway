@@ -5,7 +5,7 @@
  *
  *   node bundle/check-no-personal-data.mjs <dir>
  *
- * The licence files name the copyright holder on purpose and are not checked.
+ * The licence and NOTICE files name the copyright holder on purpose and are not checked.
  * 0.46.0 shipped two design mockups with personal addresses; this keeps it from recurring.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -22,7 +22,7 @@ export const RULES = [
 ];
 
 const SKIP_DIRS = new Set(['node_modules', '.git']);
-const SKIP_FILES = /^(LICENSE|LICENCE)(\..*)?$|^License\.rtf$/i;
+const SKIP_FILES = /^(LICENSE|LICENCE|NOTICE)(\..*)?$|^License\.rtf$/i;
 
 function* files(dir) {
   for (const name of readdirSync(dir)) {
