@@ -17,8 +17,9 @@ import { homedir, platform, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildLaunchAgentPlist, buildMacLauncher, buildSystemdUnit, buildWindowsTaskXml, serviceOwnsInstall } from '../lib/autostart-templates.mjs';
-import { DEFAULT_AS_URL, readConfig, writeConfig, validateAsUrl, validateCaFile, validateProxyUrl, validatePinTls, resolveAsUrl, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation, resolveDeviceKeys } from '../lib/config.mjs';
+import { DEFAULT_AS_URL, describeAsUrl, testServerStartNote, readConfig, writeConfig, validateAsUrl, validateCaFile, validateProxyUrl, validatePinTls, resolveAsUrl, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation, resolveDeviceKeys } from '../lib/config.mjs';
 import { unlockWith } from '../lib/unlock-words.mjs';
+import { asHostOf, asHostText, HOSTED_AS_HOST } from '../lib/as-host-words.mjs';
 import { createInterface } from 'node:readline/promises';
 import { readPairing as readAsPairing, recordTlsPin, formatFingerprint, normalizeFingerprint } from '../lib/as-pairing.mjs';
 import { unsupportedNodeReason } from '../lib/node-version.mjs';
@@ -380,10 +381,14 @@ async function start(args) {
     console.log(``);
     console.log(`  Logs:  ${LOG_FILE}`);
     console.log(`  Stop:  suveren-gateway stop`);
+    const note = startTestServerNote();
+    if (note) { console.log(``); console.log(note); }
   } else {
     // Foreground — replace this CLI process with server.js's stdio.
     console.log(`Starting suveren-gateway… open http://localhost:${SUVEREN_PORT} once "up" appears below, or run \`suveren-gateway open\` in another terminal. Ctrl+C to stop.`);
     console.log(``);
+    const note = startTestServerNote();
+    if (note) { console.log(note); console.log(``); }
     const child = spawn(process.execPath, [SERVER_ENTRY], {
       stdio: 'inherit',
       env: process.env,
@@ -396,6 +401,11 @@ async function start(args) {
       process.on(sig, () => child.kill(sig));
     }
   }
+}
+
+/** The test-server note for the Authority Server this start uses (flag and env already applied above); none for another server. */
+function startTestServerNote() {
+  try { return testServerStartNote(resolveAsUrl(DATA_DIR)); } catch { return null; }
 }
 
 async function stop() {
@@ -596,7 +606,7 @@ data folder does NOT move existing data. Precedence: IT policy > env var
 (SUVEREN_CP_PORT / SUVEREN_MCP_PORT / SUVEREN_DATA_DIR) > saved > default.
 Stop a gateway started with --detach before changing them.
 Precedence at start: IT policy > --as-url flag > env SUVEREN_AS_URL > saved
-as-url > default (${DEFAULT_AS_URL}).
+as-url > ${describeAsUrl(DEFAULT_AS_URL)}.
 
 A setting your organization's IT has set centrally (Windows registry policy,
 or a policy file — see docs/managed-settings.md) is LOCKED: \`config get\`
@@ -788,7 +798,7 @@ async function config(args) {
     const policyCaFile = readPolicy().policy.caFile;
     const policyProxy = readPolicy().policy.proxy;
     if (!key) {
-      console.log(`as-url:  ${resolveAsUrl(DATA_DIR)}${policySuffix('asUrl')}`);
+      console.log(`as-url:  ${describeAsUrl(resolveAsUrl(DATA_DIR))}${policySuffix('asUrl')}`);
       console.log(`ca-file: ${(policyCaFile ?? saved.caFile) ?? '(not set)'}${policySuffix('caFile')}`);
       console.log(`pin-tls: ${resolvePinTls(DATA_DIR) ? 'on' : 'off'}${policySuffix('pinTls')}`);
       console.log(`proxy:   ${(policyProxy ?? saved.proxyUrl) ?? '(not set)'}${policySuffix('proxy')}`);
@@ -1495,13 +1505,22 @@ function runQuiet(bin, args) {
  * What a restart means, after a service install. Device keys on (decided as bundle/server.js decides it): the unlock
  * password, or Touch ID on a Mac (approved copy C3). Off: the account key, as before.
  */
+/** The configured Authority Server's host, for the texts that name it; suveren.ai's when the setting cannot be read (that error has its own message elsewhere). */
+function cliAsHost() {
+  try {
+    return asHostOf(resolveAsUrl(DATA_DIR));
+  } catch {
+    return HOSTED_AS_HOST;
+  }
+}
+
 function printAfterRestart() {
   if (resolveDeviceKeys(DATA_DIR) === 'on') {
     console.log(`  After a restart the gateway is locked. Open http://localhost:${SUVEREN_PORT} and unlock it with ${unlockWith(process.platform)}.`);
     return;
   }
   console.log(`  After a reboot it comes up LOCKED — open http://localhost:${SUVEREN_PORT} and`);
-  console.log('  enter your Suveren API key once to unlock it (your key is never stored).');
+  console.log(asHostText('  enter your Suveren API key once to unlock it (your key is never stored).', cliAsHost()));
 }
 
 /** The `service` help's paragraph on what a restart means (approved copy C3 with device keys on; the account key otherwise). */
@@ -1511,9 +1530,9 @@ function serviceHelpLockText() {
 (or Touch ID on a Mac, if you turned it on). Autostart only starts the gateway
 again; it cannot unlock it for you.`;
   }
-  return `The gateway boots LOCKED after a reboot: you enter your Suveren API key once to
+  return asHostText(`The gateway boots LOCKED after a reboot: you enter your Suveren API key once to
 unlock it, and the key is never stored. Autostart keeps the PROCESS alive; it
-cannot unlock your credentials for you.`;
+cannot unlock your credentials for you.`, cliAsHost());
 }
 
 function printServiceHelp() {
@@ -1697,7 +1716,7 @@ Environment:
                       over both (see docs/managed-settings.md).
 
 Authority Server resolution order: --as-url flag > SUVEREN_AS_URL env >
-saved as-url (\`config set as-url\`) > default (${DEFAULT_AS_URL}).
+saved as-url (\`config set as-url\`) > ${describeAsUrl(DEFAULT_AS_URL)}.
 `);
 }
 

@@ -114,6 +114,16 @@ describe('this phone admits a new computer (pairing 4.3, phone as admitter)', ()
     expect(as.calls.some((c) => c.method === 'POST' && c.path === '/api/devices/pairings')).toBe(false);
   });
 
+  it('a QR naming the same server with a trailing slash or other letter case is not refused as another server', async () => {
+    const { as, rt, mac } = await world();
+    const admit = driverOf(rt);
+    const same = new PeerJoiner(as, mac);
+    await same.open({ as_url: 'https://AS.test/' });
+    await admit.scanned(same.qrText);
+    expect(admit.get()).not.toMatchObject({ error: errorText('qr_other_server') });
+    expect(admit.get()).not.toMatchObject({ error: errorText('qr_invalid') });
+  });
+
   it('a QR for another server, an expired QR, and a QR shown by a device that already has the account are refused', async () => {
     const { as, rt, mac } = await world();
     const admit = driverOf(rt);

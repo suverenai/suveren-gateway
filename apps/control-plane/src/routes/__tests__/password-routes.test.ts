@@ -877,8 +877,19 @@ describe('moving to the password re-keys everything', () => {
   it('two parallel requests: one sets the password, the other is refused', async () => {
     const r = await legacy();
     const go = (pw: string) => call(r.port, 'POST', '/auth/password/set', { headers: { 'x-api-key': KEY }, body: { password: pw } });
-    const [a, b] = await Promise.all([go(PW), go('another long password')]);
-    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    const OTHER = 'another long password';
+    const [a, b] = await Promise.all([go(PW), go(OTHER)]);
+    // Exactly one wins. The other is refused either way, and which refusal it
+    // gets depends on timing: 401 when the winner has already retired the
+    // account key, 409 when the key still passed but the password exists.
+    expect([a.status, b.status].filter(s => s === 200)).toHaveLength(1);
+    const loser = a.status === 200 ? b : a;
+    expect([401, 409]).toContain(loser.status);
+    // The vault holds one password, and it is the winner's.
+    const [winnerPw, loserPw] = a.status === 200 ? [PW, OTHER] : [OTHER, PW];
+    expect(r.vault.hasPassword()).toBe(true);
+    expect(await r.vault.verifyPassword(winnerPw)).toBe(true);
+    expect(await r.vault.verifyPassword(loserPw)).toBe(false);
   });
 });
 

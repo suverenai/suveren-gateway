@@ -20,8 +20,10 @@ describe('unlockWith', () => {
 });
 
 describe('suveren-gateway service help', () => {
-  const help = (deviceKeys: 'on' | 'off') => {
-    const env = { ...process.env, SUVEREN_DATA_DIR: mkdtempSync(join(tmpdir(), 'cli-help-')), SUVEREN_DEVICE_KEYS: deviceKeys };
+  const help = (deviceKeys: 'on' | 'off', asUrl?: string) => {
+    const env: NodeJS.ProcessEnv = { ...process.env, SUVEREN_DATA_DIR: mkdtempSync(join(tmpdir(), 'cli-help-')), SUVEREN_DEVICE_KEYS: deviceKeys };
+    delete env.SUVEREN_AS_URL;
+    if (asUrl) env.SUVEREN_AS_URL = asUrl;
     const r = spawnSync(process.execPath, [CLI, 'service', 'help'], { env, encoding: 'utf8' });
     expect(r.status, r.stderr).toBe(0);
     return r.stdout.replace(/\s+/g, ' ');
@@ -33,5 +35,11 @@ describe('suveren-gateway service help', () => {
   });
   it('device keys off: the API-key text, unchanged', () => {
     expect(help('off')).toContain('The gateway boots LOCKED after a reboot: you enter your Suveren API key once to unlock it, and the key is never stored.');
+    expect(help('off', 'https://www.suveren.ai')).toContain('The gateway boots LOCKED after a reboot: you enter your Suveren API key once to unlock it, and the key is never stored.');
+  });
+  it('device keys off, a company\'s own Authority Server: the API key from that server', () => {
+    const out = help('off', 'https://as.example-company.com');
+    expect(out).toContain('The gateway boots LOCKED after a reboot: you enter your API key from as.example-company.com once to unlock it, and the key is never stored.');
+    expect(out).not.toContain('Suveren API key');
   });
 });

@@ -16,7 +16,7 @@
  */
 
 import { randomUUID, timingSafeEqual } from 'node:crypto';
-import { internalSecret, loadInternalSecret } from '../src/lib/internal-secret';
+import { internalSecret, loadInternalSecret, requireInternalSecret } from '../src/lib/internal-secret';
 import express, { Request, Response, NextFunction } from 'express';
 // eslint-disable-next-line @typescript-eslint/no-deprecated
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
@@ -65,6 +65,13 @@ import { VaultKeyControl } from '../src/lib/vault-key-control';
 
 // The secret for /internal/* arrives on a pipe from the supervisor (bundle/server.js), never in the environment.
 loadInternalSecret();
+// No secret, no start: /internal/* is never served without one.
+try {
+  requireInternalSecret();
+} catch (err) {
+  console.error(`[Suveren MCP] Refusing to start: ${(err as Error).message}`);
+  process.exit(1);
+}
 
 // Same default every stateful module in this codebase uses (GateStore,
 // ReceiptArchive, …) — see as-config.ts's doc comment.
@@ -235,10 +242,10 @@ function internalOnly(req: Request, res: Response, next: NextFunction): void {
     res.status(403).json({ error: 'Internal endpoint — Host must be this machine' });
     return;
   }
-  // Validate shared secret (if configured)
+  // Validate the shared secret; with none configured nothing is accepted (the server does not start without one).
   const secret = req.headers['x-internal-secret'] as string | undefined;
   const expected = internalSecret();
-  if (expected && !sameSecret(secret, expected)) {
+  if (!expected || !sameSecret(secret, expected)) {
     res.status(403).json({ error: 'Invalid internal secret' });
     return;
   }
