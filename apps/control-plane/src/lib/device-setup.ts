@@ -222,7 +222,9 @@ export class DeviceSetup {
   status(): { setUp: boolean; setupPending: boolean; connect?: 'waiting' | 'ready' | 'failed'; preConnected?: ConnectAccount } {
     const p = this.live();
     const setUp = this.d.store.exists();
-    const pre = setUp ? null : this.d.preConnected?.pending() ?? null;
+    // pending() is asked also when set up: a computer set up by pairing or recovery clears what the start access left.
+    const kept = this.d.preConnected?.pending() ?? null;
+    const pre = setUp ? null : kept;
     return { setUp, setupPending: p !== null, ...(p?.connect ? { connect: p.connect.status } : {}), ...(pre ? { preConnected: pre.account } : {}) };
   }
 
@@ -423,6 +425,11 @@ export class DeviceSetup {
       const pasted = input.enrolmentCode;
       let code: string | undefined;
       let account: ConnectAccount | undefined;
+      let usedPre = false;
+      // The Authority Server refused the kept enrolment code as used, expired or unknown: it will never work, so it is not kept.
+      const dropPre = (asCode: string | undefined): void => {
+        if (usedPre && asCode && /^ENROLMENT_(CODE_(USED|EXPIRED|INVALID)|KEY_MISMATCH)$/.test(asCode)) this.d.preConnected?.clear();
+      };
       if (pasted !== undefined) {
         if (typeof pasted !== 'string' || !pasted.trim() || pasted.length > 128) throw new SetupRefusal(400, 'enrolment_code_invalid');
         code = pasted.trim();
@@ -433,7 +440,7 @@ export class DeviceSetup {
         // DEC-93: the Connect made before the vault existed (the first-start session that made it is gone; the page
         // session that holds this set-up was opened by that same flow's password step).
         const pre = this.d.preConnected?.pending();
-        if (pre) { code = pre.enrolmentCode; account = pre.account; }
+        if (pre) { code = pre.enrolmentCode; account = pre.account; usedPre = true; }
       }
       // No code: the Authority Server may already hold this computer's genesis (a lock, a restart or a lost
       // answer cut an earlier finish short). Find out; only then is a code missing.
@@ -463,8 +470,10 @@ export class DeviceSetup {
       if (reply.status >= 500) return await this.reconcile(p, account, { code: 'as_error', status: 502, asCode });
       // A genesis already stored for this account can be ours (a lost answer, then a second code).
       if (asCode === 'CHAIN_EXISTS' || asCode === 'ENROLMENT_CODE_USED') {
-        return await this.reconcile(p, account, { code: 'setup_refused', status: 409, asCode });
+        try { return await this.reconcile(p, account, { code: 'setup_refused', status: 409, asCode }); }
+        catch (err) { dropPre(asCode); throw err; }
       }
+      dropPre(asCode);
       throw new SetupRefusal(reply.status === 429 ? 429 : 409, 'setup_refused', asCode ? { asCode } : {});
     } finally {
       this.busy = false;

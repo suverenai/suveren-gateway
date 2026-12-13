@@ -1,8 +1,9 @@
 /**
  * One-time start access (DEC-93). Mounted at /auth, behind SUVEREN_DEVICE_KEYS=on:
  *
- *   GET  /auth/start/status            { available } — may this gateway start its set-up without a sign-in? (no session)
- *   POST /auth/start/open              opens a START session (own cookie + header token), only while unclaimed
+ *   GET  /auth/start/status            { available, resume? } — may this gateway start (or resume) its set-up without a sign-in? (no session)
+ *   POST /auth/start/open              opens a START session (own cookie + header token), only while unclaimed, or to resume
+ *                                      the Connect this process holds when the page that made it went away ({ resumed: true })
  *   POST /auth/start/connect           -> the address to open in the system browser (start session)
  *   GET  /auth/start/connect/status    waiting | ready (+ the account) | failed | expired (start session)
  *   POST /auth/start/password          { password } -> the vault, bound to the connected account; the first PAGE session
@@ -73,14 +74,21 @@ export function createFirstStartRouter(deps: { firstStart: FirstStart; pageSessi
     }
   };
 
-  api.get('/status', run((_req, res) => { res.json({ available: firstStart.available(), claimRequired: firstStart.claimRequired() }); }));
+  api.get('/status', run((_req, res) => {
+    const resume = firstStart.resumable();
+    res.json({ available: firstStart.openable(), claimRequired: firstStart.claimRequired(), ...(resume ? { resume: true } : {}) });
+  }));
 
   api.post('/open', run((req, res) => {
-    if (!firstStart.available()) throw new SetupRefusal(409, 'start_unavailable');
-    if (!firstStart.claimMatches((req.body as { claim?: unknown } | undefined)?.claim)) throw new SetupRefusal(403, 'claim_wrong');
+    if (!firstStart.openable()) throw new SetupRefusal(409, 'start_unavailable');
+    // The same code as for the first open: resuming a Connect is never easier than starting one.
+    const body = req.body as { claim?: unknown; opener?: unknown } | undefined;
+    // The code, or a single-use opener that `suveren-gateway open` or the start notification put in the address instead.
+    const ok = body?.opener !== undefined ? firstStart.openerMatches(body.opener) : firstStart.claimMatches(body?.claim);
+    if (!ok) throw new SetupRefusal(403, 'claim_wrong');
     const s = firstStart.open();
     res.setHeader('Set-Cookie', startCookieHeader(s.cookie));
-    res.json({ ok: true, startToken: s.token });
+    res.json({ ok: true, startToken: s.token, ...(s.resumed ? { resumed: true } : {}) });
   }));
 
   api.post('/connect', withStart, run(async (req, res) => {

@@ -20,6 +20,7 @@ import { unsupportedNodeReason } from './lib/node-version.mjs';
 import { applyPendingReset } from './lib/reset-pending.mjs';
 import { resolveInstallSettings } from './lib/install-settings.mjs';
 import { childEnv } from './lib/child-env.mjs';
+import { tightenLogFile } from './lib/log-file.mjs';
 
 // Docker and the login service start this file directly, not through the CLI,
 // so it checks the Node version too (see lib/node-version.mjs).
@@ -98,6 +99,8 @@ const POLICY_REMOVED_ENV = IT_POLICY_SET
   : {};
 // A reset the person confirmed on the page waits as a marker: the data is moved aside now, before anything opens a file.
 applyPendingReset(DATA_DIR);
+// The log is owner-only, also when launchd or systemd made it (with the umask) before this process ran.
+tightenLogFile(DATA_DIR);
 
 // A gateway set up while suveren.ai was the default keeps the server it already used: saved once into config.json,
 // before the control plane and the MCP server read it (lib/as-url-migration.mjs). A fresh install stays unconfigured.

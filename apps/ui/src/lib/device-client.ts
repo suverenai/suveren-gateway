@@ -161,8 +161,10 @@ export class DeviceClient {
 
   // One-time start access (DEC-93): a gateway nobody has used starts at Connect, without an account key.
   // Its own session: the token goes in START_HEADER, never in the page session's header.
-  startStatus() { return this.go<{ available: boolean; claimRequired?: boolean }>('/auth/start/status'); }
-  startOpen(claim?: string) { return this.go<{ startToken: string }>('/auth/start/open', json({ claim })); }
+  /** `resume`: Connect already bound this gateway and its page went away before the password; the claim code carries on from there. */
+  startStatus() { return this.go<{ available: boolean; claimRequired?: boolean; resume?: boolean }>('/auth/start/status'); }
+  /** `resumed`: this start session took over the Connect made earlier; the next step is the password. */
+  startOpen(claim?: string, opener?: string) { return this.go<{ startToken: string; resumed?: boolean }>('/auth/start/open', json(opener ? { opener } : { claim })); }
   startConnect(token: string) { return this.go<ConnectStarted>('/auth/start/connect', { ...json({}), headers: { [START_HEADER]: token } }); }
   startConnectStatus(token: string) { return this.go<ConnectStatus>('/auth/start/connect/status', { headers: { [START_HEADER]: token } }); }
   startPassword(token: string, password: string) {

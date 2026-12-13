@@ -31,6 +31,10 @@ export interface SetupScreenProps {
   onChoosePassword?: () => void;
   onConnect: () => void;
   onCancel: () => void;
+  /** The stuck set-up of an account already connected: cancel it and show a new master code. */
+  onRestart?: () => void;
+  /** The same screen: back to the other ways to set up this computer (only where the page offers them). */
+  onOtherWays?: () => void;
   onKept: (checked: boolean) => void;
   onFinish: () => void;
   onRetrySignIn: () => void;
@@ -75,6 +79,16 @@ export function SetupScreen(p: SetupScreenProps) {
         </DeviceScreen>
       );
     case 'stuck':
+      if (st.restart) {
+        return (
+          <DeviceScreen title={T.nameTitle}>
+            <p>{DRAFT.setupResumeWhy}</p>
+            {st.error && <Notice kind="error">{st.error}</Notice>}
+            <button className="btn btn-primary btn-full btn-lg" data-testid="setup-restart" onClick={p.onRestart} disabled={st.busy}>{DRAFT.setupResumeButton}</button>
+            {p.onOtherWays && <button className="btn btn-ghost btn-full" data-testid="setup-other-ways" onClick={p.onOtherWays} disabled={st.busy}>{DRAFT.setupOtherWays}</button>}
+          </DeviceScreen>
+        );
+      }
       return (
         <DeviceScreen title={T.nameTitle}>
           {st.error && <Notice kind="error">{st.error}</Notice>}
@@ -135,7 +149,7 @@ export function SetupScreen(p: SetupScreenProps) {
 }
 
 /** The set-up of this computer, on the gateway page (signed in, with a page session). */
-export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) {
+export function SetupPage({ client = deviceClient, onOtherWays }: { client?: DeviceClient; /** Back to the choices of NotSetUpScreen. */ onOtherWays?: () => void }) {
   const { adoptSessionUser, pageSessionOpen } = useAuth();
   const navigate = useNavigate();
   const [recover, setRecover] = useState(false);
@@ -197,6 +211,8 @@ export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) 
       onChoosePassword={() => driver.choosePassword()}
       onConnect={() => void driver.connect()}
       onCancel={() => void driver.cancel()}
+      onRestart={() => void driver.restart()}
+      onOtherWays={onOtherWays ? () => { void driver.leave().then(ok => { if (ok) onOtherWays(); }); } : undefined}
       onKept={c => driver.toggleKept(c)}
       onFinish={() => void driver.finish()}
       onRetrySignIn={() => void driver.retrySignIn()}
@@ -223,19 +239,35 @@ export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) 
  * account-key sign-in (today's, inside the page session) has no visible link (2026-12-06): `?account-key` in the address
  * opens it, for test stacks and support.
  */
-export function NotSetUpScreen() {
+export function NotSetUpScreen({ client = deviceClient }: { client?: DeviceClient } = {}) {
   const wantsKey = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has(ACCOUNT_KEY_PARAM);
-  const [view, setView] = useState<'choose' | 'connect' | 'key' | 'recover' | 'add'>(wantsKey ? 'key' : 'choose');
-  if (view === 'connect') return <SetupPage />;
+  const [view, setView] = useState<'checking' | 'choose' | 'connect' | 'key' | 'recover' | 'add'>(wantsKey ? 'key' : 'checking');
+  // DEC-93: the start access already connected this computer's account and the page was closed before the set-up
+  // finished (at the master code, or by a lock or restart): the set-up carries on, not the choice of how to begin.
+  useEffect(() => {
+    if (view !== 'checking') return;
+    let live = true;
+    void client.status().then(r => {
+      if (live) setView(r.ok && !r.data.setUp && r.data.preConnected ? 'connect' : 'choose');
+    }, () => { if (live) setView('choose'); });
+    return () => { live = false; };
+  }, [client, view]);
+  if (view === 'checking') return <DeviceScreen title={T.unlockTitle}>{null}</DeviceScreen>;
+  if (view === 'connect') return <SetupPage onOtherWays={() => setView('choose')} />;
   if (view === 'key') return <LoginPage />;
   if (view === 'recover') return <RecoverPage kind="reset" onBack={() => setView('choose')} />;
   if (view === 'add') return <AddThisComputer onBack={() => setView('choose')} />;
+  return <NotSetUpChoices onConnect={() => setView('connect')} onAdd={() => setView('add')} onRecover={() => setView('recover')} />;
+}
+
+/** The three ways a computer that is not set up begins: Connect, add it from a device, or the master code. */
+export function NotSetUpChoices({ onConnect, onAdd, onRecover }: { onConnect: () => void; onAdd: () => void; onRecover: () => void }) {
   return (
     <DeviceScreen title={T.unlockTitle}>
       <Notice kind="info">{T.deviceNotSetUp}</Notice>
-      <button className="btn btn-primary btn-full btn-lg" onClick={() => setView('connect')}>{T.connectButton}</button>
-      <button className="btn btn-secondary btn-full" onClick={() => setView('add')}>{PT.addComputerLink}</button>
-      <button className="btn btn-ghost btn-full" onClick={() => setView('recover')}>{DRAFT.recoverLink}</button>
+      <button className="btn btn-primary btn-full btn-lg" onClick={onConnect}>{T.connectButton}</button>
+      <button className="btn btn-secondary btn-full" onClick={onAdd}>{PT.addComputerLink}</button>
+      <button className="btn btn-ghost btn-full" onClick={onRecover}>{DRAFT.recoverLink}</button>
     </DeviceScreen>
   );
 }
