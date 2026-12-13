@@ -17,7 +17,8 @@ import { spClient } from '../lib/sp-client';
 import { LockedByItBadge } from './LockedByItBadge';
 import { isPolicyLocked } from '../lib/policy-lock';
 import { ObTypeLine, ObFold } from '@suveren/approval-card/components/ObjectCard';
-import { asHostOf, DEFAULT_AS_HOST } from '@suveren/approval-card/lib/as-host';
+import { isHostedAs } from '@suveren/approval-card/lib/as-host';
+import { T } from '../lib/device-texts';
 
 interface AsPairing {
   asUrl: string;
@@ -33,12 +34,19 @@ interface AsPairing {
   pinTlsLockedByPolicy?: boolean;
 }
 
+/** Under the URL: says that the hosted server is Suveren's test server. Only for that server (compared by origin); any other shows nothing. */
+export function TestServerCardNote({ asUrl }: { asUrl: string }) {
+  if (!isHostedAs(asUrl)) return null;
+  return <p className="ob-one ob-bold" data-testid="test-server-card-note">{T.testServerCardNote}</p>;
+}
+
 /**
- * Where the person gets the fingerprint to compare the one above with. The same host rule as every other text
- * (`asHostOf`): suveren.ai, written any way, is the hosted server; any other address is a company's own server.
+ * Where the person gets the fingerprint to compare the one above with. The same rule as the test-server note
+ * (`isHostedAs`, compared by origin): suveren.ai, with or without `www.`, is the hosted server; any other address is a
+ * company's own server.
  */
 export function FingerprintCheck({ asUrl }: { asUrl: string }) {
-  if (asHostOf(asUrl) === DEFAULT_AS_HOST) {
+  if (isHostedAs(asUrl)) {
     return (
       <p className="ob-one">
         Compare it with the fingerprint published at{' '}
@@ -116,6 +124,8 @@ export function AuthorityServerCard() {
               )}
             </dl>
           </section>
+
+          <TestServerCardNote asUrl={state.asUrl} />
 
           {state.paired && state.fingerprint ? (
             <FingerprintCheck asUrl={state.asUrl} />

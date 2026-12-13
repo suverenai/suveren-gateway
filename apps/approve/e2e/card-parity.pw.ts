@@ -85,7 +85,7 @@ for (const width of [390, 1100]) {
 const LIST_LINES: Record<string, string> = {
   crm: 'Daily write limit 50',
   'email-test': 'Allowed recipients test@example.com · Recipients per email 1 · Daily send limit 10 · Weekly send limit 40 · +1 more',
-  website: 'Allowed repositories humanagencyprotocol/hap-protocol · Allowed environments production · Allowed pipelines deploy-website.yml · Allowed branches main · +2 more',
+  website: 'Allowed repositories humanagencyprotocol/hap-protocol · Allowed environments production · Allowed pipelines deploy-website.yml · Allowed branches main · +1 more',
 };
 for (const [id, line] of Object.entries(LIST_LINES)) {
   test(`${id}: the gateway's mandate list card shows the badge and the summary line`, async ({ page }) => {

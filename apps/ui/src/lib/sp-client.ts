@@ -79,6 +79,33 @@ export interface PersonalMandateSummary {
 export interface PersonalEndingPreview {
   personalMandates: PersonalMandateSummary[];
   pendingPersonalProposals: number;
+  /** Option B (Authority Server switch SUVEREN_GROW_PERSONAL): creating a team turns this workspace into the team
+   *  in place and ends nothing. Absent on an Authority Server without it. Create preview only. */
+  growsInPlace?: boolean;
+  keptMandates?: Array<PersonalMandateSummary & { version: string | null; signAgain: boolean }>;
+  keptPendingProposals?: number;
+  /** How many kept mandates are v0.7 and should be signed again. */
+  signAgain?: number;
+}
+
+/** A mandate of a team signed under earlier rules (before the team grew from a Personal workspace, or before the
+ *  current admin took over). `GET /api/groups/:id/earlier-rules`. */
+export interface EarlierRulesMandate {
+  authorizationId: string;
+  profileId: string;
+  title: string | null;
+  commitmentMode: string | null;
+  version: string | null;
+  createdAt: number;
+  owner: { userId: string; name: string | null };
+  signAgain: boolean;
+}
+
+export interface EarlierRules {
+  /** What the Authority Server answered for: the team's admin (every member's mandates) or a member (their own). */
+  role: 'admin' | 'member';
+  notice: { kind: 'grown' | 'handover'; since: number } | null;
+  mandates: EarlierRulesMandate[];
 }
 
 export interface JoinPreview extends PersonalEndingPreview {
@@ -743,16 +770,21 @@ class SPClient {
 
   /**
    * Who is signed in, on a gateway whose page signed in by device key (no account key was typed, so `login()`
-   * never returned the person). The control plane has no route for it, so it is read from the person's own
-   * Personal workspace, which has exactly one member: the person. Null when it cannot be read.
+   * never returned the person). The control plane has no route for it, so it is read from the Authority Server:
+   *   - an account with a Personal workspace: that workspace, whose owner is the person (unchanged);
+   *   - an account without one (a self-hosted server's accounts are team only): `GET /api/groups/me`, where the
+   *     Authority Server names the caller's own team membership (`membership.userId`, from the session itself),
+   *     and the name from `GET /api/users`. A team has no owner and many members, so it never says who is asking.
+   * Null when it cannot be read.
    */
   async loadSessionUser(): Promise<SPUser | null> {
     try {
       const groups = await this.getGroups();
-      const personal = groups.find(g => g.isPersonal) ?? groups[0];
-      if (!personal) return null;
-      const detail = await this.getGroupById(personal.id);
-      return sessionUserFromGroup(detail);
+      const personal = groups.find(g => g.isPersonal);
+      if (personal) return sessionUserFromGroup(await this.getGroupById(personal.id));
+      const { membership } = await this.getMyTeam();
+      if (!membership?.userId) return null;
+      return sessionUserFromDirectory(membership.userId, await this.listUsers());
     } catch { return null; }
   }
 
@@ -1252,6 +1284,29 @@ class SPClient {
     return data.withdrawn === true;
   }
 
+  /**
+   * Mandates of this team signed under earlier rules — null when the Authority Server does not offer it (404: an
+   * older server, or its switch is off). Never throws for that case; the Team page then shows nothing new.
+   */
+  async getEarlierRules(groupId: string): Promise<EarlierRules | null> {
+    const res = await this.fetch(`/api/groups/${encodeURIComponent(groupId)}/earlier-rules`);
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: 'Unknown error' }));
+      throw new Error(asErrorMessage(err, `Failed to load earlier mandates: ${res.status}`));
+    }
+    return res.json();
+  }
+
+  /** The admin hides the earlier-rules notice; nothing about any mandate changes. */
+  async dismissEarlierRules(groupId: string): Promise<void> {
+    const res = await this.fetch(`/api/groups/${encodeURIComponent(groupId)}/earlier-rules/dismiss`, { method: 'POST' });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: 'Unknown error' }));
+      throw new Error(asErrorMessage(err, `Failed to hide the notice: ${res.status}`));
+    }
+  }
+
   async inviteToGroup(groupId: string): Promise<{ inviteCode?: string; code?: string }> {
     const res = await this.fetch(`/api/groups/${encodeURIComponent(groupId)}/invite`, {
       method: 'POST',
@@ -1274,8 +1329,13 @@ class SPClient {
     const res = await this.fetch('/api/groups/me');
     if (!res.ok) return { group: null, membership: null, pendingRequest: null };
     const data = await res.json();
+    // `isAdmin`: the Authority Server's answer (added 2026-12-10). An older Authority Server omits it; the same fact
+    // is then `createdBy` (the admin) against this account's membership. Every admin view reads activeTeam.isAdmin.
+    const group = data.group
+      ? { ...data.group, isAdmin: typeof data.group.isAdmin === 'boolean' ? data.group.isAdmin : (!!data.group.createdBy && data.group.createdBy === data.membership?.userId) }
+      : null;
     return {
-      group: data.group ?? null,
+      group,
       membership: data.membership ?? null,
       pendingRequest: data.pendingRequest ?? null,
     };
@@ -2579,6 +2639,17 @@ class SPClient {
 }
 
 export const spClient = new SPClient();
+
+/**
+ * The signed-in person by the id the Authority Server gave for the session (`GET /api/groups/me` → `membership.userId`),
+ * with the name and email from its list of people the caller may see (`GET /api/users`, which always includes the caller).
+ * Null when the id is not in that list.
+ */
+export function sessionUserFromDirectory(userId: string, users: Array<{ id: string; name?: string; email?: string; did?: string }>): SPUser | null {
+  const me = users.find((u) => u.id === userId);
+  if (!me) return null;
+  return { id: me.id, name: typeof me.name === 'string' ? me.name : '', email: typeof me.email === 'string' ? me.email : '', did: typeof me.did === 'string' ? me.did : '' };
+}
 
 /**
  * The signed-in person from their personal workspace's detail. The Authority Server answers `{ group, members, isAdmin }` with each

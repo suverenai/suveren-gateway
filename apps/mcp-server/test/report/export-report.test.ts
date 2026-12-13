@@ -98,8 +98,21 @@ describe('buildExportDocument — round trip + safety', () => {
 
   it('the public check link is a plain new-tab link in the file (no sandbox, no in-app route)', async () => {
     const { doc } = await buildRealExport();
-    expect(doc).toContain(`<a href="${AS_URL}/r/t1" target="_blank" rel="noopener noreferrer">Check on suveren.ai ↗</a>`);
+    expect(doc).toContain(`<a href="${AS_URL}/r/t1" target="_blank" rel="noopener noreferrer">Check on as.example ↗</a>`);
     expect(doc).not.toMatch(/target="_top"/);
+  });
+
+  it('the "how to check" line names the server the tickets come from; on suveren.ai it stays exactly as before', async () => {
+    const { bundle } = await buildRealExport();
+    expect(buildExportDocument({ bundle })).toContain(
+      '<p class="sv-export-howto">How to check this report: each ticket below links to its record on as.example ("Check on as.example ↗"). ',
+    );
+    for (const url of ['https://www.suveren.ai', 'https://suveren.ai']) {
+      const hosted = buildExportDocument({ bundle: { ...bundle, authorityServer: { ...bundle.authorityServer, url } } });
+      expect(hosted).toContain(
+        '<p class="sv-export-howto">How to check this report: each ticket below links to its public record on suveren.ai ("Check on suveren.ai ↗"). ',
+      );
+    }
   });
 
   it('embeds a proof bundle that round-trips and verifies independently with hap-core', async () => {

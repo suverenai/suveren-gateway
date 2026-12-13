@@ -66,4 +66,27 @@ describe('AttestationCache.isTeamGroup', () => {
     expect(() => failing.isTeamGroup('group_team')).not.toThrow();
     expect(failing.isTeamGroup('group_team')).toBeUndefined();
   });
+
+  // Team only (a self-hosted Authority Server gives no account a Personal workspace): the server ANSWERED that there
+  // is none, so every workspace an authorization names is a team. Without this the team's read ceiling (TR7) and the
+  // "proposer is not its own approver" rule (TR5) would silently not apply at the gateway.
+  it('team only: every known workspace is a team once the server answered there is no Personal workspace', async () => {
+    const cache = new AttestationCache(fakeSP({ personal: null, activeTeam: 'group_company' }));
+    await cache.refreshActiveWorkspace();
+    expect(cache.isTeamGroup('group_company')).toBe(true);
+    expect(cache.isTeamGroup(undefined)).toBeUndefined();
+  });
+
+  it('team only is never concluded from a failed answer', async () => {
+    const cache = new AttestationCache(fakeSP({ fail: true }));
+    await cache.refreshActiveWorkspace();
+    expect(cache.isTeamGroup('group_company')).toBeUndefined();
+  });
+
+  it('hosted twin: with a Personal workspace the answers are exactly as before', async () => {
+    const cache = new AttestationCache(fakeSP({ personal: 'group_personal', activeTeam: 'group_team' }));
+    await cache.refreshActiveWorkspace();
+    expect(cache.isTeamGroup('group_personal')).toBe(false);
+    expect(cache.isTeamGroup('group_team')).toBe(true);
+  });
 });

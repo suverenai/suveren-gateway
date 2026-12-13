@@ -60,6 +60,7 @@
  */
 
 import { unlockWith } from '../../../../bundle/lib/unlock-words.mjs';
+import { asHostOf as asHostOfUrl, asHostText } from '../../../../bundle/lib/as-host-words.mjs';
 
 /** Why the gateway is locked right now. */
 export type LockedReason = 'restart' | 'expired' | 'locked' | 'reconnecting' | 'device-refused' | 'as-key-mismatch' | 'as-tls-mismatch' | 'as-url-changed' | 'managed-wrong-team';
@@ -72,13 +73,7 @@ export interface NoticeContext {
 
 /** The Authority Server's host as the person knows it: `suveren.ai` for the hosted server however it is written. */
 export function asHostOf(url: string | undefined): string {
-  if (!url) return 'suveren.ai';
-  try {
-    const h = new URL(url).host.toLowerCase();
-    return !h || h === 'suveren.ai' || h === 'www.suveren.ai' ? 'suveren.ai' : h;
-  } catch {
-    return 'suveren.ai';
-  }
+  return asHostOfUrl(url);
 }
 
 /** The page's port, for a person who cannot find it. The AI never gets the page's address. */
@@ -96,7 +91,7 @@ const LOCKED_LEAD =
   `This is not the same as having no mandates — yours are on disk, ` +
   `encrypted, and unreadable until someone unlocks them.\n\n`;
 
-function bootLockedNotice(what: string, way: UnlockWay, platform: string): string {
+function bootLockedNotice(what: string, way: UnlockWay, platform: string, host: string): string {
   if (way === 'password') {
     // Device keys on: the person unlocks with the unlock password (or Touch ID on a Mac), never the account key.
     return (
@@ -111,9 +106,12 @@ function bootLockedNotice(what: string, way: UnlockWay, platform: string): strin
   }
   return (
     `${what}${LOCKED_LEAD}` +
-    `TELL THE USER: open the Suveren Gateway page in your own browser and enter your Suveren API key to unlock ` +
-    `the gateway. It boots locked by design after every restart; the key is ` +
-    `never stored.`
+    asHostText(
+      `TELL THE USER: open the Suveren Gateway page in your own browser and enter your Suveren API key to unlock ` +
+        `the gateway. It boots locked by design after every restart; the key is ` +
+        `never stored.`,
+      host,
+    )
   );
 }
 
@@ -224,12 +222,12 @@ export function lockedNotice(
     case 'device-refused': return deviceRefusedNotice(action, asHostOf(ctx.asUrl));
     case 'locked':
       if (way === 'api-key') return expiredSessionNotice(what);
-      return way === 'password' ? logoutNotice(what, platform) : bootLockedNotice(what, way, platform);
+      return way === 'password' ? logoutNotice(what, platform) : bootLockedNotice(what, way, platform, asHostOf(ctx.asUrl));
     case 'reconnecting': return reconnectingNotice(what, asHostOf(ctx.asUrl));
     case 'as-key-mismatch': return asKeyMismatchNotice(what);
     case 'as-tls-mismatch': return asTlsMismatchNotice(what);
     case 'as-url-changed': return asUrlChangedNotice(what);
     case 'managed-wrong-team': return managedWrongTeamNotice(what);
-    default: return bootLockedNotice(what, way, platform);
+    default: return bootLockedNotice(what, way, platform, asHostOf(ctx.asUrl));
   }
 }
