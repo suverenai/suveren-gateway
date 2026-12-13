@@ -3,8 +3,9 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { claimFragment, openerFragment } from '../../../../bundle/lib/claim-fragment.mjs';
-import { consumeOpener } from '../../../../bundle/lib/first-start-opener.mjs';
-import { readFileSync, statSync } from 'node:fs';
+import { consumeOpener, writeOpener } from '../../../../bundle/lib/first-start-opener.mjs';
+import { existsSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 
 describe('`suveren-gateway open` carries the first-start code in the address fragment', () => {
   const dir = () => mkdtempSync(join(tmpdir(), 'claim-fragment-'));
@@ -28,13 +29,31 @@ describe('`suveren-gateway open` carries the first-start code in the address fra
     expect(f).toMatch(/^#open=[A-Za-z0-9_-]{32}$/);
     expect(f).not.toContain('ABCDE');
     const token = f.slice('#open='.length);
-    const stored = readFileSync(join(d, 'first-start-opener.json'), 'utf8');
-    expect(stored).not.toContain(token);
+    const files = readdirSync(join(d, 'first-start-openers'));
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatch(/^[0-9a-f]{64}\.json$/);
+    const stored = readFileSync(join(d, 'first-start-openers', files[0]), 'utf8');
+    expect(stored + files[0]).not.toContain(token);
     expect(stored).not.toContain('ABCDE-12345');
-    if (process.platform !== 'win32') expect(statSync(join(d, 'first-start-opener.json')).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') {
+      expect(statSync(join(d, 'first-start-openers')).mode & 0o777).toBe(0o700);
+      expect(statSync(join(d, 'first-start-openers', files[0])).mode & 0o777).toBe(0o600);
+    }
     expect(consumeOpener(d, token)).toBe(true);
     expect(consumeOpener(d, token)).toBe(false);
     const late = openerFragment(d, 1000).slice('#open='.length);
     expect(consumeOpener(d, late, Date.now() + 2000)).toBe(false);
+  });
+  it('making and using openers never race: each is its own file, used by one rename; a used one never comes back', () => {
+    const d = dir(); writeFileSync(join(d, 'first-start-claim'), 'ABCDE-12345');
+    const tokens = Array.from({ length: 20 }, () => writeOpener(d));
+    // Use every other one while more are made (the CLI making, the control plane using).
+    for (let i = 0; i < tokens.length; i += 2) { expect(consumeOpener(d, tokens[i])).toBe(true); writeOpener(d); }
+    for (let i = 0; i < tokens.length; i += 2) expect(consumeOpener(d, tokens[i])).toBe(false);
+    for (let i = 1; i < tokens.length; i += 2) expect(consumeOpener(d, tokens[i])).toBe(true);
+    // An expired one is used up too, and refused.
+    const old = writeOpener(d, 1000, Date.now() - 5000);
+    expect(consumeOpener(d, old)).toBe(false);
+    expect(existsSync(join(d, 'first-start-openers'))).toBe(true);
   });
 });

@@ -29,7 +29,8 @@
  * The code goes to the terminal only when stderr IS a terminal; a log file (a detached start, the login service) gets
  * the line without it. It is never put in an address handed to another program: `suveren-gateway open`, the shortcuts
  * and the start notification hand the browser `#open=TOKEN`, a single-use opener that lasts minutes
- * (bundle/lib/first-start-opener.mjs), which the page exchanges for a start session like the code.
+ * (bundle/lib/first-start-opener.mjs), which the page exchanges for a start session as soon as it loads. A new code
+ * removes every opener made for the one before.
  *
  * A restart after Connect and before the password loses what is in memory (the signing key, the enrolment code):
  * the gateway is claimed and the start access is gone for good, so the person signs in the ordinary way (account key)
@@ -49,7 +50,7 @@ import { DeviceAsClient, AsUnreachableError, asErrorCode } from './device-as-cli
 import { AsTlsMismatchError } from './as-tls-pin';
 import type { AsKeyCheck } from './device-signin';
 import { CONNECT_TTL_MS, SetupRefusal, type ConnectAccount } from './device-setup';
-import { OPENER_FILE, consumeOpener } from '../../../../bundle/lib/first-start-opener.mjs';
+import { consumeOpener, removeOpeners } from '../../../../bundle/lib/first-start-opener.mjs';
 
 export const START_COOKIE = 'suveren_start_session';
 export const START_HEADER = 'x-suveren-start';
@@ -134,6 +135,8 @@ export class FirstStart {
     const named = process.env.SUVEREN_FIRST_START_CLAIM?.trim();
     this.claim = named ? named.toUpperCase() : randomBytes(5).toString('hex').toUpperCase().replace(/(.{5})(.{5})/, '$1-$2');
     this.claimMisses = 0;
+    // Openers stand for the code they were made for: a new code never inherits them (five misses, a restart).
+    removeOpeners(this.d.vault.directory());
     this.writeClaimFile();
     if (named) return;
     // The code only on a terminal: stderr that is a file (a detached start, the login service) is a log, and the code is never logged.
@@ -167,7 +170,7 @@ export class FirstStart {
   private removeClaimFile(): void {
     try { rmSync(this.claimFilePath(), { force: true }); } catch { /* ignore */ }
     // Openers stand for the code: they go with it.
-    try { rmSync(join(this.d.vault.directory(), OPENER_FILE), { force: true }); } catch { /* ignore */ }
+    removeOpeners(this.d.vault.directory());
   }
 
   /** A single-use opener from `suveren-gateway open` or the start notification: as good as the code while a code waits. */
@@ -206,6 +209,14 @@ export class FirstStart {
     const byWindow = c.readyAt + RESUME_WINDOW_MS;
     const exp = c.result?.expiresAt;
     return exp === undefined ? byWindow : Math.min(byWindow, exp * 1000 - HANDOVER_MARGIN_MS);
+  }
+
+  /** The window also ends with nobody asking: the code file must not outlive it. */
+  private armResumeTimer(c: StartConnect): void {
+    if (this.resumeTimer) clearTimeout(this.resumeTimer);
+    const endsAt = this.resumeEndsAt() ?? this.now() + RESUME_WINDOW_MS;
+    this.resumeTimer = setTimeout(() => { this.resumeTimer = null; if (this.connect === c) this.endResume(); }, Math.max(0, endsAt - this.now()));
+    this.resumeTimer.unref?.();
   }
 
   private resumeEnded(): boolean {
@@ -325,18 +336,15 @@ export class FirstStart {
       if (r.status === 201 && typeof body?.enrolment_code === 'string' && body.enrolment_code.length > 0 && body.enrolment_code.length <= 128
         && typeof a?.id === 'string' && a.id.length > 0 && typeof a.name === 'string' && typeof a.email === 'string') {
         this.writeMarker(a.id);
-        c.status = 'ready';
-        c.readyAt = this.now();
-        if (this.resumeTimer) clearTimeout(this.resumeTimer);
-        // The window also ends with nobody asking: the code file must not outlive it.
-        const endsAt = this.resumeEndsAt() ?? this.now() + RESUME_WINDOW_MS;
-        this.resumeTimer = setTimeout(() => { this.resumeTimer = null; if (this.connect === c) this.endResume(); }, Math.max(0, endsAt - this.now()));
-        this.resumeTimer.unref?.();
+        // The result first: the window's end is read from its enrolment code.
         c.result = {
           enrolmentCode: body.enrolment_code, account: { id: a.id, name: a.name, email: a.email },
           // No end named by the Authority Server: a short fixed one, never "forever".
           expiresAt: typeof body.expires_at === 'number' && Number.isFinite(body.expires_at) ? body.expires_at : Math.floor(this.now() / 1000) + HANDOVER_DEFAULT_TTL_S,
         };
+        c.status = 'ready';
+        c.readyAt = this.now();
+        this.armResumeTimer(c);
       } else {
         c.status = 'failed';
         c.failure = r.status === 201
@@ -378,6 +386,9 @@ export class FirstStart {
       try {
         await this.d.vault.createWithPassword(password, c.result.account.id);
       } catch {
+        // No password: the window goes on (and ends) as before.
+        this.settingPassword = false;
+        if (this.connect === c) this.armResumeTimer(c);
         throw new SetupRefusal(409, 'start_unavailable');
       }
     } finally {

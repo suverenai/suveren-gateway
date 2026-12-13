@@ -342,7 +342,7 @@ describe('Second review: openers instead of the code in addresses, the window fo
     const h = startHeaders(startSessionOf(resumed));
     const t3 = writeOpener(w.dir, 120_000);
     expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } })).status).toBe(200);
-    expect(existsSync(join(w.dir, 'first-start-opener.json'))).toBe(false);
+    expect(existsSync(join(w.dir, 'first-start-openers'))).toBe(false);
     expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { opener: t3 } })).status).toBe(409);
   });
 
@@ -373,6 +373,61 @@ describe('Second review: openers instead of the code in addresses, the window fo
     expect(w.gw.vault.hasPassword()).toBe(true);
     const page = sessionHeaders(sessionOf(pw));
     expect((await call(w.gw.port, 'GET', '/auth/device/status', { headers: page })).body).toMatchObject({ preConnected: { email: expect.any(String) } });
+  });
+});
+
+describe('Third review: openers die with their code; the window is read from the enrolment code; a failed password keeps the window', () => {
+  it('after five wrong codes the new code comes without the openers made for the old one', async () => {
+    delete process.env.SUVEREN_FIRST_START_CLAIM;
+    try {
+      const w = await pristine();
+      const before = readFileSync(join(w.dir, 'first-start-claim'), 'utf8');
+      const t = writeOpener(w.dir, 120_000);
+      for (let i = 0; i < 5; i++) await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: 'WRONG-CODE0' } });
+      expect(readFileSync(join(w.dir, 'first-start-claim'), 'utf8')).not.toBe(before);
+      expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { opener: t } })).status).toBe(403);
+    } finally { process.env.SUVEREN_FIRST_START_CLAIM = CLAIM; }
+  });
+
+  it('a restart while still unclaimed: the openers made before it do not open the new start', async () => {
+    const w = await pristine();
+    const t = writeOpener(w.dir, 120_000);
+    await w.gw.close();
+    open.splice(open.indexOf(w.gw), 1);
+    const gw2 = await bootGateway({ as: w.as, dir: w.dir, fresh: false });
+    open.push(gw2);
+    expect((await call(gw2.port, 'POST', '/auth/start/open', { body: { opener: t } })).status).toBe(403);
+  });
+
+  it('the timer ends the window at the enrolment code\'s end less the margin, with nobody asking (a 32-second code: 2 s)', async () => {
+    try {
+      const w = await pristine();
+      w.as.connectEnrolmentTtlS = 32;
+      await connected(w);
+      delete process.env.SUVEREN_FIRST_START_CLAIM; // the next code is a random one
+      const before = readFileSync(join(w.dir, 'first-start-claim'), 'utf8');
+      await new Promise(r => setTimeout(r, 3000));
+      // No request in between: only the timer can have ended it.
+      expect(existsSync(join(w.dir, CLAIMED_MARKER))).toBe(false);
+      expect(readFileSync(join(w.dir, 'first-start-claim'), 'utf8')).not.toBe(before);
+    } finally { process.env.SUVEREN_FIRST_START_CLAIM = CLAIM; }
+  });
+
+  it('a password that fails to be set leaves the window running: its timer still ends it', async () => {
+    try {
+      const w = await pristine();
+      w.as.connectEnrolmentTtlS = 32;
+      const { h } = await connected(w);
+      delete process.env.SUVEREN_FIRST_START_CLAIM; // the next code is a random one
+      const before = readFileSync(join(w.dir, 'first-start-claim'), 'utf8');
+      const orig = w.gw.vault.createWithPassword.bind(w.gw.vault);
+      w.gw.vault.createWithPassword = async () => { throw new Error('disk full'); };
+      expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } })).status).toBe(409);
+      w.gw.vault.createWithPassword = orig;
+      await new Promise(r => setTimeout(r, 3000));
+      expect(existsSync(join(w.dir, CLAIMED_MARKER))).toBe(false);
+      expect(readFileSync(join(w.dir, 'first-start-claim'), 'utf8')).not.toBe(before);
+    } finally { process.env.SUVEREN_FIRST_START_CLAIM = CLAIM; }
   });
 });
 

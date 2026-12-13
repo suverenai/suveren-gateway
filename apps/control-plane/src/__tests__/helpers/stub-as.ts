@@ -47,6 +47,8 @@ const hex = (b: Buffer): string => b.toString('hex');
 
 export class StubAs {
   readonly requests: Recorded[] = [];
+  /** The end `/api/connect/token` names for its enrolment code, in seconds after now (the real server: 600). */
+  connectEnrolmentTtlS = 900;
   private server!: Server;
   url = '';
   port = 0;
@@ -550,7 +552,7 @@ export class StubAs {
     const acc = this.accounts.get(row.userId)!;
     if (acc.rootDid) return refuse(409, 'CHAIN_EXISTS', 'connect refused: CHAIN_EXISTS');
     const enrolment = this.issueEnrolmentCode(row.userId, await keyIdOf(signPub));
-    json(201, { enrolment_code: enrolment, expires_at: this.now() + 900, account: { id: row.userId, name: acc.name, email: acc.email } });
+    json(201, { enrolment_code: enrolment, expires_at: this.now() + this.connectEnrolmentTtlS, account: { id: row.userId, name: acc.name, email: acc.email } });
   }
 }
 

@@ -60,9 +60,13 @@ export function StartPage() {
       if (!live) return;
       if (!r.ok || !r.data.available) { navigate('/login', { replace: true }); return; }
       const carried = carriedClaim();
-      if (!r.data.resume || (!carried && !hasOpener()) || token.current) return;
+      if (token.current) return;
+      // A single-use opener in the address is exchanged for a start session at once, also on a fresh start: it is used
+      // up here, not left valid until Connect. A carried code (typed or printed on a terminal) is used now only to resume.
+      const viaOpener = hasOpener();
+      if (!viaOpener && (!r.data.resume || !carried)) return;
       setSt({ step: 'connect', busy: true });
-      const o = await openStart(carried);
+      const o = viaOpener ? await openStart('') : await openStart(carried);
       if (!live) return;
       if (!o.ok) { setSt({ step: 'connect', busy: false, error: textForCode(o.code, { screen: 'connect' }) }); return; }
       token.current = o.data.startToken;

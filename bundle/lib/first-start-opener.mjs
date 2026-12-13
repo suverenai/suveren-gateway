@@ -1,52 +1,65 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
  * A short-lived, single-use OPENER for the first-start page (lib/first-start.ts in the control plane checks it).
  * `suveren-gateway open` and the start notification put `#open=TOKEN` in the address they hand to the browser, never the
- * setup code itself. The file beside the vault (owner-only) holds only each token's SHA-256 and its end; the control
- * plane removes a token when it is used, and removes the file when no start session can open any more.
+ * setup code itself. The page exchanges it for a start session as soon as it loads.
+ *
+ * One file per opener, in an owner-only folder beside the vault, named after the token's SHA-256 and holding only its
+ * end. Nothing is ever rewritten, so the CLI that makes an opener and the control plane that uses one never race:
+ * making is a new file (exclusive create), using is a rename (only one rename of a file can succeed) and then a delete.
+ * A used opener's file is gone, so it can never come back. The control plane removes the folder with the code.
  */
-export const OPENER_FILE = 'first-start-opener.json';
+export const OPENER_DIR = 'first-start-openers';
 /** `suveren-gateway open` launches the browser at once. */
 export const OPENER_TTL_MS = 2 * 60_000;
-const MAX_ENTRIES = 10;
 
 const sha = (t) => createHash('sha256').update(t, 'utf8').digest('hex');
+const NAME = /^[0-9a-f]{64}\.json$/;
 
-function readEntries(dataDir, now) {
+function readEnd(path) {
   try {
-    const raw = JSON.parse(readFileSync(join(dataDir, OPENER_FILE), 'utf8'));
-    if (raw?.v !== 1 || !Array.isArray(raw.entries)) return [];
-    return raw.entries.filter((e) => typeof e?.h === 'string' && /^[0-9a-f]{64}$/.test(e.h) && Number.isFinite(e.exp) && e.exp > now);
-  } catch { return []; }
+    const raw = JSON.parse(readFileSync(path, 'utf8'));
+    return raw?.v === 1 && Number.isFinite(raw.exp) ? raw.exp : null;
+  } catch { return null; }
 }
 
-function writeEntries(dataDir, entries) {
-  const p = join(dataDir, OPENER_FILE);
-  const tmp = `${p}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ v: 1, entries }), { mode: 0o600 });
-  renameSync(tmp, p);
+/** Remove openers past their end (best effort; never one that is still valid). */
+function prune(dir, now) {
+  let names = [];
+  try { names = readdirSync(dir); } catch { return; }
+  for (const n of names) {
+    if (!NAME.test(n)) continue;
+    const end = readEnd(join(dir, n));
+    if (end !== null && end <= now) { try { rmSync(join(dir, n), { force: true }); } catch { /* ignore */ } }
+  }
 }
 
 /** Make an opener valid for `ttlMs`; returns the token (for the address only). */
 export function writeOpener(dataDir, ttlMs = OPENER_TTL_MS, now = Date.now()) {
+  const dir = join(dataDir, OPENER_DIR);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  prune(dir, now);
   const token = randomBytes(24).toString('base64url');
-  const entries = readEntries(dataDir, now).slice(-(MAX_ENTRIES - 1));
-  entries.push({ h: sha(token), exp: now + ttlMs });
-  writeEntries(dataDir, entries);
+  writeFileSync(join(dir, `${sha(token)}.json`), JSON.stringify({ v: 1, exp: now + ttlMs }), { mode: 0o600, flag: 'wx' });
   return token;
 }
 
-/** Is `token` a valid opener? Used up on the first match, also when it matches. */
+/** Is `token` a valid opener? Used up by the first caller that asks, whether or not it is still in time. */
 export function consumeOpener(dataDir, token, now = Date.now()) {
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{16,64}$/.test(token)) return false;
-  const entries = readEntries(dataDir, now);
-  const h = sha(token);
-  const i = entries.findIndex((e) => e.h === h);
-  if (i < 0) return false;
-  entries.splice(i, 1);
-  try { writeEntries(dataDir, entries); } catch { return false; } // never accept a token that cannot be used up
-  return true;
+  const dir = join(dataDir, OPENER_DIR);
+  const file = join(dir, `${sha(token)}.json`);
+  const taken = `${file}.used-${process.pid}-${randomBytes(4).toString('hex')}`;
+  try { renameSync(file, taken); } catch { return false; } // not there, or another caller took it first
+  const end = readEnd(taken);
+  try { rmSync(taken, { force: true }); } catch { /* the name no longer matches NAME: never read as an opener again */ }
+  return end !== null && end > now;
+}
+
+/** Every opener goes (with the code they stand for). */
+export function removeOpeners(dataDir) {
+  try { rmSync(join(dataDir, OPENER_DIR), { recursive: true, force: true }); } catch { /* ignore */ }
 }
