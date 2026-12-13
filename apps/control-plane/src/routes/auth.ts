@@ -25,7 +25,7 @@ import { managedWrongTeamMessage } from '../lib/session-lock';
 import { pageSessionVerdict, type PageSessionDeps } from '../middleware/auth';
 import { isBearerCredential } from '../lib/as-credential';
 
-const DEFAULT_SP_URL = process.env.SUVEREN_AS_URL ?? 'https://www.suveren.ai';
+import { AS_NOT_CONFIGURED, AS_NOT_CONFIGURED_MESSAGE } from '../middleware/as-not-configured';
 
 type Middleware = (req: Request, res: Response, next: NextFunction) => void;
 
@@ -266,7 +266,16 @@ export function createAuthRouter(
   deviceChainState?: () => 'none' | 'present' | 'unreadable',
 ): Router {
   const router = Router();
-  const SP_URL = pairing?.asUrl ?? DEFAULT_SP_URL;
+  // The resolved server (index.ts passes it), else SUVEREN_AS_URL. There is no default: with neither, every route here
+  // refuses with `as_not_configured` (index.ts refuses before this router already; this holds where it is mounted alone).
+  const AS_URL_SET = pairing?.asUrl ?? (process.env.SUVEREN_AS_URL || undefined);
+  if (AS_URL_SET === undefined) {
+    router.use((_req: Request, res: Response) => {
+      res.status(503).json({ error: AS_NOT_CONFIGURED, code: AS_NOT_CONFIGURED, message: AS_NOT_CONFIGURED_MESSAGE });
+    });
+    return router;
+  }
+  const SP_URL: string = AS_URL_SET;
 
   /**
    * POST /auth/login

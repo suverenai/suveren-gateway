@@ -21,7 +21,8 @@ import { loadProfiles } from '../../profile-loader';
 loadProfiles();
 
 function changeHandler() {
-  const b = setupBuiltin({} as unknown as BuiltinDeps);
+  // The Authority Server in use is the hosted one: its texts stay as written (there is no default server).
+  const b = setupBuiltin({ state: { spClient: { url: 'https://www.suveren.ai' } } } as unknown as BuiltinDeps);
   const tool = b.tools.find((t) => t.name === 'change_mandate');
   if (!tool) throw new Error('change_mandate missing');
   return (args: Record<string, unknown>) => tool.handler(args);

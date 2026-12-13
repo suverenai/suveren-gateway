@@ -17,9 +17,11 @@ import { homedir, platform, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildLaunchAgentPlist, buildMacLauncher, buildSystemdUnit, buildWindowsTaskXml, serviceOwnsInstall } from '../lib/autostart-templates.mjs';
-import { DEFAULT_AS_URL, describeAsUrl, testServerStartNote, readConfig, writeConfig, validateAsUrl, validateCaFile, validateProxyUrl, validatePinTls, resolveAsUrl, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation, resolveDeviceKeys } from '../lib/config.mjs';
+import { keepUsedAuthorityServer, keptAuthorityServerLine } from '../lib/as-url-migration.mjs';
+import { asInUseLine } from '../lib/as-in-use-words.mjs';
+import { describeAsUrl, testServerStartNote, readConfig, writeConfig, validateAsUrl, validateCaFile, validateProxyUrl, validatePinTls, resolveAsUrl, resolveAsUrlWithSource, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation, resolveDeviceKeys } from '../lib/config.mjs';
 import { unlockWith } from '../lib/unlock-words.mjs';
-import { asHostOf, asHostText, HOSTED_AS_HOST } from '../lib/as-host-words.mjs';
+import { asHostOf, asHostText } from '../lib/as-host-words.mjs';
 import { createInterface } from 'node:readline/promises';
 import { readPairing as readAsPairing, recordTlsPin, formatFingerprint, normalizeFingerprint } from '../lib/as-pairing.mjs';
 import { unsupportedNodeReason } from '../lib/node-version.mjs';
@@ -246,13 +248,13 @@ async function start(args) {
   let pinTlsToSave = null;
   let confirmedFingerprintHex = null;
   if (pinTlsFlag) {
-    const effectiveAsUrl = asUrlToSave ?? resolveAsUrl(DATA_DIR);
-    const v = validatePinTls(effectiveAsUrl);
+    const pinAsUrl = asUrlToSave ?? effectiveAsUrlOrExit();
+    const v = validatePinTls(pinAsUrl);
     if (!v.ok) {
       console.error(`Invalid --pin-tls: ${v.error}`);
       process.exit(1);
     }
-    confirmedFingerprintHex = requireConfirmedFingerprint(args, effectiveAsUrl);
+    confirmedFingerprintHex = requireConfirmedFingerprint(args, pinAsUrl);
     pinTlsToSave = true;
   }
 
@@ -328,8 +330,8 @@ async function start(args) {
     console.log(`Proxy: ${proxyToSave} (saved — applied to every process this gateway starts, unless HTTP_PROXY/HTTPS_PROXY is already set)`);
   }
   if (pinTlsToSave) {
-    const effectiveAsUrl = asUrlToSave ?? resolveAsUrl(DATA_DIR);
-    const committed = commitConfirmedFingerprint(DATA_DIR, effectiveAsUrl, confirmedFingerprintHex);
+    const pinAsUrl = asUrlToSave ?? effectiveAsUrl();
+    const committed = commitConfirmedFingerprint(DATA_DIR, pinAsUrl, confirmedFingerprintHex);
     writeConfig(DATA_DIR, { pinTls: true });
     console.log(`TLS pinning: ON (fingerprint ${formatFingerprint(confirmedFingerprintHex)} confirmed)`);
     console.log(
@@ -337,6 +339,19 @@ async function start(args) {
         ? `  Enforced from your next connection on.`
         : `  Staged — the first sign-in's challenge must match it (refused otherwise); it then becomes the permanent pin.`,
     );
+  }
+  // The same one-time step server.js runs (lib/as-url-migration.mjs), here first so the hint below is true for a
+  // gateway set up while suveren.ai was the default.
+  try {
+    const kept = keepUsedAuthorityServer(DATA_DIR, { installAsUrl: INSTALL.asUrl });
+    if ('kept' in kept) console.log(keptAuthorityServerLine(kept.kept));
+  } catch { /* server.js tries again and logs why */ }
+  if (!asUrlToSave) {
+    // Never stops the start (autostart, a silent install and CI must start too): it names the server in use, or says
+    // what is missing.
+    const inUse = asInUseNow();
+    if (inUse === undefined) for (const line of NO_AS_HINT) console.log(line);
+    else if (inUse) console.log(inUse);
   }
   if (simulationFlag) {
     writeConfig(DATA_DIR, { simulation: true });
@@ -405,7 +420,7 @@ async function start(args) {
 
 /** The test-server note for the Authority Server this start uses (flag and env already applied above); none for another server. */
 function startTestServerNote() {
-  try { return testServerStartNote(resolveAsUrl(DATA_DIR)); } catch { return null; }
+  try { return testServerStartNote(effectiveAsUrl()); } catch { return null; }
 }
 
 async function stop() {
@@ -550,6 +565,8 @@ async function restart() {
   // conclude, wrongly, that nothing is running.
   if (serviceRestart()) {
     console.log('suveren-gateway: restarted via the login service.');
+    const inUse = asInUseNow();
+    if (inUse) console.log(`  ${inUse}`);
     console.log(`  The vault is locked after a restart — unlock at http://localhost:${SUVEREN_PORT}`);
     return;
   }
@@ -581,6 +598,39 @@ async function logs(args) {
 
 // ─── config: read/save saved settings (as-url, ca-file) ─────────────────
 
+/** The Authority Server in force, the installer's setting included; undefined when none is set (there is no default). */
+function effectiveAsUrl() {
+  return resolveAsUrl(DATA_DIR, INSTALL.asUrl);
+}
+
+/**
+ * The line that names the Authority Server in use (lib/as-in-use-words.mjs); undefined when none is set; null when the
+ * setting cannot be read (server.js and the gateway say why).
+ */
+function asInUseNow() {
+  try {
+    const { url, source } = resolveAsUrlWithSource(DATA_DIR, INSTALL.asUrl);
+    return url ? asInUseLine(url, source) : undefined;
+  } catch {
+    return null;
+  }
+}
+
+/** `effectiveAsUrl`, or stop with the hint: TLS pinning needs a server to pin. */
+function effectiveAsUrlOrExit() {
+  const url = effectiveAsUrl();
+  if (url) return url;
+  for (const line of NO_AS_HINT) console.error(line);
+  process.exit(1);
+}
+
+/** Printed by `start`, `pin-tls` and `reset-data` when no Authority Server is set (approved wording, 2026-12-11). */
+const NO_AS_HINT = [
+  'No Authority Server is set. The gateway starts, but cannot sign in until one is set:',
+  '  suveren-gateway config set as-url <address>     (then: suveren-gateway restart)',
+  'Your IT can also set it for you.',
+];
+
 function printConfigHelp() {
   console.log(`suveren-gateway config — read or save gateway settings
 
@@ -606,7 +656,8 @@ data folder does NOT move existing data. Precedence: IT policy > env var
 (SUVEREN_CP_PORT / SUVEREN_MCP_PORT / SUVEREN_DATA_DIR) > saved > default.
 Stop a gateway started with --detach before changing them.
 Precedence at start: IT policy > --as-url flag > env SUVEREN_AS_URL > saved
-as-url > ${describeAsUrl(DEFAULT_AS_URL)}.
+as-url > the installer's setting. There is no default: without one the gateway
+starts but cannot sign in.
 
 A setting your organization's IT has set centrally (Windows registry policy,
 or a policy file — see docs/managed-settings.md) is LOCKED: \`config get\`
@@ -798,7 +849,8 @@ async function config(args) {
     const policyCaFile = readPolicy().policy.caFile;
     const policyProxy = readPolicy().policy.proxy;
     if (!key) {
-      console.log(`as-url:  ${describeAsUrl(resolveAsUrl(DATA_DIR))}${policySuffix('asUrl')}`);
+      const asUrlNow = effectiveAsUrl();
+      console.log(`as-url:  ${asUrlNow ? describeAsUrl(asUrlNow) : '(not set)'}${policySuffix('asUrl')}`);
       console.log(`ca-file: ${(policyCaFile ?? saved.caFile) ?? '(not set)'}${policySuffix('caFile')}`);
       console.log(`pin-tls: ${resolvePinTls(DATA_DIR) ? 'on' : 'off'}${policySuffix('pinTls')}`);
       console.log(`proxy:   ${(policyProxy ?? saved.proxyUrl) ?? '(not set)'}${policySuffix('proxy')}`);
@@ -815,7 +867,7 @@ async function config(args) {
       console.log(`${INSTALL[install.field]}  (${describeSource(INSTALL.source[install.field], install.field)})`);
       return;
     }
-    if (key === 'as-url') { console.log(`${resolveAsUrl(DATA_DIR)}${policySuffix('asUrl')}`); return; }
+    if (key === 'as-url') { console.log(`${effectiveAsUrl() ?? '(not set)'}${policySuffix('asUrl')}`); return; }
     if (key === 'ca-file') { console.log(`${(policyCaFile ?? saved.caFile) ?? ''}${policySuffix('caFile')}`); return; }
     if (key === 'pin-tls') { console.log(`${resolvePinTls(DATA_DIR) ? 'on' : 'off'}${policySuffix('pinTls')}`); return; }
     if (key === 'proxy') { console.log(`${(policyProxy ?? saved.proxyUrl) ?? ''}${policySuffix('proxy')}`); return; }
@@ -901,14 +953,14 @@ async function config(args) {
       // value === 'on': requires the out-of-band fingerprint check (see
       // requireConfirmedFingerprint) — never trusts whatever the AS
       // happens to present at the next sign-in without one.
-      const effectiveAsUrl = resolveAsUrl(DATA_DIR);
-      const v = validatePinTls(effectiveAsUrl);
+      const pinAsUrl = effectiveAsUrlOrExit();
+      const v = validatePinTls(pinAsUrl);
       if (!v.ok) {
         console.error(`Invalid pin-tls: ${v.error}`);
         process.exit(1);
       }
-      const hex = requireConfirmedFingerprint(args, effectiveAsUrl);
-      const committed = commitConfirmedFingerprint(DATA_DIR, effectiveAsUrl, hex);
+      const hex = requireConfirmedFingerprint(args, pinAsUrl);
+      const committed = commitConfirmedFingerprint(DATA_DIR, pinAsUrl, hex);
       writeConfig(DATA_DIR, { pinTls: true });
       console.log(`Saved pin-tls: on (fingerprint ${formatFingerprint(hex)} confirmed)`);
       console.log(
@@ -1505,12 +1557,12 @@ function runQuiet(bin, args) {
  * What a restart means, after a service install. Device keys on (decided as bundle/server.js decides it): the unlock
  * password, or Touch ID on a Mac (approved copy C3). Off: the account key, as before.
  */
-/** The configured Authority Server's host, for the texts that name it; suveren.ai's when the setting cannot be read (that error has its own message elsewhere). */
+/** The configured Authority Server's host, for the texts that name it; null (neutral words) when none is set or the setting cannot be read (that error has its own message elsewhere). */
 function cliAsHost() {
   try {
-    return asHostOf(resolveAsUrl(DATA_DIR));
+    return asHostOf(effectiveAsUrl());
   } catch {
-    return HOSTED_AS_HOST;
+    return null;
   }
 }
 
@@ -1716,7 +1768,8 @@ Environment:
                       over both (see docs/managed-settings.md).
 
 Authority Server resolution order: --as-url flag > SUVEREN_AS_URL env >
-saved as-url (\`config set as-url\`) > ${describeAsUrl(DEFAULT_AS_URL)}.
+saved as-url (\`config set as-url\`) > the installer's setting. There is no
+default: without one the gateway starts but cannot sign in.
 `);
 }
 
@@ -1744,18 +1797,25 @@ async function resetData(args) {
     rl.close();
     if (answer !== 'reset') { console.log('Cancelled. Nothing changed.'); return; }
   }
+  // A gateway set up while suveren.ai was the default, and not started since the update: save the server it used
+  // first (lib/as-url-migration.mjs), so the kept settings still name it.
+  try {
+    const kept = keepUsedAuthorityServer(DATA_DIR, { installAsUrl: INSTALL.asUrl });
+    if ('kept' in kept) console.log(keptAuthorityServerLine(kept.kept));
+  } catch { /* the settings are kept as they are */ }
   renameSync(DATA_DIR, target);
   console.log(`Moved to ${target}. The next start begins empty.`);
   try {
     keepSettingsAfterMove(target, DATA_DIR);
   } catch (err) {
-    // Never leave the gateway to quietly use the default server: say what to do before the next start.
+    // Never leave the gateway without its server: say what to do before the next start.
     console.error(`Could not keep this gateway's settings (${err instanceof Error ? err.message : String(err)}).`);
     console.error(`Before starting it again, copy ${join(target, SETTINGS_FILE)} to ${join(DATA_DIR, SETTINGS_FILE)}.`);
     process.exit(1);
   }
   try {
-    console.log(`It keeps its settings and uses this Authority Server: ${resolveAsUrl(DATA_DIR)}`);
+    const asUrl = effectiveAsUrl();
+    console.log(asUrl ? `It keeps its settings and uses this Authority Server: ${asUrl}` : `It keeps its settings. ${NO_AS_HINT[0]}`);
   } catch (err) {
     console.error(`It keeps its settings, but they cannot be used: ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);

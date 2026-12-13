@@ -10,7 +10,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  DEFAULT_AS_URL,
   readConfig,
   writeConfig,
   validateAsUrl,
@@ -68,9 +67,9 @@ describe('bundle/lib/config.mjs — validateCaFile', () => {
 });
 
 describe('bundle/lib/config.mjs — resolveAsUrl / resolveCaFile precedence', () => {
-  it('default, then saved, then env', () => {
+  it('none (no default), then saved, then env', () => {
     const dir = tmp(); dirs.push(dir);
-    expect(resolveAsUrl(dir)).toBe(DEFAULT_AS_URL);
+    expect(resolveAsUrl(dir)).toBeUndefined();
 
     writeConfig(dir, { asUrl: 'https://saved.example.com' });
     expect(resolveAsUrl(dir)).toBe('https://saved.example.com');

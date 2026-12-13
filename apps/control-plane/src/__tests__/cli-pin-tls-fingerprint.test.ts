@@ -36,9 +36,12 @@ afterEach(() => {
   }
 });
 
-function run(dataDir: string, args: string[]): { status: number; stdout: string; stderr: string } {
+// There is no default Authority Server: pinning needs a set one. These cases set it the env way (the SUVEREN_AS_URL tier).
+function run(dataDir: string, args: string[], asUrl: string | null = 'https://www.suveren.ai'): { status: number; stdout: string; stderr: string } {
+  const env: NodeJS.ProcessEnv = { ...process.env, SUVEREN_DATA_DIR: dataDir };
+  if (asUrl === null) delete env.SUVEREN_AS_URL; else env.SUVEREN_AS_URL = asUrl;
   const res = spawnSync(process.execPath, [CLI, ...args], {
-    env: { ...process.env, SUVEREN_DATA_DIR: dataDir },
+    env,
     encoding: 'utf-8',
     timeout: 15_000,
   });
@@ -50,6 +53,15 @@ function readJson(path: string): Record<string, unknown> {
 }
 
 describe('suveren-gateway config set pin-tls on — requires --expect-fingerprint', () => {
+  it('REFUSAL: no Authority Server set — nothing to pin: exit 1, says how to set one, writes nothing', async () => {
+    const dataDir = tmp();
+    const { status, stderr } = run(dataDir, ['config', 'set', 'pin-tls', 'on', '--expect-fingerprint', FP_A], null);
+    expect(status).toBe(1);
+    expect(stderr).toContain('No Authority Server is set');
+    expect(stderr).toContain('config set as-url');
+    expect(existsSync(join(dataDir, 'config.json'))).toBe(false);
+  });
+
   it('REFUSAL: no --expect-fingerprint at all — exit 1, prints the openssl how-to, writes nothing', async () => {
     const dataDir = tmp();
     const { status, stderr } = run(dataDir, ['config', 'set', 'pin-tls', 'on']);

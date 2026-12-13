@@ -14,11 +14,11 @@ describe('approved page texts (B)', () => {
     expect(PT.addPhoneIntro).toBe('The Suveren app on your phone becomes one of your devices. You can read requests there and approve or reject them.');
   });
   it('B5 Connect: press Connect on suveren.ai, then come back', () => {
-    setAsHost(undefined);
+    setAsHost('https://www.suveren.ai'); // approved for the hosted server, the one it names
     expect(T.connectHow).toBe('The button opens suveren.ai in your browser. Enter your email there and open the link we send you. Then press Connect there and come back to this page.');
   });
   it('B9 the dashboard passkey: no API key, no password typed', () => {
-    setAsHost(undefined);
+    setAsHost('https://www.suveren.ai'); // approved for the hosted server, the one it names
     expect(PASSKEY_TEXT.what).toBe('With this passkey you sign in to your suveren.ai dashboard without typing a password. It works as long as the device that approved it stays one of your devices.');
   });
   it('B10 the menu is called Connectors', () => {

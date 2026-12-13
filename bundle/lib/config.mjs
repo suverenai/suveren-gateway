@@ -17,31 +17,35 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { readPolicy } from './policy.mjs';
 
-export const DEFAULT_AS_URL = 'https://www.suveren.ai';
+// There is NO default Authority Server (decided 2026-12-11): a gateway that was told no address starts
+// "unconfigured" and refuses every Authority Server call (`as_not_configured`) until one is set — by IT policy
+// (`AsUrl`), the installer (MSI `AS_URL`), `start --as-url`, `config set as-url` or SUVEREN_AS_URL.
+
+/** The host of Suveren's test server (the hosted one). Not a default: a gateway uses it only when someone set it. */
+const TEST_SERVER_HOST = 'suveren.ai';
 
 /**
- * Whether an Authority Server address is the default one, Suveren's test server: compared by origin with
- * DEFAULT_AS_URL (with or without its `www.`), so a company's own server, another port or `http://` never counts.
+ * Whether an Authority Server address is Suveren's test server: compared by origin (`https://` and the host, with or
+ * without its `www.`), so a company's own server, another port or `http://` never counts.
  */
-export function isDefaultAsUrl(url) {
+export function isTestServerAsUrl(url) {
   if (!url) return false;
   let origin;
   try { origin = new URL(url).origin; } catch { return false; }
-  const def = new URL(DEFAULT_AS_URL).origin;
-  return origin === def || origin === def.replace('://www.', '://');
+  return origin === `https://${TEST_SERVER_HOST}` || origin === `https://www.${TEST_SERVER_HOST}`;
 }
 
-/** Printed by `start` while the gateway uses the default Authority Server (approved 2026-12-10, B3). Never sent to the AI. */
+/** Printed by `start` while the gateway uses Suveren's test server (approved 2026-12-10, B3). Never sent to the AI. */
 export const TEST_SERVER_START_NOTE = "Note: this gateway uses Suveren's test server, for testing only. To use your own: suveren-gateway config set as-url <address>";
 
-/** The start note for this address, or null for any other Authority Server than the default. */
+/** The start note for this address, or null for any other Authority Server. */
 export function testServerStartNote(url) {
-  return isDefaultAsUrl(url) ? TEST_SERVER_START_NOTE : null;
+  return isTestServerAsUrl(url) ? TEST_SERVER_START_NOTE : null;
 }
 
-/** How help and `config get` name an Authority Server address: the default one says it is the test server. */
+/** How `config get` names an Authority Server address: Suveren's test server says it is one (approved 2026-12-13). */
 export function describeAsUrl(url) {
-  return isDefaultAsUrl(url) ? `default (${url}, Suveren's test server, for testing only)` : url;
+  return isTestServerAsUrl(url) ? `${url} (Suveren's test server, for testing only)` : url;
 }
 
 function configPath(dataDir) {
@@ -70,7 +74,7 @@ export function readConfig(dataDir) {
 
 /**
  * Strict counterpart used only by resolveAsUrl: distinguishes "genuinely
- * absent" (fine — falls through to the default) from "present but
+ * absent" (fine — falls through to the next tier) from "present but
  * unparsable" (must refuse to start, not silently behave like an empty
  * file — see resolveAsUrl's doc comment).
  */
@@ -160,35 +164,44 @@ export function validateCaFile(candidate) {
 }
 
 /**
- * Resolution order: IT policy > env SUVEREN_AS_URL > saved config > default.
+ * Resolution order: IT policy > env SUVEREN_AS_URL (also how `start --as-url` reaches the children) > saved config
+ * (`config set as-url`, `start --as-url`) > the installer's setting (MSI `AS_URL`, `installAsUrl`) > NOT SET.
  * A policy-set AsUrl (see policy.mjs) wins unconditionally — that is the
  * whole point of "locked" — and is already validated by readPolicy(), which
  * throws (refusing to start) on a bad policy value the same way this
  * function throws on a bad env/saved one. Throws on an explicitly-set-but-
  * invalid env var, AND on a saved value that is present but invalid or on a
- * config.json that won't parse — fail closed, audibly. For a self-hosted
- * customer, silently falling back to the public default here would mean
- * their real API key gets sent to suveren.ai instead of their own server.
- * Only a genuinely ABSENT saved value (nothing was ever set) falls through
- * to the default.
+ * config.json that won't parse — fail closed, audibly: a wrong address must
+ * never be replaced by another one.
+ * Returns undefined when nothing is set: the gateway then starts unconfigured (it never guesses a server).
  */
-export function resolveAsUrl(dataDir) {
+export function resolveAsUrl(dataDir, installAsUrl) {
+  return resolveAsUrlWithSource(dataDir, installAsUrl).url;
+}
+
+/** `resolveAsUrl`, plus where the address came from: 'policy' | 'env' | 'saved' | 'install' | 'none'. */
+export function resolveAsUrlWithSource(dataDir, installAsUrl) {
   const policyUrl = readPolicy().policy.asUrl;
-  if (policyUrl) return policyUrl;
+  if (policyUrl) return { url: policyUrl, source: 'policy' };
 
   const envUrl = process.env.SUVEREN_AS_URL;
   if (envUrl) {
     const v = validateAsUrl(envUrl);
     if (!v.ok) throw new Error(`Invalid SUVEREN_AS_URL: ${v.error}`);
-    return v.url;
+    return { url: v.url, source: 'env' };
   }
   const saved = readConfigStrict(dataDir).asUrl;
   if (saved) {
     const v = validateAsUrl(saved);
     if (!v.ok) throw new Error(`Invalid saved as-url "${saved}" in ${dataDir}/config.json: ${v.error}`);
-    return v.url;
+    return { url: v.url, source: 'saved' };
   }
-  return DEFAULT_AS_URL;
+  if (installAsUrl) {
+    const v = validateAsUrl(installAsUrl);
+    if (!v.ok) throw new Error(`Invalid as-url "${installAsUrl}" set by the installer: ${v.error}`);
+    return { url: v.url, source: 'install' };
+  }
+  return { url: undefined, source: 'none' };
 }
 
 /** The effective CA file path: IT policy first (locked — see policy.mjs),
