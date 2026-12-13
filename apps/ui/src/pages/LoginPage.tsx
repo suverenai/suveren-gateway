@@ -5,6 +5,7 @@ import { TopNav } from '../components/TopNav';
 import { UpdateBanner } from '../components/UpdateBanner';
 import { SimulationBanner } from '../components/SimulationBanner';
 import { HumanOnlyNote } from '../components/HumanOnlyNote';
+import { AuthorityServerInUseLine } from '../components/AuthorityServerInUse';
 import { isAutomatedBrowser, AUTOMATION_REFUSAL } from '@suveren/approval-card/lib/automation';
 import { DifferentAccountError, type DifferentAccountSummary } from '../lib/sp-client';
 import { deviceClient } from '../lib/device-client';
@@ -117,6 +118,8 @@ export function LoginPage() {
             >
               {isLoading ? 'Signing in...' : 'Sign In'}
             </button>
+
+            <AuthorityServerInUseLine asUrl={asUrl} />
 
             <ResetGatewayPanel />
 

@@ -18,7 +18,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildLaunchAgentPlist, buildMacLauncher, buildSystemdUnit, buildWindowsTaskXml, serviceOwnsInstall } from '../lib/autostart-templates.mjs';
 import { keepUsedAuthorityServer, keptAuthorityServerLine } from '../lib/as-url-migration.mjs';
-import { describeAsUrl, testServerStartNote, readConfig, writeConfig, validateAsUrl, validateCaFile, validateProxyUrl, validatePinTls, resolveAsUrl, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation, resolveDeviceKeys } from '../lib/config.mjs';
+import { asInUseLine } from '../lib/as-in-use-words.mjs';
+import { describeAsUrl, testServerStartNote, readConfig, writeConfig, validateAsUrl, validateCaFile, validateProxyUrl, validatePinTls, resolveAsUrl, resolveAsUrlWithSource, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation, resolveDeviceKeys } from '../lib/config.mjs';
 import { unlockWith } from '../lib/unlock-words.mjs';
 import { asHostOf, asHostText } from '../lib/as-host-words.mjs';
 import { createInterface } from 'node:readline/promises';
@@ -346,10 +347,11 @@ async function start(args) {
     if ('kept' in kept) console.log(keptAuthorityServerLine(kept.kept));
   } catch { /* server.js tries again and logs why */ }
   if (!asUrlToSave) {
-    // Never stops the start (autostart, a silent install and CI must start too): it says what is missing.
-    let none = false;
-    try { none = effectiveAsUrl() === undefined; } catch { /* a bad value: server.js and the gateway say which */ }
-    if (none) for (const line of NO_AS_HINT) console.log(line);
+    // Never stops the start (autostart, a silent install and CI must start too): it names the server in use, or says
+    // what is missing.
+    const inUse = asInUseNow();
+    if (inUse === undefined) for (const line of NO_AS_HINT) console.log(line);
+    else if (inUse) console.log(inUse);
   }
   if (simulationFlag) {
     writeConfig(DATA_DIR, { simulation: true });
@@ -563,6 +565,8 @@ async function restart() {
   // conclude, wrongly, that nothing is running.
   if (serviceRestart()) {
     console.log('suveren-gateway: restarted via the login service.');
+    const inUse = asInUseNow();
+    if (inUse) console.log(`  ${inUse}`);
     console.log(`  The vault is locked after a restart — unlock at http://localhost:${SUVEREN_PORT}`);
     return;
   }
@@ -597,6 +601,19 @@ async function logs(args) {
 /** The Authority Server in force, the installer's setting included; undefined when none is set (there is no default). */
 function effectiveAsUrl() {
   return resolveAsUrl(DATA_DIR, INSTALL.asUrl);
+}
+
+/**
+ * The line that names the Authority Server in use (lib/as-in-use-words.mjs); undefined when none is set; null when the
+ * setting cannot be read (server.js and the gateway say why).
+ */
+function asInUseNow() {
+  try {
+    const { url, source } = resolveAsUrlWithSource(DATA_DIR, INSTALL.asUrl);
+    return url ? asInUseLine(url, source) : undefined;
+  } catch {
+    return null;
+  }
 }
 
 /** `effectiveAsUrl`, or stop with the hint: TLS pinning needs a server to pin. */

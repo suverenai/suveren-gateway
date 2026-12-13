@@ -14,6 +14,7 @@ import { tmpdir, constants as osConstants } from 'node:os';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { resolveCaFile, resolveProxyUrl, resolveSimulation, resolveDeviceKeysWithReason, saveFreshDeviceKeys, resolveAsUrlWithSource } from './lib/config.mjs';
 import { keepUsedAuthorityServer, keptAuthorityServerLine } from './lib/as-url-migration.mjs';
+import { asInUseLine } from './lib/as-in-use-words.mjs';
 import { readPolicy, isPolicyLocked } from './lib/policy.mjs';
 import { unsupportedNodeReason } from './lib/node-version.mjs';
 import { applyPendingReset } from './lib/reset-pending.mjs';
@@ -119,6 +120,9 @@ const INSTALL_AS_URL_ENV = (() => {
     console.error('[suveren-gateway] Fix it with `suveren-gateway config set as-url <address>` (see `suveren-gateway config help`).');
     process.exit(1);
   }
+  // Every start names the server in use (or says none is set), before anyone signs in.
+  const inUse = asInUseLine(r.url, r.source);
+  if (inUse) console.error(`[suveren-gateway] ${inUse}`);
   if (r.source === 'install') return { SUVEREN_AS_URL: r.url };
   if (r.source === 'none') console.error('[suveren-gateway] No Authority Server is set. The gateway starts, but cannot sign in until one is set: suveren-gateway config set as-url <address>');
   return {};
