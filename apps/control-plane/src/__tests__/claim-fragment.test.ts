@@ -10,11 +10,13 @@ describe('`suveren-gateway open` carries the first-start code in the address fra
     const d = dir(); writeFileSync(join(d, 'first-start-claim'), '7C615-02A42\n');
     expect(claimFragment(d)).toBe('#claim=7C615-02A42');
   });
-  it('is empty with no code, after the gateway was claimed, and for anything that is not a plain code', () => {
+  it('is empty with no code and for anything that is not a plain code', () => {
     expect(claimFragment(dir())).toBe('');
-    const claimed = dir(); writeFileSync(join(claimed, 'first-start-claim'), 'ABCDE-12345'); writeFileSync(join(claimed, 'first-start-claimed.json'), '{}');
-    expect(claimFragment(claimed)).toBe('');
     const odd = dir(); writeFileSync(join(odd, 'first-start-claim'), 'x&y=1 "');
     expect(claimFragment(odd)).toBe('');
+  });
+  it('carries the code of a claimed gateway while the code still waits: a page closed after Connect resumes with it (the control plane removes the file once nothing can resume)', () => {
+    const claimed = dir(); writeFileSync(join(claimed, 'first-start-claim'), 'ABCDE-12345'); writeFileSync(join(claimed, 'first-start-claimed.json'), '{}');
+    expect(claimFragment(claimed)).toBe('#claim=ABCDE-12345');
   });
 });
