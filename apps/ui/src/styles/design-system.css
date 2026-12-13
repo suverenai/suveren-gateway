@@ -430,6 +430,14 @@ code {
 .main-content.no-sidebar {
   margin-left: 0;
 }
+/* The sidebar is fixed and one window high. A capture of the whole page (a full-page screenshot, printing) lays it out
+   once, so on a long page its white column ended at the window's height. The column (and its border line) is also
+   painted beside the content, for the content's full height; on screen the fixed sidebar covers it, nothing changes. */
+.main-content:not(.no-sidebar) {
+  box-shadow: -1px 0 0 0 var(--border), calc(-1 * var(--sidebar-width)) 0 0 0 var(--bg-elevated);
+}
+/* Below 480px there is no sidebar (the rail starts at 480px, see below). */
+@media (max-width: 479px) { .main-content:not(.no-sidebar) { box-shadow: none; } }
 
 .page-inner {
   max-width: none;

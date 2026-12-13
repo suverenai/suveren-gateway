@@ -64,7 +64,7 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
   // A member whose admin changed compares codes with the new admin again (the join screen, same gateway rules).
   if (changes.role === 'member' && changes.adminChanged) {
     return (
-      <section data-testid="team-changes" style={{ maxWidth: 520 }}>
+      <section className="ob-part" data-testid="team-changes" style={{ maxWidth: 520 }}>
         <p>{S13.changesAdminChanged}</p>
         <JoinMemberHost teamId={teamId} teamName={teamName} adminName={null} onLocked={() => { void load(); }} />
       </section>
