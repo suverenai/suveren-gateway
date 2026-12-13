@@ -33,13 +33,15 @@
   every version as an unrelated product instead of an upgrade (orphaned old
   installs, no cleanup, no single "Suveren Gateway" entry in Settings).
 -->
-<!-- Valid gateway settings (PORT / MCP_PORT / DATA_DIR, each optional — empty means
-     the default). Used by the launch condition (silent installs) and by the settings
-     page's Next button. Ports: 1024–65535, different from each other, also against the
-     OTHER one's default; data folder: a full path (drive or UNC). The gateway checks the
-     same rules again at every start (bundle/lib/install-settings.mjs) — this only stops
+<!-- Valid gateway settings (AS_URL / PORT / MCP_PORT / DATA_DIR, each optional — empty
+     means the default; for AS_URL there is none: the gateway starts unconfigured). Used by
+     the launch condition (silent installs) and by the settings page's Next button.
+     Authority Server address: https://, or http:// only for localhost / 127.0.0.1. Ports:
+     1024–65535, different from each other, also against the OTHER one's default; data
+     folder: a full path (drive or UNC). The gateway checks the same rules again, fully, at
+     every start (bundle/lib/install-settings.mjs, bundle/lib/config.mjs) — this only stops
      an obvious typo before anything is installed. -->
-<?define SettingsValid = (NOT PORT OR (PORT >= 1024 AND PORT <= 65535)) AND (NOT MCP_PORT OR (MCP_PORT >= 1024 AND MCP_PORT <= 65535)) AND (NOT PORT OR NOT MCP_PORT OR PORT <> MCP_PORT) AND (NOT PORT OR MCP_PORT OR PORT <> 3430) AND (NOT MCP_PORT OR PORT OR MCP_PORT <> 3400) AND (NOT DATA_DIR OR DATA_DIR >< ":\" OR DATA_DIR << "\\") ?>
+<?define SettingsValid = (NOT AS_URL OR AS_URL << "https://" OR AS_URL << "http://localhost" OR AS_URL << "http://127.0.0.1") AND (NOT PORT OR (PORT >= 1024 AND PORT <= 65535)) AND (NOT MCP_PORT OR (MCP_PORT >= 1024 AND MCP_PORT <= 65535)) AND (NOT PORT OR NOT MCP_PORT OR PORT <> MCP_PORT) AND (NOT PORT OR MCP_PORT OR PORT <> 3430) AND (NOT MCP_PORT OR PORT OR MCP_PORT <> 3400) AND (NOT DATA_DIR OR DATA_DIR >< ":\" OR DATA_DIR << "\\") ?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
 
   <Package
@@ -154,14 +156,16 @@
       <RegistryValue Root="HKCU" Key="Software\Suveren\Gateway" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
     </Component>
 
-    <!-- Gateway settings: port, MCP port, data folder.
+    <!-- Gateway settings: Authority Server address, port, MCP port, data folder.
 
          Set on the command line for a silent (Intune) install —
-           msiexec /i suveren-gateway.msi /qn PORT=3500 MCP_PORT=3530 DATA_DIR="D:\Suveren"
+           msiexec /i suveren-gateway.msi /qn AS_URL=https://as.example.com PORT=3500 MCP_PORT=3530 DATA_DIR="D:\Suveren"
          — or on the settings page of a double-click install. Each is optional; empty
-         means the default (3400 / 3430 / %USERPROFILE%\.suveren).
+         means the default (3400 / 3430 / %USERPROFILE%\.suveren). AS_URL has NO default:
+         without it (and without IT's AsUrl policy) the gateway starts unconfigured and its
+         page says how to set one; nothing is signed in until then.
 
-         Saved to HKCU\Software\Suveren\Gateway (Port, McpPort, DataDir), which is where
+         Saved to HKCU\Software\Suveren\Gateway (AsUrl, Port, McpPort, DataDir), which is where
          the gateway reads them at every start — including the login task, which has no
          environment of its own (bundle/lib/install-settings.mjs). `suveren-gateway config
          set port|mcp-port|data-dir` writes the same values.
@@ -175,9 +179,13 @@
          Each value is its own conditional component: an empty property installs nothing,
          so no empty value is ever written. A plain uninstall removes them (the data folder
          itself is never touched). -->
+    <Property Id="AS_URL" Secure="yes" />
     <Property Id="PORT" Secure="yes" />
     <Property Id="MCP_PORT" Secure="yes" />
     <Property Id="DATA_DIR" Secure="yes" />
+    <Property Id="SAVED_AS_URL">
+      <RegistrySearch Id="SavedAsUrlSearch" Root="HKCU" Key="Software\Suveren\Gateway" Name="AsUrl" Type="raw" />
+    </Property>
     <Property Id="SAVED_PORT">
       <RegistrySearch Id="SavedPortSearch" Root="HKCU" Key="Software\Suveren\Gateway" Name="Port" Type="raw" />
     </Property>
@@ -187,18 +195,22 @@
     <Property Id="SAVED_DATA_DIR">
       <RegistrySearch Id="SavedDataDirSearch" Root="HKCU" Key="Software\Suveren\Gateway" Name="DataDir" Type="raw" />
     </Property>
+    <SetProperty Id="AS_URL" Action="RememberAsUrl" Value="[SAVED_AS_URL]" After="AppSearch" Condition="NOT AS_URL AND SAVED_AS_URL" />
     <SetProperty Id="PORT" Action="RememberPort" Value="[SAVED_PORT]" After="AppSearch" Condition="NOT PORT AND SAVED_PORT" />
     <SetProperty Id="MCP_PORT" Action="RememberMcpPort" Value="[SAVED_MCP_PORT]" After="AppSearch" Condition="NOT MCP_PORT AND SAVED_MCP_PORT" />
     <SetProperty Id="DATA_DIR" Action="RememberDataDir" Value="[SAVED_DATA_DIR]" After="AppSearch" Condition="NOT DATA_DIR AND SAVED_DATA_DIR" />
-    <!-- Double-click install only: show the defaults in the fields instead of empty boxes. -->
+    <!-- Double-click install only: show the defaults in the fields instead of empty boxes. AS_URL has none: its field stays empty. -->
     <SetProperty Id="PORT" Action="DefaultPort" Value="3400" After="RememberPort" Sequence="ui" Condition="NOT PORT" />
     <SetProperty Id="MCP_PORT" Action="DefaultMcpPort" Value="3430" After="RememberMcpPort" Sequence="ui" Condition="NOT MCP_PORT" />
     <SetProperty Id="DATA_DIR" Action="DefaultDataDir" Value="[%USERPROFILE]\.suveren" After="RememberDataDir" Sequence="ui" Condition="NOT DATA_DIR" />
 
     <Launch
       Condition="Installed OR ($(var.SettingsValid))"
-      Message="Invalid gateway settings. PORT and MCP_PORT must be numbers from 1024 to 65535 and differ from each other (defaults 3400 and 3430); DATA_DIR must be a full path such as D:\Suveren." />
+      Message="Invalid gateway settings. AS_URL must start with https:// (http:// only for localhost); PORT and MCP_PORT must be numbers from 1024 to 65535 and differ from each other (defaults 3400 and 3430); DATA_DIR must be a full path such as D:\Suveren." />
 
+    <Component Id="AsUrlSettingComponent" Directory="INSTALLFOLDER" Guid="2c6e9b5a-4f1a-4a2d-8a5a-7e6b7c9a1007" Condition="AS_URL">
+      <RegistryValue Root="HKCU" Key="Software\Suveren\Gateway" Name="AsUrl" Type="string" Value="[AS_URL]" KeyPath="yes" />
+    </Component>
     <Component Id="PortSettingComponent" Directory="INSTALLFOLDER" Guid="2c6e9b5a-4f1a-4a2d-8a5a-7e6b7c9a1004" Condition="PORT">
       <RegistryValue Root="HKCU" Key="Software\Suveren\Gateway" Name="Port" Type="string" Value="[PORT]" KeyPath="yes" />
     </Component>
@@ -214,6 +226,7 @@
       <ComponentRef Id="LauncherComponent" />
       <ComponentRef Id="StartMenuShortcutComponent" />
       <ComponentRef Id="InstallMarkerComponent" />
+      <ComponentRef Id="AsUrlSettingComponent" />
       <ComponentRef Id="PortSettingComponent" />
       <ComponentRef Id="McpPortSettingComponent" />
       <ComponentRef Id="DataDirSettingComponent" />
@@ -314,20 +327,22 @@
           <Publish Event="SpawnDialog" Value="CancelDlg" />
         </Control>
 
-        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Where the gateway listens and keeps its data. The defaults suit most people." />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Your Authority Server, and where the gateway listens and keeps its data." />
         <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Gateway settings" />
         <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
 
-        <Control Id="PortLabel" Type="Text" X="20" Y="54" Width="330" Height="12" NoPrefix="yes" Text="Port for the gateway in your browser (default 3400):" />
-        <Control Id="PortEdit" Type="Edit" X="20" Y="67" Width="60" Height="17" Property="PORT" Text="{5}" />
-        <Control Id="McpPortLabel" Type="Text" X="20" Y="90" Width="330" Height="12" NoPrefix="yes" Text="Port AI assistants connect to, MCP (default 3430):" />
-        <Control Id="McpPortEdit" Type="Edit" X="20" Y="103" Width="60" Height="17" Property="MCP_PORT" Text="{5}" />
-        <Control Id="DataDirLabel" Type="Text" X="20" Y="126" Width="330" Height="12" NoPrefix="yes" Text="Folder for your data (vault, mandates, logs):" />
-        <Control Id="DataDirEdit" Type="Edit" X="20" Y="139" Width="330" Height="17" Property="DATA_DIR" Text="{260}" />
-        <Control Id="Hint" Type="Text" X="20" Y="162" Width="330" Height="30" NoPrefix="yes" Text="Ports must be from 1024 to 65535 and differ from each other. The folder must be a full path, for example D:\Suveren. Changing the folder later does not move data that is already there." />
-        <Control Id="Invalid" Type="Text" X="20" Y="200" Width="330" Height="24" NoPrefix="yes" Hidden="yes" Text="{\WixUI_Font_Title}Please check the values above: a port or the folder is not valid." ShowCondition="SUVEREN_SETTINGS_CHECKED AND NOT ($(var.SettingsValid))" HideCondition="NOT SUVEREN_SETTINGS_CHECKED OR ($(var.SettingsValid))" />
+        <Control Id="AsUrlLabel" Type="Text" X="20" Y="50" Width="330" Height="10" NoPrefix="yes" Text="Authority Server address, https://... (from your IT; empty: set it later):" />
+        <Control Id="AsUrlEdit" Type="Edit" X="20" Y="61" Width="330" Height="15" Property="AS_URL" Text="{2048}" />
+        <Control Id="PortLabel" Type="Text" X="20" Y="80" Width="330" Height="10" NoPrefix="yes" Text="Port for the gateway in your browser (default 3400):" />
+        <Control Id="PortEdit" Type="Edit" X="20" Y="91" Width="60" Height="15" Property="PORT" Text="{5}" />
+        <Control Id="McpPortLabel" Type="Text" X="20" Y="110" Width="330" Height="10" NoPrefix="yes" Text="Port AI assistants connect to, MCP (default 3430):" />
+        <Control Id="McpPortEdit" Type="Edit" X="20" Y="121" Width="60" Height="15" Property="MCP_PORT" Text="{5}" />
+        <Control Id="DataDirLabel" Type="Text" X="20" Y="140" Width="330" Height="10" NoPrefix="yes" Text="Folder for your data (vault, mandates, logs):" />
+        <Control Id="DataDirEdit" Type="Edit" X="20" Y="151" Width="330" Height="15" Property="DATA_DIR" Text="{260}" />
+        <Control Id="Hint" Type="Text" X="20" Y="171" Width="330" Height="28" NoPrefix="yes" Text="Ports must be from 1024 to 65535 and differ from each other. The folder must be a full path, for example D:\Suveren. Changing the folder later does not move data that is already there." />
+        <Control Id="Invalid" Type="Text" X="20" Y="205" Width="330" Height="24" NoPrefix="yes" Hidden="yes" Text="{\WixUI_Font_Title}Please check the values above: the address, a port or the folder is not valid." ShowCondition="SUVEREN_SETTINGS_CHECKED AND NOT ($(var.SettingsValid))" HideCondition="NOT SUVEREN_SETTINGS_CHECKED OR ($(var.SettingsValid))" />
       </Dialog>
     </UI>
     <UIRef Id="WixUI_Common" />

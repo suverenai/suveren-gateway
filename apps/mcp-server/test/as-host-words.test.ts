@@ -11,12 +11,23 @@ const OWN = 'https://as.example-company.com';
 
 describe('asHostText', () => {
   it('suveren.ai however it is written: the text as written', () => {
-    for (const url of [undefined, '', 'https://suveren.ai', 'https://www.suveren.ai/', 'not a url']) {
+    for (const url of ['https://suveren.ai', 'https://www.suveren.ai/']) {
       const host = asHostOf(url);
       expect(host).toBe('suveren.ai');
       for (const t of ['enter your Suveren API key to unlock', 'enter your Suveren API key once', 'its public record on suveren.ai', 'Check on suveren.ai ↗']) {
         expect(asHostText(t, host)).toBe(t);
       }
+    }
+  });
+
+  it('no server known (none set, or an address that does not parse): neutral words, never a server\'s name', () => {
+    for (const url of [undefined, '', 'not a url']) {
+      const host = asHostOf(url);
+      expect(host).toBeNull();
+      expect(asHostText('Check on suveren.ai ↗', host)).toBe('Check on your Authority Server ↗');
+      expect(asHostText('suveren.ai refused it.', host)).toBe('Your Authority Server refused it.');
+      expect(asHostText('the same suveren.ai', host)).toBe('the same Authority Server');
+      expect(asHostText('enter your Suveren API key once', host)).toBe('enter your API key from your Authority Server once');
     }
   });
 
@@ -34,7 +45,12 @@ describe('the locked notice with device keys off (the AI tells the person how to
   const HOSTED_TAIL = 'TELL THE USER: open the Suveren Gateway page in your own browser and enter your Suveren API key to unlock the gateway. It boots locked by design after every restart; the key is never stored.';
 
   it('suveren.ai: exactly as before', () => {
-    for (const url of [undefined, 'https://www.suveren.ai']) expect(notice(url).endsWith(HOSTED_TAIL)).toBe(true);
+    for (const url of ['https://www.suveren.ai', 'https://suveren.ai']) expect(notice(url).endsWith(HOSTED_TAIL)).toBe(true);
+  });
+
+  it('no server known: no server\'s name', () => {
+    expect(notice(undefined)).not.toContain('suveren.ai');
+    expect(notice(undefined)).toContain('enter the API key of your account on your Authority Server to unlock');
   });
 
   it('an own server: the API key of the account on that server', () => {
@@ -46,7 +62,7 @@ describe('the locked notice with device keys off (the AI tells the person how to
 
 describe('a mandate change whose old mandate is not ended yet (approved wording)', () => {
   it('suveren.ai: exactly as before', () => {
-    for (const url of [undefined, 'https://www.suveren.ai']) {
+    for (const url of ['https://www.suveren.ai', 'https://suveren.ai']) {
       expect(changeRevokePendingText('a_new', 'a_old', 'status 503', url)).toBe(
         'The change is in place. The old mandate is no longer used on this computer. It will be ended on suveren.ai as soon as possible. (New mandate a_new, old mandate a_old; ending it there did not go through yet: status 503)',
       );

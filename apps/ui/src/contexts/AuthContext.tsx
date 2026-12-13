@@ -14,6 +14,8 @@ export interface AuthContextValue {
    * would make a screen drawn before `/health` answered render again.
    */
   asHost?: string;
+  /** The address of that Authority Server, once the gateway reported it (where to create an account). */
+  asUrl?: string;
   /**
    * How this page gets in (lib/access.ts). `legacy` is the account-key sign-in of every gateway without an unlock
    * password; `password` is the unlock password or Touch ID and a page session. `null` until the gateway answered.
@@ -95,6 +97,7 @@ export const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SPUser | null>(null);
   const [asHost, setAsHostState] = useState(currentAsHost);
+  const [asUrl, setAsUrl] = useState<string | undefined>(undefined);
   const [accessState, setAccessState] = useState<AccessState | null>(null);
   const [pageSessionOpen, setPageSessionOpen] = useState(false);
   const [sessionEnd, setSessionEnd] = useState<string | null>(null);
@@ -177,6 +180,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // The sentences name the Authority Server this gateway uses, not always suveren.ai.
         setAsHost(health.spUrl);
         setAsHostState(currentAsHost());
+        setAsUrl(health.spUrl || undefined);
         if (health.session?.lockedReason === 'as-url-changed') {
           setError(`Authority Server changed to ${health.spUrl ?? 'a new server'} — sign in again.`);
         }
@@ -333,7 +337,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider value={{
-      user, asHost, mode, group, domain,
+      user, asHost, asUrl, mode, group, domain,
       access: accessState ? accessState.access : null,
       deviceKeysSwitch: accessState?.switchOn ?? LEGACY.switchOn,
       passwordSet: accessState?.passwordSet ?? false,

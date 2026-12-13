@@ -8,9 +8,13 @@ import { setAsHost } from '@suveren/approval-card/lib/as-host';
 /** https only; http only for a local Authority Server on the dev and test lanes (same rule as hap-core's pairing QR). */
 const AS_URL_SHAPE = /^(https:\/\/[^\s/?#]+|http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?)$/;
 
-/** The configured Authority Server origin without a trailing slash, or throws: a build with a wrong address must not start. */
+/**
+ * The configured Authority Server origin without a trailing slash, or throws: a build with a wrong address, or with none,
+ * must not start. There is no default server: a build that is served must be made with VITE_AS_URL.
+ */
 export function asUrlOf(raw: string | undefined): string {
-  const url = (raw ?? 'https://suveren.ai').replace(/\/+$/, '');
+  if (!raw || raw.trim() === '') throw new Error('VITE_AS_URL is not set: this build names no Authority Server.');
+  const url = raw.trim().replace(/\/+$/, '');
   if (!AS_URL_SHAPE.test(url)) throw new Error('VITE_AS_URL must be an https:// address (http:// only for localhost)');
   return url;
 }
@@ -19,8 +23,8 @@ export function asUrlOf(raw: string | undefined): string {
 export const AS_URL_META = 'suveren-as-url';
 
 /**
- * Order: the page's meta tag (non-empty), else the build's VITE_AS_URL, else https://suveren.ai. An empty tag (app.suveren.ai)
- * is "not set". A non-empty tag that is not a valid address THROWS: it is never replaced by the build's address, because the
+ * Order: the page's meta tag (non-empty), else the build's VITE_AS_URL; neither: throws (there is no default server). An
+ * empty tag (app.suveren.ai) is "not set". A non-empty tag that is not a valid address THROWS: it is never replaced by the build's address, because the
  * phone would then quietly talk to a server the company did not name. main.tsx shows the error on the page.
  */
 export function resolveAsUrl(meta: string | null | undefined, build: string | undefined): string {

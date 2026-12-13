@@ -3,7 +3,7 @@
  * vault that already has a password header never falls back to the account key,
  * switch or no switch.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeAll, afterAll } from 'vitest';
 import express from 'express';
 import http from 'node:http';
 import type { Server } from 'node:http';
@@ -18,6 +18,13 @@ import { requireAuth, type PageSessionDeps } from '../../middleware/auth';
 import { createAuthRouter } from '../auth';
 import { createVaultRouter } from '../vault';
 import { mountDeviceKeyRoutes, deviceKeysEnabled } from '../device-keys-mount';
+
+// There is no default Authority Server: these routes are tested against a set one (the SUVEREN_AS_URL tier), as on an
+// installed gateway. auth.ts refuses every route with `as_not_configured` without one (as-not-configured.test.ts).
+const __asUrlBefore = process.env.SUVEREN_AS_URL;
+beforeAll(() => { process.env.SUVEREN_AS_URL = 'https://www.suveren.ai'; });
+afterAll(() => { if (__asUrlBefore === undefined) delete process.env.SUVEREN_AS_URL; else process.env.SUVEREN_AS_URL = __asUrlBefore; });
+
 
 const FAST = { scrypt: { N: 1024, r: 8, p: 1 } };
 const PW = 'correct horse battery';

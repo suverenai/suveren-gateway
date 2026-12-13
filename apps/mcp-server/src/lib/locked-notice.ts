@@ -40,6 +40,9 @@
  *    Server refused this computer's sign-in for good (refused, chain invalid,
  *    device removed) or the sign-in cannot work (key or chain does not fit).
  *    It will not come back by itself; the page shows what to do.
+ *  - **'as-not-configured'** — no Authority Server is set for this gateway
+ *    (there is no default). Nothing can be signed in to until someone sets
+ *    one on the computer; unlocking or signing in would not help.
  *  - **'managed-wrong-team'** — WS4 (work-plan "Added 2026-10-11 — an
  *    account is Personal OR in one team"): IT policy locks this gateway to
  *    one team, and the signed-in account's active workspace is no longer
@@ -63,7 +66,7 @@ import { unlockWith } from '../../../../bundle/lib/unlock-words.mjs';
 import { asHostOf as asHostOfUrl, asHostText } from '../../../../bundle/lib/as-host-words.mjs';
 
 /** Why the gateway is locked right now. */
-export type LockedReason = 'restart' | 'expired' | 'locked' | 'reconnecting' | 'device-refused' | 'as-key-mismatch' | 'as-tls-mismatch' | 'as-url-changed' | 'managed-wrong-team';
+export type LockedReason = 'restart' | 'expired' | 'locked' | 'reconnecting' | 'device-refused' | 'as-key-mismatch' | 'as-tls-mismatch' | 'as-url-changed' | 'managed-wrong-team' | 'as-not-configured';
 
 /** Where the notice is read: the OS (for `[unlock]`) and the Authority Server's address (for its host). */
 export interface NoticeContext {
@@ -71,10 +74,19 @@ export interface NoticeContext {
   asUrl?: string;
 }
 
-/** The Authority Server's host as the person knows it: `suveren.ai` for the hosted server however it is written. */
+/** The words for an Authority Server whose address is not known (approved, 2026-12-11). Never a server's name. */
+export const NEUTRAL_AS_NAME = 'the Authority Server';
+
+/**
+ * The Authority Server's host as the person knows it: its host name (`suveren.ai` for the hosted server however it is
+ * written, when that is the one set). Without a usable address: the neutral words, never a server's name.
+ */
 export function asHostOf(url: string | undefined): string {
-  return asHostOfUrl(url);
+  return asHostOfUrl(url) ?? NEUTRAL_AS_NAME;
 }
+
+/** A sentence that starts with a host: the neutral words get a capital letter there. */
+const sentenceStart = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** The page's port, for a person who cannot find it. The AI never gets the page's address. */
 export function uiPort(): string {
@@ -91,7 +103,7 @@ const LOCKED_LEAD =
   `This is not the same as having no mandates — yours are on disk, ` +
   `encrypted, and unreadable until someone unlocks them.\n\n`;
 
-function bootLockedNotice(what: string, way: UnlockWay, platform: string, host: string): string {
+function bootLockedNotice(what: string, way: UnlockWay, platform: string, host: string | null): string {
   if (way === 'password') {
     // Device keys on: the person unlocks with the unlock password (or Touch ID on a Mac), never the account key.
     return (
@@ -142,7 +154,7 @@ function expiredSessionNotice(what: string): string {
 // Approved by the owner word for word (review finding 3, 2026-11-30).
 function deviceRefusedNotice(action: string | undefined, host: string): string {
   return (
-    `${action ? `Cannot ${action}: ` : ''}${host} no longer accepts this computer's sign-in. Nothing ran. ` +
+    `${action ? `Cannot ${action}: ${host}` : sentenceStart(host)} no longer accepts this computer's sign-in. Nothing ran. ` +
     `TELL THE USER: open the Suveren Gateway page in your own browser; it shows what to do.`
   );
 }
@@ -189,6 +201,16 @@ function asUrlChangedNotice(what: string): string {
   );
 }
 
+// Approved wording, 2026-12-11 (no Authority Server set). Never the page's address: the person opens the page themselves.
+function asNotConfiguredNotice(what: string): string {
+  return (
+    `${what} Suveren gateway has no Authority Server set, so it cannot sign in or read any mandates. Nothing ran. ` +
+    `This is not a lock: unlocking or signing in will not help.\n\n` +
+    `TELL THE USER: the gateway needs the address of the Authority Server it should use. Whoever runs the gateway ` +
+    `sets it on this computer, or their IT does. The Suveren Gateway page, opened in their own browser, says how.`
+  );
+}
+
 function managedWrongTeamNotice(what: string): string {
   return (
     `${what} Suveren gateway is LOCKED because it is set up by IT for one specific team, and the ` +
@@ -222,12 +244,13 @@ export function lockedNotice(
     case 'device-refused': return deviceRefusedNotice(action, asHostOf(ctx.asUrl));
     case 'locked':
       if (way === 'api-key') return expiredSessionNotice(what);
-      return way === 'password' ? logoutNotice(what, platform) : bootLockedNotice(what, way, platform, asHostOf(ctx.asUrl));
+      return way === 'password' ? logoutNotice(what, platform) : bootLockedNotice(what, way, platform, asHostOfUrl(ctx.asUrl));
     case 'reconnecting': return reconnectingNotice(what, asHostOf(ctx.asUrl));
     case 'as-key-mismatch': return asKeyMismatchNotice(what);
     case 'as-tls-mismatch': return asTlsMismatchNotice(what);
     case 'as-url-changed': return asUrlChangedNotice(what);
     case 'managed-wrong-team': return managedWrongTeamNotice(what);
-    default: return bootLockedNotice(what, way, platform, asHostOf(ctx.asUrl));
+    case 'as-not-configured': return asNotConfiguredNotice(what);
+    default: return bootLockedNotice(what, way, platform, asHostOfUrl(ctx.asUrl));
   }
 }

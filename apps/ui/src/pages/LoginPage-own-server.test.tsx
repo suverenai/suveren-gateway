@@ -25,10 +25,11 @@ const text = (s: string): string => s.replace(/<br\/?>/g, ' ').replace(/<[^>]+>/
 afterEach(() => setAsHost(undefined));
 
 describe('the sign-in page (device keys off)', () => {
-  it('on suveren.ai: exactly as before, before and after the gateway named its server', () => {
-    const before = html();
+  it('on suveren.ai: exactly as before, before and after the texts learned its name', () => {
+    // The link to create an account goes to the server this gateway uses (there is no default server).
+    const before = html({ asUrl: 'https://www.suveren.ai' });
     setAsHost('https://www.suveren.ai');
-    expect(html({ asHost: 'suveren.ai' })).toBe(before);
+    expect(html({ asHost: 'suveren.ai', asUrl: 'https://www.suveren.ai' })).toBe(before);
     expect(before).toContain('From your Suveren account.');
     expect(before).toContain('Create an account on Suveren,<br/>then come back to sign in.');
     expect(before.match(/href="https:\/\/www\.suveren\.ai\/get-started"/g)).toHaveLength(2);
@@ -38,7 +39,7 @@ describe('the sign-in page (device keys off)', () => {
 
   it('on a company\'s own server: its host, the administrator, no sign-up button and no link to suveren.ai', () => {
     setAsHost('https://as.example-company.com');
-    const page = html({ asHost: 'as.example-company.com' });
+    const page = html({ asHost: 'as.example-company.com', asUrl: 'https://as.example-company.com' });
     const t = text(page);
     expect(t).toContain('From your account on as.example-company.com.');
     expect(t).toContain('New here? Ask your administrator for an account.');
@@ -46,5 +47,9 @@ describe('the sign-in page (device keys off)', () => {
     expect(page).not.toContain('suveren.ai');
     expect(page).not.toContain('Create Account');
     expect(page).not.toContain('Create an account');
+  });
+
+  it('before the gateway said which server: no link to any server', () => {
+    expect(html()).not.toMatch(/href="https?:/);
   });
 });

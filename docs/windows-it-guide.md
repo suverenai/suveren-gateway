@@ -90,33 +90,39 @@ No further configuration is required for the app to install — the gateway
 starts itself and sets up autostart the first time the user opens it from the
 Start Menu.
 
-### Port and data folder (optional)
+### Authority Server, port and data folder
 
-Three install options change where the gateway listens and keeps its data.
-Each is optional; leave it out for the default.
+`AS_URL` names the Authority Server the gateway uses. There is no default: a
+gateway installed without it (and without the `AsUrl` policy key, §5) starts,
+but signs nothing in until one is set; its page says how.
+
+The other three install options change where the gateway listens and keeps its
+data. Each is optional; leave it out for the default.
 
 | Option | Default | Meaning |
 |---|---|---|
+| `AS_URL` | (none) | Address of the Authority Server, `https://…` (`http://` only for localhost) |
 | `PORT` | `3400` | Port of the gateway app in the browser |
 | `MCP_PORT` | `3430` | Port AI assistants connect to (`http://localhost:<MCP_PORT>/mcp`) |
 | `DATA_DIR` | `%USERPROFILE%\.suveren` | Folder for the vault, mandates and logs — a full path |
 
 ```
-msiexec /i suveren-gateway.msi /qn PORT=3500 MCP_PORT=3530 DATA_DIR="D:\Suveren"
+msiexec /i suveren-gateway.msi /qn AS_URL=https://as.example.com PORT=3500 MCP_PORT=3530 DATA_DIR="D:\Suveren"
 ```
 
 Ports must be 1024–65535 and different from each other; an invalid value stops
-the install before anything is installed. A double-click install shows the same
-three fields on a "Gateway settings" page.
+the install before anything is installed, and so does an `AS_URL` that does not
+start with `https://` (or `http://localhost` / `http://127.0.0.1`). A
+double-click install shows the same four fields on a "Gateway settings" page.
 
-The values are saved per user in `HKCU\Software\Suveren\Gateway` (`Port`,
-`McpPort`, `DataDir`) and kept on upgrade — an upgrade command does not need to
-repeat them. The user can change them later with `suveren-gateway config set
-port|mcp-port|data-dir`. **Changing the data folder does not move existing
+The values are saved per user in `HKCU\Software\Suveren\Gateway` (`AsUrl`,
+`Port`, `McpPort`, `DataDir`) and kept on upgrade — an upgrade command does not
+need to repeat them. The user can change them later with `suveren-gateway config
+set as-url|port|mcp-port|data-dir` (a saved `as-url` wins over the installer's). **Changing the data folder does not move existing
 data.** Uninstalling removes the saved values but never the data folder.
 
-To lock them so the user cannot change them, use the `Port`, `McpPort` and
-`DataDir` policy keys instead (§5).
+To lock them so the user cannot change them, use the `AsUrl`, `Port`, `McpPort`
+and `DataDir` policy keys instead (§5).
 
 ## 5. IT-managed settings
 
@@ -158,9 +164,9 @@ it uses are already inside the `.msi`. Installing and running it needs:
 - **No access to the public npm registry.** The gateway never runs `npm
   install`; every connector ships pre-installed and pinned to an exact,
   tested version.
-- **Access to your Authority Server's address only** — by default
-  `https://www.suveren.ai`, or your own self-hosted Authority Server if your
-  policy settings point there (see §5), reached either directly or through a
+- **Access to your Authority Server's address only** — the one your policy
+  settings (`AsUrl`, see §5) or the installer's `AS_URL` name; there is no
+  default, and a gateway with none set signs nothing in, reached either directly or through a
   corporate proxy set via the `Proxy` policy key (§5) — the gateway contacts
   nothing else. Behind a TLS-inspecting proxy, point the gateway at your root
   certificate via the same policy settings.

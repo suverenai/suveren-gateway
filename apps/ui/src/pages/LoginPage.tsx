@@ -8,7 +8,7 @@ import { HumanOnlyNote } from '../components/HumanOnlyNote';
 import { isAutomatedBrowser, AUTOMATION_REFUSAL } from '@suveren/approval-card/lib/automation';
 import { DifferentAccountError, type DifferentAccountSummary } from '../lib/sp-client';
 import { deviceClient } from '../lib/device-client';
-import { hostText, DEFAULT_AS_HOST } from '@suveren/approval-card/lib/as-host';
+import { hostText, HOSTED_AS_HOST } from '@suveren/approval-card/lib/as-host';
 
 /** The sign-in dialog's text when the gateway holds another account's data (approved wording). */
 export function differentAccountText(storedLogins: number, passwordSet: boolean): string {
@@ -20,15 +20,18 @@ export function differentAccountText(storedLogins: number, passwordSet: boolean)
 
 export function LoginPage() {
   const [apiKey, setApiKey] = useState('');
-  const { login, isLoading, error, clearError, asHost } = useAuth();
+  const { login, isLoading, error, clearError, asHost, asUrl } = useAuth();
   // A company's own Authority Server has no public sign-up: the person gets an account from their administrator.
-  const ownServer = asHost !== undefined && asHost !== DEFAULT_AS_HOST;
+  const ownServer = asHost !== undefined && asHost !== HOSTED_AS_HOST;
   const [wipeWarning, setWipeWarning] = useState<DifferentAccountSummary | null>(null);
   const [passwordSet, setPasswordSet] = useState<boolean | null>(null);
   useEffect(() => {
     if (!wipeWarning) return;
     void deviceClient.passwordStatus().then(r => setPasswordSet(r.ok ? r.data.passwordSet : false));
   }, [wipeWarning]);
+
+  // Where to create an account: the Authority Server this gateway uses (never a fixed one). Unknown: no link.
+  const getStarted = asUrl ? `${asUrl.replace(/\/+$/, '')}/get-started` : undefined;
 
   // Automation that announces itself may not sign in (defense in depth — see lib/automation.ts).
   const automated = isAutomatedBrowser();
@@ -129,7 +132,7 @@ export function LoginPage() {
                 Create an account on Suveren,<br />then come back to sign in.
               </p>
               <a
-                href="https://www.suveren.ai/get-started"
+                href={getStarted}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn btn-secondary btn-full"
@@ -148,7 +151,7 @@ export function LoginPage() {
                 {[
                   ownServer
                     ? hostText('Create an account at Suveren')
-                    : <>Create an account at <a href="https://www.suveren.ai/get-started" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>Suveren</a></>,
+                    : <>Create an account at <a href={getStarted} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>Suveren</a></>,
                   'Join or create a team to get domain authority',
                   'Sign in here with your API key to start giving mandates',
                 ].map((text, i) => (
