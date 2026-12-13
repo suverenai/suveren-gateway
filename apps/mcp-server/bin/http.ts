@@ -1139,6 +1139,13 @@ app.get('/internal/manifests', internalOnly, (_req: Request, res: Response) => {
  * proposal is visible there too, not just to an agent that happens to ask.
  */
 app.get('/internal/skipped-commitments', internalOnly, async (_req: Request, res: Response) => {
+  // No Authority Server session yet (just after an unlock, or while a device sign-in reconnects): the answer is not
+  // known. Say so (503 + Retry-After), never an empty list and never a failure of the gateway.
+  const notYet = (): void => {
+    res.setHeader('Retry-After', '2');
+    res.status(503).json({ error: 'Not connected to the Authority Server yet.', code: 'as_session_pending' });
+  };
+  if (!state.spClient.isUnlocked()) { notYet(); return; }
   try {
     const committed = await state.spClient.getCommittedProposals();
     const skipped = committed
@@ -1146,7 +1153,9 @@ app.get('/internal/skipped-commitments', internalOnly, async (_req: Request, res
       .map(p => ({ id: p.id, tool: p.tool, note: buildSkippedProposalNote(p.id) }));
     res.json({ skipped });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : 'Could not reach the Authority Server' });
+    // The session ended while this call ran (the 401 cleared it): the same window, not an unreachable server.
+    if (!state.spClient.isUnlocked()) { notYet(); return; }
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Could not reach the Authority Server', code: 'as_unreachable' });
   }
 });
 
