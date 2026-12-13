@@ -184,6 +184,27 @@ describe('set up this computer (screens 2 and 3)', () => {
     expect(d.get()).toMatchObject({ step: 'connected', signedIn: true });
   });
 
+  it('"Other ways to set up this computer": the stuck set-up is dropped first (pairing and recovery refuse while one is started); a refused drop keeps the screen', async () => {
+    const ok = fakeClient({
+      '/auth/device/status': { body: { setUp: false, setupPending: true, preConnected: { name: 'A', email: 'a@x' } } },
+      '/auth/device/setup/cancel': { body: { ok: true } },
+    });
+    const d = new SetupDriver({ client: ok.client, open: vi.fn() });
+    await d.resume();
+    expect(await d.leave()).toBe(true);
+    expect(ok.calls.map(c => c.path)).toContain('/auth/device/setup/cancel');
+    // Nothing else is touched: no new set-up begins, nothing is said to the start access's kept enrolment code.
+    expect(ok.calls.some(c => c.path === '/auth/device/setup/start')).toBe(false);
+    const refused = fakeClient({
+      '/auth/device/status': { body: { setUp: false, setupPending: true, preConnected: { name: 'A', email: 'a@x' } } },
+      '/auth/device/setup/cancel': refuse(409, 'setup_busy'),
+    });
+    const d2 = new SetupDriver({ client: refused.client, open: vi.fn() });
+    await d2.resume();
+    expect(await d2.leave()).toBe(false);
+    expect(d2.get()).toMatchObject({ step: 'stuck', restart: true, busy: false, error: T.setupBusy });
+  });
+
   it('DEC-93 restart: a refused cancel keeps the screen with the reason; a password computer asks for the password first', async () => {
     const refused = fakeClient({
       '/auth/device/status': { body: { setUp: false, setupPending: true, preConnected: { name: 'A', email: 'a@x' } } },

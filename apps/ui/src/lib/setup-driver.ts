@@ -184,6 +184,23 @@ export class SetupDriver extends Driver<SetupState> {
     await this.begin();
   }
 
+  /**
+   * "Other ways to set up this computer" on the stuck set-up of a connected account: the started set-up is dropped first
+   * (adding this computer from a device or a recovery refuse to begin while one is started; its code is lost anyway).
+   * What the start access left (the enrolment code) is kept: it is cleared only when this computer has its chain.
+   * True when the person may go on to the choices.
+   */
+  async leave(): Promise<boolean> {
+    const st = this.state;
+    if (st.step !== 'stuck' || st.busy || !st.restart) return false;
+    this.set({ ...st, busy: true, error: undefined });
+    const r = await this.d.client.setupCancel();
+    if (!r.ok) { this.set({ ...st, busy: false, error: this.fail(r, 'setup') }); return false; }
+    this.code = null;
+    this.set({ ...st, busy: false });
+    return true;
+  }
+
   // Screen 3: the code stays on screen; the tick unlocks the finish button.
   toggleKept(checked: boolean): void {
     const st = this.state;

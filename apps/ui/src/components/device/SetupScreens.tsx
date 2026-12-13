@@ -33,6 +33,8 @@ export interface SetupScreenProps {
   onCancel: () => void;
   /** The stuck set-up of an account already connected: cancel it and show a new master code. */
   onRestart?: () => void;
+  /** The same screen: back to the other ways to set up this computer (only where the page offers them). */
+  onOtherWays?: () => void;
   onKept: (checked: boolean) => void;
   onFinish: () => void;
   onRetrySignIn: () => void;
@@ -83,6 +85,7 @@ export function SetupScreen(p: SetupScreenProps) {
             <p>{DRAFT.setupResumeWhy}</p>
             {st.error && <Notice kind="error">{st.error}</Notice>}
             <button className="btn btn-primary btn-full btn-lg" data-testid="setup-restart" onClick={p.onRestart} disabled={st.busy}>{DRAFT.setupResumeButton}</button>
+            {p.onOtherWays && <button className="btn btn-ghost btn-full" data-testid="setup-other-ways" onClick={p.onOtherWays} disabled={st.busy}>{DRAFT.setupOtherWays}</button>}
           </DeviceScreen>
         );
       }
@@ -146,7 +149,7 @@ export function SetupScreen(p: SetupScreenProps) {
 }
 
 /** The set-up of this computer, on the gateway page (signed in, with a page session). */
-export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) {
+export function SetupPage({ client = deviceClient, onOtherWays }: { client?: DeviceClient; /** Back to the choices of NotSetUpScreen. */ onOtherWays?: () => void }) {
   const { adoptSessionUser, pageSessionOpen } = useAuth();
   const navigate = useNavigate();
   const [recover, setRecover] = useState(false);
@@ -209,6 +212,7 @@ export function SetupPage({ client = deviceClient }: { client?: DeviceClient }) 
       onConnect={() => void driver.connect()}
       onCancel={() => void driver.cancel()}
       onRestart={() => void driver.restart()}
+      onOtherWays={onOtherWays ? () => { void driver.leave().then(ok => { if (ok) onOtherWays(); }); } : undefined}
       onKept={c => driver.toggleKept(c)}
       onFinish={() => void driver.finish()}
       onRetrySignIn={() => void driver.retrySignIn()}
@@ -249,7 +253,7 @@ export function NotSetUpScreen({ client = deviceClient }: { client?: DeviceClien
     return () => { live = false; };
   }, [client, view]);
   if (view === 'checking') return <DeviceScreen title={T.unlockTitle}>{null}</DeviceScreen>;
-  if (view === 'connect') return <SetupPage />;
+  if (view === 'connect') return <SetupPage onOtherWays={() => setView('choose')} />;
   if (view === 'key') return <LoginPage />;
   if (view === 'recover') return <RecoverPage kind="reset" onBack={() => setView('choose')} />;
   if (view === 'add') return <AddThisComputer onBack={() => setView('choose')} />;
