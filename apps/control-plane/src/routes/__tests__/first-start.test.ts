@@ -9,6 +9,7 @@ import { StubAs } from '../../__tests__/helpers/stub-as';
 import { bootGateway, call, sessionHeaders, sessionOf, tmpDir, type Reply } from '../../__tests__/helpers/device-rig';
 import { CLAIMED_MARKER, START_COOKIE, START_HEADER, RESUME_WINDOW_MS } from '../../lib/first-start';
 import { DeviceChainStore } from '../../lib/device-chain-store';
+import { writeOpener } from '../../../../../bundle/lib/first-start-opener.mjs';
 
 const CLAIM = 'TEST1-CLAIM';
 process.env.SUVEREN_FIRST_START_CLAIM = CLAIM;
@@ -244,14 +245,16 @@ describe('A page closed at the master code (or a restart there) carries on with 
 });
 
 describe('B6: the code waits in an owner-only file for `suveren-gateway open`, and goes away once no start session can open', () => {
-  it('writes first-start-claim, builds #claim= from it, keeps it while the Connect can resume, and removes it after the password', async () => {
+  it('writes first-start-claim, builds the #open= opener for the notification while it waits, keeps it while the Connect can resume, and removes it after the password', async () => {
     const { firstStartFragment } = await import('../../lib/first-start-claim');
     const w = await pristine();
     expect(readFileSync(join(w.dir, 'first-start-claim'), 'utf8')).toBe(CLAIM);
-    expect(firstStartFragment(w.dir)).toBe(`#claim=${CLAIM}`);
+    // The notification's address carries a single-use opener, never the code.
+    expect(firstStartFragment(w.dir)).toMatch(/^#open=[A-Za-z0-9_-]{32}$/);
     const { h } = await connected(w);
     expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toMatchObject({ available: true, resume: true });
-    expect(firstStartFragment(w.dir)).toBe(`#claim=${CLAIM}`);
+    // The notification's address carries a single-use opener, never the code.
+    expect(firstStartFragment(w.dir)).toMatch(/^#open=[A-Za-z0-9_-]{32}$/);
     expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } })).status).toBe(200);
     expect(existsSync(join(w.dir, 'first-start-claim'))).toBe(false);
     expect(firstStartFragment(w.dir)).toBe('');
@@ -322,6 +325,54 @@ describe('Review fixes: the resume has a firm end, needs an empty vault, and wha
     new DeviceChainStore(w.gw.vault).create({ v: 1, rootDid: 'did:key:z6MkTest', keyId: 'k'.repeat(43), head: { seq: 0, hash: `sha256:${'a'.repeat(64)}` }, asUrl: w.as.url, label: 'Mac', setUpAt: 1 } as never);
     await call(w.gw.port, 'GET', '/auth/device/status', { headers: page });
     expect(w.gw.vault.getSecretSlot('firstStartHandover')).toBeNull();
+  });
+});
+
+describe('Second review: openers instead of the code in addresses, the window follows the enrolment code, a password is never cut', () => {
+  it('a single-use opener opens (and resumes) like the code: once, while a code waits, until its end; gone after the password', async () => {
+    const w = await pristine();
+    const t1 = writeOpener(w.dir, 120_000);
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { opener: t1 } })).status).toBe(200);
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { opener: t1 } })).status).toBe(403);
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { opener: 'x'.repeat(32) } })).status).toBe(403);
+    await connected(w);
+    const t2 = writeOpener(w.dir, 120_000);
+    const resumed = await call(w.gw.port, 'POST', '/auth/start/open', { body: { opener: t2 } });
+    expect(resumed.body).toMatchObject({ ok: true, resumed: true });
+    const h = startHeaders(startSessionOf(resumed));
+    const t3 = writeOpener(w.dir, 120_000);
+    expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } })).status).toBe(200);
+    expect(existsSync(join(w.dir, 'first-start-opener.json'))).toBe(false);
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { opener: t3 } })).status).toBe(409);
+  });
+
+  it('the window is the enrolment code\'s life less the margin (9.5 minutes with a 15-minute code), not longer', async () => {
+    const w = await pristine();
+    await connected(w);
+    w.gw.clock.t += 9 * 60;
+    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toMatchObject({ resume: true });
+    w.gw.clock.t += 31;
+    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body.resume).toBeUndefined();
+  });
+
+  it('the window ending while the password is being set does not cut it: the password is set and set-up goes on', async () => {
+    const w = await pristine();
+    const { h } = await connected(w);
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const orig = w.gw.vault.createWithPassword.bind(w.gw.vault);
+    w.gw.vault.createWithPassword = async (...a: Parameters<typeof orig>) => { await gate; return orig(...a); };
+    const pending = call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } });
+    await new Promise(r => setTimeout(r, 50));
+    w.gw.clock.t += RESUME_WINDOW_MS / 1000 + 60;
+    // A status call in the middle (what a second tab or the page would do) must not end the window under the password.
+    await call(w.gw.port, 'GET', '/auth/start/status');
+    release();
+    const pw = await pending;
+    expect(pw.status).toBe(200);
+    expect(w.gw.vault.hasPassword()).toBe(true);
+    const page = sessionHeaders(sessionOf(pw));
+    expect((await call(w.gw.port, 'GET', '/auth/device/status', { headers: page })).body).toMatchObject({ preConnected: { email: expect.any(String) } });
   });
 });
 

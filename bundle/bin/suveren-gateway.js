@@ -24,7 +24,7 @@ import { createInterface } from 'node:readline/promises';
 import { readPairing as readAsPairing, recordTlsPin, formatFingerprint, normalizeFingerprint } from '../lib/as-pairing.mjs';
 import { unsupportedNodeReason } from '../lib/node-version.mjs';
 import { readPolicy, isPolicyLocked } from '../lib/policy.mjs';
-import { claimFragment } from '../lib/claim-fragment.mjs';
+import { claimFragment, openerFragment } from '../lib/claim-fragment.mjs';
 import { openLogForAppend } from '../lib/log-file.mjs';
 import { keepSettingsAfterMove, SETTINGS_FILE } from '../lib/reset-pending.mjs';
 import { resolveInstallSettings, describeSource, installSettingsLocation, validatePort, validateDataDir, writeInstallSettings } from '../lib/install-settings.mjs';
@@ -378,7 +378,8 @@ async function start(args) {
 
     console.log(`suveren-gateway started (pid ${child.pid})`);
     console.log(``);
-    console.log(`  → Open in your browser:  http://localhost:${SUVEREN_PORT}${claimFragment(DATA_DIR)}   (or run: suveren-gateway open)`);
+    // The setup code only to a person at a terminal: stdout that is a file or a pipe gets the address without it.
+    console.log(`  → Open in your browser:  http://localhost:${SUVEREN_PORT}${process.stdout.isTTY ? claimFragment(DATA_DIR) : ''}   (or run: suveren-gateway open)`);
     console.log(``);
     console.log(`  Logs:  ${LOG_FILE}`);
     console.log(`  Stop:  suveren-gateway stop`);
@@ -1638,7 +1639,8 @@ async function waitForGateway() {
 async function openUi() {
   await waitForGateway();
   const base = `http://localhost:${SUVEREN_PORT}`;
-  const url = base + claimFragment(DATA_DIR);
+  // The browser gets a single-use opener (#open=), never the setup code: this address goes on another program's command line.
+  const url = base + openerFragment(DATA_DIR);
   const os = platform();
   let child;
   if (os === 'win32') {
@@ -1650,7 +1652,8 @@ async function openUi() {
   } else {
     child = spawn(os === 'darwin' ? 'open' : 'xdg-open', [url], { detached: true, stdio: 'ignore' });
   }
-  child.on('error', () => { console.log(`Open ${url} in your browser.`); });
+  // Could not launch a browser: the address for the person, with the code only at a terminal.
+  child.on('error', () => { console.log(`Open ${base}${process.stdout.isTTY ? claimFragment(DATA_DIR) : ''} in your browser.`); });
   child.unref();
   console.log(`Opening ${base}`);
 }

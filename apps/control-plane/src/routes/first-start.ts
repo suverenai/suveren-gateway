@@ -82,7 +82,10 @@ export function createFirstStartRouter(deps: { firstStart: FirstStart; pageSessi
   api.post('/open', run((req, res) => {
     if (!firstStart.openable()) throw new SetupRefusal(409, 'start_unavailable');
     // The same code as for the first open: resuming a Connect is never easier than starting one.
-    if (!firstStart.claimMatches((req.body as { claim?: unknown } | undefined)?.claim)) throw new SetupRefusal(403, 'claim_wrong');
+    const body = req.body as { claim?: unknown; opener?: unknown } | undefined;
+    // The code, or a single-use opener that `suveren-gateway open` or the start notification put in the address instead.
+    const ok = body?.opener !== undefined ? firstStart.openerMatches(body.opener) : firstStart.claimMatches(body?.claim);
+    if (!ok) throw new SetupRefusal(403, 'claim_wrong');
     const s = firstStart.open();
     res.setHeader('Set-Cookie', startCookieHeader(s.cookie));
     res.json({ ok: true, startToken: s.token, ...(s.resumed ? { resumed: true } : {}) });

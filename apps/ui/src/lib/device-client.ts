@@ -164,7 +164,7 @@ export class DeviceClient {
   /** `resume`: Connect already bound this gateway and its page went away before the password; the claim code carries on from there. */
   startStatus() { return this.go<{ available: boolean; claimRequired?: boolean; resume?: boolean }>('/auth/start/status'); }
   /** `resumed`: this start session took over the Connect made earlier; the next step is the password. */
-  startOpen(claim?: string) { return this.go<{ startToken: string; resumed?: boolean }>('/auth/start/open', json({ claim })); }
+  startOpen(claim?: string, opener?: string) { return this.go<{ startToken: string; resumed?: boolean }>('/auth/start/open', json(opener ? { opener } : { claim })); }
   startConnect(token: string) { return this.go<ConnectStarted>('/auth/start/connect', { ...json({}), headers: { [START_HEADER]: token } }); }
   startConnectStatus(token: string) { return this.go<ConnectStatus>('/auth/start/connect/status', { headers: { [START_HEADER]: token } }); }
   startPassword(token: string, password: string) {

@@ -22,11 +22,14 @@
  * process still holds the Connect (the signing key, the enrolment code), the same claim code opens ONE new start session,
  * which takes the Connect over and goes on to the password; the earlier start session is ended. The claim code is what
  * proves the person at this computer, exactly as for the first open: whatever can reach the port cannot read it.
- * This lasts RESUME_WINDOW_MS after Connect, no longer. Then the Connect is dropped, its code stops working and its file is
- * removed, and the gateway is unclaimed again: the start begins anew at Connect, with a new code.
+ * This lasts while the enrolment code from Connect is valid (its `expires_at` less a margin, at most RESUME_WINDOW_MS),
+ * no longer. Then the Connect is dropped, its code stops working and its file is removed, and the gateway is unclaimed
+ * again: the start begins anew at Connect, with a new code. Setting the password holds the window open until it is done.
  *
  * The code goes to the terminal only when stderr IS a terminal; a log file (a detached start, the login service) gets
- * the line without it. `suveren-gateway open` and the shortcuts read it from the owner-only file.
+ * the line without it. It is never put in an address handed to another program: `suveren-gateway open`, the shortcuts
+ * and the start notification hand the browser `#open=TOKEN`, a single-use opener that lasts minutes
+ * (bundle/lib/first-start-opener.mjs), which the page exchanges for a start session like the code.
  *
  * A restart after Connect and before the password loses what is in memory (the signing key, the enrolment code):
  * the gateway is claimed and the start access is gone for good, so the person signs in the ordinary way (account key)
@@ -46,6 +49,7 @@ import { DeviceAsClient, AsUnreachableError, asErrorCode } from './device-as-cli
 import { AsTlsMismatchError } from './as-tls-pin';
 import type { AsKeyCheck } from './device-signin';
 import { CONNECT_TTL_MS, SetupRefusal, type ConnectAccount } from './device-setup';
+import { OPENER_FILE, consumeOpener } from '../../../../bundle/lib/first-start-opener.mjs';
 
 export const START_COOKIE = 'suveren_start_session';
 export const START_HEADER = 'x-suveren-start';
@@ -56,8 +60,8 @@ export const CLAIM_FILE = 'first-start-claim';
 const HANDOVER_SLOT = 'firstStartHandover';
 /** An enrolment code this close to its end is treated as gone (the Authority Server's clock may run ahead). */
 const HANDOVER_MARGIN_MS = 30_000;
-/** How long after Connect a closed page may resume it with the claim code. Shorter than a start session's own limits. */
-export const RESUME_WINDOW_MS = 15 * 60_000;
+/** How long after Connect a closed page may resume it, at most: the Authority Server's enrolment code life less the margin. */
+export const RESUME_WINDOW_MS = 10 * 60_000 - 30_000;
 /** An Authority Server that names no end for the enrolment code: treated as this long (its own default is 10 minutes). */
 const HANDOVER_DEFAULT_TTL_S = 10 * 60;
 
@@ -111,6 +115,8 @@ export class FirstStart {
   private claim: string | null = null;
   private claimMisses = 0;
   private resumeTimer: ReturnType<typeof setTimeout> | null = null;
+  /** setPassword is between its checks and its end: the resume window does not end under it. */
+  private settingPassword = false;
 
   constructor(private readonly d: FirstStartDeps) {
     this.sessions = d.sessions ?? new PageSessions();
@@ -158,7 +164,17 @@ export class FirstStart {
   private writeClaimFile(): void {
     try { writeFileSync(this.claimFilePath(), this.claim ?? '', { mode: 0o600 }); } catch { /* the typed code still works */ }
   }
-  private removeClaimFile(): void { try { rmSync(this.claimFilePath(), { force: true }); } catch { /* ignore */ } }
+  private removeClaimFile(): void {
+    try { rmSync(this.claimFilePath(), { force: true }); } catch { /* ignore */ }
+    // Openers stand for the code: they go with it.
+    try { rmSync(join(this.d.vault.directory(), OPENER_FILE), { force: true }); } catch { /* ignore */ }
+  }
+
+  /** A single-use opener from `suveren-gateway open` or the start notification: as good as the code while a code waits. */
+  openerMatches(provided: unknown): boolean {
+    if (!this.claim || provided === undefined) return false;
+    return consumeOpener(this.d.vault.directory(), provided, this.now());
+  }
 
   private markerPath(): string { return join(this.d.vault.directory(), CLAIMED_MARKER); }
 
@@ -183,9 +199,18 @@ export class FirstStart {
     return true;
   }
 
+  /** When the resume ends (epoch ms): the enrolment code's end less the margin, and never later than RESUME_WINDOW_MS. */
+  private resumeEndsAt(): number | null {
+    const c = this.connect;
+    if (c?.readyAt === undefined) return null;
+    const byWindow = c.readyAt + RESUME_WINDOW_MS;
+    const exp = c.result?.expiresAt;
+    return exp === undefined ? byWindow : Math.min(byWindow, exp * 1000 - HANDOVER_MARGIN_MS);
+  }
+
   private resumeEnded(): boolean {
-    const at = this.connect?.readyAt;
-    return at !== undefined && this.now() - at >= RESUME_WINDOW_MS;
+    const end = this.resumeEndsAt();
+    return end !== null && this.now() >= end;
   }
 
   /**
@@ -194,6 +219,8 @@ export class FirstStart {
    * A new code is made, as at a first start: the person begins again at Connect.
    */
   private endResume(): void {
+    // The password is being set right now: it finishes with this Connect (the window never cuts a password in half).
+    if (this.settingPassword) return;
     if (this.resumeTimer) { clearTimeout(this.resumeTimer); this.resumeTimer = null; }
     if (this.d.vault.hasPassword()) return;
     this.connect = null;
@@ -302,7 +329,8 @@ export class FirstStart {
         c.readyAt = this.now();
         if (this.resumeTimer) clearTimeout(this.resumeTimer);
         // The window also ends with nobody asking: the code file must not outlive it.
-        this.resumeTimer = setTimeout(() => { this.resumeTimer = null; if (this.resumeEnded() || this.connect === c) this.endResume(); }, RESUME_WINDOW_MS);
+        const endsAt = this.resumeEndsAt() ?? this.now() + RESUME_WINDOW_MS;
+        this.resumeTimer = setTimeout(() => { this.resumeTimer = null; if (this.connect === c) this.endResume(); }, Math.max(0, endsAt - this.now()));
         this.resumeTimer.unref?.();
         c.result = {
           enrolmentCode: body.enrolment_code, account: { id: a.id, name: a.name, email: a.email },
@@ -342,13 +370,20 @@ export class FirstStart {
     if (!c || c.sessionId !== sessionId || c.status !== 'ready' || !c.result) throw new SetupRefusal(409, 'connect_not_ready');
     if (this.d.vault.hasPassword()) throw new SetupRefusal(409, 'password_exists');
     if (!this.signing) throw new SetupRefusal(409, 'connect_not_ready');
+    if (this.settingPassword) throw new SetupRefusal(409, 'setup_busy');
+    // Before the first await: neither the timer nor a status call may end the window while the vault is made.
+    this.settingPassword = true;
+    if (this.resumeTimer) { clearTimeout(this.resumeTimer); this.resumeTimer = null; }
     try {
-      await this.d.vault.createWithPassword(password, c.result.account.id);
-    } catch {
-      throw new SetupRefusal(409, 'start_unavailable');
+      try {
+        await this.d.vault.createWithPassword(password, c.result.account.id);
+      } catch {
+        throw new SetupRefusal(409, 'start_unavailable');
+      }
+    } finally {
+      this.settingPassword = false;
     }
     storeDeviceSigningKey(this.d.vault, this.signing);
-    if (this.resumeTimer) { clearTimeout(this.resumeTimer); this.resumeTimer = null; }
     const { enrolmentCode, account, expiresAt } = c.result;
     this.handover = { enrolmentCode, account: { name: account.name, email: account.email }, ...(expiresAt !== undefined ? { expiresAt } : {}) };
     // Sealed beside the signing key it is bound to: a page closed at the master code, a lock or a restart keeps it.

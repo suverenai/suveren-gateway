@@ -4,7 +4,7 @@ import { T, DRAFT, textForCode } from '../../lib/device-texts';
 import { deviceClient, type ConnectAccount } from '../../lib/device-client';
 import { checkNewPassword } from '../../lib/password-form';
 import { turnOnTouchUnlock } from '../../lib/touch-unlock';
-import { carriedClaim } from '../../lib/start-claim';
+import { carriedClaim, hasOpener, takeOpener } from '../../lib/start-claim';
 import { useAuth } from '../../contexts/AuthContext';
 import { DeviceScreen, Notice } from './DeviceScreen';
 import { PasswordScreen } from './PasswordScreen';
@@ -34,6 +34,14 @@ export function StartPage() {
   const [st, setSt] = useState<Step>({ step: 'connect', busy: false });
   const token = useRef<string | null>(null);
   const [claim, setClaim] = useState(carriedClaim());
+  /** A single-use opener came in the address: no field to type, until it fails. */
+  const [openerCarried] = useState(hasOpener());
+  /** Open a start session with the typed or carried code, else with the opener (used up here, once). */
+  const openStart = (code: string) => {
+    if (code) return deviceClient.startOpen(code);
+    const o = takeOpener();
+    return o ? deviceClient.startOpen(undefined, o) : deviceClient.startOpen(code);
+  };
   const spUrl = useSpUrl();
 
   /** The Connect made earlier is this session's now: on to the password, with the account it named. */
@@ -52,9 +60,9 @@ export function StartPage() {
       if (!live) return;
       if (!r.ok || !r.data.available) { navigate('/login', { replace: true }); return; }
       const carried = carriedClaim();
-      if (!r.data.resume || !carried || token.current) return;
+      if (!r.data.resume || (!carried && !hasOpener()) || token.current) return;
       setSt({ step: 'connect', busy: true });
-      const o = await deviceClient.startOpen(carried);
+      const o = await openStart(carried);
       if (!live) return;
       if (!o.ok) { setSt({ step: 'connect', busy: false, error: textForCode(o.code, { screen: 'connect' }) }); return; }
       token.current = o.data.startToken;
@@ -69,7 +77,7 @@ export function StartPage() {
     if (st.step !== 'connect' || st.busy) return;
     setSt({ step: 'connect', busy: true });
     if (!token.current) {
-      const o = await deviceClient.startOpen(claim);
+      const o = await openStart(claim);
       if (!o.ok) { setSt({ step: 'connect', busy: false, error: textForCode(o.code, { screen: 'connect' }) }); return; }
       token.current = o.data.startToken;
       if (o.data.resumed) { await afterResume(o.data.startToken); return; }
@@ -129,7 +137,7 @@ export function StartPage() {
       <p>{DRAFT.startWhy}</p>
       <p>{T.connectHow}</p>
       <TestServerNote asUrl={spUrl} />
-      {(carriedClaim() === '' || !!st.error) && (
+      {((carriedClaim() === '' && !openerCarried) || !!st.error) && (
         <div className="form-group">
           <label className="form-label" htmlFor="start-setup-code">Setup code</label>
           <input id="start-setup-code" className="form-input" value={claim} onChange={e => setClaim(e.target.value)} autoComplete="off" spellCheck={false} />
