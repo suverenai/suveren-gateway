@@ -2,6 +2,7 @@
   "name": "@suveren/approve",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "Suveren phone approval app: static files only, no server code, no secrets (DEC-1). Never published on a merge; publishing is the gated release path (device-keys plan step 10).",
   "type": "module",
   "scripts": {

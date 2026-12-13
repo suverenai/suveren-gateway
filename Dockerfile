@@ -17,6 +17,8 @@ COPY apps/ apps/
 COPY bundle/ bundle/
 # Integration manifests — bundle/build.mjs bundles them (content/integrations).
 COPY content/ content/
+# bundle/build.mjs puts LICENSE and NOTICE into the package (Apache-2.0 §4).
+COPY LICENSE NOTICE ./
 
 # No fallback: a lockfile that does not match package.json fails the build.
 RUN pnpm install --frozen-lockfile
