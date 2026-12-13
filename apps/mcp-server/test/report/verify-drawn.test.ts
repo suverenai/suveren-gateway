@@ -333,3 +333,14 @@ describe('RR7 â€” line endings never decide the check (a file crosses Windows â‡
     }
   });
 });
+
+describe('the ticket link names the server the report came from', () => {
+  it('a forged check link: the finding names the link as the reader sees it (own server: its host)', async () => {
+    const { bundle, kp } = await buildRich();
+    const forged = forgeConsistently(bundle, b => { el(b, 'sv-ticket-2').data.checkUrl = 'https://evil.example/r/g1'; });
+    const own = await cli(forged, kp.publicKeyHex);
+    expect(own.code).toBe(1);
+    expect(own.out).toContain('The "Check on as.example" link points to "https://evil.example/r/g1", not https://as.example/r/g1.');
+  });
+});
+

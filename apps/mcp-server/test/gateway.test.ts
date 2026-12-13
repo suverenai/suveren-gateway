@@ -18,6 +18,8 @@ const TEST_SERVER_PATH = resolve(__dirname, 'fixtures/test-mcp-server.ts');
 
 let serverProcess: ChildProcess;
 const TEST_PROFILES_DIR = resolve(__dirname, '../.test-profiles');
+/** The MCP server does not start without an internal secret; every /internal call below sends it. */
+const INTERNAL_SECRET = 'gateway-test-internal-secret';
 
 async function waitForServer(url: string, timeoutMs = 10000): Promise<void> {
   const start = Date.now();
@@ -36,19 +38,19 @@ async function waitForServer(url: string, timeoutMs = 10000): Promise<void> {
 async function post(path: string, body: unknown) {
   const res = await fetch(`${BASE_URL}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': INTERNAL_SECRET },
     body: JSON.stringify(body),
   });
   return { status: res.status, data: await res.json() };
 }
 
 async function get(path: string) {
-  const res = await fetch(`${BASE_URL}${path}`);
+  const res = await fetch(`${BASE_URL}${path}`, { headers: { 'X-Internal-Secret': INTERNAL_SECRET } });
   return { status: res.status, data: await res.json() };
 }
 
 async function del(path: string) {
-  const res = await fetch(`${BASE_URL}${path}`, { method: 'DELETE' });
+  const res = await fetch(`${BASE_URL}${path}`, { method: 'DELETE', headers: { 'X-Internal-Secret': INTERNAL_SECRET } });
   return { status: res.status, data: await res.json() };
 }
 
@@ -112,12 +114,9 @@ describe('MCP Gateway', () => {
         SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1',
         // This suite adds its own fixture connector, which the gateway otherwise refuses (it runs only shipped manifests).
         SUVEREN_ALLOW_CUSTOM_CONNECTORS: '1',
-        // This suite calls /internal/* without an X-Internal-Secret header, so
-        // the guard must be off. It only engages for a NON-EMPTY secret — and
-        // env is inherited, so an ambient SUVEREN_INTERNAL_SECRET (CI sets one
-        // for the bundle smoke; a shell may export one) would otherwise turn
-        // every call into a 403 that looks like a gateway bug.
-        SUVEREN_INTERNAL_SECRET: '',
+        // Set explicitly (env is inherited, and an ambient value would differ from the one the helpers send).
+        SUVEREN_INTERNAL_SECRET: INTERNAL_SECRET,
+        SUVEREN_INTERNAL_SECRET_FD: '',
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     });

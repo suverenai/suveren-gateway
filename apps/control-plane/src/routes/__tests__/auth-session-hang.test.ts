@@ -206,6 +206,7 @@ afterEach(async () => {
 describe('POST /auth/login — a dead/zombie connection to the Authority Server must never hang sign-in forever', () => {
   it(
     'times out and answers 502 as_unreachable instead of hanging — reproduces the 2026-10-02 incident',
+    { timeout: 20_000 },
     async () => {
       const kp = realEd25519Keypair();
       process.env.NODE_EXTRA_CA_CERTS = certFile;
@@ -241,7 +242,6 @@ describe('POST /auth/login — a dead/zombie connection to the Authority Server 
       const body = await res.json() as { error?: string; message?: string };
       expect(body.error).toBe('as_unreachable');
     },
-    { timeout: 20_000 },
   );
 });
 

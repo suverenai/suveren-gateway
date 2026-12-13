@@ -10,11 +10,21 @@
  * with it. Nothing is ever deleted. Kept in place: the install settings, process id and log files, the connectors'
  * install folder, and earlier `reset-*` folders.
  */
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const RESET_MARKER = 'reset-pending.json';
-const STAY = new Set(['config.json', 'gateway.pid', 'gateway.log', 'integrations', 'install-method.json', RESET_MARKER]);
+
+/**
+ * The gateway's settings file. It stays with the gateway on every reset, the page's (below) and the terminal's
+ * (`suveren-gateway reset-data`, see keepSettingsAfterMove), because it says which Authority Server this gateway talks
+ * to and how it reaches it (asUrl, caFile, proxyUrl, pinTls, pinTlsExpectedFingerprint) and how this install runs
+ * (simulation, deviceKeys). None of that is the person's data. The vault, mandates, logins and tickets are; a reset moves
+ * them aside, together with the server key recorded at sign-in (as-pairing.json), which the next sign-in records again.
+ * Without this file the gateway would quietly fall back to the default Authority Server after a reset.
+ */
+export const SETTINGS_FILE = 'config.json';
+const STAY = new Set([SETTINGS_FILE, 'gateway.pid', 'gateway.log', 'integrations', 'install-method.json', RESET_MARKER]);
 
 export function writeResetMarker(dataDir, now = () => new Date()) {
   writeFileSync(join(dataDir, RESET_MARKER), JSON.stringify({ at: now().toISOString() }), { mode: 0o600 });
@@ -55,4 +65,21 @@ export function applyPendingReset(dataDir, { rename = renameSync, now = () => ne
   rmSync(marker, { force: true });
   log(`[suveren-gateway] The data was moved aside to ${target}; starting empty.`);
   return { moved: true, to: target };
+}
+
+/**
+ * The terminal reset moves the WHOLE data folder to `movedDir`. This puts a copy of the settings file (SETTINGS_FILE)
+ * back into a new, empty `dataDir`, so the gateway keeps its Authority Server. The moved folder keeps its own copy, so
+ * nothing is lost. Copied as it is, byte for byte: a hand-broken file stays broken, and the gateway then refuses to start
+ * with its own message instead of using the default server. Returns whether there was a settings file to keep.
+ * `copy` is a parameter only so a test can make the copy fail.
+ */
+export function keepSettingsAfterMove(movedDir, dataDir, { copy = copyFileSync } = {}) {
+  const from = join(movedDir, SETTINGS_FILE);
+  if (!existsSync(from)) return false;
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const to = join(dataDir, SETTINGS_FILE);
+  copy(from, to, constants.COPYFILE_EXCL);
+  chmodSync(to, 0o600);
+  return true;
 }

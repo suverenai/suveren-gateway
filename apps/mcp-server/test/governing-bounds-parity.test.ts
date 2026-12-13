@@ -48,19 +48,10 @@ function isKnown(actionType: string | undefined): actionType is string {
   return !!actionType && actionType !== 'unknown';
 }
 
-function asSelectBound(fieldName: string, fieldDef: BoundSelectionField, actionType: string | undefined): { applies: boolean } {
-  if (fieldDef.appliesTo) {
-    if (!isKnown(actionType)) return { applies: true };
-    return { applies: fieldDef.appliesTo.includes(actionType) };
-  }
-  if (fieldDef.boundType?.kind !== 'cumulative_count' || !isKnown(actionType)) {
-    return { applies: true };
-  }
-  const prefix = fieldName.replace(/_(?:daily|monthly|weekly)_max$/, '');
-  const namedForAnAction = prefix !== fieldName;
-  const matches = prefix === actionType || prefix.startsWith('transaction');
-  if (namedForAnAction && !matches) return { applies: false };
-  return { applies: true };
+function asSelectBound(fieldDef: BoundSelectionField, actionType: string | undefined): { applies: boolean } {
+  if (!fieldDef.appliesTo) return { applies: true };
+  if (!isKnown(actionType)) return { applies: true };
+  return { applies: fieldDef.appliesTo.includes(actionType) };
 }
 
 type Field = { boundType?: { kind: string; requiredFor?: string[] }; appliesTo?: string[] };
@@ -75,7 +66,7 @@ function asIsUngovernedActionType(profile: AgentProfile, actionType: string): bo
     switch (bt.kind) {
       case 'cumulative_count':
       case 'cumulative_sum':
-        if (asSelectBound(name, def, actionType).applies) return false;
+        if (asSelectBound(def, actionType).applies) return false;
         break;
       case 'per_transaction':
         if (bt.requiredFor?.includes(actionType)) return false;
@@ -131,11 +122,11 @@ const CASES: Array<[string, Record<string, unknown>, string, boolean]> = [
   ['pt-req', { value_max: n({ kind: 'per_transaction', of: 'value', requiredFor: ['book'] }) }, 'book', true],
   ['pt-req', {}, 'remove', false],
   ['pt-none', { value_max: n({ kind: 'per_transaction', of: 'value' }) }, 'book', false],
-  // Count bounds: appliesTo, the name prefix, transaction_*, and no prefix at all.
+  // Count bounds: appliesTo, or every type when absent — whatever the bound is called.
   ['count-applies', { x_daily_max: n({ kind: 'cumulative_count', window: 'daily' }, ['remove']) }, 'remove', true],
   ['count-applies', {}, 'book', false],
-  ['count-prefix', { remove_daily_max: n({ kind: 'cumulative_count', window: 'daily' }) }, 'remove', true],
-  ['count-prefix', {}, 'book', false],
+  ['count-named', { remove_daily_max: n({ kind: 'cumulative_count', window: 'daily' }) }, 'remove', true],
+  ['count-named', {}, 'book', true],
   ['count-transaction', { transaction_count_daily_max: n({ kind: 'cumulative_count', window: 'daily' }) }, 'book', true],
   ['count-plain', { calls_max: n({ kind: 'cumulative_count', window: 'daily' }) }, 'book', true],
   // Sum bounds: appliesTo, or every type when absent.

@@ -11,7 +11,7 @@
  */
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { join } from 'node:path';
-import { registerProfile, clearProfiles, getAllProfiles, boundActionTypes, type AgentProfile } from '@hap/core';
+import { registerProfile, clearProfiles, getAllProfiles, type AgentProfile } from '@hap/core';
 import {
   atLeastOneGroups, boundGovernsActions, unmetForMandate, unmetForAction,
   atLeastOneBuildRefusal, atLeastOneExecutionRefusal,
@@ -189,7 +189,16 @@ describe('scope-rules: building a mandate', () => {
 
 });
 
-describe('scope-rules reads which actions a bound governs exactly as hap-core does', () => {
+describe('scope-rules reads which actions a bound governs from appliesTo only', () => {
+  it('never from the field name: a bound without appliesTo governs every action type', () => {
+    const count = { boundType: { kind: 'cumulative_count', window: 'daily' } };
+    for (const name of ['delete_daily_max', 'booking_daily_max', 'post_monthly_max', 'transaction_count_daily_max', 'calls']) {
+      expect(boundGovernsActions(name, count), name).toBeUndefined();
+    }
+    expect(boundGovernsActions('delete_daily_max', { ...count, appliesTo: ['write'] })).toEqual(['write']);
+    expect(boundGovernsActions('amount_daily_max', { boundType: { kind: 'cumulative_sum', of: 'amount', window: 'daily' } })).toBeUndefined();
+  });
+
   it('for every bound of every shipped profile', () => {
     clearProfiles();
     loadProfiles(process.env.SUVEREN_PROFILES_DIR ?? join(import.meta.dirname, '..', '..', '..', '..', 'hap-profiles'));
@@ -198,7 +207,8 @@ describe('scope-rules reads which actions a bound governs exactly as hap-core do
     let n = 0;
     for (const p of all) {
       for (const [name, def] of Object.entries(p.boundsSchema?.fields ?? {})) {
-        expect(boundGovernsActions(name, def), `${p.id} ${name}`).toEqual(boundActionTypes(name, def));
+        const declared = (def as { appliesTo?: unknown }).appliesTo;
+        expect(boundGovernsActions(name, def), `${p.id} ${name}`).toEqual(Array.isArray(declared) ? declared : undefined);
         n++;
       }
     }

@@ -424,7 +424,10 @@ export class SPClient {
     const res = await this.fetch('/api/groups');
     if (!res.ok) throw new Error(`SP groups request failed: ${res.status}`);
     const data = await res.json() as { groups?: Array<{ id?: string; isPersonal?: boolean }> };
-    const personal = (data.groups ?? []).find(g => g.isPersonal);
+    // null must mean "the account has no Personal workspace" (a team-only Authority Server), never "could not tell":
+    // an answer without a `groups` list is not an answer.
+    if (!Array.isArray(data.groups)) throw new Error('SP groups answer has no groups list');
+    const personal = data.groups.find(g => g.isPersonal);
     return personal?.id ?? null;
   }
 

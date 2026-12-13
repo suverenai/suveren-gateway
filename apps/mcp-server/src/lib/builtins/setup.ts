@@ -50,6 +50,7 @@ import type { IntegrationManager } from '../integration-manager';
 import { readSwitchGate } from './read-switch';
 import { classifyEnumSwitches, type BoundsSchemaLike } from '../read-gate';
 import { newestProfileOf } from '../guidance-runtime';
+import { asHostOf, asHostText } from '../../../../../bundle/lib/as-host-words.mjs';
 
 /**
  * A proposal that leaves out the target profile's read switch (the enum bound of exactly
@@ -473,6 +474,15 @@ async function prepareChange(deps: BuiltinDeps, args: Record<string, unknown>): 
   return { args: { ...args, profile: read.short, mode: check.mode, change: check.diff, ...(read.old.title ? { mandate_title: read.old.title } : {}) } };
 }
 
+/** True only when the Authority Server answered that this account has no Personal workspace; any failure ⇒ false. */
+async function hasNoPersonalWorkspace(state: BuiltinDeps['state']): Promise<boolean> {
+  try {
+    return (await state.spClient.getPersonalGroupId()) === null;
+  } catch {
+    return false;
+  }
+}
+
 export function setupBuiltin(deps: BuiltinDeps): BuiltinIntegration {
   // The setup guides' read gate: the read switch Setup's own profile declares.
   const readGate = readSwitchGate(DELEGATION_PROFILE);
@@ -623,7 +633,7 @@ export function setupBuiltin(deps: BuiltinDeps): BuiltinIntegration {
         description:
           'Propose a new mandate for the person running this gateway — the authority another tool needs (e.g. ' +
           'sales quotes up to a value). Always goes to the person\'s current workspace (their team, or Personal ' +
-          'if they are not in one) — there is no way to name a different one. A person approves or rejects the ' +
+          'where the account has one) — there is no way to name a different one. A person approves or rejects the ' +
           'proposal; only after approval is the mandate created, exactly as if they had signed it on the mandate ' +
           'screen. Checked against the profile before the proposal: unknown limits, a mode the profile does not ' +
           'allow, or a team where the person may not give this mandate are refused at once. Outside simulation ' +
@@ -684,7 +694,7 @@ export function setupBuiltin(deps: BuiltinDeps): BuiltinIntegration {
             // The change happened: the new mandate is in place and the old one is no
             // longer used on this gateway. Only its revoke at the Authority Server is
             // still open, and the gateway retries it — not a failed action.
-            return builtinText(changeRevokePendingText(r.authorizationId!, read.old.authorizationId, r.revokeError));
+            return builtinText(changeRevokePendingText(r.authorizationId!, read.old.authorizationId, r.revokeError, deps.state?.spClient?.url));
           }
           if (r.revokeError) {
             return {
@@ -732,7 +742,9 @@ export function setupBuiltin(deps: BuiltinDeps): BuiltinIntegration {
           // `validate` already runs, rather than echoing back anything the
           // AI said (there is nothing left to echo — the field is gone).
           const check = await controlPlaneMandate(true, mandateRequest(args));
-          const workspace = check.ok && check.groupName ? check.groupName : 'Personal';
+          // The check could not name the workspace: "Personal" (as always) unless the account has no Personal
+          // workspace (a team-only Authority Server), where that would be wrong.
+          const workspace = check.ok && check.groupName ? check.groupName : (await hasNoPersonalWorkspace(deps.state)) ? 'not checked' : 'Personal';
           const mode = typeof args.mode === 'string' ? args.mode : '';
           const structured = {
             proposal: `New mandate · ${displayName}`,
@@ -798,10 +810,10 @@ function mandateRequest(args: Record<string, unknown>): Record<string, unknown> 
  * ends it there by itself (approved wording, maintainer 2026-11-20). The id pair
  * and the reason follow for the AI's own record. Exported for its test.
  */
-export function changeRevokePendingText(newId: string, oldId: string, revokeError: string): string {
+export function changeRevokePendingText(newId: string, oldId: string, revokeError: string, asUrl?: string): string {
   return (
     'The change is in place. The old mandate is no longer used on this computer. ' +
-    'It will be ended on suveren.ai as soon as possible.' +
+    asHostText('It will be ended on suveren.ai as soon as possible.', asHostOf(asUrl)) +
     ` (New mandate ${newId}, old mandate ${oldId}; ending it there did not go through yet: ${revokeError})`
   );
 }

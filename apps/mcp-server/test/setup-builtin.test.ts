@@ -120,7 +120,7 @@ function subsetCheck(field: string, ctx: Record<string, string | number>, execut
   return disallowed.length > 0 ? { code: 'BOUND_EXCEEDED', field, bound, actual } : null;
 }
 
-function setup(auths: EnrichedAuthorization[] = [AUTH]) {
+function setup(auths: EnrichedAuthorization[] = [AUTH], personalGroupId?: () => Promise<string | null>) {
   const kp = testReceiptKeypair();
   const postReceipt = vi.fn().mockImplementation(async (req: Record<string, any>) => ({
     receipt: makeSignedReceipt(kp, {
@@ -134,7 +134,7 @@ function setup(auths: EnrichedAuthorization[] = [AUTH]) {
   const denialLog = { record: vi.fn() };
   const state = {
     getEnrichedAuthorizations: () => auths,
-    spClient: { postReceipt, submitProposal, isUnlocked: () => true },
+    spClient: { postReceipt, submitProposal, isUnlocked: () => true, ...(personalGroupId ? { getPersonalGroupId: personalGroupId } : {}) },
     cache: { invalidate: vi.fn(), getPublicKey: async () => kp.publicKeyHex, getTrustedIssuer: async () => kp.issuer, getAllAuthorizations: () => auths },
     gatekeeper: {
       verifyExecution: vi.fn().mockImplementation(async (_path: string, execution: Record<string, string | number>, override?: { context?: Record<string, string | number> }) => {
@@ -522,6 +522,18 @@ describe('setup__describe_mandate_proposal (AU3 internal preview — DL1 Interfa
     // No stubControlPlane — the real fetch runs and fails (nothing is
     // listening), exactly like a genuinely unreachable control plane.
     const { im } = setup([AUTH_04]);
+    const result = await im.callTool('setup', 'describe_mandate_proposal', MANDATE_ARGS);
+    expect(result.structuredContent!.workspace).toBe('Personal');
+  });
+
+  it('team only: with no Personal workspace on the Authority Server, an unchecked workspace reads "not checked"', async () => {
+    const { im } = setup([AUTH_04], async () => null);
+    const result = await im.callTool('setup', 'describe_mandate_proposal', MANDATE_ARGS);
+    expect(result.structuredContent!.workspace).toBe('not checked');
+  });
+
+  it('hosted twin: with a Personal workspace an unchecked workspace still reads "Personal"', async () => {
+    const { im } = setup([AUTH_04], async () => 'g_personal');
     const result = await im.callTool('setup', 'describe_mandate_proposal', MANDATE_ARGS);
     expect(result.structuredContent!.workspace).toBe('Personal');
   });

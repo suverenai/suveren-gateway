@@ -14,7 +14,8 @@
  * Used by mandate-brief (compact) and list-authorizations (full detail).
  */
 
-import { boundActionTypes, type AgentProfile, type ProfileBoundsField, type CumulativeWindow } from '@hap/core';
+import { type AgentProfile, type ProfileBoundsField, type CumulativeWindow } from '@hap/core';
+import { boundGovernsActions } from '@hap/core/scope-rules';
 import type { ExecutionLog } from './execution-log';
 import type { EnrichedAuthorization } from './shared-state';
 
@@ -86,7 +87,7 @@ export function getConsumptionState(
       cumulativeField,
       bt.window,
       now,
-      boundActionTypes(fieldName, fieldDef),
+      boundGovernsActions(fieldName, fieldDef),
     );
 
     const unit = (fieldDef as { unit?: unknown }).unit;
