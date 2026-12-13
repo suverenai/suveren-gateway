@@ -15,6 +15,14 @@ describe('asInUseLine', () => {
     for (const l of lines) expect(l).toMatch(/^Authority Server: https:\/\/as\.example-company\.com \(.+\)$/);
   });
 
+  it('has the approved words (2026-12-13)', () => {
+    const url = 'https://as.example-company.com';
+    expect(asInUseLine(url, 'policy')).toBe(`Authority Server: ${url} (set by IT)`);
+    expect(asInUseLine(url, 'env')).toBe(`Authority Server: ${url} (from SUVEREN_AS_URL)`);
+    expect(asInUseLine(url, 'saved')).toBe(`Authority Server: ${url} (saved on this computer)`);
+    expect(asInUseLine(url, 'install')).toBe(`Authority Server: ${url} (set by the installer)`);
+  });
+
   it('no address: no line (the start prints its own hint)', () => {
     expect(asInUseLine(undefined, 'none')).toBeNull();
     expect(asInUseLine('', 'none')).toBeNull();
