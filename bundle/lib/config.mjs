@@ -43,7 +43,7 @@ export function testServerStartNote(url) {
   return isTestServerAsUrl(url) ? TEST_SERVER_START_NOTE : null;
 }
 
-/** How `config get` names an Authority Server address: Suveren's test server says it is one. */
+/** How `config get` names an Authority Server address: Suveren's test server says it is one (approved 2026-12-13). */
 export function describeAsUrl(url) {
   return isTestServerAsUrl(url) ? `${url} (Suveren's test server, for testing only)` : url;
 }
