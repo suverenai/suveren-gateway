@@ -9,7 +9,7 @@
  * adds visual weight for someone who never hits the multi-device / lost-data
  * gap it explains.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { spClient } from '../lib/sp-client';
 import { useVisiblePolling } from '@suveren/approval-card/hooks/useVisiblePolling';
 
@@ -21,11 +21,19 @@ interface SkippedCommitment {
 
 export function SkippedCommitmentsCard() {
   const [skipped, setSkipped] = useState<SkippedCommitment[]>([]);
+  const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (retry.current) clearTimeout(retry.current); }, []);
 
   const refresh = async () => {
     try {
-      const { skipped: list } = await spClient.getSkippedCommitments();
-      setSkipped(list);
+      const r = await spClient.getSkippedCommitments();
+      if ('notYet' in r) {
+        // Just after an unlock the gateway is still connecting to the Authority Server: the answer is not known yet.
+        // Nothing is shown for it (no old list, no empty one claimed as current); ask again when the gateway says.
+        if (!retry.current) retry.current = setTimeout(() => { retry.current = null; void refresh(); }, r.notYet * 1000);
+        return;
+      }
+      setSkipped(r.skipped);
     } catch {
       // Best-effort — a failed background check must not show a false
       // "nothing skipped" or interrupt the rest of the dashboard.

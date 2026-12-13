@@ -61,7 +61,7 @@ import { requireAllowedHost } from './middleware/host-guard';
 import { refuseAmbiguousPath, isApiPath } from './middleware/request-path';
 import { OAuthStateStore } from './lib/oauth-state';
 import { mcpPublicPort } from './lib/mcp-public-port';
-import { getToolFacts, getToolDisplay, mcpRekeyClient, pushGateContent, pushServiceCredentials, setInternalSecret, getManifests, getGateContent, getEnrichedAuthorizations, getSkippedCommitments, getMyPendingProposals, MCP_BASE, runCommittedProposals, setLiveStatus, resyncGates, setReadPolicy, configure as configureMcp, unconfigureSession, replaceIntegration, startPendingIntegrations, getProposalFacts, getHeldBack, getSignedMandate, recordReplacedMandate, listReplacedMandates, noteReplacedRevokeAttempt, clearReplacedMandate } from './lib/mcp-bridge';
+import { getToolFacts, getToolDisplay, mcpRekeyClient, pushGateContent, pushServiceCredentials, setInternalSecret, getManifests, getGateContent, getEnrichedAuthorizations, getSkippedCommitments, McpAnswerError, getMyPendingProposals, MCP_BASE, runCommittedProposals, setLiveStatus, resyncGates, setReadPolicy, configure as configureMcp, unconfigureSession, replaceIntegration, startPendingIntegrations, getProposalFacts, getHeldBack, getSignedMandate, recordReplacedMandate, listReplacedMandates, noteReplacedRevokeAttempt, clearReplacedMandate } from './lib/mcp-bridge';
 import { createEstablish } from './lib/device-session-establish';
 import { createSignInSweep } from './lib/device-signin-sweep';
 import { createAsKeyCheck, asPinning } from './lib/device-as-trust';
@@ -1013,8 +1013,15 @@ app.get('/skipped-commitments', authGuard, async (_req: Request, res: Response) 
     const data = await getSkippedCommitments();
     res.json(data);
   } catch (err) {
-    console.error('[Control Plane] Skipped-commitments retrieval error:', err);
-    res.status(500).json({ error: 'Failed to fetch skipped commitments from MCP server' });
+    // Right after an unlock the MCP server has no Authority Server session for a moment: "not yet", passed on as it is
+    // (503 + Retry-After), so the page asks again shortly. Not an error of this gateway, and never an empty list.
+    if (err instanceof McpAnswerError && err.status === 503 && err.code === 'as_session_pending') {
+      res.setHeader('Retry-After', err.retryAfter && /^\d{1,3}$/.test(err.retryAfter) ? err.retryAfter : '2');
+      res.status(503).json({ error: 'Not connected to the Authority Server yet.', code: 'as_session_pending' });
+      return;
+    }
+    console.error('[Control Plane] Skipped-commitments retrieval error:', err instanceof Error ? err.message : err);
+    res.status(502).json({ error: 'Failed to fetch skipped commitments from MCP server', code: 'mcp_answer_failed' });
   }
 });
 

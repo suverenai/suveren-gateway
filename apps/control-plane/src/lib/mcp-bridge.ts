@@ -498,8 +498,19 @@ export async function getSkippedCommitments(): Promise<unknown> {
   const res = await fetch(`${MCP_BASE}/internal/skipped-commitments`, {
     headers: internalHeaders(),
   });
-  if (!res.ok) throw new Error('Failed to fetch skipped commitments');
+  if (!res.ok) {
+    const body = await res.json().catch(() => null) as { code?: unknown } | null;
+    throw new McpAnswerError(res.status, typeof body?.code === 'string' ? body.code : undefined, res.headers.get('retry-after') ?? undefined);
+  }
   return res.json();
+}
+
+/** The MCP server answered, but not with 2xx: its status and code, so a route can pass "not yet" on as "not yet". */
+export class McpAnswerError extends Error {
+  constructor(readonly status: number, readonly code?: string, readonly retryAfter?: string) {
+    super(`MCP server answered ${status}${code ? ` (${code})` : ''}`);
+    this.name = 'McpAnswerError';
+  }
 }
 
 /**
