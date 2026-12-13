@@ -7,6 +7,11 @@
  * autostart-templates.d.mts for the established precedent).
  */
 
+export declare function isTestServerAsUrl(url: string | undefined | null): boolean;
+export declare const TEST_SERVER_START_NOTE: string;
+export declare function testServerStartNote(url: string | undefined | null): string | null;
+export declare function describeAsUrl(url: string): string;
+
 export interface SavedConfig {
   asUrl?: string;
   caFile?: string;

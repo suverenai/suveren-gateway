@@ -149,6 +149,9 @@ For laptops managed by a company's IT: no admin rights, no Node.js and no access
 
 Open *Suveren Gateway* from the Start menu. It opens the gateway page with your setup code already filled in. The MCP server is at `http://localhost:3430`. The Authority Server's address: IT presets it (policy `AsUrl`), or it is given at install, `msiexec /i suveren-gateway.msi AS_URL=https://<your Authority Server>`, or in the "Gateway settings" page of a double-click install. There is no default. Other ports or another data folder: `msiexec /i suveren-gateway.msi PORT=3500 MCP_PORT=3530 DATA_DIR="D:\Suveren"`, or the same settings page — see the [IT guide](docs/windows-it-guide.md#authority-server-port-and-data-folder).
 
+<!-- DRAFT wording (merge of #269 into #286): the old sentence said the gateway uses suveren.ai by default, which is no longer true. Needs the owner's ok. -->
+Suveren's test server, suveren.ai, is for testing only. For real work, your company runs its own Authority Server and sets its address: `suveren-gateway config set as-url <url>`.
+
 ### First run
 
 On a new install (npm or the Windows installer) the page leads you through the set-up, once per computer. It needs the address of your Authority Server first: until one is set, the page only says how to set it (`suveren-gateway config set as-url <address>`, then `suveren-gateway restart`), and the gateway signs nothing in.

@@ -22,6 +22,7 @@ import {
   pairingCommitment, randomBytes, verifyChain, b64uDecode, b64uEncode,
   type ChainEntry, type ChainState, type PairingQr,
 } from '@hap/core/device-keys';
+import { sameAsOrigin } from './same-origin';
 import { entryInChain } from '@suveren/pairing';
 import { Driver } from './driver';
 import type { DeviceKeyStore } from './key-store';
@@ -124,7 +125,7 @@ export class JoinDriver extends Driver<JoinState> {
       }
       // A phone that scans a QR shown by a NEW computer is the admitter's job, not a join.
       if (qr.shown_by !== 'admitter') return this.setScanError('qr_wrong_kind');
-      if (qr.as_url !== d.asUrl) return this.setScanError('qr_other_server');
+      if (!sameAsOrigin(qr.as_url, d.asUrl)) return this.setScanError('qr_other_server');
       const key = await proveAsKey(d.transport, qr.as_key, d.now);
       if (!key.ok) return this.setScanError(key.code);
 

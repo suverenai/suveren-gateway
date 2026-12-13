@@ -64,8 +64,9 @@ describe('lockedNotice', () => {
   });
 
   it('with device keys off, the API key text, whatever the vault has', () => {
-    expect(lockedNotice(undefined, 'restart', {}, true)).toMatch(/enter your Suveren API key/);
-    expect(lockedNotice(undefined, 'restart', {}, false)).toMatch(/enter your Suveren API key/);
+    const hosted = { asUrl: 'https://www.suveren.ai' };
+    expect(lockedNotice(undefined, 'restart', {}, true, hosted)).toMatch(/enter your Suveren API key/);
+    expect(lockedNotice(undefined, 'restart', {}, false, hosted)).toMatch(/enter your Suveren API key/);
   });
 
   it('honours a non-default control-plane port', () => {

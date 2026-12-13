@@ -37,6 +37,7 @@ import { UNDISCLOSED_OWNER_LABEL, formatOwnerLabel, withDrawingZone } from './fo
 import type { ExportBundle } from './export-types';
 import type { VerifiedElement } from './types';
 import type { ArchivedAuthorization } from '../receipt-archive';
+import { asHostOf, asHostText } from '../../../../../bundle/lib/as-host-words.mjs';
 
 export type FieldSource = 'signed' | 'recomputed' | 'archive' | 'database';
 
@@ -306,7 +307,7 @@ function checkTicketBox(ctx: DrawnCheckContext, att: Attestations, el: VerifiedE
   }
   const expectedUrl = `${ctx.bundle.authorityServer.url.replace(/\/+$/, '')}/r/${String(r.id ?? '')}`;
   if (d.checkUrl !== undefined && d.checkUrl !== expectedUrl) {
-    box.mismatches.push(`The "Check on suveren.ai" link points to ${JSON.stringify(d.checkUrl)}, not ${expectedUrl}.`);
+    box.mismatches.push(`${asHostText('The "Check on suveren.ai" link', asHostOf(ctx.bundle.authorityServer.url))} points to ${JSON.stringify(d.checkUrl)}, not ${expectedUrl}.`);
   }
   if (d.mandate) checkMandateFields(ctx, att, d.mandate as Data, r, box, 'mandate.');
   if (d.approval) {

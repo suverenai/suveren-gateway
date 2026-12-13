@@ -261,6 +261,16 @@ describe('spClient — join/create a team (an account is Personal OR in one team
     expect(result).toEqual({ group: null, membership: null, pendingRequest: { groupId: 'g1', groupName: 'Acme', requestedAt: 1 } });
   });
 
+  it('getMyTeam keeps the Authority Server\'s isAdmin, and reads it from createdBy when an older server omits it', async () => {
+    const membership = { groupId: 'g1', userId: 'u1', domains: ['u1'], joinedAt: 1, role: 'member' };
+    globalThis.fetch = vi.fn().mockResolvedValue(okJson({ group: { id: 'g1', name: 'A', createdBy: 'u2', isAdmin: true }, membership, pendingRequest: null })) as unknown as typeof fetch;
+    expect((await spClient.getMyTeam()).group?.isAdmin).toBe(true);
+    globalThis.fetch = vi.fn().mockResolvedValue(okJson({ group: { id: 'g1', name: 'A', createdBy: 'u1' }, membership, pendingRequest: null })) as unknown as typeof fetch;
+    expect((await spClient.getMyTeam()).group?.isAdmin).toBe(true);
+    globalThis.fetch = vi.fn().mockResolvedValue(okJson({ group: { id: 'g1', name: 'A', createdBy: 'u2' }, membership, pendingRequest: null })) as unknown as typeof fetch;
+    expect((await spClient.getMyTeam()).group?.isAdmin).toBe(false);
+  });
+
   it('getMyTeam defaults every field to null on a failed request rather than throwing', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue(new Response('', { status: 500 })) as unknown as typeof fetch;
     const result = await spClient.getMyTeam();

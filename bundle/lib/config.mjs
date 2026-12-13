@@ -21,6 +21,33 @@ import { readPolicy } from './policy.mjs';
 // "unconfigured" and refuses every Authority Server call (`as_not_configured`) until one is set — by IT policy
 // (`AsUrl`), the installer (MSI `AS_URL`), `start --as-url`, `config set as-url` or SUVEREN_AS_URL.
 
+/** The host of Suveren's test server (the hosted one). Not a default: a gateway uses it only when someone set it. */
+const TEST_SERVER_HOST = 'suveren.ai';
+
+/**
+ * Whether an Authority Server address is Suveren's test server: compared by origin (`https://` and the host, with or
+ * without its `www.`), so a company's own server, another port or `http://` never counts.
+ */
+export function isTestServerAsUrl(url) {
+  if (!url) return false;
+  let origin;
+  try { origin = new URL(url).origin; } catch { return false; }
+  return origin === `https://${TEST_SERVER_HOST}` || origin === `https://www.${TEST_SERVER_HOST}`;
+}
+
+/** Printed by `start` while the gateway uses Suveren's test server (approved 2026-12-10, B3). Never sent to the AI. */
+export const TEST_SERVER_START_NOTE = "Note: this gateway uses Suveren's test server, for testing only. To use your own: suveren-gateway config set as-url <address>";
+
+/** The start note for this address, or null for any other Authority Server. */
+export function testServerStartNote(url) {
+  return isTestServerAsUrl(url) ? TEST_SERVER_START_NOTE : null;
+}
+
+/** How `config get` names an Authority Server address: Suveren's test server says it is one. */
+export function describeAsUrl(url) {
+  return isTestServerAsUrl(url) ? `${url} (Suveren's test server, for testing only)` : url;
+}
+
 function configPath(dataDir) {
   return join(dataDir, 'config.json');
 }
