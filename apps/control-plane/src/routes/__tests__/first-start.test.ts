@@ -7,7 +7,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { StubAs } from '../../__tests__/helpers/stub-as';
 import { bootGateway, call, sessionHeaders, sessionOf, tmpDir, type Reply } from '../../__tests__/helpers/device-rig';
-import { CLAIMED_MARKER, START_COOKIE, START_HEADER } from '../../lib/first-start';
+import { CLAIMED_MARKER, START_COOKIE, START_HEADER, RESUME_WINDOW_MS } from '../../lib/first-start';
+import { DeviceChainStore } from '../../lib/device-chain-store';
 
 const CLAIM = 'TEST1-CLAIM';
 process.env.SUVEREN_FIRST_START_CLAIM = CLAIM;
@@ -17,8 +18,8 @@ afterEach(async () => { for (const o of open.splice(0).reverse()) await o.close(
 
 const NEW_PW = 'a fresh unlock password';
 
-async function pristine(opts: { enabled?: boolean; dir?: string } = {}) {
-  const as = await new StubAs().listen();
+async function pristine(opts: { enabled?: boolean; dir?: string; asNow?: () => number } = {}) {
+  const as = await new StubAs(opts.asNow ? { now: opts.asNow } : {}).listen();
   as.connectAuthorizeRefuses = false; // the browser step of Connect works (the real AS's, signed in)
   open.push(as);
   const dir = opts.dir ?? tmpDir();
@@ -268,3 +269,59 @@ describe('B6: the code waits in an owner-only file for `suveren-gateway open`, a
     expect(firstStartFragment(w.dir)).toBe('');
   });
 });
+
+describe('Review fixes: the resume has a firm end, needs an empty vault, and what Connect left is cleared when it cannot be used', () => {
+  it('after the resume window the code stops working, its file goes, the earlier session is out, and the start begins anew with a new code', async () => {
+    const w = await pristine();
+    const first = await connected(w);
+    // A real gateway makes a random code; the fixed test code would come back as the new one.
+    delete process.env.SUVEREN_FIRST_START_CLAIM;
+    w.gw.clock.t += RESUME_WINDOW_MS / 1000 + 1;
+    // The old code: refused. The page that connected: out (no password on a dropped Connect).
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })).status).toBe(403);
+    expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: first.h, body: { password: NEW_PW } })).status).toBe(401);
+    expect(w.gw.vault.hasPassword()).toBe(false);
+    // Nothing was stored here: the gateway is unclaimed again, with a NEW code in the file (never the old one).
+    expect(existsSync(join(w.dir, CLAIMED_MARKER))).toBe(false);
+    const st = await call(w.gw.port, 'GET', '/auth/start/status');
+    expect(st.body).toEqual({ available: true, claimRequired: true });
+    const fresh = readFileSync(join(w.dir, 'first-start-claim'), 'utf8');
+    expect(fresh).toMatch(/^[0-9A-F]{5}-[0-9A-F]{5}$/);
+    expect(fresh).not.toBe(CLAIM);
+    process.env.SUVEREN_FIRST_START_CLAIM = CLAIM;
+  });
+
+  it('a vault that is not empty any more (an account key) is never offered as a resume', async () => {
+    const w = await pristine();
+    await connected(w);
+    await w.gw.vault.deriveAndSetKey('hap_account_key');
+    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false });
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })).status).toBe(409);
+  });
+
+  it('an enrolment code the Authority Server refuses as expired is cleared: set-up then begins at its own Connect', async () => {
+    let asT = Math.floor(Date.now() / 1000);
+    const w = await pristine({ asNow: () => asT });
+    const { h } = await connected(w);
+    const pw = await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } });
+    const page = sessionHeaders(sessionOf(pw));
+    const start = await call(w.gw.port, 'POST', '/auth/device/setup/start', { headers: page, body: {} });
+    asT += 16 * 60; // the Authority Server's clock passes the code's end; the gateway's does not
+    const fin = await call(w.gw.port, 'POST', '/auth/device/setup/finish', { headers: page, body: { setupId: start.body.setupId } });
+    expect(fin.status).toBe(409);
+    expect(fin.body).toMatchObject({ code: 'setup_refused', asCode: 'ENROLMENT_CODE_EXPIRED' });
+    expect((await call(w.gw.port, 'GET', '/auth/device/status', { headers: page })).body.preConnected).toBeUndefined();
+  });
+
+  it('a computer set up another way (pairing, recovery: a stored chain) clears what Connect left', async () => {
+    const w = await pristine();
+    const { h } = await connected(w);
+    const pw = await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } });
+    const page = sessionHeaders(sessionOf(pw));
+    expect((await call(w.gw.port, 'GET', '/auth/device/status', { headers: page })).body.preConnected).toBeDefined();
+    new DeviceChainStore(w.gw.vault).create({ v: 1, rootDid: 'did:key:z6MkTest', keyId: 'k'.repeat(43), head: { seq: 0, hash: `sha256:${'a'.repeat(64)}` }, asUrl: w.as.url, label: 'Mac', setUpAt: 1 } as never);
+    await call(w.gw.port, 'GET', '/auth/device/status', { headers: page });
+    expect(w.gw.vault.getSecretSlot('firstStartHandover')).toBeNull();
+  });
+});
+

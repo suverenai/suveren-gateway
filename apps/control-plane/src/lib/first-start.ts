@@ -22,6 +22,11 @@
  * process still holds the Connect (the signing key, the enrolment code), the same claim code opens ONE new start session,
  * which takes the Connect over and goes on to the password; the earlier start session is ended. The claim code is what
  * proves the person at this computer, exactly as for the first open: whatever can reach the port cannot read it.
+ * This lasts RESUME_WINDOW_MS after Connect, no longer. Then the Connect is dropped, its code stops working and its file is
+ * removed, and the gateway is unclaimed again: the start begins anew at Connect, with a new code.
+ *
+ * The code goes to the terminal only when stderr IS a terminal; a log file (a detached start, the login service) gets
+ * the line without it. `suveren-gateway open` and the shortcuts read it from the owner-only file.
  *
  * A restart after Connect and before the password loses what is in memory (the signing key, the enrolment code):
  * the gateway is claimed and the start access is gone for good, so the person signs in the ordinary way (account key)
@@ -51,6 +56,10 @@ export const CLAIM_FILE = 'first-start-claim';
 const HANDOVER_SLOT = 'firstStartHandover';
 /** An enrolment code this close to its end is treated as gone (the Authority Server's clock may run ahead). */
 const HANDOVER_MARGIN_MS = 30_000;
+/** How long after Connect a closed page may resume it with the claim code. Shorter than a start session's own limits. */
+export const RESUME_WINDOW_MS = 15 * 60_000;
+/** An Authority Server that names no end for the enrolment code: treated as this long (its own default is 10 minutes). */
+const HANDOVER_DEFAULT_TTL_S = 10 * 60;
 
 interface Handover { enrolmentCode: string; account: ConnectAccount; /** Epoch seconds, from the Authority Server; absent when it named none. */ expiresAt?: number }
 
@@ -65,6 +74,8 @@ interface StartConnect {
   expiresAt: number;
   used: boolean;
   status: 'waiting' | 'ready' | 'failed';
+  /** Epoch ms when Connect bound the gateway: the resume window starts here. */
+  readyAt?: number;
   failure?: { code: string; asCode?: string };
   result?: { enrolmentCode: string; account: ConnectedAccount; expiresAt?: number };
 }
@@ -77,6 +88,10 @@ export interface FirstStartDeps {
   now?: () => number;
   /** Tests: a session store with a controlled clock. */
   sessions?: PageSessions;
+  /** Does this computer have its chain (set up by any way: set-up, pairing, recovery)? Then a kept Connect is cleared. */
+  chainExists?: () => boolean;
+  /** Is the code shown on a terminal (stderr is a TTY)? Default: `process.stderr.isTTY`. */
+  terminal?: () => boolean;
 }
 
 const sha256Ascii = (s: string): Buffer => createHash('sha256').update(s, 'ascii').digest();
@@ -95,6 +110,7 @@ export class FirstStart {
   /** The one-time claim code: printed to the terminal where the gateway runs, asked by the page before a start session opens. */
   private claim: string | null = null;
   private claimMisses = 0;
+  private resumeTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly d: FirstStartDeps) {
     this.sessions = d.sessions ?? new PageSessions();
@@ -114,7 +130,11 @@ export class FirstStart {
     this.claimMisses = 0;
     this.writeClaimFile();
     if (named) return;
-    say(`Your gateway is ready to be set up. Run \`suveren-gateway open\`, or type this code on the page: ${this.claim}`);
+    // The code only on a terminal: stderr that is a file (a detached start, the login service) is a log, and the code is never logged.
+    const terminal = this.d.terminal ? this.d.terminal() : process.stderr.isTTY === true;
+    say(terminal
+      ? `Your gateway is ready to be set up. Run \`suveren-gateway open\`, or type this code on the page: ${this.claim}`
+      : 'Your gateway is ready to be set up. Run `suveren-gateway open`.');
   }
 
   /** Does the page's code match? Wrong answers are counted; after five the code is replaced and said again. */
@@ -156,11 +176,39 @@ export class FirstStart {
    */
   resumable(): boolean {
     const c = this.connect;
-    return this.claimed() && !this.d.vault.hasPassword() && !!this.signing && c?.status === 'ready' && !!c.result;
+    if (!(this.claimed() && !!this.signing && c?.status === 'ready' && !!c.result)) return false;
+    // Nothing stored yet: no password, no account key, no credential. Otherwise the password step would refuse anyway.
+    if (!this.d.vault.isPristine()) return false;
+    if (this.resumeEnded()) { this.endResume(); return false; }
+    return true;
+  }
+
+  private resumeEnded(): boolean {
+    const at = this.connect?.readyAt;
+    return at !== undefined && this.now() - at >= RESUME_WINDOW_MS;
+  }
+
+  /**
+   * The resume window is over and no password was set: the Connect is dropped (its key wiped), every start session ends,
+   * the code stops working and its file goes, and the gateway is unclaimed again (nothing was stored on this computer).
+   * A new code is made, as at a first start: the person begins again at Connect.
+   */
+  private endResume(): void {
+    if (this.resumeTimer) { clearTimeout(this.resumeTimer); this.resumeTimer = null; }
+    if (this.d.vault.hasPassword()) return;
+    this.connect = null;
+    this.signing?.privateSeed.fill(0);
+    this.signing = null;
+    this.flow.clear();
+    this.sessions.endAll();
+    this.claim = null;
+    this.removeClaimFile();
+    try { rmSync(this.markerPath(), { force: true }); } catch { /* claimed() stays true: no start access, as before */ }
+    this.announceClaim();
   }
 
   /** May a start session be opened now: a new one, or one that resumes the Connect? The route still asks for the claim code. */
-  openable(): boolean { return this.available() || this.resumable(); }
+  openable(): boolean { return this.resumable() || this.available(); } // resumable() first: a window that just ended makes the gateway available again
 
   /**
    * Open a start session (the route sets its cookie and hands the token to the page, and has checked the claim code).
@@ -194,7 +242,8 @@ export class FirstStart {
     const id = this.sessions.idOf(cookie);
     if (!id || !this.flow.has(id)) return null;
     if (this.available()) return id;
-    // Claimed: only the session that holds the claiming Connect goes on, and only until the password.
+    // Claimed: only the session that holds the claiming Connect goes on, only until the password and within the window.
+    if (this.resumeEnded()) { this.endResume(); return null; }
     return this.connect?.sessionId === id && !this.d.vault.hasPassword() ? id : null;
   }
 
@@ -250,9 +299,15 @@ export class FirstStart {
         && typeof a?.id === 'string' && a.id.length > 0 && typeof a.name === 'string' && typeof a.email === 'string') {
         this.writeMarker(a.id);
         c.status = 'ready';
+        c.readyAt = this.now();
+        if (this.resumeTimer) clearTimeout(this.resumeTimer);
+        // The window also ends with nobody asking: the code file must not outlive it.
+        this.resumeTimer = setTimeout(() => { this.resumeTimer = null; if (this.resumeEnded() || this.connect === c) this.endResume(); }, RESUME_WINDOW_MS);
+        this.resumeTimer.unref?.();
         c.result = {
           enrolmentCode: body.enrolment_code, account: { id: a.id, name: a.name, email: a.email },
-          ...(typeof body.expires_at === 'number' && Number.isFinite(body.expires_at) ? { expiresAt: body.expires_at } : {}),
+          // No end named by the Authority Server: a short fixed one, never "forever".
+          expiresAt: typeof body.expires_at === 'number' && Number.isFinite(body.expires_at) ? body.expires_at : Math.floor(this.now() / 1000) + HANDOVER_DEFAULT_TTL_S,
         };
       } else {
         c.status = 'failed';
@@ -293,6 +348,7 @@ export class FirstStart {
       throw new SetupRefusal(409, 'start_unavailable');
     }
     storeDeviceSigningKey(this.d.vault, this.signing);
+    if (this.resumeTimer) { clearTimeout(this.resumeTimer); this.resumeTimer = null; }
     const { enrolmentCode, account, expiresAt } = c.result;
     this.handover = { enrolmentCode, account: { name: account.name, email: account.email }, ...(expiresAt !== undefined ? { expiresAt } : {}) };
     // Sealed beside the signing key it is bound to: a page closed at the master code, a lock or a restart keeps it.
@@ -313,6 +369,8 @@ export class FirstStart {
    * is still valid. Read from memory, else from the vault (after a restart; only while it is unlocked).
    */
   pending(): { enrolmentCode: string; account: ConnectAccount } | null {
+    // Set up another way meanwhile (pairing, recovery): what Connect left is not needed any more.
+    if (this.d.chainExists?.()) { if (this.handover || this.hasHandoverSlot()) this.clear(); return null; }
     const h = this.handover ?? this.readHandover();
     if (!h) return null;
     if (h.expiresAt !== undefined && h.expiresAt * 1000 - HANDOVER_MARGIN_MS <= this.now()) { this.clear(); return null; }
@@ -324,6 +382,10 @@ export class FirstStart {
   clear(): void {
     this.handover = null;
     try { if (this.d.vault.isUnlocked() && this.d.vault.hasSecretSlot(HANDOVER_SLOT)) this.d.vault.setSecretSlot(HANDOVER_SLOT, null); } catch { /* locked: cleared on the next read */ }
+  }
+
+  private hasHandoverSlot(): boolean {
+    try { return this.d.vault.isUnlocked() && this.d.vault.hasSecretSlot(HANDOVER_SLOT) && this.d.vault.getSecretSlot(HANDOVER_SLOT) !== null; } catch { return false; }
   }
 
   private readHandover(): Handover | null {

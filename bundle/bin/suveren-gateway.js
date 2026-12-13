@@ -12,7 +12,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createConnection } from 'node:net';
-import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync, unlinkSync, statSync, renameSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, unlinkSync, statSync, renameSync } from 'node:fs';
 import { homedir, platform, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -25,6 +25,7 @@ import { readPairing as readAsPairing, recordTlsPin, formatFingerprint, normaliz
 import { unsupportedNodeReason } from '../lib/node-version.mjs';
 import { readPolicy, isPolicyLocked } from '../lib/policy.mjs';
 import { claimFragment } from '../lib/claim-fragment.mjs';
+import { openLogForAppend } from '../lib/log-file.mjs';
 import { keepSettingsAfterMove, SETTINGS_FILE } from '../lib/reset-pending.mjs';
 import { resolveInstallSettings, describeSource, installSettingsLocation, validatePort, validateDataDir, writeInstallSettings } from '../lib/install-settings.mjs';
 
@@ -344,7 +345,7 @@ async function start(args) {
   }
 
   if (detach) {
-    const out = openSync(LOG_FILE, 'a');
+    const out = openLogForAppend(DATA_DIR); // owner-only (0600)
     const child = spawn(process.execPath, [SERVER_ENTRY], {
       detached: true,
       stdio: ['ignore', out, out],

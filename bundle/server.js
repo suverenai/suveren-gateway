@@ -18,6 +18,7 @@ import { unsupportedNodeReason } from './lib/node-version.mjs';
 import { applyPendingReset } from './lib/reset-pending.mjs';
 import { resolveInstallSettings } from './lib/install-settings.mjs';
 import { childEnv } from './lib/child-env.mjs';
+import { tightenLogFile } from './lib/log-file.mjs';
 
 // Docker and the login service start this file directly, not through the CLI,
 // so it checks the Node version too (see lib/node-version.mjs).
@@ -96,6 +97,8 @@ const POLICY_REMOVED_ENV = IT_POLICY_SET
   : {};
 // A reset the person confirmed on the page waits as a marker: the data is moved aside now, before anything opens a file.
 applyPendingReset(DATA_DIR);
+// The log is owner-only, also when launchd or systemd made it (with the umask) before this process ran.
+tightenLogFile(DATA_DIR);
 
 // Device keys for this run (see resolveDeviceKeys in lib/config.mjs). A new gateway starts with them on; that
 // choice is saved now, before the vault file exists, so the next start keeps it.
