@@ -121,6 +121,8 @@ need to repeat them. The user can change them later with `suveren-gateway config
 set as-url|port|mcp-port|data-dir` (a saved `as-url` wins over the installer's). **Changing the data folder does not move existing
 data.** Uninstalling removes the saved values but never the data folder.
 
+On a computer that already ran an earlier version, the update keeps the server it used. To point it at another server, use the AsUrl policy or run `suveren-gateway config set as-url <address>`. The installer's AS_URL field does not change it.
+
 To lock them so the user cannot change them, use the `AsUrl`, `Port`, `McpPort`
 and `DataDir` policy keys instead (§5).
 
