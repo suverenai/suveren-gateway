@@ -319,6 +319,8 @@ for the full command reference.
 
 Protocol specification: [humanagencyprotocol.org](https://humanagencyprotocol.org)
 
+The software comes under its open-source licence, as it is. Your IT tests it and decides when it goes live.
+
 ## License
 
 Apache-2.0 — see [LICENSE](LICENSE).
