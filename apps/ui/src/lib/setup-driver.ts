@@ -15,8 +15,11 @@ import { PW, T, textForCode } from './device-texts';
 export type SetupState =
   /** Before the set-up has begun (or after a cancel): the gateway is asked to begin it. */
   | { step: 'start'; busy: boolean; error?: string; /** A computer without Touch ID: the person types the unlock password first; nothing begins before it. */ needsPassword?: boolean; /** An Apple silicon Mac without Touch ID right now: the person first chooses the unlock password; nothing begins before. */ offerPasswordChoice?: boolean }
-  /** A set-up was started earlier and its master code is gone (shown once): it can only be cancelled. */
-  | { step: 'stuck'; busy: boolean; error?: string }
+  /**
+   * A set-up was started earlier and its master code is gone (shown once): it can only be cancelled. `restart`: the
+   * account is already connected (DEC-93, the page was closed at the master code), so one press cancels it and shows a new code.
+   */
+  | { step: 'stuck'; busy: boolean; error?: string; restart?: boolean }
   | { step: 'connect'; busy: boolean; error?: string; setupId: string }
   | { step: 'waiting'; setupId: string; error?: string }
   /** The master code, "I have written it down" and the keep-your-AI-away notice on one screen; finish needs the tick. */
@@ -62,8 +65,13 @@ export class SetupDriver extends Driver<SetupState> {
   /** Mount: a set-up the gateway still holds from before (its code is not recoverable). */
   async resume(): Promise<void> {
     const s = await this.d.client.status();
-    if (s.ok && s.data.setupPending) { this.set({ step: 'stuck', busy: false, error: T.setupUnfinished }); return; }
     if (s.ok) this.preConnected = s.data.preConnected;
+    if (s.ok && s.data.setupPending) {
+      // The page was closed at the master code after the start access: the account is connected, only the code is lost.
+      if (this.preConnected) { this.set({ step: 'stuck', busy: false, restart: true }); return; }
+      this.set({ step: 'stuck', busy: false, error: T.setupUnfinished });
+      return;
+    }
     // Nothing started: begin at once, so the first thing the person sees is Connect (DEC-91).
     if (s.ok && !s.data.setUp) {
       // A computer whose check is the unlock password: ask for it first, begin once it is typed (never on mount).
@@ -157,6 +165,40 @@ export class SetupDriver extends Driver<SetupState> {
     }
     this.code = null;
     this.set({ step: 'start', busy: false, ...(this.d.passwordCheck?.() ? { needsPassword: true } : {}) });
+  }
+
+  /**
+   * The stuck set-up of a connected account (`restart`): cancel it (its code, shown once, stops working) and begin
+   * again at once, so the next screen is the new master code. Where the unlock password is asked first, that screen.
+   */
+  async restart(): Promise<void> {
+    const st = this.state;
+    if (st.step !== 'stuck' || st.busy || !st.restart) return;
+    this.set({ ...st, busy: true, error: undefined });
+    const r = await this.d.client.setupCancel();
+    if (!r.ok) { this.set({ ...st, busy: false, error: this.fail(r, 'setup') }); return; }
+    this.code = null;
+    if (this.d.passwordChoice?.() && !this.d.passwordCheck?.() && !this.chose) { this.set({ step: 'start', busy: false, offerPasswordChoice: true }); return; }
+    if (this.d.passwordCheck?.() || this.chose) { this.set({ step: 'start', busy: false, needsPassword: true }); return; }
+    this.set({ step: 'start', busy: false });
+    await this.begin();
+  }
+
+  /**
+   * "Other ways to set up this computer" on the stuck set-up of a connected account: the started set-up is dropped first
+   * (adding this computer from a device or a recovery refuse to begin while one is started; its code is lost anyway).
+   * What the start access left (the enrolment code) is kept: it is cleared only when this computer has its chain.
+   * True when the person may go on to the choices.
+   */
+  async leave(): Promise<boolean> {
+    const st = this.state;
+    if (st.step !== 'stuck' || st.busy || !st.restart) return false;
+    this.set({ ...st, busy: true, error: undefined });
+    const r = await this.d.client.setupCancel();
+    if (!r.ok) { this.set({ ...st, busy: false, error: this.fail(r, 'setup') }); return false; }
+    this.code = null;
+    this.set({ ...st, busy: false });
+    return true;
   }
 
   // Screen 3: the code stays on screen; the tick unlocks the finish button.

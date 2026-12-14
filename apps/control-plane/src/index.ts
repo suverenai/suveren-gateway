@@ -61,7 +61,7 @@ import { requireAllowedHost } from './middleware/host-guard';
 import { refuseAmbiguousPath, isApiPath } from './middleware/request-path';
 import { OAuthStateStore } from './lib/oauth-state';
 import { mcpPublicPort } from './lib/mcp-public-port';
-import { getToolFacts, getToolDisplay, mcpRekeyClient, pushGateContent, pushServiceCredentials, setInternalSecret, getManifests, getGateContent, getEnrichedAuthorizations, getSkippedCommitments, getMyPendingProposals, MCP_BASE, runCommittedProposals, setLiveStatus, resyncGates, setReadPolicy, configure as configureMcp, unconfigureSession, replaceIntegration, startPendingIntegrations, getProposalFacts, getHeldBack, getSignedMandate, recordReplacedMandate, listReplacedMandates, noteReplacedRevokeAttempt, clearReplacedMandate } from './lib/mcp-bridge';
+import { getToolFacts, getToolDisplay, mcpRekeyClient, pushGateContent, pushServiceCredentials, setInternalSecret, getManifests, getGateContent, getEnrichedAuthorizations, getSkippedCommitments, McpAnswerError, getMyPendingProposals, MCP_BASE, runCommittedProposals, setLiveStatus, resyncGates, setReadPolicy, configure as configureMcp, unconfigureSession, replaceIntegration, startPendingIntegrations, getProposalFacts, getHeldBack, getSignedMandate, recordReplacedMandate, listReplacedMandates, noteReplacedRevokeAttempt, clearReplacedMandate } from './lib/mcp-bridge';
 import { createEstablish } from './lib/device-session-establish';
 import { createSignInSweep } from './lib/device-signin-sweep';
 import { createAsKeyCheck, asPinning } from './lib/device-as-trust';
@@ -108,7 +108,8 @@ import { activeTeamId, ManagedTeamScheduler } from './lib/managed-team';
 import { buildSessionHealth } from './lib/session-health';
 import { loadDenials, selectDenials } from './lib/denials-reader';
 import { AGENT_CONTEXT_MAX_BYTES, agentBriefPath, readAgentBrief } from './lib/agent-brief-store';
-import { resolveAsUrl, resolvePinTls, validatePinTlsForUrl } from './lib/as-config';
+import { resolveAsUrl, resolvePinTls, validatePinTlsForUrl, AS_NOT_CONFIGURED_URL } from './lib/as-config';
+import { refuseWithoutAuthorityServer } from './middleware/as-not-configured';
 import { isSimulationMode } from './lib/simulation-mode';
 import { readPolicy } from './lib/policy';
 import { readPairing, clearPairing, fingerprintOf } from './lib/as-pairing';
@@ -126,13 +127,18 @@ const DATA_DIR = process.env.SUVEREN_DATA_DIR ?? join(homedir(), '.suveren');
 applyPendingReset(DATA_DIR);
 
 // Resolution order: IT policy > env SUVEREN_AS_URL > saved <dataDir>/config.json
-// > default suveren.ai. Throws (refusing to start) if an EXPLICITLY set
-// source — including a bad policy value — is malformed; see as-config.ts and
-// lib/policy.ts.
-const SP_URL = resolveAsUrl(DATA_DIR);
+// > NOT SET (there is no default Authority Server). Throws (refusing to start)
+// if an EXPLICITLY set source — including a bad policy value — is malformed;
+// see as-config.ts and lib/policy.ts.
+const AS_URL_SET = resolveAsUrl(DATA_DIR);
+/** False: no Authority Server is set. The gateway starts, answers /health and its page, and refuses everything else. */
+const AS_CONFIGURED = AS_URL_SET !== undefined;
+// The routes below take a URL. Without a server they are never reached (refuseWithoutAuthorityServer, mounted first),
+// and the stand-in never resolves (as-config.ts), so nothing can reach any server by mistake.
+const SP_URL = AS_URL_SET ?? AS_NOT_CONFIGURED_URL;
 // Refuses to start (throws) when pinTls is on for a non-https AS URL — not
 // just a CLI-flag-time check, so a hand-edited config.json is caught too.
-validatePinTlsForUrl(resolvePinTls(DATA_DIR), SP_URL);
+validatePinTlsForUrl(resolvePinTls(DATA_DIR), AS_URL_SET);
 // Keys IT policy has locked (see lib/policy.ts) — reported on /health and
 // /as-pairing so the UI can show "set by your IT" instead of controls that
 // would silently do nothing. readPolicy() is memoized, so this is cheap —
@@ -199,6 +205,9 @@ const shownSnapshotStore = new ShownSnapshotStore(DATA_DIR);
 // tied to the AS) and the local receipt archive (each entry already stores
 // its own asUrl — see receipt-archive.ts).
 (function repairIfAsUrlChanged() {
+  // No server set: nothing to compare with, and a pairing is never cleared for that (bundle/server.js saved the
+  // server an existing gateway already used before this ran; lib/as-url-migration.mjs).
+  if (!AS_CONFIGURED) return;
   const pairing = readPairing(DATA_DIR);
   if (pairing && pairing.asUrl !== SP_URL) {
     console.error(
@@ -228,6 +237,8 @@ app.use(refuseAmbiguousPath);
 // machine (middleware/host-guard.ts). A page on another domain that resolves
 // to 127.0.0.1 is refused on /auth, /internal, /api, /mcp and the UI alike.
 app.use(requireAllowedHost);
+// No Authority Server set: only /health and the page answer; everything else is refused with `as_not_configured`.
+if (!AS_CONFIGURED) app.use(refuseWithoutAuthorityServer(UI_DIST));
 
 // Only parse JSON on routes we handle directly — NOT on /api/* which is proxied.
 // express.json() consumes the request body stream, which prevents
@@ -1002,8 +1013,15 @@ app.get('/skipped-commitments', authGuard, async (_req: Request, res: Response) 
     const data = await getSkippedCommitments();
     res.json(data);
   } catch (err) {
-    console.error('[Control Plane] Skipped-commitments retrieval error:', err);
-    res.status(500).json({ error: 'Failed to fetch skipped commitments from MCP server' });
+    // Right after an unlock the MCP server has no Authority Server session for a moment: "not yet", passed on as it is
+    // (503 + Retry-After), so the page asks again shortly. Not an error of this gateway, and never an empty list.
+    if (err instanceof McpAnswerError && err.status === 503 && err.code === 'as_session_pending') {
+      res.setHeader('Retry-After', err.retryAfter && /^\d{1,3}$/.test(err.retryAfter) ? err.retryAfter : '2');
+      res.status(503).json({ error: 'Not connected to the Authority Server yet.', code: 'as_session_pending' });
+      return;
+    }
+    console.error('[Control Plane] Skipped-commitments retrieval error:', err instanceof Error ? err.message : err);
+    res.status(502).json({ error: 'Failed to fetch skipped commitments from MCP server', code: 'mcp_answer_failed' });
   }
 });
 
@@ -1411,7 +1429,9 @@ app.get('/health', async (req: Request, res: Response) => {
     latestVersion: update.latestVersion,
     updateAvailable: update.updateAvailable,
     installMethod: INSTALL_METHOD,
-    spUrl: SP_URL,
+    // null when no Authority Server is set; `asConfigured` says the same for a page that checks it first.
+    spUrl: AS_URL_SET ?? null,
+    asConfigured: AS_CONFIGURED,
     // Purely local — the Authority Server never learns this. UI reads it to
     // show a gateway-wide banner ("real systems are blocked").
     simulation: isSimulationMode(),
@@ -1489,7 +1509,9 @@ app.listen(port, bindHost, () => {
   // anything right as the session ends). See lib/session-expiry-scheduler.ts.
   sessionExpiryScheduler.start();
 
-  console.error(`[Control Plane]   SP proxy: ${SP_URL}`);
+  console.error(AS_CONFIGURED
+    ? `[Control Plane]   SP proxy: ${SP_URL}`
+    : '[Control Plane]   No Authority Server is set: sign-in and Connect are refused until one is set (suveren-gateway config set as-url <address>).');
   console.error(`[Control Plane]   UI dist:  ${UI_DIST}`);
   console.error(`[Control Plane]   Internal secret: configured`);
   console.error(`[Control Plane]   MCP server: ${MCP_BASE}`);

@@ -126,6 +126,16 @@ describe('screens 2 and 3: set up this computer', () => {
   });
   const render = (state: SetupState, extra?: Partial<SetupScreenProps>) => html(<SetupScreen {...props(state, extra)} />);
 
+  it('the stuck set-up of a connected account: the new-code button, and "Other ways to set up this computer" only where the page offers the choices', () => {
+    const with_ = text(render({ step: 'stuck', busy: false, restart: true }, { onRestart: noop, onOtherWays: noop }));
+    expect(with_).toContain(DRAFT.setupResumeWhy);
+    expect(with_).toContain(DRAFT.setupResumeButton);
+    expect(with_).toContain('Other ways to set up this computer');
+    expect(text(render({ step: 'stuck', busy: false, restart: true }, { onRestart: noop }))).not.toContain('Other ways to set up this computer');
+    // The plain stuck screen (no connected account) is unchanged.
+    expect(text(render({ step: 'stuck', busy: false }, { onOtherWays: noop }))).not.toContain('Other ways to set up this computer');
+  });
+
   it('the second Touch ID prompt of set-up says what it is for, before the Mac asks; nothing when no check key is made', () => {
     expect(text(render({ step: 'start', busy: true }, { touchForCheckKey: true }))).toContain(DRAFT.touchCheckKeyWaiting);
     expect(text(render({ step: 'start', busy: true }, { touchForCheckKey: false }))).not.toContain(DRAFT.touchCheckKeyWaiting);

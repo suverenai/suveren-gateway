@@ -233,7 +233,21 @@ jobs:
           curl -fsS -o /dev/null -w 'GET /         -> %{http_code} (%{size_download} bytes)\n' http://localhost:3500/
           curl -fsS    http://localhost:3500/health
           echo
-          curl -fsS -o /dev/null -w 'GET /authorizations (SPA fallback) -> %{http_code}\n' http://localhost:3500/authorizations
+          curl -fsS -o /dev/null -w 'GET /authorizations (SPA fallback) -> %{http_code}\n' -H 'Accept: text/html' http://localhost:3500/authorizations
+          echo "::endgroup::"
+
+          # No Authority Server set anywhere (no --as-url, no SUVEREN_AS_URL, no policy): there is no default, so the
+          # gateway runs UNCONFIGURED. It started (above) and answers /health and its page, names no server, and
+          # refuses sign-in with as_not_configured.
+          echo "::group::unconfigured: no Authority Server"
+          curl -fsS http://localhost:3500/health > health.json
+          grep -q '"asConfigured":false' health.json || { echo "::error::/health does not say asConfigured:false"; cat health.json; exit 1; }
+          grep -q '"spUrl":null' health.json || { echo "::error::/health names an Authority Server on an unconfigured gateway"; cat health.json; exit 1; }
+          CODE=$(curl -s -o login.json -w '%{http_code}' -X POST -H 'X-API-Key: hap_x' http://localhost:3500/auth/login)
+          test "$CODE" = "503" && grep -q '"as_not_configured"' login.json || { echo "::error::sign-in on an unconfigured gateway answered $CODE"; cat login.json; exit 1; }
+          node bundle/dist/bin/suveren-gateway.js config get as-url | grep -q '(not set)' || { echo "::error::config get as-url does not say (not set)"; exit 1; }
+          grep -q "No Authority Server is set" "${SUVEREN_DATA_DIR}/gateway.log" || { echo "::error::the start did not log that no Authority Server is set"; exit 1; }
+          echo "unconfigured as designed: started, asConfigured false, sign-in refused 503 as_not_configured"
           echo "::endgroup::"
 
           echo "::group::status"
@@ -269,10 +283,11 @@ jobs:
             | SUVEREN_MCP_URL="http://127.0.0.1:${MCP_PORT}/mcp" node "$RUNNER_TEMP/stdio-bridge.mjs" 2>&1 || true)
           echo "$OUT" | head -c 400; echo
           echo "$OUT" | grep -q '"name":"suveren-gateway"' || { echo "::error::the go-between did not reach the gateway"; exit 1; }
-          # The page hands the file out only to a signed-in session.
+          # The page hands the file out only to a signed-in session; this gateway has no Authority Server yet, so it
+          # refuses before that (503 as_not_configured). The 401 for a configured gateway is checked in the next step.
           CODE=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3500/mcp/claude-desktop-extension)
-          echo "unauthenticated download -> $CODE"
-          test "$CODE" = "401" || { echo "::error::extension download without a session answered $CODE"; exit 1; }
+          echo "unauthenticated download (unconfigured) -> $CODE"
+          test "$CODE" = "503" || { echo "::error::extension download on an unconfigured gateway answered $CODE"; exit 1; }
 
       - name: Stop gateway
         if: always()
@@ -346,10 +361,18 @@ jobs:
           if cli config set mcp-port 3600; then echo "::error::accepted mcp-port = port"; exit 1; fi
           if cli config set port 80; then echo "::error::accepted port 80"; exit 1; fi
 
-          cli start --detach
+          # Started once with --as-url: saved, and the gateway is configured with exactly that server.
+          cli start --detach --as-url https://as.example.com
           curl -fsS http://localhost:3600/health | tee health.json; echo
           # The UI's "connect your assistant" snippet reads this.
           grep -q '"mcpPort":3630' health.json || { echo "::error::/health does not report mcpPort 3630"; exit 1; }
+          grep -q '"asConfigured":true' health.json || { echo "::error::--as-url did not configure the gateway"; exit 1; }
+          grep -q '"spUrl":"https://as.example.com"' health.json || { echo "::error::/health does not name the --as-url server"; exit 1; }
+          cli config get as-url | grep -q '^https://as.example.com' || { echo "::error::--as-url was not saved"; exit 1; }
+          # Configured: the page hands the Claude Desktop file out only to a signed-in session.
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3600/mcp/claude-desktop-extension)
+          echo "unauthenticated download (configured) -> $CODE"
+          test "$CODE" = "401" || { echo "::error::extension download without a session answered $CODE"; exit 1; }
           # `start` returns once the APP port answers; the MCP server can need a
           # moment longer — retry instead of checking once (failed on macOS).
           curl -fsS -o /dev/null --retry 30 --retry-delay 1 --retry-connrefused http://localhost:3630/health
@@ -564,7 +587,7 @@ jobs:
           docker rm -f suveren-ci-notoken >/dev/null
           echo "::endgroup::"
 
-          docker run -d --name suveren-ci -e SUVEREN_MCP_TOKEN="$(openssl rand -hex 32)" -p 3000:3000 -p 3030:3030 suveren-gateway:ci
+          docker run -d --name suveren-ci -e SUVEREN_AS_URL=https://as.example.com -e SUVEREN_MCP_TOKEN="$(openssl rand -hex 32)" -p 3000:3000 -p 3030:3030 suveren-gateway:ci
 
           echo "::group::wait for HEALTHCHECK"
           # Asserts the HEALTHCHECK itself, not just the endpoint: an
@@ -598,7 +621,8 @@ jobs:
           echo "::endgroup::"
 
           echo "::group::probes"
-          curl -fsS http://localhost:3000/health; echo
+          curl -fsS http://localhost:3000/health | tee health.json; echo
+          grep -q '"spUrl":"https://as.example.com"' health.json || { echo "::error::the container does not use SUVEREN_AS_URL"; exit 1; }
           curl -fsS -o /dev/null -w 'GET /  -> %{http_code}\n' http://localhost:3000/
           echo "::endgroup::"
 

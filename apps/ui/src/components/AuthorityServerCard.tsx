@@ -2,10 +2,11 @@
  * "Authority Server" settings card — read-only.
  *
  * Shows the URL this gateway is currently pointed at and, once paired
- * (signed in at least once against it), the pinned public key's fingerprint
- * — the value an admin compares, over a second channel, against the AS's own
- * admin page to confirm this gateway is talking to the right server (see
- * doc/self-hosted-as.md §9.3).
+ * (signed in at least once against it), the pinned public key's fingerprint,
+ * and says where to get the value to compare it with (FingerprintCheck): for
+ * suveren.ai the fingerprint published on its security page; for a company's
+ * own Authority Server, from that server's administrator, by phone or in
+ * person.
  *
  * Deliberately no controls here to CHANGE the URL: that is a CLI operation
  * (`suveren-gateway config set as-url <url>` / `--as-url` on start) so it
@@ -37,6 +38,28 @@ interface AsPairing {
 export function TestServerCardNote({ asUrl }: { asUrl: string }) {
   if (!isHostedAs(asUrl)) return null;
   return <p className="ob-one ob-bold" data-testid="test-server-card-note">{T.testServerCardNote}</p>;
+}
+
+/**
+ * Where the person gets the fingerprint to compare the one above with. The same rule as the test-server note
+ * (`isHostedAs`, compared by origin): suveren.ai, with or without `www.`, is the hosted server; any other address is a
+ * company's own server.
+ */
+export function FingerprintCheck({ asUrl }: { asUrl: string }) {
+  if (isHostedAs(asUrl)) {
+    return (
+      <p className="ob-one">
+        Compare it with the fingerprint published at{' '}
+        <a href="https://www.suveren.ai/security" target="_blank" rel="noopener noreferrer">suveren.ai/security</a>.
+      </p>
+    );
+  }
+  return (
+    <p className="ob-one">
+      Ask your administrator for this server's key fingerprint and compare it with the one above, by phone or in
+      person. If they differ, stop and tell your administrator.
+    </p>
+  );
 }
 
 export function AuthorityServerCard() {
@@ -105,11 +128,7 @@ export function AuthorityServerCard() {
           <TestServerCardNote asUrl={state.asUrl} />
 
           {state.paired && state.fingerprint ? (
-            <p className="ob-one">
-              Compare this with the fingerprint on the Authority Server's own admin page over a
-              second channel (phone, video call) to confirm this gateway is talking to the right
-              server.
-            </p>
+            <FingerprintCheck asUrl={state.asUrl} />
           ) : (
             <p className="ob-one">
               Not yet paired — sign in once to pin this server's key.

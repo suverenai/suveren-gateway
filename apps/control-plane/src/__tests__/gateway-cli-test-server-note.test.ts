@@ -1,6 +1,6 @@
 /**
- * The CLI says when the gateway uses Suveren's test server (the default Authority Server), and says nothing
- * for any other server. Approved words 2026-12-10 (B3).
+ * The CLI says when the gateway uses Suveren's test server, and says nothing for any other server. Approved words
+ * 2026-12-10 (B3). There is no default Authority Server (2026-12-11): the test server is used only when it is set.
  *
  * The pure helpers from bundle/lib/config.mjs, plus the REAL shipped CLI (`bundle/bin/suveren-gateway.js`)
  * spawned for `config get` and `config help` (same convention as gateway-cli-simulation.test.ts). `start`
@@ -12,13 +12,15 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_AS_URL, isDefaultAsUrl, testServerStartNote, describeAsUrl, TEST_SERVER_START_NOTE } from '../../../../bundle/lib/config.mjs';
+import { isTestServerAsUrl, testServerStartNote, describeAsUrl, TEST_SERVER_START_NOTE } from '../../../../bundle/lib/config.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '../../../../bundle/bin/suveren-gateway.js');
 
 const START_NOTE = "Note: this gateway uses Suveren's test server, for testing only. To use your own: suveren-gateway config set as-url <address>";
-const DEFAULT_DESCRIPTION = "default (https://www.suveren.ai, Suveren's test server, for testing only)";
+/** Suveren's test server, as an existing install has it saved (the migration writes this address). */
+const TEST_SERVER = 'https://www.suveren.ai';
+const TEST_SERVER_DESCRIPTION = "https://www.suveren.ai (Suveren's test server, for testing only)";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -45,32 +47,40 @@ function run(args: string[], asUrl?: string): { status: number; stdout: string }
   return { status: res.status ?? -1, stdout: res.stdout ?? '' };
 }
 
-describe('isDefaultAsUrl — compared by origin with DEFAULT_AS_URL', () => {
-  it('the default server, however written', () => {
-    for (const u of [DEFAULT_AS_URL, 'https://www.suveren.ai/', 'https://suveren.ai', 'https://WWW.SUVEREN.AI/x']) expect(isDefaultAsUrl(u), u).toBe(true);
+describe('isTestServerAsUrl — compared by origin', () => {
+  it('the test server, however written', () => {
+    for (const u of [TEST_SERVER, 'https://www.suveren.ai/', 'https://suveren.ai', 'https://WWW.SUVEREN.AI/x']) expect(isTestServerAsUrl(u), u).toBe(true);
   });
   it('any other server, or nothing', () => {
     for (const u of ['https://as.example-company.com', 'http://localhost:4100', 'http://www.suveren.ai', 'https://www.suveren.ai:8443',
-      'https://staging.suveren.ai', 'https://suveren.ai.example.com', 'not a url', '', undefined, null]) expect(isDefaultAsUrl(u), String(u)).toBe(false);
+      'https://staging.suveren.ai', 'https://suveren.ai.example.com', 'not a url', '', undefined, null]) expect(isTestServerAsUrl(u), String(u)).toBe(false);
   });
 });
 
 describe('start: the note', () => {
   it('has the approved words', () => expect(TEST_SERVER_START_NOTE).toBe(START_NOTE));
-  it('is printed for the default Authority Server', () => expect(testServerStartNote(DEFAULT_AS_URL)).toBe(START_NOTE));
+  it('is printed for the test server', () => expect(testServerStartNote(TEST_SERVER)).toBe(START_NOTE));
+  it('is not printed when no Authority Server is set', () => expect(testServerStartNote(undefined)).toBeNull());
   it('is not printed for another Authority Server', () => expect(testServerStartNote('https://as.example-company.com')).toBeNull());
 });
 
-describe('help and config get: the default description', () => {
+describe('config get: the test server says it is one', () => {
   it('describeAsUrl', () => {
-    expect(describeAsUrl(DEFAULT_AS_URL)).toBe(DEFAULT_DESCRIPTION);
+    expect(describeAsUrl(TEST_SERVER)).toBe(TEST_SERVER_DESCRIPTION);
     expect(describeAsUrl('https://as.example-company.com')).toBe('https://as.example-company.com');
   });
 
-  it('config get, default Authority Server: says it is the test server', () => {
+  it('config get, the test server set: says it is the test server', () => {
+    const { status, stdout } = run(['config', 'get'], TEST_SERVER);
+    expect(status).toBe(0);
+    expect(stdout).toContain(`as-url:  ${TEST_SERVER_DESCRIPTION}`);
+  });
+
+  it('config get, none set: not set, and no test server', () => {
     const { status, stdout } = run(['config', 'get']);
     expect(status).toBe(0);
-    expect(stdout).toContain(`as-url:  ${DEFAULT_DESCRIPTION}`);
+    expect(stdout).toContain('as-url:  (not set)');
+    expect(stdout).not.toContain('test server');
   });
 
   it('config get, another Authority Server: the address only, no note', () => {
@@ -81,11 +91,14 @@ describe('help and config get: the default description', () => {
   });
 
   it('config get as-url stays the bare address (scripts read it)', () => {
-    expect(run(['config', 'get', 'as-url']).stdout.trim()).toBe(DEFAULT_AS_URL);
+    expect(run(['config', 'get', 'as-url'], TEST_SERVER).stdout.trim()).toBe(TEST_SERVER);
   });
 
-  it('config help and the main help describe the default', () => {
-    expect(run(['config', 'help']).stdout.replace(/\s+/g, ' ')).toContain(`saved as-url > ${DEFAULT_DESCRIPTION}.`);
-    expect(run(['help']).stdout.replace(/\s+/g, ' ')).toContain(`> ${DEFAULT_DESCRIPTION}.`);
+  it('config help and the main help name no default server', () => {
+    for (const args of [['config', 'help'], ['help']]) {
+      const out = run(args).stdout.replace(/\s+/g, ' ');
+      expect(out).toContain('There is no default');
+      expect(out).not.toContain('test server');
+    }
   });
 });

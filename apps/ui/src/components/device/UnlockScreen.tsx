@@ -5,6 +5,7 @@ import { UnlockDriver, type UnlockState } from '../../lib/unlock-driver';
 import { sessionEndText } from '../../lib/access';
 import { useAuth } from '../../contexts/AuthContext';
 import { DeviceScreen, Notice, useDriver } from './DeviceScreen';
+import { AuthorityServerInUse } from '../AuthorityServerInUse';
 import { NotSetUpScreen } from './SetupScreens';
 import { ShellSkeleton } from './NextPageSkeleton';
 import { SkelBlock, SkelButton, SkelLine, SkelArea } from '@suveren/approval-card/components/LoadGate';
@@ -73,6 +74,7 @@ export function UnlockScreen({ state, onPassword, onTouch, onRetry }: UnlockScre
         onClick={() => onPassword(password)} disabled={state.busy || !password}>
         {T.unlockButton}
       </button>
+      <AuthorityServerInUse />
     </DeviceScreen>
   );
 }

@@ -12,12 +12,15 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir, constants as osConstants } from 'node:os';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { resolveCaFile, resolveProxyUrl, resolveSimulation, resolveDeviceKeysWithReason, saveFreshDeviceKeys } from './lib/config.mjs';
+import { resolveCaFile, resolveProxyUrl, resolveSimulation, resolveDeviceKeysWithReason, saveFreshDeviceKeys, resolveAsUrlWithSource } from './lib/config.mjs';
+import { keepUsedAuthorityServer, keptAuthorityServerLine } from './lib/as-url-migration.mjs';
+import { asInUseLine } from './lib/as-in-use-words.mjs';
 import { readPolicy, isPolicyLocked } from './lib/policy.mjs';
 import { unsupportedNodeReason } from './lib/node-version.mjs';
 import { applyPendingReset } from './lib/reset-pending.mjs';
 import { resolveInstallSettings } from './lib/install-settings.mjs';
 import { childEnv } from './lib/child-env.mjs';
+import { tightenLogFile } from './lib/log-file.mjs';
 
 // Docker and the login service start this file directly, not through the CLI,
 // so it checks the Node version too (see lib/node-version.mjs).
@@ -96,6 +99,37 @@ const POLICY_REMOVED_ENV = IT_POLICY_SET
   : {};
 // A reset the person confirmed on the page waits as a marker: the data is moved aside now, before anything opens a file.
 applyPendingReset(DATA_DIR);
+// The log is owner-only, also when launchd or systemd made it (with the umask) before this process ran.
+tightenLogFile(DATA_DIR);
+
+// A gateway set up while suveren.ai was the default keeps the server it already used: saved once into config.json,
+// before the control plane and the MCP server read it (lib/as-url-migration.mjs). A fresh install stays unconfigured.
+try {
+  const kept = keepUsedAuthorityServer(DATA_DIR, { installAsUrl: INSTALL.asUrl });
+  if ('kept' in kept) console.error(`[suveren-gateway] ${keptAuthorityServerLine(kept.kept)}`);
+} catch (e) {
+  console.error(`[suveren-gateway] could not save the Authority Server this gateway used: ${e?.message ?? e}`);
+}
+
+// The installer's Authority Server address (MSI AS_URL) ranks last (lib/config.mjs). The control plane and the MCP
+// server do not read the installer's settings, so when it is the one in force it reaches them as SUVEREN_AS_URL.
+// A bad value anywhere refuses the start, loudly, as a bad port does: never another server, never "unconfigured".
+const INSTALL_AS_URL_ENV = (() => {
+  let r;
+  try {
+    r = resolveAsUrlWithSource(DATA_DIR, INSTALL.asUrl);
+  } catch (err) {
+    console.error(`[suveren-gateway] ${err instanceof Error ? err.message : String(err)}`);
+    console.error('[suveren-gateway] Fix it with `suveren-gateway config set as-url <address>` (see `suveren-gateway config help`).');
+    process.exit(1);
+  }
+  // Every start names the server in use (or says none is set), before anyone signs in.
+  const inUse = asInUseLine(r.url, r.source);
+  if (inUse) console.error(`[suveren-gateway] ${inUse}`);
+  if (r.source === 'install') return { SUVEREN_AS_URL: r.url };
+  if (r.source === 'none') console.error('[suveren-gateway] No Authority Server is set. The gateway starts, but cannot sign in until one is set: suveren-gateway config set as-url <address>');
+  return {};
+})();
 
 // Device keys for this run (see resolveDeviceKeys in lib/config.mjs). A new gateway starts with them on; that
 // choice is saved now, before the vault file exists, so the next start keeps it.
@@ -255,6 +289,7 @@ const BUILTIN_GUIDES_DIR = process.env.SUVEREN_BUILTIN_GUIDES_DIR ?? join(__dirn
 const env = childEnv(process.env, {
   ...POLICY_REMOVED_ENV,
   NODE_ENV: 'production',
+  ...INSTALL_AS_URL_ENV,
   SUVEREN_CP_PORT: CP_PORT,
   SUVEREN_MCP_PORT: MCP_PORT,
   // Only when not the default: the control plane's one-time ~/.hap →

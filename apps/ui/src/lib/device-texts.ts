@@ -194,6 +194,10 @@ const DRAFT_BASE = liveTexts({
   // DEC-93: the first screen of a gateway nobody has used yet (no account key)
   startTitle: 'Connect to your Suveren account', // DRAFT
   startWhy: 'This gateway is new. Connect it to your Suveren account first; then you set an unlock password.', // DRAFT
+  // A page closed at the master code after the start access (DEC-93): the account stays connected, the code is made anew.
+  setupResumeWhy: 'The master code shown before no longer works. Get a new one to finish setting up.', // approved 2026-12-13
+  setupResumeButton: 'Get a new master code', // approved 2026-12-13
+  setupOtherWays: 'Other ways to set up this computer', // approved 2026-12-13 (owner: option C)
 
   touchSetupSkipped: 'Touch ID was not turned on. You can turn it on later under Settings.', // DRAFT
   // Turn on Touch ID for approvals on a computer set up without it (a root-signed `set`): master code + email link, then two touches.

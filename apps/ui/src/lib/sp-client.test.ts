@@ -475,3 +475,30 @@ describe('the page learns from /health whether this gateway has device keys', ()
     for (const h of [{ status: 'ok' }, { deviceKeys: false }, { deviceKeys: 'yes' }, null, undefined, 'x']) expect(deviceDecisionsFromHealth(h)).toBe(false);
   });
 });
+
+describe('spClient.getSkippedCommitments() in the moment after an unlock', () => {
+  const originalFetch = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = originalFetch; vi.restoreAllMocks(); });
+  const answer = (status: number, body: unknown, headers: Record<string, string> = {}) => {
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } })) as unknown as typeof fetch;
+  };
+
+  it('"not connected yet" (503 as_session_pending) is not known yet, with the wait the gateway names; never a list', async () => {
+    answer(503, { code: 'as_session_pending' }, { 'Retry-After': '3' });
+    expect(await spClient.getSkippedCommitments()).toEqual({ notYet: 3 });
+    answer(503, { code: 'as_session_pending' });
+    expect(await spClient.getSkippedCommitments()).toEqual({ notYet: 2 });
+  });
+
+  it('any other failure still throws (a 503 without the code, a 502)', async () => {
+    answer(503, { error: 'x' });
+    await expect(spClient.getSkippedCommitments()).rejects.toThrow('HTTP 503');
+    answer(502, { code: 'mcp_answer_failed' });
+    await expect(spClient.getSkippedCommitments()).rejects.toThrow('HTTP 502');
+  });
+
+  it('a list is a list', async () => {
+    answer(200, { skipped: [{ id: 'p1', tool: 'mail__send_message', note: 'n' }] });
+    expect(await spClient.getSkippedCommitments()).toEqual({ skipped: [{ id: 'p1', tool: 'mail__send_message', note: 'n' }] });
+  });
+});

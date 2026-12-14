@@ -34,8 +34,13 @@ describe('suveren-gateway service help', () => {
     expect(out).not.toContain('API key');
   });
   it('device keys off: the API-key text, unchanged', () => {
-    expect(help('off')).toContain('The gateway boots LOCKED after a reboot: you enter your Suveren API key once to unlock it, and the key is never stored.');
+    expect(help('off', 'https://suveren.ai')).toContain('The gateway boots LOCKED after a reboot: you enter your Suveren API key once to unlock it, and the key is never stored.');
     expect(help('off', 'https://www.suveren.ai')).toContain('The gateway boots LOCKED after a reboot: you enter your Suveren API key once to unlock it, and the key is never stored.');
+  });
+  it('device keys off, no Authority Server set (there is no default): no server\'s name', () => {
+    const out = help('off');
+    expect(out).toContain('you enter your API key from your Authority Server once to unlock it');
+    expect(out).not.toContain('suveren.ai');
   });
   it('device keys off, a company\'s own Authority Server: the API key from that server', () => {
     const out = help('off', 'https://as.example-company.com');

@@ -1,6 +1,6 @@
 /**
  * The Windows installer's licence page (bundle/windows/wix/License.rtf) must be
- * the repository's LICENSE, word for word, plus the third-party note — never
+ * the repository's LICENSE and NOTICE, word for word, plus the third-party note — never
  * WixUI's "Lorem ipsum" placeholder, never a stale copy.
  * Regenerate with: node bundle/windows/license-rtf.mjs
  */
@@ -14,15 +14,17 @@ const root = join(__dirname, '../../../..');
 describe('Windows installer licence page', () => {
   // Line endings normalised: git checks text files out with CRLF on Windows runners.
   const license = readFileSync(join(root, 'LICENSE'), 'utf8').replace(/\r\n/g, '\n');
+  const notice = readFileSync(join(root, 'NOTICE'), 'utf8').replace(/\r\n/g, '\n');
   const rtf = readFileSync(join(root, 'bundle/windows/wix/License.rtf'), 'utf8').replace(/\r\n/g, '\n');
 
-  it('is generated from LICENSE (run node bundle/windows/license-rtf.mjs after changing LICENSE)', () => {
-    expect(rtf).toBe(buildLicenseRtf(license));
+  it('is generated from LICENSE and NOTICE (run node bundle/windows/license-rtf.mjs after changing either)', () => {
+    expect(rtf).toBe(buildLicenseRtf(license, notice));
   });
 
   it('names the copyright holder and carries the third-party note', () => {
-    expect(license).toContain('Copyright (c) 2026 Andreas Schadauer');
-    expect(rtf).toContain('Copyright (c) 2026 Andreas Schadauer');
+    expect(license).toContain('Apache License');
+    expect(notice).toContain('Copyright 2026 Andreas Schadauer');
+    expect(rtf).toContain('Copyright 2026 Andreas Schadauer');
     expect(rtf).toContain(THIRD_PARTY_NOTE);
     expect(rtf).not.toMatch(/lorem ipsum/i);
   });

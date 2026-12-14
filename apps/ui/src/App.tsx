@@ -37,6 +37,7 @@ import { ConfirmationHost } from './components/device/ConfirmChange';
 import { AddPhonePage, DevicesPage } from './components/device/PairingPages';
 import { offerSetUp } from './lib/access';
 import { spClient } from './lib/sp-client';
+import { AsConfiguredGate } from './components/device/NoAuthorityServer';
 
 function AuthGuard({ children }: { children: React.ReactNode }) {
   const { user, mode, domain, access, deviceKeysSwitch, passwordSet } = useAuth();
@@ -165,11 +166,14 @@ export default function App() {
   useHelperPlatform();
   return (
     <BrowserRouter>
-      <AuthProvider>
-        <EventSourceProvider>
-          <AppRoutes />
-        </EventSourceProvider>
-      </AuthProvider>
+      {/* No Authority Server set: only the screen that says how to set one; nothing else of the app starts. */}
+      <AsConfiguredGate>
+        <AuthProvider>
+          <EventSourceProvider>
+            <AppRoutes />
+          </EventSourceProvider>
+        </AuthProvider>
+      </AsConfiguredGate>
     </BrowserRouter>
   );
 }

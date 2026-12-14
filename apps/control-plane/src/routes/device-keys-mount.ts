@@ -194,7 +194,7 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
     // `setup` and `recovery` refuse to start while the other is running; each asks the other through a late-bound closure.
     let recovery!: DeviceRecovery;
     // DEC-93: the one-time start access of a gateway nobody has used yet; its Connect hands over to set-up's finish.
-    const firstStart = new FirstStart({ vault: o.vault, client, checkAs: o.device.checkAs, now: o.device.now ? () => o.device!.now!() * 1000 : undefined });
+    const firstStart = new FirstStart({ vault: o.vault, client, checkAs: o.device.checkAs, chainExists: () => store.exists(), now: o.device.now ? () => o.device!.now!() * 1000 : undefined });
     firstStart.announceClaim();
     const setup = new DeviceSetup({
       preConnected: firstStart,

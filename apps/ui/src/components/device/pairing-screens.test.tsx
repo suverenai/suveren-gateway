@@ -6,7 +6,7 @@ import { PT, pairingErrorText } from '../../lib/pairing-texts';
 import type { DevicesAnswer, PairingDeviceRow, PairingView } from '../../lib/device-client';
 import type { PairingUiState } from '../../lib/pairing-driver';
 import { AddComputerScreen, AddPhoneScreen, DeviceList, DevicesScreen } from './PairingScreens';
-import { NotSetUpScreen } from './SetupScreens';
+import { NotSetUpScreen, NotSetUpChoices } from './SetupScreens';
 import { AuthContext, type AuthContextValue } from '../../contexts/AuthContext';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -185,7 +185,9 @@ describe('where "Add this computer" is offered', () => {
   });
 
   it('on the screen of a computer that is not set up: Connect first, then add this computer, the master code, and no API key link (2026-12-06)', () => {
-    const h = renderToStaticMarkup(<MemoryRouter><AuthContext.Provider value={auth()}><NotSetUpScreen /></AuthContext.Provider></MemoryRouter>);
+    // NotSetUpScreen first asks the gateway whether a start access already connected the account (then set-up carries on);
+    // otherwise it shows these choices.
+    const h = renderToStaticMarkup(<MemoryRouter><AuthContext.Provider value={auth()}><NotSetUpChoices onConnect={noop} onAdd={noop} onRecover={noop} /></AuthContext.Provider></MemoryRouter>);
     const t = text(h);
     expect(t).toContain(PT.addComputerLink);
     expect(h).toMatch(/class="btn btn-primary btn-full btn-lg"[^>]*>Connect</);

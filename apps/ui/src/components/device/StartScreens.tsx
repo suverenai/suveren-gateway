@@ -4,7 +4,7 @@ import { T, DRAFT, textForCode } from '../../lib/device-texts';
 import { deviceClient, type ConnectAccount } from '../../lib/device-client';
 import { checkNewPassword } from '../../lib/password-form';
 import { turnOnTouchUnlock } from '../../lib/touch-unlock';
-import { carriedClaim } from '../../lib/start-claim';
+import { carriedClaim, hasOpener, takeOpener } from '../../lib/start-claim';
 import { useAuth } from '../../contexts/AuthContext';
 import { DeviceScreen, Notice } from './DeviceScreen';
 import { PasswordScreen } from './PasswordScreen';
@@ -25,7 +25,8 @@ type Step =
  * DEC-93 + DEC-91: the set-up of a gateway nobody has used, without an account key. Connect first (the one-time
  * start session), then the unlock password (the vault is created bound to the connected account; Touch ID is turned
  * on where this computer has it, DEC-92), then set-up continues with the master code. The start token lives only in
- * this component's memory.
+ * this component's memory. A page closed after Connect and before the password resumes: the same setup code opens a
+ * new start session that takes the Connect over, and the page goes straight to the password.
  */
 export function StartPage() {
   const navigate = useNavigate();
@@ -33,20 +34,57 @@ export function StartPage() {
   const [st, setSt] = useState<Step>({ step: 'connect', busy: false });
   const token = useRef<string | null>(null);
   const [claim, setClaim] = useState(carriedClaim());
+  /** A single-use opener came in the address: no field to type, until it fails. */
+  const [openerCarried] = useState(hasOpener());
+  /** Open a start session with the typed or carried code, else with the opener (used up here, once). */
+  const openStart = (code: string) => {
+    if (code) return deviceClient.startOpen(code);
+    const o = takeOpener();
+    return o ? deviceClient.startOpen(undefined, o) : deviceClient.startOpen(code);
+  };
   const spUrl = useSpUrl();
 
-  // Only a gateway that may still start this way shows it; any other goes to the ordinary sign-in.
+  /** The Connect made earlier is this session's now: on to the password, with the account it named. */
+  const afterResume = async (t: string): Promise<void> => {
+    const r = await deviceClient.startConnectStatus(t);
+    if (r.ok && r.data.state === 'ready' && r.data.account) { setSt({ step: 'password', account: r.data.account, busy: false }); return; }
+    token.current = null;
+    setSt({ step: 'connect', busy: false, error: textForCode(r.ok ? (r.data.code ?? 'connect_failed') : r.code, { screen: 'connect' }) });
+  };
+
+  // Only a gateway that may still start this way shows it; any other goes to the ordinary sign-in. One whose Connect
+  // already worked (this page was closed before the password) carries on at once when the code came in the address.
   useEffect(() => {
-    void deviceClient.startStatus().then(r => { if (!r.ok || !r.data.available) navigate('/login', { replace: true }); });
+    let live = true;
+    void deviceClient.startStatus().then(async r => {
+      if (!live) return;
+      if (!r.ok || !r.data.available) { navigate('/login', { replace: true }); return; }
+      const carried = carriedClaim();
+      if (token.current) return;
+      // A single-use opener in the address is exchanged for a start session at once, also on a fresh start: it is used
+      // up here, not left valid until Connect. A carried code (typed or printed on a terminal) is used now only to resume.
+      const viaOpener = hasOpener();
+      if (!viaOpener && (!r.data.resume || !carried)) return;
+      setSt({ step: 'connect', busy: true });
+      const o = viaOpener ? await openStart('') : await openStart(carried);
+      if (!live) return;
+      if (!o.ok) { setSt({ step: 'connect', busy: false, error: textForCode(o.code, { screen: 'connect' }) }); return; }
+      token.current = o.data.startToken;
+      if (o.data.resumed) await afterResume(o.data.startToken);
+      else setSt({ step: 'connect', busy: false });
+    });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navigate]);
 
   const connect = async () => {
     if (st.step !== 'connect' || st.busy) return;
     setSt({ step: 'connect', busy: true });
     if (!token.current) {
-      const o = await deviceClient.startOpen(claim);
+      const o = await openStart(claim);
       if (!o.ok) { setSt({ step: 'connect', busy: false, error: textForCode(o.code, { screen: 'connect' }) }); return; }
       token.current = o.data.startToken;
+      if (o.data.resumed) { await afterResume(o.data.startToken); return; }
     }
     const c = await deviceClient.startConnect(token.current);
     if (!c.ok) { setSt({ step: 'connect', busy: false, error: textForCode(c.code, { screen: 'connect' }) }); return; }
@@ -103,7 +141,7 @@ export function StartPage() {
       <p>{DRAFT.startWhy}</p>
       <p>{T.connectHow}</p>
       <TestServerNote asUrl={spUrl} />
-      {(carriedClaim() === '' || !!st.error) && (
+      {((carriedClaim() === '' && !openerCarried) || !!st.error) && (
         <div className="form-group">
           <label className="form-label" htmlFor="start-setup-code">Setup code</label>
           <input id="start-setup-code" className="form-input" value={claim} onChange={e => setClaim(e.target.value)} autoComplete="off" spellCheck={false} />

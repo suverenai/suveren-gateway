@@ -7,7 +7,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { StubAs } from '../../__tests__/helpers/stub-as';
 import { bootGateway, call, sessionHeaders, sessionOf, tmpDir, type Reply } from '../../__tests__/helpers/device-rig';
-import { CLAIMED_MARKER, START_COOKIE, START_HEADER } from '../../lib/first-start';
+import { CLAIMED_MARKER, START_COOKIE, START_HEADER, RESUME_WINDOW_MS } from '../../lib/first-start';
+import { DeviceChainStore } from '../../lib/device-chain-store';
+import { writeOpener } from '../../../../../bundle/lib/first-start-opener.mjs';
 
 const CLAIM = 'TEST1-CLAIM';
 process.env.SUVEREN_FIRST_START_CLAIM = CLAIM;
@@ -17,8 +19,8 @@ afterEach(async () => { for (const o of open.splice(0).reverse()) await o.close(
 
 const NEW_PW = 'a fresh unlock password';
 
-async function pristine(opts: { enabled?: boolean; dir?: string } = {}) {
-  const as = await new StubAs().listen();
+async function pristine(opts: { enabled?: boolean; dir?: string; asNow?: () => number } = {}) {
+  const as = await new StubAs(opts.asNow ? { now: opts.asNow } : {}).listen();
   as.connectAuthorizeRefuses = false; // the browser step of Connect works (the real AS's, signed in)
   open.push(as);
   const dir = opts.dir ?? tmpDir();
@@ -65,9 +67,9 @@ describe('DEC-93: a gateway nobody has used starts at Connect, without an accoun
     const { h } = await connected(w);
     const st = await call(w.gw.port, 'GET', '/auth/start/connect/status', { headers: h });
     expect(st.body).toMatchObject({ state: 'ready', account: { email: expect.any(String) } });
-    // Claimed: the marker is on disk, and the start access is gone for anyone else.
+    // Claimed: the marker is on disk. Until the password only the claim code may carry this Connect on (a page closed here resumes).
     expect(existsSync(join(w.dir, CLAIMED_MARKER))).toBe(true);
-    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false });
+    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toEqual({ available: true, claimRequired: true, resume: true });
 
     const pw = await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } });
     expect(pw.status).toBe(200);
@@ -86,6 +88,8 @@ describe('DEC-93: a gateway nobody has used starts at Connect, without an accoun
     expect(fin.status).toBe(200);
     expect(fin.body).toMatchObject({ ok: true, signedIn: true, account: { email: expect.any(String) } });
     expect(w.as.chainEntries()).toHaveLength(1);
+    // After the password the start access is gone for good.
+    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false });
     // The password opens the vault after a restart.
     expect(readFileSync(join(w.dir, 'vault.enc.json'), 'utf-8')).toContain('"password"');
   });
@@ -119,10 +123,13 @@ describe('DEC-93: a gateway nobody has used starts at Connect, without an accoun
     const w = await pristine();
     const other = startHeaders(startSessionOf(await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })));
     await connected(w);
-    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })).status).toBe(409);
+    // Without the claim code nothing opens: not with no code, not with a wrong one.
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: {} })).status).toBe(403);
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: 'WRONG-CODE0' } })).status).toBe(403);
     // The session opened before the claim is out: it holds no Connect of its own.
     expect((await call(w.gw.port, 'POST', '/auth/start/connect', { headers: other, body: {} })).status).toBe(401);
     expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: other, body: { password: NEW_PW } })).status).toBe(401);
+    expect(w.gw.vault.hasPassword()).toBe(false);
     // Restart before the password: memory is gone, the marker is not; no start access ever again.
     await w.gw.close();
     open.splice(open.indexOf(w.gw), 1);
@@ -163,15 +170,264 @@ describe('DEC-93: a gateway nobody has used starts at Connect, without an accoun
   });
 });
 
-describe('B6: the code waits in an owner-only file for `suveren-gateway open`, and goes away once the gateway is claimed', () => {
-  it('writes first-start-claim, builds #claim= from it, and removes it after the claim', async () => {
+describe('A page closed between Connect and the password resumes with the claim code, and only with it', () => {
+  it('the claim code opens ONE new start session that takes the Connect over; the earlier one is ended; the password then works', async () => {
+    const w = await pristine();
+    const first = await connected(w); // the page that connected: its token is gone with the tab
+    // Without the code: refused, and nothing changes for the first session's Connect.
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: 'WRONG-CODE0' } })).status).toBe(403);
+    const reopened = await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } });
+    expect(reopened.status).toBe(200);
+    expect(reopened.body).toMatchObject({ ok: true, resumed: true });
+    const h = startHeaders(startSessionOf(reopened));
+    // The new session reads the Connect it took over; the earlier session is out.
+    expect((await call(w.gw.port, 'GET', '/auth/start/connect/status', { headers: h })).body).toMatchObject({ state: 'ready', account: { email: expect.any(String) } });
+    expect((await call(w.gw.port, 'GET', '/auth/start/connect/status', { headers: first.h })).status).toBe(401);
+    expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: first.h, body: { password: NEW_PW } })).status).toBe(401);
+    // A resumed session cannot start a second Connect: the account is bound.
+    expect((await call(w.gw.port, 'POST', '/auth/start/connect', { headers: h, body: {} })).status).toBe(409);
+    // A third open takes it over again (the same code is the same person); the second session is then out too.
+    const third = startHeaders(startSessionOf(await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })));
+    expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } })).status).toBe(401);
+    const pw = await call(w.gw.port, 'POST', '/auth/start/password', { headers: third, body: { password: NEW_PW } });
+    expect(pw.status).toBe(200);
+    expect(w.gw.vault.getPasswordAccountId()).toBe('u1');
+    // Done: no start session opens again, with or without the code.
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })).status).toBe(409);
+    const page = sessionHeaders(sessionOf(pw));
+    const start = await call(w.gw.port, 'POST', '/auth/device/setup/start', { headers: page, body: {} });
+    const fin = await call(w.gw.port, 'POST', '/auth/device/setup/finish', { headers: page, body: { setupId: start.body.setupId } });
+    expect(fin.status).toBe(200);
+    expect(w.as.chainEntries()).toHaveLength(1);
+  });
+});
+
+describe('A page closed at the master code (or a restart there) carries on with the Connect the start access made', () => {
+  async function passwordSet() {
+    const w = await pristine();
+    const { h } = await connected(w);
+    const pw = await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } });
+    expect(pw.status).toBe(200);
+    return { w, page: sessionHeaders(sessionOf(pw)) };
+  }
+
+  it('after a restart and an unlock, set-up still knows the account and finishes with the enrolment code, which was sealed in the vault', async () => {
+    const { w, page } = await passwordSet();
+    // The master code was shown (set-up started), then the page and the gateway went away.
+    expect((await call(w.gw.port, 'POST', '/auth/device/setup/start', { headers: page, body: {} })).status).toBe(200);
+    await w.gw.close();
+    open.splice(open.indexOf(w.gw), 1);
+    const gw2 = await bootGateway({ as: w.as, dir: w.dir, fresh: false });
+    open.push(gw2);
+    const un = await call(gw2.port, 'POST', '/auth/unlock', { body: { password: NEW_PW } });
+    expect(un.status).toBe(200);
+    const page2 = sessionHeaders(sessionOf(un));
+    const st = await call(gw2.port, 'GET', '/auth/device/status', { headers: page2 });
+    expect(st.body).toMatchObject({ setUp: false, setupPending: true, preConnected: { email: expect.any(String) } });
+    // The earlier code is gone: cancel, a new one, finish with the kept enrolment code (no second Connect).
+    expect((await call(gw2.port, 'POST', '/auth/device/setup/cancel', { headers: page2, body: {} })).status).toBe(200);
+    const start = await call(gw2.port, 'POST', '/auth/device/setup/start', { headers: page2, body: {} });
+    expect(start.status).toBe(200);
+    const fin = await call(gw2.port, 'POST', '/auth/device/setup/finish', { headers: page2, body: { setupId: start.body.setupId } });
+    expect(fin.status).toBe(200);
+    expect(w.as.chainEntries()).toHaveLength(1);
+    // Used: nothing of it is offered again.
+    const after = await call(gw2.port, 'GET', '/auth/device/status', { headers: page2 });
+    expect(after.body.preConnected).toBeUndefined();
+  });
+
+  it('an enrolment code past its end is not offered: set-up begins at its own Connect', async () => {
+    const { w, page } = await passwordSet();
+    w.gw.clock.t += 16 * 60; // the stub names an end 15 minutes after Connect
+    const st = await call(w.gw.port, 'GET', '/auth/device/status', { headers: page });
+    expect(st.body.preConnected).toBeUndefined();
+  });
+});
+
+describe('B6: the code waits in an owner-only file for `suveren-gateway open`, and goes away once no start session can open', () => {
+  it('writes first-start-claim, builds the #open= opener for the notification while it waits, keeps it while the Connect can resume, and removes it after the password', async () => {
     const { firstStartFragment } = await import('../../lib/first-start-claim');
     const w = await pristine();
     expect(readFileSync(join(w.dir, 'first-start-claim'), 'utf8')).toBe(CLAIM);
-    expect(firstStartFragment(w.dir)).toBe(`#claim=${CLAIM}`);
+    // The notification's address carries a single-use opener, never the code.
+    expect(firstStartFragment(w.dir)).toMatch(/^#open=[A-Za-z0-9_-]{32}$/);
+    const { h } = await connected(w);
+    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toMatchObject({ available: true, resume: true });
+    // The notification's address carries a single-use opener, never the code.
+    expect(firstStartFragment(w.dir)).toMatch(/^#open=[A-Za-z0-9_-]{32}$/);
+    expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } })).status).toBe(200);
+    expect(existsSync(join(w.dir, 'first-start-claim'))).toBe(false);
+    expect(firstStartFragment(w.dir)).toBe('');
+  });
+
+  it('a restart that finds the gateway claimed (nothing left to resume) removes the code', async () => {
+    const { firstStartFragment } = await import('../../lib/first-start-claim');
+    const w = await pristine();
     await connected(w);
-    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toMatchObject({ available: false });
+    await w.gw.close();
+    open.splice(open.indexOf(w.gw), 1);
+    const gw2 = await bootGateway({ as: w.as, dir: w.dir, fresh: false });
+    open.push(gw2);
     expect(existsSync(join(w.dir, 'first-start-claim'))).toBe(false);
     expect(firstStartFragment(w.dir)).toBe('');
   });
 });
+
+describe('Review fixes: the resume has a firm end, needs an empty vault, and what Connect left is cleared when it cannot be used', () => {
+  it('after the resume window the code stops working, its file goes, the earlier session is out, and the start begins anew with a new code', async () => {
+    const w = await pristine();
+    const first = await connected(w);
+    // A real gateway makes a random code; the fixed test code would come back as the new one.
+    delete process.env.SUVEREN_FIRST_START_CLAIM;
+    w.gw.clock.t += RESUME_WINDOW_MS / 1000 + 1;
+    // The old code: refused. The page that connected: out (no password on a dropped Connect).
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })).status).toBe(403);
+    expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: first.h, body: { password: NEW_PW } })).status).toBe(401);
+    expect(w.gw.vault.hasPassword()).toBe(false);
+    // Nothing was stored here: the gateway is unclaimed again, with a NEW code in the file (never the old one).
+    expect(existsSync(join(w.dir, CLAIMED_MARKER))).toBe(false);
+    const st = await call(w.gw.port, 'GET', '/auth/start/status');
+    expect(st.body).toEqual({ available: true, claimRequired: true });
+    const fresh = readFileSync(join(w.dir, 'first-start-claim'), 'utf8');
+    expect(fresh).toMatch(/^[0-9A-F]{5}-[0-9A-F]{5}$/);
+    expect(fresh).not.toBe(CLAIM);
+    process.env.SUVEREN_FIRST_START_CLAIM = CLAIM;
+  });
+
+  it('a vault that is not empty any more (an account key) is never offered as a resume', async () => {
+    const w = await pristine();
+    await connected(w);
+    await w.gw.vault.deriveAndSetKey('hap_account_key');
+    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false });
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })).status).toBe(409);
+  });
+
+  it('an enrolment code the Authority Server refuses as expired is cleared: set-up then begins at its own Connect', async () => {
+    let asT = Math.floor(Date.now() / 1000);
+    const w = await pristine({ asNow: () => asT });
+    const { h } = await connected(w);
+    const pw = await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } });
+    const page = sessionHeaders(sessionOf(pw));
+    const start = await call(w.gw.port, 'POST', '/auth/device/setup/start', { headers: page, body: {} });
+    asT += 16 * 60; // the Authority Server's clock passes the code's end; the gateway's does not
+    const fin = await call(w.gw.port, 'POST', '/auth/device/setup/finish', { headers: page, body: { setupId: start.body.setupId } });
+    expect(fin.status).toBe(409);
+    expect(fin.body).toMatchObject({ code: 'setup_refused', asCode: 'ENROLMENT_CODE_EXPIRED' });
+    expect((await call(w.gw.port, 'GET', '/auth/device/status', { headers: page })).body.preConnected).toBeUndefined();
+  });
+
+  it('a computer set up another way (pairing, recovery: a stored chain) clears what Connect left', async () => {
+    const w = await pristine();
+    const { h } = await connected(w);
+    const pw = await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } });
+    const page = sessionHeaders(sessionOf(pw));
+    expect((await call(w.gw.port, 'GET', '/auth/device/status', { headers: page })).body.preConnected).toBeDefined();
+    new DeviceChainStore(w.gw.vault).create({ v: 1, rootDid: 'did:key:z6MkTest', keyId: 'k'.repeat(43), head: { seq: 0, hash: `sha256:${'a'.repeat(64)}` }, asUrl: w.as.url, label: 'Mac', setUpAt: 1 } as never);
+    await call(w.gw.port, 'GET', '/auth/device/status', { headers: page });
+    expect(w.gw.vault.getSecretSlot('firstStartHandover')).toBeNull();
+  });
+});
+
+describe('Second review: openers instead of the code in addresses, the window follows the enrolment code, a password is never cut', () => {
+  it('a single-use opener opens (and resumes) like the code: once, while a code waits, until its end; gone after the password', async () => {
+    const w = await pristine();
+    const t1 = writeOpener(w.dir, 120_000);
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { opener: t1 } })).status).toBe(200);
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { opener: t1 } })).status).toBe(403);
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { opener: 'x'.repeat(32) } })).status).toBe(403);
+    await connected(w);
+    const t2 = writeOpener(w.dir, 120_000);
+    const resumed = await call(w.gw.port, 'POST', '/auth/start/open', { body: { opener: t2 } });
+    expect(resumed.body).toMatchObject({ ok: true, resumed: true });
+    const h = startHeaders(startSessionOf(resumed));
+    const t3 = writeOpener(w.dir, 120_000);
+    expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } })).status).toBe(200);
+    expect(existsSync(join(w.dir, 'first-start-openers'))).toBe(false);
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { opener: t3 } })).status).toBe(409);
+  });
+
+  it('the window is the enrolment code\'s life less the margin (9.5 minutes with a 15-minute code), not longer', async () => {
+    const w = await pristine();
+    await connected(w);
+    w.gw.clock.t += 9 * 60;
+    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toMatchObject({ resume: true });
+    w.gw.clock.t += 31;
+    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body.resume).toBeUndefined();
+  });
+
+  it('the window ending while the password is being set does not cut it: the password is set and set-up goes on', async () => {
+    const w = await pristine();
+    const { h } = await connected(w);
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const orig = w.gw.vault.createWithPassword.bind(w.gw.vault);
+    w.gw.vault.createWithPassword = async (...a: Parameters<typeof orig>) => { await gate; return orig(...a); };
+    const pending = call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } });
+    await new Promise(r => setTimeout(r, 50));
+    w.gw.clock.t += RESUME_WINDOW_MS / 1000 + 60;
+    // A status call in the middle (what a second tab or the page would do) must not end the window under the password.
+    await call(w.gw.port, 'GET', '/auth/start/status');
+    release();
+    const pw = await pending;
+    expect(pw.status).toBe(200);
+    expect(w.gw.vault.hasPassword()).toBe(true);
+    const page = sessionHeaders(sessionOf(pw));
+    expect((await call(w.gw.port, 'GET', '/auth/device/status', { headers: page })).body).toMatchObject({ preConnected: { email: expect.any(String) } });
+  });
+});
+
+describe('Third review: openers die with their code; the window is read from the enrolment code; a failed password keeps the window', () => {
+  it('after five wrong codes the new code comes without the openers made for the old one', async () => {
+    delete process.env.SUVEREN_FIRST_START_CLAIM;
+    try {
+      const w = await pristine();
+      const before = readFileSync(join(w.dir, 'first-start-claim'), 'utf8');
+      const t = writeOpener(w.dir, 120_000);
+      for (let i = 0; i < 5; i++) await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: 'WRONG-CODE0' } });
+      expect(readFileSync(join(w.dir, 'first-start-claim'), 'utf8')).not.toBe(before);
+      expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { opener: t } })).status).toBe(403);
+    } finally { process.env.SUVEREN_FIRST_START_CLAIM = CLAIM; }
+  });
+
+  it('a restart while still unclaimed: the openers made before it do not open the new start', async () => {
+    const w = await pristine();
+    const t = writeOpener(w.dir, 120_000);
+    await w.gw.close();
+    open.splice(open.indexOf(w.gw), 1);
+    const gw2 = await bootGateway({ as: w.as, dir: w.dir, fresh: false });
+    open.push(gw2);
+    expect((await call(gw2.port, 'POST', '/auth/start/open', { body: { opener: t } })).status).toBe(403);
+  });
+
+  it('the timer ends the window at the enrolment code\'s end less the margin, with nobody asking (a 32-second code: 2 s)', async () => {
+    try {
+      const w = await pristine();
+      w.as.connectEnrolmentTtlS = 32;
+      await connected(w);
+      delete process.env.SUVEREN_FIRST_START_CLAIM; // the next code is a random one
+      const before = readFileSync(join(w.dir, 'first-start-claim'), 'utf8');
+      await new Promise(r => setTimeout(r, 3000));
+      // No request in between: only the timer can have ended it.
+      expect(existsSync(join(w.dir, CLAIMED_MARKER))).toBe(false);
+      expect(readFileSync(join(w.dir, 'first-start-claim'), 'utf8')).not.toBe(before);
+    } finally { process.env.SUVEREN_FIRST_START_CLAIM = CLAIM; }
+  });
+
+  it('a password that fails to be set leaves the window running: its timer still ends it', async () => {
+    try {
+      const w = await pristine();
+      w.as.connectEnrolmentTtlS = 32;
+      const { h } = await connected(w);
+      delete process.env.SUVEREN_FIRST_START_CLAIM; // the next code is a random one
+      const before = readFileSync(join(w.dir, 'first-start-claim'), 'utf8');
+      const orig = w.gw.vault.createWithPassword.bind(w.gw.vault);
+      w.gw.vault.createWithPassword = async () => { throw new Error('disk full'); };
+      expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } })).status).toBe(409);
+      w.gw.vault.createWithPassword = orig;
+      await new Promise(r => setTimeout(r, 3000));
+      expect(existsSync(join(w.dir, CLAIMED_MARKER))).toBe(false);
+      expect(readFileSync(join(w.dir, 'first-start-claim'), 'utf8')).not.toBe(before);
+    } finally { process.env.SUVEREN_FIRST_START_CLAIM = CLAIM; }
+  });
+});
+

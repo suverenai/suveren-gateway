@@ -57,7 +57,7 @@ describe('lockedNoticeNow', () => {
   it('device keys off: the API key, and the control plane is not asked', async () => {
     vi.stubEnv('SUVEREN_DEVICE_KEYS', 'off');
     const f = cp(() => json({ hasPassword: true }));
-    expect(await lockedNoticeNow(undefined, 'restart', undefined, noWait)).toMatch(/enter your Suveren API key/);
+    expect(await lockedNoticeNow(undefined, 'restart', 'https://www.suveren.ai', noWait)).toMatch(/enter your Suveren API key/);
     expect(f).not.toHaveBeenCalled();
   });
 });

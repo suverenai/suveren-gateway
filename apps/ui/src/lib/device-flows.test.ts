@@ -6,6 +6,7 @@ import { ConfirmDriver } from './confirm-driver';
 import { RecoverDriver } from './recover-driver';
 import { ResetDriver } from './reset-driver';
 import { T, DRAFT } from './device-texts';
+import { setAsHost } from '@suveren/approval-card/lib/as-host';
 
 describe('set up this computer (screens 2 and 3)', () => {
   const happy = () => fakeClient({
@@ -161,6 +162,68 @@ describe('set up this computer (screens 2 and 3)', () => {
     expect(d.get()).toMatchObject({ step: 'stuck', error: T.setupUnfinished });
     await d.cancel();
     expect(d.get().step).toBe('start');
+  });
+
+  it('DEC-93: a page closed at the master code after the start access: one press drops the old set-up and shows a new code for the connected account', async () => {
+    const { client, calls } = fakeClient({
+      '/auth/device/status': { body: { setUp: false, setupPending: true, signedIn: false, preConnected: { name: 'Anna Muster', email: 'anna@example.com' } } },
+      '/auth/device/setup/cancel': { body: { ok: true } },
+      '/auth/device/setup/start': { body: { ok: true, setupId: 's2', recoveryCode: 'SV1-NEW-CODE' } },
+      '/auth/device/setup/finish': { body: { ok: true, signedIn: true, account: { name: 'Anna Muster', email: 'anna@example.com' } } },
+    });
+    const d = new SetupDriver({ client, open: vi.fn() });
+    await d.resume();
+    expect(d.get()).toMatchObject({ step: 'stuck', restart: true });
+    expect(calls.some(c => c.path === '/auth/device/setup/cancel'), 'nothing is dropped before the press').toBe(false);
+    await d.restart();
+    expect(calls.map(c => c.path).filter(p => p !== '/auth/device/status')).toEqual(['/auth/device/setup/cancel', '/auth/device/setup/start']);
+    expect(d.get()).toMatchObject({ step: 'code', setupId: 's2', account: { email: 'anna@example.com' }, checked: false });
+    expect(d.recoveryCode()).toBe('SV1-NEW-CODE');
+    expect(calls.some(c => c.path.startsWith('/auth/device/setup/connect')), 'no second Connect').toBe(false);
+    d.toggleKept(true);
+    await d.finish();
+    expect(d.get()).toMatchObject({ step: 'connected', signedIn: true });
+  });
+
+  it('"Other ways to set up this computer": the stuck set-up is dropped first (pairing and recovery refuse while one is started); a refused drop keeps the screen', async () => {
+    const ok = fakeClient({
+      '/auth/device/status': { body: { setUp: false, setupPending: true, preConnected: { name: 'A', email: 'a@x' } } },
+      '/auth/device/setup/cancel': { body: { ok: true } },
+    });
+    const d = new SetupDriver({ client: ok.client, open: vi.fn() });
+    await d.resume();
+    expect(await d.leave()).toBe(true);
+    expect(ok.calls.map(c => c.path)).toContain('/auth/device/setup/cancel');
+    // Nothing else is touched: no new set-up begins, nothing is said to the start access's kept enrolment code.
+    expect(ok.calls.some(c => c.path === '/auth/device/setup/start')).toBe(false);
+    const refused = fakeClient({
+      '/auth/device/status': { body: { setUp: false, setupPending: true, preConnected: { name: 'A', email: 'a@x' } } },
+      '/auth/device/setup/cancel': refuse(409, 'setup_busy'),
+    });
+    const d2 = new SetupDriver({ client: refused.client, open: vi.fn() });
+    await d2.resume();
+    expect(await d2.leave()).toBe(false);
+    expect(d2.get()).toMatchObject({ step: 'stuck', restart: true, busy: false, error: T.setupBusy });
+  });
+
+  it('DEC-93 restart: a refused cancel keeps the screen with the reason; a password computer asks for the password first', async () => {
+    const refused = fakeClient({
+      '/auth/device/status': { body: { setUp: false, setupPending: true, preConnected: { name: 'A', email: 'a@x' } } },
+      '/auth/device/setup/cancel': refuse(409, 'setup_busy'),
+    });
+    const d1 = new SetupDriver({ client: refused.client, open: vi.fn() });
+    await d1.resume();
+    await d1.restart();
+    expect(d1.get()).toMatchObject({ step: 'stuck', restart: true, busy: false, error: T.setupBusy });
+    const pw = fakeClient({
+      '/auth/device/status': { body: { setUp: false, setupPending: true, preConnected: { name: 'A', email: 'a@x' } } },
+      '/auth/device/setup/cancel': { body: { ok: true } },
+    });
+    const d2 = new SetupDriver({ client: pw.client, open: vi.fn(), passwordCheck: () => true });
+    await d2.resume();
+    await d2.restart();
+    expect(d2.get()).toMatchObject({ step: 'start', needsPassword: true });
+    expect(pw.calls.some(c => c.path === '/auth/device/setup/start')).toBe(false);
   });
 
   it('DEC-91: on a computer not set up, resume begins the set-up by itself (Connect is the first screen)', async () => {
@@ -558,10 +621,12 @@ describe('the alarm for a pending request for a new identity', () => {
       '/auth/device/status': [{ body: { setUp: true, setupPending: false, signedIn: true, pendingIdentityReset: { id: 'q', effectiveAt: 1 } } }, refuse(401, 'unauthorized')],
       '/auth/device/identity-reset/cancel': refuse(409, 'cancel_refused'),
     });
+    setAsHost('https://www.suveren.ai'); // the server this gateway reports; the text names it
     const d = new ResetDriver(client);
     await d.refresh(); await d.cancel();
     expect(d.get().pending).not.toBeNull();
     expect(d.get().error).toBe('suveren.ai refused the cancel. Try again; if it repeats, tell support.');
+    setAsHost(undefined);
     await d.refresh();
     expect(d.get().pending).not.toBeNull();
   });

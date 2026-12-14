@@ -3,10 +3,9 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
 
 describe('the server named in the phone app texts', () => {
-  it('is suveren.ai by default (production)', async () => {
-    const { errorText, P } = await import('../texts');
-    expect(errorText('as_unreachable')).toBe('Cannot reach suveren.ai. Check your internet connection and try again.');
-    expect(P.setupChecking).toContain('suveren.ai');
+  it('a build that names no server refuses to start: there is no default', async () => {
+    vi.stubEnv('VITE_AS_URL', '');
+    await expect(import('./config')).rejects.toThrow(/VITE_AS_URL is not set/);
   });
 
   it('is the host of the Authority Server this build was made for', async () => {

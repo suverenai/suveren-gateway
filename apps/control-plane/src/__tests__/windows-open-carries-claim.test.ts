@@ -24,9 +24,11 @@ describe('Windows: every way of opening the gateway goes through `open`, which c
     expect(body).toMatch(/suveren-gateway\.js" open\r?\n/);
     expect(body.indexOf('start --detach')).toBeLessThan(body.search(/suveren-gateway\.js" open\r?\n/));
   });
-  it('the CLI `open` builds the address with the claim fragment', () => {
+  it('the CLI `open` builds the address with a single-use opener, never the code itself (it goes on the browser\'s command line)', () => {
     const cli = read('bundle/bin/suveren-gateway.js');
-    expect(cli).toContain("claimFragment(DATA_DIR)");
+    const open = cli.slice(cli.indexOf('async function openUi'), cli.indexOf('function printHelp'));
+    expect(open).toContain('base + openerFragment(DATA_DIR)');
+    expect(open).not.toMatch(/url = base \+ claimFragment/);
     expect(cli).toMatch(/case 'open':\s+await openUi\(\)/);
   });
 });

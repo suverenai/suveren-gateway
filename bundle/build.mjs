@@ -224,6 +224,9 @@ chmodSync(join(OUT, 'server.js'),                0o755);
 // Optional README pass-through.
 const rootReadme = join(REPO_ROOT, 'README.md');
 if (existsSync(rootReadme)) cpSync(rootReadme, join(OUT, 'README.md'));
+// Apache-2.0 §4: every copy carries the licence and the NOTICE file.
+cpSync(join(REPO_ROOT, 'LICENSE'), join(OUT, 'LICENSE'));
+cpSync(join(REPO_ROOT, 'NOTICE'),  join(OUT, 'NOTICE'));
 
 // ─── Render package.json from template + sources ────────────────────────
 

@@ -171,7 +171,7 @@ export function JoinRequestsHost({ teamId, teamName, api = spClient.adminJoin, o
   if (error) return <p role="alert" className="msg-error">{error}</p>;
   if (!view) return null;
   return (
-    <section data-testid="join-requests" style={{ maxWidth: 520 }}>
+    <section className="ob-part" data-testid="join-requests" style={{ maxWidth: 520 }}>
       <h3 className="card-title">{S13.joinRequestsTitle}</h3>
       {added.map(n => <p key={n} role="status" data-testid="join-result" className="msg-success">{S13.joinAdminDone(n)}</p>)}
       {view.requests.length === 0 && added.length === 0 && <p style={{ color: 'var(--text-secondary)' }}>{S13.joinRequestsNone}</p>}

@@ -2406,8 +2406,19 @@ class SPClient {
 
   // ─── Skipped commitments (approved, but not submitted by this gateway) ──
 
-  async getSkippedCommitments(): Promise<{ skipped: Array<{ id: string; tool: string; note: string }> }> {
+  /**
+   * `{ notYet: seconds }`: the gateway has no Authority Server session yet (the moment after an unlock); the answer is
+   * not known, ask again after that many seconds. Any other failure throws.
+   */
+  async getSkippedCommitments(): Promise<{ skipped: Array<{ id: string; tool: string; note: string }> } | { notYet: number }> {
     const res = await this.fetch('/skipped-commitments');
+    if (res.status === 503) {
+      const body = await res.json().catch(() => null) as { code?: unknown } | null;
+      if (body?.code === 'as_session_pending') {
+        const s = Number(res.headers.get('retry-after'));
+        return { notYet: Number.isFinite(s) && s >= 1 && s <= 30 ? s : 2 };
+      }
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   }
