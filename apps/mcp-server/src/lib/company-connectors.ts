@@ -217,8 +217,16 @@ async function canOpenForWrite(path: string): Promise<boolean> {
 const WALK_LIMIT = 50_000;
 const NOT_IT = 'is not owned by the system (root, or on Windows Administrators or SYSTEM), so the person using this computer could have made it';
 
-/** Whether two spellings of a path are the same place (Windows paths do not care about case). */
-const samePath = (a: string, b: string): boolean => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+/** The first link (symbolic link, or a junction on Windows) on the way to `path`, if any. Looked at piece by piece, so short Windows names (RUNNER~1) are no link. */
+async function firstLinkOn(path: string): Promise<string | undefined> {
+  const full = resolve(path);
+  const parts: string[] = [];
+  for (let p = full; ; p = dirname(p)) { parts.push(p); if (dirname(p) === p) break; }
+  for (const p of parts.reverse()) {
+    try { if ((await lstat(p)).isSymbolicLink()) return p; } catch { return undefined; }
+  }
+  return undefined;
+}
 
 /**
  * The reason the folder IT named cannot be trusted, or null. The path must not contain a link (it is its own real path).
@@ -230,7 +238,8 @@ const samePath = (a: string, b: string): boolean => (process.platform === 'win32
 export async function rootFolderReason(dir: string): Promise<string | null> {
   let real: string;
   try { real = await realpath(dir); } catch (e) { return `the folder cannot be read: ${(e as Error).message}`; }
-  if (!samePath(real, resolve(dir))) return `the path "${dir}" contains a link (it leads to "${real}"). Name the folder by its real path`;
+  const link = await firstLinkOn(dir);
+  if (link) return `the path "${dir}" contains a link ("${link}"). Name the folder by its real path`;
   const chain: string[] = [];
   for (let p = real; ; p = dirname(p)) { chain.push(p); if (!checkParents || dirname(p) === p) break; }
   const owners = await ownerCheck(chain);
