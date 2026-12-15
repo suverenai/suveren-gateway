@@ -15,6 +15,7 @@
  * - SUVEREN_MCP_TOKEN — when set, required to open an agent session
  */
 
+import { loadGuides, builtinGuidesDir } from '../src/lib/guides';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { internalSecret, loadInternalSecret, requireInternalSecret } from '../src/lib/internal-secret';
 import express, { Request, Response, NextFunction } from 'express';
@@ -1735,6 +1736,11 @@ async function startupChecks(): Promise<void> {
     console.error(`[Suveren MCP] ${id}: not started — this gateway ships no manifest for it`);
   }
   unshippedConnectorIds = new Set(registryCheck.unshipped);
+  try {
+    console.error(`[Suveren MCP] Guides: ${loadGuides().filter((g) => g.source === 'default').length} default guide(s) from ${builtinGuidesDir()}`);
+  } catch (err) {
+    console.error('[Suveren MCP] Guides could not be listed:', err instanceof Error ? err.message : String(err));
+  }
   console.error('[Suveren MCP] Start-up checks done');
 }
 

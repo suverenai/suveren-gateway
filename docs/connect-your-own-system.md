@@ -221,11 +221,13 @@ What each part does:
 ### 4. Check it
 
 ```
-suveren-gateway check-manifest acme-customers
+suveren-gateway check-manifest --manifest-only acme-customers
 ```
 
 It runs the checks the gateway runs at start and prints what it would refuse. Exit code 0 means it would load, 1 means
-something would be refused, 2 means it could not run. Fix what it names and run it again.
+something would be refused, 2 means it could not run. Fix what it names and run it again. `--manifest-only` leaves out the
+folder checks (who owns the folder and who can change it): your own folder while you write it is never the system's, so it
+would always be refused. IT runs the check without that flag (see "For IT").
 
 ### 5. Hand it to IT
 
@@ -335,7 +337,10 @@ in `gateway-policy.json`, or as a string value `ConnectorsDir` in `HKLM\SOFTWARE
 environment variable, option or saved setting for it, by design. See [managed-settings.md](managed-settings.md).
 
 **3. Before a rollout and before every gateway update.** Run `suveren-gateway check-manifest <folder>` with the gateway
-version you are about to roll out. A newer gateway can add a check that an older manifest fails. The connector is then
+version you are about to roll out, as the user the gateway runs as: a folder that user can change is refused here exactly as
+the gateway refuses it (exit 1, "refused"), and so is a folder the system does not own. If you run it as an administrator
+who may change the folder, add `--as-it`: then "the gateway's user can change it" is only printed as a note, and the
+result says nothing about that. A newer gateway can add a check that an older manifest fails. The connector is then
 refused with a reason on the **Connectors** page, and the AI is told only that it is not available and that IT has to fix
 it.
 

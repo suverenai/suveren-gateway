@@ -109,7 +109,8 @@ limits, tickets and approvals. The guide for the person who writes one is
 - **A refusal is visible.** The connectors page lists what was not loaded and why; a loaded connector says "Added by
   your company". The AI is told only that the connector is not available and that IT has to fix it.
 - **Where it can be tested before a rollout.** `suveren-gateway check-manifest <file|folder>` runs the same checks and
-  exits 1 when something would be refused. Run it again with each new gateway version before you roll that version out:
+  exits 1 when something would be refused, the folder checks included (run it as the user the gateway runs as;
+  `--as-it` treats "this user can change it" as a note for an administrator, `--manifest-only` leaves the folder checks out). Run it again with each new gateway version before you roll that version out:
   a newer gateway may add a check.
 - **What it does not do.** It does not check that the manifest is right (a change marked as a read with a harmless name
   runs without a ticket), that the program is honest, or that it is still the program IT installed. It does not help on a

@@ -16,7 +16,7 @@ import { existsSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { loadProfiles } from '../src/lib/profile-loader';
 import { getAllManifests, loadManifests } from '../src/lib/manifest-loader';
-import { checkCompanyConnector, loadCompanyConnectorsFrom, type CompanyLoadResult } from '../src/lib/company-connectors';
+import { checkCompanyConnector, isWritableReason, loadCompanyConnectorsFrom, rootFolderReason, type CompanyLoadResult } from '../src/lib/company-connectors';
 import { readPolicy } from '../src/lib/policy';
 
 export interface CheckManifestOptions {
@@ -26,17 +26,24 @@ export interface CheckManifestOptions {
   out?: (line: string) => void;
 }
 
-const HELP = `Usage: suveren-gateway check-manifest [<file|folder>]
+const HELP = `Usage: suveren-gateway check-manifest [--as-it | --manifest-only] [<file|folder>]
 
 Runs the checks the gateway runs at start on a company connector, and says what it would refuse.
 
   <folder>   a connector folder (has manifest.json), or a folder of connector folders (your ConnectorsDir)
   <file>     a manifest.json
   (nothing)  the folder your IT policy names as ConnectorsDir
+  --manifest-only   only the manifest and the program are checked, not who owns or can change the folder (while you write it:
+             your own folder is never the system's)
+  --as-it    you run this as IT, an administrator who may change the folder where the gateway's user may not
 
-Exit code: 0 everything would load, 1 something would be refused, 2 it could not run.
-The check that nobody but IT can change the folder is made as the user running this command; the gateway
-makes it as its own user. A difference is printed as a note.`;
+The folder checks (the system owns the folder, every folder above it and every file, and the user running this command
+cannot change any of it) are made as the user running this command. Run it as the user the gateway runs as: a folder
+that user can change is REFUSED, as the gateway would refuse it. Who owns the folder is the same for everyone and is
+always checked. With --as-it a folder you can write to but the gateway's user cannot is only printed as a note, so the
+result then says nothing about whether the gateway's user can write.
+
+Exit code: 0 everything would load, 1 something would be refused, 2 it could not run.`;
 
 function silently<T>(fn: () => T): T {
   const original = console.error;
@@ -53,8 +60,10 @@ async function silentlyAsync<T>(fn: () => Promise<T>): Promise<T> {
 export async function runCheckManifestCli(args: string[], opts: CheckManifestOptions = {}): Promise<number> {
   const out = opts.out ?? ((l: string) => console.log(l));
   if (args.includes('--help') || args.includes('-h')) { out(HELP); return 0; }
+  const asIt = args.includes('--as-it');
+  const manifestOnly = args.includes('--manifest-only');
   const positional = args.filter((a) => !a.startsWith('-'));
-  if (positional.length > 1 || args.length !== positional.length) { out(HELP); return 2; }
+  if (positional.length > 1 || args.length !== positional.length + (asIt ? 1 : 0) + (manifestOnly ? 1 : 0)) { out(HELP); return 2; }
 
   let target = positional[0];
   if (!target) {
@@ -73,11 +82,11 @@ export async function runCheckManifestCli(args: string[], opts: CheckManifestOpt
   let result: CompanyLoadResult;
   if (statSync(path).isFile()) {
     if (basename(path) !== 'manifest.json') { out(`A manifest file must be called manifest.json: ${path}`); return 2; }
-    result = await oneConnector(dirname(path), bundledIds);
+    result = await oneConnector(dirname(path), bundledIds, asIt, manifestOnly);
   } else if (existsSync(join(path, 'manifest.json'))) {
-    result = await oneConnector(path, bundledIds);
+    result = await oneConnector(path, bundledIds, asIt, manifestOnly);
   } else {
-    result = await silentlyAsync(() => loadCompanyConnectorsFrom(path, { register: false, enforceTrust: false, bundledIds }));
+    result = await silentlyAsync(() => loadCompanyConnectorsFrom(path, { register: false, enforceTrust: !manifestOnly, writableIsNote: asIt, bundledIds }));
   }
 
   if (result.folderReason) out(`REFUSED  ${result.dir}\n         ${result.folderReason}`);
@@ -86,13 +95,19 @@ export async function runCheckManifestCli(args: string[], opts: CheckManifestOpt
   for (const n of new Set(result.notes)) out(`note     ${n}`);
   const refused = result.refused.length + (result.folderReason ? 1 : 0);
   if (result.loaded.length + refused === 0) out('Nothing to check: no connector folders were found.');
-  out(refused === 0 ? `${result.loaded.length} connector(s) would load.` : `${refused} refused, ${result.loaded.length} would load.`);
+  out(refused === 0 ? `${result.loaded.length} connector(s) would load${manifestOnly ? ' (--manifest-only: the folder checks were not applied)' : asIt ? ' (--as-it: whether the gateway\'s user can write to the folder was not applied)' : ''}.` : `${refused} refused, ${result.loaded.length} would load.`);
   return refused === 0 && result.loaded.length > 0 ? 0 : 1;
 }
 
-async function oneConnector(folder: string, bundledIds: ReadonlySet<string>): Promise<CompanyLoadResult> {
+async function oneConnector(folder: string, bundledIds: ReadonlySet<string>, asIt: boolean, manifestOnly: boolean): Promise<CompanyLoadResult> {
   const result: CompanyLoadResult = { dir: folder, loaded: [], refused: [], notes: [] };
-  const r = await silentlyAsync(() => checkCompanyConnector(folder, bundledIds, [...getAllManifests()], { enforceTrust: false }));
+  // The gateway also checks the folder this one sits in and everything above it.
+  const rootReason = await rootFolderReason(dirname(folder));
+  if (rootReason) {
+    if (manifestOnly || (asIt && isWritableReason(rootReason))) result.notes.push(`${rootReason} (not applied)`);
+    else { result.folderReason = rootReason; return result; }
+  }
+  const r = await silentlyAsync(() => checkCompanyConnector(folder, bundledIds, [...getAllManifests()], { enforceTrust: !manifestOnly, writableIsNote: asIt }));
   if (r.ok) { result.loaded.push(r.manifest.id); result.notes.push(...r.notes); } else result.refused.push(r.refusal);
   return result;
 }

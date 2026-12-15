@@ -34,10 +34,10 @@ describe.skipIf(process.platform === 'win32' || !existsSync(DIST))('the port ope
     try {
       const big = join(root, 'profiles');
       mkdirSync(big);
-      for (let d = 0; d < 30; d++) {
+      for (let d = 0; d < 50; d++) {
         const sub = join(big, `d${d}`);
         mkdirSync(sub);
-        for (let f = 0; f < 700; f++) writeFileSync(join(sub, `f${f}`), '');
+        for (let f = 0; f < 800; f++) writeFileSync(join(sub, `f${f}`), '');
       }
       const policy = join(root, 'policy.json');
       writeFileSync(policy, JSON.stringify({ Simulation: false }));
@@ -68,7 +68,7 @@ describe.skipIf(process.platform === 'win32' || !existsSync(DIST))('the port ope
       expect(firstConnect, log.slice(-600)).toBeGreaterThan(0);
       // The checks took a measurable time, the port stayed closed all through it, and it opened after the server said it was done.
       expect(doneAt, log.slice(-600)).toBeGreaterThan(0);
-      expect(doneAt - started).toBeGreaterThan(300);
+      expect(doneAt - started).toBeGreaterThan(200);
       expect(refusedBefore).toBeGreaterThan(10);
       expect(firstConnect).toBeGreaterThanOrEqual(doneAt - 100);
       expect(log.indexOf('Start-up checks done')).toBeLessThan(log.indexOf('HTTP server listening'));

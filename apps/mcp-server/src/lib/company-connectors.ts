@@ -31,6 +31,7 @@ import { getAllManifests, manifestRefusalReason, registerCompanyManifest } from 
 import { shippedProfileIds } from './profile-loader';
 import { powerShellEnv, readPolicy, windowsSystemRoot } from './policy';
 import { BUILTIN_IDS } from './builtins/ids';
+import { bundledPaths } from './bundle-paths';
 
 export interface CompanyRefusal {
   /** The connector's id (its folder's name when the manifest could not be read). */
@@ -169,23 +170,51 @@ const psQuote = (p: string): string => `'${p.replace(/'/g, "''")}'`;
  * Not verified on a managed Windows laptop.
  */
 async function windowsOwners(paths: string[], tree?: string): Promise<Map<string, boolean> | string> {
+  // Each path comes back as the hex of its UTF-16 code units: PowerShell prints in the console code page, Node reads
+  // UTF-8, and a file name such as "preise-für-kunden.txt" would not survive the trip as text. `[int[]][char[]]` and `-f`
+  // are plain conversions and operators, allowed in Constrained Language mode.
+  const hex = (v: string) => `(([int[]][char[]]${v} | ForEach-Object { '{0:x4}' -f $_ }) -join '')`;
   const explicit = paths.filter((p) => !tree || !(p === tree || p.startsWith(tree + '\\')));
   const lines = [
     "$ErrorActionPreference = 'Stop'",
     "Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1')",
-    `foreach ($x in @(${explicit.map(psQuote).join(',')})) { $a = Microsoft.PowerShell.Security\\Get-Acl -LiteralPath $x; Write-Output (@($a.Sddl, $x) -join '|') }`,
+    `foreach ($x in @(${explicit.map(psQuote).join(',')})) { $a = Microsoft.PowerShell.Security\\Get-Acl -LiteralPath $x; $h = ${hex('$x')}; Write-Output (@($a.Sddl, $h) -join '|') }`,
   ];
   if (tree) {
-    lines.push(`$a = Microsoft.PowerShell.Security\\Get-Acl -LiteralPath ${psQuote(tree)}; Write-Output (@($a.Sddl, ${psQuote(tree)}) -join '|')`);
-    lines.push(`Get-ChildItem -LiteralPath ${psQuote(tree)} -Recurse -Force | ForEach-Object { $a = Microsoft.PowerShell.Security\\Get-Acl -LiteralPath $_.FullName; Write-Output (@($a.Sddl, $_.FullName) -join '|') }`);
+    lines.push(`$a = Microsoft.PowerShell.Security\\Get-Acl -LiteralPath ${psQuote(tree)}; $h = ${hex(psQuote(tree))}; Write-Output (@($a.Sddl, $h) -join '|')`);
+    lines.push(`Get-ChildItem -LiteralPath ${psQuote(tree)} -Recurse -Force | ForEach-Object { $a = Microsoft.PowerShell.Security\\Get-Acl -LiteralPath $_.FullName; $h = ${hex('$_.FullName')}; Write-Output (@($a.Sddl, $h) -join '|') }`);
   }
   const r = await runPowerShell(lines.join('\n'));
   if (!r.ok) return `the owner of the files could not be read (${r.reason})`;
+  return parseOwnerLines(r.stdout);
+}
+
+/** The PowerShell script's output (`<SDDL>|<hex path>` per line) as path -> owner is the system's. */
+export function parseOwnerLines(stdout: string): Map<string, boolean> {
   const out = new Map<string, boolean>();
-  for (const line of r.stdout.split(/\r?\n/)) {
+  for (const line of stdout.split(/\r?\n/)) {
     const i = line.indexOf('|');
-    if (i > 0) out.set(line.slice(i + 1), sddlOwnerIsTrusted(line.slice(0, i)));
+    if (i <= 0) continue;
+    const path = pathFromHex(line.slice(i + 1).trim());
+    if (path !== undefined) out.set(path, sddlOwnerIsTrusted(line.slice(0, i)));
   }
+  return out;
+}
+
+/** A path from the hex of its UTF-16 code units (four hex digits each), as the PowerShell script writes it. Undefined if it is not that. */
+export function pathFromHex(hexText: string): string | undefined {
+  if (hexText === '' || hexText.length % 4 !== 0 || !/^[0-9a-fA-F]+$/.test(hexText)) return undefined;
+  const bytes = Buffer.alloc(hexText.length / 2);
+  for (let i = 0; i < hexText.length; i += 4) {
+    bytes.writeUInt16LE(parseInt(hexText.slice(i, i + 4), 16), i / 2);
+  }
+  return bytes.toString('utf16le');
+}
+
+/** The hex text the script writes for a path (the same conversion, for tests). */
+export function hexFromPath(path: string): string {
+  let out = '';
+  for (let i = 0; i < path.length; i++) out += path.charCodeAt(i).toString(16).padStart(4, '0');
   return out;
 }
 
@@ -452,6 +481,14 @@ function readManifestFile(file: string): { manifest: IntegrationManifest } | { r
   }
 }
 
+/**
+ * Whether a trust refusal is about who can WRITE (it depends on the user who asks: IT, an administrator, may be able to
+ * where the gateway's user may not), as against who OWNS it (the same answer for everyone).
+ */
+export function isWritableReason(reason: string): boolean {
+  return /can change the (folder|file)/.test(reason);
+}
+
 /** What was loaded from where, so the folder can be checked again right before each start. */
 interface LoadedCompany { folder: string; root: string; manifestSha: string }
 const loadedCompany = new Map<string, LoadedCompany>();
@@ -467,7 +504,7 @@ export async function checkCompanyConnector(
   folder: string,
   bundledIds: ReadonlySet<string>,
   loaded: IntegrationManifest[],
-  opts: { enforceTrust: boolean },
+  opts: { enforceTrust: boolean; writableIsNote?: boolean },
 ): Promise<{ ok: true; manifest: IntegrationManifest; notes: string[] } | { ok: false; refusal: CompanyRefusal }> {
   const fail = (reason: string, name?: string, id?: string) => ({
     ok: false as const,
@@ -484,7 +521,7 @@ export async function checkCompanyConnector(
   try {
     const untrusted = await folderWritableReason(folder);
     if (untrusted) {
-      if (opts.enforceTrust) return fail(untrusted, name, idText ?? basename(folder));
+      if (opts.enforceTrust && !(opts.writableIsNote && isWritableReason(untrusted))) return fail(untrusted, name, idText ?? basename(folder));
       notes.push(`${untrusted} (checked as the user running this command; the gateway checks as its own user when it starts)`);
     }
   } catch (e) {
@@ -518,7 +555,7 @@ async function candidateFolders(dir: string): Promise<Array<{ path: string; link
 }
 
 /** Load the company's connectors from `dir`: register what passes, record why the rest does not. */
-export async function loadCompanyConnectorsFrom(dir: string, opts: { register: boolean; enforceTrust: boolean; bundledIds?: ReadonlySet<string> }): Promise<CompanyLoadResult> {
+export async function loadCompanyConnectorsFrom(dir: string, opts: { register: boolean; enforceTrust: boolean; writableIsNote?: boolean; bundledIds?: ReadonlySet<string> }): Promise<CompanyLoadResult> {
   const result: CompanyLoadResult = { dir, loaded: [], refused: [], notes: [] };
   const bundledIds = opts.bundledIds ?? new Set(getAllManifests().map((m) => m.id));
 
@@ -534,7 +571,7 @@ export async function loadCompanyConnectorsFrom(dir: string, opts: { register: b
   // could be added, swapped, or the whole folder replaced.
   const rootReason = await rootFolderReason(dir);
   if (rootReason) {
-    if (opts.enforceTrust) { result.folderReason = rootReason; return result; }
+    if (opts.enforceTrust && !(opts.writableIsNote && isWritableReason(rootReason))) { result.folderReason = rootReason; return result; }
     result.notes.push(`${rootReason} (checked as the user running this command; the gateway checks as its own user when it starts)`);
   }
 
@@ -548,7 +585,7 @@ export async function loadCompanyConnectorsFrom(dir: string, opts: { register: b
       result.refused.push({ id: basename(folder), folder, reason: 'there is no manifest.json in this folder' });
       continue;
     }
-    const r = await checkCompanyConnector(folder, bundledIds, loadedSoFar, { enforceTrust: opts.enforceTrust });
+    const r = await checkCompanyConnector(folder, bundledIds, loadedSoFar, { enforceTrust: opts.enforceTrust, writableIsNote: opts.writableIsNote });
     if (!r.ok) { result.refused.push(r.refusal); continue; }
     result.notes.push(...r.notes);
     loadedSoFar.push(r.manifest);
@@ -622,12 +659,24 @@ export function unavailableCompanyConnectorsNotice(result: CompanyLoadResult | n
 /** Source folders the environment may name when the MCP server is started on its own. Under IT policy each must pass the trust check. */
 const SOURCE_ENV = ['SUVEREN_PROFILES_DIR', 'SUVEREN_CONNECTOR_LOCK_DIR', 'SUVEREN_BUILTIN_GUIDES_DIR', 'SUVEREN_GUIDES_DIR'] as const;
 
+/** The install's own folder for a source-folder variable, if this is an installed gateway. */
+function bundledFor(name: (typeof SOURCE_ENV)[number], here?: string): string | undefined {
+  const b = bundledPaths(here);
+  if (!b) return undefined;
+  return { SUVEREN_PROFILES_DIR: b.profiles, SUVEREN_CONNECTOR_LOCK_DIR: b.connectorLocks, SUVEREN_BUILTIN_GUIDES_DIR: b.guides, SUVEREN_GUIDES_DIR: undefined }[name];
+}
+
+function sameFolder(a: string, b: string | undefined): boolean {
+  if (!b) return false;
+  try { return realpathSync(a) === realpathSync(b); } catch { return resolve(a) === resolve(b); }
+}
+
 /**
  * Where IT has set a policy: remove each source folder the environment names unless it passes the trust check (owned by
  * the system, system-owned parents, not changeable by the gateway's user), and say so. Without a policy nothing changes.
  * (bundle/server.js already removes these names under policy; this is for a MCP server started on its own.)
  */
-export async function dropUntrustedSourceEnv(env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
+export async function dropUntrustedSourceEnv(env: NodeJS.ProcessEnv = process.env, here?: string): Promise<string[]> {
   let underPolicy: boolean;
   try { underPolicy = readPolicy().locked.size > 0; } catch { underPolicy = true; }
   const dropped: string[] = [];
@@ -635,6 +684,8 @@ export async function dropUntrustedSourceEnv(env: NodeJS.ProcessEnv = process.en
   for (const name of SOURCE_ENV) {
     const value = env[name];
     if (value === undefined || value === '') continue;
+    // The install's own folder is always used, whoever owns it (a per-user install is the person's): it needs no say from the environment.
+    if (sameFolder(resolve(value), bundledFor(name, here))) continue;
     const reason = await trustedSourceFolderReason(resolve(value));
     if (reason) {
       delete env[name];

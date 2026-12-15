@@ -537,6 +537,30 @@ jobs:
           SUVEREN_POLICY_FILE="$own" cli config get as-url | grep -q 'https://elsewhere.example' \
             || { echo "::error::without IT policy, SUVEREN_POLICY_FILE no longer works"; exit 1; }
 
+      # A per-user install (the Windows installer, `npm install -g`) belongs to the person, and an IT policy says nothing
+      # about it. Under ANY policy the gateway must still load its OWN profiles, manifests and guides: 0.56 dev treated its
+      # own user-owned folders as untrusted and started with no profiles. The real server.js, one policy key, the install
+      # folder the runner user owns.
+      - name: Under an IT policy a per-user install still loads its profiles, manifests and guides
+        shell: bash
+        run: |
+          set -e
+          pol="$RUNNER_TEMP/policy-smoke.json"
+          echo '{"AsUrl":"https://as.company.internal"}' > "$pol"
+          log="$RUNNER_TEMP/policy-smoke.log"
+          rc=0
+          SUVEREN_POLICY_FILE="$pol" SUVEREN_POLICY_REGISTRY=off \
+          SUVEREN_DATA_DIR="$RUNNER_TEMP/policy-smoke-data" SUVEREN_CP_PORT=3510 SUVEREN_MCP_PORT=3540 \
+          SUVEREN_INSTALL_SETTINGS_FILE="$RUNNER_TEMP/none.json" SUVEREN_DISABLE_AUTO_INTEGRATIONS=1 \
+            timeout 40 node bundle/dist/server.js > "$log" 2>&1 || rc=$?
+          grep -E 'ProfileLoader|ManifestLoader\] Loaded|Guides:|Start-up checks|is ignored|NO PROFILES' "$log" || true
+          grep -q 'Start-up checks done' "$log" || { echo "::error::the gateway under policy did not finish its start-up checks"; cat "$log"; exit 1; }
+          grep -Eq '\[ProfileLoader\] Loaded [1-9][0-9]* profile' "$log" || { echo "::error::under an IT policy a per-user install loaded no profiles"; exit 1; }
+          if grep -q 'NO PROFILES LOADED' "$log"; then echo "::error::NO PROFILES LOADED under an IT policy"; exit 1; fi
+          grep -Eq '\[ManifestLoader\] Loaded [1-9][0-9]* integration manifest' "$log" || { echo "::error::under an IT policy a per-user install loaded no manifests"; exit 1; }
+          grep -Eq 'Guides: [1-9][0-9]* default guide' "$log" || { echo "::error::under an IT policy a per-user install loaded no guides"; exit 1; }
+          if grep -Eq 'is ignored: .* is not owned by the system' "$log"; then echo "::error::the gateway's own folders were treated as untrusted"; exit 1; fi
+
       # Always — the integration timings in this log are the point of the run,
       # not just failure forensics.
       - name: Show gateway log

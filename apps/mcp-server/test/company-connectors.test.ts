@@ -12,7 +12,7 @@ import { basename, join } from 'node:path';
 import { loadProfiles, shippedProfileIds } from '../src/lib/profile-loader';
 import { _resetPolicyCacheForTests, _setSystemPolicyLocationsForTests } from '../src/lib/policy';
 import { loadManifests, getAllManifests, getManifest, isCompanyManifest } from '../src/lib/manifest-loader';
-import { loadCompanyConnectorsFrom, startsWithReadingWord, changeWordIn, joiningWordIn, ownerFromSddl, sddlOwnerIsTrusted, dropUntrustedSourceEnv, companyStartCommand, canCreateIn, unavailableCompanyConnectorsNotice, companyStartRefusal, rootFolderReason, folderWritableReason, systemOwnerCheck, _setOwnerCheckForTests, _checkParentsForTests, _resetCompanyConnectorsForTests } from '../src/lib/company-connectors';
+import { loadCompanyConnectorsFrom, startsWithReadingWord, changeWordIn, joiningWordIn, ownerFromSddl, sddlOwnerIsTrusted, pathFromHex, hexFromPath, parseOwnerLines, dropUntrustedSourceEnv, companyStartCommand, canCreateIn, unavailableCompanyConnectorsNotice, companyStartRefusal, rootFolderReason, folderWritableReason, systemOwnerCheck, _setOwnerCheckForTests, _checkParentsForTests, _resetCompanyConnectorsForTests } from '../src/lib/company-connectors';
 
 const POSIX_USER = process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() !== 0;
 let bundledIds = new Set<string>();
@@ -434,6 +434,29 @@ describe('the owner on Windows, from the security descriptor text', () => {
   it('reads the owner out', () => {
     expect(ownerFromSddl('O:BAG:SYD:AI(A;;FA;;;BA)')).toBe('BA');
     expect(ownerFromSddl('G:SY')).toBeUndefined();
+  });
+});
+
+describe('paths with characters outside ASCII', () => {
+  it.each(['preise-für-kunden.txt', 'C:\\ordner\\übersicht-€.txt', 'データ.json', 'emoji-\u{1F600}.txt', 'plain.txt'])('%s survives the hex form PowerShell writes', (p) => {
+    expect(pathFromHex(hexFromPath(p))).toBe(p);
+  });
+  it('rejects text that is not that form', () => {
+    expect(pathFromHex('')).toBeUndefined();
+    expect(pathFromHex('abc')).toBeUndefined();
+    expect(pathFromHex('00zz')).toBeUndefined();
+  });
+  it('reads the script\'s lines: an Administrators-owned file with an umlaut is the system\'s, a person-owned one is not', () => {
+    const adm = 'C:\\Program Files\\Suveren\\connectors\\acme\\preise-für-kunden.txt';
+    const me = 'C:\\Program Files\\Suveren\\connectors\\acme\\meine-datei-ä.txt';
+    const map = parseOwnerLines(`O:BAG:SYD:AI(A;;FA;;;BA)|${hexFromPath(adm)}\r\nO:S-1-5-21-1-2-3-1001G:S-1-5-21-1-2-3-513D:|${hexFromPath(me)}\r\nnoise line\r\n`);
+    expect(map.get(adm)).toBe(true);
+    expect(map.get(me)).toBe(false);
+    expect(map.size).toBe(2);
+  });
+  it('a connector with a non-ASCII file name loads', async () => {
+    const { root } = company('acme-notes', {}, (f) => writeFileSync(join(f, 'preise-für-kunden.txt'), 'x'));
+    expect((await check(root)).loaded).toEqual(['acme-notes']);
   });
 });
 

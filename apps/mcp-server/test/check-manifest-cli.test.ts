@@ -53,9 +53,43 @@ describe('check-manifest', () => {
   it('says ok and exits 0 for a connector that would load (folder, file and folder of folders)', async () => {
     const { root, folder } = folderWith('acme-notes');
     for (const target of [folder, join(folder, 'manifest.json'), root]) {
-      const r = await run([target]);
+      const r = await run(['--as-it', target]);
       expect(r.text).toContain('ok       acme-notes');
       expect(r.code).toBe(0);
+      expect(r.text).toContain('--as-it');
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('a folder the gateway\'s user could change is REFUSED, as the gateway refuses it (exit 1, not "would load")', async () => {
+    const { root, folder } = folderWith('acme-notes');
+    const r = await run([folder]);
+    expect(r.code).toBe(1);
+    expect(r.text).toMatch(/REFUSED/);
+    expect(r.text).toMatch(/can change the folder/);
+    expect(r.text).not.toMatch(/\d connector\(s\) would load/);
+    expect(r.text).toMatch(/1 refused, 0 would load/);
+    const whole = await run([root]);
+    expect(whole.code).toBe(1);
+    expect(whole.text).toMatch(/refused/);
+  });
+
+  it('--manifest-only checks the manifest and the program but not the folder, and says so', async () => {
+    const { folder } = folderWith('acme-notes');
+    _setOwnerCheckForTests((paths) => new Map(paths.map((p) => [p, false] as const)));
+    const r = await run(['--manifest-only', folder]);
+    expect(r.code).toBe(0);
+    expect(r.text).toContain('--manifest-only: the folder checks were not applied');
+    const bad = folderWith('acme-notes', { npmPackage: '@acme/x', npmVersion: '1.0.0' });
+    expect((await run(['--manifest-only', bad.folder])).code).toBe(1);
+  });
+
+  it('a folder the system does not own is refused for everyone, also with --as-it', async () => {
+    _setOwnerCheckForTests((paths) => new Map(paths.map((p) => [p, false] as const)));
+    const { root, folder } = folderWith('acme-notes');
+    for (const args of [[folder], ['--as-it', folder], ['--as-it', root]]) {
+      const r = await run(args);
+      expect(r.code).toBe(1);
+      expect(r.text).toMatch(/is not owned by the system/);
     }
   });
 
@@ -63,7 +97,7 @@ describe('check-manifest', () => {
     const m = JSON.parse(manifest('acme-notes'));
     m.toolGating.overrides.delete_note = { category: 'read', boundField: 'read_access', requiredValue: 'unlimited' };
     const { folder } = folderWith('acme-notes', { toolGating: m.toolGating });
-    const r = await run([folder]);
+    const r = await run(['--as-it', folder]);
     expect(r.code).toBe(1);
     expect(r.text).toMatch(/REFUSED {2}acme-notes/);
     expect(r.text).toMatch(/the tool "delete_note" is marked as read, but its name does not start with a reading word/);
@@ -71,7 +105,7 @@ describe('check-manifest', () => {
 
   it('prints the same reason the gateway logs at start', async () => {
     const { folder } = folderWith('acme-notes', { npmPackage: '@acme/x', npmVersion: '1.0.0' });
-    const r = await run([folder]);
+    const r = await run(['--as-it', folder]);
     expect(r.code).toBe(1);
     expect(r.text).toContain('"npmPackage" is not allowed in a company connector');
   });
@@ -87,7 +121,7 @@ describe('check-manifest', () => {
   it('exits 1 when a folder holds nothing to check', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'check-manifest-')));
     roots.push(root);
-    const r = await run([root]);
+    const r = await run(['--as-it', root]);
     expect(r.code).toBe(1);
     expect(r.text).toContain('Nothing to check');
   });

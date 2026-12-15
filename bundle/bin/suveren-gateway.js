@@ -1765,7 +1765,7 @@ Usage:
                                               Verify an "Export with proof" report file offline —
                                               every signature and every value the page shows
                                               (see \`suveren-gateway verify-report --help\`)
-  suveren-gateway check-manifest [<file|folder>]
+  suveren-gateway check-manifest [--as-it | --manifest-only] [<file|folder>]
                                               Check a company connector the way the gateway checks it at start
                                               (see \`suveren-gateway check-manifest --help\`)
   suveren-gateway reset-data [--yes]          Move this gateway's data aside and start empty (stop it first)
