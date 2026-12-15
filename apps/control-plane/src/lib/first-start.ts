@@ -327,7 +327,7 @@ export class FirstStart {
     if (this.claimed()) { c.status = 'failed'; c.failure = { code: 'start_unavailable' }; return 'accepted'; }
     try {
       const key = await this.d.checkAs();
-      if (!key.ok) { c.status = 'failed'; c.failure = { code: key.code }; return 'accepted'; }
+      if (!key.ok) { c.status = 'failed'; c.failure = { code: key.certificate ? 'as_certificate' : key.code }; return 'accepted'; }
       const r = await this.d.client.call('POST', '/api/connect/token', {
         body: { code: query.code, code_verifier: c.verifier, gateway_key: Buffer.from(this.signing.publicKey).toString('base64url') },
       });
@@ -353,7 +353,7 @@ export class FirstStart {
       }
     } catch (err) {
       c.status = 'failed';
-      c.failure = { code: err instanceof AsTlsMismatchError ? 'as_tls_mismatch' : err instanceof AsUnreachableError ? 'as_unreachable' : 'connect_failed' };
+      c.failure = { code: err instanceof AsTlsMismatchError ? 'as_tls_mismatch' : err instanceof AsUnreachableError ? (err.certificate ? 'as_certificate' : 'as_unreachable') : 'connect_failed' };
     }
     return 'accepted';
   }

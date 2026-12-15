@@ -61,6 +61,7 @@ export function readConfig(dataDir) {
     const out = {};
     if (typeof data.asUrl === 'string') out.asUrl = data.asUrl;
     if (typeof data.caFile === 'string') out.caFile = data.caFile;
+    if (typeof data.appOrigin === 'string') out.appOrigin = data.appOrigin;
     if (typeof data.pinTls === 'boolean') out.pinTls = data.pinTls;
     if (typeof data.pinTlsExpectedFingerprint === 'string') out.pinTlsExpectedFingerprint = data.pinTlsExpectedFingerprint;
     if (typeof data.simulation === 'boolean') out.simulation = data.simulation;
@@ -161,6 +162,24 @@ export function validateCaFile(candidate) {
   const absolute = resolve(process.cwd(), trimmed);
   if (!existsSync(absolute)) return { ok: false, error: `No file at "${absolute}".` };
   return { ok: true, path: absolute };
+}
+
+/**
+ * The phone app's address (`config set app-origin`): a bare origin, https (http only on localhost). A trailing slash is
+ * dropped; a path, query or login is refused. Same rule as the policy readers' validateAppOrigin.
+ */
+export function validateAppOrigin(candidate) {
+  const trimmed = (candidate ?? '').trim();
+  let u;
+  try { u = new URL(trimmed); } catch { return { ok: false, error: `"${trimmed}" is not a web address.` }; }
+  const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) {
+    return { ok: false, error: 'It must start with https:// (http:// only for localhost).' };
+  }
+  if (u.origin !== trimmed.replace(/\/$/, '')) {
+    return { ok: false, error: 'It must be the address only, like https://app.example.com: no path, query or login.' };
+  }
+  return { ok: true, origin: u.origin };
 }
 
 /**

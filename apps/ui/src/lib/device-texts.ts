@@ -281,6 +281,8 @@ const DRAFT_CODES_WINDOWS: Record<string, string> = liveTexts({
   not_enabled: 'Windows Hello unlock is not on.', // approved 2026-12-01
 });
 const DRAFT_CODES_TABLE: Record<string, string> = liveTexts({
+  // The Authority Server's certificate comes from a CA this computer does not trust (Connect). The fix is the company CA file.
+  as_certificate: 'Cannot reach suveren.ai: this computer does not trust its certificate. Add your company certificate with suveren-gateway config set ca-file, or ask your IT to set CaFile in the gateway policy. Then try again.', // DRAFT
   // Windows Hello (owner decision 2026-11-30): only a Windows gateway sends these.
   hello_not_deterministic: 'Windows Hello does not work for the gateway on this computer. Nothing changed. Use your unlock password.', // approved 2026-12-01
   platform_presence_unavailable: 'Windows Hello is not on for this gateway. Type your unlock password instead.', // approved 2026-12-01

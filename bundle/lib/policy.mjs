@@ -55,7 +55,7 @@ import { spawnSync } from 'node:child_process';
 // Port, McpPort and DataDir exist ONLY here, not in the two apps' TS
 // mirrors: they are resolved by the CLI and bundle/server.js alone (see
 // install-settings.mjs), which hand the result to the apps as plain env vars.
-const POLICY_KEYS = ['AsUrl', 'CaFile', 'PinTls', 'Proxy', 'NoProxy', 'Simulation', 'InstallMethod', 'Port', 'McpPort', 'DataDir', 'Team'];
+const POLICY_KEYS = ['AsUrl', 'CaFile', 'PinTls', 'Proxy', 'NoProxy', 'Simulation', 'InstallMethod', 'Port', 'McpPort', 'DataDir', 'Team', 'AppOrigin'];
 
 /** The documented production path, relative to the hive — never changes for
  *  a real install. The test switch `SUVEREN_POLICY_REGISTRY_KEY` (ignored
@@ -117,6 +117,18 @@ function validateCaFile(candidate) {
   if (!trimmed) return { ok: false, error: 'The CA file path is empty.' };
   if (!existsSync(trimmed)) return { ok: false, error: `No file at "${trimmed}".` };
   return { ok: true, path: trimmed };
+}
+
+/** The phone app's address: a bare origin, https (http only on localhost). A trailing slash is dropped; a path, query or
+ *  login is refused. Same rule as config.mjs's validateAppOrigin. */
+function validateAppOrigin(candidate) {
+  const trimmed = candidate.trim();
+  let u;
+  try { u = new URL(trimmed); } catch { return { ok: false, error: `"${trimmed}" is not a web address.` }; }
+  const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) return { ok: false, error: 'It must start with https:// (http:// only for localhost).' };
+  if (u.origin !== trimmed.replace(/\/$/, '')) return { ok: false, error: 'It must be the address only, like https://app.example.com: no path, query or login.' };
+  return { ok: true, origin: u.origin };
 }
 
 /** WS4: a team id — just a non-empty string, same tolerance as NoProxy's
@@ -687,6 +699,15 @@ export function readPolicy() {
     }
     policy.team = v.id;
     locked.add('team');
+  }
+
+  if (merged.AppOrigin !== undefined) {
+    const v = validateAppOrigin(String(merged.AppOrigin));
+    if (!v.ok) {
+      throw new Error(`Invalid policy AppOrigin ("${merged.AppOrigin}") from ${sourceOf.AppOrigin}: ${v.error}`);
+    }
+    policy.appOrigin = v.origin;
+    locked.add('appOrigin');
   }
 
   cached = { policy, locked };

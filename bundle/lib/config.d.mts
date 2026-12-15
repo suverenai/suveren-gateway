@@ -15,6 +15,8 @@ export declare function describeAsUrl(url: string): string;
 export interface SavedConfig {
   asUrl?: string;
   caFile?: string;
+  /** Where people open the phone app (`config set app-origin`). */
+  appOrigin?: string;
   pinTls?: boolean;
   pinTlsExpectedFingerprint?: string;
   simulation?: boolean;
@@ -41,6 +43,14 @@ export interface CaFileValidation {
 }
 
 export declare function validateCaFile(candidate: string): CaFileValidation;
+
+export interface AppOriginValidation {
+  ok: boolean;
+  origin?: string;
+  error?: string;
+}
+
+export declare function validateAppOrigin(candidate: string): AppOriginValidation;
 
 export interface ProxyUrlValidation {
   ok: boolean;

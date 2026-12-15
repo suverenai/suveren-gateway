@@ -35,7 +35,7 @@ import type { PendingIdentityReset } from './identity-reset-alarm';
 /** What the gateway learned about the Authority Server before it signs anything for it. */
 export type AsKeyCheck =
   | { ok: true; publicKeyHex: string }
-  | { ok: false; code: 'as_unreachable' | 'as_unverified' | 'as_key_mismatch' | 'as_tls_mismatch'; message?: string };
+  | { ok: false; code: 'as_unreachable' | 'as_unverified' | 'as_key_mismatch' | 'as_tls_mismatch'; message?: string; certificate?: boolean };
 
 /** The chain a sign-in is made against. */
 export interface ChainRef {
