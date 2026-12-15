@@ -29,7 +29,9 @@
     "type",
     "value",
     "visibility",
-    "workflow"
+    "workflow",
+    "charge",
+    "publish"
   ],
   "quotedOnly": [
     "calendar",
