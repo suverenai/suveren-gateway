@@ -44,6 +44,12 @@ function silently<T>(fn: () => T): T {
   try { return fn(); } finally { console.error = original; }
 }
 
+async function silentlyAsync<T>(fn: () => Promise<T>): Promise<T> {
+  const original = console.error;
+  console.error = () => {};
+  try { return await fn(); } finally { console.error = original; }
+}
+
 export async function runCheckManifestCli(args: string[], opts: CheckManifestOptions = {}): Promise<number> {
   const out = opts.out ?? ((l: string) => console.log(l));
   if (args.includes('--help') || args.includes('-h')) { out(HELP); return 0; }
@@ -67,11 +73,11 @@ export async function runCheckManifestCli(args: string[], opts: CheckManifestOpt
   let result: CompanyLoadResult;
   if (statSync(path).isFile()) {
     if (basename(path) !== 'manifest.json') { out(`A manifest file must be called manifest.json: ${path}`); return 2; }
-    result = oneConnector(dirname(path), bundledIds);
+    result = await oneConnector(dirname(path), bundledIds);
   } else if (existsSync(join(path, 'manifest.json'))) {
-    result = oneConnector(path, bundledIds);
+    result = await oneConnector(path, bundledIds);
   } else {
-    result = silently(() => loadCompanyConnectorsFrom(path, { register: false, enforceTrust: false, bundledIds }));
+    result = await silentlyAsync(() => loadCompanyConnectorsFrom(path, { register: false, enforceTrust: false, bundledIds }));
   }
 
   if (result.folderReason) out(`REFUSED  ${result.dir}\n         ${result.folderReason}`);
@@ -84,9 +90,9 @@ export async function runCheckManifestCli(args: string[], opts: CheckManifestOpt
   return refused === 0 && result.loaded.length > 0 ? 0 : 1;
 }
 
-function oneConnector(folder: string, bundledIds: ReadonlySet<string>): CompanyLoadResult {
+async function oneConnector(folder: string, bundledIds: ReadonlySet<string>): Promise<CompanyLoadResult> {
   const result: CompanyLoadResult = { dir: folder, loaded: [], refused: [], notes: [] };
-  const r = silently(() => checkCompanyConnector(folder, bundledIds, [...getAllManifests()], { enforceTrust: false }));
+  const r = await silentlyAsync(() => checkCompanyConnector(folder, bundledIds, [...getAllManifests()], { enforceTrust: false }));
   if (r.ok) { result.loaded.push(r.manifest.id); result.notes.push(...r.notes); } else result.refused.push(r.refusal);
   return result;
 }

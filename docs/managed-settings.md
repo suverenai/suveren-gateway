@@ -51,7 +51,10 @@ the gateway ignores these environment variables and says so once in its log:
 `SUVEREN_MCP_INTERNAL_URL` and `SUVEREN_CP_INTERNAL_URL`. Connectors, profiles, guides and the gateway page then come
 only from the install itself (and from `ConnectorsDir`, below), and its own
 processes never receive these names.
-Without a policy they work as before (development, tests, Docker).
+Without a policy they work as before (development, tests, Docker). When the MCP server is started on its own under a
+policy, `SUVEREN_PROFILES_DIR`, `SUVEREN_CONNECTOR_LOCK_DIR`, `SUVEREN_BUILTIN_GUIDES_DIR` and `SUVEREN_GUIDES_DIR` count only
+if the folder passes the same check as `ConnectorsDir` below (owned by the system, system-owned parents, not changeable
+by the gateway's user); otherwise the MCP server ignores them and says so in its log.
 `SUVEREN_INTEGRATIONS_DIR` (the folder connector programs are installed into)
 is not affected.
 
@@ -91,9 +94,11 @@ limits, tickets and approvals. The guide for the person who writes one is
   owned by the system (root on macOS and Linux; Administrators, SYSTEM or TrustedInstaller on Windows). At every start and
   again right before each connector starts, the gateway also tries to create a file in each of those folders and to open each file
   for writing. If the gateway's own user can, or the owner is anyone else, the folder (or that connector) is refused and the
-  connectors page says why. A folder that does not exist is refused. The user the gateway runs as must not be an
+  connectors page says why. A folder that does not exist is refused, and so is a folder whose path contains a link or
+  whose connector folder is a link. On Windows put the folder under `C:\Program Files\Suveren\connectors`, not under
+  `C:\ProgramData`: standard users may create files in ProgramData, so the check would refuse it. The user the gateway runs as must not be an
   administrator. On macOS and Linux these are the operating system's real answers. On Windows the owner is read with
-  PowerShell (by SID) and the write attempts go through the access list; none of this has been verified on a managed
+  PowerShell from the security descriptor text (no .NET calls, so it also works in Constrained Language mode) and the write attempts go through the access list; none of this has been verified on a managed
   Windows laptop yet. Run `suveren-gateway check-manifest` there once as a standard user before a rollout.
 - **What is checked.** Every check a shipped manifest passes, and: the id is the folder's name and is not the id of a
   shipped connector (the shipped one wins); only profiles the gateway ships, named by their full id; no `oauth` and no `report`; no program environment that changes how a program loads (`NODE_OPTIONS`, `LD_PRELOAD`, ...); the id is not one of Suveren's own tool groups (`setup`, `report`); the start command is

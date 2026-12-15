@@ -21,14 +21,15 @@
  * What this does not do: check that the manifest is right (a change marked read under a reading name runs without a ticket),
  * that the program is honest, or that it is still the one IT installed.
  */
-import { accessSync, closeSync, constants, existsSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { lstat, open, readdir, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { IntegrationManifest } from './manifest-loader';
 import { getAllManifests, manifestRefusalReason, registerCompanyManifest } from './manifest-loader';
 import { shippedProfileIds } from './profile-loader';
-import { readPolicy, windowsSystemRoot } from './policy';
+import { powerShellEnv, readPolicy, windowsSystemRoot } from './policy';
 import { BUILTIN_IDS } from './builtins/ids';
 
 export interface CompanyRefusal {
@@ -56,10 +57,20 @@ export function companyLoadResult(): CompanyLoadResult | null { return lastResul
 
 // ─── Reading names ───────────────────────────────────────────────────────────
 
-/** The words a tool's name may start with to be a read without a stated reason. Everything else marked read needs one. */
+/** The words a tool's name must START with to be a read without a stated reason. */
 export const READING_WORDS = ['get', 'list', 'find', 'search', 'read', 'show', 'count', 'check', 'export'] as const;
 
-/** Words of a tool name: `get_invoice`, `getInvoice` and `get-invoice` all give get, invoice. */
+/** Words that say something is changed, sent, paid or removed. A read's name may contain none of them, anywhere. */
+const CHANGE_WORDS = new Set([
+  'add', 'apply', 'approve', 'archive', 'assign', 'book', 'cancel', 'capture', 'change', 'charge', 'clear', 'close', 'commit',
+  'complete', 'convert', 'create', 'delete', 'deploy', 'destroy', 'disable', 'drop', 'edit', 'email', 'enable', 'erase', 'execute',
+  'forward', 'grant', 'import', 'insert', 'invite', 'issue', 'kill', 'log', 'mark', 'merge', 'modify', 'move', 'notify', 'order',
+  'patch', 'pay', 'post', 'publish', 'pull', 'purge', 'push', 'put', 'refund', 'reject', 'release', 'remove', 'rename', 'replace',
+  'reply', 'reset', 'restart', 'restore', 'revoke', 'run', 'save', 'send', 'set', 'sign', 'start', 'stop', 'submit', 'sync',
+  'terminate', 'toggle', 'transfer', 'trigger', 'unassign', 'update', 'upload', 'upsert', 'void', 'wipe', 'write',
+]);
+
+/** Words of a tool name: `get_invoice`, `getInvoice`, `get-invoice` and `get.invoice` all give get, invoice. */
 function wordsOf(name: string): string[] {
   return name
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
@@ -68,48 +79,113 @@ function wordsOf(name: string): string[] {
     .map((w) => w.toLowerCase());
 }
 
-/** Whether the tool's name starts with a reading word (`deleteinvoice` and `get2` do not: the word must stand alone). */
+/** The change word a name contains, if any (`sends` counts as `send`; `check out` is a change too). */
+export function changeWordIn(toolName: string): string | undefined {
+  const words = wordsOf(toolName);
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (CHANGE_WORDS.has(w) || (w.endsWith('s') && CHANGE_WORDS.has(w.slice(0, -1)))) return w;
+    if (w === 'check' && words[i + 1] === 'out') return 'check out';
+  }
+  return undefined;
+}
+
+/**
+ * Whether the tool's name may be a read without a stated reason: it starts with a reading word, and no word of it says a
+ * change. (`deleteinvoice`, `get2`, `checkout`, `exporter_send` and `sync_all` do not start with a reading word; `get_and_delete`
+ * and `find_and_replace` start with one and say a change.)
+ */
 export function startsWithReadingWord(toolName: string): boolean {
-  const first = wordsOf(toolName)[0];
-  return first !== undefined && (READING_WORDS as readonly string[]).includes(first);
+  const words = wordsOf(toolName);
+  return words.length > 0 && (READING_WORDS as readonly string[]).includes(words[0]) && changeWordIn(toolName) === undefined;
 }
 
 // ─── Who owns it, and who can change it ──────────────────────────────────────
 
-/** Windows owners that are IT's: Administrators, SYSTEM, TrustedInstaller (by SID, so every language of Windows). */
-const WINDOWS_TRUSTED_SIDS = new Set([
-  'S-1-5-32-544',
-  'S-1-5-18',
+/** Windows owners that are IT's: Administrators, SYSTEM, TrustedInstaller (as an SDDL alias or a SID, so every language of Windows). */
+const WINDOWS_TRUSTED_OWNERS = new Set([
+  'BA', 'SY', 'S-1-5-32-544', 'S-1-5-18',
   'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',
 ]);
 
-/** Answers, per path, whether its owner is the system's. A string is a reason the answer could not be had (the folder is then refused). */
-export type OwnerCheck = (paths: string[]) => Map<string, boolean> | string;
+/** The owner in an SDDL string (`O:BAG:SYD:...`): an alias such as BA, or a SID. Undefined when there is none. */
+export function ownerFromSddl(sddl: string): string | undefined {
+  const m = /^O:(.*?)(?=G:|D:|S:|$)/.exec(sddl.trim());
+  const owner = m?.[1]?.trim();
+  return owner ? owner : undefined;
+}
 
-/** On Windows, one PowerShell call for all paths. Not verified on a managed Windows laptop. */
-function windowsOwners(paths: string[]): Map<string, boolean> | string {
-  let exe: string;
-  try { exe = `${windowsSystemRoot()}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`; } catch (e) { return (e as Error).message; }
-  const script = "$ErrorActionPreference='Stop'; $p = [Console]::In.ReadToEnd() | ConvertFrom-Json; foreach ($x in $p) { $o = (Get-Acl -LiteralPath $x).GetOwner([System.Security.Principal.SecurityIdentifier]).Value; Write-Output ($o + [char]9 + $x) }";
-  const r = spawnSync(exe, ['-NoProfile', '-NonInteractive', '-Command', script], {
-    input: JSON.stringify(paths), encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 256 * 1024 * 1024,
-    env: { SystemRoot: windowsSystemRoot() },
+/** Whether the owner in this SDDL string is one of IT's. */
+export function sddlOwnerIsTrusted(sddl: string): boolean {
+  const owner = ownerFromSddl(sddl);
+  return owner !== undefined && WINDOWS_TRUSTED_OWNERS.has(owner.toUpperCase());
+}
+
+/**
+ * Answers, per path, whether its owner is the system's. `paths` are the paths asked about; `tree`, when given, is a folder
+ * whose every entry is among them (Windows reads the whole tree in one PowerShell call instead of one call per file). A
+ * string is a reason the answer could not be had (the folder is then refused).
+ */
+export type OwnerCheck = (paths: string[], tree?: string) => Promise<Map<string, boolean> | string> | Map<string, boolean> | string;
+
+/** Run Windows PowerShell on a script that sits in the command line (not stdin): no pipe for the person to feed, nothing from the person's profile. */
+function runPowerShell(script: string): Promise<{ ok: true; stdout: string } | { ok: false; reason: string }> {
+  return new Promise((resolveRun) => {
+    let root: string;
+    try { root = windowsSystemRoot(); } catch (e) { resolveRun({ ok: false, reason: (e as Error).message }); return; }
+    const exe = `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+    const encoded = Buffer.from(script, 'utf16le').toString('base64');
+    const child = spawn(exe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
+      windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: powerShellEnv(root, ''),
+    });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => { child.kill(); resolveRun({ ok: false, reason: 'PowerShell did not answer within 120 seconds' }); }, 120_000);
+    child.stdout.on('data', (b) => { stdout += String(b); });
+    child.stderr.on('data', (b) => { stderr += String(b).slice(0, 2000); });
+    child.on('error', (e) => { clearTimeout(timer); resolveRun({ ok: false, reason: e.message }); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolveRun(code === 0 ? { ok: true, stdout } : { ok: false, reason: `PowerShell exit ${code}: ${stderr.trim().slice(0, 300)}` });
+    });
   });
-  if (r.error || r.status !== 0) return `the owner of the files could not be read (${r.error?.message ?? r.stderr?.trim() ?? `exit ${r.status}`})`;
+}
+
+const psQuote = (p: string): string => `'${p.replace(/'/g, "''")}'`;
+
+/**
+ * On Windows: the owner of each path, from the SDDL text of its security descriptor (`Sddl` is a property: no .NET method
+ * is called, so it works in Constrained Language mode). The security module is imported by its full path under $PSHOME,
+ * and the cmdlet is called by its full name, so nothing in the person's own module folders can stand in for it.
+ * Not verified on a managed Windows laptop.
+ */
+async function windowsOwners(paths: string[], tree?: string): Promise<Map<string, boolean> | string> {
+  const explicit = paths.filter((p) => !tree || !(p === tree || p.startsWith(tree + '\\')));
+  const lines = [
+    "$ErrorActionPreference = 'Stop'",
+    "Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1')",
+    `foreach ($x in @(${explicit.map(psQuote).join(',')})) { $a = Microsoft.PowerShell.Security\\Get-Acl -LiteralPath $x; Write-Output (@($a.Sddl, $x) -join '|') }`,
+  ];
+  if (tree) {
+    lines.push(`$a = Microsoft.PowerShell.Security\\Get-Acl -LiteralPath ${psQuote(tree)}; Write-Output (@($a.Sddl, ${psQuote(tree)}) -join '|')`);
+    lines.push(`Get-ChildItem -LiteralPath ${psQuote(tree)} -Recurse -Force | ForEach-Object { $a = Microsoft.PowerShell.Security\\Get-Acl -LiteralPath $_.FullName; Write-Output (@($a.Sddl, $_.FullName) -join '|') }`);
+  }
+  const r = await runPowerShell(lines.join('\n'));
+  if (!r.ok) return `the owner of the files could not be read (${r.reason})`;
   const out = new Map<string, boolean>();
   for (const line of r.stdout.split(/\r?\n/)) {
-    const i = line.indexOf('\t');
-    if (i > 0) out.set(line.slice(i + 1), WINDOWS_TRUSTED_SIDS.has(line.slice(0, i).trim()));
+    const i = line.indexOf('|');
+    if (i > 0) out.set(line.slice(i + 1), sddlOwnerIsTrusted(line.slice(0, i)));
   }
   return out;
 }
 
 /** The system's own check: root owns it (macOS, Linux); on Windows Administrators, SYSTEM or TrustedInstaller. */
-export const systemOwnerCheck: OwnerCheck = (paths) => {
-  if (process.platform === 'win32') return windowsOwners(paths);
+export const systemOwnerCheck: OwnerCheck = async (paths, tree) => {
+  if (process.platform === 'win32') return windowsOwners(paths, tree);
   const out = new Map<string, boolean>();
   for (const p of paths) {
-    try { out.set(p, lstatSync(p).uid === 0); } catch (e) { return `cannot read "${p}": ${(e as Error).message}`; }
+    try { out.set(p, (await lstat(p)).uid === 0); } catch (e) { return `cannot read "${p}": ${(e as Error).message}`; }
   }
   return out;
 };
@@ -122,63 +198,70 @@ export function _checkParentsForTests(on: boolean): void { checkParents = on; }
 export function _setOwnerCheckForTests(check: OwnerCheck | null): void { ownerCheck = check ?? systemOwnerCheck; }
 
 /** A real attempt to create a file in `dir`, as the user this process runs as. True when it worked (and is removed again). */
-export function canCreateIn(dir: string): boolean {
+export async function canCreateIn(dir: string): Promise<boolean> {
   const probe = join(dir, `.suveren-write-probe-${randomBytes(6).toString('hex')}`);
   try {
-    writeFileSync(probe, '', { flag: 'wx' });
+    await writeFile(probe, '', { flag: 'wx' });
   } catch {
     return false;
   }
-  try { unlinkSync(probe); } catch { /* a stray empty file: the folder is refused anyway */ }
+  try { await unlink(probe); } catch { /* a stray empty file: the folder is refused anyway */ }
   return true;
 }
 
 /** A real attempt to open the file for writing, without changing it. True when the system allowed it. */
-function canOpenForWrite(path: string): boolean {
-  try { closeSync(openSync(path, 'r+')); return true; } catch { return false; }
+async function canOpenForWrite(path: string): Promise<boolean> {
+  try { const h = await open(path, 'r+'); await h.close(); return true; } catch { return false; }
 }
 
 const WALK_LIMIT = 50_000;
 const NOT_IT = 'is not owned by the system (root, or on Windows Administrators or SYSTEM), so the person using this computer could have made it';
 
+/** Whether two spellings of a path are the same place (Windows paths do not care about case). */
+const samePath = (a: string, b: string): boolean => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+
 /**
- * The reason the folder IT named cannot be trusted, or null. Every folder from the filesystem root down to it must be
- * owned by the system and not changeable by this user: otherwise the folder could be renamed away and replaced.
+ * The reason the folder IT named cannot be trusted, or null. The path must not contain a link (it is its own real path).
+ * Every folder from the filesystem root down to it must be owned by the system and not changeable by this user: otherwise
+ * the folder could be renamed away and replaced. On Windows "not changeable" is a real attempt to create a file, which is
+ * why the documented folder is under C:\Program Files, where standard users cannot create files, and not under C:\ProgramData,
+ * where they can.
  */
-export function rootFolderReason(dir: string): string | null {
+export async function rootFolderReason(dir: string): Promise<string | null> {
   let real: string;
-  try { real = realpathSync(dir); } catch (e) { return `the folder cannot be read: ${(e as Error).message}`; }
+  try { real = await realpath(dir); } catch (e) { return `the folder cannot be read: ${(e as Error).message}`; }
+  if (!samePath(real, resolve(dir))) return `the path "${dir}" contains a link (it leads to "${real}"). Name the folder by its real path`;
   const chain: string[] = [];
   for (let p = real; ; p = dirname(p)) { chain.push(p); if (!checkParents || dirname(p) === p) break; }
-  const owners = ownerCheck(chain);
+  const owners = await ownerCheck(chain);
   if (typeof owners === 'string') return owners;
   for (const p of chain) {
     if (owners.get(p) !== true) return `"${p}" ${NOT_IT}`;
-    if (canCreateIn(p)) return `this computer's gateway user can change the folder "${p}". The folder and every folder above it must be changeable by IT only.`;
+    if (await canCreateIn(p)) return `this computer's gateway user can change the folder "${p}". The folder and every folder above it must be changeable by IT only.`;
   }
   return null;
 }
 
 /**
  * The reason a connector folder cannot be trusted, or null. Walks it without following links: every folder and file is
- * owned by the system, no folder lets this user create a file, no file can be opened for writing, and no link leads out.
+ * owned by the system, no folder lets this user create a file, no file can be opened for writing, and no link is in it.
  */
-export function folderWritableReason(folder: string): string | null {
+export async function folderWritableReason(folder: string): Promise<string | null> {
   let seen = 0;
-  const realRoot = realpathSync(folder);
+  const realRoot = await realpath(folder);
   const dirs: string[] = [];
   const files: string[] = [];
   const stack = [folder];
   while (stack.length > 0) {
     const dir = stack.pop()!;
     dirs.push(dir);
-    for (const entry of readdirSync(dir)) {
+    for (const entry of await readdir(dir)) {
       if (++seen > WALK_LIMIT) return `the folder holds more than ${WALK_LIMIT} files, which is too many to check`;
       const path = join(dir, entry);
-      const st = lstatSync(path);
+      const st = await lstat(path);
       if (st.isSymbolicLink()) {
         let target: string;
-        try { target = realpathSync(path); } catch { return `"${path}" is a link to nothing`; }
+        try { target = await realpath(path); } catch { return `"${path}" is a link to nothing`; }
         const rel = relative(realRoot, target);
         if (rel.startsWith('..') || isAbsolute(rel)) return `"${path}" is a link that leads out of the folder`;
         continue;
@@ -187,17 +270,29 @@ export function folderWritableReason(folder: string): string | null {
       else if (st.isFile()) files.push(path);
     }
   }
-  const owners = ownerCheck([...dirs, ...files]);
+  const owners = await ownerCheck([...dirs, ...files], folder);
   if (typeof owners === 'string') return owners;
   for (const d of dirs) {
     if (owners.get(d) !== true) return `"${d}" ${NOT_IT}`;
-    if (canCreateIn(d)) return `this computer's gateway user can change the folder "${d}". The folder must be changeable by IT only.`;
+    if (await canCreateIn(d)) return `this computer's gateway user can change the folder "${d}". The folder must be changeable by IT only.`;
   }
   for (const f of files) {
     if (owners.get(f) !== true) return `"${f}" ${NOT_IT}`;
-    if (canOpenForWrite(f)) return `this computer's gateway user can change the file "${f}". The files must be changeable by IT only.`;
+    if (await canOpenForWrite(f)) return `this computer's gateway user can change the file "${f}". The files must be changeable by IT only.`;
   }
   return null;
+}
+
+/**
+ * Whether a source folder (profiles, guides, connector locks) the environment names may be used where IT has set a policy: it
+ * must pass the same trust check as ConnectorsDir (owned by the system, system-owned parents, not changeable by the gateway's
+ * user). Null: it may be used.
+ */
+export async function trustedSourceFolderReason(dir: string): Promise<string | null> {
+  if (!existsSync(dir)) return `the folder "${dir}" does not exist`;
+  const root = await rootFolderReason(dir);
+  if (root) return root;
+  try { return await folderWritableReason(dir); } catch (e) { return `the folder cannot be checked: ${(e as Error).message}`; }
 }
 
 // ─── Manifest checks that only company manifests get ─────────────────────────
@@ -317,7 +412,7 @@ export function companyManifestReason(manifest: IntegrationManifest, ctx: Compan
     if (e.category !== 'read') continue;
     if (startsWithReadingWord(tool)) continue;
     if (typeof e.readReason === 'string' && e.readReason.trim() !== '') continue;
-    return `the tool "${tool}" is marked as read, but its name does not start with a reading word (${READING_WORDS.join(', ')}). A read runs without a ticket and without limits. If it only reads, add "readReason" to its entry saying why; if it changes something, remove "category": "read" and describe the change`;
+    return `the tool "${tool}" is marked as read, but its name does not start with a reading word (${READING_WORDS.join(', ')})${changeWordIn(tool) ? ` or says a change ("${changeWordIn(tool)}")` : ''}. A read runs without a ticket and without limits. If it only reads, add "readReason" to its entry saying why; if it changes something, remove "category": "read" and describe the change`;
   }
   return null;
 }
@@ -350,12 +445,12 @@ const sha = (file: string): string => createHash('sha256').update(readFileSync(f
  * `loaded` is what is registered already. With `enforceTrust` false (check-manifest, run by whoever is at the keyboard) a
  * folder this user can change or does not own is only noted: the gateway checks as its own user when it starts.
  */
-export function checkCompanyConnector(
+export async function checkCompanyConnector(
   folder: string,
   bundledIds: ReadonlySet<string>,
   loaded: IntegrationManifest[],
   opts: { enforceTrust: boolean },
-): { ok: true; manifest: IntegrationManifest; notes: string[] } | { ok: false; refusal: CompanyRefusal } {
+): Promise<{ ok: true; manifest: IntegrationManifest; notes: string[] } | { ok: false; refusal: CompanyRefusal }> {
   const fail = (reason: string, name?: string, id?: string) => ({
     ok: false as const,
     refusal: { id: id ?? basename(folder), ...(name ? { name } : {}), folder, reason },
@@ -369,7 +464,7 @@ export function checkCompanyConnector(
 
   const notes: string[] = [];
   try {
-    const untrusted = folderWritableReason(folder);
+    const untrusted = await folderWritableReason(folder);
     if (untrusted) {
       if (opts.enforceTrust) return fail(untrusted, name, idText ?? basename(folder));
       notes.push(`${untrusted} (checked as the user running this command; the gateway checks as its own user when it starts)`);
@@ -390,43 +485,52 @@ export function checkCompanyConnector(
   return { ok: true, manifest: normalized, notes };
 }
 
-/** Every sub-folder of `dir`: a folder without a manifest.json is a refusal too. */
-function candidateFolders(dir: string): string[] {
-  return readdirSync(dir)
-    .filter((n) => !n.startsWith('.'))
-    .map((n) => join(dir, n))
-    .filter((p) => { try { return statSync(p).isDirectory(); } catch { return false; } })
-    .sort();
+/** Every sub-folder of `dir`; a link is not a connector folder (it is listed, and refused by the caller). A folder without a manifest.json is a refusal too. */
+async function candidateFolders(dir: string): Promise<Array<{ path: string; link: boolean }>> {
+  const out: Array<{ path: string; link: boolean }> = [];
+  for (const n of (await readdir(dir)).filter((x) => !x.startsWith('.')).sort()) {
+    const path = join(dir, n);
+    try {
+      const st = await lstat(path);
+      if (st.isSymbolicLink()) { if ((await stat(path).catch(() => null))?.isDirectory()) out.push({ path, link: true }); }
+      else if (st.isDirectory()) out.push({ path, link: false });
+    } catch { /* gone */ }
+  }
+  return out;
 }
 
 /** Load the company's connectors from `dir`: register what passes, record why the rest does not. */
-export function loadCompanyConnectorsFrom(dir: string, opts: { register: boolean; enforceTrust: boolean; bundledIds?: ReadonlySet<string> }): CompanyLoadResult {
+export async function loadCompanyConnectorsFrom(dir: string, opts: { register: boolean; enforceTrust: boolean; bundledIds?: ReadonlySet<string> }): Promise<CompanyLoadResult> {
   const result: CompanyLoadResult = { dir, loaded: [], refused: [], notes: [] };
   const bundledIds = opts.bundledIds ?? new Set(getAllManifests().map((m) => m.id));
 
   if (!existsSync(dir)) { result.folderReason = `the folder IT named does not exist: ${dir}`; return result; }
   let st;
-  try { st = statSync(dir); } catch (e) { result.folderReason = `the folder IT named cannot be read: ${(e as Error).message}`; return result; }
+  try { st = await stat(dir); } catch (e) { result.folderReason = `the folder IT named cannot be read: ${(e as Error).message}`; return result; }
   if (!st.isDirectory()) { result.folderReason = `the path IT named is not a folder: ${dir}`; return result; }
 
-  let folders: string[];
-  try { folders = candidateFolders(dir); } catch (e) { result.folderReason = `the folder IT named cannot be read: ${(e as Error).message}`; return result; }
+  let folders: Array<{ path: string; link: boolean }>;
+  try { folders = await candidateFolders(dir); } catch (e) { result.folderReason = `the folder IT named cannot be read: ${(e as Error).message}`; return result; }
 
   // The folder itself and everything above it: it must not be changeable, or owned, by the gateway's user, or a connector
   // could be added, swapped, or the whole folder replaced.
-  const rootReason = rootFolderReason(dir);
+  const rootReason = await rootFolderReason(dir);
   if (rootReason) {
     if (opts.enforceTrust) { result.folderReason = rootReason; return result; }
     result.notes.push(`${rootReason} (checked as the user running this command; the gateway checks as its own user when it starts)`);
   }
 
   const loadedSoFar = [...getAllManifests()];
-  for (const folder of folders) {
+  for (const { path: folder, link } of folders) {
+    if (link) {
+      result.refused.push({ id: basename(folder), folder, reason: 'this connector folder is a link. A connector folder must be a real folder inside the connectors folder' });
+      continue;
+    }
     if (!existsSync(join(folder, 'manifest.json'))) {
       result.refused.push({ id: basename(folder), folder, reason: 'there is no manifest.json in this folder' });
       continue;
     }
-    const r = checkCompanyConnector(folder, bundledIds, loadedSoFar, { enforceTrust: opts.enforceTrust });
+    const r = await checkCompanyConnector(folder, bundledIds, loadedSoFar, { enforceTrust: opts.enforceTrust });
     if (!r.ok) { result.refused.push(r.refusal); continue; }
     result.notes.push(...r.notes);
     loadedSoFar.push(r.manifest);
@@ -444,13 +548,13 @@ export function loadCompanyConnectorsFrom(dir: string, opts: { register: boolean
  * gateway started; this says so again now, and that its manifest is still the one that was loaded. Null: it may start.
  * Not a company connector: null.
  */
-export function companyStartRefusal(id: string): string | null {
+export async function companyStartRefusal(id: string): Promise<string | null> {
   const known = loadedCompany.get(id);
   if (!known) return null;
   try {
-    const root = rootFolderReason(known.root);
+    const root = await rootFolderReason(known.root);
     if (root) return `${id} was not started: ${root}`;
-    const folder = folderWritableReason(known.folder);
+    const folder = await folderWritableReason(known.folder);
     if (folder) return `${id} was not started: ${folder}`;
     if (sha(join(known.folder, 'manifest.json')) !== known.manifestSha) {
       return `${id} was not started: its manifest.json changed since the gateway started. Restart the gateway after IT has checked it`;
@@ -465,7 +569,7 @@ export function companyStartRefusal(id: string): string | null {
  * At start, after the bundled manifests: the company's folder from IT policy, if there is one. Without IT policy
  * (or without the key) there is nothing to load and nothing to show.
  */
-export function loadCompanyConnectors(): CompanyLoadResult | null {
+export async function loadCompanyConnectors(): Promise<CompanyLoadResult | null> {
   let dir: string | undefined;
   try {
     dir = readPolicy().policy.connectorsDir;
@@ -474,7 +578,7 @@ export function loadCompanyConnectors(): CompanyLoadResult | null {
     return null;
   }
   if (!dir) { lastResult = null; return null; }
-  const result = loadCompanyConnectorsFrom(dir, { register: true, enforceTrust: true });
+  const result = await loadCompanyConnectorsFrom(dir, { register: true, enforceTrust: true });
   lastResult = result;
   if (result.folderReason) {
     console.error(`[CompanyConnectors] Folder refused (${dir}): ${result.folderReason}`);
@@ -495,6 +599,32 @@ export function unavailableCompanyConnectorsNotice(result: CompanyLoadResult | n
   if (result.folderReason) return "The company's own connectors are not available. The company's IT has to fix that; nothing the person can do here helps.";
   if (ids.length === 0) return null;
   return `${ids.join(', ')} ${ids.length === 1 ? 'is' : 'are'} not available. The company's IT has to fix ${ids.length === 1 ? 'it' : 'them'}; nothing the person can do here helps.`;
+}
+
+/** Source folders the environment may name when the MCP server is started on its own. Under IT policy each must pass the trust check. */
+const SOURCE_ENV = ['SUVEREN_PROFILES_DIR', 'SUVEREN_CONNECTOR_LOCK_DIR', 'SUVEREN_BUILTIN_GUIDES_DIR', 'SUVEREN_GUIDES_DIR'] as const;
+
+/**
+ * Where IT has set a policy: remove each source folder the environment names unless it passes the trust check (owned by
+ * the system, system-owned parents, not changeable by the gateway's user), and say so. Without a policy nothing changes.
+ * (bundle/server.js already removes these names under policy; this is for a MCP server started on its own.)
+ */
+export async function dropUntrustedSourceEnv(env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
+  let underPolicy: boolean;
+  try { underPolicy = readPolicy().locked.size > 0; } catch { underPolicy = true; }
+  const dropped: string[] = [];
+  if (!underPolicy) return dropped;
+  for (const name of SOURCE_ENV) {
+    const value = env[name];
+    if (value === undefined || value === '') continue;
+    const reason = await trustedSourceFolderReason(resolve(value));
+    if (reason) {
+      delete env[name];
+      dropped.push(name);
+      console.error(`[Suveren MCP] IT has set a policy, so ${name} (${value}) is ignored: ${reason}`);
+    }
+  }
+  return dropped;
 }
 
 /** For tests: forget the last load. */

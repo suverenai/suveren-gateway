@@ -37,7 +37,7 @@ import { agentAccess, bindRefusal, isLocalHost, resolveAgentToken, resolveBindHo
 import { readPairing } from '../src/lib/as-pairing';
 import { loadProfiles } from '../src/lib/profile-loader';
 import { loadManifests, getAllManifests, getManifest, getSignInGroups, isCompanyManifest } from '../src/lib/manifest-loader';
-import { loadCompanyConnectors, companyLoadResult } from '../src/lib/company-connectors';
+import { loadCompanyConnectors, companyLoadResult, dropUntrustedSourceEnv } from '../src/lib/company-connectors';
 import { planReplacement } from '../src/lib/connector-replacement';
 import { checkRegistryAgainstManifests, entryFromRequest, customConnectorsAllowed } from '../src/lib/registry-check';
 import { buildInternalPreview } from '../src/lib/preview';
@@ -1670,18 +1670,20 @@ process.on('SIGINT', async () => {
 
 // ─── Start server ───────────────────────────────────────────────────────────
 
-app.listen(port, bindHost, () => {
+app.listen(port, bindHost, async () => {
   console.error(`[Suveren MCP] HTTP server listening on http://${bindHost}:${port}`);
   console.error(`[Suveren MCP]   SSE:        http://${bindHost}:${port}/sse`);
   console.error(`[Suveren MCP]   Streamable: http://${bindHost}:${port}/mcp`);
   console.error(`[Suveren MCP]   Agent token: ${agentToken ? 'required' : 'not set (this machine only)'}`);
   console.error(`[Suveren MCP]   SP server:  ${spUrlSet ?? 'not set (every tool says so until one is set)'}`);
 
+  // Where IT has set a policy, a source folder the environment names is used only if it passes the trust check (company-connectors.ts).
+  await dropUntrustedSourceEnv();
   // Load profiles and integration manifests before starting integrations
   profilesLoaded = loadProfiles();
   loadManifests();
   // The company's own connectors (IT policy `ConnectorsDir`), on top of the bundled ones; nothing without that key.
-  loadCompanyConnectors();
+  await loadCompanyConnectors();
   // The gateway's own tool groups — after manifests, so a built-in can never take a connector's id.
   registerBuiltins({ state, integrationManager, reportSources });
 

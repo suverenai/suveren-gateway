@@ -899,7 +899,7 @@ export class IntegrationManager {
     opts: StartIntegrationOptions,
   ): Promise<DiscoveredTool[]> {
     // A company's connector: the folder is checked again right before every start (company-connectors.ts).
-    const companyRefusal = companyStartRefusal(config.id);
+    const companyRefusal = await companyStartRefusal(config.id);
     if (companyRefusal) {
       if (this.running.has(config.id)) await this.stopIntegrationLocked(config.id);
       throw new Error(companyRefusal);

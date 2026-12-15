@@ -32,7 +32,8 @@ Suveren checks that:
 - nothing is downloaded: there is no npm package;
 - every tool has a description of its own (an empty one would run as a read, so it is refused), and a tool marked as a
   read has a name that starts with a reading word (`get`, `list`, `find`, `search`, `read`, `show`, `count`, `check`,
-  `export`), unless the manifest states why.
+  `export`) and has no word in it that says a change (`delete`, `send`, `pay`, `replace`, ...), unless the manifest
+  states why.
 - the connector brings no sign-in of its own, no report declaration, and no environment variable that changes how a
   program loads (`NODE_OPTIONS`, `LD_PRELOAD`, `DYLD_...`, `PATH`, ...).
 
@@ -235,11 +236,14 @@ under the profile.
 
 A tool marked as a read runs without a ticket and without limits other than read access. So Suveren looks at the name.
 A tool marked as a read must have a name that starts with one of these words: `get`, `list`, `find`, `search`, `read`,
-`show`, `count`, `check`, `export` (`get_invoice` and `getInvoice` do; `deleteinvoice`, `sync_orders`, `run_job` do
-not). Any other name is refused with:
+`show`, `count`, `check`, `export`, and it must not contain a word that says a change anywhere (`get_invoice` and
+`getInvoice` do; `deleteinvoice`, `sync_orders`, `run_job` do not start with a reading word, and `get_and_delete`,
+`find_and_replace`, `export_and_send` and `check_out_cart` contain a word that says a change). Words are split at `_`,
+`-`, `.` and capital letters. A name like `list_orders` also needs a reason: `order` is on the list of change words. Any
+other name is refused with:
 
 > the tool "sync_orders" is marked as read, but its name does not start with a reading word (get, list, find, search,
-> read, show, count, check, export). A read runs without a ticket and without limits. If it only reads, add
+> read, show, count, check, export) or says a change ("sync"). A read runs without a ticket and without limits. If it only reads, add
 > "readReason" to its entry saying why; if it changes something, remove "category": "read" and describe the change
 
 If the tool really only reads (a `sync_status` that shows the state of the last sync), add a reason:
@@ -293,19 +297,24 @@ touch, and `display` to name and order the fields. These are optional.
 
 | System | Folder |
 |---|---|
-| Windows | `C:\ProgramData\Suveren\connectors` |
+| Windows | `C:\Program Files\Suveren\connectors` |
 | macOS | `/Library/Application Support/Suveren/connectors` |
 | Linux | `/etc/suveren/connectors` |
+
+Not `C:\ProgramData`: standard users may create files there, so every folder below it would be refused. The gateway's check
+that the person cannot change a folder is a real attempt to create a file in it and in each folder above it, and that is only
+reliable where standard users have no right to create files, as in `C:\Program Files`. The policy file stays in
+`C:\ProgramData\Suveren`, as before.
 
 Inside it, one folder per connector: `acme-customers/manifest.json` plus the program. The gateway reads these only at
 start.
 
 Permissions: the person (the user the gateway runs as) may read and run, never change or add, and everything must be
-owned by the system, including every folder above (`/Library/Application Support`, `/etc`, `C:\ProgramData` are). On macOS
+owned by the system, including every folder above (`/Library/Application Support`, `/etc` and `C:\Program Files` are). On macOS
 and Linux: owned by root, `755` for folders and programs, `644` for the rest. The user the gateway runs as must not be
 an administrator, because an administrator can write to those folders. On Windows: full control for Administrators and
 SYSTEM, read and run for Users, nothing more. For example
-`icacls C:\ProgramData\Suveren\connectors /inheritance:r /grant:r "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Users:(OI)(CI)RX"`.
+`icacls "C:\Program Files\Suveren\connectors" /inheritance:r /grant:r "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Users:(OI)(CI)RX"`.
 
 At every start, and again right before each connector starts, the gateway checks who owns the folder, each folder above
 it and every file, tries to create a file in each folder and to open each file for writing, and looks for links that
