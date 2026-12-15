@@ -8,7 +8,7 @@ This is *one implementation's* statement of where it stands against the specific
 
 **Writing your own.** Any implementation may publish a report in this shape, and nothing about it is Suveren-specific: state the protocol version you claim on the wire, which optional surfaces you implement, which conformance vectors you reproduce, and every normative requirement you do not yet meet — named as the specification names it, not as your code names it. Do not describe internals a reader cannot inspect; where a claim rests on code nobody outside can see, say so, as the last section here does.
 
-**What a reader of this report can check.** The Gateway, the core library, the profiles and the test suite ([suveren-e2e](https://github.com/suverenai/suveren-e2e)) are open, so every claim about the Gateway and the core library is verifiable by running their tests. The suite's tests that need a live Authority Server start Suveren's Authority Server from source, which is private (suveren-e2e `README.md`, *Live suite against Suveren*): a reader can see those tests and their public CI runs, but cannot run them. Claims about the Authority Server's internals are the operator's word, and are collected in the final section rather than scattered through the others.
+**What a reader of this report can check.** All of it is open: the Gateway, the Authority Server, the core library, the profiles and the test suite ([suveren-e2e](https://github.com/suverenai/suveren-e2e)). Every claim can be checked in the code or by running the tests. A claim marked *operator's word* is one no test in the suite covers yet; these are collected in the final section.
 
 ## Where the implementation stands against v0.8 — in one paragraph
 
@@ -72,7 +72,7 @@ What the contract does not hold the Authority Server to, and is still open: the 
 
 The switch itself — a v0.8 Authority Server issuing 0.8 only, refusing a request that does not support 0.8 and refusing tickets against v0.7 mandates — is tested behind an opt-in block of the same file (`HAP_E2E_V08_SWITCH=1`) and is off in production.
 
-## Requirements met, by area (through the test suite unless marked *operator's word*; tests that need the Authority Server can be read and their CI runs seen, not rerun by a reader)
+## Requirements met, by area (through the test suite unless marked *operator's word*)
 
 Still true against v0.8 where v0.8 kept the rule:
 

@@ -6,7 +6,7 @@
 > AI-agent authority. It defines the roles (**Authority Server**,
 > **Gatekeeper**, **Executor**) and the concepts (profiles, mandates, bounds,
 > scope, tickets). **Suveren** implements them: this repo is the **Gateway**,
-> and [`suveren-authority-server`](https://www.suveren.ai) is the **Authority
+> and [`suveren-authority-server`](https://github.com/suverenai/suveren-authority-server) is the **Authority
 > Server**. The protocol is open — anyone can build their own compliant gateway.
 
 This repository is the **Suveren Gateway** — Suveren's implementation of the HAP
