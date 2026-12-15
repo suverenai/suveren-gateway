@@ -453,7 +453,7 @@ describe('source folders the environment names, under IT policy', () => {
     expect(await dropUntrustedSourceEnv(env)).toEqual([]);
     expect(env.SUVEREN_PROFILES_DIR).toBe('/somewhere');
   });
-  it('under a policy a folder that does not pass the trust check is dropped and a trusted one is kept', async () => {
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('under a policy a folder that does not pass the trust check is dropped and a trusted one is kept', async () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'policy-src-')));
     roots.push(dir);
     const file = join(dir, 'policy.json');
@@ -472,13 +472,11 @@ describe('source folders the environment names, under IT policy', () => {
     // Owned by the system (injected), parents not checked, folder not writable: kept.
     _setOwnerCheckForTests((paths) => new Map(paths.map((p) => [p, true] as const)));
     _checkParentsForTests(false);
-    if (process.platform !== 'win32' && process.getuid?.() !== 0) {
-      chmodSync(join(mine, 'index.json'), 0o444);
-      chmodSync(mine, 0o555);
-      const env2: NodeJS.ProcessEnv = { SUVEREN_PROFILES_DIR: mine };
-      expect(await dropUntrustedSourceEnv(env2)).toEqual([]);
-      expect(env2.SUVEREN_PROFILES_DIR).toBe(mine);
-    }
+    chmodSync(join(mine, 'index.json'), 0o444);
+    chmodSync(mine, 0o555);
+    const env2: NodeJS.ProcessEnv = { SUVEREN_PROFILES_DIR: mine };
+    expect(await dropUntrustedSourceEnv(env2)).toEqual([]);
+    expect(env2.SUVEREN_PROFILES_DIR).toBe(mine);
   });
 });
 
