@@ -12,6 +12,7 @@
  * to leak package.json + node_modules/ into the repo.
  */
 
+import { underItPolicy } from './registry-check';
 import { TIME_TRANSFORMS } from '@hap/core/execution-mapping';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -2126,7 +2127,7 @@ export function loadManifests(integrationsDir?: string): number {
 /** The directory loadManifests() reads: the argument, else SUVEREN_MANIFESTS_DIR, else the gateway's own. */
 export function manifestDir(integrationsDir?: string, here: string = import.meta.dirname ?? __dirname): string {
   if (integrationsDir) return resolve(integrationsDir);
-  if (process.env.SUVEREN_MANIFESTS_DIR) return resolve(process.env.SUVEREN_MANIFESTS_DIR);
+  if (process.env.SUVEREN_MANIFESTS_DIR && !underItPolicy()) return resolve(process.env.SUVEREN_MANIFESTS_DIR);
   // The gateway's own content/integrations. From the source this file is apps/mcp-server/src/lib (four levels up); the built
   // server is bundled into apps/mcp-server/dist (three levels up). The released package sets SUVEREN_MANIFESTS_DIR itself
   // (bundle/server.js); a gateway run from a checkout's build had no manifests at all without this second place.

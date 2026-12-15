@@ -46,8 +46,9 @@ not exist" counts as no policy. The gateway stops if:
 **Where connectors, profiles and guides come from.** Where any policy is set,
 the gateway ignores these environment variables and says so once in its log:
 `SUVEREN_MANIFESTS_DIR`, `SUVEREN_PROFILES_DIR`, `SUVEREN_BUILTIN_GUIDES_DIR`,
-`SUVEREN_GUIDES_DIR`, `SUVEREN_CONNECTOR_LOCK_DIR` and
-`SUVEREN_ALLOW_CUSTOM_CONNECTORS`. Connectors, profiles and guides then come
+`SUVEREN_GUIDES_DIR`, `SUVEREN_CONNECTOR_LOCK_DIR`,
+`SUVEREN_ALLOW_CUSTOM_CONNECTORS`, `HAP_UI_DIST` (the gateway page),
+`SUVEREN_MCP_INTERNAL_URL` and `SUVEREN_CP_INTERNAL_URL`. Connectors, profiles, guides and the gateway page then come
 only from the install itself (and from `ConnectorsDir`, below), and its own
 processes never receive these names.
 Without a policy they work as before (development, tests, Docker).
