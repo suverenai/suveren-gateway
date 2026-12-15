@@ -1,14 +1,14 @@
 # Suveren — HAP implementation report
 
-**Implementation:** Suveren — Suveren Gateway (Gatekeeper + Executor; open source) and Suveren Authority Server (Authority Server; **proprietary**, hosted at suveren.ai), built on `@humanagencyp/hap-core` (open source).
+**Implementation:** Suveren — Suveren Gateway (Gatekeeper + Executor; open source) and Suveren Authority Server (Authority Server; open source, each company runs its own), built on `@humanagencyp/hap-core` (open source).
 **Specification:** Human Agency Protocol, `content/<version>/` at [humanagencyprotocol/hap-protocol](https://github.com/humanagencyprotocol/hap-protocol). **v0.8 was published on 2026-11-02** (`content/0.8/`, commit `ec81c52`).
-**Report date:** 2026-12-06. Describes hap-core **0.17.0**, Gateway **0.52.1** (tag `v0.52.1`) and the Authority Server on suveren.ai as deployed on 2026-12-06. Production switches on that date: device keys **on** (since 2026-11-26), plain API keys retired **on** (since 2026-12-06), signed team configuration **off**, permanent gateway → Authority Server connection **off**, v0.8-only mode **off**. The previous report was dated 2026-11-04 (Gateway 0.40.0), with dated updates to 2026-11-30. **Maintainer:** Suveren. **Update rule:** this file changes in the same change as any implementation change that affects a normative requirement.
+**Report date:** 2026-12-06. Describes hap-core **0.17.0**, Gateway **0.52.1** (tag `v0.52.1`) and the Authority Server as of 2026-12-06. Production switches on that date: device keys **on** (since 2026-11-26), plain API keys retired **on** (since 2026-12-06), signed team configuration **off**, permanent gateway → Authority Server connection **off**, v0.8-only mode **off**. The previous report was dated 2026-11-04 (Gateway 0.40.0), with dated updates to 2026-11-30. **Maintainer:** Suveren. **Update rule:** this file changes in the same change as any implementation change that affects a normative requirement.
 
-This is *one implementation's* statement of where it stands against the specification, in the specification's terms (`governance.md` → *Reference Conformance* → *Implementation reports*). It replaces the status registers that lived in the specification's `review.md` until 2026-09-03: a specification must be checkable by readers who cannot see the implementation, and the Authority Server here is proprietary, so status written into the spec was an unverifiable claim.
+This is *one implementation's* statement of where it stands against the specification, in the specification's terms (`governance.md` → *Reference Conformance* → *Implementation reports*). It replaces the status registers that lived in the specification's `review.md` until 2026-09-03: a specification must be checkable by readers who cannot see the implementation, and the Authority Server here was not open source then, so status written into the spec was an unverifiable claim.
 
 **Writing your own.** Any implementation may publish a report in this shape, and nothing about it is Suveren-specific: state the protocol version you claim on the wire, which optional surfaces you implement, which conformance vectors you reproduce, and every normative requirement you do not yet meet — named as the specification names it, not as your code names it. Do not describe internals a reader cannot inspect; where a claim rests on code nobody outside can see, say so, as the last section here does.
 
-**What a reader of this report can check.** The Gateway, the core library, the profiles and the test suite ([suveren-e2e](https://github.com/suverenai/suveren-e2e)) are open, so every claim about the Gateway and the core library is verifiable by running their tests. The suite's tests that need a live Authority Server start Suveren's Authority Server from source, which is private (suveren-e2e `README.md`, *Live suite against Suveren*): a reader can see those tests and their public CI runs, but cannot run them. Claims about the Authority Server's internals are the operator's word, and are collected in the final section rather than scattered through the others.
+**What a reader of this report can check.** All of it is open: the Gateway, the Authority Server, the core library, the profiles and the test suite ([suveren-e2e](https://github.com/suverenai/suveren-e2e)). Every claim can be checked in the code or by running the tests. A claim marked *operator's word* is one no test in the suite covers yet; these are collected in the final section.
 
 ## Where the implementation stands against v0.8 — in one paragraph
 
@@ -72,7 +72,7 @@ What the contract does not hold the Authority Server to, and is still open: the 
 
 The switch itself — a v0.8 Authority Server issuing 0.8 only, refusing a request that does not support 0.8 and refusing tickets against v0.7 mandates — is tested behind an opt-in block of the same file (`HAP_E2E_V08_SWITCH=1`) and is off in production.
 
-## Requirements met, by area (through the test suite unless marked *operator's word*; tests that need the Authority Server can be read and their CI runs seen, not rerun by a reader)
+## Requirements met, by area (through the test suite unless marked *operator's word*)
 
 Still true against v0.8 where v0.8 kept the rule:
 

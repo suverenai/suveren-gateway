@@ -236,7 +236,7 @@ After restarting services, a single login in the UI restores the full state:
 | Repo | Purpose |
 |------|---------|
 | [hap-core](https://github.com/humanagencyprotocol/hap-core) | Shared protocol types, hashing, verification |
-| suveren-authority-server (private: `suverenai/suveren-authority-server`) | Suveren Authority Server — local dir: `suveren-authority-server/` |
+| [suveren-authority-server](https://github.com/suverenai/suveren-authority-server) | Suveren Authority Server — local dir: `suveren-authority-server/` |
 | [hap-profiles](https://github.com/humanagencyprotocol/hap-profiles) | Profile definitions (calendar, charge, customers, delegation, deploy, email, files, invoicing, master-data, publish, purchase, records, reporting, sales) |
 | [suveren-e2e](https://github.com/suverenai/suveren-e2e) | Cross-service E2E test suite |
 | [hap-protocol](https://github.com/humanagencyprotocol/hap-protocol) | Protocol specification + website |

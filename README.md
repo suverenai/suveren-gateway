@@ -6,7 +6,7 @@
 > AI-agent authority. It defines the roles (**Authority Server**,
 > **Gatekeeper**, **Executor**) and the concepts (profiles, mandates, bounds,
 > scope, tickets). **Suveren** implements them: this repo is the **Gateway**,
-> and [`suveren-authority-server`](https://www.suveren.ai) is the **Authority
+> and [`suveren-authority-server`](https://github.com/suverenai/suveren-authority-server) is the **Authority
 > Server**. The protocol is open — anyone can build their own compliant gateway.
 
 This repository is the **Suveren Gateway** — Suveren's implementation of the HAP
@@ -171,7 +171,7 @@ On a new install (npm or the Windows installer) the page leads you through the s
 2. **Set your unlock password.** After every restart the gateway is locked until you unlock it with this password; nothing stored on the computer can unlock it for you.
 3. **Write down your master code.** It is shown only once. It gets you back in if you lose this computer or forget your password.
 4. **Touch ID** (on a Mac, optional): unlock with your touch instead of the password.
-5. **The Suveren app** (optional): add your phone under **Devices**. The app at `https://app.suveren.ai` shows your AI's requests on your phone, and you approve or reject them there.
+5. **The Suveren app** (optional): add your phone under **Devices**. The app runs at the second address your IT set up with the Authority Server. It shows your AI's requests on your phone, and you approve or reject them there.
 
 Last way out, if both the unlock password and the master code are lost: `suveren-gateway stop`, then `suveren-gateway reset-data`. The old data is kept in a folder beside it, not deleted.
 
@@ -217,7 +217,7 @@ See [`docs/development.md`](docs/development.md) for environment variables, test
 
 ## Pinning the Authority Server's TLS certificate
 
-Opt-in, for self-hosted Authority Servers with a stable signing key — not needed against the hosted `suveren.ai`, and off by default.
+Opt-in and off by default. It needs an Authority Server with a stable signing key.
 
 The gateway already verifies the Authority Server can *sign* under the right key before it ever sends an API key or session cookie. What that alone does not cover: something sitting on the network path between the gateway and the Authority Server, presenting its own TLS certificate, that a locally-trusted CA (e.g. a custom `--ca-file`) would otherwise accept. TLS certificate pinning closes that gap by pinning the Authority Server's certificate public key (SPKI, SHA-256) — every connection after that must present the same key, or the gateway refuses it and locks.
 
