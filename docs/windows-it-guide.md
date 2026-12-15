@@ -174,9 +174,9 @@ it uses are already inside the `.msi`. Installing and running it needs:
   certificate via the same policy settings.
 - **The person's browser reaches the Authority Server too**, once per computer:
   **Connect** opens the person's browser at your Authority Server's address to
-  link this computer's gateway to their Suveren account.
-- **The Suveren app** (optional, on the person's phone) lives at
-  `https://app.suveren.ai`. The phone reaches it directly; it does not go
+  link this computer's gateway to the person's account on that server.
+- **The Suveren app** (optional, on the person's phone) runs at the second
+  address you set up with the Authority Server. The phone reaches it directly; it does not go
   through the gateway or this computer.
 
 ## 7. Updates
