@@ -548,11 +548,19 @@ jobs:
           pol="$RUNNER_TEMP/policy-smoke.json"
           echo '{"AsUrl":"https://as.company.internal"}' > "$pol"
           log="$RUNNER_TEMP/policy-smoke.log"
-          rc=0
+          # No `timeout` on macOS: start it in the background, wait for the line, stop it.
           SUVEREN_POLICY_FILE="$pol" SUVEREN_POLICY_REGISTRY=off \
           SUVEREN_DATA_DIR="$RUNNER_TEMP/policy-smoke-data" SUVEREN_CP_PORT=3510 SUVEREN_MCP_PORT=3540 \
           SUVEREN_INSTALL_SETTINGS_FILE="$RUNNER_TEMP/none.json" SUVEREN_DISABLE_AUTO_INTEGRATIONS=1 \
-            timeout 40 node bundle/dist/server.js > "$log" 2>&1 || rc=$?
+            node bundle/dist/server.js > "$log" 2>&1 &
+          pid=$!
+          for i in $(seq 1 90); do
+            grep -q 'Start-up checks done' "$log" 2>/dev/null && break
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+          done
+          kill "$pid" 2>/dev/null || true
+          sleep 2
           grep -E 'ProfileLoader|ManifestLoader\] Loaded|Guides:|Start-up checks|is ignored|NO PROFILES' "$log" || true
           grep -q 'Start-up checks done' "$log" || { echo "::error::the gateway under policy did not finish its start-up checks"; cat "$log"; exit 1; }
           grep -Eq '\[ProfileLoader\] Loaded [1-9][0-9]* profile' "$log" || { echo "::error::under an IT policy a per-user install loaded no profiles"; exit 1; }
