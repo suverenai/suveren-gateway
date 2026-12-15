@@ -15,11 +15,19 @@
 import type { IntegrationConfig } from './integration-registry';
 import type { IntegrationManifest } from './manifest-loader';
 import { configFromManifest } from './connector-replacement';
+import { readPolicy } from './policy';
+
+/** Whether IT has set any policy this reader knows (same rule as bundle/server.js's IT_POLICY_SET). */
+export function underItPolicy(): boolean {
+  return readPolicy().locked.size > 0;
+}
 
 /** The fields of an entry that decide what is spawned and with which secrets. */
 const CHECKED_FIELDS = ['command', 'args', 'env', 'envKeys', 'optionalEnvKeys', 'npmPackage', 'profile'] as const;
 
 export function customConnectorsAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+  // Where IT has set a policy the environment does not decide this (also when the MCP server is started on its own).
+  if (underItPolicy()) return false;
   return env.SUVEREN_ALLOW_CUSTOM_CONNECTORS === '1';
 }
 

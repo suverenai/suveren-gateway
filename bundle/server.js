@@ -97,7 +97,8 @@ if (IT_POLICY_SET && (process.env.NODE_OPTIONS ?? '').trim() !== '') {
 // Where connectors, profiles and guides are read from, and whether an unshipped connector may run. Under IT policy the
 // environment does not decide these: the children never receive them (removed here) and the folders below are this
 // install's own. Without IT policy they stay the person's (development, tests, Docker). SUVEREN_INTEGRATIONS_DIR (the
-// writable install target, not a source) is not in the list.
+// writable install target, not a source) is not in the list: it only says where connector programs are installed, and what
+// runs from there is still compared with the shipped manifests and lock at every start.
 const POLICY_IGNORED_SOURCE_ENV = {
   SUVEREN_MANIFESTS_DIR: undefined,
   SUVEREN_PROFILES_DIR: undefined,
@@ -105,6 +106,10 @@ const POLICY_IGNORED_SOURCE_ENV = {
   SUVEREN_GUIDES_DIR: undefined,
   SUVEREN_CONNECTOR_LOCK_DIR: undefined,
   SUVEREN_ALLOW_CUSTOM_CONNECTORS: undefined,
+  // The page the person approves in, and where the two halves find each other: not the environment's to choose.
+  HAP_UI_DIST: undefined,
+  SUVEREN_MCP_INTERNAL_URL: undefined,
+  SUVEREN_CP_INTERNAL_URL: undefined,
 };
 const POLICY_REMOVED_ENV = IT_POLICY_SET
   ? { NODE_OPTIONS: undefined, SSL_CERT_FILE: undefined, SSL_CERT_DIR: undefined, NODE_COMPILE_CACHE: undefined, ...POLICY_IGNORED_SOURCE_ENV }
@@ -292,7 +297,7 @@ if (readPolicy().locked.size > 0 && process.env.NODE_TLS_REJECT_UNAUTHORIZED !==
 
 const CP_PORT = String(INSTALL.cpPort);
 const MCP_PORT = String(INSTALL.mcpPort);
-const UI_DIST = process.env.HAP_UI_DIST ?? join(__dirname, 'dist', 'ui');
+const UI_DIST = (IT_POLICY_SET ? undefined : process.env.HAP_UI_DIST) ?? join(__dirname, 'dist', 'ui');
 // Integration manifests + profile catalog ship inside the bundle so a
 // fresh `npm install -g` install has working integrations and profiles
 // without the user needing to clone anything. Env-var overrides still
@@ -318,7 +323,7 @@ const env = childEnv(process.env, {
   // without also setting this, every CP→MCP internal call hit the wrong port
   // and failed — surfacing as "Couldn't load integrations". Derive it here so
   // the two can never drift. An explicit override still wins (e.g. Docker).
-  SUVEREN_MCP_INTERNAL_URL: process.env.SUVEREN_MCP_INTERNAL_URL ?? `http://127.0.0.1:${MCP_PORT}`,
+  SUVEREN_MCP_INTERNAL_URL: (IT_POLICY_SET ? undefined : process.env.SUVEREN_MCP_INTERNAL_URL) ?? `http://127.0.0.1:${MCP_PORT}`,
   HAP_UI_DIST: UI_DIST,
   SUVEREN_MANIFESTS_DIR: MANIFESTS_DIR,
   SUVEREN_PROFILES_DIR: PROFILES_DIR,

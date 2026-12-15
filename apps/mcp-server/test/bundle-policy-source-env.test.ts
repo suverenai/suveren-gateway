@@ -20,6 +20,9 @@ const SWITCHES = {
   SUVEREN_GUIDES_DIR: '/elsewhere/guides',
   SUVEREN_CONNECTOR_LOCK_DIR: '/elsewhere/locks',
   SUVEREN_ALLOW_CUSTOM_CONNECTORS: '1',
+  HAP_UI_DIST: '/elsewhere/ui',
+  SUVEREN_MCP_INTERNAL_URL: 'http://127.0.0.1:1',
+  SUVEREN_CP_INTERNAL_URL: 'http://127.0.0.1:2',
 };
 const STAND_IN = `import { writeFileSync } from 'node:fs';
 writeFileSync(process.env.STAND_IN_OUT + '.' + process.argv[1].split(/[\\\\/]/).slice(-2, -1)[0], JSON.stringify(process.env));
@@ -82,6 +85,9 @@ describe('bundle/server.js and the folder and connector switches', () => {
       expect(env.SUVEREN_GUIDES_DIR).toBeUndefined();
       expect(env.SUVEREN_CONNECTOR_LOCK_DIR).toBeUndefined();
       expect(env.SUVEREN_ALLOW_CUSTOM_CONNECTORS).toBeUndefined();
+      expect(env.HAP_UI_DIST).toBe(join(r.root, 'bundle', 'dist', 'ui'));
+      expect(env.SUVEREN_MCP_INTERNAL_URL).toBe('http://127.0.0.1:38431');
+      expect(env.SUVEREN_CP_INTERNAL_URL).toBeUndefined();
     }
     const lines = r.stderr.split('\n').filter((l) => l.includes('IT has set a policy') && l.includes('SUVEREN_MANIFESTS_DIR'));
     expect(lines).toHaveLength(1);
@@ -96,6 +102,8 @@ describe('bundle/server.js and the folder and connector switches', () => {
     expect(r.mcpEnv.SUVEREN_GUIDES_DIR).toBe(SWITCHES.SUVEREN_GUIDES_DIR);
     expect(r.mcpEnv.SUVEREN_CONNECTOR_LOCK_DIR).toBe(SWITCHES.SUVEREN_CONNECTOR_LOCK_DIR);
     expect(r.mcpEnv.SUVEREN_ALLOW_CUSTOM_CONNECTORS).toBe('1');
+    expect(r.mcpEnv.HAP_UI_DIST).toBe(SWITCHES.HAP_UI_DIST);
+    expect(r.mcpEnv.SUVEREN_MCP_INTERNAL_URL).toBe(SWITCHES.SUVEREN_MCP_INTERNAL_URL);
     expect(r.stderr).not.toContain('are ignored');
   }, 30_000);
 });
