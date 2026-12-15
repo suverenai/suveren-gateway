@@ -83,7 +83,10 @@ async function npmView(registryUrl: string, caFile: string, mutate: (env: Record
   });
 }
 
-describe('IT-locked CaFile and real npm', () => {
+// POSIX only: the point is npm's own handling of the variable, the same on every platform; Windows needs npm.cmd through a
+// shell and a full system environment, which this stand-in of the machine's roots does not model. The env itself is
+// covered on every platform by npm-install-env.test.ts.
+describe.skipIf(process.platform === 'win32')('IT-locked CaFile and real npm', () => {
   it('trusts a registry signed by the company CA (a proxy that re-signs the public registry)', async () => {
     const r = await npmView(company.url, companyCa.cert);
     expect(r.out).not.toMatch(/UNABLE_TO_GET_ISSUER_CERT_LOCALLY|SELF_SIGNED|ERR_SSL/);
