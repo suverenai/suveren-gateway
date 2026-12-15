@@ -138,6 +138,8 @@ changed from the gateway's own UI or CLI. Full reference, including every
 registry value name and type:
 **[`managed-settings.md`](managed-settings.md)**.
 
+Step by step, with a complete example: [IT settings: a guide](it-settings-guide.md).
+
 **The proxy, specifically:** on a company laptop the proxy is usually already
 configured at the Windows/system level, not something a user sets in a shell
 — push it via the `Proxy` (and, if needed, `NoProxy`) registry keys rather
