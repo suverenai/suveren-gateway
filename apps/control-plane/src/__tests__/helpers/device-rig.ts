@@ -33,6 +33,8 @@ import { computeIntentDisclosureHash } from '@hap/core';
 import type { CeremonyDeps } from '../../lib/mandate-ceremony';
 import type { MandateGrants } from '../../lib/mandate-grants';
 import { signInFailedReason } from '../../lib/session-reasons';
+import { activeTeamId } from '../../lib/managed-team';
+import { createManagedWrongTeamLock } from '../../lib/session-lock';
 
 export const FAST = { scrypt: { N: 1024, r: 8, p: 1 } };
 export const PW = 'correct horse battery';
@@ -162,6 +164,8 @@ export interface BootOptions {
   /** The desktop notification for a pending request for a new root DID (step 7). */
   notifyIdentityReset?: (title: string, message: string) => void;
   /** Mount `/api/mandate` (the sign page's router, step 13) with the real ceremony; only the intent delivery is a recorder. */
+  /** A managed gateway (IT policy `Team`) locked to this team id, wired as index.ts wires it (the real wrong-team lock). */
+  managedTeam?: string;
   mandate?: { deliver?: CeremonyDeps['deliverGateContent']; reads?: import('../../routes/mandate').MandateReads };
 }
 
@@ -202,6 +206,11 @@ export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
         configure: async (credential, keyHex) => { mcpEvents.push('configure'); configured.push({ credential, keyHex }); await configureGate.wait; },
         sweep: async () => { sweeps.count++; },
         log: () => {},
+        ...(o.managedTeam ? { managedTeam: {
+          teamId: o.managedTeam,
+          activeTeam: (credential: string) => activeTeamId(o.as.url, credential, asPinning(o.as.url, dir)),
+          lock: createManagedWrongTeamLock({ vault, port: 0, notifyFn: () => {}, unconfigureSessionFn: async () => {}, emit: () => false }),
+        } } : {}),
       }),
       now: () => clock.t,
       timers,

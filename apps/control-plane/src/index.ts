@@ -309,6 +309,8 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
       mcpRekey: mcpRekeyClient,
       configure: configureMcp,
       onSessionEstablished: () => sessionExpiryScheduler.reschedule(),
+      // IT policy `Team`: the account's team is checked when the session is established (Connect, unlock), not only every 5 minutes.
+      ...(POLICY_LOCKED_TEAM ? { managedTeam: { teamId: POLICY_LOCKED_TEAM, activeTeam: (credential: string) => activeTeamId(SP_URL, credential, asPinning(SP_URL, DATA_DIR)), lock: lockManagedWrongTeam } } : {}),
       sweep: createSignInSweep(vault, { getManifests, replaceIntegration, pushServiceCredentials, startPendingIntegrations, resyncGates }),
     }),
     onTlsMismatch: lockAsTlsMismatch,

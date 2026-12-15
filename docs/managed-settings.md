@@ -77,6 +77,10 @@ a different customer's Authority Server.
   The refusal names the team and the account: *"This gateway is set up by
   your IT for team \<id\>. The account \<email\> is not in this team. Sign
   in with your team account, or ask your IT."*
+- With device keys the same check runs when the session is established
+  (Connect, and unlock after a restart), before the session is kept
+  (`lib/device-session-establish.ts`). An account in another team locks the
+  gateway at once; a check that cannot be made refuses the sign-in.
 - While signed in, a periodic check (every 5 minutes; immediately after any
   team-membership action made through this gateway's own `/api/groups/*`
   proxy — join, leave, create, admin actions) re-reads the same fact. If the
