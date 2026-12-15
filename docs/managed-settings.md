@@ -95,7 +95,7 @@ limits, tickets and approvals. The guide for the person who writes one is
   again right before each connector starts, the gateway also tries to create a file in each of those folders and to open each file
   for writing. If the gateway's own user can, or the owner is anyone else, the folder (or that connector) is refused and the
   connectors page says why. A folder that does not exist is refused, and so is a folder whose path contains a link or
-  whose connector folder is a link. On Windows put the folder under `C:\Program Files\Suveren\connectors`, not under
+  whose connector folder is a link. On macOS use `/Library/Application Support/Suveren/connectors`, not `/etc/...`: `/etc` is a link to `/private/etc` there. On Windows put the folder under `C:\Program Files\Suveren\connectors`, not under
   `C:\ProgramData`: standard users may create files in ProgramData, so the check would refuse it. The user the gateway runs as must not be an
   administrator. On macOS and Linux these are the operating system's real answers. On Windows the owner is read with
   PowerShell from the security descriptor text (no .NET calls, so it also works in Constrained Language mode) and the write attempts go through the access list; none of this has been verified on a managed
@@ -104,7 +104,7 @@ limits, tickets and approvals. The guide for the person who writes one is
   shipped connector (the shipped one wins); only profiles the gateway ships, named by their full id; no `oauth` and no `report`; no program environment that changes how a program loads (`NODE_OPTIONS`, `LD_PRELOAD`, ...); the id is not one of Suveren's own tool groups (`setup`, `report`); the start command is
   a file inside the connector's own folder, or `node` with a script inside it (the gateway runs it with its own Node);
   no `npmPackage` (nothing is downloaded); no `personalDefault`, `replaces` or `mcp.passEnv`; every tool has an entry of its own, and a tool marked as a
-  read whose name does not start with a reading word (get, list, find, search, read, show, count, check, export) is
+  read whose name does not start with a reading word (get, list, find, search, read, show, count, check, export), or contains a word that says a change or joins two steps (and, or, then, to), is
   refused unless the manifest states why in `readReason`.
 - **A refusal is visible.** The connectors page lists what was not loaded and why; a loaded connector says "Added by
   your company". The AI is told only that the connector is not available and that IT has to fix it.

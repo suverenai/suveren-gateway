@@ -68,7 +68,11 @@ const CHANGE_WORDS = new Set([
   'patch', 'pay', 'post', 'publish', 'pull', 'purge', 'push', 'put', 'refund', 'reject', 'release', 'remove', 'rename', 'replace',
   'reply', 'reset', 'restart', 'restore', 'revoke', 'run', 'save', 'send', 'set', 'sign', 'start', 'stop', 'submit', 'sync',
   'terminate', 'toggle', 'transfer', 'trigger', 'unassign', 'update', 'upload', 'upsert', 'void', 'wipe', 'write',
+  'buy', 'deactivate', 'exec', 'increment', 'lock', 'mutate', 'overwrite', 'truncate', 'unlink', 'wire',
 ]);
+
+/** Words that join two steps (`get_and_delete`, `export_to_ftp`): a name with one of them may do more than read. */
+const JOINING_WORDS = new Set(['and', 'or', 'then', 'to']);
 
 /** Words of a tool name: `get_invoice`, `getInvoice`, `get-invoice` and `get.invoice` all give get, invoice. */
 function wordsOf(name: string): string[] {
@@ -85,9 +89,14 @@ export function changeWordIn(toolName: string): string | undefined {
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
     if (CHANGE_WORDS.has(w) || (w.endsWith('s') && CHANGE_WORDS.has(w.slice(0, -1)))) return w;
-    if (w === 'check' && words[i + 1] === 'out') return 'check out';
+    if (w === 'check' && (words[i + 1] === 'out' || words[i + 1] === 'in')) return `check ${words[i + 1]}`;
   }
   return undefined;
+}
+
+/** The word that joins two steps in a name, if any. */
+export function joiningWordIn(toolName: string): string | undefined {
+  return wordsOf(toolName).find((w) => JOINING_WORDS.has(w));
 }
 
 /**
@@ -97,7 +106,7 @@ export function changeWordIn(toolName: string): string | undefined {
  */
 export function startsWithReadingWord(toolName: string): boolean {
   const words = wordsOf(toolName);
-  return words.length > 0 && (READING_WORDS as readonly string[]).includes(words[0]) && changeWordIn(toolName) === undefined;
+  return words.length > 0 && (READING_WORDS as readonly string[]).includes(words[0]) && changeWordIn(toolName) === undefined && joiningWordIn(toolName) === undefined;
 }
 
 // ─── Who owns it, and who can change it ──────────────────────────────────────
@@ -421,7 +430,7 @@ export function companyManifestReason(manifest: IntegrationManifest, ctx: Compan
     if (e.category !== 'read') continue;
     if (startsWithReadingWord(tool)) continue;
     if (typeof e.readReason === 'string' && e.readReason.trim() !== '') continue;
-    return `the tool "${tool}" is marked as read, but its name does not start with a reading word (${READING_WORDS.join(', ')})${changeWordIn(tool) ? ` or says a change ("${changeWordIn(tool)}")` : ''}. A read runs without a ticket and without limits. If it only reads, add "readReason" to its entry saying why; if it changes something, remove "category": "read" and describe the change`;
+    return `the tool "${tool}" is marked as read, but its name does not start with a reading word (${READING_WORDS.join(', ')})${changeWordIn(tool) ? ` or says a change ("${changeWordIn(tool)}")` : joiningWordIn(tool) ? ` or joins two steps ("${joiningWordIn(tool)}")` : ''}. A read runs without a ticket and without limits. If it only reads, add "readReason" to its entry saying why; if it changes something, remove "category": "read" and describe the change`;
   }
   return null;
 }

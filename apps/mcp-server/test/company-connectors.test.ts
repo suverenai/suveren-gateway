@@ -12,7 +12,7 @@ import { basename, join } from 'node:path';
 import { loadProfiles, shippedProfileIds } from '../src/lib/profile-loader';
 import { _resetPolicyCacheForTests, _setSystemPolicyLocationsForTests } from '../src/lib/policy';
 import { loadManifests, getAllManifests, getManifest, isCompanyManifest } from '../src/lib/manifest-loader';
-import { loadCompanyConnectorsFrom, startsWithReadingWord, changeWordIn, ownerFromSddl, sddlOwnerIsTrusted, dropUntrustedSourceEnv, companyStartCommand, canCreateIn, unavailableCompanyConnectorsNotice, companyStartRefusal, rootFolderReason, folderWritableReason, systemOwnerCheck, _setOwnerCheckForTests, _checkParentsForTests, _resetCompanyConnectorsForTests } from '../src/lib/company-connectors';
+import { loadCompanyConnectorsFrom, startsWithReadingWord, changeWordIn, joiningWordIn, ownerFromSddl, sddlOwnerIsTrusted, dropUntrustedSourceEnv, companyStartCommand, canCreateIn, unavailableCompanyConnectorsNotice, companyStartRefusal, rootFolderReason, folderWritableReason, systemOwnerCheck, _setOwnerCheckForTests, _checkParentsForTests, _resetCompanyConnectorsForTests } from '../src/lib/company-connectors';
 
 const POSIX_USER = process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() !== 0;
 let bundledIds = new Set<string>();
@@ -392,17 +392,28 @@ describe('reading names', () => {
     // a reading word first, a change word later in the name
     'get_and_delete', 'list-then-pay', 'find_and_replace', 'export_and_send', 'check_out_cart', 'get_or_create_contact',
     'read_then_wipe', 'getDelete', 'showPay', 'get.and.delete', 'findAndReplace',
+    // compound names and more change words
+    'get_and_exec', 'get_and_mutate', 'get_and_overwrite', 'list_and_truncate', 'get_and_deactivate', 'get_and_unlink', 'get_and_wire',
+    'get_and_lock', 'search_and_buy', 'count_and_increment', 'check_in_guest', 'export_to_ftp', 'list_or_else', 'get_then_x', 'getAndExec',
     // not a reading word on its own
     'checkout', 'exporter_send', 'lists', 'count2', 'sync_all',
   ])('%s needs a reason', (name) => {
     expect(startsWithReadingWord(name)).toBe(false);
   });
+  it('the refusal says why for a joined name', async () => {
+    const m = manifestFor('acme-notes') as { toolGating: { overrides: Record<string, unknown> } };
+    m.toolGating.overrides.export_to_ftp = { category: 'read', boundField: 'read_access', requiredValue: 'unlimited' };
+    expect(await reasonOf(company('acme-notes', { toolGating: m.toolGating }).root)).toContain('or joins two steps ("to")');
+  });
   it('says which change word it found', () => {
     expect(changeWordIn('get_and_delete')).toBe('delete');
     expect(changeWordIn('check_out_cart')).toBe('check out');
     expect(changeWordIn('get_invoice')).toBeUndefined();
+    expect(changeWordIn('check_in_guest')).toBe('check in');
+    expect(joiningWordIn('export_to_ftp')).toBe('to');
+    expect(joiningWordIn('get_invoice')).toBeUndefined();
   });
-  it.each(['get_and_delete', 'list-then-pay', 'find_and_replace', 'export_and_send', 'check_out_cart', 'get_or_create_contact', 'read_then_wipe', 'getDelete', 'showPay'])('%s marked read without a reason is refused by the loader, and loads with one', async (name) => {
+  it.each(['get_and_exec', 'export_to_ftp', 'check_in_guest', 'get_and_delete', 'list-then-pay', 'find_and_replace', 'export_and_send', 'check_out_cart', 'get_or_create_contact', 'read_then_wipe', 'getDelete', 'showPay'])('%s marked read without a reason is refused by the loader, and loads with one', async (name) => {
     const m = manifestFor('acme-notes') as { toolGating: { overrides: Record<string, unknown> } };
     const entry = { category: 'read', boundField: 'read_access', requiredValue: 'unlimited' };
     m.toolGating.overrides[name] = entry;

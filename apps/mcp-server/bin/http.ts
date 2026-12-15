@@ -1670,13 +1670,13 @@ process.on('SIGINT', async () => {
 
 // ─── Start server ───────────────────────────────────────────────────────────
 
-app.listen(port, bindHost, async () => {
-  console.error(`[Suveren MCP] HTTP server listening on http://${bindHost}:${port}`);
-  console.error(`[Suveren MCP]   SSE:        http://${bindHost}:${port}/sse`);
-  console.error(`[Suveren MCP]   Streamable: http://${bindHost}:${port}/mcp`);
-  console.error(`[Suveren MCP]   Agent token: ${agentToken ? 'required' : 'not set (this machine only)'}`);
-  console.error(`[Suveren MCP]   SP server:  ${spUrlSet ?? 'not set (every tool says so until one is set)'}`);
-
+/**
+ * Everything that decides what may start, finished BEFORE the port opens: the source folders the environment names, the
+ * profiles and manifests (the company's own on top), the built-in tool groups, the personal defaults, and the check of
+ * integrations.json against the manifests. A request cannot arrive while it runs, so nothing is started on a half-ready
+ * state (an entry not yet checked, a company connector not yet known).
+ */
+async function startupChecks(): Promise<void> {
   // Where IT has set a policy, a source folder the environment names is used only if it passes the trust check (company-connectors.ts).
   await dropUntrustedSourceEnv();
   // Load profiles and integration manifests before starting integrations
@@ -1735,6 +1735,16 @@ app.listen(port, bindHost, async () => {
     console.error(`[Suveren MCP] ${id}: not started — this gateway ships no manifest for it`);
   }
   unshippedConnectorIds = new Set(registryCheck.unshipped);
+  console.error('[Suveren MCP] Start-up checks done');
+}
+
+
+startupChecks().then(() => app.listen(port, bindHost, () => {
+  console.error(`[Suveren MCP] HTTP server listening on http://${bindHost}:${port}`);
+  console.error(`[Suveren MCP]   SSE:        http://${bindHost}:${port}/sse`);
+  console.error(`[Suveren MCP]   Streamable: http://${bindHost}:${port}/mcp`);
+  console.error(`[Suveren MCP]   Agent token: ${agentToken ? 'required' : 'not set (this machine only)'}`);
+  console.error(`[Suveren MCP]   SP server:  ${spUrlSet ?? 'not set (every tool says so until one is set)'}`);
 
   // Nothing runs yet: connector trees an earlier install replaced can go now (see connector-tree.ts).
   removeOldConnectorTrees();
@@ -1878,4 +1888,7 @@ app.listen(port, bindHost, async () => {
   scheduleProposalPoll();
   // Expose the executor for the control-plane's post-resolve nudge (fire-and-forget).
   triggerCommittedExecution = () => { void executeCommittedProposals(); };
+})).catch((err) => {
+  console.error('[Suveren MCP] Start-up checks failed, so the server does not start:', err);
+  process.exit(1);
 });

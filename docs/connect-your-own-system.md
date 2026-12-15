@@ -32,7 +32,8 @@ Suveren checks that:
 - nothing is downloaded: there is no npm package;
 - every tool has a description of its own (an empty one would run as a read, so it is refused), and a tool marked as a
   read has a name that starts with a reading word (`get`, `list`, `find`, `search`, `read`, `show`, `count`, `check`,
-  `export`) and has no word in it that says a change (`delete`, `send`, `pay`, `replace`, ...), unless the manifest
+  `export`) and has no word in it that says a change (`delete`, `send`, `pay`, `replace`, ...) or joins two steps (`and`, `or`,
+  `then`, `to`), unless the manifest
   states why.
 - the connector brings no sign-in of its own, no report declaration, and no environment variable that changes how a
   program loads (`NODE_OPTIONS`, `LD_PRELOAD`, `DYLD_...`, `PATH`, ...).
@@ -239,7 +240,7 @@ A tool marked as a read must have a name that starts with one of these words: `g
 `show`, `count`, `check`, `export`, and it must not contain a word that says a change anywhere (`get_invoice` and
 `getInvoice` do; `deleteinvoice`, `sync_orders`, `run_job` do not start with a reading word, and `get_and_delete`,
 `find_and_replace`, `export_and_send` and `check_out_cart` contain a word that says a change). Words are split at `_`,
-`-`, `.` and capital letters. A name like `list_orders` also needs a reason: `order` is on the list of change words. Any
+`-`, `.` and capital letters. A name with a joining word (`and`, `or`, `then`, `to`) needs a reason too (`get_and_exec`, `export_to_ftp`). A name like `list_orders` also needs a reason: `order` is on the list of change words. Any
 other name is refused with:
 
 > the tool "sync_orders" is marked as read, but its name does not start with a reading word (get, list, find, search,
@@ -298,7 +299,7 @@ touch, and `display` to name and order the fields. These are optional.
 | System | Folder |
 |---|---|
 | Windows | `C:\Program Files\Suveren\connectors` |
-| macOS | `/Library/Application Support/Suveren/connectors` |
+| macOS | `/Library/Application Support/Suveren/connectors` (not `/etc/...`: on macOS `/etc` is a link to `/private/etc`, and a path with a link is refused) |
 | Linux | `/etc/suveren/connectors` |
 
 Not `C:\ProgramData`: standard users may create files there, so every folder below it would be refused. The gateway's check
