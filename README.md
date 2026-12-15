@@ -20,11 +20,25 @@ Part of [suveren.ai](https://www.suveren.ai).
 
 Let your AI agents act — within bounds you control.
 
-The gateway runs on your machine, between your AI agents and the tools they use — payments, email, CRM, deployments, infrastructure. Your agents go through a local policy layer before reaching external services. Nothing executes without authorization.
+The gateway runs on your machine, between your AI agents and the tools they use — payments, email, CRM, deployments, infrastructure. Your agents go through a local policy layer before reaching external services. No action that changes something runs without a ticket.
 
 Works with any MCP-compatible agent. Define and authorize what they're allowed to do. Every action stays inside limits a person set, for a time they chose, under a mandate with an identifiable person behind it.
 
 ---
+
+## What Suveren does not protect against
+
+Suveren checks what the AI does through the gateway. It cannot see or stop anything the AI does another way. The main cases follow; the list is not complete.
+
+- **Other access the AI has:** connectors, API keys, browser sessions, a terminal or screen control that the AI app has besides the gateway. Your IT removes them or confines the AI: [suveren.ai/security](https://www.suveren.ai/security).
+- **An AI or program that controls the computer** where the gateway runs: its screen, keyboard or command line. It can act as the person. Give such an AI its own computer, virtual machine or container.
+- **What the AI does within the limits.** The AI can be wrong, and text it reads can steer it. Where a person set actions to run on their own, they run within the limits without asking anyone.
+- **Where data goes after the AI reads it.** What the AI reads through the gateway goes to the AI and its provider. The limits set what it may read, not where it goes afterwards.
+- **A wrong approval.** The person sees the action and its details before they approve. Suveren does not check whether the content is right. If they approve it, it runs.
+- **Your own Authority Server.** Whoever controls it or its signing key can issue tickets. Protect it like any system that grants access.
+- **A wrong setup.** The protection depends on how your IT sets it up: the rights of the service accounts, the locked AI app settings, the Authority Server address.
+
+The software can have errors. It does not replace your own security measures. It comes under the Apache-2.0 licence, as it is, without warranty: [LICENSE](LICENSE). Your IT tests it and decides when it goes live.
 
 ## Automatic or Review
 
@@ -65,7 +79,7 @@ Gateway                                   |
   |    -> on approval: AS ticket, execute |
 ```
 
-The agent never holds credentials or signing authority. It acts within the bounds you set — high autonomy without losing accountability.
+The gateway never hands a credential to the AI. It acts within the bounds you set — high autonomy without losing accountability.
 
 ---
 
@@ -318,8 +332,6 @@ for the full command reference.
 ---
 
 Protocol specification: [humanagencyprotocol.org](https://humanagencyprotocol.org)
-
-The software comes under its open-source licence, as it is. Your IT tests it and decides when it goes live.
 
 ## License
 
