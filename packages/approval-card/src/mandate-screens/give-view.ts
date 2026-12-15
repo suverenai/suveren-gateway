@@ -4,6 +4,7 @@
  * the phone app. No React, no network.
  */
 import { S13 } from './texts';
+import { AUTOMATION_REFUSAL } from '../lib/automation';
 import { formatLimitValue } from '../lib/bound-format';
 import { listItems, listText } from '../lib/mandate-facts';
 
@@ -57,6 +58,7 @@ export type GiveError = { code: string | undefined; reason?: string; approverNam
 /** The sentence for a refused give. Before-the-touch refusals say nothing changed; the AS and the touch have their own. */
 export function giveErrorText(e: GiveError): string {
   switch (e.code) {
+    case 'automation': return AUTOMATION_REFUSAL; // the page is driven by automation: signing is for a person only
     case 'cap_exceeded': return S13.giveErrCap;
     case 'approvers_unavailable': case 'approver_unresolved': return S13.giveErrApprovers;
     case 'as_unreachable': case 'as_tls_mismatch': return S13.endOffline;
