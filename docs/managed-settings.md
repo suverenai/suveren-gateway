@@ -172,10 +172,9 @@ IT policy is the only place it can ever come from).
   `suveren-gateway simulation on|off` refuse outright on a locked key,
   naming the policy value, before any validation or write.
 - The control-plane's `/health` reports `policyLocked` (an array of locked
-  setting keys) and, for a managed install, `installMethod: "managed"` —
-  the signal the update banner uses to skip the `npm install -g …` command
-  (an employee on a managed install has no permission to run it) and say
-  instead that updates come from the company's IT. `/as-pairing` reports
+  setting keys) and, for a managed install, `installMethod: "managed"`.
+  A managed install checks for no updates: it asks no registry, reports no
+  update and shows no update banner, since IT brings new versions. `/as-pairing` reports
   `asUrlLockedByPolicy` / `pinTlsLockedByPolicy` for the Settings page.
 - A managed gateway with `Team` set refuses sign-in for any account not in
   that team, and `/health`'s `session.lockedReason` reports
