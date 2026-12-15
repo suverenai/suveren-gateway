@@ -5,13 +5,13 @@
  * folder" cases need a user who really cannot (a normal user on macOS and Linux); on Windows the folder's access list
  * decides and a test folder is always changeable by its creator, so those cases do not run there (docs/connect-your-own-system.md).
  */
-import { describe, it, expect, beforeAll, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { loadProfiles, shippedProfileIds } from '../src/lib/profile-loader';
 import { loadManifests, getAllManifests, getManifest, isCompanyManifest } from '../src/lib/manifest-loader';
-import { loadCompanyConnectorsFrom, writeWordIn, companyStartCommand, canCreateIn, unavailableCompanyConnectorsNotice } from '../src/lib/company-connectors';
+import { loadCompanyConnectorsFrom, startsWithReadingWord, companyStartCommand, canCreateIn, unavailableCompanyConnectorsNotice, companyStartRefusal, rootFolderReason, folderWritableReason, systemOwnerCheck, _setOwnerCheckForTests, _checkParentsForTests, _resetCompanyConnectorsForTests } from '../src/lib/company-connectors';
 
 const POSIX_USER = process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() !== 0;
 let bundledIds = new Set<string>();
@@ -31,7 +31,12 @@ function unlock(path: string): void {
   try { chmodSync(path, 0o755); } catch { return; }
   try { if (statSync(path).isDirectory()) for (const e of readdirSync(path)) unlock(join(path, e)); } catch { /* gone */ }
 }
+// The test user owns what these tests make, and the system (root) does not: every case but the ownership ones says that is fine.
+beforeEach(() => { _checkParentsForTests(false); _setOwnerCheckForTests((paths) => new Map(paths.map((p) => [p, true] as const))); });
 afterEach(() => {
+  _setOwnerCheckForTests(null);
+  _checkParentsForTests(true);
+  _resetCompanyConnectorsForTests();
   for (const r of roots.splice(0)) { unlock(r); rmSync(r, { recursive: true, force: true }); }
 });
 
@@ -75,8 +80,8 @@ function lock(root: string): void {
   walk(root);
 }
 
-const check = (root: string, checkFolderWrite = false) =>
-  loadCompanyConnectorsFrom(root, { register: false, checkFolderWrite, bundledIds: bundled() });
+const check = (root: string, enforceTrust = false) =>
+  loadCompanyConnectorsFrom(root, { register: false, enforceTrust, bundledIds: bundled() });
 const reasonOf = (root: string): string => {
   const r = check(root);
   expect(r.loaded).toEqual([]);
@@ -86,7 +91,7 @@ const reasonOf = (root: string): string => {
 describe('a company connector that is in order', () => {
   it('loads, with its start command made absolute and its own Node', () => {
     const { root, folder } = company();
-    const r = loadCompanyConnectorsFrom(root, { register: true, checkFolderWrite: false, bundledIds: bundled() });
+    const r = loadCompanyConnectorsFrom(root, { register: true, enforceTrust: false, bundledIds: bundled() });
     expect(r.refused).toEqual([]);
     expect(r.loaded).toEqual(['acme-notes']);
     const m = getManifest('acme-notes')!;
@@ -132,7 +137,7 @@ describe('what is refused, with the reason', () => {
 
   it('an id a shipped connector has', () => {
     const { root } = company('files');
-    expect(reasonOf(root)).toMatch(/already used by a connector Suveren ships/);
+    expect(reasonOf(root)).toMatch(/already used by a connector or tool group Suveren ships/);
   });
 
   it('an npm package', () => {
@@ -197,7 +202,7 @@ describe('what is refused, with the reason', () => {
     const m = manifestFor('acme-notes') as { toolGating: { overrides: Record<string, unknown> } };
     m.toolGating.overrides.delete_note = { category: 'read', boundField: 'read_access', requiredValue: 'unlimited' };
     const reason = reasonOf(company('acme-notes', { toolGating: m.toolGating }).root);
-    expect(reason).toMatch(/the tool "delete_note" is marked as read, but its name says "delete"/);
+    expect(reason).toMatch(/the tool "delete_note" is marked as read, but its name does not start with a reading word/);
     expect(reason).toMatch(/readReason/);
   });
 
@@ -211,6 +216,119 @@ describe('what is refused, with the reason', () => {
     const r = check(root);
     expect(r.loaded).toEqual(['acme-notes']);
     expect(r.refused.map((x) => x.id)).toEqual(['broken']);
+  });
+});
+
+describe('every read is a described read', () => {
+  const withOverrides = (extra: Record<string, unknown>) => {
+    const m = manifestFor('acme-notes') as { toolGating: { overrides: Record<string, unknown> } };
+    Object.assign(m.toolGating.overrides, extra);
+    return company('acme-notes', { toolGating: m.toolGating }).root;
+  };
+  it('refuses a tool with an empty entry (the gateway would run it as a read)', () => {
+    expect(reasonOf(withOverrides({ delete_invoice: null, pay_supplier: null }))).toMatch(/the tool "delete_invoice" has an empty entry/);
+    expect(reasonOf(withOverrides({ get_invoice: null }))).toMatch(/the tool "get_invoice" has an empty entry/);
+  });
+  it.each(['sync_orders', 'restore_contact', 'deleteinvoice', 'run_job'])('refuses %s marked read without a reason, and takes it with one', (name) => {
+    const entry = { category: 'read', boundField: 'read_access', requiredValue: 'unlimited' };
+    expect(reasonOf(withOverrides({ [name]: entry }))).toMatch(new RegExp(`the tool "${name}" is marked as read`));
+    expect(check(withOverrides({ [name]: { ...entry, readReason: 'Only reads the last sync state.' } })).loaded).toEqual(['acme-notes']);
+  });
+});
+
+describe('what a company manifest may not bring', () => {
+  it.each(['setup', 'report'])('the id of the built-in tool group "%s"', (id) => {
+    expect(reasonOf(company(id).root)).toMatch(/already used by a connector or tool group Suveren ships/);
+  });
+  it('a sign-in of its own or one shared with a shipped connector', () => {
+    const oauth = { signInGroup: { id: 'google', scopes: ['https://www.googleapis.com/auth/gmail.readonly'] }, tokenStorage: 'token' };
+    expect(reasonOf(company('acme-notes', { oauth }).root)).toMatch(/"oauth" is not allowed/);
+  });
+  it('a report declaration', () => {
+    expect(reasonOf(company('acme-notes', { report: { system: 'acme' } }).root)).toMatch(/"report" is not allowed/);
+  });
+  it.each(['NODE_OPTIONS', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'PATH', 'node_options', 'SUVEREN_DATA_DIR'])('the program environment %s', (name) => {
+    expect(reasonOf(company('acme-notes', { mcp: { command: 'node', args: ['server.mjs'], env: { [name]: 'x' } } }).root)).toMatch(/is not allowed in a company connector/);
+    expect(reasonOf(company('acme-notes', { credentials: { fields: [{ key: 'k', label: 'K', type: 'text' }], envMapping: { [name]: 'k' } } }).root)).toMatch(/is not allowed in a company connector/);
+  });
+  it('an ordinary program variable is fine', () => {
+    expect(check(company('acme-notes', { mcp: { command: 'node', args: ['server.mjs'], env: { ACME_REGION: 'eu' } } }).root).loaded).toEqual(['acme-notes']);
+  });
+});
+
+describe('who owns the folder', () => {
+  it.skipIf(process.platform === 'win32')('a folder the test user made is not the system\'s: refused, naming the first path that is not', () => {
+    _setOwnerCheckForTests(null);
+    const { root } = company();
+    if (process.getuid?.() === 0) return; // root owns what it makes
+    const r = check(root, true);
+    expect(r.loaded).toEqual([]);
+    expect(r.folderReason).toMatch(/is not owned by the system/);
+    // The same folder, checked without enforcing (check-manifest): only a note.
+    const noted = check(root, false);
+    expect(noted.folderReason).toBeUndefined();
+    expect(noted.notes.join(' ')).toMatch(/is not owned by the system/);
+  });
+  it.skipIf(process.platform === 'win32')('a folder the system owns, under a parent the system owns, has the system as owner (macOS and Linux)', () => {
+    const owners = systemOwnerCheck(['/']);
+    expect(owners instanceof Map && owners.get('/')).toBe(true);
+    // Not the system's: a file in the temp folder.
+    const { folder } = company();
+    const mine = systemOwnerCheck([folder]);
+    expect(mine instanceof Map && mine.get(folder)).toBe(process.getuid?.() === 0);
+  });
+  it('every folder above it must be the system\'s too: a parent the user owns refuses the folder', () => {
+    const { root } = company();
+    chmodSync(root, 0o555);
+    _checkParentsForTests(true);
+    const parent = join(root, '..');
+    _setOwnerCheckForTests((paths) => new Map(paths.map((p) => [p, p !== realpathSync(parent)] as const)));
+    expect(rootFolderReason(root)).toMatch(/is not owned by the system/);
+  });
+  it('a parent the user can write to refuses the folder, even when the system owns everything', () => {
+    const { root } = company();
+    chmodSync(root, 0o555);
+    _checkParentsForTests(true);
+    // The temp folder above it is the user's to write to.
+    expect(rootFolderReason(root)).toMatch(/can change the folder .* and every folder above it/);
+  });
+  it('an owner that cannot be read refuses the folder', () => {
+    const { root } = company();
+    _setOwnerCheckForTests(() => 'the owner of the files could not be read (test)');
+    expect(rootFolderReason(root)).toBe('the owner of the files could not be read (test)');
+    expect(check(root, true).folderReason).toMatch(/could not be read/);
+  });
+  it('a file the system does not own refuses its connector', () => {
+    const { root } = company();
+    lock(root);
+    _setOwnerCheckForTests((paths) => new Map(paths.map((p) => [p, !p.endsWith('server.mjs')] as const)));
+    expect(folderWritableReason(join(root, 'acme-notes'))).toMatch(/server\.mjs" is not owned by the system/);
+  });
+});
+
+describe.skipIf(!POSIX_USER)('the check is made again right before a connector starts', () => {
+  it('passes while the folder is as it was, and refuses once the manifest or the folder changed', () => {
+    const { root, folder } = company();
+    lock(root);
+    const r = loadCompanyConnectorsFrom(root, { register: true, enforceTrust: true, bundledIds: bundled() });
+    expect(r.loaded).toEqual(['acme-notes']);
+    expect(companyStartRefusal('acme-notes')).toBeNull();
+    expect(companyStartRefusal('files')).toBeNull(); // not a company connector
+    // The user makes the folder writable again and changes the manifest.
+    chmodSync(folder, 0o755);
+    expect(companyStartRefusal('acme-notes')).toMatch(/acme-notes was not started: .*can change the folder/);
+    chmodSync(join(folder, 'manifest.json'), 0o644);
+    writeFileSync(join(folder, 'manifest.json'), '{}');
+    chmodSync(folder, 0o555);
+    chmodSync(join(folder, 'manifest.json'), 0o444);
+    expect(companyStartRefusal('acme-notes')).toMatch(/manifest\.json changed/);
+  });
+  it('a folder renamed away and replaced is refused: the replacement is a different folder with a different owner', () => {
+    const { root } = company();
+    lock(root);
+    loadCompanyConnectorsFrom(root, { register: true, enforceTrust: true, bundledIds: bundled() });
+    _setOwnerCheckForTests((paths) => new Map(paths.map((p) => [p, false] as const)));
+    expect(companyStartRefusal('acme-notes') ?? '').toMatch(/is not owned by the system/);
   });
 });
 
@@ -228,7 +346,7 @@ describe('the folder itself', () => {
     lock(join(root, 'acme-notes'));
     chmodSync(root, 0o755);
     const r = check(root, true);
-    expect(r.folderReason).toMatch(/can add files to the folder/);
+    expect(r.folderReason).toMatch(/can change the folder/);
     expect(r.loaded).toEqual([]);
   });
 
@@ -260,15 +378,16 @@ describe('the folder itself', () => {
   });
 });
 
-describe('write-sounding tool names', () => {
-  it.each([
-    ['delete_invoice', 'delete'], ['deleteInvoice', 'delete'], ['send-mail', 'send'], ['PayInvoice', 'pay'],
-    ['sends_mail', 'sends'], ['create_customer', 'create'], ['issue_refund', 'issue'], ['update', 'update'],
-  ])('%s says %s', (name, word) => {
-    expect(writeWordIn(name)).toBe(word);
+describe('reading names', () => {
+  it.each(['get_invoice', 'getInvoice', 'list_notes', 'find_contacts', 'search', 'read_file', 'show-status', 'count_orders', 'check_stock', 'export_crm'])('%s may be a read', (name) => {
+    expect(startsWithReadingWord(name)).toBe(true);
   });
-  it.each(['list_notes', 'get_invoice', 'search', 'read_file', 'listPayments', 'status', 'postal_codes_lookup'])('%s does not', (name) => {
-    expect(writeWordIn(name)).toBeUndefined();
+  it.each([
+    'delete_invoice', 'deleteinvoice', 'delete2', 'pay_supplier', 'restore_contact', 'convert_contact', 'complete_task', 'log_activity',
+    'release', 'modify_x', 'change_x', 'replace_x', 'upsert_x', 'execute_x', 'run_job', 'deploy_x', 'disable_x', 'terminate_x',
+    'reject_x', 'trigger_x', 'sync_orders', 'apply_x', 'notify_x', 'email_x', 'getaway', 'get2', 'target_list',
+  ])('%s needs a reason', (name) => {
+    expect(startsWithReadingWord(name)).toBe(false);
   });
 });
 

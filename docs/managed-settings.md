@@ -83,21 +83,24 @@ connector's program. The gateway loads them on top of the connectors it ships an
 limits, tickets and approvals. The guide for the person who writes one is
 [connect-your-own-system.md](connect-your-own-system.md).
 
-- **Policy only.** There is no environment variable, command-line option or saved setting for it. Where no policy sets it
+- **Policy only.** There is no environment variable, command-line option or saved setting for it, and the test switches
+  for the policy file (`SUVEREN_POLICY_FILE`, ...) do not set it either: only the registry and the system's policy
+  file do. Where no policy sets it
   (a personal install, a development stack) the gateway loads no company connectors.
-- **Only IT can change the folder.** At every start the gateway tries to create a file in the folder, in every
-  connector folder below it, and checks that no file is writable and no link leads out. If the gateway's own user
-  can change any of that, the folder (or that connector) is refused and the connectors page says why. On macOS and
-  Linux this is a real write attempt as the gateway's user, so a gateway that runs as the superuser always refuses the
-  folder. On Windows the attempt is made against the folder's access list as the gateway's user. That a normal user
-  is refused by your access lists has not been verified on a managed Windows laptop yet. Run
-  `suveren-gateway check-manifest` there once as a standard user before a rollout, and see what it says.
+- **Only IT can change the folder.** The folder, every folder above it, every connector folder and every file must be
+  owned by the system (root on macOS and Linux; Administrators, SYSTEM or TrustedInstaller on Windows). At every start and
+  again right before each connector starts, the gateway also tries to create a file in each of those folders and to open each file
+  for writing. If the gateway's own user can, or the owner is anyone else, the folder (or that connector) is refused and the
+  connectors page says why. A folder that does not exist is refused. The user the gateway runs as must not be an
+  administrator. On macOS and Linux these are the operating system's real answers. On Windows the owner is read with
+  PowerShell (by SID) and the write attempts go through the access list; none of this has been verified on a managed
+  Windows laptop yet. Run `suveren-gateway check-manifest` there once as a standard user before a rollout.
 - **What is checked.** Every check a shipped manifest passes, and: the id is the folder's name and is not the id of a
-  shipped connector (the shipped one wins); only profiles the gateway ships, named by their full id; the start command is
+  shipped connector (the shipped one wins); only profiles the gateway ships, named by their full id; no `oauth` and no `report`; no program environment that changes how a program loads (`NODE_OPTIONS`, `LD_PRELOAD`, ...); the id is not one of Suveren's own tool groups (`setup`, `report`); the start command is
   a file inside the connector's own folder, or `node` with a script inside it (the gateway runs it with its own Node);
-  no `npmPackage` (nothing is downloaded); no `personalDefault`, `replaces` or `mcp.passEnv`; a tool whose name says it
-  changes something (send, delete, pay, ...) and that the manifest marks as a read is refused unless the manifest states
-  why in `readReason`.
+  no `npmPackage` (nothing is downloaded); no `personalDefault`, `replaces` or `mcp.passEnv`; every tool has an entry of its own, and a tool marked as a
+  read whose name does not start with a reading word (get, list, find, search, read, show, count, check, export) is
+  refused unless the manifest states why in `readReason`.
 - **A refusal is visible.** The connectors page lists what was not loaded and why; a loaded connector says "Added by
   your company". The AI is told only that the connector is not available and that IT has to fix it.
 - **Where it can be tested before a rollout.** `suveren-gateway check-manifest <file|folder>` runs the same checks and

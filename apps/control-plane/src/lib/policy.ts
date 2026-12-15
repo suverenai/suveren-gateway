@@ -611,6 +611,9 @@ export function readPolicy(): ResolvedPolicy {
   const entries = !itPolicyPresent && testSwitchesSet() ? readSwitchedSources() : system;
 
   const { merged, sourceOf } = mergeBySource(entries);
+  // ConnectorsDir names a folder whose programs the gateway runs: only IT's own policy places may set it, never the test
+  // switches (SUVEREN_POLICY_FILE and the like), which the person's environment can reach.
+  if (!itPolicyPresent && testSwitchesSet()) delete merged.ConnectorsDir;
 
   const policy: GatewayPolicy = {};
   const locked = new Set<PolicyKey>();

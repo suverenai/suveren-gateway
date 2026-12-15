@@ -1,28 +1,35 @@
 /**
  * Company connectors: a company's own system, put by its IT into one folder that only IT can change.
  *
- * `ConnectorsDir` exists only as IT policy (policy.ts). It names a folder with one sub-folder per connector:
- * `<ConnectorsDir>/acme-erp/manifest.json` plus the connector's program. The gateway loads these manifests on top of
- * the bundled ones and treats them like the shipped connectors: the same limits, the same tickets, the same approvals.
+ * `ConnectorsDir` exists only as IT policy, and only from the system's own policy places (policy.ts). It names a folder with
+ * one sub-folder per connector: `<ConnectorsDir>/acme-erp/manifest.json` plus the connector's program. The gateway loads
+ * these manifests on top of the bundled ones and treats them like the shipped connectors: the same limits, the same tickets,
+ * the same approvals.
  *
  * Every manifest passes every check a shipped one passes (`manifestRefusalReason`), then these:
- *  - the folder, and every connector folder in it, is not writable by the gateway's own user (a real write attempt);
- *  - the id is the folder's name and is not the id of a bundled connector (the bundled one wins);
- *  - only profiles the gateway ships, by full id;
- *  - the start command is a file inside the connector's own folder, or `node` plus a script inside it;
+ *  - the folder, every folder above it, every connector folder and every file is owned by the system (root, or on Windows
+ *    Administrators, SYSTEM or TrustedInstaller), and the gateway's own user cannot change any of it (real attempts to create
+ *    and to open for writing). The same full check runs again right before each connector starts;
+ *  - the id is the folder's name, is not the id of a bundled connector or a built-in tool group (the shipped one wins);
+ *  - only profiles the gateway ships, by full id; no sign-in of its own; no report declaration;
+ *  - the start command is a file inside the connector's own folder, or `node` plus a script inside it; no program
+ *    environment that changes how a program loads (NODE_OPTIONS, LD_PRELOAD, ...);
  *  - no npm package: the program is the folder's, nothing is downloaded;
- *  - a tool whose name says it changes something, marked read, needs a stated reason.
+ *  - every tool has a description of its own (an empty one counts as a read), and a tool marked read whose name does not start
+ *    with a reading word (get, list, find, ...) needs a stated reason.
  *
- * What this does not do: check that the manifest is right (a change marked read with a harmless name runs without a
- * ticket), that the program is honest, or that it is still the one IT installed.
+ * What this does not do: check that the manifest is right (a change marked read under a reading name runs without a ticket),
+ * that the program is honest, or that it is still the one IT installed.
  */
-import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { accessSync, closeSync, constants, existsSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { IntegrationManifest } from './manifest-loader';
 import { getAllManifests, manifestRefusalReason, registerCompanyManifest } from './manifest-loader';
 import { shippedProfileIds } from './profile-loader';
-import { readPolicy } from './policy';
+import { readPolicy, windowsSystemRoot } from './policy';
+import { BUILTIN_IDS } from './builtins/ids';
 
 export interface CompanyRefusal {
   /** The connector's id (its folder's name when the manifest could not be read). */
@@ -47,16 +54,12 @@ export interface CompanyLoadResult {
 let lastResult: CompanyLoadResult | null = null;
 export function companyLoadResult(): CompanyLoadResult | null { return lastResult; }
 
-// ─── Write-sounding tool names ───────────────────────────────────────────────
+// ─── Reading names ───────────────────────────────────────────────────────────
 
-const WRITE_WORDS = new Set([
-  'add', 'approve', 'archive', 'book', 'cancel', 'capture', 'charge', 'close', 'commit', 'create', 'delete', 'destroy',
-  'drop', 'edit', 'erase', 'grant', 'import', 'insert', 'invite', 'issue', 'merge', 'move', 'order', 'patch', 'pay',
-  'post', 'publish', 'purge', 'put', 'refund', 'remove', 'rename', 'reset', 'revoke', 'save', 'send', 'set', 'sign',
-  'submit', 'transfer', 'update', 'upload', 'void', 'write',
-]);
+/** The words a tool's name may start with to be a read without a stated reason. Everything else marked read needs one. */
+export const READING_WORDS = ['get', 'list', 'find', 'search', 'read', 'show', 'count', 'check', 'export'] as const;
 
-/** Words of a tool name: `delete_invoice`, `deleteInvoice` and `delete-invoice` all give delete, invoice. */
+/** Words of a tool name: `get_invoice`, `getInvoice` and `get-invoice` all give get, invoice. */
 function wordsOf(name: string): string[] {
   return name
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
@@ -65,12 +68,58 @@ function wordsOf(name: string): string[] {
     .map((w) => w.toLowerCase());
 }
 
-/** The write word a tool's name contains, if any. */
-export function writeWordIn(toolName: string): string | undefined {
-  return wordsOf(toolName).find((w) => WRITE_WORDS.has(w) || (w.endsWith('s') && WRITE_WORDS.has(w.slice(0, -1))));
+/** Whether the tool's name starts with a reading word (`deleteinvoice` and `get2` do not: the word must stand alone). */
+export function startsWithReadingWord(toolName: string): boolean {
+  const first = wordsOf(toolName)[0];
+  return first !== undefined && (READING_WORDS as readonly string[]).includes(first);
 }
 
-// ─── Folder checks ───────────────────────────────────────────────────────────
+// ─── Who owns it, and who can change it ──────────────────────────────────────
+
+/** Windows owners that are IT's: Administrators, SYSTEM, TrustedInstaller (by SID, so every language of Windows). */
+const WINDOWS_TRUSTED_SIDS = new Set([
+  'S-1-5-32-544',
+  'S-1-5-18',
+  'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',
+]);
+
+/** Answers, per path, whether its owner is the system's. A string is a reason the answer could not be had (the folder is then refused). */
+export type OwnerCheck = (paths: string[]) => Map<string, boolean> | string;
+
+/** On Windows, one PowerShell call for all paths. Not verified on a managed Windows laptop. */
+function windowsOwners(paths: string[]): Map<string, boolean> | string {
+  let exe: string;
+  try { exe = `${windowsSystemRoot()}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`; } catch (e) { return (e as Error).message; }
+  const script = "$ErrorActionPreference='Stop'; $p = [Console]::In.ReadToEnd() | ConvertFrom-Json; foreach ($x in $p) { $o = (Get-Acl -LiteralPath $x).GetOwner([System.Security.Principal.SecurityIdentifier]).Value; Write-Output ($o + [char]9 + $x) }";
+  const r = spawnSync(exe, ['-NoProfile', '-NonInteractive', '-Command', script], {
+    input: JSON.stringify(paths), encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 256 * 1024 * 1024,
+    env: { SystemRoot: windowsSystemRoot() },
+  });
+  if (r.error || r.status !== 0) return `the owner of the files could not be read (${r.error?.message ?? r.stderr?.trim() ?? `exit ${r.status}`})`;
+  const out = new Map<string, boolean>();
+  for (const line of r.stdout.split(/\r?\n/)) {
+    const i = line.indexOf('\t');
+    if (i > 0) out.set(line.slice(i + 1), WINDOWS_TRUSTED_SIDS.has(line.slice(0, i).trim()));
+  }
+  return out;
+}
+
+/** The system's own check: root owns it (macOS, Linux); on Windows Administrators, SYSTEM or TrustedInstaller. */
+export const systemOwnerCheck: OwnerCheck = (paths) => {
+  if (process.platform === 'win32') return windowsOwners(paths);
+  const out = new Map<string, boolean>();
+  for (const p of paths) {
+    try { out.set(p, lstatSync(p).uid === 0); } catch (e) { return `cannot read "${p}": ${(e as Error).message}`; }
+  }
+  return out;
+};
+
+let ownerCheck: OwnerCheck = systemOwnerCheck;
+let checkParents = true;
+/** Tests only: whether the folders above the connectors folder are checked (a temp folder is the user's own). */
+export function _checkParentsForTests(on: boolean): void { checkParents = on; }
+/** Tests only: who counts as the system. */
+export function _setOwnerCheckForTests(check: OwnerCheck | null): void { ownerCheck = check ?? systemOwnerCheck; }
 
 /** A real attempt to create a file in `dir`, as the user this process runs as. True when it worked (and is removed again). */
 export function canCreateIn(dir: string): boolean {
@@ -84,27 +133,45 @@ export function canCreateIn(dir: string): boolean {
   return true;
 }
 
-function canWriteFile(path: string): boolean {
-  // On Windows this checks the read-only attribute only, not the access list: the folder probe is the check there.
-  try { accessSync(path, constants.W_OK); return true; } catch { return false; }
+/** A real attempt to open the file for writing, without changing it. True when the system allowed it. */
+function canOpenForWrite(path: string): boolean {
+  try { closeSync(openSync(path, 'r+')); return true; } catch { return false; }
 }
 
 const WALK_LIMIT = 50_000;
+const NOT_IT = 'is not owned by the system (root, or on Windows Administrators or SYSTEM), so the person using this computer could have made it';
 
 /**
- * The reason a connector folder cannot be trusted, or null. Walks the folder without following links: no directory in
- * it may let this user create a file (a real attempt), no file may be writable (where the system can say), and no link
- * may lead out of it.
+ * The reason the folder IT named cannot be trusted, or null. Every folder from the filesystem root down to it must be
+ * owned by the system and not changeable by this user: otherwise the folder could be renamed away and replaced.
+ */
+export function rootFolderReason(dir: string): string | null {
+  let real: string;
+  try { real = realpathSync(dir); } catch (e) { return `the folder cannot be read: ${(e as Error).message}`; }
+  const chain: string[] = [];
+  for (let p = real; ; p = dirname(p)) { chain.push(p); if (!checkParents || dirname(p) === p) break; }
+  const owners = ownerCheck(chain);
+  if (typeof owners === 'string') return owners;
+  for (const p of chain) {
+    if (owners.get(p) !== true) return `"${p}" ${NOT_IT}`;
+    if (canCreateIn(p)) return `this computer's gateway user can change the folder "${p}". The folder and every folder above it must be changeable by IT only.`;
+  }
+  return null;
+}
+
+/**
+ * The reason a connector folder cannot be trusted, or null. Walks it without following links: every folder and file is
+ * owned by the system, no folder lets this user create a file, no file can be opened for writing, and no link leads out.
  */
 export function folderWritableReason(folder: string): string | null {
   let seen = 0;
   const realRoot = realpathSync(folder);
+  const dirs: string[] = [];
+  const files: string[] = [];
   const stack = [folder];
   while (stack.length > 0) {
     const dir = stack.pop()!;
-    if (canCreateIn(dir)) {
-      return `this computer's gateway user can change the folder "${dir}". The folder must be changeable by IT only.`;
-    }
+    dirs.push(dir);
     for (const entry of readdirSync(dir)) {
       if (++seen > WALK_LIMIT) return `the folder holds more than ${WALK_LIMIT} files, which is too many to check`;
       const path = join(dir, entry);
@@ -117,10 +184,18 @@ export function folderWritableReason(folder: string): string | null {
         continue;
       }
       if (st.isDirectory()) stack.push(path);
-      else if (st.isFile() && process.platform !== 'win32' && canWriteFile(path)) {
-        return `this computer's gateway user can change the file "${path}". The files must be changeable by IT only.`;
-      }
+      else if (st.isFile()) files.push(path);
     }
+  }
+  const owners = ownerCheck([...dirs, ...files]);
+  if (typeof owners === 'string') return owners;
+  for (const d of dirs) {
+    if (owners.get(d) !== true) return `"${d}" ${NOT_IT}`;
+    if (canCreateIn(d)) return `this computer's gateway user can change the folder "${d}". The folder must be changeable by IT only.`;
+  }
+  for (const f of files) {
+    if (owners.get(f) !== true) return `"${f}" ${NOT_IT}`;
+    if (canOpenForWrite(f)) return `this computer's gateway user can change the file "${f}". The files must be changeable by IT only.`;
   }
   return null;
 }
@@ -204,16 +279,27 @@ export function companyManifestReason(manifest: IntegrationManifest, ctx: Compan
   if (id !== basename(ctx.folder)) {
     return `the id "${id}" must be the name of the connector's folder, which is "${basename(ctx.folder)}"`;
   }
-  if (ctx.bundledIds.has(id)) {
-    return `the id "${id}" is already used by a connector Suveren ships. Choose another id`;
+  if (ctx.bundledIds.has(id) || BUILTIN_IDS.includes(id)) {
+    return `the id "${id}" is already used by a connector or tool group Suveren ships. Choose another id`;
   }
   if (manifest.npmPackage !== undefined || manifest.npmVersion !== undefined) {
     return '"npmPackage" is not allowed in a company connector: its program is a file in this folder, and nothing is downloaded';
   }
   if (manifest.personalDefault) return '"personalDefault" is not allowed in a company connector: a person switches it on themself';
   if (manifest.replaces && manifest.replaces.length > 0) return '"replaces" is not allowed in a company connector';
+  if (manifest.oauth !== null && manifest.oauth !== undefined) {
+    return '"oauth" is not allowed in a company connector in this version: a sign-in of its own, or one shared with a shipped connector, is not possible. Use "credentials"';
+  }
+  if ((manifest as { report?: unknown }).report !== undefined) {
+    return '"report" is not allowed in a company connector in this version';
+  }
   if (manifest.mcp?.passEnv && manifest.mcp.passEnv.length > 0) {
     return '"mcp.passEnv" is not allowed in a company connector. Put what the program needs under "credentials" so the person enters it';
+  }
+  const envNames = [...Object.keys(manifest.mcp?.env ?? {}), ...Object.keys(manifest.credentials?.envMapping ?? {})];
+  const badEnv = envNames.find((n) => FORBIDDEN_ENV.test(n));
+  if (badEnv) {
+    return `the environment variable "${badEnv}" is not allowed in a company connector: it changes how a program is loaded or where it looks`;
   }
   for (const { at, profile } of overrideProfiles(manifest)) {
     if (ctx.profileIds.includes(profile)) continue;
@@ -224,15 +310,20 @@ export function companyManifestReason(manifest: IntegrationManifest, ctx: Compan
       : `${at} names the profile "${profile}", which this gateway does not ship. A company connector uses a profile the gateway ships, named by its full id`;
   }
   for (const [tool, entry] of Object.entries(manifest.toolGating?.overrides ?? {})) {
-    const e = entry as { category?: unknown; readReason?: unknown } | null;
-    if (e?.category !== 'read') continue;
-    const word = writeWordIn(tool);
-    if (!word) continue;
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      return `the tool "${tool}" has an empty entry. The gateway treats an empty entry as a read, which runs without a ticket and without limits. Describe the tool: "category": "read" if it only reads, otherwise what it changes`;
+    }
+    const e = entry as { category?: unknown; readReason?: unknown };
+    if (e.category !== 'read') continue;
+    if (startsWithReadingWord(tool)) continue;
     if (typeof e.readReason === 'string' && e.readReason.trim() !== '') continue;
-    return `the tool "${tool}" is marked as read, but its name says "${word}". A read runs without a ticket and without limits. If it only reads, add "readReason" to its entry saying why; if it changes something, remove "category": "read" and describe the change`;
+    return `the tool "${tool}" is marked as read, but its name does not start with a reading word (${READING_WORDS.join(', ')}). A read runs without a ticket and without limits. If it only reads, add "readReason" to its entry saying why; if it changes something, remove "category": "read" and describe the change`;
   }
   return null;
 }
+
+/** Environment names a company manifest may not set: they change how a program loads, or what it trusts. */
+const FORBIDDEN_ENV = /^(NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|NODE_TLS_REJECT_UNAUTHORIZED|LD_[A-Z_]*|DYLD_[A-Z_]*|PATH|PATHEXT|BASH_ENV|ENV|IFS|SSL_CERT_FILE|SSL_CERT_DIR|PYTHONPATH|PYTHONSTARTUP|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|HAP_[A-Z_]*|SUVEREN_[A-Z_]*)$/i;
 
 // ─── Loading ─────────────────────────────────────────────────────────────────
 
@@ -248,14 +339,22 @@ function readManifestFile(file: string): { manifest: IntegrationManifest } | { r
   }
 }
 
+/** What was loaded from where, so the folder can be checked again right before each start. */
+interface LoadedCompany { folder: string; root: string; manifestSha: string }
+const loadedCompany = new Map<string, LoadedCompany>();
+
+const sha = (file: string): string => createHash('sha256').update(readFileSync(file)).digest('hex');
+
 /**
  * Check one connector folder. On success `manifest` has an absolute start command (what the registry compares with).
- * `loaded` is what is registered already;  */
+ * `loaded` is what is registered already. With `enforceTrust` false (check-manifest, run by whoever is at the keyboard) a
+ * folder this user can change or does not own is only noted: the gateway checks as its own user when it starts.
+ */
 export function checkCompanyConnector(
   folder: string,
   bundledIds: ReadonlySet<string>,
   loaded: IntegrationManifest[],
-  opts: { checkFolderWrite: boolean },
+  opts: { enforceTrust: boolean },
 ): { ok: true; manifest: IntegrationManifest; notes: string[] } | { ok: false; refusal: CompanyRefusal } {
   const fail = (reason: string, name?: string, id?: string) => ({
     ok: false as const,
@@ -270,10 +369,10 @@ export function checkCompanyConnector(
 
   const notes: string[] = [];
   try {
-    const writable = folderWritableReason(folder);
-    if (writable) {
-      if (opts.checkFolderWrite) return fail(writable, name, idText ?? basename(folder));
-      notes.push(`${writable} (checked as the user running this command; the gateway checks as its own user when it starts)`);
+    const untrusted = folderWritableReason(folder);
+    if (untrusted) {
+      if (opts.enforceTrust) return fail(untrusted, name, idText ?? basename(folder));
+      notes.push(`${untrusted} (checked as the user running this command; the gateway checks as its own user when it starts)`);
     }
   } catch (e) {
     return fail(`the folder cannot be checked: ${(e as Error).message}`, name, idText ?? basename(folder));
@@ -291,7 +390,7 @@ export function checkCompanyConnector(
   return { ok: true, manifest: normalized, notes };
 }
 
-/** Every sub-folder of `dir` that has a manifest.json, or any sub-folder: a folder without one is a refusal too. */
+/** Every sub-folder of `dir`: a folder without a manifest.json is a refusal too. */
 function candidateFolders(dir: string): string[] {
   return readdirSync(dir)
     .filter((n) => !n.startsWith('.'))
@@ -301,7 +400,7 @@ function candidateFolders(dir: string): string[] {
 }
 
 /** Load the company's connectors from `dir`: register what passes, record why the rest does not. */
-export function loadCompanyConnectorsFrom(dir: string, opts: { register: boolean; checkFolderWrite: boolean; bundledIds?: ReadonlySet<string> }): CompanyLoadResult {
+export function loadCompanyConnectorsFrom(dir: string, opts: { register: boolean; enforceTrust: boolean; bundledIds?: ReadonlySet<string> }): CompanyLoadResult {
   const result: CompanyLoadResult = { dir, loaded: [], refused: [], notes: [] };
   const bundledIds = opts.bundledIds ?? new Set(getAllManifests().map((m) => m.id));
 
@@ -313,11 +412,12 @@ export function loadCompanyConnectorsFrom(dir: string, opts: { register: boolean
   let folders: string[];
   try { folders = candidateFolders(dir); } catch (e) { result.folderReason = `the folder IT named cannot be read: ${(e as Error).message}`; return result; }
 
-  // The folder itself: it must not be changeable by the gateway's user either, or a connector could be added or swapped.
-  if (canCreateIn(dir)) {
-    const reason = `this computer's gateway user can add files to the folder "${dir}". The folder must be changeable by IT only.`;
-    if (opts.checkFolderWrite) { result.folderReason = reason; return result; }
-    result.notes.push(`${reason} (checked as the user running this command; the gateway checks as its own user when it starts)`);
+  // The folder itself and everything above it: it must not be changeable, or owned, by the gateway's user, or a connector
+  // could be added, swapped, or the whole folder replaced.
+  const rootReason = rootFolderReason(dir);
+  if (rootReason) {
+    if (opts.enforceTrust) { result.folderReason = rootReason; return result; }
+    result.notes.push(`${rootReason} (checked as the user running this command; the gateway checks as its own user when it starts)`);
   }
 
   const loadedSoFar = [...getAllManifests()];
@@ -326,14 +426,39 @@ export function loadCompanyConnectorsFrom(dir: string, opts: { register: boolean
       result.refused.push({ id: basename(folder), folder, reason: 'there is no manifest.json in this folder' });
       continue;
     }
-    const r = checkCompanyConnector(folder, bundledIds, loadedSoFar, { checkFolderWrite: opts.checkFolderWrite });
+    const r = checkCompanyConnector(folder, bundledIds, loadedSoFar, { enforceTrust: opts.enforceTrust });
     if (!r.ok) { result.refused.push(r.refusal); continue; }
     result.notes.push(...r.notes);
     loadedSoFar.push(r.manifest);
     result.loaded.push(r.manifest.id);
-    if (opts.register) registerCompanyManifest(r.manifest);
+    if (opts.register) {
+      registerCompanyManifest(r.manifest);
+      loadedCompany.set(r.manifest.id, { folder, root: dir, manifestSha: sha(join(folder, 'manifest.json')) });
+    }
   }
   return result;
+}
+
+/**
+ * Right before a company connector starts: the full check again, as the gateway's own user. The folder was fine when the
+ * gateway started; this says so again now, and that its manifest is still the one that was loaded. Null: it may start.
+ * Not a company connector: null.
+ */
+export function companyStartRefusal(id: string): string | null {
+  const known = loadedCompany.get(id);
+  if (!known) return null;
+  try {
+    const root = rootFolderReason(known.root);
+    if (root) return `${id} was not started: ${root}`;
+    const folder = folderWritableReason(known.folder);
+    if (folder) return `${id} was not started: ${folder}`;
+    if (sha(join(known.folder, 'manifest.json')) !== known.manifestSha) {
+      return `${id} was not started: its manifest.json changed since the gateway started. Restart the gateway after IT has checked it`;
+    }
+  } catch (e) {
+    return `${id} was not started: its folder cannot be checked (${(e as Error).message})`;
+  }
+  return null;
 }
 
 /**
@@ -349,7 +474,7 @@ export function loadCompanyConnectors(): CompanyLoadResult | null {
     return null;
   }
   if (!dir) { lastResult = null; return null; }
-  const result = loadCompanyConnectorsFrom(dir, { register: true, checkFolderWrite: true });
+  const result = loadCompanyConnectorsFrom(dir, { register: true, enforceTrust: true });
   lastResult = result;
   if (result.folderReason) {
     console.error(`[CompanyConnectors] Folder refused (${dir}): ${result.folderReason}`);
@@ -373,4 +498,4 @@ export function unavailableCompanyConnectorsNotice(result: CompanyLoadResult | n
 }
 
 /** For tests: forget the last load. */
-export function _resetCompanyConnectorsForTests(): void { lastResult = null; }
+export function _resetCompanyConnectorsForTests(): void { lastResult = null; loadedCompany.clear(); }

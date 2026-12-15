@@ -22,13 +22,19 @@ A connector is two files in one folder:
 
 Suveren checks that:
 
-- the folder, and everything in it, cannot be changed by the person using the computer;
+- the folder, every folder above it and every file in it belong to the system (root on macOS and Linux; Administrators,
+  SYSTEM or TrustedInstaller on Windows), and the person using the computer cannot change any of it. This is checked
+  when the gateway starts and again right before each connector starts, and the connector is also refused if its
+  `manifest.json` changed since the gateway started;
 - the manifest is complete and every tool is described (a tool the manifest does not describe is refused);
 - the connector uses a profile Suveren ships, named by its full id;
 - the program is a file inside the connector's own folder, or `node` with a script inside it;
 - nothing is downloaded: there is no npm package;
-- a tool whose name says it changes something (send, delete, pay, ...) is not marked as a read, unless the manifest
-  states why.
+- every tool has a description of its own (an empty one would run as a read, so it is refused), and a tool marked as a
+  read has a name that starts with a reading word (`get`, `list`, `find`, `search`, `read`, `show`, `count`, `check`,
+  `export`), unless the manifest states why.
+- the connector brings no sign-in of its own, no report declaration, and no environment variable that changes how a
+  program loads (`NODE_OPTIONS`, `LD_PRELOAD`, `DYLD_...`, `PATH`, ...).
 
 Suveren does **not** check that:
 
@@ -227,27 +233,31 @@ under the profile.
 
 ## Read or write: the name check
 
-When a tool is marked as a read, Suveren looks at its name. If the name contains a word that sounds like a change
-(`create`, `update`, `delete`, `remove`, `send`, `pay`, `charge`, `refund`, `save`, `set`, `post`, `publish`, `transfer`
-and similar), the manifest is refused with:
+A tool marked as a read runs without a ticket and without limits other than read access. So Suveren looks at the name.
+A tool marked as a read must have a name that starts with one of these words: `get`, `list`, `find`, `search`, `read`,
+`show`, `count`, `check`, `export` (`get_invoice` and `getInvoice` do; `deleteinvoice`, `sync_orders`, `run_job` do
+not). Any other name is refused with:
 
-> the tool "delete_contact" is marked as read, but its name says "delete". A read runs without a ticket and without
-> limits. If it only reads, add "readReason" to its entry saying why; if it changes something, remove "category":
-> "read" and describe the change
+> the tool "sync_orders" is marked as read, but its name does not start with a reading word (get, list, find, search,
+> read, show, count, check, export). A read runs without a ticket and without limits. If it only reads, add
+> "readReason" to its entry saying why; if it changes something, remove "category": "read" and describe the change
 
-If the tool really only reads (a `delete_preview` that shows what a delete would remove), add a reason:
+If the tool really only reads (a `sync_status` that shows the state of the last sync), add a reason:
 
 ```json
-"delete_preview": {
+"sync_status": {
   "category": "read",
   "boundField": "read_access",
   "requiredValue": "unlimited",
-  "readReason": "Shows what a delete would remove. It changes nothing."
+  "readReason": "Shows the state of the last sync. It changes nothing."
 }
 ```
 
-The reason is shown on the connector's card, so the person and IT can read it. The check only looks at names. It cannot
-tell that `sync_orders` changes something. Whoever approves the manifest reads the reads.
+A tool with an empty entry (`"delete_invoice": null`) is refused too: the gateway would treat it as a read.
+
+The connector's card on the **Connectors** page lists every tool the manifest marks as a read, with the reason where
+there is one. The check only looks at names. It cannot tell that `get_report` changes something. Whoever approves the
+manifest reads the list of reads.
 
 ## Better approval cards (optional)
 
@@ -269,7 +279,12 @@ touch, and `display` to name and order the fields. These are optional.
 | `... names the profile "x", which this gateway does not ship` | Use a profile Suveren ships. |
 | `"mcp.command" is "x". It must be a file inside the connector's folder` | Use `node` with a script, or a program file in the folder. |
 | `the script/program "x" lies outside the connector's folder` | Put it inside the connector's folder. |
-| `the tool "x" is marked as read, but its name says "y"` | See "Read or write" above. |
+| `the tool "x" is marked as read, but its name does not start with a reading word` | See "Read or write" above. |
+| `the tool "x" has an empty entry` | Describe the tool: `"category": "read"` if it only reads, otherwise what it changes. |
+| `"oauth"`, `"report"` `is not allowed` | Remove it. Use `credentials` for what the program needs. |
+| `the environment variable "x" is not allowed` | Remove it: it changes how a program is loaded. |
+| `the id "x" is already used by a connector or tool group Suveren ships` | Choose another id (`setup` and `report` are Suveren's own too). |
+| `... is not owned by the system` / `... can change the folder` | IT: see "For IT" below. |
 | any other message | It is one of the checks every shipped connector passes too. The message names the field. |
 
 ## For IT
@@ -285,13 +300,16 @@ touch, and `display` to name and order the fields. These are optional.
 Inside it, one folder per connector: `acme-customers/manifest.json` plus the program. The gateway reads these only at
 start.
 
-Permissions: the person (the user the gateway runs as) may read and run, never change or add. On macOS and Linux:
-owned by root, `755` for folders and programs, `644` for the rest. On Windows: full control for Administrators and
+Permissions: the person (the user the gateway runs as) may read and run, never change or add, and everything must be
+owned by the system, including every folder above (`/Library/Application Support`, `/etc`, `C:\ProgramData` are). On macOS
+and Linux: owned by root, `755` for folders and programs, `644` for the rest. The user the gateway runs as must not be
+an administrator, because an administrator can write to those folders. On Windows: full control for Administrators and
 SYSTEM, read and run for Users, nothing more. For example
 `icacls C:\ProgramData\Suveren\connectors /inheritance:r /grant:r "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Users:(OI)(CI)RX"`.
 
-At every start the gateway tries to create a file in the folder and in each connector folder, and looks for files it can
-change and links that lead out. If the gateway's own user can, the folder (or that connector) is refused. On macOS and
+At every start, and again right before each connector starts, the gateway checks who owns the folder, each folder above
+it and every file, tries to create a file in each folder and to open each file for writing, and looks for links that
+lead out. If the gateway's own user can, the folder (or that connector) is refused. On macOS and
 Linux this is the operating system's real answer. On Windows the attempt is made against the access list in the same
 way, but this has not been verified on a managed Windows laptop; run `check-manifest` there once as a standard user
 before you roll it out and confirm the folder is refused when you grant Users write access. A gateway that runs as the
@@ -320,9 +338,16 @@ it (see 3).
 
 ## Limits of this version
 
-- Only on a computer with an IT policy, and only with the key `ConnectorsDir`.
+- Only on a computer with an IT policy, and only with the key `ConnectorsDir` set in the system's own policy place (the
+  registry or the policy file). The test switches for the policy file (`SUVEREN_POLICY_FILE` and the like) do not count for
+  this key.
 - Only profiles Suveren ships. Your own profile is not possible yet.
 - A program from the folder only. No npm package.
 - IT is the only party that vouches for the connector. A second confirmation on the Authority Server, and a check that
   the program is the one IT installed, are not part of this version.
 - A connector marked as a read that really changes something runs without a ticket.
+- A company connector's program runs as the person using the computer, the same as the connectors Suveren ships. It can
+  read the gateway's data folder. The gateway holds the credential of each system in its own encrypted store and gives a
+  program only its own.
+- On Windows, who owns the files is read with PowerShell, and the check that the user cannot write has not been verified
+  on a managed Windows laptop.

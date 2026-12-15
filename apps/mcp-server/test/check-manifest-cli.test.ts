@@ -59,7 +59,7 @@ describe('check-manifest', () => {
     const r = await run([folder]);
     expect(r.code).toBe(1);
     expect(r.text).toMatch(/REFUSED {2}acme-notes/);
-    expect(r.text).toMatch(/the tool "delete_note" is marked as read, but its name says "delete"/);
+    expect(r.text).toMatch(/the tool "delete_note" is marked as read, but its name does not start with a reading word/);
   });
 
   it('prints the same reason the gateway logs at start', async () => {

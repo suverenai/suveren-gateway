@@ -71,7 +71,7 @@ export async function runCheckManifestCli(args: string[], opts: CheckManifestOpt
   } else if (existsSync(join(path, 'manifest.json'))) {
     result = oneConnector(path, bundledIds);
   } else {
-    result = silently(() => loadCompanyConnectorsFrom(path, { register: false, checkFolderWrite: false, bundledIds }));
+    result = silently(() => loadCompanyConnectorsFrom(path, { register: false, enforceTrust: false, bundledIds }));
   }
 
   if (result.folderReason) out(`REFUSED  ${result.dir}\n         ${result.folderReason}`);
@@ -86,7 +86,7 @@ export async function runCheckManifestCli(args: string[], opts: CheckManifestOpt
 
 function oneConnector(folder: string, bundledIds: ReadonlySet<string>): CompanyLoadResult {
   const result: CompanyLoadResult = { dir: folder, loaded: [], refused: [], notes: [] };
-  const r = silently(() => checkCompanyConnector(folder, bundledIds, [...getAllManifests()], { checkFolderWrite: false }));
+  const r = silently(() => checkCompanyConnector(folder, bundledIds, [...getAllManifests()], { enforceTrust: false }));
   if (r.ok) { result.loaded.push(r.manifest.id); result.notes.push(...r.notes); } else result.refused.push(r.refusal);
   return result;
 }

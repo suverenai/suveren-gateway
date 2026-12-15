@@ -5,6 +5,7 @@
  * Each downstream server runs as a child process communicating via stdio.
  */
 
+import { companyStartRefusal } from './company-connectors';
 import { homedir } from 'node:os';
 import { join, delimiter } from 'node:path';
 import { existsSync, writeFileSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -897,6 +898,12 @@ export class IntegrationManager {
     config: IntegrationConfig,
     opts: StartIntegrationOptions,
   ): Promise<DiscoveredTool[]> {
+    // A company's connector: the folder is checked again right before every start (company-connectors.ts).
+    const companyRefusal = companyStartRefusal(config.id);
+    if (companyRefusal) {
+      if (this.running.has(config.id)) await this.stopIntegrationLocked(config.id);
+      throw new Error(companyRefusal);
+    }
     const existing = this.running.get(config.id);
     if (existing) {
       if (opts.skipIfRunning) return existing.tools;

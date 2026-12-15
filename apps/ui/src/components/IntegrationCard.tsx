@@ -102,12 +102,18 @@ interface Props {
   onSuccess: (msg: string) => void;
 }
 
-/** Tools a company's manifest marks as read although the name says otherwise, each with the reason it states. */
-export function companyReadReasons(manifest: { toolGating?: { overrides?: Record<string, unknown> } | null }): Array<{ tool: string; reason: string }> {
-  const out: Array<{ tool: string; reason: string }> = [];
+/**
+ * Every tool of a company's manifest that runs as a read (no ticket, no limits other than read access), with the reason
+ * the manifest states, if it states one. The person and IT see the whole list: a read is where a mistake costs the most.
+ */
+export function companyReadTools(manifest: { toolGating?: { overrides?: Record<string, unknown> } | null }): Array<{ tool: string; reason?: string }> {
+  const out: Array<{ tool: string; reason?: string }> = [];
   for (const [tool, entry] of Object.entries(manifest.toolGating?.overrides ?? {})) {
     const e = entry as { category?: unknown; readReason?: unknown } | null;
-    if (e?.category === 'read' && typeof e.readReason === 'string' && e.readReason.trim() !== '') out.push({ tool, reason: e.readReason.trim() });
+    if (e === null || e.category === 'read') {
+      const reason = typeof e?.readReason === 'string' && e.readReason.trim() !== '' ? e.readReason.trim() : undefined;
+      out.push({ tool, ...(reason ? { reason } : {}) });
+    }
   }
   return out;
 }
@@ -692,14 +698,14 @@ export function IntegrationCard({ manifest, areas, integration, state, onStatusC
           </section>
         )}
 
-        {/* A company's connector: the tools it marks as reading although their names say they change something,
-            with the reason the company gave. A read runs without a ticket, so the person can see what was stated. */}
-        {manifest.addedByCompany && companyReadReasons(manifest).length > 0 && (
+        {/* A company's connector: every tool it marks as a read, with the reason the company gave where it gave one.
+            A read runs without a ticket, so the person can see the whole list. */}
+        {manifest.addedByCompany && companyReadTools(manifest).length > 0 && (
           <section className="ob-tile" data-testid="company-read-reasons">
             <dl className="ob-kv">
               <dt>Read without a ticket</dt>
               <dd className="ob-plain">
-                {companyReadReasons(manifest).map(r => <div key={r.tool}><b>{r.tool}</b>: {r.reason}</div>)}
+                {companyReadTools(manifest).map(r => <div key={r.tool}><b>{r.tool}</b>{r.reason ? <>: {r.reason}</> : null}</div>)}
               </dd>
             </dl>
           </section>

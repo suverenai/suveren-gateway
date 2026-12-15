@@ -51,6 +51,7 @@ describe('company connectors on the connectors page', () => {
     overrides: {
       preview_delete: { category: 'read', readReason: 'Shows what a delete would remove; it changes nothing.' },
       list_orders: { category: 'read' },
+      create_order: { executionMapping: {}, staticExecution: { action_type: 'write' } },
     },
   };
 
@@ -62,8 +63,9 @@ describe('company connectors on the connectors page', () => {
     expect(html).toContain('Added by your company');
     expect(html).toContain('Shows what a delete would remove; it changes nothing.');
     expect(html).toContain('preview_delete');
-    // A read with no stated reason is not listed.
-    expect(html).not.toContain('list_orders</b>');
+    // Every read is listed, with or without a stated reason; a tool that changes something is not.
+    expect(html).toContain('list_orders</b>');
+    expect(html).not.toContain('create_order</b>');
   });
 
   it('lists a refused company connector with the reason the gateway gave', () => {
