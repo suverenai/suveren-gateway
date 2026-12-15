@@ -277,7 +277,7 @@ describe('who owns the folder', () => {
     const mine = systemOwnerCheck([folder]);
     expect(mine instanceof Map && mine.get(folder)).toBe(process.getuid?.() === 0);
   });
-  it('every folder above it must be the system\'s too: a parent the user owns refuses the folder', () => {
+  it.skipIf(!POSIX_USER)('every folder above it must be the system\'s too: a parent the user owns refuses the folder', () => {
     const { root } = company();
     chmodSync(root, 0o555);
     _checkParentsForTests(true);
@@ -298,7 +298,7 @@ describe('who owns the folder', () => {
     expect(rootFolderReason(root)).toBe('the owner of the files could not be read (test)');
     expect(check(root, true).folderReason).toMatch(/could not be read/);
   });
-  it('a file the system does not own refuses its connector', () => {
+  it.skipIf(!POSIX_USER)('a file the system does not own refuses its connector', () => {
     const { root } = company();
     lock(root);
     _setOwnerCheckForTests((paths) => new Map(paths.map((p) => [p, !p.endsWith('server.mjs')] as const)));
