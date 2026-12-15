@@ -61,12 +61,9 @@ The SP receives and stores:
 - **Attestation** — signed blob with all hashes
 - **Execution receipts** — amount, action, cumulative state per tool call
 
-### What the SP never sees
+### What the Authority Server never sees
 
-- **Context content** — `currency: USD`, `action_type: charge`, `target_env: staging.acme.internal`
-- **Gate content plaintext** — the human's problem statement, objective, tradeoff assessment
-- **Tool call details** — what specific tool was called, what arguments were passed (beyond amount/action)
-- **Agent conversation** — what the agent discussed with the human before the call
+For each action the Authority Server gets the tool's name, its action type, the values your limits check and fingerprints. It never gets what the AI wrote: that stays on your computer, or travels encrypted to the people who approve it. Read-only calls are not reported at all.
 
 ### What stays local (MCP server)
 
@@ -132,8 +129,6 @@ The control plane (UI, `/auth`, `/api`, `/mcp`, `/internal`, `/events`) checks e
 Your AI never sees a credential. Each connector receives only the credential for its own system, and holds it while it runs. A compromised connector could misuse that one system's credential — not others. That is why connectors are pinned to exact versions and should come from sources you trust.
 
 Connectors install from a lockfile that ships with the gateway (`content/connector-locks/`): exact versions and integrity hashes for the connector and everything below it, installed with `npm ci --ignore-scripts`, so no package runs an install script. A credential is never put on a connector's command line; a connector that needs one in an argument expands a `${VAR}` placeholder from its own environment (the real `mcp-remote` does this; a test starts it against a local stub and reads the header it sends).
-
-**What remains.** A connector's secret is in that connector's own environment while it runs. Each connector gets only the credentials its own entry maps (never another connector's, never the gateway's own secrets), but anything that can read that connector's process environment as the same user can read it. Passing connector secrets over a pipe would need a release of each connector; it is not done. An AI with a terminal under the same user account can therefore still take connector secrets (see "Not covered" in the security plan).
 
 A connector starts with a minimal environment: what the operating system needs to run a program, the proxy and company-certificate settings, variables its manifest names in `mcp.passEnv`, and its own credentials. It does not receive the gateway's own secrets or anything else from the environment the gateway was started in.
 
