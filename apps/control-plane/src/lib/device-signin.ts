@@ -257,7 +257,7 @@ export class DeviceSignin {
     try {
       const dk = await deviceKeys();
       const key = await d.checkAs();
-      if (!key.ok) return { ok: false, code: key.code, transient: key.code === 'as_unreachable' || key.code === 'as_unverified' };
+      if (!key.ok) return { ok: false, code: key.certificate ? 'as_certificate' : key.code, transient: key.code === 'as_unreachable' || key.code === 'as_unverified' };
 
       // Never makes a key: a vault without one cannot be this computer.
       let signing;
@@ -352,7 +352,7 @@ export class DeviceSignin {
       return { ok: true, session: { expiresAt: session.expiresAt, user: session.user, head: session.head } };
     } catch (err) {
       if (err instanceof AsTlsMismatchError) return { ok: false, code: 'as_tls_mismatch', transient: false };
-      if (err instanceof AsUnreachableError) return { ok: false, code: 'as_unreachable', transient: true };
+      if (err instanceof AsUnreachableError) return { ok: false, code: err.certificate ? 'as_certificate' : 'as_unreachable', transient: true };
       if (gen !== this.gen) return locked();
       this.log(`[Control Plane] Device sign-in failed unexpectedly: ${err instanceof Error ? err.name : 'error'}`);
       return { ok: false, code: 'signin_failed', transient: false };

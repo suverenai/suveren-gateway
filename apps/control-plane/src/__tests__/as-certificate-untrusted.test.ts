@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkAsKeyBeforeLogin } from '../routes/auth';
 import { DeviceAsClient, AsUnreachableError } from '../lib/device-as-client';
+import { signInFailedReason } from '../lib/session-reasons';
+import { createAsKeyCheck } from '../lib/device-as-trust';
 
 const dir = mkdtempSync(join(tmpdir(), 'as-untrusted-'));
 let server: Server;
@@ -52,5 +54,17 @@ describe('an untrusted Authority Server certificate', () => {
     const err = await c.call('GET', '/x').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(AsUnreachableError);
     expect((err as AsUnreachableError).certificate).toBe(false);
+  });
+
+  it('sign-in and unlock get the same code, and it stays a transient failure', async () => {
+    const { DeviceSignin } = await import('../lib/device-signin');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const checkAs = createAsKeyCheck(url, dir, checkAsKeyBeforeLogin, () => {});
+    const si = new DeviceSignin({ vault: { isUnlocked: () => true, onLocked: () => {} }, checkAs, log: () => {} } as never);
+    const r = await (si as unknown as { performSignIn(ref: unknown, o: unknown): Promise<{ ok: boolean; code: string; transient: boolean }> })
+      .performSignIn({ rootDid: 'd', keyId: 'k', head: { seq: 0, hash: 'h' } }, { storeHead: false });
+    log.mockRestore();
+    expect(r).toMatchObject({ ok: false, code: 'as_certificate', transient: true });
+    expect(signInFailedReason({ code: 'as_certificate' })).toBe('reconnecting');
   });
 });

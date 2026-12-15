@@ -11,6 +11,13 @@ describe('Connect, when the Authority Server certificate is not trusted', () => 
     expect(t).toBe('Cannot reach as.example-company.com: this computer does not trust its certificate. Ask your IT to add the company certificate to the gateway, then try again.');
     expect(t).not.toContain('internet connection');
   });
+  it('reads the same on the sign-in and unlock pages', () => {
+    setAsHost('https://as.example-company.com');
+    for (const screen of ['signin', 'unlock', 'connect'] as const) {
+      expect(textForCode('as_certificate', { screen })).toBe('Cannot reach as.example-company.com: this computer does not trust its certificate. Ask your IT to add the company certificate to the gateway, then try again.');
+    }
+    expect(textForCode('as_unreachable', { screen: 'signin' })).toContain('Check your internet connection');
+  });
   it('names no server before the gateway reports one', () => {
     setAsHost(null);
     expect(textForCode('as_certificate')).toContain('Cannot reach your Authority Server:');
