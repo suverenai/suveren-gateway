@@ -1,17 +1,24 @@
 /**
  * `suveren-gateway check-manifest`: the same refusals as the gateway's start-up load, in words, with an exit code.
  */
-import { describe, it, expect, afterEach, beforeAll } from 'vitest';
+import { describe, it, expect, afterEach, beforeAll, beforeEach } from 'vitest';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { runCheckManifestCli } from '../bin/check-manifest-cli';
 import { loadProfiles, shippedProfileIds } from '../src/lib/profile-loader';
+import { _checkParentsForTests, _setOwnerCheckForTests } from '../src/lib/company-connectors';
 
 const MANIFESTS = resolve(__dirname, '..', '..', '..', 'content', 'integrations');
 beforeAll(() => { loadProfiles(); });
 const roots: string[] = [];
-afterEach(() => { for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true }); });
+// Who owns a temp folder is not what these tests are about (company-connectors.test.ts is): no PowerShell on Windows here.
+beforeEach(() => { _checkParentsForTests(false); _setOwnerCheckForTests((paths) => new Map(paths.map((p) => [p, true] as const))); });
+afterEach(() => {
+  _setOwnerCheckForTests(null);
+  _checkParentsForTests(true);
+  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
+});
 
 function manifest(id: string, over: Record<string, unknown> = {}): string {
   const files = shippedProfileIds().filter((p) => /\/files@/.test(p)).pop() ?? 'missing';
