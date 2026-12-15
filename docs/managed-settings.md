@@ -43,6 +43,16 @@ not exist" counts as no policy. The gateway stops if:
 `NODE_OPTIONS` is set. Its own processes never receive `NODE_OPTIONS`,
 `SSL_CERT_FILE`, `SSL_CERT_DIR` or `NODE_COMPILE_CACHE`.
 
+**Where connectors, profiles and guides come from.** Where any policy is set,
+the gateway ignores these environment variables and says so once in its log:
+`SUVEREN_MANIFESTS_DIR`, `SUVEREN_PROFILES_DIR`, `SUVEREN_BUILTIN_GUIDES_DIR`,
+`SUVEREN_GUIDES_DIR`, `SUVEREN_CONNECTOR_LOCK_DIR` and
+`SUVEREN_ALLOW_CUSTOM_CONNECTORS`. Connectors, profiles and guides then come
+only from the install itself, and its own processes never receive these names.
+Without a policy they work as before (development, tests, Docker).
+`SUVEREN_INTEGRATIONS_DIR` (the folder connector programs are installed into)
+is not affected.
+
 **A person's saved settings** (port, data folder, in
 `HKCU\Software\Suveren\Gateway`) are read the same way as IT's policy. If
 they cannot be read, the gateway stops instead of starting with the defaults.
