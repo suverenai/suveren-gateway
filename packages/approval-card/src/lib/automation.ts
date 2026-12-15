@@ -15,4 +15,4 @@ export function isAutomatedBrowser(): boolean {
 
 /** Shown when an automated browser tries to sign in or approve. */
 export const AUTOMATION_REFUSAL =
-  'This browser is controlled by automation. Sign-in and approvals are for a person only — open the gateway in your own browser.';
+  'This browser is controlled by automation. Signing in, giving mandates and approving are for a person only — open the gateway in your own browser.';
