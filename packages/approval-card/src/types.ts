@@ -277,6 +277,8 @@ export interface SignInGroup {
 export interface IntegrationManifest {
   id: string;
   name: string;
+  /** The manifest came from the folder the company's IT named (IT policy `ConnectorsDir`), not from this install. */
+  addedByCompany?: boolean;
   version: string;
   description: string;
   /** Starter text the mandate screen seeds the intent with (the person edits it). */

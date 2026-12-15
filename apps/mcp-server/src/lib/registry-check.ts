@@ -1,5 +1,6 @@
 /**
- * What may start: only a connector this build ships a manifest for, run exactly as the manifest says.
+ * What may start: only a connector this build ships a manifest for (or one the company's IT put in its own folder, see
+ * company-connectors.ts: its manifest is then registered like a shipped one), run exactly as the manifest says.
  *
  * `integrations.json` sits in the person's data folder, where anything running as that person can edit it. It
  * names the command and arguments the gateway spawns, so an edited file would be code execution under the

@@ -48,7 +48,8 @@ the gateway ignores these environment variables and says so once in its log:
 `SUVEREN_MANIFESTS_DIR`, `SUVEREN_PROFILES_DIR`, `SUVEREN_BUILTIN_GUIDES_DIR`,
 `SUVEREN_GUIDES_DIR`, `SUVEREN_CONNECTOR_LOCK_DIR` and
 `SUVEREN_ALLOW_CUSTOM_CONNECTORS`. Connectors, profiles and guides then come
-only from the install itself, and its own processes never receive these names.
+only from the install itself (and from `ConnectorsDir`, below), and its own
+processes never receive these names.
 Without a policy they work as before (development, tests, Docker).
 `SUVEREN_INTEGRATIONS_DIR` (the folder connector programs are installed into)
 is not affected.
@@ -72,6 +73,40 @@ Registry value names = JSON file keys (PascalCase):
 | `McpPort` | DWORD or string | Port AI assistants connect to (1024–65535, ≠ `Port`) |
 | `DataDir` | string | Data folder — a full path. Changing it does not move existing data |
 | `Team` | string | Binds this gateway to one team — an **id**, never a name (see below) |
+| `ConnectorsDir` | string | The folder with the company's own connectors — a full path (see below). Policy only |
+
+### `ConnectorsDir` — the company's own connectors
+
+The folder IT puts the company's own connectors in: one sub-folder per connector, each with a `manifest.json` and the
+connector's program. The gateway loads them on top of the connectors it ships and treats them the same: the same
+limits, tickets and approvals. The guide for the person who writes one is
+[connect-your-own-system.md](connect-your-own-system.md).
+
+- **Policy only.** There is no environment variable, command-line option or saved setting for it. Where no policy sets it
+  (a personal install, a development stack) the gateway loads no company connectors.
+- **Only IT can change the folder.** At every start the gateway tries to create a file in the folder, in every
+  connector folder below it, and checks that no file is writable and no link leads out. If the gateway's own user
+  can change any of that, the folder (or that connector) is refused and the connectors page says why. On macOS and
+  Linux this is a real write attempt as the gateway's user, so a gateway that runs as the superuser always refuses the
+  folder. On Windows the attempt is made against the folder's access list as the gateway's user. That a normal user
+  is refused by your access lists has not been verified on a managed Windows laptop yet. Run
+  `suveren-gateway check-manifest` there once as a standard user before a rollout, and see what it says.
+- **What is checked.** Every check a shipped manifest passes, and: the id is the folder's name and is not the id of a
+  shipped connector (the shipped one wins); only profiles the gateway ships, named by their full id; the start command is
+  a file inside the connector's own folder, or `node` with a script inside it (the gateway runs it with its own Node);
+  no `npmPackage` (nothing is downloaded); no `personalDefault`, `replaces` or `mcp.passEnv`; a tool whose name says it
+  changes something (send, delete, pay, ...) and that the manifest marks as a read is refused unless the manifest states
+  why in `readReason`.
+- **A refusal is visible.** The connectors page lists what was not loaded and why; a loaded connector says "Added by
+  your company". The AI is told only that the connector is not available and that IT has to fix it.
+- **Where it can be tested before a rollout.** `suveren-gateway check-manifest <file|folder>` runs the same checks and
+  exits 1 when something would be refused. Run it again with each new gateway version before you roll that version out:
+  a newer gateway may add a check.
+- **What it does not do.** It does not check that the manifest is right (a change marked as a read with a harmless name
+  runs without a ticket), that the program is honest, or that it is still the program IT installed. It does not help on a
+  computer without IT policy, or against someone who can change the gateway's own files.
+- **Updates.** The folder is outside the gateway's install folder and outside the person's data folder, and the policy key
+  stays. A gateway update leaves them as they are.
 
 ### `Team` — binding a managed gateway to one team
 

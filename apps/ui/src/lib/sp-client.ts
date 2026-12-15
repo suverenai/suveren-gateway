@@ -374,6 +374,14 @@ export interface SessionGoneDetail { code: string }
 export type ChangeConfirmer = (ask: { kind: 'replace' | 'remove'; name: string; change: unknown }) => Promise<string | null>;
 
 /** The person cancelled a confirmation: nothing was sent. */
+/** What the gateway found in the folder IT named for the company's own connectors (null: there is no such folder). */
+export interface CompanyConnectorsInfo {
+  dir: string;
+  /** Why the whole folder is refused, if it is. */
+  folderReason: string | null;
+  refused: Array<{ id: string; name?: string; folder: string; reason: string }>;
+}
+
 export class ConfirmationCancelled extends Error {
   constructor() { super('confirmation_cancelled'); this.name = 'ConfirmationCancelled'; }
 }
@@ -1640,7 +1648,7 @@ class SPClient {
     }
   }
 
-  async getIntegrationManifests(): Promise<{ manifests: IntegrationManifest[]; signInGroups?: SignInGroup[]; builtins?: IntegrationManifest[] }> {
+  async getIntegrationManifests(): Promise<{ manifests: IntegrationManifest[]; signInGroups?: SignInGroup[]; builtins?: IntegrationManifest[]; companyConnectors?: CompanyConnectorsInfo | null }> {
     const res = await this.fetch('/mcp/integrations/manifests');
     if (!res.ok) throw new Error(`Failed to fetch manifests: ${res.status}`);
     return res.json();

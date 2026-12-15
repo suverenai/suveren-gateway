@@ -102,6 +102,16 @@ interface Props {
   onSuccess: (msg: string) => void;
 }
 
+/** Tools a company's manifest marks as read although the name says otherwise, each with the reason it states. */
+export function companyReadReasons(manifest: { toolGating?: { overrides?: Record<string, unknown> } | null }): Array<{ tool: string; reason: string }> {
+  const out: Array<{ tool: string; reason: string }> = [];
+  for (const [tool, entry] of Object.entries(manifest.toolGating?.overrides ?? {})) {
+    const e = entry as { category?: unknown; readReason?: unknown } | null;
+    if (e?.category === 'read' && typeof e.readReason === 'string' && e.readReason.trim() !== '') out.push({ tool, reason: e.readReason.trim() });
+  }
+  return out;
+}
+
 export function IntegrationCard({ manifest, areas, integration, state, onStatusChange, onSuccess }: Props) {
   const [credValues, setCredValues] = useState<Record<string, string>>({});
   const [credConfigured, setCredConfigured] = useState(false);
@@ -558,6 +568,7 @@ export function IntegrationCard({ manifest, areas, integration, state, onStatusC
             parts={[
               <span className={`ob-st${status.tone === 'muted' ? ' is-off' : ''}`}>{status.text}</span>,
               auth && (auth.tone === 'bold' ? <span className="ob-st">{auth.text}</span> : auth.text),
+              manifest.addedByCompany && <span data-testid="added-by-company">Added by your company</span>,
             ]}
           />
           <h3 className="card-title ob-title">
@@ -678,6 +689,19 @@ export function IntegrationCard({ manifest, areas, integration, state, onStatusC
                   : <>The provider rejected the stored authentication.</>}{' '}
               Your agent's {manifest.name} actions are <b>blocked</b>, not failing silently.
             </p>
+          </section>
+        )}
+
+        {/* A company's connector: the tools it marks as reading although their names say they change something,
+            with the reason the company gave. A read runs without a ticket, so the person can see what was stated. */}
+        {manifest.addedByCompany && companyReadReasons(manifest).length > 0 && (
+          <section className="ob-tile" data-testid="company-read-reasons">
+            <dl className="ob-kv">
+              <dt>Read without a ticket</dt>
+              <dd className="ob-plain">
+                {companyReadReasons(manifest).map(r => <div key={r.tool}><b>{r.tool}</b>: {r.reason}</div>)}
+              </dd>
+            </dl>
           </section>
         )}
 

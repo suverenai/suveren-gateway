@@ -2136,6 +2136,126 @@ export function manifestDir(integrationsDir?: string, here: string = import.meta
 }
 
 /**
+ * Every check a manifest must pass, in order; the first refusal reason, or null. `loaded` is what is already
+ * registered: the checks that compare manifests (a shared sign-in group, a report system) read it. One definition,
+ * used by the start-up load and by `suveren-gateway check-manifest`, so the two can never disagree.
+ */
+export function manifestRefusalReason(manifest: IntegrationManifest, loaded: IntegrationManifest[]): string | null {
+  const pinReason = invalidNpmPinReason(manifest);
+  if (pinReason) {
+    return pinReason;
+  }
+  const previewReason = invalidManifestPreviewReason(manifest);
+  if (previewReason) {
+    return previewReason;
+  }
+  const internalReason = invalidManifestInternalReason(manifest);
+  if (internalReason) {
+    return internalReason;
+  }
+  const nonContentReason = invalidManifestNonContentArgsReason(manifest);
+  if (nonContentReason) {
+    return nonContentReason;
+  }
+  const approvalViewReason = invalidManifestApprovalViewReason(manifest);
+  if (approvalViewReason) {
+    return approvalViewReason;
+  }
+  const readAlsoReason = invalidManifestReadAlsoUnderReason(manifest);
+  if (readAlsoReason) {
+    return readAlsoReason;
+  }
+  const messageReason = invalidManifestMessageReason(manifest);
+  if (messageReason) {
+    return messageReason;
+  }
+  const mappingReason = invalidManifestExecutionMappingReason(manifest);
+  if (mappingReason) {
+    return mappingReason;
+  }
+  const settingArgsReason = invalidManifestSettingArgsReason(manifest);
+  if (settingArgsReason) {
+    return settingArgsReason;
+  }
+  const contextReason = invalidManifestContextReason(manifest);
+  if (contextReason) {
+    return contextReason;
+  }
+  const overrideProfilesReason = invalidManifestOverrideProfilesReason(manifest);
+  if (overrideProfilesReason) {
+    return overrideProfilesReason;
+  }
+  const readGateReason = invalidManifestReadGateReason(manifest);
+  if (readGateReason) {
+    return readGateReason;
+  }
+  if (manifest.localOnly !== undefined && typeof manifest.localOnly !== 'boolean') {
+    return `localOnly must be a boolean`;
+  }
+  if (manifest.localOnly === true && manifest.simulation) {
+    return `localOnly and simulation exclude each other`;
+  }
+  const documentsReason = invalidManifestDocumentsReason(manifest);
+  if (documentsReason) {
+    return documentsReason;
+  }
+  const statusReason = invalidManifestStatusReason(manifest);
+  if (statusReason) {
+    return statusReason;
+  }
+  const attachmentsReason = invalidManifestAttachmentsReason(manifest);
+  if (attachmentsReason) {
+    return attachmentsReason;
+  }
+  const valuesReason = invalidManifestValuesReason(manifest);
+  if (valuesReason) {
+    return valuesReason;
+  }
+  const limitWordsReason = invalidLimitWordsReason(manifest);
+  if (limitWordsReason) {
+    return limitWordsReason;
+  }
+  const networkReason = invalidNetworkReason(manifest);
+  if (networkReason) {
+    return networkReason;
+  }
+  const modeLabelsReason = invalidModeLabelsReason(manifest)
+    // modeNotes (a short line under the card title per mode, e.g. "On this
+    // computer — no shared access") has exactly modeLabels' shape.
+    ?? (manifest.modeNotes ? invalidModeLabelsReason({ ...manifest, modeLabels: manifest.modeNotes })?.replace(/modeLabels/g, 'modeNotes') ?? null : null)
+    ?? invalidModeOptionsReason(manifest);
+  if (modeLabelsReason) {
+    return modeLabelsReason;
+  }
+  const forOptionReason = invalidOAuthForOptionReason(manifest);
+  if (forOptionReason) {
+    return forOptionReason;
+  }
+  const replacesReason = invalidReplacesReason(manifest);
+  if (replacesReason) {
+    return replacesReason;
+  }
+  const groupReason = invalidSignInGroupReason(manifest);
+  if (groupReason) {
+    return groupReason;
+  }
+  const reportReason = invalidManifestReportReason(manifest)
+    ?? reportConflictReason(manifest, loaded.filter(m => m.id !== manifest.id));
+  if (reportReason) {
+    return reportReason;
+  }
+  const groupId = manifest.oauth?.signInGroup?.id;
+  if (groupId) {
+    const first = loaded.find(m => m.oauth?.signInGroup?.id === groupId);
+    const mismatch = first ? invalidSignInGroupMismatchReason(manifest, first) : null;
+    if (mismatch) {
+      return mismatch;
+    }
+  }
+  return null;
+}
+
+/**
  * Reads and checks every manifest `dir`'s index names into `into` — the
  * registry for loadManifests(), a private map otherwise. Checks that compare
  * manifests (a shared sign-in group, a report system) see what `into` holds.
@@ -2162,142 +2282,10 @@ function readManifestDir(dir: string, into: Map<string, IntegrationManifest>): n
     const manifestPath = join(dir, relativePath);
     try {
       const manifest: IntegrationManifest = JSON.parse(readFileSync(manifestPath, 'utf-8'));
-      const pinReason = invalidNpmPinReason(manifest);
-      if (pinReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${pinReason}`);
+      const reason = manifestRefusalReason(manifest, Array.from(manifests.values()));
+      if (reason) {
+        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${reason}`);
         continue;
-      }
-      const previewReason = invalidManifestPreviewReason(manifest);
-      if (previewReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${previewReason}`);
-        continue;
-      }
-      const internalReason = invalidManifestInternalReason(manifest);
-      if (internalReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${internalReason}`);
-        continue;
-      }
-      const nonContentReason = invalidManifestNonContentArgsReason(manifest);
-      if (nonContentReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${nonContentReason}`);
-        continue;
-      }
-      const approvalViewReason = invalidManifestApprovalViewReason(manifest);
-      if (approvalViewReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${approvalViewReason}`);
-        continue;
-      }
-      const readAlsoReason = invalidManifestReadAlsoUnderReason(manifest);
-      if (readAlsoReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${readAlsoReason}`);
-        continue;
-      }
-      const messageReason = invalidManifestMessageReason(manifest);
-      if (messageReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${messageReason}`);
-        continue;
-      }
-      const mappingReason = invalidManifestExecutionMappingReason(manifest);
-      if (mappingReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${mappingReason}`);
-        continue;
-      }
-      const settingArgsReason = invalidManifestSettingArgsReason(manifest);
-      if (settingArgsReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${settingArgsReason}`);
-        continue;
-      }
-      const contextReason = invalidManifestContextReason(manifest);
-      if (contextReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${contextReason}`);
-        continue;
-      }
-      const overrideProfilesReason = invalidManifestOverrideProfilesReason(manifest);
-      if (overrideProfilesReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${overrideProfilesReason}`);
-        continue;
-      }
-      const readGateReason = invalidManifestReadGateReason(manifest);
-      if (readGateReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${readGateReason}`);
-        continue;
-      }
-      if (manifest.localOnly !== undefined && typeof manifest.localOnly !== 'boolean') {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): localOnly must be a boolean`);
-        continue;
-      }
-      if (manifest.localOnly === true && manifest.simulation) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): localOnly and simulation exclude each other`);
-        continue;
-      }
-      const documentsReason = invalidManifestDocumentsReason(manifest);
-      if (documentsReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${documentsReason}`);
-        continue;
-      }
-      const statusReason = invalidManifestStatusReason(manifest);
-      if (statusReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${statusReason}`);
-        continue;
-      }
-      const attachmentsReason = invalidManifestAttachmentsReason(manifest);
-      if (attachmentsReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${attachmentsReason}`);
-        continue;
-      }
-      const valuesReason = invalidManifestValuesReason(manifest);
-      if (valuesReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${valuesReason}`);
-        continue;
-      }
-      const limitWordsReason = invalidLimitWordsReason(manifest);
-      if (limitWordsReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${limitWordsReason}`);
-        continue;
-      }
-      const networkReason = invalidNetworkReason(manifest);
-      if (networkReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${networkReason}`);
-        continue;
-      }
-      const modeLabelsReason = invalidModeLabelsReason(manifest)
-        // modeNotes (a short line under the card title per mode, e.g. "On this
-        // computer — no shared access") has exactly modeLabels' shape.
-        ?? (manifest.modeNotes ? invalidModeLabelsReason({ ...manifest, modeLabels: manifest.modeNotes })?.replace(/modeLabels/g, 'modeNotes') ?? null : null)
-        ?? invalidModeOptionsReason(manifest);
-      if (modeLabelsReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${modeLabelsReason}`);
-        continue;
-      }
-      const forOptionReason = invalidOAuthForOptionReason(manifest);
-      if (forOptionReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${forOptionReason}`);
-        continue;
-      }
-      const replacesReason = invalidReplacesReason(manifest);
-      if (replacesReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${replacesReason}`);
-        continue;
-      }
-      const groupReason = invalidSignInGroupReason(manifest);
-      if (groupReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${groupReason}`);
-        continue;
-      }
-      const reportReason = invalidManifestReportReason(manifest)
-        ?? reportConflictReason(manifest, Array.from(manifests.values()).filter(m => m.id !== manifest.id));
-      if (reportReason) {
-        console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${reportReason}`);
-        continue;
-      }
-      const groupId = manifest.oauth?.signInGroup?.id;
-      if (groupId) {
-        const first = Array.from(manifests.values()).find(m => m.oauth?.signInGroup?.id === groupId);
-        const mismatch = first ? invalidSignInGroupMismatchReason(manifest, first) : null;
-        if (mismatch) {
-          console.error(`[ManifestLoader] Refusing manifest ${id} (${manifestPath}): ${mismatch}`);
-          continue;
-        }
       }
       manifests.set(id, manifest);
       loaded++;
@@ -2308,6 +2296,20 @@ function readManifestDir(dir: string, into: Map<string, IntegrationManifest>): n
 
   console.error(`[ManifestLoader] Loaded ${loaded} integration manifest(s) from ${dir}`);
   return loaded;
+}
+
+/** Ids of the manifests a company put in its own folder (company-connectors.ts). Not in the bundled set. */
+const companyManifestIds = new Set<string>();
+
+/** Register a manifest that already passed every check (company-connectors.ts). */
+export function registerCompanyManifest(manifest: IntegrationManifest): void {
+  manifests.set(manifest.id, manifest);
+  companyManifestIds.add(manifest.id);
+}
+
+/** Whether this connector's manifest came from the company's own folder. */
+export function isCompanyManifest(id: string): boolean {
+  return companyManifestIds.has(id);
 }
 
 /**

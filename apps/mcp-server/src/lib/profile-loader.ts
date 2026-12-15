@@ -18,6 +18,14 @@ interface ProfileIndex {
   profiles: Record<string, string>;
 }
 
+/** The full ids (as written in the catalog's index.json) of the profiles this gateway loaded. */
+const shippedIds = new Set<string>();
+
+/** Full ids of the profiles this gateway ships, after loadProfiles(). */
+export function shippedProfileIds(): string[] {
+  return [...shippedIds];
+}
+
 /**
  * Load all profiles from the profiles directory and register them.
  * Returns the number of profiles loaded.
@@ -46,6 +54,7 @@ export function loadProfiles(profilesDir?: string): number {
     try {
       const profile: AgentProfile = JSON.parse(readFileSync(profilePath, 'utf-8'));
       registerProfile(profileId, profile);
+      shippedIds.add(profileId);
 
       // Also register by short name (e.g., "charge") for easier lookup
       const shortName = profileId.split('/').pop()?.replace(/@.*$/, '');

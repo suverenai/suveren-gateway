@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
-import { spClient, type IntegrationManifest, type McpIntegrationStatus } from '../lib/sp-client';
+import { spClient, type CompanyConnectorsInfo, type IntegrationManifest, type McpIntegrationStatus } from '../lib/sp-client';
 import { useVisiblePolling } from '@suveren/approval-card/hooks/useVisiblePolling';
 import { useSSEEvent } from './EventSourceContext';
 import { useSimulationMode } from '../hooks/useSimulationMode';
@@ -31,6 +31,8 @@ interface ContextValue {
   /** True when the manifests fetch itself failed (vs. genuinely zero manifests). */
   manifestsError: boolean;
   entries: IntegrationEntry[];
+  /** What the gateway found in the company's connectors folder (IT policy); null where there is none. */
+  companyConnectors: CompanyConnectorsInfo | null;
   /** Count of entries that need user attention (not-running, error, OR a failed
    *  OAuth token that needs reconnect). `starting` is excluded. */
   attentionCount: number;
@@ -82,6 +84,7 @@ interface AuthHealth {
 
 interface RawState {
   manifests: IntegrationManifest[];
+  companyConnectors: CompanyConnectorsInfo | null;
   integrations: McpIntegrationStatus[];
   activeSessions: number;
   mcpServerUp: boolean | null;
@@ -93,6 +96,7 @@ interface RawState {
 export function IntegrationStatusProvider({ children }: { children: ReactNode }) {
   const [raw, setRaw] = useState<RawState>({
     manifests: [],
+    companyConnectors: null,
     integrations: [],
     activeSessions: 0,
     mcpServerUp: null,
@@ -113,6 +117,7 @@ export function IntegrationStatusProvider({ children }: { children: ReactNode })
     setRaw(prev => ({
       ...prev,
       manifests: manifestsData.manifests,
+      companyConnectors: ('companyConnectors' in manifestsData ? manifestsData.companyConnectors : null) ?? null,
       integrations: healthData?.integrations ?? prev.integrations,
       activeSessions: healthData?.activeSessions ?? prev.activeSessions,
       mcpServerUp: healthData ? true : false,
@@ -206,6 +211,7 @@ export function IntegrationStatusProvider({ children }: { children: ReactNode })
     mcpServerUp: raw.mcpServerUp,
     manifestsError: raw.manifestsError,
     entries,
+    companyConnectors: raw.companyConnectors,
     attentionCount,
     activeSessions: raw.activeSessions,
     refresh,

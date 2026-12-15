@@ -36,7 +36,8 @@ import { isSimulationMode } from '../src/lib/simulation-mode';
 import { agentAccess, bindRefusal, isLocalHost, resolveAgentToken, resolveBindHost } from '../src/lib/agent-access';
 import { readPairing } from '../src/lib/as-pairing';
 import { loadProfiles } from '../src/lib/profile-loader';
-import { loadManifests, getAllManifests, getManifest, getSignInGroups } from '../src/lib/manifest-loader';
+import { loadManifests, getAllManifests, getManifest, getSignInGroups, isCompanyManifest } from '../src/lib/manifest-loader';
+import { loadCompanyConnectors, companyLoadResult } from '../src/lib/company-connectors';
 import { planReplacement } from '../src/lib/connector-replacement';
 import { checkRegistryAgainstManifests, entryFromRequest, customConnectorsAllowed } from '../src/lib/registry-check';
 import { buildInternalPreview } from '../src/lib/preview';
@@ -1138,7 +1139,15 @@ app.get('/internal/authorizations', internalOnly, (_req: Request, res: Response)
 app.get('/internal/manifests', internalOnly, (_req: Request, res: Response) => {
   // `builtins`: names and action labels of the gateway's own tool groups, for
   // the UI's ticket/approval labels only — never rendered as connectors.
-  res.json({ manifests: getAllManifests(), signInGroups: getSignInGroups(), builtins: integrationManager?.getBuiltinLabels?.() ?? [] });
+  // `addedByCompany`: the manifest came from the folder IT named. `companyConnectors`: what that folder held and why
+  // anything in it was refused (null when this gateway has no such folder), so the page shows backend truth.
+  const company = companyLoadResult();
+  res.json({
+    manifests: getAllManifests().map((m) => (isCompanyManifest(m.id) ? { ...m, addedByCompany: true } : m)),
+    signInGroups: getSignInGroups(),
+    builtins: integrationManager?.getBuiltinLabels?.() ?? [],
+    companyConnectors: company ? { dir: company.dir, folderReason: company.folderReason ?? null, refused: company.refused } : null,
+  });
 });
 
 /**
@@ -1671,6 +1680,8 @@ app.listen(port, bindHost, () => {
   // Load profiles and integration manifests before starting integrations
   profilesLoaded = loadProfiles();
   loadManifests();
+  // The company's own connectors (IT policy `ConnectorsDir`), on top of the bundled ones; nothing without that key.
+  loadCompanyConnectors();
   // The gateway's own tool groups — after manifests, so a built-in can never take a connector's id.
   registerBuiltins({ state, integrationManager, reportSources });
 
