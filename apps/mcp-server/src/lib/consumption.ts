@@ -12,6 +12,13 @@
  * fallback code.
  *
  * Used by mandate-brief (compact) and list-authorizations (full detail).
+ *
+ * `getConsumptionState` reads this gateway's own execution log. That is a
+ * display figure for this machine only: the Authority Server counts every
+ * gateway and teammate of the group, over every action type the bound governs.
+ * Where the server's own figure is at hand (`cumulative_usage` on
+ * GET /api/authorizations/:id), `withAuthorityUsage` replaces the local number
+ * with it.
  */
 
 import { type AgentProfile, type ProfileBoundsField, type CumulativeWindow } from '@hap/core';
@@ -24,6 +31,8 @@ export interface ConsumptionEntry {
   label: string;
   /** Current cumulative value */
   current: number;
+  /** True when `current` is the Authority Server's bound-wide count, not this gateway's own log. */
+  fromAuthority?: boolean;
   /** Max limit from the bound, or null if no numeric bound is set */
   limit: number | null;
   /** Time window ("daily", "weekly", or "monthly") */
@@ -116,6 +125,39 @@ export function getConsumptionState(
   }
 
   return entries;
+}
+
+/** One row of `cumulative_usage` on GET /api/authorizations/:id: a bound's team-wide count over every action type it governs. */
+export interface AuthorityUsageRow {
+  field: string;
+  action_type?: string;
+  kind: 'cumulative_count' | 'cumulative_sum';
+  window: string;
+  used: number;
+  limit?: number | null;
+}
+
+/**
+ * Replace the local-log figure of each entry with the Authority Server's own
+ * count of that bound. Rows are per (bound, action type) but `used` is the
+ * bound's whole count, so a bound without `appliesTo` has equal rows; if they
+ * ever disagree nothing is replaced for that bound (the local figure stays
+ * rather than a guess between two). No rows (not a member, unreachable) leaves
+ * every entry as it was.
+ */
+export function withAuthorityUsage(
+  entries: ConsumptionEntry[],
+  usage: readonly AuthorityUsageRow[] | null | undefined,
+): ConsumptionEntry[] {
+  if (!usage || usage.length === 0) return entries;
+  return entries.map((e) => {
+    const rows = usage.filter((u) =>
+      u.field === e.field && u.window === e.window
+      && u.kind === (e.kind === 'sum' ? 'cumulative_sum' : 'cumulative_count')
+      && typeof u.used === 'number' && Number.isFinite(u.used));
+    if (rows.length === 0 || !rows.every((r) => r.used === rows[0].used)) return e;
+    return { ...e, current: rows[0].used, fromAuthority: true };
+  });
 }
 
 /**

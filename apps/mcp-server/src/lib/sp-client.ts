@@ -117,6 +117,19 @@ export interface SPAuthorizationSummary {
   group_id?: string | null;
   commitment_mode?: 'automatic' | 'review' | null;
   version?: number;
+  /**
+   * Team-wide count per cumulative bound (and action type), sent only to an
+   * active member of the mandate's group. `used` is what the Authority Server
+   * checks the bound against: every action type the bound governs.
+   */
+  cumulative_usage?: Array<{
+    field: string;
+    action_type?: string;
+    kind: 'cumulative_count' | 'cumulative_sum';
+    window: string;
+    used: number;
+    limit?: number | null;
+  }>;
 }
 
 export interface SPPendingItem {

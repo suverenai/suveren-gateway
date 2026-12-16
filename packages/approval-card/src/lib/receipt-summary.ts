@@ -21,6 +21,7 @@
  *    to something dull and true rather than fluent and wrong.
  */
 
+import { ticketCountsWholeBound } from './bound-scope';
 import type { AgentProfile, ProfileBoundsField } from '@hap/core';
 import type { ExecutionReceipt, IntegrationManifest } from '../types';
 import { profileDisplayName, profileIdChecked } from './profile-display';
@@ -126,11 +127,10 @@ export function allowedSummary(
  * Which action types a cumulative bound governs — `appliesTo` when declared;
  * otherwise every action type (protocol.md → Bounds Schema rule 7: absence on
  * a `cumulative_sum` bound, or on any bound in a pre-v0.7 profile, means "all").
- * Never a field-name suffix. hap-core exports the same read as
- * `boundActionTypes`, but its ESM bundle imports `node:crypto` at module level
- * (see lib/frame.ts) and cannot be pulled into this browser bundle even for
- * one unrelated function — so this is a deliberately minimal, browser-safe
- * copy of just the `appliesTo` read.
+ * Never a field-name suffix. This is a deliberately minimal, browser-safe read
+ * of `appliesTo` only; the gateway does not depend on hap-core's
+ * `boundActionTypes` (older releases of it inferred the list from the field
+ * name). Whether a ticket's figure covers the whole bound: lib/bound-scope.ts.
  */
 function cumulativeAppliesTo(fieldDef: ProfileBoundsField): readonly string[] | undefined {
   return fieldDef.appliesTo;
@@ -160,7 +160,7 @@ export function chooseCumulativeBound(
   bounds: Record<string, string | number> | undefined,
   profile: AgentProfile | null | undefined,
   window: 'daily' | 'weekly' | 'monthly',
-): { key: string; isAmount: boolean } | undefined {
+): { key: string; isAmount: boolean; wholeBound: boolean } | undefined {
   const boundsFields = profile?.boundsSchema?.fields;
   if (!boundsFields || !bounds) return undefined;
   const actionType =
@@ -181,13 +181,18 @@ export function chooseCumulativeBound(
     ? candidates.find(([, def]) => cumulativeAppliesTo(def)?.includes(actionType))
     : undefined;
   const pick = named ?? (candidates.length === 1 ? candidates[0] : undefined);
-  return pick ? { key: pick[0], isAmount: pick[1].boundType?.kind === 'cumulative_sum' } : undefined;
+  return pick
+    ? { key: pick[0], isAmount: pick[1].boundType?.kind === 'cumulative_sum', wholeBound: ticketCountsWholeBound(pick[1], profile) }
+    : undefined;
 }
 
 /**
  * The usage in one window as of this receipt: `used` against `limit` when a
- * declared bound governs it, otherwise just the call `count`. `null` when the
- * receipt carries no state for that window.
+ * declared bound governs it and this ticket's action type is all that bound
+ * counts, otherwise just the call `count` of this ticket's action type (a bound
+ * over several action types counts more than one ticket's bucket shows, so the
+ * ticket is never presented as the bound's "used"). `null` when the receipt
+ * carries no state for that window.
  */
 export function windowUsage(
   receipt: ExecutionReceipt,
@@ -199,7 +204,7 @@ export function windowUsage(
   if (!state) return null;
   const chosen = chooseCumulativeBound(receipt, bounds, profile, window);
   const limit = chosen ? Number(bounds?.[chosen.key]) : NaN;
-  if (chosen && Number.isFinite(limit)) {
+  if (chosen && chosen.wholeBound && Number.isFinite(limit)) {
     return { used: chosen.isAmount ? state.amount : state.count, limit };
   }
   return { count: state.count };
