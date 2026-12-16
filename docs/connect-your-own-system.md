@@ -26,6 +26,7 @@ Suveren checks that:
   SYSTEM or TrustedInstaller on Windows), and the person using the computer cannot change any of it. This is checked
   when the gateway starts and again right before each connector starts, and the connector is also refused if its
   `manifest.json` changed since the gateway started;
+- the manifest's format version (`manifestVersion`, "1" when it is absent) is one this gateway reads;
 - the manifest is complete and every tool is described (a tool the manifest does not describe is refused);
 - the connector uses a profile Suveren ships, named by its full id;
 - the program is a file inside the connector's own folder, or `node` with a script inside it;
@@ -125,10 +126,15 @@ createInterface({ input: process.stdin }).on('line', (line) => {
 The manifest is Suveren's own format: the tools are described under `toolGating.overrides`. (It is not the `tools` map of
 the protocol text. That map and a JSON schema for the manifest are still to come, and this guide changes with them.)
 
+A manifest may start with `manifestVersion`, the version of this format. Its value is the text `"1"`. Without the field,
+the gateway reads the manifest as version "1". A gateway reads the current version and the one before it. It refuses any
+other value and says which versions it reads.
+
 `acme-customers/manifest.json`:
 
 ```json
 {
+  "manifestVersion": "1",
   "id": "acme-customers",
   "name": "Acme customers",
   "version": "1.0.0",
@@ -276,6 +282,7 @@ touch, and `display` to name and order the fields. These are optional.
 
 | Message starts with | What to do |
 |---|---|
+| `"manifestVersion" is x, which this gateway does not read` | Use a version the message names. |
 | `there is no manifest.json in this folder` | Put the manifest in the connector's folder, named `manifest.json`. |
 | `manifest.json is not valid JSON` | Fix the JSON; the message says where. |
 | `the id "x" must be the name of the connector's folder` | Rename the folder or the id so they are the same. |
@@ -340,7 +347,7 @@ environment variable, option or saved setting for it, by design. See [managed-se
 version you are about to roll out, as the user the gateway runs as: a folder that user can change is refused here exactly as
 the gateway refuses it (exit 1, "refused"), and so is a folder the system does not own. If you run it as an administrator
 who may change the folder, add `--as-it`: then "the gateway's user can change it" is only printed as a note, and the
-result says nothing about that. A newer gateway can add a check that an older manifest fails. The connector is then
+result says nothing about that. A newer gateway can add a check that an older manifest fails, or stop reading an old manifest version. The connector is then
 refused with a reason on the **Connectors** page, and the AI is told only that it is not available and that IT has to fix
 it.
 
