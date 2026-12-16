@@ -6,7 +6,7 @@
 > AI-agent authority. It defines the roles (**Authority Server**,
 > **Gatekeeper**, **Executor**) and the concepts (profiles, mandates, bounds,
 > scope, tickets). **Suveren** implements them: this repo is the **Gateway**,
-> and [`suveren-authority-server`](https://www.suveren.ai) is the **Authority
+> and [`suveren-authority-server`](https://github.com/suverenai/suveren-authority-server) is the **Authority
 > Server**. The protocol is open — anyone can build their own compliant gateway.
 
 This repository is the **Suveren Gateway** — Suveren's implementation of the HAP
@@ -126,6 +126,8 @@ Open `http://localhost:7400`. The MCP server is at `http://localhost:7430`. The 
 
 Requires [Node.js 22+](https://nodejs.org/).
 
+If your Authority Server uses a certificate from your company's own authority: run `suveren-gateway config set ca-file <path to the certificate>` before the first start, or IT sets it centrally (CaFile).
+
 ```bash
 npm install -g @suveren/gateway
 suveren-gateway config set as-url https://<your Authority Server>   # once; there is no default
@@ -165,13 +167,13 @@ Open *Suveren Gateway* from the Start menu. It opens the gateway page with your 
 
 ### First run
 
-On a new install (npm or the Windows installer) the page leads you through the set-up, once per computer. It needs the address of your Authority Server first: until one is set, the page only says how to set it (`suveren-gateway config set as-url <address>`, then `suveren-gateway restart`), and the gateway signs nothing in.
+On a new install (npm or the Windows installer) the page leads you through the set-up, once per computer. It needs the address of your Authority Server first: until one is set, the page only says how to set it (`suveren-gateway config set as-url <address>`, then `suveren-gateway restart`), and the gateway signs nothing in. A certificate from your company's own authority is set before the first start: see [Option B — npm](#option-b--npm).
 
 1. **Connect.** The button opens your Authority Server in your browser and links this computer's gateway to your account there.
 2. **Set your unlock password.** After every restart the gateway is locked until you unlock it with this password; nothing stored on the computer can unlock it for you.
 3. **Write down your master code.** It is shown only once. It gets you back in if you lose this computer or forget your password.
-4. **Touch ID** (on a Mac, optional): unlock with your touch instead of the password.
-5. **The Suveren app** (optional): add your phone under **Devices**. The app at `https://app.suveren.ai` shows your AI's requests on your phone, and you approve or reject them there.
+4. **Touch ID** (Mac): the page asks for your fingerprint once. Your Mac then confirms mandates and new devices with it. A Mac without a sensor uses the unlock password instead.
+5. **The Suveren app** (optional): add your phone under **Devices**. The app runs at the second address your IT set up with the Authority Server. It shows your AI's requests on your phone, and you approve or reject them there.
 
 Last way out, if both the unlock password and the master code are lost: `suveren-gateway stop`, then `suveren-gateway reset-data`. The old data is kept in a folder beside it, not deleted.
 
@@ -217,7 +219,7 @@ See [`docs/development.md`](docs/development.md) for environment variables, test
 
 ## Pinning the Authority Server's TLS certificate
 
-Opt-in, for self-hosted Authority Servers with a stable signing key — not needed against the hosted `suveren.ai`, and off by default.
+Opt-in and off by default. It needs an Authority Server with a stable signing key.
 
 The gateway already verifies the Authority Server can *sign* under the right key before it ever sends an API key or session cookie. What that alone does not cover: something sitting on the network path between the gateway and the Authority Server, presenting its own TLS certificate, that a locally-trusted CA (e.g. a custom `--ca-file`) would otherwise accept. TLS certificate pinning closes that gap by pinning the Authority Server's certificate public key (SPKI, SHA-256) — every connection after that must present the same key, or the gateway refuses it and locks.
 
@@ -327,6 +329,7 @@ for the full command reference.
 | [Give the AI its own place](docs/sandbox.md) | A container with one door: an AI with a terminal reaches the gateway and its AI provider, nothing else |
 | [Development](docs/development.md) | Local setup, env vars, Docker, testing |
 | [Windows IT guide](docs/windows-it-guide.md) | Verify, sign and distribute the Windows installer; network and updates |
+| [IT settings: a guide](docs/it-settings-guide.md) | For IT: where the settings file goes, an example per system, how to check it |
 | [Managed settings](docs/managed-settings.md) | Settings IT presets and locks (registry or policy file) |
 
 ---

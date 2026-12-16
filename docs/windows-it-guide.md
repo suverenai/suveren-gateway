@@ -138,6 +138,8 @@ changed from the gateway's own UI or CLI. Full reference, including every
 registry value name and type:
 **[`managed-settings.md`](managed-settings.md)**.
 
+Step by step, with a complete example: [IT settings: a guide](it-settings-guide.md).
+
 **The proxy, specifically:** on a company laptop the proxy is usually already
 configured at the Windows/system level, not something a user sets in a shell
 — push it via the `Proxy` (and, if needed, `NoProxy`) registry keys rather
@@ -169,23 +171,25 @@ it uses are already inside the `.msi`. Installing and running it needs:
 - **Access to your Authority Server's address only** — the one your policy
   settings (`AsUrl`, see §5) or the installer's `AS_URL` name; there is no
   default, and a gateway with none set signs nothing in, reached either directly or through a
-  corporate proxy set via the `Proxy` policy key (§5) — the gateway contacts
-  nothing else. Behind a TLS-inspecting proxy, point the gateway at your root
+  corporate proxy set via the `Proxy` policy key (§5) — with
+  `InstallMethod = managed` (§7) the gateway contacts nothing else. Without it,
+  the gateway also asks `registry.npmjs.org` once an hour for the newest version
+  number; up to gateway 0.55.0 it asked even with `managed`. Behind a TLS-inspecting proxy, point the gateway at your root
   certificate via the same policy settings.
 - **The person's browser reaches the Authority Server too**, once per computer:
   **Connect** opens the person's browser at your Authority Server's address to
-  link this computer's gateway to their Suveren account.
-- **The Suveren app** (optional, on the person's phone) lives at
-  `https://app.suveren.ai`. The phone reaches it directly; it does not go
+  link this computer's gateway to the person's account on that server.
+- **The Suveren app** (optional, on the person's phone) runs at the second
+  address you set up with the Authority Server. The phone reaches it directly; it does not go
   through the gateway or this computer.
 
 ## 7. Updates
 
 **Set `InstallMethod = managed` in your policy (§5).** Without it, the gateway
-assumes the person installed it themselves and shows a red "Update available —
-Download installer" banner pointing at the public release. With it, the banner
-is neutral: "Updates for this gateway come from your company's IT — no action
-needed here."
+assumes the person installed it themselves, checks `registry.npmjs.org` once an
+hour and shows a red "Update available — Download installer" banner pointing at
+the public release. With it, the gateway checks for no updates and shows no
+banner: you bring new versions.
 
 To update:
 

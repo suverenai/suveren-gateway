@@ -8,13 +8,16 @@
  * Never logs a request or response body: bodies carry tokens, nonces and codes.
  */
 
-import { fetchAs, AsTlsMismatchError, type AsFetchPinning } from './as-tls-pin';
+import { fetchAs, AsTlsMismatchError, AsUntrustedCertificateError, type AsFetchPinning } from './as-tls-pin';
 import { clientVersionHeaders } from './client-version';
 
 export class AsUnreachableError extends Error {
-  constructor(message: string) {
+  /** The call failed because the server's certificate issuer is not trusted here, not because nothing answered. */
+  readonly certificate: boolean;
+  constructor(message: string, certificate = false) {
     super(message);
     this.name = 'AsUnreachableError';
+    this.certificate = certificate;
   }
 }
 
@@ -70,7 +73,7 @@ export class DeviceAsClient {
         this.o.onTlsMismatch?.();
         throw err;
       }
-      throw new AsUnreachableError(err instanceof Error ? err.message : 'request failed');
+      throw new AsUnreachableError(err instanceof Error ? err.message : 'request failed', err instanceof AsUntrustedCertificateError);
     }
     if (res.status >= 300 && res.status < 400) throw new AsUnreachableError('the Authority Server answered with a redirect');
     const body = await res.json().catch(() => null);

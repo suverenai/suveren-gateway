@@ -54,7 +54,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 
 import { spawnSync } from 'node:child_process';
 
-export type PolicyKey = 'asUrl' | 'caFile' | 'pinTls' | 'proxy' | 'noProxy' | 'simulation' | 'installMethod' | 'team';
+export type PolicyKey = 'asUrl' | 'caFile' | 'pinTls' | 'proxy' | 'noProxy' | 'simulation' | 'installMethod' | 'team' | 'appOrigin';
 
 export interface GatewayPolicy {
   asUrl?: string;
@@ -66,6 +66,8 @@ export interface GatewayPolicy {
   installMethod?: 'managed';
   /** The team id this gateway is locked to (WS4) — an id, never a name. */
   team?: string;
+  /** Where people open the phone app for this company's Authority Server (a bare origin). */
+  appOrigin?: string;
 }
 
 export interface ResolvedPolicy {
@@ -75,7 +77,7 @@ export interface ResolvedPolicy {
   locked: Set<PolicyKey>;
 }
 
-const POLICY_KEYS = ['AsUrl', 'CaFile', 'PinTls', 'Proxy', 'NoProxy', 'Simulation', 'InstallMethod', 'Team'] as const;
+const POLICY_KEYS = ['AsUrl', 'CaFile', 'PinTls', 'Proxy', 'NoProxy', 'Simulation', 'InstallMethod', 'Team', 'AppOrigin'] as const;
 
 /** The documented production path, relative to the hive — never changes for
  *  a real install. The test switch `SUVEREN_POLICY_REGISTRY_KEY` (ignored
@@ -136,6 +138,18 @@ function validateCaFile(candidate: string): { ok: boolean; path?: string; error?
   if (!trimmed) return { ok: false, error: 'The CA file path is empty.' };
   if (!existsSync(trimmed)) return { ok: false, error: `No file at "${trimmed}".` };
   return { ok: true, path: trimmed };
+}
+
+/** The phone app's address: a bare origin, https (http only on localhost). A trailing slash is dropped; a path, query or
+ *  login is refused. Same rule as config.mjs's validateAppOrigin. */
+function validateAppOrigin(candidate: string): { ok: boolean; origin?: string; error?: string } {
+  const trimmed = candidate.trim();
+  let u: URL;
+  try { u = new URL(trimmed); } catch { return { ok: false, error: `"${trimmed}" is not a web address.` }; }
+  const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) return { ok: false, error: 'It must start with https:// (http:// only for localhost).' };
+  if (u.origin !== trimmed.replace(/\/$/, '')) return { ok: false, error: 'It must be the address only, like https://app.example.com: no path, query or login.' };
+  return { ok: true, origin: u.origin };
 }
 
 /** WS4: a team id — just a non-empty string, same tolerance as NoProxy's
@@ -683,6 +697,15 @@ export function readPolicy(): ResolvedPolicy {
     }
     policy.team = v.id;
     locked.add('team');
+  }
+
+  if (merged.AppOrigin !== undefined) {
+    const v = validateAppOrigin(String(merged.AppOrigin));
+    if (!v.ok) {
+      throw new Error(`Invalid policy AppOrigin ("${merged.AppOrigin}") from ${sourceOf.AppOrigin}: ${v.error}`);
+    }
+    policy.appOrigin = v.origin;
+    locked.add('appOrigin');
   }
 
   cached = { policy, locked };

@@ -15,6 +15,10 @@
  *     gate re-sync (as after a login).
  * A renewal only swaps the token, here and in the MCP server.
  *
+ * A gateway locked to one team by IT policy (`Team`) checks, before anything is stored, that this account's active
+ * team is that one: the same strict check as the account-key sign-in (routes/auth.ts). A wrong team locks the gateway
+ * (the same lock the periodic check uses); a check that cannot be made refuses the sign-in (fail closed).
+ *
  * Not done here, on purpose: registering the reading key through the legacy
  * `/api/users/me/pubkey`. An account on device keys carries its reading key in the
  * chain (`device.read_pub`); an account is either on today's mechanism or on device
@@ -36,6 +40,14 @@ export interface EstablishDeps {
   /** The background work after a login. Errors are the sweep's own to log. */
   sweep?: () => Promise<void>;
   log?: (m: string) => void;
+  /** A managed gateway (IT policy `Team`): only this team's account may sign in. Unset: not managed. */
+  managedTeam?: {
+    teamId: string;
+    /** The account's ACTIVE team id (null: Personal) for this credential; throws when it cannot be read (lib/managed-team.ts). */
+    activeTeam: (credential: string) => Promise<string | null>;
+    /** The wrong-team lock (lib/session-lock.ts). */
+    lock: (team: string) => void;
+  };
 }
 
 export function createEstablish(d: EstablishDeps): (s: DeviceSession, first: boolean) => Promise<void> {
@@ -45,6 +57,23 @@ export function createEstablish(d: EstablishDeps): (s: DeviceSession, first: boo
     // The vault may have locked while the Authority Server answered: nothing is handed over then.
     if (!vault.isUnlocked()) throw new Error('locked');
     const credential = bearerCredential(session.token);
+
+    // A managed gateway: the first session of an unlock (a Connect, an unlock after a restart) is checked before it is kept.
+    // A renewal is the same account; the periodic check (lib/managed-team.ts) watches that one.
+    if (first && d.managedTeam) {
+      let team: string | null;
+      try {
+        team = await d.managedTeam.activeTeam(credential);
+      } catch (err) {
+        log(`[Control Plane] Managed gateway: could not confirm the team, sign-in refused: ${err instanceof Error ? err.message : 'error'}`);
+        throw new Error('managed_team_unchecked');
+      }
+      if (team !== d.managedTeam.teamId) {
+        d.managedTeam.lock(d.managedTeam.teamId);
+        throw new Error('managed_wrong_team');
+      }
+      if (!vault.isUnlocked()) throw new Error('locked');
+    }
 
     if (!first) {
       vault.setSpCookie(credential);

@@ -64,6 +64,10 @@ export class StubAs {
   // behaviour switches, read live
   /** Store the next genesis and then drop the connection instead of answering. */
   dropNextGenesisAnswer = false;
+  /** The active team `GET /api/groups/me` names: an id, or null for a Personal account. */
+  groupsMeId: string | null = 'team-1';
+  /** `GET /api/groups/me` answers 500 (the team cannot be read). */
+  groupsMeFails = false;
   /** Answer 500 to the next N chain GETs / session POSTs. */
   failChainGets = 0;
   /** A rollback on the Authority Server: it knows the chain without its last N entries (sign-in too). */
@@ -365,7 +369,11 @@ export class StubAs {
       if (m === 'GET' && (p === '/api/tickets/export' || p === '/api/groups/me')) {
         // reachable with a device session or a session cookie: what the proxy-less callers send
         if (!this.bearer(req) && !req.headers.cookie) return refuse(401, 'UNAUTHENTICATED');
-        return json(200, p === '/api/groups/me' ? { group: { id: 'team-1' } } : { tickets: [] });
+        if (p === '/api/groups/me') {
+          if (this.groupsMeFails) return refuse(500, 'INTERNAL');
+          return json(200, { group: this.groupsMeId === null ? null : { id: this.groupsMeId } });
+        }
+        return json(200, { tickets: [] });
       }
       if (m === 'GET' && p === '/api/proposals') {
         if (!this.bearer(req)) return refuse(401, 'UNAUTHENTICATED');

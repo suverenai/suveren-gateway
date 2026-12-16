@@ -19,7 +19,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildLaunchAgentPlist, buildMacLauncher, buildSystemdUnit, buildWindowsTaskXml, serviceOwnsInstall } from '../lib/autostart-templates.mjs';
 import { keepUsedAuthorityServer, keptAuthorityServerLine } from '../lib/as-url-migration.mjs';
 import { asInUseLine } from '../lib/as-in-use-words.mjs';
-import { describeAsUrl, testServerStartNote, readConfig, writeConfig, validateAsUrl, validateCaFile, validateProxyUrl, validatePinTls, resolveAsUrl, resolveAsUrlWithSource, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation, resolveDeviceKeys } from '../lib/config.mjs';
+import { describeAsUrl, testServerStartNote, readConfig, writeConfig, validateAsUrl, validateCaFile, validateAppOrigin, validateProxyUrl, validatePinTls, resolveAsUrl, resolveAsUrlWithSource, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation, resolveDeviceKeys } from '../lib/config.mjs';
 import { unlockWith } from '../lib/unlock-words.mjs';
 import { asHostOf, asHostText } from '../lib/as-host-words.mjs';
 import { createInterface } from 'node:readline/promises';
@@ -637,10 +637,11 @@ function printConfigHelp() {
   console.log(`suveren-gateway config — read or save gateway settings
 
 Usage:
-  suveren-gateway config get [as-url|ca-file|pin-tls|proxy|port|mcp-port|data-dir|team]
+  suveren-gateway config get [as-url|ca-file|app-origin|pin-tls|proxy|port|mcp-port|data-dir|team]
                                                         Print the resolved value(s)
   suveren-gateway config set as-url <url>              Save the Authority Server URL
   suveren-gateway config set ca-file <path>            Save a CA bundle for internal TLS
+  suveren-gateway config set app-origin <url>          Save where people open the phone app (https://host)
   suveren-gateway config set pin-tls on --expect-fingerprint <sha256-hex>
                                                         Pin the Authority Server's TLS certificate
   suveren-gateway config set pin-tls off               Stop enforcing the TLS certificate pin
@@ -850,10 +851,12 @@ async function config(args) {
     const saved = readConfig(DATA_DIR);
     const policyCaFile = readPolicy().policy.caFile;
     const policyProxy = readPolicy().policy.proxy;
+    const policyAppOrigin = readPolicy().policy.appOrigin;
     if (!key) {
       const asUrlNow = effectiveAsUrl();
       console.log(`as-url:  ${asUrlNow ? describeAsUrl(asUrlNow) : '(not set)'}${policySuffix('asUrl')}`);
       console.log(`ca-file: ${(policyCaFile ?? saved.caFile) ?? '(not set)'}${policySuffix('caFile')}`);
+      console.log(`app-origin: ${(policyAppOrigin ?? saved.appOrigin) ?? '(not set)'}${policySuffix('appOrigin')}`);
       console.log(`pin-tls: ${resolvePinTls(DATA_DIR) ? 'on' : 'off'}${policySuffix('pinTls')}`);
       console.log(`proxy:   ${(policyProxy ?? saved.proxyUrl) ?? '(not set)'}${policySuffix('proxy')}`);
       console.log(`port:     ${INSTALL.cpPort}  (${describeSource(INSTALL.source.cpPort, 'cpPort')})`);
@@ -871,6 +874,7 @@ async function config(args) {
     }
     if (key === 'as-url') { console.log(`${effectiveAsUrl() ?? '(not set)'}${policySuffix('asUrl')}`); return; }
     if (key === 'ca-file') { console.log(`${(policyCaFile ?? saved.caFile) ?? ''}${policySuffix('caFile')}`); return; }
+    if (key === 'app-origin') { console.log(`${(policyAppOrigin ?? saved.appOrigin) ?? ''}${policySuffix('appOrigin')}`); return; }
     if (key === 'pin-tls') { console.log(`${resolvePinTls(DATA_DIR) ? 'on' : 'off'}${policySuffix('pinTls')}`); return; }
     if (key === 'proxy') { console.log(`${(policyProxy ?? saved.proxyUrl) ?? ''}${policySuffix('proxy')}`); return; }
     if (key === 'team') { console.log(`${readPolicy().policy.team ?? '(not set)'}${policySuffix('team')}`); return; }
@@ -921,6 +925,22 @@ async function config(args) {
       writeConfig(DATA_DIR, { caFile: v.path });
       console.log(`Saved ca-file: ${v.path}`);
       console.log('Restart to pick it up: suveren-gateway restart');
+      return;
+    }
+    if (key === 'app-origin') {
+      refuseIfLockedByPolicy('appOrigin', 'app-origin');
+      if (!value) {
+        console.error('Usage: suveren-gateway config set app-origin <url>');
+        process.exit(2);
+      }
+      const v = validateAppOrigin(value);
+      if (!v.ok) {
+        console.error(`Invalid app-origin: ${v.error}`);
+        process.exit(1);
+      }
+      writeConfig(DATA_DIR, { appOrigin: v.origin });
+      console.log(`Saved app-origin: ${v.origin}`);
+      console.log('The Devices page names this address for adding a phone. No restart needed.');
       return;
     }
     if (key === 'proxy') {
@@ -1727,10 +1747,11 @@ Usage:
   suveren-gateway logs [--tail]               Print or tail ~/.suveren/gateway.log
   suveren-gateway service <cmd>               Run as a login service that survives reboot
                                               (install | uninstall | status)
-  suveren-gateway config get [as-url|ca-file|pin-tls|proxy|port|mcp-port|data-dir]
+  suveren-gateway config get [as-url|ca-file|app-origin|pin-tls|proxy|port|mcp-port|data-dir]
                                               Print the resolved value(s)
   suveren-gateway config set as-url <url>     Save the Authority Server URL
   suveren-gateway config set ca-file <path>   Save a CA bundle for internal TLS
+  suveren-gateway config set app-origin <url> Save where people open the phone app (https://host)
   suveren-gateway config set proxy <url>      Save an HTTP(S) proxy (see below)
   suveren-gateway config set port <port>      Save the gateway port (default 3400)
   suveren-gateway config set mcp-port <port>  Save the port AI assistants connect to (default 3430)
