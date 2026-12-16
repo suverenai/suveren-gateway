@@ -41,7 +41,7 @@ const manifests = [
 const profile = {
   boundsSchema: {
     fields: {
-      write_daily_max: { boundType: { kind: 'cumulative_count', window: 'daily', appliesTo: ['write'] } },
+      write_daily_max: { appliesTo: ['write'], boundType: { kind: 'cumulative_count', window: 'daily' } },
     },
   },
 } as unknown as AgentProfile;

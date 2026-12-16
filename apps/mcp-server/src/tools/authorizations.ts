@@ -12,7 +12,7 @@ import type { SharedState, EnrichedAuthorization } from '../lib/shared-state';
 import { lockedNoticeNow } from '../lib/locked-notice-now';
 import type { IntegrationManager } from '../lib/integration-manager';
 import { getProfile } from '@hap/core';
-import { getConsumptionState, formatConsumptionCompact, formatConsumptionFull } from '../lib/consumption';
+import { getConsumptionState, formatConsumptionCompact, formatConsumptionFull, withAuthorityUsage, type AuthorityUsageRow } from '../lib/consumption';
 import { readContextFile } from '../lib/context-loader';
 import { profileMatches, toolAlwaysListed, areaName } from '../lib/tool-proxy';
 import { isSimulationMode } from '../lib/simulation-mode';
@@ -354,18 +354,20 @@ function listAuthorizations(
 
         // Above team cap → actions require approval even within these bounds
         // (Phase 6). Best-effort SP read; skipped silently if SP is unreachable.
+        let authorityUsage: AuthorityUsageRow[] | null = null;
         try {
           const meta = await state.spClient.getAuthorizationSummary(auth.authorizationId);
           if (meta?.above_cap) {
             output.push('  ⚠ Above team cap — actions here require approval even within these bounds.');
           }
+          authorityUsage = meta?.cumulative_usage ?? null;
         } catch { /* best-effort */ }
 
         // Full consumption detail
         const shortName = shortProfileName(auth.profileId);
         const profile = getProfile(auth.profileId) ?? getProfile(shortName);
         if (profile) {
-          const consumption = getConsumptionState(auth, state.executionLog, profile);
+          const consumption = withAuthorityUsage(getConsumptionState(auth, state.executionLog, profile), authorityUsage);
           const consumptionText = formatConsumptionFull(consumption);
           if (consumptionText) {
             output.push('');
@@ -426,6 +428,15 @@ function listAuthorizations(
     // Include context if available
     const context = readContextFile(contextDir);
 
+    // The Authority Server's own bound-wide counts, read once per complete mandate (best-effort:
+    // unreachable or not a member leaves the figure from this gateway's own log).
+    const authorityUsageById = new Map<string, AuthorityUsageRow[] | null>(await Promise.all(
+      authorizations.filter(a => a.complete).map(async (a): Promise<[string, AuthorityUsageRow[] | null]> => {
+        try { return [a.authorizationId, (await state.spClient.getAuthorizationSummary(a.authorizationId))?.cumulative_usage ?? null]; }
+        catch { return [a.authorizationId, null]; }
+      }),
+    ));
+
     for (const auth of authorizations) {
       const earliestExpiry = Math.min(...auth.attestations.map(a => a.expiresAt));
       const remainingMin = Math.max(0, Math.round((earliestExpiry - now) / 60));
@@ -455,7 +466,7 @@ function listAuthorizations(
         const shortName = shortProfileName(auth.profileId);
         const profile = getProfile(auth.profileId) ?? getProfile(shortName);
         if (profile) {
-          const consumption = getConsumptionState(auth, state.executionLog, profile);
+          const consumption = withAuthorityUsage(getConsumptionState(auth, state.executionLog, profile), authorityUsageById.get(auth.authorizationId));
           const compact = formatConsumptionCompact(consumption);
           if (compact) {
             lines.push(`    Usage: ${compact}`);
