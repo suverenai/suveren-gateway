@@ -119,7 +119,31 @@ export interface ManifestReplaces { id: string; set?: Record<string, string> }
 
 export interface ModeOption { label?: string; explanation?: string; fields?: string[] }
 
+/**
+ * The manifest format this gateway writes and reads: a whole number, raised only when the format changes in a way an older
+ * manifest cannot be read as. A company manifest MUST carry it. A gateway release reads the current version and the one
+ * before it (no earlier version exists yet, so for now that is only 1); anything else is refused.
+ */
+export const MANIFEST_VERSION = 1;
+export const MANIFEST_VERSIONS_READ: readonly number[] = [MANIFEST_VERSION];
+
+/** Why a manifest's `manifestVersion` is refused, or null when it is one this gateway reads. */
+export function manifestVersionReason(manifest: { manifestVersion?: unknown }): string | null {
+  const v = manifest.manifestVersion;
+  const reads = MANIFEST_VERSIONS_READ.join(', ');
+  const plural = MANIFEST_VERSIONS_READ.length === 1 ? 'version' : 'versions';
+  if (v === undefined) {
+    return `"manifestVersion" is missing. Add "manifestVersion": ${MANIFEST_VERSION} to manifest.json. This gateway reads manifest ${plural} ${reads}`;
+  }
+  if (typeof v !== 'number' || !Number.isInteger(v) || !MANIFEST_VERSIONS_READ.includes(v)) {
+    return `"manifestVersion" is ${JSON.stringify(v)}, which this gateway does not read. It reads manifest ${plural} ${reads}`;
+  }
+  return null;
+}
+
 export interface IntegrationManifest {
+  /** The manifest format (see MANIFEST_VERSION). Required in a company manifest; shipped ones carry it too. */
+  manifestVersion?: number;
   id: string;
   name: string;
   /**

@@ -23,6 +23,7 @@ afterEach(() => {
 function manifest(id: string, over: Record<string, unknown> = {}): string {
   const files = shippedProfileIds().filter((p) => /\/files@/.test(p)).pop() ?? 'missing';
   return JSON.stringify({
+    manifestVersion: 1,
     id, name: 'Acme Notes', version: '1.0.0', description: 'The notes of Acme', icon: 'file-text', profile: files,
     mcp: { command: 'node', args: ['server.mjs'] }, credentials: { fields: [], envMapping: {} }, oauth: null, localOnly: true,
     toolGating: { default: { executionMapping: {}, staticExecution: {} }, overrides: {
@@ -101,6 +102,20 @@ describe('check-manifest', () => {
       expect(r.code).toBe(1);
       expect(r.text).toMatch(/is not owned by the system/);
     }
+  });
+
+  it('prints the manifestVersion of a connector that would load', async () => {
+    const { folder } = folderWith('acme-notes');
+    expect((await run(['--as-it', folder])).text).toContain('ok       acme-notes (manifestVersion 1)');
+  });
+
+  it('refuses a missing and an unknown manifestVersion with the same sentence the gateway logs at start', async () => {
+    const missing = await run(['--as-it', folderWith('acme-notes', { manifestVersion: undefined }).folder]);
+    expect(missing.code).toBe(1);
+    expect(missing.text).toContain('"manifestVersion" is missing. Add "manifestVersion": 1 to manifest.json. This gateway reads manifest version 1');
+    const unknown = await run(['--as-it', folderWith('acme-notes', { manifestVersion: 7 }).folder]);
+    expect(unknown.code).toBe(1);
+    expect(unknown.text).toContain('"manifestVersion" is 7, which this gateway does not read. It reads manifest version 1');
   });
 
   it('names the tool and exits 1 for a write marked read', async () => {

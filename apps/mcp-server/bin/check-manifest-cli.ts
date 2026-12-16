@@ -28,7 +28,8 @@ export interface CheckManifestOptions {
 
 const HELP = `Usage: suveren-gateway check-manifest [--as-it | --manifest-only] [<file|folder>]
 
-Runs the checks the gateway runs at start on a company connector, and says what it would refuse.
+Runs the checks the gateway runs at start on a company connector, and says what it would refuse. A connector that would
+load is listed with its manifestVersion.
 
   <folder>   a connector folder (has manifest.json), or a folder of connector folders (your ConnectorsDir)
   <file>     a manifest.json
@@ -90,7 +91,7 @@ export async function runCheckManifestCli(args: string[], opts: CheckManifestOpt
   }
 
   if (result.folderReason) out(`REFUSED  ${result.dir}\n         ${result.folderReason}`);
-  for (const id of result.loaded) out(`ok       ${id}`);
+  for (const id of result.loaded) out(`ok       ${id} (manifestVersion ${result.versions?.[id]})`);
   for (const r of result.refused) out(`REFUSED  ${r.id} (${r.folder})\n         ${r.reason}`);
   for (const n of new Set(result.notes)) out(`note     ${n}`);
   const refused = result.refused.length + (result.folderReason ? 1 : 0);
@@ -108,6 +109,6 @@ async function oneConnector(folder: string, bundledIds: ReadonlySet<string>, asI
     else { result.folderReason = rootReason; return result; }
   }
   const r = await silentlyAsync(() => checkCompanyConnector(folder, bundledIds, [...getAllManifests()], { enforceTrust: !manifestOnly, writableIsNote: asIt, noteWhy: manifestOnly ? '--manifest-only' : '--as-it' }));
-  if (r.ok) { result.loaded.push(r.manifest.id); result.notes.push(...r.notes); } else result.refused.push(r.refusal);
+  if (r.ok) { result.loaded.push(r.manifest.id); result.versions = { [r.manifest.id]: r.manifest.manifestVersion as number }; result.notes.push(...r.notes); } else result.refused.push(r.refusal);
   return result;
 }

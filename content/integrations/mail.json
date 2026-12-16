@@ -1,4 +1,5 @@
 {
+  "manifestVersion": 1,
   "id": "mail",
   "name": "Email",
   "version": "1.0.0",

@@ -6,12 +6,12 @@
  * decides and a test folder is always changeable by its creator, so those cases do not run there (docs/connect-your-own-system.md).
  */
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { loadProfiles, shippedProfileIds } from '../src/lib/profile-loader';
 import { _resetPolicyCacheForTests, _setSystemPolicyLocationsForTests } from '../src/lib/policy';
-import { loadManifests, getAllManifests, getManifest, isCompanyManifest } from '../src/lib/manifest-loader';
+import { loadManifests, getAllManifests, getManifest, isCompanyManifest, MANIFEST_VERSION } from '../src/lib/manifest-loader';
 import { loadCompanyConnectorsFrom, startsWithReadingWord, changeWordIn, joiningWordIn, ownerFromSddl, sddlOwnerIsTrusted, pathFromHex, hexFromPath, parseOwnerLines, dropUntrustedSourceEnv, companyStartCommand, canCreateIn, unavailableCompanyConnectorsNotice, companyStartRefusal, rootFolderReason, folderWritableReason, systemOwnerCheck, _setOwnerCheckForTests, _checkParentsForTests, _resetCompanyConnectorsForTests } from '../src/lib/company-connectors';
 
 const POSIX_USER = process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() !== 0;
@@ -45,6 +45,7 @@ afterEach(() => {
 
 function manifestFor(id: string, over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
+    manifestVersion: 1,
     id, name: 'Acme Notes', version: '1.0.0', description: 'The notes of Acme', icon: 'file-text',
     profile: filesProfile,
     mcp: { command: 'node', args: ['server.mjs'] },
@@ -119,6 +120,36 @@ describe('a company connector that is in order', () => {
     over.toolGating.overrides.delete_note_preview = { category: 'read', boundField: 'read_access', requiredValue: 'unlimited', readReason: 'Shows what a delete would remove; it changes nothing.' };
     const { root } = company('acme-notes', { toolGating: over.toolGating });
     expect((await check(root)).loaded).toEqual(['acme-notes']);
+  });
+});
+
+describe('the manifest version', () => {
+  it('refuses a manifest without manifestVersion, saying what to add and what this gateway reads', async () => {
+    const reason = await reasonOf(company('acme-notes', { manifestVersion: undefined }).root);
+    expect(reason).toBe('"manifestVersion" is missing. Add "manifestVersion": 1 to manifest.json. This gateway reads manifest version 1');
+  });
+
+  it.each([[2], [0], [1.5], ['1'], [null], [true]])('refuses manifestVersion %j, naming the versions it reads', async (v) => {
+    const reason = await reasonOf(company('acme-notes', { manifestVersion: v }).root);
+    expect(reason).toBe(`"manifestVersion" is ${JSON.stringify(v)}, which this gateway does not read. It reads manifest version 1`);
+  });
+
+  it('loads manifestVersion 1', async () => {
+    expect((await check(company('acme-notes', { manifestVersion: 1 }).root)).loaded).toEqual(['acme-notes']);
+  });
+
+  it('is checked before the other rules, so the one fix named is the first one', async () => {
+    const reason = await reasonOf(company('acme-notes', { manifestVersion: undefined, id: 'other-notes' }).root);
+    expect(reason).toMatch(/^"manifestVersion" is missing/);
+  });
+
+  it('every shipped manifest carries the current version', () => {
+    const dir = resolve(__dirname, '..', '..', '..', 'content', 'integrations');
+    const files = readdirSync(dir).filter((f) => f.endsWith('.json') && f !== 'index.json');
+    expect(files.length).toBeGreaterThan(0);
+    for (const f of files) {
+      expect(JSON.parse(readFileSync(join(dir, f), 'utf8')).manifestVersion, f).toBe(MANIFEST_VERSION);
+    }
   });
 });
 
