@@ -187,6 +187,7 @@ These stay known limits of gateway 1.0:
 - The accountability and export gaps, and signing-key rotation.
 - The gaps in read authorization and content binding.
 - Multi-owner coverage.
+- Signed team configuration: the administrator's device does not yet confirm a change to a team's limits or approvers.
 
 ## What a reader cannot check
 
