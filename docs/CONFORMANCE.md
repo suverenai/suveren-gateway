@@ -173,7 +173,7 @@ Gateway 1.0 speaks v0.8. These items from *Requirements not met* close before it
 
 - Approving on the Gateway page needs more than a click inside the page session.
 - The phone app remembers the newest grant version it has seen and refuses an older one.
-- The Gateway's version check at start no longer passes when the Authority Server cannot be reached.
+- At start, the Gateway checks which protocol versions the Authority Server speaks. If it cannot check, it says so and refuses changes until it can.
 - Manifests carry a schema version.
 - The core library selects bounds by `appliesTo` only, without the field-name fallback.
 - The core library refuses a scope violation with `SCOPE_INVALID_VALUE`.
