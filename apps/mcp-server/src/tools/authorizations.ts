@@ -7,6 +7,7 @@
  *   detail for matching mandates — bounds, consumption, intent, capability map.
  */
 
+import { unavailableCompanyConnectorsNotice } from '../lib/company-connectors';
 import type { SharedState, EnrichedAuthorization } from '../lib/shared-state';
 import { lockedNoticeNow } from '../lib/locked-notice-now';
 import type { IntegrationManager } from '../lib/integration-manager';
@@ -279,6 +280,8 @@ function listAuthorizations(
         text.unshift(...RULES_SECTION);
         const short = await shortAnswerPart(state, integrationManager, authorizations);
         if (short) text.push('', short);
+        const unavailable = unavailableCompanyConnectorsNotice();
+        if (unavailable) text.push('', unavailable);
         // The change note sends the AI here for the current brief, also before any mandate exists.
         const brief = readContextFile(contextDir);
         if (brief) text.push('', '=== CONTEXT ===', brief);
@@ -491,6 +494,11 @@ function listAuthorizations(
     if (short) {
       if (output.length > 0) output.push('');
       output.push(short);
+    }
+    const unavailable = unavailableCompanyConnectorsNotice();
+    if (unavailable) {
+      if (output.length > 0) output.push('');
+      output.push(unavailable);
     }
 
     return {

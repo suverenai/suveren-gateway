@@ -8,6 +8,7 @@
  * relative to cwd).
  */
 
+import { bundledPaths } from './bundle-paths';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { registerProfile } from '@hap/core';
@@ -18,13 +19,23 @@ interface ProfileIndex {
   profiles: Record<string, string>;
 }
 
+/** The full ids (as written in the catalog's index.json) of the profiles this gateway loaded. */
+const shippedIds = new Set<string>();
+
+/** Full ids of the profiles this gateway ships, after loadProfiles(). */
+export function shippedProfileIds(): string[] {
+  return [...shippedIds];
+}
+
 /**
  * Load all profiles from the profiles directory and register them.
  * Returns the number of profiles loaded.
  */
 export function loadProfiles(profilesDir?: string): number {
   // Default: ../../../../../hap-profiles relative to this file (src/lib → src → mcp-server → apps → suveren-gateway → Development/hap-profiles)
-  const dir = resolve(profilesDir ?? process.env.SUVEREN_PROFILES_DIR ?? join(import.meta.dirname ?? __dirname, '..', '..', '..', '..', '..', 'hap-profiles'));
+  // Order: the argument, the environment (where it survives: see company-connectors.ts dropUntrustedSourceEnv), an installed
+  // gateway's own folder, then the development checkout's sibling.
+  const dir = resolve(profilesDir ?? process.env.SUVEREN_PROFILES_DIR ?? bundledPaths()?.profiles ?? join(import.meta.dirname ?? __dirname, '..', '..', '..', '..', '..', 'hap-profiles'));
   const indexPath = join(dir, 'index.json');
 
   if (!existsSync(indexPath)) {
@@ -46,6 +57,7 @@ export function loadProfiles(profilesDir?: string): number {
     try {
       const profile: AgentProfile = JSON.parse(readFileSync(profilePath, 'utf-8'));
       registerProfile(profileId, profile);
+      shippedIds.add(profileId);
 
       // Also register by short name (e.g., "charge") for easier lookup
       const shortName = profileId.split('/').pop()?.replace(/@.*$/, '');

@@ -1,5 +1,6 @@
 /**
- * What may start: only a connector this build ships a manifest for, run exactly as the manifest says.
+ * What may start: only a connector this build ships a manifest for (or one the company's IT put in its own folder, see
+ * company-connectors.ts: its manifest is then registered like a shipped one), run exactly as the manifest says.
  *
  * `integrations.json` sits in the person's data folder, where anything running as that person can edit it. It
  * names the command and arguments the gateway spawns, so an edited file would be code execution under the
@@ -15,11 +16,19 @@
 import type { IntegrationConfig } from './integration-registry';
 import type { IntegrationManifest } from './manifest-loader';
 import { configFromManifest } from './connector-replacement';
+import { readPolicy } from './policy';
+
+/** Whether IT has set any policy this reader knows (same rule as bundle/server.js's IT_POLICY_SET). */
+export function underItPolicy(): boolean {
+  return readPolicy().locked.size > 0;
+}
 
 /** The fields of an entry that decide what is spawned and with which secrets. */
 const CHECKED_FIELDS = ['command', 'args', 'env', 'envKeys', 'optionalEnvKeys', 'npmPackage', 'profile'] as const;
 
 export function customConnectorsAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+  // Where IT has set a policy the environment does not decide this (also when the MCP server is started on its own).
+  if (underItPolicy()) return false;
   return env.SUVEREN_ALLOW_CUSTOM_CONNECTORS === '1';
 }
 

@@ -33,7 +33,7 @@
  *
  * Registry value names = JSON file keys (PascalCase, matching what an IT
  * admin would see in either place): AsUrl, CaFile, PinTls, Proxy, NoProxy,
- * Simulation, InstallMethod, Port, McpPort, DataDir, Team.
+ * Simulation, InstallMethod, Port, McpPort, DataDir, Team, ConnectorsDir.
  *
  * `Team` (work-plan "Added 2026-10-11 — an account is Personal OR in one
  * team", WS4) binds a managed gateway to one team id (not name — names are
@@ -55,7 +55,7 @@ import { spawnSync } from 'node:child_process';
 // Port, McpPort and DataDir exist ONLY here, not in the two apps' TS
 // mirrors: they are resolved by the CLI and bundle/server.js alone (see
 // install-settings.mjs), which hand the result to the apps as plain env vars.
-const POLICY_KEYS = ['AsUrl', 'CaFile', 'PinTls', 'Proxy', 'NoProxy', 'Simulation', 'InstallMethod', 'Port', 'McpPort', 'DataDir', 'Team', 'AppOrigin'];
+const POLICY_KEYS = ['AsUrl', 'CaFile', 'PinTls', 'Proxy', 'NoProxy', 'Simulation', 'InstallMethod', 'Port', 'McpPort', 'DataDir', 'Team', 'AppOrigin', 'ConnectorsDir'];
 
 /** The documented production path, relative to the hive — never changes for
  *  a real install. The test switch `SUVEREN_POLICY_REGISTRY_KEY` (ignored
@@ -177,6 +177,14 @@ function validateDataDir(candidate) {
   const path = resolve(raw);
   if (existsSync(path) && !statSync(path).isDirectory()) return { ok: false, error: `"${path}" is a file, not a folder.` };
   return { ok: true, path };
+}
+
+/** ConnectorsDir: a full path. It need not exist: a missing folder is shown as a refusal, it does not stop the gateway. */
+function validateConnectorsDir(candidate) {
+  const raw = String(candidate ?? '').trim();
+  if (!raw) return { ok: false, error: 'The connectors folder path is empty.' };
+  if (!isAbsolute(raw)) return { ok: false, error: `"${raw}" is not a full path.` };
+  return { ok: true, path: resolve(raw) };
 }
 
 /** Accepts a JSON boolean, or the DWORD-style 0/1 (as a number OR a string,
@@ -597,6 +605,9 @@ export function readPolicy() {
   const entries = !itPolicyPresent && testSwitchesSet() ? readSwitchedSources() : system;
 
   const { merged, sourceOf } = mergeBySource(entries);
+  // ConnectorsDir names a folder whose programs the gateway runs: only IT's own policy places may set it, never the test
+  // switches (SUVEREN_POLICY_FILE and the like), which the person's environment can reach.
+  if (!itPolicyPresent && testSwitchesSet()) delete merged.ConnectorsDir;
 
   const policy = {};
   const locked = new Set();
@@ -699,6 +710,15 @@ export function readPolicy() {
     }
     policy.team = v.id;
     locked.add('team');
+  }
+
+  if (merged.ConnectorsDir !== undefined) {
+    const v = validateConnectorsDir(merged.ConnectorsDir);
+    if (!v.ok) {
+      throw new Error(`Invalid policy ConnectorsDir ("${merged.ConnectorsDir}") from ${sourceOf.ConnectorsDir}: ${v.error}`);
+    }
+    policy.connectorsDir = v.path;
+    locked.add('connectorsDir');
   }
 
   if (merged.AppOrigin !== undefined) {

@@ -15,6 +15,7 @@
  * - SUVEREN_MCP_TOKEN — when set, required to open an agent session
  */
 
+import { loadGuides, builtinGuidesDir } from '../src/lib/guides';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { internalSecret, loadInternalSecret, requireInternalSecret } from '../src/lib/internal-secret';
 import express, { Request, Response, NextFunction } from 'express';
@@ -36,7 +37,8 @@ import { isSimulationMode } from '../src/lib/simulation-mode';
 import { agentAccess, bindRefusal, isLocalHost, resolveAgentToken, resolveBindHost } from '../src/lib/agent-access';
 import { readPairing } from '../src/lib/as-pairing';
 import { loadProfiles } from '../src/lib/profile-loader';
-import { loadManifests, getAllManifests, getManifest, getSignInGroups } from '../src/lib/manifest-loader';
+import { loadManifests, getAllManifests, getManifest, getSignInGroups, isCompanyManifest } from '../src/lib/manifest-loader';
+import { loadCompanyConnectors, companyLoadResult, dropUntrustedSourceEnv } from '../src/lib/company-connectors';
 import { planReplacement } from '../src/lib/connector-replacement';
 import { checkRegistryAgainstManifests, entryFromRequest, customConnectorsAllowed } from '../src/lib/registry-check';
 import { buildInternalPreview } from '../src/lib/preview';
@@ -1138,7 +1140,15 @@ app.get('/internal/authorizations', internalOnly, (_req: Request, res: Response)
 app.get('/internal/manifests', internalOnly, (_req: Request, res: Response) => {
   // `builtins`: names and action labels of the gateway's own tool groups, for
   // the UI's ticket/approval labels only — never rendered as connectors.
-  res.json({ manifests: getAllManifests(), signInGroups: getSignInGroups(), builtins: integrationManager?.getBuiltinLabels?.() ?? [] });
+  // `addedByCompany`: the manifest came from the folder IT named. `companyConnectors`: what that folder held and why
+  // anything in it was refused (null when this gateway has no such folder), so the page shows backend truth.
+  const company = companyLoadResult();
+  res.json({
+    manifests: getAllManifests().map((m) => (isCompanyManifest(m.id) ? { ...m, addedByCompany: true } : m)),
+    signInGroups: getSignInGroups(),
+    builtins: integrationManager?.getBuiltinLabels?.() ?? [],
+    companyConnectors: company ? { dir: company.dir, folderReason: company.folderReason ?? null, refused: company.refused } : null,
+  });
 });
 
 /**
@@ -1661,16 +1671,20 @@ process.on('SIGINT', async () => {
 
 // ─── Start server ───────────────────────────────────────────────────────────
 
-app.listen(port, bindHost, () => {
-  console.error(`[Suveren MCP] HTTP server listening on http://${bindHost}:${port}`);
-  console.error(`[Suveren MCP]   SSE:        http://${bindHost}:${port}/sse`);
-  console.error(`[Suveren MCP]   Streamable: http://${bindHost}:${port}/mcp`);
-  console.error(`[Suveren MCP]   Agent token: ${agentToken ? 'required' : 'not set (this machine only)'}`);
-  console.error(`[Suveren MCP]   SP server:  ${spUrlSet ?? 'not set (every tool says so until one is set)'}`);
-
+/**
+ * Everything that decides what may start, finished BEFORE the port opens: the source folders the environment names, the
+ * profiles and manifests (the company's own on top), the built-in tool groups, the personal defaults, and the check of
+ * integrations.json against the manifests. A request cannot arrive while it runs, so nothing is started on a half-ready
+ * state (an entry not yet checked, a company connector not yet known).
+ */
+async function startupChecks(): Promise<void> {
+  // Where IT has set a policy, a source folder the environment names is used only if it passes the trust check (company-connectors.ts).
+  await dropUntrustedSourceEnv();
   // Load profiles and integration manifests before starting integrations
   profilesLoaded = loadProfiles();
   loadManifests();
+  // The company's own connectors (IT policy `ConnectorsDir`), on top of the bundled ones; nothing without that key.
+  await loadCompanyConnectors();
   // The gateway's own tool groups — after manifests, so a built-in can never take a connector's id.
   registerBuiltins({ state, integrationManager, reportSources });
 
@@ -1722,6 +1736,21 @@ app.listen(port, bindHost, () => {
     console.error(`[Suveren MCP] ${id}: not started — this gateway ships no manifest for it`);
   }
   unshippedConnectorIds = new Set(registryCheck.unshipped);
+  try {
+    console.error(`[Suveren MCP] Guides: ${loadGuides().filter((g) => g.source === 'default').length} default guide(s) from ${builtinGuidesDir()}`);
+  } catch (err) {
+    console.error('[Suveren MCP] Guides could not be listed:', err instanceof Error ? err.message : String(err));
+  }
+  console.error('[Suveren MCP] Start-up checks done');
+}
+
+
+startupChecks().then(() => app.listen(port, bindHost, () => {
+  console.error(`[Suveren MCP] HTTP server listening on http://${bindHost}:${port}`);
+  console.error(`[Suveren MCP]   SSE:        http://${bindHost}:${port}/sse`);
+  console.error(`[Suveren MCP]   Streamable: http://${bindHost}:${port}/mcp`);
+  console.error(`[Suveren MCP]   Agent token: ${agentToken ? 'required' : 'not set (this machine only)'}`);
+  console.error(`[Suveren MCP]   SP server:  ${spUrlSet ?? 'not set (every tool says so until one is set)'}`);
 
   // Nothing runs yet: connector trees an earlier install replaced can go now (see connector-tree.ts).
   removeOldConnectorTrees();
@@ -1865,4 +1894,7 @@ app.listen(port, bindHost, () => {
   scheduleProposalPoll();
   // Expose the executor for the control-plane's post-resolve nudge (fire-and-forget).
   triggerCommittedExecution = () => { void executeCommittedProposals(); };
+})).catch((err) => {
+  console.error('[Suveren MCP] Start-up checks failed, so the server does not start:', err);
+  process.exit(1);
 });

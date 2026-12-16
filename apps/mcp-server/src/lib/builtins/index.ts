@@ -28,7 +28,9 @@ export interface BuiltinDeps {
 
 export type BuiltinFactory = (deps: BuiltinDeps) => BuiltinIntegration;
 
-/** Add a group here. */
+export { BUILTIN_IDS } from './ids';
+
+/** Add a group here (and its id in ids.ts). */
 export const BUILTIN_FACTORIES: BuiltinFactory[] = [setupBuiltin, reportBuiltin];
 
 export function registerBuiltins(deps: BuiltinDeps, factories: BuiltinFactory[] = BUILTIN_FACTORIES): string[] {

@@ -151,6 +151,8 @@ machines that already have one. See the README's
 for the full behaviour (what gets proxied, TLS inspection, and the one
 combination — proxy plus TLS pinning — that refuses on purpose).
 
+**Your own connectors:** put them in a folder only administrators can change and name it with the `ConnectorsDir` registry value. See [connect-your-own-system.md](connect-your-own-system.md) and [managed-settings.md](managed-settings.md).
+
 **Binding a gateway to one team:** push the `Team` registry key (the
 team's **id**, not its name — names are not unique across accounts; find it
 on your Authority Server's team page) to lock a gateway to that one team.

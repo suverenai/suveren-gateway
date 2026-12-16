@@ -94,9 +94,32 @@ if (IT_POLICY_SET && (process.env.NODE_OPTIONS ?? '').trim() !== '') {
   console.error('[suveren-gateway] IT has set a policy on this computer, so the gateway refuses to run while NODE_OPTIONS is set. Remove NODE_OPTIONS and try again.');
   process.exit(1);
 }
+// Where connectors, profiles and guides are read from, and whether an unshipped connector may run. Under IT policy the
+// environment does not decide these: the children never receive them (removed here) and the folders below are this
+// install's own. Without IT policy they stay the person's (development, tests, Docker). SUVEREN_INTEGRATIONS_DIR (the
+// writable install target, not a source) is not in the list: it only says where connector programs are installed, and what
+// runs from there is still compared with the shipped manifests and lock at every start.
+const POLICY_IGNORED_SOURCE_ENV = {
+  SUVEREN_MANIFESTS_DIR: undefined,
+  SUVEREN_PROFILES_DIR: undefined,
+  SUVEREN_BUILTIN_GUIDES_DIR: undefined,
+  SUVEREN_GUIDES_DIR: undefined,
+  SUVEREN_CONNECTOR_LOCK_DIR: undefined,
+  SUVEREN_ALLOW_CUSTOM_CONNECTORS: undefined,
+  // The page the person approves in, and where the two halves find each other: not the environment's to choose.
+  HAP_UI_DIST: undefined,
+  SUVEREN_MCP_INTERNAL_URL: undefined,
+  SUVEREN_CP_INTERNAL_URL: undefined,
+};
 const POLICY_REMOVED_ENV = IT_POLICY_SET
-  ? { NODE_OPTIONS: undefined, SSL_CERT_FILE: undefined, SSL_CERT_DIR: undefined, NODE_COMPILE_CACHE: undefined }
+  ? { NODE_OPTIONS: undefined, SSL_CERT_FILE: undefined, SSL_CERT_DIR: undefined, NODE_COMPILE_CACHE: undefined, ...POLICY_IGNORED_SOURCE_ENV }
   : {};
+if (IT_POLICY_SET) {
+  const ignored = Object.keys(POLICY_IGNORED_SOURCE_ENV).filter((name) => process.env[name] !== undefined);
+  if (ignored.length > 0) {
+    console.error(`[suveren-gateway] IT has set a policy on this computer, so ${ignored.join(', ')} ${ignored.length === 1 ? 'is' : 'are'} ignored: connectors, profiles and guides come only from this install.`);
+  }
+}
 // A reset the person confirmed on the page waits as a marker: the data is moved aside now, before anything opens a file.
 applyPendingReset(DATA_DIR);
 // The log is owner-only, also when launchd or systemd made it (with the umask) before this process ran.
@@ -274,15 +297,15 @@ if (readPolicy().locked.size > 0 && process.env.NODE_TLS_REJECT_UNAUTHORIZED !==
 
 const CP_PORT = String(INSTALL.cpPort);
 const MCP_PORT = String(INSTALL.mcpPort);
-const UI_DIST = process.env.HAP_UI_DIST ?? join(__dirname, 'dist', 'ui');
+const UI_DIST = (IT_POLICY_SET ? undefined : process.env.HAP_UI_DIST) ?? join(__dirname, 'dist', 'ui');
 // Integration manifests + profile catalog ship inside the bundle so a
 // fresh `npm install -g` install has working integrations and profiles
 // without the user needing to clone anything. Env-var overrides still
 // win for advanced users / Docker.
-const MANIFESTS_DIR = process.env.SUVEREN_MANIFESTS_DIR ?? join(__dirname, 'content', 'integrations');
-const PROFILES_DIR = process.env.SUVEREN_PROFILES_DIR ?? join(__dirname, 'profiles');
+const MANIFESTS_DIR = (IT_POLICY_SET ? undefined : process.env.SUVEREN_MANIFESTS_DIR) ?? join(__dirname, 'content', 'integrations');
+const PROFILES_DIR = (IT_POLICY_SET ? undefined : process.env.SUVEREN_PROFILES_DIR) ?? join(__dirname, 'profiles');
 // Default setup guides; SUVEREN_GUIDES_DIR (an override folder) is read on top.
-const BUILTIN_GUIDES_DIR = process.env.SUVEREN_BUILTIN_GUIDES_DIR ?? join(__dirname, 'content', 'guides');
+const BUILTIN_GUIDES_DIR = (IT_POLICY_SET ? undefined : process.env.SUVEREN_BUILTIN_GUIDES_DIR) ?? join(__dirname, 'content', 'guides');
 
 // childEnv: on Windows a lower- or mixed-case copy of any name set here
 // (`suveren_simulation`, say) is dropped, so only the gateway's value reaches the children.
@@ -300,7 +323,7 @@ const env = childEnv(process.env, {
   // without also setting this, every CP→MCP internal call hit the wrong port
   // and failed — surfacing as "Couldn't load integrations". Derive it here so
   // the two can never drift. An explicit override still wins (e.g. Docker).
-  SUVEREN_MCP_INTERNAL_URL: process.env.SUVEREN_MCP_INTERNAL_URL ?? `http://127.0.0.1:${MCP_PORT}`,
+  SUVEREN_MCP_INTERNAL_URL: (IT_POLICY_SET ? undefined : process.env.SUVEREN_MCP_INTERNAL_URL) ?? `http://127.0.0.1:${MCP_PORT}`,
   HAP_UI_DIST: UI_DIST,
   SUVEREN_MANIFESTS_DIR: MANIFESTS_DIR,
   SUVEREN_PROFILES_DIR: PROFILES_DIR,

@@ -1696,6 +1696,25 @@ async function verifyReport(args) {
 }
 
 /**
+ * `suveren-gateway check-manifest [<file|folder>]` — the gateway's start-up check for a company connector, run by hand
+ * (see apps/mcp-server/bin/check-manifest-cli.ts). It needs this install's own profiles and manifests, so they are passed in.
+ */
+async function checkManifest(args) {
+  const modPath = join(PKG_ROOT, 'dist', 'mcp-server', 'check-manifest-cli.mjs');
+  if (!existsSync(modPath)) {
+    console.error(`check-manifest is unavailable: ${modPath} not found.`);
+    console.error('This checkout has no built mcp-server bundle — install the published package, or build one first.');
+    process.exitCode = 2;
+    return;
+  }
+  const mod = await import(pathToFileURL(modPath).href);
+  process.exitCode = await mod.runCheckManifestCli(args, {
+    profilesDir: join(PKG_ROOT, 'profiles'),
+    manifestsDir: join(PKG_ROOT, 'content', 'integrations'),
+  });
+}
+
+/**
  * `suveren-gateway open` — open the UI in the default browser, on whatever
  * port is configured. The Windows Start Menu entry and the installer's
  * Finish checkbox use this (via launcher.cmd) instead of a hard-coded port.
@@ -1767,6 +1786,9 @@ Usage:
                                               Verify an "Export with proof" report file offline —
                                               every signature and every value the page shows
                                               (see \`suveren-gateway verify-report --help\`)
+  suveren-gateway check-manifest [--as-it | --manifest-only] [<file|folder>]
+                                              Check a company connector the way the gateway checks it at start
+                                              (see \`suveren-gateway check-manifest --help\`)
   suveren-gateway reset-data [--yes]          Move this gateway's data aside and start empty (stop it first)
   suveren-gateway help                        Print this help
 
@@ -1867,6 +1889,7 @@ async function main() {
     case 'simulation': await simulation(argv.slice(1)); break;
     case 'reset-data': await resetData(argv.slice(1)); break;
     case 'verify-report': await verifyReport(argv.slice(1)); break;
+    case 'check-manifest': await checkManifest(argv.slice(1)); break;
     case 'help':
     case '--help':
     case '-h':

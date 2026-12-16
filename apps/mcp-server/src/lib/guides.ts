@@ -16,6 +16,7 @@
  *
  * Read on every call, so an edited override applies without a restart.
  */
+import { bundledPaths } from './bundle-paths';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { AGENT_RULES } from './agent-rules';
@@ -38,9 +39,12 @@ const FILE_RE = /^(?:(\d+)-)?([a-z0-9][a-z0-9-]*)\.md$/;
  * number of `..` would be right only for one layout — the source file sits four
  * levels below the repo root, the compiled `dist/http.mjs` three.
  */
-export function builtinGuidesDir(): string {
+export function builtinGuidesDir(here: string = import.meta.dirname ?? __dirname): string {
   if (process.env.SUVEREN_BUILTIN_GUIDES_DIR) return process.env.SUVEREN_BUILTIN_GUIDES_DIR;
-  let dir = import.meta.dirname ?? __dirname;
+  // An installed gateway's own guides, from where this code runs: also where the environment's name for it was dropped under policy.
+  const bundled = bundledPaths(here);
+  if (bundled && existsSync(bundled.guides)) return bundled.guides;
+  let dir = here;
   for (let i = 0; i < 8; i++) {
     const candidate = join(dir, 'content', 'guides');
     if (existsSync(candidate)) return candidate;

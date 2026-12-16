@@ -35,7 +35,7 @@
  *
  * Registry value names = JSON file keys (PascalCase, matching what an IT
  * admin would see in either place): AsUrl, CaFile, PinTls, Proxy, NoProxy,
- * Simulation, InstallMethod, Team.
+ * Simulation, InstallMethod, Team, ConnectorsDir.
  *
  * `Team` (work-plan "Added 2026-10-11 — an account is Personal OR in one
  * team", WS4) binds a managed gateway to one team id (not name — names are
@@ -51,10 +51,11 @@
  */
 
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, resolve } from 'node:path';
 
 import { spawnSync } from 'node:child_process';
 
-export type PolicyKey = 'asUrl' | 'caFile' | 'pinTls' | 'proxy' | 'noProxy' | 'simulation' | 'installMethod' | 'team' | 'appOrigin';
+export type PolicyKey = 'asUrl' | 'caFile' | 'pinTls' | 'proxy' | 'noProxy' | 'simulation' | 'installMethod' | 'team' | 'appOrigin' | 'connectorsDir';
 
 export interface GatewayPolicy {
   asUrl?: string;
@@ -68,6 +69,8 @@ export interface GatewayPolicy {
   team?: string;
   /** Where people open the phone app for this company's Authority Server (a bare origin). */
   appOrigin?: string;
+  /** The folder IT put company connectors in (absolute path, as IT wrote it). Policy only. */
+  connectorsDir?: string;
 }
 
 export interface ResolvedPolicy {
@@ -77,7 +80,7 @@ export interface ResolvedPolicy {
   locked: Set<PolicyKey>;
 }
 
-const POLICY_KEYS = ['AsUrl', 'CaFile', 'PinTls', 'Proxy', 'NoProxy', 'Simulation', 'InstallMethod', 'Team', 'AppOrigin'] as const;
+const POLICY_KEYS = ['AsUrl', 'CaFile', 'PinTls', 'Proxy', 'NoProxy', 'Simulation', 'InstallMethod', 'Team', 'AppOrigin', 'ConnectorsDir'] as const;
 
 /** The documented production path, relative to the hive — never changes for
  *  a real install. The test switch `SUVEREN_POLICY_REGISTRY_KEY` (ignored
@@ -160,6 +163,14 @@ function validateTeamId(candidate: string): { ok: boolean; id?: string; error?: 
   const trimmed = candidate.trim();
   if (!trimmed) return { ok: false, error: 'The team id is empty.' };
   return { ok: true, id: trimmed };
+}
+
+/** ConnectorsDir: a full path. It need not exist: a missing folder is shown as a refusal, it does not stop the gateway. */
+function validateConnectorsDir(candidate: string): { ok: boolean; path?: string; error?: string } {
+  const trimmed = candidate.trim();
+  if (!trimmed) return { ok: false, error: 'The connectors folder path is empty.' };
+  if (!isAbsolute(trimmed)) return { ok: false, error: `"${trimmed}" is not a full path.` };
+  return { ok: true, path: resolve(trimmed) };
 }
 
 /** Same rule as proxy-env.ts's companion in config.mjs's validateProxyUrl:
@@ -614,6 +625,9 @@ export function readPolicy(): ResolvedPolicy {
   const entries = !itPolicyPresent && testSwitchesSet() ? readSwitchedSources() : system;
 
   const { merged, sourceOf } = mergeBySource(entries);
+  // ConnectorsDir names a folder whose programs the gateway runs: only IT's own policy places may set it, never the test
+  // switches (SUVEREN_POLICY_FILE and the like), which the person's environment can reach.
+  if (!itPolicyPresent && testSwitchesSet()) delete merged.ConnectorsDir;
 
   const policy: GatewayPolicy = {};
   const locked = new Set<PolicyKey>();
@@ -697,6 +711,15 @@ export function readPolicy(): ResolvedPolicy {
     }
     policy.team = v.id;
     locked.add('team');
+  }
+
+  if (merged.ConnectorsDir !== undefined) {
+    const v = validateConnectorsDir(String(merged.ConnectorsDir));
+    if (!v.ok) {
+      throw new Error(`Invalid policy ConnectorsDir ("${String(merged.ConnectorsDir)}") from ${sourceOf.ConnectorsDir}: ${v.error}`);
+    }
+    policy.connectorsDir = v.path;
+    locked.add('connectorsDir');
   }
 
   if (merged.AppOrigin !== undefined) {

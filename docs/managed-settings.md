@@ -43,6 +43,21 @@ not exist" counts as no policy. The gateway stops if:
 `NODE_OPTIONS` is set. Its own processes never receive `NODE_OPTIONS`,
 `SSL_CERT_FILE`, `SSL_CERT_DIR` or `NODE_COMPILE_CACHE`.
 
+**Where connectors, profiles and guides come from.** Where any policy is set,
+the gateway ignores these environment variables and says so once in its log:
+`SUVEREN_MANIFESTS_DIR`, `SUVEREN_PROFILES_DIR`, `SUVEREN_BUILTIN_GUIDES_DIR`,
+`SUVEREN_GUIDES_DIR`, `SUVEREN_CONNECTOR_LOCK_DIR`,
+`SUVEREN_ALLOW_CUSTOM_CONNECTORS`, `HAP_UI_DIST` (the gateway page),
+`SUVEREN_MCP_INTERNAL_URL` and `SUVEREN_CP_INTERNAL_URL`. Connectors, profiles, guides and the gateway page then come
+only from the install itself (and from `ConnectorsDir`, below), and its own
+processes never receive these names.
+Without a policy they work as before (development, tests, Docker). When the MCP server is started on its own under a
+policy, `SUVEREN_PROFILES_DIR`, `SUVEREN_CONNECTOR_LOCK_DIR`, `SUVEREN_BUILTIN_GUIDES_DIR` and `SUVEREN_GUIDES_DIR` count only
+if the folder passes the same check as `ConnectorsDir` below (owned by the system, system-owned parents, not changeable
+by the gateway's user); otherwise the MCP server ignores them and says so in its log.
+`SUVEREN_INTEGRATIONS_DIR` (the folder connector programs are installed into)
+is not affected.
+
 **A person's saved settings** (port, data folder, in
 `HKCU\Software\Suveren\Gateway`) are read the same way as IT's policy. If
 they cannot be read, the gateway stops instead of starting with the defaults.
@@ -63,6 +78,46 @@ Registry value names = JSON file keys (PascalCase):
 | `DataDir` | string | Data folder — a full path. Changing it does not move existing data |
 | `Team` | string | Binds this gateway to one team — an **id**, never a name (see below) |
 | `AppOrigin` | string | Where people open the phone app for your own Authority Server: a bare `https://host` address (`http://` only for localhost). The Devices page names it when someone adds a phone. Without it, a company server shows no address. The Authority Server never supplies it, so a changed server cannot send people to another app. Also saved with `suveren-gateway config set app-origin <url>`, or set with `SUVEREN_APP_ORIGIN`; this key beats both |
+| `ConnectorsDir` | string | The folder with the company's own connectors — a full path (see below). Policy only |
+
+### `ConnectorsDir` — the company's own connectors
+
+The folder IT puts the company's own connectors in: one sub-folder per connector, each with a `manifest.json` and the
+connector's program. The gateway loads them on top of the connectors it ships and treats them the same: the same
+limits, tickets and approvals. The guide for the person who writes one is
+[connect-your-own-system.md](connect-your-own-system.md).
+
+- **Policy only.** There is no environment variable, command-line option or saved setting for it, and the test switches
+  for the policy file (`SUVEREN_POLICY_FILE`, ...) do not set it either: only the registry and the system's policy
+  file do. Where no policy sets it
+  (a personal install, a development stack) the gateway loads no company connectors.
+- **Only IT can change the folder.** The folder, every folder above it, every connector folder and every file must be
+  owned by the system (root on macOS and Linux; Administrators, SYSTEM or TrustedInstaller on Windows). At every start and
+  again right before each connector starts, the gateway also tries to create a file in each of those folders and to open each file
+  for writing. If the gateway's own user can, or the owner is anyone else, the folder (or that connector) is refused and the
+  connectors page says why. A folder that does not exist is refused, and so is a folder whose path contains a link or
+  whose connector folder is a link. On macOS use `/Library/Application Support/Suveren/connectors`, not `/etc/...`: `/etc` is a link to `/private/etc` there. On Windows put the folder under `C:\Program Files\Suveren\connectors`, not under
+  `C:\ProgramData`: standard users may create files in ProgramData, so the check would refuse it. The user the gateway runs as must not be an
+  administrator. On macOS and Linux these are the operating system's real answers. On Windows the owner is read with
+  PowerShell from the security descriptor text (no .NET calls, so it also works in Constrained Language mode) and the write attempts go through the access list; none of this has been verified on a managed
+  Windows laptop yet. Run `suveren-gateway check-manifest` there once as a standard user before a rollout.
+- **What is checked.** Every check a shipped manifest passes, and: the id is the folder's name and is not the id of a
+  shipped connector (the shipped one wins); only profiles the gateway ships, named by their full id; no `oauth` and no `report`; no program environment that changes how a program loads (`NODE_OPTIONS`, `LD_PRELOAD`, ...); the id is not one of Suveren's own tool groups (`setup`, `report`); the start command is
+  a file inside the connector's own folder, or `node` with a script inside it (the gateway runs it with its own Node);
+  no `npmPackage` (nothing is downloaded); no `personalDefault`, `replaces` or `mcp.passEnv`; every tool has an entry of its own, and a tool marked as a
+  read whose name does not start with a reading word (get, list, find, search, read, show, count, check, export), or contains a word that says a change or joins two steps (and, or, then, to), is
+  refused unless the manifest states why in `readReason`.
+- **A refusal is visible.** The connectors page lists what was not loaded and why; a loaded connector says "Added by
+  your company". The AI is told only that the connector is not available and that IT has to fix it.
+- **Where it can be tested before a rollout.** `suveren-gateway check-manifest <file|folder>` runs the same checks and
+  exits 1 when something would be refused, the folder checks included (run it as the user the gateway runs as;
+  `--as-it` treats "this user can change it" as a note for an administrator, `--manifest-only` leaves the folder checks out). Run it again with each new gateway version before you roll that version out:
+  a newer gateway may add a check.
+- **What it does not do.** It does not check that the manifest is right (a change marked as a read with a harmless name
+  runs without a ticket), that the program is honest, or that it is still the program IT installed. It does not help on a
+  computer without IT policy, or against someone who can change the gateway's own files.
+- **Updates.** The folder is outside the gateway's install folder and outside the person's data folder, and the policy key
+  stays. A gateway update leaves them as they are.
 
 ### `Team` — binding a managed gateway to one team
 

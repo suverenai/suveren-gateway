@@ -337,6 +337,11 @@ export interface ProfileToolGatingEntry {
   profile?: string;
   /** Read-only tools: require authorization but no execution context checks */
   category?: 'read';
+  /**
+   * A company connector only (company-connectors.ts): why a tool whose name says it changes something is a read. Without it
+   * such a manifest is refused. Shown on the connector's card.
+   */
+  readReason?: string;
   /** AU3/AU8 — see {@link ToolPreviewConfig} / {@link PreviewReadConfig}. */
   preview?: PreviewDeclaration;
   /** AU8 — see {@link ToolDisplayHints}. */
