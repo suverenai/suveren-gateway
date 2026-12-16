@@ -22,7 +22,7 @@ describe('the server named in the gateway page texts', () => {
     expect(textForCode('as_unreachable')).toBe('Cannot reach your Authority Server. Check your internet connection and try again.');
     expect(textForCode('recovery_not_done')).toBe('Your Authority Server does not have the new entry yet. Finish in the browser, then try again.');
     expect(T.asWrongServer).toBe('The server that answered is not the Authority Server this gateway was set up with. Nothing was sent. Do not go on, and tell whoever runs your gateway.');
-    expect(T.connectHow).toBe('The button opens your Authority Server in your browser. Enter your email there and open the link we send you. Then press Connect there and come back to this page.');
+    expect(T.connectHow).toBe('The button opens your Authority Server in your browser. Sign in there with your email, then follow the steps on that page. Then press Connect there and come back to this page.');
   });
 
   it('is the host of the Authority Server the gateway reports, also after the texts were loaded', () => {

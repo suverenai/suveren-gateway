@@ -15,7 +15,7 @@ describe('approved page texts (B)', () => {
   });
   it('B5 Connect: press Connect on suveren.ai, then come back', () => {
     setAsHost('https://www.suveren.ai'); // approved for the hosted server, the one it names
-    expect(T.connectHow).toBe('The button opens suveren.ai in your browser. Enter your email there and open the link we send you. Then press Connect there and come back to this page.');
+    expect(T.connectHow).toBe('The button opens suveren.ai in your browser. Sign in there with your email, then follow the steps on that page. Then press Connect there and come back to this page.');
   });
   it('B9 the dashboard passkey: no API key, no password typed', () => {
     setAsHost('https://www.suveren.ai'); // approved for the hosted server, the one it names
