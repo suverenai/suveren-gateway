@@ -54,7 +54,8 @@ describe('npmInstallEnv', () => {
       expect(env.NPM_CONFIG_HTTPS_PROXY).toBeUndefined();
       expect(env.npm_config_noproxy).toBeUndefined();
       expect(env['npm_config_strict-ssl']).toBeUndefined();
-      expect(env.npm_config_cafile).toBe('/it/ca.pem');
+      expect(env.npm_config_cafile).toBeUndefined(); // npm's own cafile would REPLACE its trust list
+      expect(env.NODE_EXTRA_CA_CERTS).toBe('/it/ca.pem'); // added to it instead
       expect(env.NPM_CONFIG_CA).toBeUndefined();
       // Not an IT setting; the lockfile's integrity hashes pin what is installed.
       expect(env.npm_config_registry).toBe('http://registry.example/');

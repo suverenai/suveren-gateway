@@ -60,6 +60,7 @@ export const DEVICE_MESSAGES: Record<string, string> = {
   connect_callback_unknown: 'Nothing to connect.',
   // the Authority Server
   as_unreachable: 'The Authority Server could not be reached.',
+  as_certificate: 'The Authority Server could not be reached: its certificate is not trusted.',
   as_unverified: 'The Authority Server could not be verified.',
   as_key_mismatch: 'The Authority Server is not the one this gateway was paired with.',
   as_tls_mismatch: 'The Authority Server connection did not match its pin.',
@@ -97,7 +98,7 @@ export const DEVICE_MESSAGES: Record<string, string> = {
 
 const SIGNIN_STATUS: Record<string, number> = {
   locked: 401, not_set_up: 409, chain_unreadable: 500, key_mismatch: 409,
-  as_unreachable: 502, as_unverified: 502, as_error: 502, as_answer_invalid: 502,
+  as_unreachable: 502, as_certificate: 502, as_unverified: 502, as_error: 502, as_answer_invalid: 502,
   as_key_mismatch: 409, as_tls_mismatch: 409, aud_mismatch: 502, rate_limited: 429,
   signin_refused: 403, head_mismatch: 502, key_missing: 409, as_url_mismatch: 409, chain_invalid: 409, chain_rollback: 409, chain_fork: 409, device_removed: 409,
 };

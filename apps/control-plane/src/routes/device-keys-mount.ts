@@ -47,6 +47,9 @@ import { ProposalRewrap } from '../lib/proposal-rewrap';
 import { TeamJoin } from '../lib/team-join';
 import { TeamListChanges } from '../lib/team-changes';
 import { DevicePairing } from '../lib/device-pairing';
+import { readAsConfig } from '../lib/as-config';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { createDevicePairingRouter } from './device-pairing';
 import { DashboardPasskeys } from '../lib/dashboard-passkeys';
 import { createDashboardPasskeyRouter } from './dashboard-passkeys';
@@ -220,6 +223,7 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
       vault: o.vault, store, client, signin, checkAs: o.device.checkAs, now: o.device.now,
       ...(o.platform && checks ? { checks, checkStore: o.platform.checkStore } : {}),
       otherFlowPending: () => setup.status().setupPending || setup.isBusy() || recovery.status().recoveryPending,
+      savedAppOrigin: () => readAsConfig(process.env.SUVEREN_DATA_DIR ?? join(homedir(), '.suveren')).appOrigin,
     });
     device = { signin, setup, store, client, recovery, alarm, pins, grantStore, grants, teamJoin, teamChanges, readers, rewrap, pairing, firstStart };
   }

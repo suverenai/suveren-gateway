@@ -123,6 +123,15 @@ export class AsTlsMismatchError extends Error {
   }
 }
 
+/** The Authority Server's certificate was refused because its issuer is not trusted here (a company CA that was never added).
+ *  Not a pin mismatch and not an outage: the fix is `config set ca-file` or the CaFile policy. The message says so. */
+export class AsUntrustedCertificateError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AsUntrustedCertificateError';
+  }
+}
+
 /**
  * SHA-256 of the DER-encoded SubjectPublicKeyInfo of a peer certificate.
  * `cert.pubkey` is only populated on the DETAILED certificate object
@@ -387,12 +396,12 @@ export function isUnknownIssuerError(err: unknown): boolean {
  *  the stack would otherwise report as an undifferentiated "AS unreachable". */
 function rethrowWithIssuerHint(err: unknown, url: string): never {
   if (isUnknownIssuerError(err)) {
-    const hinted = new Error(
+    const hinted = new AsUntrustedCertificateError(
       `Could not verify the certificate presented for ${url} — its issuer is not trusted ` +
         `(${tlsErrorCode(err)}). This is the typical signature of a company network that inspects ` +
         `HTTPS traffic with its own root certificate: trust it with ` +
         `\`suveren-gateway config set ca-file <path-to-company-root.pem>\` (or --ca-file / ` +
-        `NODE_EXTRA_CA_CERTS), then try again. Original error: ${describeFetchError(err)}`,
+        `NODE_EXTRA_CA_CERTS), or ask IT to set CaFile in the gateway policy, then try again. Original error: ${describeFetchError(err)}`,
     );
     hinted.cause = err;
     throw hinted;

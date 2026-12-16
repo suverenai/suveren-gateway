@@ -16,6 +16,8 @@ interface RawCheck {
   publicKeyHex?: string;
   tlsSpkiPinHex?: string;
   error?: 'as_unreachable' | 'as_unverified' | 'as_key_mismatch' | 'as_tls_mismatch';
+  /** With `as_unreachable`: the certificate's issuer is not trusted here. */
+  certificate?: boolean;
   message?: string;
 }
 
@@ -28,7 +30,7 @@ export function createAsKeyCheck(
 ): () => Promise<AsKeyCheck> {
   return async () => {
     const k = await check(asUrl, dataDir);
-    if (!k.ok || !k.publicKeyHex) return { ok: false, code: k.error ?? 'as_unverified', ...(k.message ? { message: k.message } : {}) };
+    if (!k.ok || !k.publicKeyHex) return { ok: false, code: k.error ?? 'as_unverified', ...(k.message ? { message: k.message } : {}), ...(k.certificate ? { certificate: true } : {}) };
     const existing = readPairing(dataDir);
     if (!existing || existing.asUrl !== asUrl) {
       writePairing(dataDir, asUrl, k.publicKeyHex, { tlsSpkiPinHex: k.tlsSpkiPinHex });

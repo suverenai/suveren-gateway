@@ -42,6 +42,7 @@ import type { AsKeyCheck, DeviceSignin } from './device-signin';
 import { loadDeviceSigningKey, loadOrGenerateDeviceSigningKey, loadOrGenerateKeyPair } from './e2e-key-manager';
 import { CheckError, passwordCheckRefusal, PASSWORD_CHECK_CODES, type CheckAuth, type CheckKeyStore, type PlatformChecks, type StoredCheckKey } from './platform-checks';
 import { isBearerCredential } from './as-credential';
+import { readPolicy } from './policy';
 import { DEFAULT_DEVICE_LABEL } from './device-setup';
 
 let lazy: Promise<typeof import('@suveren/pairing')> | null = null;
@@ -125,6 +126,8 @@ export interface DevicePairingDeps {
   now?: () => number;
   /** A set-up or a recovery is started and not finished: a pairing never runs beside one. */
   otherFlowPending?: () => boolean;
+  /** The phone app address saved with `config set app-origin`. Read on every call, so a change applies without a restart. */
+  savedAppOrigin?: () => string | undefined;
 }
 
 interface LoadedChain {
@@ -478,13 +481,14 @@ export class DevicePairing {
 
   /**
    * Where the person opens the phone app. Held by the gateway, never taken from the Authority Server, so a hacked or hostile
-   * server cannot send people to a fake app. `SUVEREN_APP_ORIGIN` when the company's IT set it (a bare https origin; http only on
-   * localhost); otherwise https://app.suveren.ai when this gateway uses suveren.ai; otherwise none, and the page says it without
-   * an address. A value that is not a bare origin gives none, never a guess.
+   * server cannot send people to a fake app (the server does not name it anyway). In this order: the company's IT policy
+   * (`AppOrigin`), `SUVEREN_APP_ORIGIN`, the saved setting (`suveren-gateway config set app-origin`), then https://app.suveren.ai
+   * when this gateway uses suveren.ai; otherwise none, and the page says it without an address. A value that is not a bare
+   * origin (https, or http on localhost) gives none, never a guess.
    */
   async appOrigin(): Promise<string | undefined> {
-    const set = process.env.SUVEREN_APP_ORIGIN;
-    if (set !== undefined && set !== '') return bareOrigin(set);
+    const set = readPolicy().policy.appOrigin ?? nonEmpty(process.env.SUVEREN_APP_ORIGIN) ?? nonEmpty(this.d.savedAppOrigin?.());
+    if (set !== undefined) return bareOrigin(set);
     try {
       const host = new URL(this.d.client.asUrl).hostname;
       return host === 'suveren.ai' || host === 'www.suveren.ai' ? 'https://app.suveren.ai' : undefined;
@@ -920,6 +924,10 @@ export class DevicePairing {
     this.pollP = run;
     return run;
   }
+}
+
+function nonEmpty(v: string | undefined): string | undefined {
+  return v === undefined || v === '' ? undefined : v;
 }
 
 /** `v` when it is a bare origin (https, or http on localhost), else undefined. */
