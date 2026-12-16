@@ -16,7 +16,7 @@ import { existsSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { loadProfiles } from '../src/lib/profile-loader';
 import { getAllManifests, loadManifests } from '../src/lib/manifest-loader';
-import { checkCompanyConnector, isWritableReason, loadCompanyConnectorsFrom, rootFolderReason, type CompanyLoadResult } from '../src/lib/company-connectors';
+import { checkCompanyConnector, isWritableReason, loadCompanyConnectorsFrom, rootFolderReason, trustNote, type CompanyLoadResult } from '../src/lib/company-connectors';
 import { readPolicy } from '../src/lib/policy';
 
 export interface CheckManifestOptions {
@@ -86,7 +86,7 @@ export async function runCheckManifestCli(args: string[], opts: CheckManifestOpt
   } else if (existsSync(join(path, 'manifest.json'))) {
     result = await oneConnector(path, bundledIds, asIt, manifestOnly);
   } else {
-    result = await silentlyAsync(() => loadCompanyConnectorsFrom(path, { register: false, enforceTrust: !manifestOnly, writableIsNote: asIt, bundledIds }));
+    result = await silentlyAsync(() => loadCompanyConnectorsFrom(path, { register: false, enforceTrust: !manifestOnly, writableIsNote: asIt, noteWhy: manifestOnly ? '--manifest-only' : '--as-it', bundledIds }));
   }
 
   if (result.folderReason) out(`REFUSED  ${result.dir}\n         ${result.folderReason}`);
@@ -104,10 +104,10 @@ async function oneConnector(folder: string, bundledIds: ReadonlySet<string>, asI
   // The gateway also checks the folder this one sits in and everything above it.
   const rootReason = await rootFolderReason(dirname(folder));
   if (rootReason) {
-    if (manifestOnly || (asIt && isWritableReason(rootReason))) result.notes.push(`${rootReason} (not applied)`);
+    if (manifestOnly || (asIt && isWritableReason(rootReason))) result.notes.push(trustNote(rootReason, manifestOnly ? '--manifest-only' : '--as-it'));
     else { result.folderReason = rootReason; return result; }
   }
-  const r = await silentlyAsync(() => checkCompanyConnector(folder, bundledIds, [...getAllManifests()], { enforceTrust: !manifestOnly, writableIsNote: asIt }));
+  const r = await silentlyAsync(() => checkCompanyConnector(folder, bundledIds, [...getAllManifests()], { enforceTrust: !manifestOnly, writableIsNote: asIt, noteWhy: manifestOnly ? '--manifest-only' : '--as-it' }));
   if (r.ok) { result.loaded.push(r.manifest.id); result.notes.push(...r.notes); } else result.refused.push(r.refusal);
   return result;
 }

@@ -70,7 +70,7 @@ export function npmInstallEnv(parent: NodeJS.ProcessEnv, it: ResolvedPolicy = re
   }
   // npm's own settings must not route around what IT locked: with `Proxy`
   // locked, npm uses IT's proxy (and IT's `NoProxy`, or none); with `CaFile`
-  // locked, IT's CA file; wherever IT has a policy, certificate checks stay on.
+  // locked, IT's CA file (below); wherever IT has a policy, certificate checks stay on.
   const proxyLocked = it.locked.has('proxy');
   const caLocked = it.locked.has('caFile');
   const drop = new Set(['npm_config_ignore_scripts']);
@@ -83,7 +83,14 @@ export function npmInstallEnv(parent: NodeJS.ProcessEnv, it: ResolvedPolicy = re
     out.npm_config_https_proxy = it.policy.proxy;
     if (it.policy.noProxy) out.npm_config_noproxy = it.policy.noProxy;
   }
-  if (caLocked && it.policy.caFile) out.npm_config_cafile = it.policy.caFile;
+  // IT's CA file is ADDED to npm's normal trust, the way it is for Node itself: through NODE_EXTRA_CA_CERTS, not npm's
+  // `cafile`, which REPLACES npm's list. As `cafile` it left npm trusting only the company CA, so the public registry
+  // (or a proxy CA that re-signs it) failed with UNABLE_TO_GET_ISSUER_CERT_LOCALLY. The gateway's own process already
+  // runs this way (bundle/server.js); a CA file saved with `config set ca-file` reaches npm through the same variable.
+  if (caLocked && it.policy.caFile) {
+    for (const name of Object.keys(out)) if (name.toUpperCase() === 'NODE_EXTRA_CA_CERTS') delete out[name];
+    out.NODE_EXTRA_CA_CERTS = it.policy.caFile;
+  }
   out.npm_config_ignore_scripts = 'true';
   return out;
 }

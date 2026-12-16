@@ -40,6 +40,8 @@ export const AS_NOT_CONFIGURED_URL = 'https://as-not-configured.invalid';
 export interface AsConfig {
   asUrl?: string;
   caFile?: string;
+  /** Where people open the phone app (`config set app-origin`): a bare origin. */
+  appOrigin?: string;
   /** Opt-in TLS certificate pinning for every connection to the Authority
    *  Server (SPKI pin captured at pairing — see as-tls-pin.ts). Default
    *  false/absent. Refused at `config set pin-tls on` / `start --pin-tls`
@@ -81,6 +83,7 @@ function readAsConfigStrict(dataDir: string): AsConfig {
   const out: AsConfig = {};
   if (typeof data.asUrl === 'string') out.asUrl = data.asUrl;
   if (typeof data.caFile === 'string') out.caFile = data.caFile;
+  if (typeof data.appOrigin === 'string') out.appOrigin = data.appOrigin;
   if (typeof data.pinTls === 'boolean') out.pinTls = data.pinTls;
   if (typeof data.pinTlsExpectedFingerprint === 'string') out.pinTlsExpectedFingerprint = data.pinTlsExpectedFingerprint;
   return out;
@@ -96,6 +99,7 @@ export function readAsConfig(dataDir: string): AsConfig {
     const out: AsConfig = {};
     if (typeof data.asUrl === 'string') out.asUrl = data.asUrl;
     if (typeof data.caFile === 'string') out.caFile = data.caFile;
+    if (typeof data.appOrigin === 'string') out.appOrigin = data.appOrigin;
     if (typeof data.pinTls === 'boolean') out.pinTls = data.pinTls;
     if (typeof data.pinTlsExpectedFingerprint === 'string') out.pinTlsExpectedFingerprint = data.pinTlsExpectedFingerprint;
     return out;

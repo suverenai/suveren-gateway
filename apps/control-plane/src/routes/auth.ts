@@ -19,7 +19,7 @@ import { clientVersionHeaders } from '../lib/client-version';
 import { readPairing, writePairing, recordTlsPin, fingerprintOf } from '../lib/as-pairing';
 import { verifyAsHoldsKey, AsChallengeUnreachableError, AsChallengeInvalidError, AsTlsMismatchError } from '../lib/as-challenge';
 import { resolvePinTls, resolvePinTlsExpectedFingerprint, clearPinTlsExpectedFingerprint } from '../lib/as-config';
-import { fetchAs, type AsFetchPinning } from '../lib/as-tls-pin';
+import { fetchAs, AsUntrustedCertificateError, type AsFetchPinning } from '../lib/as-tls-pin';
 import { activeTeamId } from '../lib/managed-team';
 import { managedWrongTeamMessage } from '../lib/session-lock';
 import { pageSessionVerdict, type PageSessionDeps } from '../middleware/auth';
@@ -53,6 +53,8 @@ export interface AsKeyCheckResult {
   tlsSpkiPinHex?: string;
   /** Machine-readable reason, present iff !ok. */
   error?: 'as_unreachable' | 'as_unverified' | 'as_key_mismatch' | 'as_tls_mismatch';
+  /** With `as_unreachable`: the certificate's issuer is not trusted here (the message names the fix). */
+  certificate?: boolean;
   message?: string;
 }
 
@@ -73,7 +75,7 @@ export interface AsKeyCheckResult {
  */
 async function fetchAsPublicKey(
   asUrl: string,
-): Promise<{ ok: true; publicKeyHex: string } | { ok: false; message: string }> {
+): Promise<{ ok: true; publicKeyHex: string } | { ok: false; message: string; certificate?: boolean }> {
   try {
     const { res } = await fetchAs(`${asUrl}/api/as/pubkey`, { signal: AbortSignal.timeout(5000) }, { enforce: false });
     if (!res.ok) {
@@ -93,6 +95,7 @@ async function fetchAsPublicKey(
   } catch (err) {
     return {
       ok: false,
+      ...(err instanceof AsUntrustedCertificateError ? { certificate: true } : {}),
       message: `Could not reach the Authority Server at ${asUrl} to read its signing key — ` +
         `${err instanceof Error ? err.message : String(err)}. Refusing to sign in.`,
     };
@@ -154,7 +157,9 @@ export async function checkAsKeyBeforeLogin(asUrl: string, dataDir: string): Pro
   } else {
     const fetched = await fetchAsPublicKey(asUrl);
     if (!fetched.ok) {
-      return { ok: false, error: 'as_unreachable', message: fetched.message };
+      // The words go to gateway.log: a certificate problem must not read as a dead network there either.
+      if (fetched.certificate) console.error(`[Control Plane] ${fetched.message}`);
+      return { ok: false, error: 'as_unreachable', message: fetched.message, ...(fetched.certificate ? { certificate: true } : {}) };
     }
     candidateKey = fetched.publicKeyHex;
   }

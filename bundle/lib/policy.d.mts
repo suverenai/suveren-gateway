@@ -9,7 +9,7 @@
 
 export type PolicyKey =
   | 'asUrl' | 'caFile' | 'pinTls' | 'proxy' | 'noProxy' | 'simulation' | 'installMethod'
-  | 'port' | 'mcpPort' | 'dataDir' | 'team' | 'connectorsDir';
+  | 'port' | 'mcpPort' | 'dataDir' | 'team' | 'appOrigin' | 'connectorsDir';
 
 export interface GatewayPolicy {
   asUrl?: string;
@@ -25,6 +25,8 @@ export interface GatewayPolicy {
   connectorsDir?: string;
   /** The team id this gateway is locked to (WS4) — an id, never a name. */
   team?: string;
+  /** Where people open the phone app for this company's Authority Server (a bare origin). */
+  appOrigin?: string;
 }
 
 export interface ResolvedPolicy {

@@ -489,6 +489,14 @@ export function isWritableReason(reason: string): boolean {
   return /can change the (folder|file)/.test(reason);
 }
 
+/**
+ * A trust refusal as a note, for check-manifest where it is not applied. It speaks of the user running the command (who
+ * may be an administrator), not of the gateway's user, and says which flag it was left out for.
+ */
+export function trustNote(reason: string, why: '--as-it' | '--manifest-only'): string {
+  return `${reason.replace("this computer's gateway user can", 'the user running this command can')} (not applied: ${why})`;
+}
+
 /** What was loaded from where, so the folder can be checked again right before each start. */
 interface LoadedCompany { folder: string; root: string; manifestSha: string }
 const loadedCompany = new Map<string, LoadedCompany>();
@@ -504,7 +512,7 @@ export async function checkCompanyConnector(
   folder: string,
   bundledIds: ReadonlySet<string>,
   loaded: IntegrationManifest[],
-  opts: { enforceTrust: boolean; writableIsNote?: boolean },
+  opts: { enforceTrust: boolean; writableIsNote?: boolean; noteWhy?: '--as-it' | '--manifest-only' },
 ): Promise<{ ok: true; manifest: IntegrationManifest; notes: string[] } | { ok: false; refusal: CompanyRefusal }> {
   const fail = (reason: string, name?: string, id?: string) => ({
     ok: false as const,
@@ -522,7 +530,7 @@ export async function checkCompanyConnector(
     const untrusted = await folderWritableReason(folder);
     if (untrusted) {
       if (opts.enforceTrust && !(opts.writableIsNote && isWritableReason(untrusted))) return fail(untrusted, name, idText ?? basename(folder));
-      notes.push(`${untrusted} (checked as the user running this command; the gateway checks as its own user when it starts)`);
+      notes.push(trustNote(untrusted, opts.noteWhy ?? '--manifest-only'));
     }
   } catch (e) {
     return fail(`the folder cannot be checked: ${(e as Error).message}`, name, idText ?? basename(folder));
@@ -555,7 +563,7 @@ async function candidateFolders(dir: string): Promise<Array<{ path: string; link
 }
 
 /** Load the company's connectors from `dir`: register what passes, record why the rest does not. */
-export async function loadCompanyConnectorsFrom(dir: string, opts: { register: boolean; enforceTrust: boolean; writableIsNote?: boolean; bundledIds?: ReadonlySet<string> }): Promise<CompanyLoadResult> {
+export async function loadCompanyConnectorsFrom(dir: string, opts: { register: boolean; enforceTrust: boolean; writableIsNote?: boolean; noteWhy?: '--as-it' | '--manifest-only'; bundledIds?: ReadonlySet<string> }): Promise<CompanyLoadResult> {
   const result: CompanyLoadResult = { dir, loaded: [], refused: [], notes: [] };
   const bundledIds = opts.bundledIds ?? new Set(getAllManifests().map((m) => m.id));
 
@@ -572,7 +580,7 @@ export async function loadCompanyConnectorsFrom(dir: string, opts: { register: b
   const rootReason = await rootFolderReason(dir);
   if (rootReason) {
     if (opts.enforceTrust && !(opts.writableIsNote && isWritableReason(rootReason))) { result.folderReason = rootReason; return result; }
-    result.notes.push(`${rootReason} (checked as the user running this command; the gateway checks as its own user when it starts)`);
+    result.notes.push(trustNote(rootReason, opts.noteWhy ?? '--manifest-only'));
   }
 
   const loadedSoFar = [...getAllManifests()];
@@ -585,7 +593,7 @@ export async function loadCompanyConnectorsFrom(dir: string, opts: { register: b
       result.refused.push({ id: basename(folder), folder, reason: 'there is no manifest.json in this folder' });
       continue;
     }
-    const r = await checkCompanyConnector(folder, bundledIds, loadedSoFar, { enforceTrust: opts.enforceTrust, writableIsNote: opts.writableIsNote });
+    const r = await checkCompanyConnector(folder, bundledIds, loadedSoFar, { enforceTrust: opts.enforceTrust, writableIsNote: opts.writableIsNote, noteWhy: opts.noteWhy });
     if (!r.ok) { result.refused.push(r.refusal); continue; }
     result.notes.push(...r.notes);
     loadedSoFar.push(r.manifest);

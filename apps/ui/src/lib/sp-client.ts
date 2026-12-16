@@ -13,6 +13,7 @@ import { isRetriableRead, unreachableRetry } from './unreachable-retry';
 import { T, textForCode, isDecisionCode } from './device-texts';
 import { queueDomains, mergeProposals } from './my-queue';
 import { checkBody, type CheckSecret } from './check-secret';
+import { isAutomatedBrowser, AUTOMATION_REFUSAL } from '@suveren/approval-card/lib/automation';
 import type { MemberJoinApi, AdminJoinApi, JoinResult, TeamChangesApi, TeamChangesView } from '@suveren/approval-card/mandate-screens';
 import type { TicketHeadlineMaps, ShownSnapshotResponse, LocalAuthorization, SignatureStatus, LocalReceiptEntry, SentArgsCheck, TicketResult } from '@suveren/approval-card/pages-host/tickets/types';
 export type { TicketHeadlineMaps, ShownSnapshotResponse, LocalAuthorization, SignatureStatus, LocalReceiptEntry, SentArgsCheck, TicketResult } from '@suveren/approval-card/pages-host/tickets/types';
@@ -1160,7 +1161,9 @@ class SPClient {
   }
 
   /** Sign the change with this computer's check (Touch ID). `sealedDiff` is the diff that was shown: a different change is refused. */
-  async changeMandate(authorizationId: string, changes: Record<string, unknown>, sealedDiff: unknown, fromProposal?: string, password?: CheckSecret): Promise<{ ok: true } | { ok: false; code: 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'no_check_key' | PasswordRefusal | 'other'; retryAfterSeconds?: number }> {
+  async changeMandate(authorizationId: string, changes: Record<string, unknown>, sealedDiff: unknown, fromProposal?: string, password?: CheckSecret): Promise<{ ok: true } | { ok: false; code: 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'no_check_key' | 'automation' | PasswordRefusal | 'other'; retryAfterSeconds?: number }> {
+    // Signing is for a person only: automation that announces itself may not change a mandate (defense in depth, lib/automation.ts).
+    if (isAutomatedBrowser()) return { ok: false, code: 'automation' };
     let res: Response;
     try { res = await this.fetch('/api/mandate/change', { method: 'POST', body: JSON.stringify({ authorizationId, changes, sealedDiff, ...(fromProposal ? { fromProposal } : {}), ...passwordBody(password) }) }); } catch { return { ok: false, code: 'other' }; }
     if (res.ok) return { ok: true };
@@ -2516,6 +2519,8 @@ class SPClient {
     /** The AI proposal this give carries out: its give waiting on the phone is dropped (given here instead). */
     fromProposal?: string;
   }): Promise<{ authorizationId: string; revokeError?: string }> {
+    // Signing is for a person only: automation that announces itself may not give a mandate (defense in depth, lib/automation.ts).
+    if (isAutomatedBrowser()) throw new MandateSignError(AUTOMATION_REFUSAL, 'automation', 0);
     const res = await this.fetch('/api/mandate/sign', { method: 'POST', body: JSON.stringify(request) });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -2571,6 +2576,7 @@ class SPClient {
     /** A computer whose check is the unlock password. */
     password?: string;
   }): Promise<void> {
+    if (isAutomatedBrowser()) throw new MandateSignError(AUTOMATION_REFUSAL, 'automation', 0);
     const res = await this.fetch('/api/mandate/renew', { method: 'POST', body: JSON.stringify(request) });
     if (!res.ok) {
       const body = await res.json().catch(() => ({})) as { code?: string; grantCode?: string; retryAfterSeconds?: number };

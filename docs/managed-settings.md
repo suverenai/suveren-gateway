@@ -67,7 +67,7 @@ Registry value names = JSON file keys (PascalCase):
 | Key | Type | Meaning |
 |---|---|---|
 | `AsUrl` | string | Authority Server URL |
-| `CaFile` | string | Path to a CA bundle for internal TLS |
+| `CaFile` | string | Path to your company CA, **added** to the CAs the gateway already trusts (for Node and for npm when it installs connectors). Replaces none of them, so it works for a CA that signs only your Authority Server and for a proxy CA that re-signs public sites |
 | `PinTls` | DWORD 0/1 or boolean | TLS certificate pinning |
 | `Proxy` | string | Corporate HTTP(S) proxy (`http://` or `https://`) |
 | `NoProxy` | string | Hosts to bypass the proxy for (same grammar as `NO_PROXY`) |
@@ -77,6 +77,7 @@ Registry value names = JSON file keys (PascalCase):
 | `McpPort` | DWORD or string | Port AI assistants connect to (1024–65535, ≠ `Port`) |
 | `DataDir` | string | Data folder — a full path. Changing it does not move existing data |
 | `Team` | string | Binds this gateway to one team — an **id**, never a name (see below) |
+| `AppOrigin` | string | Where people open the phone app for your own Authority Server: a bare `https://host` address (`http://` only for localhost). The Devices page names it when someone adds a phone. Without it, a company server shows no address. The Authority Server never supplies it, so a changed server cannot send people to another app. Also saved with `suveren-gateway config set app-origin <url>`, or set with `SUVEREN_APP_ORIGIN`; this key beats both |
 | `ConnectorsDir` | string | The folder with the company's own connectors — a full path (see below). Policy only |
 
 ### `ConnectorsDir` — the company's own connectors
@@ -132,6 +133,10 @@ a different customer's Authority Server.
   The refusal names the team and the account: *"This gateway is set up by
   your IT for team \<id\>. The account \<email\> is not in this team. Sign
   in with your team account, or ask your IT."*
+- With device keys the same check runs when the session is established
+  (Connect, and unlock after a restart), before the session is kept
+  (`lib/device-session-establish.ts`). An account in another team locks the
+  gateway at once; a check that cannot be made refuses the sign-in.
 - While signed in, a periodic check (every 5 minutes; immediately after any
   team-membership action made through this gateway's own `/api/groups/*`
   proxy — join, leave, create, admin actions) re-reads the same fact. If the
@@ -227,10 +232,9 @@ IT policy is the only place it can ever come from).
   `suveren-gateway simulation on|off` refuse outright on a locked key,
   naming the policy value, before any validation or write.
 - The control-plane's `/health` reports `policyLocked` (an array of locked
-  setting keys) and, for a managed install, `installMethod: "managed"` —
-  the signal the update banner uses to skip the `npm install -g …` command
-  (an employee on a managed install has no permission to run it) and say
-  instead that updates come from the company's IT. `/as-pairing` reports
+  setting keys) and, for a managed install, `installMethod: "managed"`.
+  A managed install checks for no updates: it asks no registry, reports no
+  update and shows no update banner, since IT brings new versions. `/as-pairing` reports
   `asUrlLockedByPolicy` / `pinTlsLockedByPolicy` for the Settings page.
 - A managed gateway with `Team` set refuses sign-in for any account not in
   that team, and `/health`'s `session.lockedReason` reports

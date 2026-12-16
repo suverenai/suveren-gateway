@@ -1,4 +1,12 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const fetched = vi.hoisted(() => ({ urls: [] as string[] }));
+vi.mock('../proxied-fetch', () => ({
+  proxiedFetch: (url: string) => {
+    fetched.urls.push(url);
+    return Promise.resolve(new Response(JSON.stringify({ version: '99.0.0' }), { status: 200 }));
+  },
+}));
 import { forceCheck, getUpdateStatus, setUpdateCheckerForTests } from '../update-checker';
 
 /** A git that answers after `ms`, counting its calls. */
@@ -50,5 +58,22 @@ describe('update checker: forced checks (CI 45097746048, report-e2e 9.0)', () =>
     expect(getUpdateStatus().updateAvailable).toBe(false);
     await forceCheck();
     expect(n).toBe(1);
+  });
+});
+
+describe('update checker: a managed install asks no registry', () => {
+  it('managed: a forced check fetches nothing and reports no update', async () => {
+    fetched.urls = [];
+    setUpdateCheckerForTests({ method: 'managed' });
+    await forceCheck();
+    expect(fetched.urls).toEqual([]);
+    expect(getUpdateStatus().updateAvailable).toBe(false);
+  });
+
+  it('npm: a forced check still asks the npm registry', async () => {
+    fetched.urls = [];
+    setUpdateCheckerForTests({ method: 'npm' });
+    await forceCheck();
+    expect(fetched.urls).toEqual(['https://registry.npmjs.org/%40suveren%2Fgateway/latest']);
   });
 });

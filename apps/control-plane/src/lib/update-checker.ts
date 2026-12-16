@@ -10,15 +10,10 @@
  *             update available iff behind. (Previously hardcoded true,
  *             which cried wolf permanently.)
  *   managed → an IT-provisioned install (SUVEREN_INSTALL_METHOD=managed env,
- *             or policy InstallMethod=managed — see lib/policy.ts). Still
- *             physically an npm install underneath, so the CHECK is the
- *             same registry.npmjs.org comparison as `npm` — only the UI's
- *             banner differs: it must not show the `npm install -g …`
- *             command (the employee has no permission to run IT-managed
- *             installs), and instead says updates come from the company's
- *             IT. See index.ts's `/health` (`installMethod: 'managed'` is
- *             the flag the UI banner branches on) and
- *             docs/managed-settings.md.
+ *             or policy InstallMethod=managed — see lib/policy.ts). NO check:
+ *             IT brings updates, so the gateway asks no registry and contacts
+ *             only the Authority Server (docs/windows-it-guide.md §6). No
+ *             update is ever reported; see docs/managed-settings.md.
  *
  * Boots with a 30s initial delay to avoid hammering the registry on
  * every restart, then re-checks once per hour as a safety net for
@@ -178,15 +173,17 @@ async function checkDev(): Promise<void> {
 // ─── Dispatcher ─────────────────────────────────────────────────────────
 
 async function check(): Promise<void> {
+  // IT brings updates to a managed install: ask no registry at all.
+  if (installMethod === 'managed') return;
   try {
     if (installMethod === 'dev') {
       await checkDev();
       return;
     }
-    if (installMethod === 'npm' || installMethod === 'managed' || installMethod === 'msi') {
-      // `managed` and `msi` ship the same versions as npm (one release tag
-      // publishes npm, Docker and the Windows installer) — only the UI's
-      // banner differs, not where the version number comes from.
+    if (installMethod === 'npm' || installMethod === 'msi') {
+      // `msi` ships the same versions as npm (one release tag publishes npm,
+      // Docker and the Windows installer) — only the UI's banner differs, not
+      // where the version number comes from.
       await checkNpm();
       return;
     }
@@ -199,6 +196,7 @@ async function check(): Promise<void> {
 export function startUpdateChecker(method: InstallMethod, version: string): void {
   installMethod = method;
   runningVersion = version;
+  if (method === 'managed') return;
   setTimeout(() => {
     check().catch(() => {});
     setInterval(() => check().catch(() => {}), CHECK_INTERVAL);

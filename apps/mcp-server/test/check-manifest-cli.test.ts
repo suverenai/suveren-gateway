@@ -73,6 +73,16 @@ describe('check-manifest', () => {
     expect(whole.text).toMatch(/refused/);
   });
 
+  it.skipIf(process.platform === 'win32')('the notes speak of the user running the command and end with the flag that left the check out', async () => {
+    const { folder } = folderWith('acme-notes');
+    const asIt = await run(['--as-it', folder]);
+    expect(asIt.text).toMatch(/note {5}the user running this command can change the folder .*\(not applied: --as-it\)/);
+    expect(asIt.text).not.toContain("gateway user");
+    const manifestOnly = await run(['--manifest-only', folder]);
+    expect(manifestOnly.text).toMatch(/note {5}.*\(not applied: --manifest-only\)/);
+    expect(manifestOnly.text).not.toContain("gateway user");
+  });
+
   it('--manifest-only checks the manifest and the program but not the folder, and says so', async () => {
     const { folder } = folderWith('acme-notes');
     _setOwnerCheckForTests((paths) => new Map(paths.map((p) => [p, false] as const)));
