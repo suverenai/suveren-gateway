@@ -167,6 +167,26 @@ Promoted under rule 3 (additive, optional, with a vector) and tracked in `review
 
 [suveren-e2e](https://github.com/suverenai/suveren-e2e)'s `conformance/core-musts.ts` maps 52 normative MUSTs — from *Ticket Issuance* (22), *Gatekeeper & Executor Behavior* (14), *Read Authorization* (7), and since v0.8 *Mandate Issuance* (6) and *Proposals* (3) — to the tests that exercise them against a real Authority Server, real Gateway and real MCP servers, or to the ledger line that records the gap (8 entries). A mapping that points nowhere fails the suite; every file the map names exists. The v0.8 entries point at `test/v08-wire.test.ts` (the contract above), `test/team-roles-caps.test.ts`, `test/profile-commitment-modes.test.ts`, `test/exactly-once-execution.test.ts` and `test/pe-proposal-encrypted.test.ts`; the Gatekeeper's `TICKET_REQUEST_MISMATCH` check, the wire execution context and the three specification-led surfaces are ledgered. The December security fixes at the Authority Server are tested in `test/security-batch-c.test.ts` and `test/security-limits-as.test.ts`; plain API key retirement in `test/api-key-retire.test.ts`; the suite runs with device keys on and off. The vectors are consumed by `test/canonical-vectors.test.ts` and `test/profile-and-signature-vectors.test.ts`; the core library consumes all five sets. The Authority Server's own unit tests, cited above with `as:`, run in its CI. Three caveats stand: the map's older requirement strings are still in the v0.6 vocabulary, several scenario suites pin profile versions that have since been superseded, and the suite's README still gives the map's earlier size of 31.
 
+## Before gateway 1.0
+
+Gateway 1.0 speaks v0.8. These items from *Requirements not met* close before it:
+
+- Approving on the Gateway page needs more than a click inside the page session.
+- The phone app remembers the newest grant version it has seen and refuses an older one.
+- The Gateway's version check at start no longer passes when the Authority Server cannot be reached.
+- Manifests carry a schema version.
+- The core library selects bounds by `appliesTo` only, without the field-name fallback.
+- The core library refuses a scope violation with `SCOPE_INVALID_VALUE`.
+
+These stay known limits of gateway 1.0:
+
+- Owner co-signatures in the specification's form, and approval signatures carried in the ticket. The owner's device-signed grant and the signed device decisions cover the same intent.
+- The ticket's `subjects` field, and identity assurance beyond `as_vouched`.
+- The public ticket projection and the verifier policy.
+- The accountability and export gaps, and signing-key rotation.
+- The gaps in read authorization and content binding.
+- Multi-owner coverage.
+
 ## What a reader cannot check
 
 The Authority Server's code is open, so its behaviour can be read and tested. What no reader can check from the outside is how a given company runs its server: which of the settings above it changed, how it keeps its signing key, whether it keeps backups and for how long, and whether the server it runs is the released image. The specification's *Enforcement classes* table says which of these a relying party is trusting the operator for in any case.
