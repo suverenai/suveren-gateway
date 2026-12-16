@@ -8,10 +8,11 @@ import type { NameSources } from '../lib/display-names';
 import { dateText, modeWord, rowLabel, rowValue, staysLines, valueName } from '../lib/mandate-change-view';
 import { WordDiff } from '../components/MandateChangeCard';
 import { S13 } from './texts';
+import { AUTOMATION_REFUSAL } from '../lib/automation';
 import { tagWord, type TeamRow } from './team-diff';
 
 export type ChangeState = { phase: 'review' } | { phase: 'busy' } | { phase: 'done' } | { phase: 'error'; code: ChangeError };
-export type ChangeError = 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'other';
+export type ChangeError = 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'automation' | 'other';
 
 export function changeErrorText(code: ChangeError): string {
   switch (code) {
@@ -20,6 +21,7 @@ export function changeErrorText(code: ChangeError): string {
     case 'not_your_mandate': return S13.changeNotYours;
     case 'mandate_not_active': return S13.changeNotActive;
     case 'cancelled': return S13.changeCancelled;
+    case 'automation': return AUTOMATION_REFUSAL;
     default: return S13.endOther; // DRAFT text, see texts.ts
   }
 }
