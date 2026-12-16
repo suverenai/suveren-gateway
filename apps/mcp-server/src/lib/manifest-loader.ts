@@ -120,30 +120,30 @@ export interface ManifestReplaces { id: string; set?: Record<string, string> }
 export interface ModeOption { label?: string; explanation?: string; fields?: string[] }
 
 /**
- * The manifest format this gateway writes and reads: a whole number, raised only when the format changes in a way an older
- * manifest cannot be read as. A company manifest MUST carry it. A gateway release reads the current version and the one
- * before it (no earlier version exists yet, so for now that is only 1); anything else is refused.
+ * The manifest format this gateway writes and reads: the string "1" (protocol 0.8, *Tool-Gating Manifests*: `manifestVersion`).
+ * A manifest without the field MUST be read as "1"; any value this gateway does not read is refused. A gateway release reads
+ * the current version and the one before it (no earlier version exists yet, so for now only "1").
  */
-export const MANIFEST_VERSION = 1;
-export const MANIFEST_VERSIONS_READ: readonly number[] = [MANIFEST_VERSION];
+export const MANIFEST_VERSION = '1';
+export const MANIFEST_VERSIONS_READ: readonly string[] = [MANIFEST_VERSION];
 
-/** Why a manifest's `manifestVersion` is refused, or null when it is one this gateway reads. */
+/** The version a manifest declares: its `manifestVersion`, or "1" when it has none. */
+export function declaredManifestVersion(manifest: { manifestVersion?: unknown }): unknown {
+  return manifest.manifestVersion === undefined ? MANIFEST_VERSION : manifest.manifestVersion;
+}
+
+/** Why a manifest's `manifestVersion` is refused, or null when it is one this gateway reads (an absent field reads as "1"). */
 export function manifestVersionReason(manifest: { manifestVersion?: unknown }): string | null {
-  const v = manifest.manifestVersion;
-  const reads = MANIFEST_VERSIONS_READ.join(', ');
+  const v = declaredManifestVersion(manifest);
+  if (typeof v === 'string' && MANIFEST_VERSIONS_READ.includes(v)) return null;
+  const reads = MANIFEST_VERSIONS_READ.map((x) => JSON.stringify(x)).join(', ');
   const plural = MANIFEST_VERSIONS_READ.length === 1 ? 'version' : 'versions';
-  if (v === undefined) {
-    return `"manifestVersion" is missing. Add "manifestVersion": ${MANIFEST_VERSION} to manifest.json. This gateway reads manifest ${plural} ${reads}`;
-  }
-  if (typeof v !== 'number' || !Number.isInteger(v) || !MANIFEST_VERSIONS_READ.includes(v)) {
-    return `"manifestVersion" is ${JSON.stringify(v)}, which this gateway does not read. It reads manifest ${plural} ${reads}`;
-  }
-  return null;
+  return `"manifestVersion" is ${JSON.stringify(v)}, which this gateway does not read. It reads manifest ${plural} ${reads}`;
 }
 
 export interface IntegrationManifest {
-  /** The manifest format (see MANIFEST_VERSION). Required in a company manifest; shipped ones carry it too. */
-  manifestVersion?: number;
+  /** The manifest format (see MANIFEST_VERSION), a string. Absent reads as "1". */
+  manifestVersion?: string;
   id: string;
   name: string;
   /**

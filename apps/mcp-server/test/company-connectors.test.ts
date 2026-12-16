@@ -45,7 +45,7 @@ afterEach(() => {
 
 function manifestFor(id: string, over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    manifestVersion: 1,
+    manifestVersion: '1',
     id, name: 'Acme Notes', version: '1.0.0', description: 'The notes of Acme', icon: 'file-text',
     profile: filesProfile,
     mcp: { command: 'node', args: ['server.mjs'] },
@@ -124,23 +124,27 @@ describe('a company connector that is in order', () => {
 });
 
 describe('the manifest version', () => {
-  it('refuses a manifest without manifestVersion, saying what to add and what this gateway reads', async () => {
-    const reason = await reasonOf(company('acme-notes', { manifestVersion: undefined }).root);
-    expect(reason).toBe('"manifestVersion" is missing. Add "manifestVersion": 1 to manifest.json. This gateway reads manifest version 1');
+  it('reads a manifest without manifestVersion as version "1" and loads it', async () => {
+    const r = await check(company('acme-notes', { manifestVersion: undefined }).root);
+    expect(r.refused).toEqual([]);
+    expect(r.loaded).toEqual(['acme-notes']);
+    expect(r.versions).toEqual({ 'acme-notes': '1' });
   });
 
-  it.each([[2], [0], [1.5], ['1'], [null], [true]])('refuses manifestVersion %j, naming the versions it reads', async (v) => {
+  it.each([[2], [0], [1], [1.5], [null], [true], ['2'], ['1.0'], [''], [['1']]])('refuses manifestVersion %j, naming the versions it reads', async (v) => {
     const reason = await reasonOf(company('acme-notes', { manifestVersion: v }).root);
-    expect(reason).toBe(`"manifestVersion" is ${JSON.stringify(v)}, which this gateway does not read. It reads manifest version 1`);
+    expect(reason).toBe(`"manifestVersion" is ${JSON.stringify(v)}, which this gateway does not read. It reads manifest version "1"`);
   });
 
-  it('loads manifestVersion 1', async () => {
-    expect((await check(company('acme-notes', { manifestVersion: 1 }).root)).loaded).toEqual(['acme-notes']);
+  it('loads manifestVersion "1"', async () => {
+    const r = await check(company('acme-notes', { manifestVersion: '1' }).root);
+    expect(r.loaded).toEqual(['acme-notes']);
+    expect(r.versions).toEqual({ 'acme-notes': '1' });
   });
 
   it('is checked before the other rules, so the one fix named is the first one', async () => {
-    const reason = await reasonOf(company('acme-notes', { manifestVersion: undefined, id: 'other-notes' }).root);
-    expect(reason).toMatch(/^"manifestVersion" is missing/);
+    const reason = await reasonOf(company('acme-notes', { manifestVersion: '2', id: 'other-notes' }).root);
+    expect(reason).toMatch(/^"manifestVersion" is "2"/);
   });
 
   it('every shipped manifest carries the current version', () => {

@@ -15,7 +15,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { loadProfiles } from '../src/lib/profile-loader';
-import { getAllManifests, loadManifests } from '../src/lib/manifest-loader';
+import { declaredManifestVersion, getAllManifests, loadManifests } from '../src/lib/manifest-loader';
 import { checkCompanyConnector, isWritableReason, loadCompanyConnectorsFrom, rootFolderReason, trustNote, type CompanyLoadResult } from '../src/lib/company-connectors';
 import { readPolicy } from '../src/lib/policy';
 
@@ -109,6 +109,6 @@ async function oneConnector(folder: string, bundledIds: ReadonlySet<string>, asI
     else { result.folderReason = rootReason; return result; }
   }
   const r = await silentlyAsync(() => checkCompanyConnector(folder, bundledIds, [...getAllManifests()], { enforceTrust: !manifestOnly, writableIsNote: asIt, noteWhy: manifestOnly ? '--manifest-only' : '--as-it' }));
-  if (r.ok) { result.loaded.push(r.manifest.id); result.versions = { [r.manifest.id]: r.manifest.manifestVersion as number }; result.notes.push(...r.notes); } else result.refused.push(r.refusal);
+  if (r.ok) { result.loaded.push(r.manifest.id); result.versions = { [r.manifest.id]: declaredManifestVersion(r.manifest) as string }; result.notes.push(...r.notes); } else result.refused.push(r.refusal);
   return result;
 }
