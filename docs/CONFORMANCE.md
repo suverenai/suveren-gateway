@@ -5,7 +5,7 @@
 **Report date:** 2026-12-16. It describes:
 
 - **Gateway 0.55.0** (released, tag `v0.55.0`) and **main at `89335a63`** (unreleased). The unreleased changes: connectors from a folder the company's IT names, the company's certificate trusted for npm and a setting for the phone app's address, a focus fix on the page, giving, changing and extending a mandate refused in an automated browser, the IT-policy team checked when a device-key session starts, no update check on a managed install, and documentation. None of them touches a protocol code path cited below. Gateway line numbers are those on main; the cited files are unchanged since 0.55.0, except `bundle/lib/config.mjs` (lines moved) and the new company-connector file.
-- **Authority Server v0.4.0** (released, tag `v0.4.0`: signed container image and Compose kit) and **main at `91aabc5b`** (unreleased). The unreleased changes that matter here: profiles come only from the configured sources, and the profile upload route is removed; a cumulative bound counts every action type it governs.
+- **Authority Server v0.4.0** (released, tag `v0.4.0`: signed container image and Compose kit) and **main at `7d1c8fd2`** (unreleased). The unreleased changes that matter here: profiles come only from the configured sources, and the profile upload route is removed; a cumulative bound counts every action type it governs; the Compose kit turns plain API key retirement on and lets a company set it and signed team configuration in its `.env` file.
 - **hap-core 0.17.0**, the version both products pin.
 - **The test suite** ([suveren-e2e](https://github.com/suverenai/suveren-e2e)) at `dddd548`.
 
@@ -21,7 +21,7 @@ This is *one implementation's* statement of where it stands against the specific
 - **code only**: no test covers it, and the cited code shows it;
 - *operator's word*: neither a test nor the code can show it, because it is about how a server is run. These are collected in the last section.
 
-Authority Server source paths are written `as:src/…`, short for `apps/as/src/…`, at `91aabc5b`.
+Authority Server source paths are written `as:src/…`, short for `apps/as/src/…`, at `7d1c8fd2`.
 
 ## Where the implementation stands against v0.8 — in one paragraph
 
@@ -31,17 +31,17 @@ Both products speak v0.8 during a transition. The Gateway offers `["0.8", "0.7"]
 
 Each company runs its own Authority Server. suveren.ai is used only for Suveren's own work and for demonstrations. So this report states the **defaults** of the released server and the settings a company can change, not one deployment's choices.
 
-| Setting | Effect | Unset | Compose kit v0.4.0 |
-|---|---|---|---|
-| `SUVEREN_DEVICE_KEYS` | Device keys (below): device-signed mandate grants and decisions | off | **on** |
-| `SUVEREN_API_KEY_RETIRE` | An account's plain API key stops working once the account has device keys and a dashboard passkey (needs device keys) | off | not set (off) |
-| `SUVEREN_TEAM_CONFIG_SIGNED` | A change to a team's caps or approvers needs the admin's device signature (needs device keys) | off | not set (off) |
-| `SUVEREN_HAP_V08_ONLY=1` | The re-grant switch: issue 0.8 only, refuse tickets against v0.7 mandates | off | not set (off) |
-| `SUVEREN_PROPOSALS_REQUIRE_ENCRYPTED=1` | Refuse clear proposal content under v0.7 mandates (v0.8 always refuses it) | off | not set (off) |
-| `SUVEREN_LIVE_EVENTS` | A permanent connection from the Gateway to the Authority Server, instead of polling | off | not set (off) |
-| `SUVEREN_MIN_GATEWAY_VERSION` | Refuse Gateways older than this version | no minimum | not set |
+| Setting | Effect | Unset | Compose kit v0.4.0 | Kit on main (next release) |
+|---|---|---|---|---|
+| `SUVEREN_DEVICE_KEYS` | Device keys (below): device-signed mandate grants and decisions | off | **on** | **on** |
+| `SUVEREN_API_KEY_RETIRE` | An account's plain API key stops working once the account has device keys and a dashboard passkey (needs device keys) | off | not set (off) | **on**; `API_KEY_RETIRE` in `.env` |
+| `SUVEREN_TEAM_CONFIG_SIGNED` | A change to a team's caps or approvers needs the admin's device signature (needs device keys) | off | not set (off) | off; `TEAM_CONFIG_SIGNED` in `.env` |
+| `SUVEREN_HAP_V08_ONLY=1` | The re-grant switch: issue 0.8 only, refuse tickets against v0.7 mandates | off | not set (off) | not set (off) |
+| `SUVEREN_PROPOSALS_REQUIRE_ENCRYPTED=1` | Refuse clear proposal content under v0.7 mandates (v0.8 always refuses it) | off | not set (off) | not set (off) |
+| `SUVEREN_LIVE_EVENTS` | A permanent connection from the Gateway to the Authority Server, instead of polling | off | not set (off) | not set (off) |
+| `SUVEREN_MIN_GATEWAY_VERSION` | Refuse Gateways older than this version | no minimum | not set | not set |
 
-Where the settings are read: `as:src/lib/device-keys/flag.ts:14-40`, `as:src/lib/hap-version.ts:28-30`, `as:src/app/api/proposals/route.ts:261`. The kit sets device keys on in `deploy/compose/compose.yaml`; the other settings are not in its `.env` file, so a company sets them in its own Compose override.
+Where the settings are read: `as:src/lib/device-keys/flag.ts:14-40`, `as:src/lib/hap-version.ts:28-30`, `as:src/app/api/proposals/route.ts:261`. The v0.4.0 kit sets device keys on in `deploy/compose/compose.yaml` and cannot set any other of these settings: a company sets them in its own Compose override. The kit on main also passes plain API key retirement (on by default) and signed team configuration (off by default) from its `.env` file; with an invalid value for signed team configuration, a self-hosted server refuses to start. Signed team configuration stays off for gateway 1.0, because the Gateway cannot yet build the admin's confirmation for a team change.
 
 On the Gateway, device keys are on by default for a new installation on one computer; an existing installation set up with an API key, a container, and a Gateway reachable beyond its own computer stay off (`bundle/lib/config.mjs:341-377`).
 
