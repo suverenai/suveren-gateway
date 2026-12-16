@@ -14,6 +14,45 @@ function read(pathname: string): boolean {
   return isFormInProgress({ modalOpen, fieldFocused, wizardRoute: isWizardRoute(pathname) });
 }
 
+type Target = Pick<Document, 'addEventListener' | 'removeEventListener'>;
+
+/**
+ * Runs `update` when focus moves, but never between a pointer press and its release:
+ * hiding the bar in between shifted the page and the click landed on the element below
+ * (focusout 2026-11-06, e2e core-objects E; focusin 2026-12-15: pressing a button moves
+ * focus from the field on mousedown). Returns the cleanup.
+ */
+export function trackFocus(target: Target, update: () => void, defer: (fn: () => void) => void = (fn) => { window.setTimeout(fn, 0); }): () => void {
+  let pressed = false;
+  let pending = false;
+  const onDown = () => { pressed = true; };
+  const onUp = () => {
+    pressed = false;
+    if (pending) { pending = false; defer(update); }
+  };
+  const onIn = () => {
+    if (pressed) { pending = true; return; }
+    update();
+  };
+  // focusout fires before the next element has focus: look again after the browser has moved it.
+  const afterOut = () => {
+    if (pressed) { pending = true; return; }
+    defer(update);
+  };
+  target.addEventListener('pointerdown', onDown, true);
+  target.addEventListener('pointerup', onUp, true);
+  target.addEventListener('pointercancel', onUp, true);
+  target.addEventListener('focusin', onIn);
+  target.addEventListener('focusout', afterOut);
+  return () => {
+    target.removeEventListener('focusin', onIn);
+    target.removeEventListener('focusout', afterOut);
+    target.removeEventListener('pointerdown', onDown, true);
+    target.removeEventListener('pointerup', onUp, true);
+    target.removeEventListener('pointercancel', onUp, true);
+  };
+}
+
 /**
  * True while the person is typing in a form or dialog: focus in a text field,
  * a dialog open, or the new-mandate wizard. The approval panel never slides
@@ -24,34 +63,12 @@ export function useFormInProgress(pathname: string): boolean {
   useEffect(() => {
     const update = () => setTyping(read(pathname));
     update();
-    document.addEventListener('focusin', update);
-    // focusout fires before the next element has focus: look again after the browser has moved it.
-    // While a pointer is pressed, wait for its release: hiding the bar between press and release
-    // shifted the page and the click landed on the element below (2026-11-06, e2e core-objects E).
-    let pressed = false;
-    let pending = false;
-    const onDown = () => { pressed = true; };
-    const onUp = () => {
-      pressed = false;
-      if (pending) { pending = false; window.setTimeout(update, 0); }
-    };
-    const afterOut = () => {
-      if (pressed) { pending = true; return; }
-      window.setTimeout(update, 0);
-    };
-    document.addEventListener('pointerdown', onDown, true);
-    document.addEventListener('pointerup', onUp, true);
-    document.addEventListener('pointercancel', onUp, true);
-    document.addEventListener('focusout', afterOut);
+    const stop = trackFocus(document, update);
     // Dialogs appear and go without focus events of their own.
     const mo = new MutationObserver(update);
     mo.observe(document.body, { childList: true, subtree: true });
     return () => {
-      document.removeEventListener('focusin', update);
-      document.removeEventListener('focusout', afterOut);
-      document.removeEventListener('pointerdown', onDown, true);
-      document.removeEventListener('pointerup', onUp, true);
-      document.removeEventListener('pointercancel', onUp, true);
+      stop();
       mo.disconnect();
     };
   }, [pathname]);
