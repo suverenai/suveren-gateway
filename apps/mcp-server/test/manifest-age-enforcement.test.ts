@@ -10,7 +10,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { registerProfile, clearProfiles, type AgentProfile } from '@hap/core';
 import { invalidManifestAgeEnforcementReason, manifestRefusalReason, type IntegrationManifest } from '../src/lib/manifest-loader';
-import { createGatedToolHandler } from '../src/lib/tool-proxy';
+import { createGatedToolHandler, connectorErrorAnswer, CONNECTOR_ERROR_TEXT_MAX } from '../src/lib/tool-proxy';
 import type { SharedState, EnrichedAuthorization } from '../src/lib/shared-state';
 import type { CachedAuthorization } from '../src/lib/attestation-cache';
 import type { IntegrationManager, DiscoveredTool } from '../src/lib/integration-manager';
@@ -117,6 +117,21 @@ describe('mail.json get_attachment', () => {
     expect(r.isError).toBe(true);
     expect(JSON.stringify(r)).toContain('Unknown message id');
     expect(JSON.stringify(r)).not.toMatch(/read window|Read blocked/);
+  });
+  it('passes on only a short cut of a long connector error, never the whole answer', async () => {
+    const big = 'E'.repeat(5_000_000);
+    const r = await run({ message: big, contentBase64: 'QUJD' }, true);
+    expect(r.isError).toBe(true);
+    const text = (r.content[0] as { text: string }).text;
+    expect(text.length).toBeLessThan(CONNECTOR_ERROR_TEXT_MAX + 20);
+    expect(r.content).toHaveLength(1);
+    expect(text).not.toContain('QUJD');
+  });
+  it('connectorErrorAnswer: text only, one item, tolerant of odd shapes', () => {
+    expect(connectorErrorAnswer({ content: [{ type: 'image', data: 'x' }, { type: 'text', text: 'bad index' }], structuredContent: { a: 1 } }))
+      .toEqual({ content: [{ type: 'text', text: 'bad index' }], isError: true });
+    expect(connectorErrorAnswer(undefined).isError).toBe(true);
+    expect(connectorErrorAnswer({ content: [] }).content).toHaveLength(1);
   });
   it('refuses an answer without a date (an older connector version)', async () => {
     const r = await run(file);
