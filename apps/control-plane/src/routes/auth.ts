@@ -451,12 +451,12 @@ export function createAuthRouter(
       // Capture SP session cookie — store server-side, never send to browser
       const setCookieHeaders = spRes.headers.getSetCookie?.() ?? [];
       const sessionCookie = setCookieHeaders.join('; ');
-      // An answer that opens no session is no sign-in: nothing is stored, and the gateway is not shown as signed in with an empty credential.
+      // An answer that opens no session is no sign-in: no session is stored (the pairing record of the server may already be written), and the gateway is not shown as signed in with an empty credential.
       if (!sessionCookie) {
         res.status(502).json({
           error: 'as_no_session',
           // DRAFT (owner's text)
-          message: 'The Authority Server accepted the sign-in but did not open a session. Nothing was saved. Try again, and tell IT if it happens again.',
+          message: 'The Authority Server accepted the sign-in but did not open a session. You are not signed in. Try again, and tell IT if it happens again.',
         });
         return;
       }
