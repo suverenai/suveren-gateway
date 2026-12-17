@@ -4,26 +4,35 @@
  * Authority Server's own running count (the same read the dashboard's
  * "mandates at work" uses). Nothing is estimated: no ticket today → "none yet today".
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useVisiblePolling } from '../hooks/useVisiblePolling';
 import type { AgentProfile } from '@hap/core';
 import type { ExecutionReceipt } from '../types';
 import { hostData } from '../host';
 import { isToday } from './core-objects';
 import { windowUsage } from './receipt-summary';
 
-const TTL_MS = 15_000;
-let cache: { at: number; p: Promise<ExecutionReceipt[]> } | null = null;
+/** How often a card that stays on screen reads the count again (visible tab only; also when the tab comes back into view). */
+export const USAGE_REFRESH_MS = 20_000;
 
-function recentTickets(): Promise<ExecutionReceipt[]> {
-  const now = Date.now();
-  if (!cache || now - cache.at > TTL_MS) {
-    cache = {
-      at: now,
-      p: hostData().getMyReceiptsPage({ limit: 200 }).then((page) => page.receipts).catch(() => [] as ExecutionReceipt[]),
-    };
+/**
+ * One read at a time is shared by the cards asking while it is in flight; nothing is kept after it ends, so a later approval
+ * (here, on the phone, by another approver) is always in the next read. A failed read is an error, never "none yet today".
+ */
+let inFlight: Promise<ExecutionReceipt[]> | null = null;
+
+export function recentTickets(): Promise<ExecutionReceipt[]> {
+  if (!inFlight) {
+    const p = hostData().getMyReceiptsPage({ limit: 200 }).then((page) => page.receipts);
+    const done = () => { if (inFlight === p) inFlight = null; };
+    p.then(done, done);
+    inFlight = p;
   }
-  return cache.p;
+  return inFlight;
 }
+
+/** DRAFT: the card's line when today's count could not be read. */
+export const COVERED_UNAVAILABLE = "Today's count could not be read right now.";
 
 export interface UsageLine { label: string; text: string }
 
@@ -53,22 +62,32 @@ export function usageLines(
   return out;
 }
 
-export type MandateUsage = { state: 'loading' } | { state: 'none' } | { state: 'ok'; lines: UsageLine[] };
+export type MandateUsage = { state: 'loading' } | { state: 'unavailable' } | { state: 'none' } | { state: 'ok'; lines: UsageLine[] };
 
-/** Today's usage of one mandate. `loading` until the tickets are read. */
+/**
+ * Today's usage of one mandate. `loading` until the tickets are first read; read again every {@link USAGE_REFRESH_MS} while the card is
+ * shown and when the tab comes back, so a count never stays at what it was when the card opened. A failed read says `unavailable`
+ * (the card shows no count), never an old or an empty one.
+ */
 export function useMandateUsage(
   authorizationId: string,
   bounds: Record<string, string | number> | undefined,
   profile: AgentProfile | null | undefined,
 ): MandateUsage {
-  const [receipt, setReceipt] = useState<ExecutionReceipt | null | undefined>(undefined);
-  useEffect(() => {
-    let live = true;
-    setReceipt(undefined);
-    void recentTickets().then((rs) => { if (live) setReceipt(newestToday(rs, authorizationId, Date.now())); });
-    return () => { live = false; };
-  }, [authorizationId]);
+  const [receipt, setReceipt] = useState<ExecutionReceipt | null | undefined | 'failed'>(undefined);
+  const live = useRef(true);
+  const current = useRef(authorizationId);
+  current.current = authorizationId;
+  useEffect(() => { live.current = true; setReceipt(undefined); return () => { live.current = false; }; }, [authorizationId]);
+  useVisiblePolling(() => {
+    const id = authorizationId;
+    recentTickets().then(
+      (rs) => { if (live.current && current.current === id) setReceipt(newestToday(rs, id, Date.now())); },
+      () => { if (live.current && current.current === id) setReceipt('failed'); },
+    );
+  }, USAGE_REFRESH_MS, authorizationId);
   if (receipt === undefined) return { state: 'loading' };
+  if (receipt === 'failed') return { state: 'unavailable' };
   if (receipt === null) return { state: 'none' };
   const lines = usageLines(receipt, bounds, profile);
   return lines.length ? { state: 'ok', lines } : { state: 'none' };

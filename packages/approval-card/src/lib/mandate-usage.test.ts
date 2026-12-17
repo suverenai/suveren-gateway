@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { newestToday, usageLines } from './mandate-usage';
+import { newestToday, usageLines, recentTickets } from './mandate-usage';
+import { configureApprovalHost } from '../host';
 import type { ExecutionReceipt } from '../types';
 
 const NOW = new Date('2026-10-22T12:00:00').getTime();
@@ -41,5 +42,27 @@ describe('Covered by — usage from the newest ticket today', () => {
     expect(usageLines(r, { post_daily_max: 2, post_weekly_max: 3 }, profile)).toEqual([
       { label: 'today', text: '1 of 2' }, { label: 'this week', text: '3 of 3' }, { label: 'this month', text: '4 calls' },
     ]);
+  });
+});
+
+describe('Covered by — the count is read afresh, never kept', () => {
+  const host = (read: () => Promise<{ receipts: ExecutionReceipt[] }>) =>
+    configureApprovalHost({ data: { getMyReceiptsPage: read } } as never);
+  it('reads again for every later card (an approval in between shows up), and shares only a read still in flight', async () => {
+    let calls = 0;
+    host(async () => ({ receipts: [ticket({ at: '2026-10-22T10:00:00', count: ++calls })] }));
+    const [a, b] = await Promise.all([recentTickets(), recentTickets()]);
+    expect(calls).toBe(1);                         // two cards at once: one read
+    expect(a).toBe(b);
+    const later = await recentTickets();           // a card shown after an approval: a new read
+    expect(calls).toBe(2);
+    expect(later[0].cumulativeState.daily.count).toBe(2);
+  });
+  it('a failed read fails visibly and is not remembered', async () => {
+    let fail = true;
+    host(async () => { if (fail) throw new Error('down'); return { receipts: [] }; });
+    await expect(recentTickets()).rejects.toThrow('down');
+    fail = false;
+    await expect(recentTickets()).resolves.toEqual([]);
   });
 });
