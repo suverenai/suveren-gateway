@@ -35,7 +35,7 @@
  *
  * Registry value names = JSON file keys (PascalCase, matching what an IT
  * admin would see in either place): AsUrl, CaFile, PinTls, Proxy, NoProxy,
- * Simulation, InstallMethod, Team, ConnectorsDir.
+ * Simulation, InstallMethod, Team, ConnectorsDir, ConnectorFingerprints.
  *
  * `Team` (work-plan "Added 2026-10-11 — an account is Personal OR in one
  * team", WS4) binds a managed gateway to one team id (not name — names are
@@ -50,12 +50,12 @@
  * `apps/control-plane/src/lib/policy.ts`. Keep all three in step.
  */
 
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, resolve } from 'node:path';
+import { closeSync, existsSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, resolve } from 'node:path';
 
 import { spawnSync } from 'node:child_process';
 
-export type PolicyKey = 'asUrl' | 'caFile' | 'pinTls' | 'proxy' | 'noProxy' | 'simulation' | 'installMethod' | 'team' | 'appOrigin' | 'connectorsDir';
+export type PolicyKey = 'asUrl' | 'caFile' | 'pinTls' | 'proxy' | 'noProxy' | 'simulation' | 'installMethod' | 'team' | 'appOrigin' | 'connectorsDir' | 'connectorFingerprints';
 
 export interface GatewayPolicy {
   asUrl?: string;
@@ -71,6 +71,8 @@ export interface GatewayPolicy {
   appOrigin?: string;
   /** The folder IT put company connectors in (absolute path, as IT wrote it). Policy only. */
   connectorsDir?: string;
+  /** What IT recorded as the fingerprint of each company connector's program (G1). Machine-wide policy only. */
+  connectorFingerprints?: ConnectorFingerprintsPolicy;
 }
 
 export interface ResolvedPolicy {
@@ -80,7 +82,7 @@ export interface ResolvedPolicy {
   locked: Set<PolicyKey>;
 }
 
-const POLICY_KEYS = ['AsUrl', 'CaFile', 'PinTls', 'Proxy', 'NoProxy', 'Simulation', 'InstallMethod', 'Team', 'AppOrigin', 'ConnectorsDir'] as const;
+const POLICY_KEYS = ['AsUrl', 'CaFile', 'PinTls', 'Proxy', 'NoProxy', 'Simulation', 'InstallMethod', 'Team', 'AppOrigin', 'ConnectorsDir', 'ConnectorFingerprints'] as const;
 
 /** The documented production path, relative to the hive — never changes for
  *  a real install. The test switch `SUVEREN_POLICY_REGISTRY_KEY` (ignored
@@ -173,6 +175,44 @@ function validateConnectorsDir(candidate: string): { ok: boolean; path?: string;
   return { ok: true, path: resolve(trimmed) };
 }
 
+/** The recorded fingerprints, or why the value cannot be used. A bad value never stops the gateway (every other key's bad
+ *  value does): it refuses every company connector instead, and says why. */
+export type ConnectorFingerprintsPolicy =
+  | { ok: true; byId: Map<string, string> }
+  | { ok: false; error: string };
+
+/** One fingerprint as the program-fingerprint algorithm writes it: `v1:sha256:` and 64 lowercase hex digits. */
+const FINGERPRINT_RE = /^v1:sha256:[0-9a-f]{64}$/;
+const CONNECTOR_ID_RE = /^[a-z][a-z0-9-]{1,39}$/;
+
+/**
+ * ConnectorFingerprints: one text, `<id>=v1:sha256:<hex>; <id>=v1:sha256:<hex>`. Entries are separated by `;`, spaces around
+ * an entry are ignored. Nothing else is tolerated: an empty entry, a repeated id, an upper-case digit, a version other than
+ * v1 and a value that is not text are all "malformed", and the caller refuses every company connector. Never throws.
+ */
+export function parseConnectorFingerprints(value: unknown): ConnectorFingerprintsPolicy {
+  if (typeof value !== 'string') return { ok: false, error: 'the value must be text: <id>=v1:sha256:<64 hex digits>; <id>=...' };
+  if (value.trim() === '') return { ok: false, error: 'the value is empty' };
+  const byId = new Map<string, string>();
+  for (const part of value.split(';')) {
+    const entry = part.trim();
+    if (entry === '') return { ok: false, error: 'it has an empty entry (a doubled or trailing ";")' };
+    const eq = entry.indexOf('=');
+    if (eq < 0) return { ok: false, error: `"${entry.slice(0, 60)}" is not <id>=<fingerprint>` };
+    const id = entry.slice(0, eq);
+    const fingerprint = entry.slice(eq + 1);
+    if (!CONNECTOR_ID_RE.test(id)) return { ok: false, error: `"${id.slice(0, 60)}" is not a connector id (2 to 40 lowercase letters, digits or dashes, starting with a letter)` };
+    if (!FINGERPRINT_RE.test(fingerprint)) {
+      return { ok: false, error: /^v[0-9]+:/.test(fingerprint) && !fingerprint.startsWith('v1:')
+        ? `the fingerprint of "${id}" has a version this gateway does not read`
+        : `the fingerprint of "${id}" is not v1:sha256: followed by 64 lowercase hex digits` };
+    }
+    if (byId.has(id)) return { ok: false, error: `"${id}" is listed twice` };
+    byId.set(id, fingerprint);
+  }
+  return { ok: true, byId };
+}
+
 /** Same rule as proxy-env.ts's companion in config.mjs's validateProxyUrl:
  *  http:// or https:// only. */
 function validateProxyUrl(candidate: string): { ok: boolean; url?: string; error?: string } {
@@ -243,7 +283,12 @@ export function parseRegQueryOutput(stdout: string): RawPolicy {
 interface SourcedRaw {
   values: RawPolicy;
   source: string;
+  userScope?: boolean;
 }
+
+/** Keys that name or vouch for a program the gateway runs: only machine-wide policy (HKLM, the system file) may set them.
+ *  HKCU is the signed-in person's own hive, so a value there is ignored. */
+const MACHINE_WIDE_ONLY = ['ConnectorsDir', 'ConnectorFingerprints'] as const;
 
 // ─── Where IT's policy lives, and the test switches ─────────────────────
 //
@@ -262,6 +307,8 @@ interface SourceRead {
   source: string;
   /** The key or file exists at all — even empty, it is IT's. */
   present: boolean;
+  /** The person's own registry hive (HKCU): they can write it, so the keys in MACHINE_WIDE_ONLY are not read from it. */
+  userScope?: boolean;
 }
 
 let systemLocationsForTests: { file?: string; registryBaseKey?: string; systemRoot?: string } | null = null;
@@ -519,6 +566,65 @@ function readRegistryKey(path: string): SourceRead {
   }
 }
 
+/** Owners that are IT's on Windows: Administrators, SYSTEM, TrustedInstaller (SDDL alias or SID). Same list as company-connectors.ts. */
+const POLICY_FILE_OWNERS = new Set([
+  'BA', 'SY', 'S-1-5-32-544', 'S-1-5-18',
+  'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',
+]);
+
+/** Whether the owner in an SDDL string (`O:BAG:SYD:...`) is one of IT's. */
+export function policyFileOwnerIsTrusted(sddl: string): boolean {
+  const owner = /^O:(.*?)(?=G:|D:|S:|$)/.exec(sddl.trim())?.[1]?.trim();
+  return owner !== undefined && owner !== '' && POLICY_FILE_OWNERS.has(owner.toUpperCase());
+}
+
+/**
+ * Windows only. Why the policy file under ProgramData cannot count as IT's, or null when it can. A standard user can create
+ * files in ProgramData, so the file counts only if it AND its folder are owned by Administrators, SYSTEM or TrustedInstaller
+ * (the owner read from the security descriptor by PowerShell, as company-connectors.ts does), and this user cannot change
+ * either: real attempts to open the file for writing and to create a file in its folder. Throws when the owner cannot be read
+ * (fail closed, like an unreadable registry key). Not verified on a managed Windows laptop.
+ */
+function windowsPolicyFileUntrustedReason(path: string): string | null {
+  const dir = dirname(path);
+  const root = windowsSystemRoot();
+  const exe = `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+  const script =
+    "$ErrorActionPreference='Stop'; Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1'); " +
+    "foreach ($x in ($env:SUVEREN_POLICY_PATHS -split '\\|')) { (Microsoft.PowerShell.Security\\Get-Acl -LiteralPath $x).Sddl }";
+  const r = spawnSync(exe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000,
+    env: { ...powerShellEnv(root, ''), SUVEREN_POLICY_PATHS: `${path}|${dir}` },
+  });
+  const lines = String(r.stdout || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (r.error || r.status !== 0 || lines.length !== 2) {
+    throw new Error(`Could not check who owns the policy file ${path} (${r.error ? r.error.message : `exit ${r.status ?? r.signal}: ${String(r.stderr || '').trim().slice(0, 200)}`}), so IT's settings cannot be checked. The gateway stops here rather than run without them.`);
+  }
+  if (!policyFileOwnerIsTrusted(lines[0])) return 'the file is not owned by Administrators or SYSTEM, so a person using this computer could have made it';
+  if (!policyFileOwnerIsTrusted(lines[1])) return `its folder ${dir} is not owned by Administrators or SYSTEM`;
+  try { closeSync(openSync(path, 'r+')); return 'the user running the gateway can change the file'; } catch { /* cannot write: good */ }
+  const probe = `${dir}\\.suveren-write-probe-${process.pid}-${Date.now()}`;
+  try { writeFileSync(probe, '', { flag: 'wx' }); try { unlinkSync(probe); } catch { /* stray empty file */ } return `the user running the gateway can create files in ${dir}`; } catch { /* cannot create: good */ }
+  return null;
+}
+
+let policyFileTrustForTests: ((path: string) => string | null) | null = null;
+/** Test-only: replace the Windows owner/ACL check of the policy file. */
+export function _setPolicyFileTrustForTests(check: ((path: string) => string | null) | null): void { policyFileTrustForTests = check; }
+
+/** IT's policy file at its system place. On Windows it counts only if it passes windowsPolicyFileUntrustedReason; if not, it is ignored whole, with a line on stderr. */
+function readSystemPolicyFile(path: string): SourceRead {
+  if (process.platform === 'win32' && existsSync(path)) {
+    const reason = (policyFileTrustForTests ?? windowsPolicyFileUntrustedReason)(path);
+    if (reason) {
+      process.stderr.write(`Suveren gateway: the policy file ${path} is ignored, every key in it: ${reason}.\n`);
+      return { values: {}, source: `the policy file (${path})`, present: false };
+    }
+  }
+  return readPolicyFileAt(path);
+}
+export const _readSystemPolicyFileForTests = readSystemPolicyFile;
+
 /** Throws (fail closed, audibly) when the file exists but is not valid JSON,
  *  or when it cannot be checked at all (say, a folder on the way that this
  *  account may not enter). Only "no such file" (ENOENT) is the normal "no
@@ -551,8 +657,8 @@ function readSystemSources(): SourceRead[] {
   const baseKey = systemLocationsForTests?.registryBaseKey ?? DEFAULT_REGISTRY_BASE_KEY;
   return [
     readRegistryKey(`HKLM\\${baseKey}`),
-    readRegistryKey(`HKCU\\${baseKey}`),
-    readPolicyFileAt(systemPolicyFilePath()),
+    { ...readRegistryKey(`HKCU\\${baseKey}`), userScope: true },
+    readSystemPolicyFile(systemPolicyFilePath()),
   ];
 }
 
@@ -569,7 +675,7 @@ function readSwitchedSources(): SourceRead[] {
   const none = (hive: string): SourceRead => ({ values: {}, source: `the registry policy (${registryKeyPath(hive as 'HKLM' | 'HKCU')})`, present: false });
   return [
     registryOff ? none('HKLM') : readRegistryKey(registryKeyPath('HKLM')),
-    registryOff ? none('HKCU') : readRegistryKey(registryKeyPath('HKCU')),
+    { ...(registryOff ? none('HKCU') : readRegistryKey(registryKeyPath('HKCU'))), userScope: true },
     readPolicyFileAt(policyFilePath()),
   ];
 }
@@ -583,8 +689,13 @@ function mergeBySource(entries: SourcedRaw[]): { merged: RawPolicy; sourceOf: Pa
   const merged: RawPolicy = {};
   const sourceOf: Partial<Record<RawPolicyKey, string>> = {};
   for (const key of POLICY_KEYS) {
+    const machineOnly = (MACHINE_WIDE_ONLY as readonly string[]).includes(key);
     for (const entry of entries) {
       if (Object.prototype.hasOwnProperty.call(entry.values, key) && entry.values[key] !== undefined) {
+        if (machineOnly && entry.userScope) {
+          process.stderr.write(`Suveren gateway: ${key} in ${entry.source} is ignored. Only machine-wide policy (HKLM or the system policy file) may set it.\n`);
+          continue;
+        }
         merged[key] = entry.values[key];
         sourceOf[key] = entry.source;
         break;
@@ -593,6 +704,9 @@ function mergeBySource(entries: SourcedRaw[]): { merged: RawPolicy; sourceOf: Pa
   }
   return { merged, sourceOf };
 }
+
+/** Test-only: the merge on its own, so a test can feed it an HKCU entry (no registry on this platform). */
+export const _mergeBySourceForTests = mergeBySource;
 
 let cached: ResolvedPolicy | null = null;
 
@@ -627,7 +741,7 @@ export function readPolicy(): ResolvedPolicy {
   const { merged, sourceOf } = mergeBySource(entries);
   // ConnectorsDir names a folder whose programs the gateway runs: only IT's own policy places may set it, never the test
   // switches (SUVEREN_POLICY_FILE and the like), which the person's environment can reach.
-  if (!itPolicyPresent && testSwitchesSet()) delete merged.ConnectorsDir;
+  if (!itPolicyPresent && testSwitchesSet()) { delete merged.ConnectorsDir; delete merged.ConnectorFingerprints; }
 
   const policy: GatewayPolicy = {};
   const locked = new Set<PolicyKey>();
@@ -720,6 +834,13 @@ export function readPolicy(): ResolvedPolicy {
     }
     policy.connectorsDir = v.path;
     locked.add('connectorsDir');
+  }
+
+  // Outside the checks above on purpose: a bad value is not thrown, it refuses every company connector (see
+  // parseConnectorFingerprints), so the gateway still starts.
+  if (merged.ConnectorFingerprints !== undefined) {
+    policy.connectorFingerprints = parseConnectorFingerprints(merged.ConnectorFingerprints);
+    locked.add('connectorFingerprints');
   }
 
   if (merged.AppOrigin !== undefined) {

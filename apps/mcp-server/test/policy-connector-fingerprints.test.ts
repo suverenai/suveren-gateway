@@ -1,0 +1,183 @@
+/**
+ * `ConnectorFingerprints` (what IT recorded as each company connector's program fingerprint) and the rule it shares with
+ * `ConnectorsDir`: both come from machine-wide policy only, never from HKCU (the person's own hive) and never from the test
+ * switches. All three copies of the policy reader agree, and a bad value never stops the gateway.
+ */
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import * as mcpServer from '../src/lib/policy';
+import * as controlPlane from '../../control-plane/src/lib/policy';
+// @ts-expect-error plain-ESM reader with its own type file
+import * as cli from '../../../bundle/lib/policy.mjs';
+
+const dirs: string[] = [];
+const saved = { ...process.env };
+const HEX_A = 'a'.repeat(64);
+const HEX_B = 'b'.repeat(64);
+const FP_A = `v1:sha256:${HEX_A}`;
+const FP_B = `v1:sha256:${HEX_B}`;
+
+function policyFile(contents: unknown): string {
+  const dir = mkdtempSync(join(tmpdir(), 'policy-fingerprints-'));
+  dirs.push(dir);
+  const path = join(dir, 'policy.json');
+  writeFileSync(path, JSON.stringify(contents), 'utf8');
+  return path;
+}
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+  Object.assign(process.env, saved);
+  for (const m of [mcpServer, controlPlane, cli]) m._setSystemPolicyLocationsForTests(null);
+  mcpServer._resetPolicyCacheForTests();
+  controlPlane._resetPolicyCacheForTests();
+  cli._resetPolicyCacheForTests?.();
+  vi.restoreAllMocks();
+});
+
+const readers = [['mcp-server', mcpServer], ['control-plane', controlPlane], ['CLI and server.js (bundle/lib/policy.mjs)', cli]] as const;
+
+function itPolicy(m: { _setSystemPolicyLocationsForTests: (l: { file: string } | null) => void; _resetPolicyCacheForTests: () => void }, contents: unknown): void {
+  m._setSystemPolicyLocationsForTests({ file: policyFile(contents) });
+  m._resetPolicyCacheForTests();
+}
+
+describe.each(readers)('%s reads ConnectorFingerprints', (_name, m) => {
+  it('as IT\'s policy, and locks it', () => {
+    itPolicy(m, { ConnectorFingerprints: `acme-erp=${FP_A}; acme-crm=${FP_B}` });
+    const r = m.readPolicy();
+    expect([...r.locked]).toContain('connectorFingerprints');
+    const f = r.policy.connectorFingerprints;
+    expect(f.ok).toBe(true);
+    expect(f.byId.get('acme-erp')).toBe(FP_A);
+    expect(f.byId.get('acme-crm')).toBe(FP_B);
+  });
+
+  it.each([
+    ['empty', ''],
+    ['no equals sign', 'acme-erp'],
+    ['upper-case digits', `acme-erp=v1:sha256:${'A'.repeat(64)}`],
+    ['too short', `acme-erp=v1:sha256:${'a'.repeat(63)}`],
+    ['too long', `acme-erp=v1:sha256:${'a'.repeat(65)}`],
+    ['unknown version', `acme-erp=v2:sha256:${HEX_A}`],
+    ['no prefix', `acme-erp=${HEX_A}`],
+    ['space inside', `acme-erp=v1:sha256: ${HEX_A}`],
+    ['same id twice', `acme-erp=${FP_A}; acme-erp=${FP_B}`],
+    ['trailing separator', `acme-erp=${FP_A};`],
+    ['doubled separator', `acme-erp=${FP_A};; acme-crm=${FP_B}`],
+    ['not an id', `Acme_ERP=${FP_A}`],
+    ['a number', 7],
+  ])('a malformed value (%s) does not stop the gateway: it is recorded as not usable', (_what, value) => {
+    itPolicy(m, { ConnectorFingerprints: value, Simulation: false });
+    const r = m.readPolicy();
+    expect(r.policy.connectorFingerprints.ok).toBe(false);
+    expect(typeof r.policy.connectorFingerprints.error).toBe('string');
+    expect([...r.locked]).toContain('simulation'); // the rest of the policy still reads
+  });
+
+  it('spaces around an entry are fine', () => {
+    itPolicy(m, { ConnectorFingerprints: `  acme-erp=${FP_A}  ;  acme-crm=${FP_B}  ` });
+    expect(m.readPolicy().policy.connectorFingerprints.ok).toBe(true);
+  });
+
+  it('is not taken from the test switches (SUVEREN_POLICY_FILE)', () => {
+    process.env.SUVEREN_POLICY_FILE = policyFile({ ConnectorFingerprints: `acme-erp=${FP_A}`, Simulation: false });
+    m._resetPolicyCacheForTests();
+    const r = m.readPolicy();
+    expect(r.policy.connectorFingerprints).toBeUndefined();
+    expect([...r.locked]).not.toContain('connectorFingerprints');
+    expect([...r.locked]).toContain('simulation');
+  });
+
+  it('is not set by the environment', () => {
+    process.env.SUVEREN_CONNECTOR_FINGERPRINTS = `acme-erp=${FP_A}`;
+    itPolicy(m, { Simulation: false });
+    expect(m.readPolicy().policy.connectorFingerprints).toBeUndefined();
+  });
+
+  it('ConnectorsDir and ConnectorFingerprints are ignored from HKCU, read from HKLM and the file', () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const values = { ConnectorsDir: '/hkcu/dir', ConnectorFingerprints: `acme-erp=${FP_A}`, Team: 't1' };
+    const hkcu = { values, source: 'HKCU', present: true, userScope: true };
+    const file = { values: { Team: 't2' }, source: 'file', present: true };
+    const a = m._mergeBySourceForTests([hkcu, file]);
+    expect(a.merged.ConnectorsDir).toBeUndefined();
+    expect(a.merged.ConnectorFingerprints).toBeUndefined();
+    expect(a.merged.Team).toBe('t1'); // other keys keep their HKCU place in the order
+    const hklm = { values: { ConnectorsDir: '/hklm/dir', ConnectorFingerprints: `acme-erp=${FP_B}` }, source: 'HKLM', present: true };
+    const b = m._mergeBySourceForTests([hklm, hkcu, file]);
+    expect(b.merged.ConnectorsDir).toBe('/hklm/dir');
+    expect(b.merged.ConnectorFingerprints).toBe(`acme-erp=${FP_B}`);
+    // a machine-wide value lower in the order still wins over an HKCU one above it
+    const c = m._mergeBySourceForTests([hkcu, { values: { ConnectorsDir: '/file/dir' }, source: 'file', present: true }]);
+    expect(c.merged.ConnectorsDir).toBe('/file/dir');
+  });
+});
+
+describe('parseConnectorFingerprints', () => {
+  it('gives the same answer in all three readers', () => {
+    const inputs = [`a-b=${FP_A}`, `a-b=${FP_A}; c-d=${FP_B}`, '', 'x', `a-b=v2:sha256:${HEX_A}`, `a-b=${FP_A}; a-b=${FP_A}`];
+    for (const v of inputs) {
+      const answers = [mcpServer, controlPlane, cli].map((m) => {
+        const r = m.parseConnectorFingerprints(v);
+        return r.ok ? { ok: true, entries: [...r.byId.entries()] } : { ok: false, error: r.error };
+      });
+      expect(answers[1]).toEqual(answers[0]);
+      expect(answers[2]).toEqual(answers[0]);
+    }
+  });
+
+  it('names an unknown version', () => {
+    const r = mcpServer.parseConnectorFingerprints(`acme-erp=v2:sha256:${HEX_A}`);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/version this gateway does not read/);
+  });
+});
+
+describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
+  const withPlatform = <T,>(platform: string, fn: () => T): T => {
+    const original = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: platform });
+    try { return fn(); } finally { Object.defineProperty(process, 'platform', original); m._setPolicyFileTrustForTests(null); }
+  };
+
+  it('counts only if its owner and access check passes; otherwise the whole file is ignored, with a line on stderr', () => {
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const path = policyFile({ Team: 't1', ConnectorsDir: '/x', ConnectorFingerprints: `a-b=${FP_A}` });
+    m._setPolicyFileTrustForTests(() => 'the file is not owned by Administrators or SYSTEM, so a person using this computer could have made it');
+    const ignored = withPlatform('win32', () => m._readSystemPolicyFileForTests(path));
+    expect(ignored.present).toBe(false);
+    expect(ignored.values).toEqual({});
+    expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/is ignored, every key in it: the file is not owned/);
+    m._setPolicyFileTrustForTests(() => null);
+    const trusted = withPlatform('win32', () => m._readSystemPolicyFileForTests(path));
+    expect(trusted.present).toBe(true);
+    expect(trusted.values.Team).toBe('t1');
+    expect(trusted.values.ConnectorsDir).toBe('/x'); // a trusted file is machine-wide
+  });
+
+  it('an untrusted file that is not even JSON does not stop the gateway; a trusted one still does', () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const dir = mkdtempSync(join(tmpdir(), 'policy-garbage-'));
+    dirs.push(dir);
+    const path = join(dir, 'policy.json');
+    writeFileSync(path, 'not json', 'utf8');
+    m._setPolicyFileTrustForTests(() => 'not owned');
+    expect(withPlatform('win32', () => m._readSystemPolicyFileForTests(path)).present).toBe(false);
+    m._setPolicyFileTrustForTests(() => null);
+    expect(() => withPlatform('win32', () => m._readSystemPolicyFileForTests(path))).toThrow(/Could not parse policy file/);
+  });
+
+  it('is not checked off Windows (root owns it there by the file system, and the existing rules apply)', () => {
+    const path = policyFile({ Team: 't1' });
+    m._setPolicyFileTrustForTests(() => { throw new Error('must not run'); });
+    expect(withPlatform('linux', () => m._readSystemPolicyFileForTests(path)).values.Team).toBe('t1');
+  });
+
+  it('the owner in an SDDL string: Administrators, SYSTEM and TrustedInstaller are IT; anyone else is not', () => {
+    for (const ok of ['O:BAG:SYD:(A;;FA;;;SY)', 'O:SYG:SY', 'O:S-1-5-32-544G:SY', 'O:S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464D:']) expect(m.policyFileOwnerIsTrusted(ok), ok).toBe(true);
+    for (const bad of ['O:S-1-5-21-111-222-333-1001G:SY', 'O:BUG:SY', 'O:CO', 'D:(A;;FA;;;BA)', '']) expect(m.policyFileOwnerIsTrusted(bad), bad).toBe(false);
+  });
+});
