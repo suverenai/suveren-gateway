@@ -24,27 +24,35 @@ export class RekeyRetrier {
     private readonly vault: Vault,
     private readonly mcp: McpRekeyClient,
     private readonly now: () => number = Date.now,
-    /** Called with the key the MCP server's stores are now sealed with, when a move has finished and the vault holds a session. */
-    private readonly onMoved?: (mcpKeyHex: string) => Promise<void>,
+    /** Called when a move has finished: give the MCP server the vault's session and key (read from the vault at that moment). */
+    private readonly onMoved?: () => Promise<void>,
+    /** Called when the vault was locked while that hand-over ran: the MCP server must not keep what it just got. */
+    private readonly onLockedDuringHandOver?: () => Promise<void>,
   ) {}
 
-  private handOverKey: string | null = null;
+  /** Only a flag: the key itself is never kept here, it is read from the vault when the hand-over runs. */
+  private handOverPending = false;
+
+  private async handOver(): Promise<void> {
+    await this.onMoved?.();
+    if (!this.vault.isUnlocked()) await this.onLockedDuringHandOver?.();
+  }
 
   /** One look: if a move is pending and its time has come, try it. Returns true if it tried. */
   async tick(): Promise<boolean> {
-    if (this.handOverKey && this.vault.isUnlocked()) {
-      try { await this.onMoved?.(this.handOverKey); this.handOverKey = null; } catch { /* tried again on the next tick */ }
+    if (this.handOverPending && this.vault.isUnlocked()) {
+      try { await this.handOver(); this.handOverPending = false; } catch { /* tried again on the next tick */ }
       return true;
     }
-    if (!this.vault.isUnlocked()) this.handOverKey = null;
+    if (!this.vault.isUnlocked()) this.handOverPending = false;
     if (!this.vault.isUnlocked() || !this.vault.hasPendingRekey()) { this.failures = 0; this.nextAt = 0; return false; }
     const t = this.now();
     if (t < this.nextAt) return false;
     const r = await this.vault.reconcileRekey(this.mcp, { countFailure: false });
     if (r.outcome === 'done') {
       this.failures = 0; this.nextAt = 0;
-      if (r.mcpKeyHex && this.onMoved) {
-        try { await this.onMoved(r.mcpKeyHex); } catch { this.handOverKey = r.mcpKeyHex; }
+      if (this.onMoved) {
+        try { await this.handOver(); } catch { this.handOverPending = true; }
       }
       return true;
     }

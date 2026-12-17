@@ -57,7 +57,7 @@ describe('the background retry of an unfinished re-key', () => {
     const given: string[] = [];
     let fail = true;
     let t = 1_000_000;
-    const r = new RekeyRetrier(v, client, () => t, async (k) => { if (fail) throw new Error('closed'); given.push(k); });
+    const r = new RekeyRetrier(v, client, () => t, async () => { if (fail) throw new Error('closed'); given.push(v.getVaultKeyHex()); });
     await r.tick();
     expect(given).toEqual([]);                               // move not done: nothing handed over
     up = true; t += RETRY_MAX_MS + 1;
@@ -76,5 +76,30 @@ describe('the background retry of an unfinished re-key', () => {
     const v = await pendingVault(client);
     for (let i = 0; i < 10; i++) await v.reconcileRekey(client, { countFailure: false });
     expect(v.isUnlocked()).toBe(true);
+  });
+
+  it('a vault locked while the hand-over ran: the MCP server is told to drop what it got', async () => {
+    const client: McpRekeyClient = { state: async () => ({ sealedWith: 'old' as const }), rekey: async () => {} };
+    let st: 'old' | 'new' = 'old';
+    client.state = async () => ({ sealedWith: st });
+    client.rekey = async () => { st = 'new'; };
+    const v = await pendingVault({ state: async () => { throw new Error('down'); }, rekey: async () => {} });
+    let dropped = 0;
+    const r = new RekeyRetrier(v, client, () => 1_000_000, async () => { v.clearKey(); }, async () => { dropped += 1; });
+    await r.tick();
+    expect(dropped).toBe(1);
+  });
+
+  it('keeps no copy of the vault key while a hand-over is waiting to be retried', async () => {
+    const down: McpRekeyClient = { state: async () => { throw new Error('down'); }, rekey: async () => {} };
+    const v = await pendingVault(down);
+    const up: McpRekeyClient = { state: async () => ({ sealedWith: 'new' as const }), rekey: async () => {} };
+    const r = new RekeyRetrier(v, up, () => 1_000_000, async () => { throw new Error('closed'); });
+    await r.tick();                                          // the move is done, the hand-over failed and waits
+    expect(v.hasPendingRekey()).toBe(false);
+    const key = v.getVaultKeyHex();
+    const mine = Object.values(r as unknown as Record<string, unknown>).filter(x => typeof x === 'string');
+    expect(mine.some(x => (x as string).includes(key))).toBe(false);
+    expect((r as unknown as { handOverPending: boolean }).handOverPending).toBe(true);
   });
 });
