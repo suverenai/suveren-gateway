@@ -73,6 +73,7 @@ export async function learnAsKey(t: Transport, now: () => number): Promise<AsKey
     if (e instanceof UnreachableError) return { ok: false, code: 'as_unreachable' };
     throw e;
   }
+  if (reply.status === 429) return { ok: false, code: 'as_busy' };
   const key = (reply.body as { publicKey?: unknown } | null)?.publicKey;
   if (reply.status !== 200 || typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key)) return { ok: false, code: 'as_answer_invalid' };
   return proveAsKey(t, key, now);
