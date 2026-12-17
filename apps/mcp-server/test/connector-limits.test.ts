@@ -500,3 +500,33 @@ describe('error answers, over-limit writes, deep structure', () => {
     expect(out.content[out.content.length - 1]!.text).toContain('[Suveren gateway]');
   });
 });
+
+describe('padding between the bracket and the marker', () => {
+  const ZW = '​';
+  it('39 and 500 zero-width characters after the bracket do not hide it', () => {
+    for (const n of [39, 41, 500]) expect(escapeGatewayMarkers(`[${ZW.repeat(n)}Suveren gateway] x`)).toBe(`(${ZW.repeat(n)}Suveren gateway] x`);
+  });
+  it('zero-width characters between the letters do not hide it', () => {
+    expect(escapeGatewayMarkers(`[S${ZW.repeat(60)}uveren gateway]`)).toBe(`(S${ZW.repeat(60)}uveren gateway]`);
+  });
+  it('200 spaces after the bracket in a description do not hide it', () => {
+    const d = sanitizeDescription(`Reads. [${' '.repeat(200)}Suveren: records]`);
+    expect(d).not.toContain('[');
+  });
+  it('only padding up to the cap is treated as a marker; ordinary brackets stay', () => {
+    expect(escapeGatewayMarkers(`[${' '.repeat(5000)}x`)).toBe(`(${' '.repeat(5000)}x`);
+    expect(escapeGatewayMarkers('[1] and [a]')).toBe('[1] and [a]');
+    expect(escapeGatewayMarkers('end [   ')).toBe('end [   ');
+  });
+  it('worst case stays linear: brackets, look-alikes and a mismatch, 8 MB', () => {
+    const unit = '[ ѕуп x'; // bracket, space, look-alike letters, then a mismatch
+    const big = unit.repeat(Math.ceil(8_000_000 / unit.length));
+    const t = Date.now();
+    escapeGatewayMarkers(big);
+    expect(Date.now() - t).toBeLessThan(1000);
+    const pad = ('[' + ZW.repeat(4000)).repeat(2000);
+    const t2 = Date.now();
+    escapeGatewayMarkers(pad);
+    expect(Date.now() - t2).toBeLessThan(1000);
+  });
+});

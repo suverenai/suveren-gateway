@@ -197,15 +197,33 @@ function quickSkip(c: number): boolean {
     (c >= 0xfe00 && c <= 0xfe0f) || c === 0xfeff;
 }
 
+/** Folded form of a non-ASCII code point for the comparison; '' means "skipped". Small cache, cleared when it grows. */
+const FOLD_CACHE = new Map<number, string>();
+function foldedFor(cp: number): string {
+  let f = FOLD_CACHE.get(cp);
+  if (f === undefined) {
+    const ch = String.fromCodePoint(cp);
+    f = FOLD_SKIP.test(ch) ? '' : foldChar(ch);
+    if (FOLD_CACHE.size > 20_000) FOLD_CACHE.clear();
+    FOLD_CACHE.set(cp, f);
+  }
+  return f;
+}
+
+/** The most characters looked at after a bracket. Skipped (invisible, space) characters do not end the scan. */
+const MARKER_SCAN_MAX = 4096;
+
 /**
  * True when the bracket at `text[i]` is followed by "suveren" once invisible characters, spaces,
- * accents and look-alikes are folded. Linear and allocation-free: at most 40 characters are
- * looked at, each compared by code, and the first mismatch ends it. Only a character outside
- * ASCII that is not a common invisible one is folded (normalised), and only for the comparison.
+ * accents and look-alikes are folded away. Skipped characters (spaces, zero-width, ...) do not
+ * count toward any window; the scan ends at the first character that does not fit the marker.
+ * If it meets only skipped characters up to the hard cap, the bracket is treated as a marker
+ * too (a long run of padding is not text anyone reads). Linear: the scanned stretch after one
+ * bracket holds no other bracket (a bracket is a mismatch), so stretches never overlap.
  */
 function markerFollows(text: string, i: number): boolean {
   let k = 0;
-  const end = Math.min(text.length, i + 1 + 40);
+  const end = Math.min(text.length, i + 1 + MARKER_SCAN_MAX);
   for (let j = i + 1; j < end; j++) {
     const c = text.charCodeAt(j);
     if (quickSkip(c)) continue;
@@ -213,10 +231,9 @@ function markerFollows(text: string, i: number): boolean {
       if ((c | 0x20) !== MARKER.charCodeAt(k)) return false;
     } else {
       const cp = text.codePointAt(j)!;
-      const ch = String.fromCodePoint(cp);
       if (cp > 0xffff) j++;
-      if (FOLD_SKIP.test(ch)) continue;
-      const f = foldChar(ch);
+      const f = foldedFor(cp);
+      if (f === '') continue;
       for (let m = 0; m < f.length; m++) {
         if (f.charCodeAt(m) !== MARKER.charCodeAt(k)) return false;
         if (++k === MARKER.length) return true;
@@ -225,7 +242,8 @@ function markerFollows(text: string, i: number): boolean {
     }
     if (++k === MARKER.length) return true;
   }
-  return false;
+  // Only skipped characters up to the cap: treat as a marker. The end of the text is not the cap.
+  return end === i + 1 + MARKER_SCAN_MAX && k === 0;
 }
 
 function isOpener(c: number): boolean {
