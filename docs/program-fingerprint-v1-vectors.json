@@ -425,6 +425,79 @@
     "F d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35 __MACOSX2/x"
    ],
    "fingerprint": "v1:sha256:0348ddea3f195fdc02878bbf493a3211452a1341418ac0a14cca23fa14d3b677"
+  },
+  {
+   "name": "system-file-name-on-a-folder-counts",
+   "description": "only plain files with these names are left out: a folder named .DS_Store counts, and so does what is in it",
+   "entries": [
+    {
+     "path": "manifest.json",
+     "type": "file",
+     "contentBase64": "e30K"
+    },
+    {
+     "path": ".DS_Store/x",
+     "type": "file",
+     "contentBase64": "eA=="
+    }
+   ],
+   "lines": [
+    "F 2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881 .DS_Store/x",
+    "F ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356 manifest.json"
+   ],
+   "fingerprint": "v1:sha256:5b1b318fd0f46a9ef517a61859cdfdfe4f9c65a1386d40d21307c04c250f606e"
+  },
+  {
+   "name": "refused-link-absolute-target",
+   "description": "a link whose target is an absolute path refuses the folder",
+   "refused": true,
+   "entries": [
+    {
+     "path": "manifest.json",
+     "type": "file",
+     "contentBase64": "e30K"
+    },
+    {
+     "path": "link",
+     "type": "link",
+     "target": "/etc/hosts"
+    }
+   ]
+  },
+  {
+   "name": "refused-link-backslash-target",
+   "description": "a link whose target has a backslash refuses the folder",
+   "refused": true,
+   "entries": [
+    {
+     "path": "manifest.json",
+     "type": "file",
+     "contentBase64": "e30K"
+    },
+    {
+     "path": "link",
+     "type": "link",
+     "target": "data\\x.txt"
+    }
+   ]
+  },
+  {
+   "name": "refused-name-not-utf8",
+   "description": "a name that is not valid UTF-8 refuses the folder (the name is given as bytes, base64; a file system that cannot hold such a name cannot test it)",
+   "refused": true,
+   "posixOnly": true,
+   "entries": [
+    {
+     "path": "manifest.json",
+     "type": "file",
+     "contentBase64": "e30K"
+    },
+    {
+     "pathBase64": "YmFk/w==",
+     "type": "file",
+     "contentBase64": "MQ=="
+    }
+   ]
   }
  ]
 }

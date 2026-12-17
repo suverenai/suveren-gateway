@@ -6,8 +6,9 @@
  * Algorithm v1. The kit (and any other tool) must compute exactly this; docs/program-fingerprint-v1-vectors.json holds
  * test vectors, and apps/mcp-server/test/program-fingerprint.test.ts runs them.
  *
- *  0. Left out entirely, at any depth, because the operating system adds them and nothing loads them as code: files named
- *     `.DS_Store`, `Thumbs.db` and `desktop.ini`, and any folder named `__MACOSX` with everything in it.
+ *  0. Left out entirely, at any depth, because the operating system adds them and nothing loads them as code: plain FILES
+ *     named `.DS_Store`, `Thumbs.db` and `desktop.ini` (a folder or link with one of those names is not left out, and what
+ *     is in such a folder counts), and any folder named `__MACOSX` with everything in it.
  *  1. Walk the folder without following links. Look at files and links only. Folders give no line (an empty folder
  *     changes nothing, so packaging that drops empty folders cannot change the value). File mode and times are left out,
  *     so macOS, Linux and Windows agree.
@@ -45,10 +46,26 @@ export const FINGERPRINT_BYTES_LIMIT = 1024 * 2 ** 20;
 
 const SYSTEM_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
 
-/** Whether a relative path (`/` separators) is one of the files the operating system adds (step 0 of the algorithm). */
-export function isSystemFilePath(path: string): boolean {
-  const parts = path.split('/');
-  return parts.includes('__MACOSX') || SYSTEM_FILES.has(parts[parts.length - 1]);
+/** Whether a relative path (`/` separators) is inside a folder named `__MACOSX` (step 0 of the algorithm). */
+export function inSystemFolder(path: string): boolean {
+  return path.split('/').includes('__MACOSX');
+}
+
+/** Whether a name is one of the files the operating system adds. Only plain files are left out, never a folder or a link. */
+export function isSystemFileName(name: string): boolean {
+  return SYSTEM_FILES.has(name);
+}
+
+/** Whether an entry of this kind at this relative path is left out (step 0): anything inside `__MACOSX`, and a plain file with a system file name. */
+export function isSystemEntry(path: string, kind: 'F' | 'L' | 'D'): boolean {
+  if (inSystemFolder(path)) return true;
+  return kind === 'F' && SYSTEM_FILES.has(path.split('/').pop()!);
+}
+
+/** Why a link target cannot be held (it is not the same on another computer), or null. */
+export function linkTargetRefusal(path: string, target: string): string | null {
+  if (/^([\\/]|[A-Za-z]:)/.test(target) || target.includes('\\')) return `the link "${path}" points to an absolute or backslash path, which is not the same on another computer. Use a relative link with "/" or no link`;
+  return null;
 }
 
 export type FingerprintResult = { ok: true; fingerprint: string; entries: number } | { ok: false; reason: string };
@@ -58,6 +75,8 @@ export interface FingerprintEntry {
   kind: 'F' | 'L' | 'D';
   /** SHA-256 of the file's bytes (F) or of the link's target text (L), lowercase hex. Not read for D. */
   hash: string;
+  /** For L: the target text as stored, so the pure function can refuse a target that is absolute or has a backslash. */
+  target?: string;
   /** Relative path, `/` separators. */
   path: string;
 }
@@ -68,8 +87,9 @@ export function fingerprintFromEntries(entries: readonly FingerprintEntry[]): Fi
   const seen = new Set<string>();
   const folded = new Map<string, string>();
   for (const e of entries) {
-    if (isSystemFilePath(e.path)) continue;
     if (e.kind !== 'F' && e.kind !== 'L' && e.kind !== 'D') return { ok: false, reason: `unknown entry kind "${String(e.kind)}"` };
+    if (isSystemEntry(e.path, e.kind)) continue;
+    if (e.kind === 'L' && e.target !== undefined) { const t = linkTargetRefusal(e.path, e.target); if (t) return { ok: false, reason: t }; }
     if (e.kind !== 'D' && !/^[0-9a-f]{64}$/.test(e.hash)) return { ok: false, reason: `the hash of "${e.path}" is not 64 lowercase hex digits` };
     const bad = pathRefusal(e.path);
     if (bad) return { ok: false, reason: bad };
@@ -131,14 +151,16 @@ export async function fingerprintFolder(folder: string): Promise<FingerprintResu
       if (!Buffer.from(name, 'utf8').equals(nameBytes)) return `a name in "${rel === '' ? '.' : rel}" is not valid Unicode (UTF-8), which the fingerprint cannot hold`;
       if (++seen > FINGERPRINT_ENTRY_LIMIT) return `the folder holds more than ${FINGERPRINT_ENTRY_LIMIT} entries, which is too many to fingerprint`;
       const relPath = rel === '' ? name : `${rel}/${name}`;
-      if (isSystemFilePath(relPath)) continue;
+      if (inSystemFolder(relPath)) continue;
       const full = join(dir, name);
       let st;
       try { st = await lstat(full); } catch (e) { return `cannot read "${relPath}": ${(e as Error).message}`; }
+      if (st.isFile() && isSystemFileName(name)) continue;
       if (st.isSymbolicLink()) {
         let target: string;
         try { target = await readlink(full); } catch (e) { return `cannot read the link "${relPath}": ${(e as Error).message}`; }
-        if (/^([\\/]|[A-Za-z]:)/.test(target) || target.includes('\\')) return `the link "${relPath}" points to an absolute or backslash path, which is not the same on another computer. Use a relative link with "/" or no link`;
+        const badTarget = linkTargetRefusal(relPath, target);
+        if (badTarget) return badTarget;
         entries.push({ kind: 'L', hash: createHash('sha256').update(target, 'utf8').digest('hex'), path: relPath });
       } else if (st.isDirectory()) {
         const bad = pathRefusal(relPath);

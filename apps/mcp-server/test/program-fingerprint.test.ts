@@ -12,7 +12,7 @@ import { fingerprintFolder, fingerprintFromEntries, policyValueFor, type Fingerp
 
 const here = dirname(fileURLToPath(import.meta.url));
 const vectors = JSON.parse(readFileSync(join(here, '..', '..', '..', 'docs', 'program-fingerprint-v1-vectors.json'), 'utf8')) as {
-  vectors: Array<{ name: string; entries: Array<{ path: string; type: 'file' | 'dir' | 'link'; contentBase64?: string; target?: string }>; fingerprint?: string; lines?: string[]; refused?: boolean; posixOnly?: boolean }>;
+  vectors: Array<{ name: string; entries: Array<{ path?: string; pathBase64?: string; type: 'file' | 'dir' | 'link'; contentBase64?: string; target?: string }>; fingerprint?: string; lines?: string[]; refused?: boolean; posixOnly?: boolean }>;
 };
 
 const dirs: string[] = [];
@@ -20,18 +20,20 @@ afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, f
 function tmp(): string { const d = mkdtempSync(join(tmpdir(), 'fingerprint-')); dirs.push(d); return d; }
 const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 
+const hasByteName = (v: (typeof vectors.vectors)[number]): boolean => v.entries.some((e) => e.pathBase64 !== undefined);
+
 function toEntries(v: (typeof vectors.vectors)[number]): FingerprintEntry[] {
-  return v.entries.map((e) => e.type === 'dir' ? { kind: 'D' as const, hash: '', path: e.path } : e.type === 'file'
-    ? { kind: 'F' as const, hash: sha(Buffer.from(e.contentBase64!, 'base64')), path: e.path }
-    : { kind: 'L' as const, hash: sha(e.target!), path: e.path });
+  return v.entries.map((e) => e.type === 'dir' ? { kind: 'D' as const, hash: '', path: e.path! } : e.type === 'file'
+    ? { kind: 'F' as const, hash: sha(Buffer.from(e.contentBase64!, 'base64')), path: e.path! }
+    : { kind: 'L' as const, hash: sha(e.target!), target: e.target!, path: e.path! });
 }
 
 function build(v: (typeof vectors.vectors)[number]): string {
   const root = tmp();
   for (const e of v.entries) {
-    const full = join(root, ...e.path.split('/'));
+    const full = e.pathBase64 !== undefined ? (Buffer.concat([Buffer.from(root + '/'), Buffer.from(e.pathBase64, 'base64')]) as unknown as string) : join(root, ...e.path!.split('/'));
     if (e.type === 'dir') { mkdirSync(full, { recursive: true }); continue; }
-    mkdirSync(dirname(full), { recursive: true });
+    if (e.pathBase64 === undefined) mkdirSync(dirname(full), { recursive: true });
     if (e.type === 'file') writeFileSync(full, Buffer.from(e.contentBase64!, 'base64'));
     else symlinkSync(e.target!, full);
   }
@@ -43,7 +45,7 @@ describe('algorithm v1 vectors', () => {
 
   for (const v of vectors.vectors) {
     if (v.refused) {
-      it(`${v.name}: refused from entries`, () => {
+      if (!hasByteName(v)) it(`${v.name}: refused from entries`, () => {
         expect(fingerprintFromEntries(toEntries(v)).ok).toBe(false);
       });
       continue;
@@ -66,8 +68,8 @@ describe('algorithm v1 vectors', () => {
   it.skipIf(process.platform === 'win32')('a refused vector is refused from a real folder too (where the file system can hold it)', async () => {
     for (const v of vectors.vectors.filter((x) => x.refused)) {
       if (v.name.startsWith('refused-case-collision') && process.platform !== 'linux') continue; // a case-insensitive file system holds one file
-      const root = tmp();
-      try { for (const e of v.entries) { const full = join(root, ...e.path.split('/')); if (e.type === 'dir') { mkdirSync(full, { recursive: true }); continue; } mkdirSync(dirname(full), { recursive: true }); writeFileSync(full, ''); } } catch { continue; }
+      let root: string;
+      try { root = build(v); } catch { continue; } // this file system cannot hold the tree
       const r = await fingerprintFolder(root);
       expect(r.ok, v.name).toBe(false);
     }
