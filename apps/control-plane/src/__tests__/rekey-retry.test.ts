@@ -46,4 +46,35 @@ describe('the background retry of an unfinished re-key', () => {
     expect(tries).toBe(1);
     expect(await r.tick()).toBe(false);                      // nothing pending: nothing to do
   });
+
+  it('hands the session to the MCP server once the move is done, and tries again until that works', async () => {
+    let up = false, state: 'old' | 'new' = 'old';
+    const client: McpRekeyClient = {
+      state: async () => { if (!up) throw new Error('down'); return { sealedWith: state }; },
+      rekey: async () => { state = 'new'; },
+    };
+    const v = await pendingVault(client);
+    const given: string[] = [];
+    let fail = true;
+    let t = 1_000_000;
+    const r = new RekeyRetrier(v, client, () => t, async (k) => { if (fail) throw new Error('closed'); given.push(k); });
+    await r.tick();
+    expect(given).toEqual([]);                               // move not done: nothing handed over
+    up = true; t += RETRY_MAX_MS + 1;
+    await r.tick();                                          // move done, hand-over fails
+    expect(v.hasPendingRekey()).toBe(false);
+    expect(given).toEqual([]);
+    fail = false;
+    expect(await r.tick()).toBe(true);                       // next tick hands it over
+    expect(given).toHaveLength(1);
+    expect(await r.tick()).toBe(false);                      // only once
+    expect(given).toHaveLength(1);
+  });
+
+  it('the sign-in own retries (countFailure false) never lock the vault', async () => {
+    const client: McpRekeyClient = { state: async () => { throw new Error('down'); }, rekey: async () => {} };
+    const v = await pendingVault(client);
+    for (let i = 0; i < 10; i++) await v.reconcileRekey(client, { countFailure: false });
+    expect(v.isUnlocked()).toBe(true);
+  });
 });

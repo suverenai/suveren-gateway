@@ -214,7 +214,7 @@ describe('the hand-over after a sign-in', () => {
     const configured: Array<{ c: string; k?: string }> = [];
     const establish = createEstablish({ vault: v, configure: async (c, k) => { configured.push({ c, k }); }, log: () => {} });
     await establish(session, true);
-    expect(reconcile).toHaveBeenCalled();
+    expect(reconcile).toHaveBeenCalledWith(undefined, { countFailure: false }); // the sign-in's own retries never count toward the lock
     expect(configured).toEqual([{ c: `Bearer ${session.token}`, k: 'ee'.repeat(32) }]);
   });
 

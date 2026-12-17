@@ -95,7 +95,8 @@ export function createEstablish(d: EstablishDeps): (s: DeviceSession, first: boo
 
     let mcpKeyHex: string | null = vault.getVaultKeyHex();
     if (vault.hasPendingRekey()) {
-      const moved = await vault.reconcileRekey(d.mcpRekey);
+      // The gateway's own sign-in retries must not count toward the lock (vault.reconcileRekey): only a person's login or unlock does.
+      const moved = await vault.reconcileRekey(d.mcpRekey, { countFailure: false });
       if (moved.outcome === 'locked') throw new Error('rekey_incomplete');
       mcpKeyHex = moved.mcpKeyHex;
     }
