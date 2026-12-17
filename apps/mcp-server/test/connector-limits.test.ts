@@ -9,6 +9,8 @@ import { jsonSchemaToZodShape } from '../src/lib/json-schema-to-zod';
 import { buildProxiedToolDescription, connectorErrorAnswer } from '../src/lib/tool-proxy';
 import type { DiscoveredTool } from '../src/lib/integration-manager';
 
+// CPU time of this process, so a busy machine does not fail a timing test.
+const time = (f: () => void) => { const c = process.cpuUsage(); f(); const d = process.cpuUsage(c); return (d.user + d.system) / 1000; };
 const tag = (s: string) => Array.from(s).map(c => String.fromCodePoint(0xE0000 + c.codePointAt(0)!)).join('');
 
 describe('cutUtf8', () => {
@@ -408,10 +410,11 @@ describe('review fixes', () => {
   });
   it('a 60 MB description is cut without expanding it', () => {
     const big = 'a'.repeat(60_000_000);
-    const t0 = Date.now(); const heap0 = process.memoryUsage().heapUsed;
-    const out = sanitizeDescription(big);
+    const heap0 = process.memoryUsage().heapUsed;
+    let out = '';
+    const ms = time(() => { out = sanitizeDescription(big); });
     expect(Array.from(out).length).toBe(CONNECTOR_DESCRIPTION_MAX_CHARS);
-    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(ms).toBeLessThan(1000);
     expect(process.memoryUsage().heapUsed - heap0).toBeLessThan(200_000_000);
     expect(cutChars('😀'.repeat(10_000_000), 5).length).toBeLessThan(20);
   });
@@ -451,7 +454,6 @@ describe('manifest loader bound on maxResultBytes', () => {
 });
 
 describe('the marker escape is linear', () => {
-  const time = (f: () => void) => { const t = Date.now(); f(); return Date.now() - t; };
   it('256 KB of brackets in under 100 ms', () => {
     expect(time(() => escapeGatewayMarkers('['.repeat(256 * 1024)))).toBeLessThan(100);
   });
@@ -521,12 +523,9 @@ describe('padding between the bracket and the marker', () => {
   it('worst case stays linear: brackets, look-alikes and a mismatch, 8 MB', () => {
     const unit = '[ ѕуп x'; // bracket, space, look-alike letters, then a mismatch
     const big = unit.repeat(Math.ceil(8_000_000 / unit.length));
-    const t = Date.now();
-    escapeGatewayMarkers(big);
-    expect(Date.now() - t).toBeLessThan(1000);
-    const pad = ('[' + ZW.repeat(4000)).repeat(2000);
-    const t2 = Date.now();
-    escapeGatewayMarkers(pad);
-    expect(Date.now() - t2).toBeLessThan(1000);
+    expect(time(() => escapeGatewayMarkers(big))).toBeLessThan(1000);
+    const pad = ('[' + '\u200B'.repeat(4000)).repeat(2000);
+    const t2 = time(() => escapeGatewayMarkers(pad));
+    expect(t2).toBeLessThan(1000);
   });
 });
