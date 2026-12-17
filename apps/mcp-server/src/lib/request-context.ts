@@ -338,9 +338,9 @@ export async function resolveRequestContext(
     // A record the AI wrote carries neither its own title nor its own author:
     // both are the AI's words (it can set them), so neither may be a headline.
     ...(aiWritten ? { aiWritten } : {}),
-    ...(!aiWritten && sourceConfig.title ? { title: asString(resolveFieldPath(primary.record, sourceConfig.title)) } : {}),
-    ...(!aiWritten && sourceConfig.author ? { author: asString(resolveFieldPath(primary.record, sourceConfig.author)) } : {}),
-    ...(sourceConfig.at ? { at: asString(resolveFieldPath(primary.record, sourceConfig.at)) } : {}),
+    ...(!aiWritten && sourceConfig.title ? { title: asText(resolveFieldPath(primary.record, sourceConfig.title)) } : {}),
+    ...(!aiWritten && sourceConfig.author ? { author: asText(resolveFieldPath(primary.record, sourceConfig.author)) } : {}),
+    ...(sourceConfig.at ? { at: asText(resolveFieldPath(primary.record, sourceConfig.at)) } : {}),
     ...(sourceConfig.body ? { body: asBody(resolveFieldPath(primary.record, sourceConfig.body)) } : {}),
   };
 
@@ -358,9 +358,9 @@ export async function resolveRequestContext(
       const hopAi = aiWrittenMark(hop.record, sourceConfig, executionJournal, link.connector, hopLink.id, link.kind);
       chain.push({
         ...(hopAi ? { aiWritten: true as const } : {}),
-        ...(!hopAi && sourceConfig.author ? { author: asString(resolveFieldPath(hop.record, sourceConfig.author)) } : {}),
-        ...(sourceConfig.at ? { at: asString(resolveFieldPath(hop.record, sourceConfig.at)) } : {}),
-        ...(!hopAi && sourceConfig.title ? { title: asString(resolveFieldPath(hop.record, sourceConfig.title)) } : {}),
+        ...(!hopAi && sourceConfig.author ? { author: asText(resolveFieldPath(hop.record, sourceConfig.author)) } : {}),
+        ...(sourceConfig.at ? { at: asText(resolveFieldPath(hop.record, sourceConfig.at)) } : {}),
+        ...(!hopAi && sourceConfig.title ? { title: asText(resolveFieldPath(hop.record, sourceConfig.title)) } : {}),
         ...(sourceConfig.body ? { body: asBody(resolveFieldPath(hop.record, sourceConfig.body)) } : {}),
       });
       currentId = sourceConfig.chain ? asString(getByDottedPath(hop.record, sourceConfig.chain.field)) : undefined;
@@ -428,8 +428,14 @@ export function createdRecordsOf(
 }
 
 function asString(v: unknown): string | undefined {
-  if (typeof v !== 'string') return undefined;
-  const clean = cleanCardText(v);
+  return typeof v === 'string' && v.length > 0 ? v : undefined;
+}
+
+/** Display text the person reads on the card (title, author, body, date): hidden and reordering characters removed. Ids use asString and stay as the connector gave them. */
+function asText(v: unknown): string | undefined {
+  const s = asString(v);
+  if (s === undefined) return undefined;
+  const clean = cleanCardText(s);
   return clean.length > 0 ? clean : undefined;
 }
 
@@ -437,7 +443,7 @@ function asString(v: unknown): string | undefined {
 const REQUEST_BODY_CAP = 20_000;
 
 function asBody(v: unknown): string | undefined {
-  const s = asString(v);
+  const s = asText(v);
   return s === undefined ? undefined : (s.length > REQUEST_BODY_CAP ? s.slice(0, REQUEST_BODY_CAP) : s);
 }
 
@@ -548,11 +554,11 @@ function mapHistoryItem(raw: unknown, mapping: ContextHistoryConfig['item']): Hi
   return {
     // `kind` is a literal label, copied as-is — never a path (doc §8.1).
     ...(mapping.kind ? { kind: mapping.kind } : {}),
-    ...(mapping.title ? { title: asString(resolveFieldPath(raw, mapping.title)) } : {}),
+    ...(mapping.title ? { title: asText(resolveFieldPath(raw, mapping.title)) } : {}),
     ...(mapping.body ? { body: asBody(resolveFieldPath(raw, mapping.body)) } : {}),
-    ...(mapping.at ? { at: asString(resolveFieldPath(raw, mapping.at)) } : {}),
-    ...(mapping.author ? { author: asString(resolveFieldPath(raw, mapping.author)) } : {}),
-    ...(mapping.type ? { type: asString(resolveFieldPath(raw, mapping.type)) } : {}),
+    ...(mapping.at ? { at: asText(resolveFieldPath(raw, mapping.at)) } : {}),
+    ...(mapping.author ? { author: asText(resolveFieldPath(raw, mapping.author)) } : {}),
+    ...(mapping.type ? { type: asText(resolveFieldPath(raw, mapping.type)) } : {}),
   };
 }
 

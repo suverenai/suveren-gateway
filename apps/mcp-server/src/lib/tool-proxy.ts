@@ -1341,9 +1341,18 @@ function createGatedToolHandlerInner(
       if (hasPostFetchCheck(readAdapter)) {
         const shape = checkedReadShape(fetched as unknown as Parameters<typeof checkedReadShape>[0]);
         if (!shape.ok) {
+          recordBlocked(state, tool, {
+            kind: 'check',
+            detail: 'The connector answered with more than one item; this read is checked on a single item.',
+            who: 'gateway',
+            code: 'RESULT_SHAPE',
+          });
           return { content: [{ type: 'text', text: 'Read blocked by Gatekeeper: the connector answered with more than one item, and this read is checked on a single item. Its contents were not returned.' }], isError: true };
         }
         result = shape.result as unknown as typeof fetched;
+        // The connector itself reported an error: pass that on as an error (its words go through the
+        // gateway's cleaner), not as a date or container refusal.
+        if ((result as { isError?: boolean }).isError) return result;
       }
 
       // F7 — post-fetch container exclusion: block a get-by-id whose item is in
@@ -2888,7 +2897,7 @@ function shortProfile(profileId: string): string {
  * - [Suveren: charge — charge, amount checked; works only under a charge mandate, check list-authorizations]
  */
 export function buildProxiedToolDescription(tool: DiscoveredTool, extra?: string): string {
-  // The connector's own words: invisible characters out, a spoofed "[Suveren" opening escaped, cut at 2,000 characters.
+  // The connector's own words: invisible characters out, a spoofed "[Suveren" opening escaped, cut at 4,096 characters.
   const description = sanitizeDescription(tool.description);
   if (!tool.gating || !tool.gating.profile) {
     return `[Suveren: no gating config] ${description}`;

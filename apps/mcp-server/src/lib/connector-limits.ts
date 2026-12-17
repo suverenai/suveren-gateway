@@ -32,6 +32,8 @@ export const CONNECTOR_SCHEMA_MAX_BYTES = 32 * 1024;
 export const CONNECTOR_TOOLS_MAX = 200;
 /** A tool name as the AI sees it (`<connector>__<tool>`), in characters. Strictest common grammar of the AI services. */
 export const CONNECTOR_TOOL_NAME_MAX_CHARS = 64;
+/** The most a manifest may declare as `maxResultBytes`; the manifest loader refuses more. */
+export const MAX_RESULT_BYTES_DECLARED = 64_000_000;
 /** A schema property name, in characters. */
 export const CONNECTOR_PROPERTY_NAME_MAX_CHARS = 128;
 /** Bytes counted for every content item besides its text (the wire wrapping). */
@@ -44,11 +46,15 @@ export const CONNECTOR_STRUCTURED_MAX_NODES = 100_000;
 // ─── DRAFT text people and the AI read ───────────────────────────────────────
 
 /** DRAFT. Added by the gateway after a cut answer. `{size}` is "256 KB". */
-export const CUT_NOTICE_READ = 'The answer was cut at {size} and is incomplete. Do not treat it as the whole list. Ask for less (limit or offset) if the tool offers it.';
+export const CUT_NOTICE_READ = '[Suveren gateway] The answer was cut at {size} and is incomplete. Do not treat it as the whole list. Ask for less (limit or offset) if the tool offers it.';
 /** DRAFT. Same, for an action that already ran: the action is not undone by the cut. */
-export const CUT_NOTICE_WRITE = 'The answer was cut at {size} and is incomplete. The action itself already ran.';
+export const CUT_NOTICE_WRITE = '[Suveren gateway] The answer was cut at {size} and is incomplete. The action itself already ran.';
+/** DRAFT. A tool that declares its own limit answered with more than that limit: nothing is shown. `{size}` is the limit. */
+export const OVER_DECLARED_NOTICE = '[Suveren gateway] The answer is larger than this tool allows ({size}). Nothing of it is shown.';
+/** DRAFT. Fallback for an answer the gateway could not process. */
+export const UNREADABLE_READ_NOTICE = '[Suveren gateway] The answer could not be shown.';
 /** DRAFT. The answer could not be read after the action ran: the action is not reported as failed. */
-export const ANSWER_UNREADABLE_NOTICE = 'The action ran. Its answer could not be shown.';
+export const ANSWER_UNREADABLE_NOTICE = '[Suveren gateway] The action ran. Its answer could not be shown.';
 
 // ─── Cutting ─────────────────────────────────────────────────────────────────
 
@@ -73,8 +79,11 @@ export function cutUtf8(text: string, maxBytes: number): { text: string; cut: bo
 /** The longest head of `text` of at most `maxChars` characters (code points), with "…" when cut. */
 export function cutChars(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
-  const points = Array.from(text);
-  if (points.length <= maxChars) return text;
+  // A code point is at most two UTF-16 units, so a prefix of 2x the limit holds every character that could be kept.
+  // Never expand the whole text: it may be tens of megabytes.
+  const long = text.length > maxChars * 2; // then it certainly has more than maxChars code points
+  const points = Array.from(long ? text.slice(0, maxChars * 2) : text);
+  if (!long && points.length <= maxChars) return text;
   return points.slice(0, Math.max(0, maxChars - 1)).join('') + '…';
 }
 
@@ -165,52 +174,54 @@ const BIDI_MARKS_CARD = /[\u200E\u200F\u061C]/g;
 
 // ─── Lines that look like the gateway's ──────────────────────────────────────
 
-// Letters that look like those of "suveren" (Cyrillic, Greek, Armenian), folded for the comparison only.
+// Letters that look like those of "suveren" (Cyrillic, Greek, Armenian, small capitals), folded for the comparison only.
 const LOOKALIKE: Record<string, string> = {
-  'ѕ': 's', 'ѵ': 'v', 'ν': 'v', 'υ': 'u', 'ս': 'u', 'е': 'e', 'г': 'r', 'п': 'n', 'ո': 'n',
+  'ѕ': 's', 'ꜱ': 's', 'ѵ': 'v', 'ν': 'v', 'ᴠ': 'v', 'υ': 'u', 'ս': 'u', 'у': 'u', 'ᴜ': 'u', 'е': 'e', 'ᴇ': 'e',
+  'г': 'r', 'ʀ': 'r', 'п': 'n', 'ո': 'n', 'ɴ': 'n',
 };
+// Brackets that open a gateway marker (after folding).
+const OPENERS = new Set(['[', '［', '【', '〔', '⟦', '❲', '⁅']);
 const FOLD_SKIP = /[\p{Cf}\p{Zs}\p{Mn}︀-️\u0000- \u007F-\u009F]/u;
+const MARKER = 'suveren';
 
 function foldChar(ch: string): string {
-  const n = ch.normalize('NFKC').toLowerCase();
+  const n = ch.normalize('NFKC').normalize('NFD').replace(/\p{Mn}/gu, '').toLowerCase();
   return Array.from(n).map(c => LOOKALIKE[c] ?? c).join('');
 }
 
-/** Index of the opening bracket if this line starts (after invisible characters and spaces) like `[Suveren`, else -1. */
-function markerAt(line: string): number {
-  let bracket = -1;
+/** True when the text starting at `points[i]` (a bracket) is followed by "suveren" once invisible characters, spaces, accents and look-alikes are folded. */
+function markerFollows(points: string[], i: number): boolean {
   let folded = '';
-  let i = 0;
-  for (const ch of line) {
-    const here = i;
-    i += ch.length;
+  for (let j = i + 1; j < points.length && j < i + 40; j++) {
+    const ch = points[j]!;
     if (FOLD_SKIP.test(ch)) continue;
     folded += foldChar(ch);
-    if (bracket < 0) bracket = here;
-    if (folded.length >= 8) break;
+    if (folded.length >= MARKER.length) break;
   }
-  return folded.startsWith('[suveren') ? bracket : -1;
+  return folded.startsWith(MARKER);
 }
 
 /**
  * Make connector text unable to pass as a gateway line. The gateway's own lines start with
- * "[Suveren". Every line of connector text that starts that way (after spaces, invisible
- * characters, full-width and look-alike letters) gets "(" in place of "[". With `anywhere`
- * (descriptions) the literal "[Suveren" is escaped inside lines too.
+ * "[Suveren gateway]". Wherever a bracket is followed by "Suveren" (after spaces, invisible
+ * characters, accents, full-width and look-alike letters), in a line start or in the middle of a
+ * line, the bracket becomes "(". Line breaks of every kind count (\n, \r, \r\n, U+2028, U+2029,
+ * U+0085), because an AI client may show any of them as a new line.
  *
- * Reduces, does not prevent: the same words without the bracket, or inside a JSON string that
- * the AI reads decoded, still pass. The gateway's own lines are the last items of an answer.
+ * Reduces, does not prevent: the same words without a bracket, other brackets not listed, or
+ * text inside a JSON string that the AI reads decoded still pass. The gateway's own lines are
+ * separate items at the end of an answer, and the cut line starts with the same marker.
  */
-export function escapeGatewayMarkers(text: string, opts: { anywhere?: boolean } = {}): string {
-  let out = text.split('\n').map(line => {
-    const at = markerAt(line);
-    if (at < 0) return line;
-    // The bracket may be a multi-unit character; replace exactly that code point.
-    const cp = String.fromCodePoint(line.codePointAt(at)!);
-    return line.slice(0, at) + '(' + line.slice(at + cp.length);
-  }).join('\n');
-  if (opts.anywhere) out = out.replace(/\[\s*Suveren/gi, '(Suveren');
-  return out;
+export function escapeGatewayMarkers(text: string, _opts: { anywhere?: boolean } = {}): string {
+  let has = false;
+  for (const o of OPENERS) if (text.includes(o)) { has = true; break; }
+  if (!has) return text;
+  const points = Array.from(text);
+  let changed = false;
+  for (let i = 0; i < points.length; i++) {
+    if (OPENERS.has(points[i]!) && markerFollows(points, i)) { points[i] = '('; changed = true; }
+  }
+  return changed ? points.join('') : text;
 }
 
 // ─── Descriptions and schemas ────────────────────────────────────────────────
@@ -301,7 +312,7 @@ export function refuseTool(tool: { originalName: string; integrationId?: string;
   const full = tool.integrationId ? `${tool.integrationId}__${tool.originalName}` : tool.originalName;
   if (
     tool.originalName.length === 0 || full.length > CONNECTOR_TOOL_NAME_MAX_CHARS ||
-    !TOOL_NAME.test(tool.originalName) || tool.originalName.includes('__') || DANGEROUS_KEYS.has(tool.originalName)
+    !TOOL_NAME.test(tool.originalName) || tool.originalName.includes('__') || DANGEROUS_KEYS.has(tool.originalName) || tool.originalName in Object.prototype
   ) {
     return `its name is not allowed (at most ${CONNECTOR_TOOL_NAME_MAX_CHARS} characters including the connector's, of A-Z a-z 0-9 _ -)`;
   }
@@ -335,8 +346,10 @@ export interface LimitableResult {
 export interface LimitOptions {
   /** The answer's own byte limit. Default 256 KB; a tool that returns files declares a larger one in its manifest. */
   maxBytes?: number;
-  /** The action already ran (a write): the cut line says so. */
+  /** The tool is a write. The cut line says "the action already ran" only when the call also succeeded (not `isError`). */
   ran?: boolean;
+  /** The limit comes from the tool's own manifest declaration: an answer over it is refused whole, never cut. */
+  declared?: boolean;
 }
 
 /** Bytes of a text as it travels in the answer: UTF-8 of its JSON string form (escapes count). */
@@ -367,10 +380,6 @@ function textOf(value: unknown): string {
   if (value === undefined || value === null) return '';
   if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value);
   try { return JSON.stringify(value) ?? ''; } catch { return ''; }
-}
-
-function cleanItemText(value: unknown): string {
-  return escapeGatewayMarkers(cleanResultText(textOf(value)));
 }
 
 /** A deep copy of `structuredContent` with every string and key cleaned, or undefined when too deep, too big or unreadable. */
@@ -409,17 +418,32 @@ function noticeFor(max: number, ran: boolean | undefined): string {
  * (a read: an error line), keeping `isError` as the connector set it.
  */
 export function limitConnectorResult<R extends LimitableResult>(result: R, opts: LimitOptions = {}): R {
+  let isError = false;
+  try { isError = result?.isError === true; } catch { /* unreadable: treat as not an error flag */ }
+  // "Already ran" only for a write that the connector itself did not report as failed.
+  const o = { ...opts, ran: !!opts.ran && !isError };
   try {
-    return limitInner(result, opts);
+    return limitInner(result, o);
   } catch {
     if (!result || typeof result !== 'object') return result;
-    return { content: [{ type: 'text', text: opts.ran ? ANSWER_UNREADABLE_NOTICE : 'The answer could not be shown.' }], isError: result.isError === true && !opts.ran } as unknown as R;
+    return { content: [{ type: 'text', text: o.ran ? ANSWER_UNREADABLE_NOTICE : UNREADABLE_READ_NOTICE }], isError } as unknown as R;
   }
 }
 
 function limitInner<R extends LimitableResult>(result: R, opts: LimitOptions): R {
   const max = opts.maxBytes ?? CONNECTOR_RESULT_MAX_BYTES;
   if (!result || !Array.isArray(result.content)) return result;
+
+  // A tool with its own declared limit: over it, nothing is shown (a file cut half way is worse than none).
+  if (opts.declared) {
+    let total = 0;
+    for (const it of result.content) {
+      total += wireBytes(textOf((it as { text?: unknown })?.text)) + CONNECTOR_ITEM_OVERHEAD_BYTES;
+      if (total > max) {
+        return { ...result, content: [{ type: 'text', text: OVER_DECLARED_NOTICE.replace('{size}', formatSize(max)) }], structuredContent: undefined } as unknown as R;
+      }
+    }
+  }
 
   // Cheap first: take at most the item cap, and cut each text to the budget before any regex runs.
   const taken = result.content.slice(0, CONNECTOR_RESULT_MAX_ITEMS + 1);
@@ -431,10 +455,11 @@ function limitInner<R extends LimitableResult>(result: R, opts: LimitOptions): R
     if (used >= max) { droppedItems = true; break; }
     const raw = textOf((it as { text?: unknown })?.text);
     const roomy = cutUtf8(raw, (max - used) * 6 + 64); // escapes grow text at most six-fold
-    const cleaned = escapeGatewayMarkers(cleanResultText(roomy.text));
+    const cleaned = cleanResultText(roomy.text);
     const room = max - used - CONNECTOR_ITEM_OVERHEAD_BYTES;
     if (room <= 0) { droppedItems = true; break; }
     const fit = cutWire(cleaned, room);
+    fit.text = escapeGatewayMarkers(fit.text);
     items.push(fit.text);
     used += wireBytes(fit.text) + CONNECTOR_ITEM_OVERHEAD_BYTES;
     if (fit.cut || roomy.cut) { cutHere = true; droppedItems = droppedItems || taken.length > items.length; break; }
@@ -460,13 +485,14 @@ function limitInner<R extends LimitableResult>(result: R, opts: LimitOptions): R
 export function limitText(text: string, opts: LimitOptions = {}): string {
   try {
     const max = opts.maxBytes ?? CONNECTOR_RESULT_MAX_BYTES;
+    if (opts.declared && wireBytes(String(text ?? '')) > max) return OVER_DECLARED_NOTICE.replace('{size}', formatSize(max));
     const roomy = cutUtf8(String(text ?? ''), max * 6 + 64);
-    const cleaned = escapeGatewayMarkers(cleanResultText(roomy.text));
-    const cut = cutWire(cleaned, max);
-    if (!cut.cut && !roomy.cut) return cleaned;
-    return `${cut.text}\n${noticeFor(max, opts.ran)}`;
+    const cut = cutWire(cleanResultText(roomy.text), max);
+    const shown = escapeGatewayMarkers(cut.text);
+    if (!cut.cut && !roomy.cut) return shown;
+    return `${shown}\n${noticeFor(max, opts.ran)}`;
   } catch {
-    return opts.ran ? ANSWER_UNREADABLE_NOTICE : 'The answer could not be shown.';
+    return opts.ran ? ANSWER_UNREADABLE_NOTICE : UNREADABLE_READ_NOTICE;
   }
 }
 

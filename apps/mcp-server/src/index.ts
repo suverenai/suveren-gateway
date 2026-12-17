@@ -17,7 +17,7 @@ import { SharedState } from './lib/shared-state';
 import { attachmentLine, attachmentSources, type GuideManifest } from './lib/guidance';
 import { toolNameOf } from './lib/guidance-runtime';
 import { getAllManifests, getManifest } from './lib/manifest-loader';
-import { limitConnectorResult, sanitizeSchema, refuseTool, resultLimitFor, type LimitableResult } from './lib/connector-limits';
+import { limitConnectorResult, sanitizeSchema, refuseTool, resultLimitFor, CONNECTOR_RESULT_MAX_BYTES, type LimitableResult } from './lib/connector-limits';
 import { isSimulationMode } from './lib/simulation-mode';
 import { buildMandateBrief } from './lib/mandate-brief';
 import { listAuthorizationsHandler } from './tools/authorizations';
@@ -228,7 +228,7 @@ export function createMcpServer(
     const ran = !!tool.gating && tool.gating.category !== 'read';
     return async (...a: unknown[]) => {
       const out = await handler(...a);
-      return limitConnectorResult(out as LimitableResult, { maxBytes, ran });
+      return limitConnectorResult(out as LimitableResult, { maxBytes, ran, declared: maxBytes > CONNECTOR_RESULT_MAX_BYTES });
     };
   }
 

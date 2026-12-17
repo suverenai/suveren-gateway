@@ -147,6 +147,23 @@ describe('a read with a post-fetch check returns only what was checked', () => {
     expect((result.content[0] as { text: string }).text).toMatch(/excludes/);
   });
 
+  it('a connector error on a checked read is passed on as an error, not reported as spam or trash', async () => {
+    const { tool, integrationManager } = gmailTool('get_message', 30, { content: [{ type: 'text', text: 'Backend unavailable' }], isError: true });
+    const state = buildState(authWith({ read_access: 'unlimited', read_max_age_days: 30 }));
+    const result = await createGatedToolHandler(tool, integrationManager, state)({ id: 'm1' });
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as { text: string }).text).toBe('Backend unavailable');
+  });
+
+  it('the multi-item refusal is recorded in the Blocked log', async () => {
+    const { tool, integrationManager } = gmailTool('get_message', 30, { content: [{ type: 'text', text: fresh }, { type: 'text', text: 'x' }] });
+    const state = buildState(authWith({ read_access: 'unlimited', read_max_age_days: 30 }));
+    const record = vi.fn();
+    (state as any).denialLog = { record };
+    await createGatedToolHandler(tool, integrationManager, state)({ id: 'm1' });
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ kind: 'check' }));
+  });
+
   it('leaves a read without a post-fetch check alone (list_messages: several items stay)', async () => {
     const { tool, integrationManager } = gmailTool('list_messages', 30, {
       content: [{ type: 'text', text: '[]' }, { type: 'text', text: 'second' }],
