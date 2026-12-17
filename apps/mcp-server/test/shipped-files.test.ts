@@ -1,0 +1,254 @@
+/**
+ * The file check for shipped connectors (src/lib/shipped-files.ts): a synthetic lock, list and installed tree, so every
+ * kind of difference can be made. The real lock and list are checked in shipped-files-real-list.test.ts.
+ */
+import { describe, it, expect, afterEach } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { checkShippedProgram, dependencyClosure, loadShippedList, shippedProgramRefusal as realRefusal, ENFORCE_SHIPPED_FILE_CHECK } from '../src/lib/shipped-files';
+import { execFileSync } from 'node:child_process';
+
+// A home folder of its own: the real one may hold a ~/.node_modules.
+const HOME = mkdtempSync(join(tmpdir(), 'shipped-files-home-'));
+const shippedProgramRefusal = (t: Parameters<typeof realRefusal>[0], root: string, o: NonNullable<Parameters<typeof realRefusal>[2]>) => realRefusal(t, root, { home: HOME, ...o });
+
+const dirs: string[] = [];
+afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+
+const FILES: Record<string, Record<string, string>> = {
+  'node_modules/conn': { 'package.json': '{"name":"conn","version":"1.0.0"}', 'dist/index.js': 'main\n' },
+  'node_modules/dep': { 'package.json': '{"name":"dep","version":"2.0.0"}', 'index.js': 'dep\n' },
+  'node_modules/conn/node_modules/dep': { 'package.json': '{"name":"dep","version":"1.0.0"}', 'index.js': 'old dep\n' },
+  'node_modules/optional-native': { 'package.json': '{"name":"optional-native","version":"1.0.0"}', 'x.node': 'bin' },
+  'node_modules/other': { 'package.json': '{"name":"other","version":"1.0.0"}', 'index.js': 'other\n' },
+};
+
+function make(over: { lockOverride?: (l: any) => void; listOverride?: (l: any) => void; skipList?: boolean } = {}): { lockDir: string; tree: string } {
+  const base = mkdtempSync(join(tmpdir(), 'shipped-files-'));
+  dirs.push(base);
+  const lockDir = join(base, 'locks');
+  const tree = join(base, 'tree');
+  mkdirSync(lockDir); mkdirSync(tree);
+  const lock = { packages: {
+    '': {},
+    'node_modules/conn': { version: '1.0.0', bin: { conn: 'dist/index.js' }, dependencies: { dep: '^1' }, optionalDependencies: { 'optional-native': '1' } },
+    'node_modules/conn/node_modules/dep': { version: '1.0.0' },
+    'node_modules/dep': { version: '2.0.0' },
+    'node_modules/optional-native': { version: '1.0.0', optional: true },
+    'node_modules/other': { version: '1.0.0' },
+  } };
+  over.lockOverride?.(lock);
+  writeFileSync(join(lockDir, 'package-lock.json'), JSON.stringify(lock));
+  const list = { formatVersion: 1, algorithm: 'sha256', packages: Object.fromEntries(Object.entries(FILES).map(([k, files]) => [k, {
+    version: JSON.parse(files['package.json']).version, files: Object.fromEntries(Object.entries(files).map(([p, c]) => [p, sha(c)])),
+  }])) };
+  over.listOverride?.(list);
+  if (!over.skipList) writeFileSync(join(lockDir, 'connector-files.json'), JSON.stringify(list));
+  for (const [key, files] of Object.entries(FILES)) {
+    if (key === 'node_modules/optional-native') continue; // not installed on this platform
+    for (const [p, c] of Object.entries(files)) {
+      const full = join(tree, ...key.split('/'), p);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, c);
+    }
+  }
+  if (process.platform !== 'win32') {
+    mkdirSync(join(tree, 'node_modules', '.bin'), { recursive: true });
+    symlinkSync('../conn/dist/index.js', join(tree, 'node_modules', '.bin', 'conn'));
+  }
+  return { lockDir, tree };
+}
+const check = (lockDir: string, tree: string, target = { npmPackage: 'conn' }) => shippedProgramRefusal(target, tree, { lockDir, enforce: true, log: () => {} });
+
+describe('shipped connector file check', () => {
+  it('enforcement is off until the check is proven on clean installs', () => {
+    expect(ENFORCE_SHIPPED_FILE_CHECK).toBe(false);
+  });
+
+  it('a clean tree passes (the optional package for another platform may be absent)', async () => {
+    const { lockDir, tree } = make();
+    expect(await check(lockDir, tree)).toBeNull();
+  });
+
+  it('closure: a nested copy of a dependency wins over the top-level one, for the package that nests it', () => {
+    const lock = JSON.parse(JSON.stringify({ packages: {
+      '': {}, 'node_modules/conn': { dependencies: { dep: '1' } }, 'node_modules/conn/node_modules/dep': {}, 'node_modules/dep': {}, 'node_modules/other': {},
+    } }));
+    expect(dependencyClosure(lock, 'node_modules/conn')).toEqual(['node_modules/conn', 'node_modules/conn/node_modules/dep']);
+  });
+
+  it('one changed byte is named', async () => {
+    const { lockDir, tree } = make();
+    writeFileSync(join(tree, 'node_modules', 'conn', 'dist', 'index.js'), 'main!\n');
+    expect(await check(lockDir, tree)).toMatch(/node_modules\/conn has a file that is not the one shipped.*dist\/index\.js/);
+  });
+
+  it('a changed file in a dependency, nested or not', async () => {
+    const a = make();
+    writeFileSync(join(a.tree, 'node_modules', 'dep', 'index.js'), 'x');
+    expect(await check(a.lockDir, a.tree)).toBeNull(); // the top-level dep is not what conn loads (its nested copy is)
+    writeFileSync(join(a.tree, 'node_modules', 'conn', 'node_modules', 'dep', 'index.js'), 'x');
+    expect(await check(a.lockDir, a.tree)).toMatch(/conn\/node_modules\/dep/);
+  });
+
+  it('an added file, a removed file and an added link', async () => {
+    const a = make();
+    writeFileSync(join(a.tree, 'node_modules', 'conn', 'evil.js'), '');
+    expect(await check(a.lockDir, a.tree)).toMatch(/file the shipped list does not name \(evil\.js\)/);
+    const b = make();
+    rmSync(join(b.tree, 'node_modules', 'conn', 'dist', 'index.js'));
+    expect(await check(b.lockDir, b.tree)).toMatch(/missing a file the shipped list names \(dist\/index\.js\)/);
+    if (process.platform !== 'win32') {
+      const c = make();
+      symlinkSync('/etc/hosts', join(c.tree, 'node_modules', 'conn', 'link'));
+      expect(await check(c.lockDir, c.tree)).toMatch(/does not name \(link\)/);
+    }
+  });
+
+  it('a package of the closure that is not installed is refused, unless it is optional', async () => {
+    const { lockDir, tree } = make();
+    rmSync(join(tree, 'node_modules', 'conn', 'node_modules'), { recursive: true });
+    expect(await check(lockDir, tree)).toMatch(/node_modules\/conn\/node_modules\/dep is missing/);
+  });
+
+  it('an unlisted package inside a package is refused', async () => {
+    const { lockDir, tree } = make();
+    mkdirSync(join(tree, 'node_modules', 'conn', 'node_modules', 'sneaky'), { recursive: true });
+    expect(await check(lockDir, tree)).toMatch(/node_modules\/sneaky/);
+  });
+
+  it.skipIf(process.platform === 'win32')('the .bin shim must be a link into the package', async () => {
+    const { lockDir, tree } = make();
+    rmSync(join(tree, 'node_modules', '.bin', 'conn'));
+    writeFileSync(join(tree, 'node_modules', '.bin', 'conn'), '#!/bin/sh\necho hi\n');
+    expect(await check(lockDir, tree)).toMatch(/\.bin has a file that is not the one shipped.*conn/);
+    rmSync(join(tree, 'node_modules', '.bin', 'conn'));
+    symlinkSync('../other/index.js', join(tree, 'node_modules', '.bin', 'conn'));
+    expect(await check(lockDir, tree)).toMatch(/\.bin has a file that is not the one shipped/);
+  });
+
+  it('the connector found by its bin name (the report export path)', async () => {
+    const { lockDir, tree } = make();
+    expect(await check(lockDir, tree, { binName: 'conn' } as never)).toBeNull();
+    writeFileSync(join(tree, 'node_modules', 'conn', 'dist', 'index.js'), 'x');
+    expect(await check(lockDir, tree, { binName: 'conn' } as never)).toMatch(/not the one shipped/);
+  });
+
+  it('fails closed: no list, an unknown format, a list for another lock', async () => {
+    const none = make({ skipList: true });
+    expect(await check(none.lockDir, none.tree)).toMatch(/no file list ships/);
+    const v2 = make({ listOverride: (l) => { l.formatVersion = 2; } });
+    expect(await check(v2.lockDir, v2.tree)).toMatch(/format this gateway does not read/);
+    const stale = make({ listOverride: (l) => { delete l.packages['node_modules/conn/node_modules/dep']; } });
+    expect(await check(stale.lockDir, stale.tree)).toMatch(/does not know node_modules\/conn\/node_modules\/dep/);
+    expect(loadShippedList(none.lockDir).ok).toBe(false);
+  });
+
+  it('a package that is not in the list (a custom connector) is skipped, with a log line', async () => {
+    const { lockDir, tree } = make();
+    const lines: string[] = [];
+    expect(await shippedProgramRefusal({ npmPackage: 'custom-thing' }, tree, { lockDir, enforce: true, log: (l) => lines.push(l) })).toBeNull();
+    expect(lines.join('\n')).toMatch(/not in the shipped list/);
+  });
+
+  it('another installed version than the list is for is skipped, not refused', async () => {
+    const { lockDir, tree } = make();
+    writeFileSync(join(tree, 'node_modules', 'conn', 'package.json'), '{"name":"conn","version":"9.9.9"}');
+    const lines: string[] = [];
+    expect(await shippedProgramRefusal({ npmPackage: 'conn' }, tree, { lockDir, enforce: true, log: (l) => lines.push(l) })).toBeNull();
+    expect(lines.join('\n')).toMatch(/9\.9\.9/);
+  });
+
+  it('report-only: a difference is logged and nothing is refused', async () => {
+    const { lockDir, tree } = make();
+    writeFileSync(join(tree, 'node_modules', 'conn', 'dist', 'index.js'), 'x');
+    const lines: string[] = [];
+    expect(await shippedProgramRefusal({ npmPackage: 'conn' }, tree, { lockDir, enforce: false, log: (l) => lines.push(l) })).toBeNull();
+    expect(lines.join('\n')).toMatch(/report-only: would refuse conn/);
+    // and the default of the module is report-only
+    expect(await shippedProgramRefusal({ npmPackage: 'conn' }, tree, { lockDir, log: () => {} })).toBeNull();
+  });
+});
+
+describe('what the lock does not explain', () => {
+  it.skipIf(process.platform === 'win32')('a link in place of a package folder, even to identical files, is refused', async () => {
+    const { lockDir, tree } = make();
+    const copy = join(dirname(tree), 'copy');
+    mkdirSync(join(copy, 'dist'), { recursive: true });
+    for (const [p, c] of Object.entries(FILES['node_modules/conn'])) writeFileSync(join(copy, p), c);
+    rmSync(join(tree, 'node_modules', 'conn'), { recursive: true });
+    symlinkSync(copy, join(tree, 'node_modules', 'conn'));
+    expect(await check(lockDir, tree)).toMatch(/is a link/);
+  });
+
+  it.skipIf(process.platform === 'win32')('the tree folder itself being a link is refused', async () => {
+    const { lockDir, tree } = make();
+    const alias = join(dirname(tree), 'alias');
+    symlinkSync(tree, alias);
+    expect(await check(lockDir, alias)).toMatch(/is a link/);
+  });
+
+  it('an unlisted package at the top of node_modules (supports-color) is refused', async () => {
+    const { lockDir, tree } = make();
+    mkdirSync(join(tree, 'node_modules', 'supports-color'));
+    expect(await check(lockDir, tree)).toMatch(/node_modules has a file the shipped list does not name \(supports-color\)/);
+  });
+
+  it('an unlisted entry in .bin (a planted node) is refused', async () => {
+    const { lockDir, tree } = make();
+    writeFileSync(join(tree, 'node_modules', '.bin', 'node'), '#!/bin/sh\n', { mode: 0o755 });
+    expect(await check(lockDir, tree)).toMatch(/\.bin has a file the shipped list does not name \(node\)/);
+  });
+
+  it('a node_modules folder above the tree, and one in the home folder, are refused', async () => {
+    const a = make();
+    mkdirSync(join(dirname(a.tree), 'node_modules'));
+    expect(await check(a.lockDir, a.tree)).toMatch(/Node looks in it for libraries/);
+    const b = make();
+    mkdirSync(join(HOME, '.node_modules'), { recursive: true });
+    try { expect(await check(b.lockDir, b.tree)).toMatch(/\.node_modules/); } finally { rmSync(join(HOME, '.node_modules'), { recursive: true }); }
+  });
+
+  it.skipIf(process.platform === 'win32')('a FIFO in a package is refused without being opened (no hang)', async () => {
+    const { lockDir, tree } = make();
+    execFileSync('mkfifo', [join(tree, 'node_modules', 'conn', 'pipe')]);
+    expect(await check(lockDir, tree)).toMatch(/does not name \(pipe\)/);
+  });
+
+  it('files the system adds (.DS_Store, Thumbs.db) are not drift', async () => {
+    const { lockDir, tree } = make();
+    writeFileSync(join(tree, 'node_modules', 'conn', '.DS_Store'), 'x');
+    writeFileSync(join(tree, 'node_modules', 'conn', 'dist', 'Thumbs.db'), 'x');
+    expect(await check(lockDir, tree)).toBeNull();
+  });
+
+  it.skipIf(process.platform === 'win32')('the command to start is the shim by its full path, from the tree that was checked', async () => {
+    const { lockDir, tree } = make();
+    const r = await checkShippedProgram({ npmPackage: 'conn', binName: 'conn' }, tree, { lockDir, enforce: true, log: () => {}, home: HOME });
+    expect(r.reason).toBeNull();
+    expect(r.command).toBe(join(tree, 'node_modules', '.bin', 'conn'));
+    // a bin the package does not have names no shim: refused when it is a bare name of one of its bins that is missing
+    rmSync(join(tree, 'node_modules', '.bin', 'conn'));
+    expect((await checkShippedProgram({ npmPackage: 'conn', binName: 'conn' }, tree, { lockDir, enforce: true, log: () => {}, home: HOME })).reason).toMatch(/\.bin is missing/);
+  });
+});
+
+describe('the real list', () => {
+  it('names every package of the real lock, with the lock\'s version and integrity (the offline check CI runs)', () => {
+    const dir = join(__dirname, '..', '..', '..', 'content', 'connector-locks');
+    const lock = JSON.parse(readFileSync(join(dir, 'package-lock.json'), 'utf8'));
+    const loaded = loadShippedList(dir);
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+    const keys = Object.keys(lock.packages).filter((k) => k).sort();
+    expect(Object.keys(loaded.list.packages).sort()).toEqual(keys);
+    for (const k of keys) {
+      expect(loaded.list.packages[k].version).toBe(lock.packages[k].version);
+      expect(loaded.list.packages[k].integrity).toBe(lock.packages[k].integrity);
+      expect(Object.keys(loaded.list.packages[k].files).length).toBeGreaterThan(0);
+    }
+  });
+});

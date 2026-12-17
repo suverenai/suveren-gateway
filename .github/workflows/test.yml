@@ -182,3 +182,16 @@ jobs:
           SUVEREN_WINDOWS_HELPER_RELEASE: ${{ github.workspace }}\suveren-gateway\packages\unlock-helper\windows\dist
           SUVEREN_WINDOWS_HELPER_DEBUG: ${{ github.workspace }}\suveren-gateway\packages\unlock-helper\windows\dist-debug
         run: pnpm exec vitest run src/routes/__tests__/platform.test.ts src/routes/__tests__/device-recovery.test.ts src/routes/__tests__/platform-release-helper-windows.test.ts src/__tests__/bundle-helper-check.test.ts
+
+  # The shipped file list is made again from the lock's tarballs and must equal the committed one. Its own job because it
+  # downloads every tarball (the offline `--check` above runs without a network).
+  connector-files:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: The file list matches the lock's tarballs
+        run: node scripts/connector-locks.mjs --check-files
