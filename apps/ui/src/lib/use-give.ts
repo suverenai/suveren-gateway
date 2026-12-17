@@ -15,6 +15,7 @@ import { phoneGiveOffered, afterPoll, afterRefusal, phoneGiveBusy, waitExpired, 
 import { replacedOutcomeArgs, replacedWithdrawRoute } from '@suveren/approval-card/lib/reject-outcome';
 import { replacedRevokeProblem } from './mandate-replace';
 import { giveRefusalText } from './give-error-text';
+import { approverNamesFor } from './approver-names';
 import { checkBody, type CheckSecret } from './check-secret';
 
 export interface GiveRequest {
@@ -43,6 +44,8 @@ export interface GiveDriver {
   /** The mandate is live: its id. */
   givenId: string | null;
   error: string;
+  /** The names of the approvers the check before the touch found without a device chain (empty until read, or when nobody can be named). */
+  blockedNames: string[];
   busy: boolean;
   /**
    * `password`: only where this computer's check is the unlock password; it goes in this one request and is not kept. `WITH_HELLO`
@@ -84,6 +87,7 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
   const [givenId, setGivenId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [blockedNames, setBlockedNames] = useState<string[]>([]);
   const onProgress = useCallback((payload: unknown) => {
     setTouchView(v => afterProgress(v, (payload as { stage?: unknown } | null)?.stage));
   }, []);
@@ -102,6 +106,16 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
     return () => { live = false; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [o.chain, key, tick]);
+  // Who has no device chain, by name, when the check before the touch says so (read from the team data this gateway holds).
+  const noChainKey = prepared?.blocked?.code === 'approver_has_no_chain' ? (prepared.blocked.approverIds ?? []).join(',') : '';
+  useEffect(() => {
+    setBlockedNames([]);
+    if (!noChainKey || !request) return;
+    let live = true;
+    void approverNamesFor(noChainKey.split(','), request.team).then(n => { if (live) setBlockedNames(n); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noChainKey, request?.team]);
   const recheck = useCallback(() => setTick(t => t + 1), []);
 
   const give = async (password?: CheckSecret) => {
@@ -123,7 +137,13 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
       setTouchView({ s: 'offered' });
       if (e instanceof MandateSignError) {
         if (e.code === 'approver_identity_unconfirmed' || e.code === 'changed_since_prepare' || e.code === 'prepare_required') recheck();
-        if (e.code !== 'approver_identity_unconfirmed') setError(giveRefusalText(e));
+        if (e.code !== 'approver_identity_unconfirmed') {
+          setError(giveRefusalText(e));
+          if (e.code === 'approver_has_no_chain' && e.approverIds?.length) {
+            const names = await approverNamesFor(e.approverIds, request.team);
+            if (names.length > 0) setError(giveRefusalText(e, names));
+          }
+        }
       } else {
         setError(e instanceof Error ? e.message : S13.giveErrNotAccepted);
       }
@@ -180,5 +200,5 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phoneGive.s]);
 
-  return { prepared, prepareError, recheck, touchView, phoneGive, phoneOffered, givenId, error, busy, give, giveOnPhone, stopPhone, resetPhone };
+  return { prepared, prepareError, recheck, touchView, phoneGive, phoneOffered, givenId, error, blockedNames, busy, give, giveOnPhone, stopPhone, resetPhone };
 }

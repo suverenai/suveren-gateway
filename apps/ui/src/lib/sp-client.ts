@@ -482,7 +482,7 @@ export interface PreparedMandate {
   scope: Array<{ field: string; label: string; value: string | number; unit?: string }>;
   intent: string;
   team: { approvers: Array<{ userId: string; did: string; identityCode: string; isYou: boolean; confirmed: boolean }>; approvals: number | null; caps: Array<{ field: string; label: string; value: string | number; unit?: string }> } | null;
-  blocked: { code: string; message: string; approvers?: Array<{ userId: string; did: string; identityCode: string }> } | null;
+  blocked: { code: string; message: string; approvers?: Array<{ userId: string; did: string; identityCode: string }>; approverIds?: string[] } | null;
   /** Another active device of the person's chain can grant it (DEC-90): the page offers "Give on your phone" when this computer cannot. */
   onPhone?: boolean;
 }
