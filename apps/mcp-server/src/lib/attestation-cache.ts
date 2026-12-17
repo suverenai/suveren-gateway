@@ -183,7 +183,7 @@ export class AttestationCache {
   /** Re-run the gate over every cached authorization (what the timer does). A refusal drops the entry; an error leaves it until it is stale. */
   async recheckAll(): Promise<void> {
     // Without a gate (device keys off) the re-check still runs: the Authority Server's answer drops an ended mandate
-    // (revoked) here too. A failed check keeps the entry, as before; nothing becomes stale without a gate.
+    // (revoked) here too. A failed check keeps the entry until it is not confirmed for GRANT_MAX_AGE_MS (then it is hidden, not deleted).
     // Held-back mandates too: a refusal drops the entry from `authorizations`, so without them here a mandate that was held back and
     // then ended (revoked or replaced) would stay on the page's held-back list until the gateway restarts.
     for (const id of new Set([...this.authorizations.keys(), ...this.withheld.keys()])) {
