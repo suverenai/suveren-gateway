@@ -16,6 +16,7 @@ import { resolveCaFile, resolveProxyUrl, resolveSimulation, resolveDeviceKeysWit
 import { keepUsedAuthorityServer, keptAuthorityServerLine } from './lib/as-url-migration.mjs';
 import { asInUseLine } from './lib/as-in-use-words.mjs';
 import { readPolicy, isPolicyLocked } from './lib/policy.mjs';
+import { applyProxyEnv } from './lib/apply-proxy-env.mjs';
 import { unsupportedNodeReason } from './lib/node-version.mjs';
 import { applyPendingReset } from './lib/reset-pending.mjs';
 import { resolveInstallSettings } from './lib/install-settings.mjs';
@@ -259,34 +260,19 @@ delete process.env.SUVEREN_CA_REEXEC_DONE;
 //   - Otherwise (a plain saved `config set proxy`): fills in whichever of
 //     HTTP_PROXY/HTTPS_PROXY is still unset — an operator's own value
 //     always wins, same as every other env-vs-saved precedence here.
-const resolvedProxyUrl = resolveProxyUrl(DATA_DIR);
-if (resolvedProxyUrl) {
-  if (isPolicyLocked('proxy')) {
-    // The apps read the lower-case names first (proxy-env.ts), so those go.
-    // Deleted BEFORE the upper-case ones are set: on Windows the names are
-    // one and the same variable.
-    delete process.env.http_proxy;
-    delete process.env.https_proxy;
-    process.env.HTTP_PROXY = resolvedProxyUrl;
-    process.env.HTTPS_PROXY = resolvedProxyUrl;
-  } else {
-    process.env.HTTP_PROXY ??= resolvedProxyUrl;
-    process.env.HTTPS_PROXY ??= resolvedProxyUrl;
-  }
-}
-
+// The rules themselves live in lib/apply-proxy-env.mjs, shared with `suveren-gateway verify-install`.
+//
 // `NoProxy` has no saved-config/CLI counterpart at all (see policy.mjs) —
 // NO_PROXY stays env-only except for this one IT-policy override, which (like
 // `Proxy` above) overrides an operator's own NO_PROXY unconditionally when set.
 // With `Proxy` locked and no `NoProxy` from IT, nothing bypasses IT's proxy:
 // an own NO_PROXY=* would otherwise send everything around it. (Loopback
 // never goes through a proxy anyway — see proxy-env.ts.)
-const policyNoProxy = readPolicy().policy.noProxy;
-if (policyNoProxy || isPolicyLocked('proxy')) {
-  delete process.env.no_proxy; // read first by the apps; same variable as NO_PROXY on Windows
-  delete process.env.NO_PROXY;
-  if (policyNoProxy) process.env.NO_PROXY = policyNoProxy;
-}
+applyProxyEnv(process.env, {
+  proxyUrl: resolveProxyUrl(DATA_DIR),
+  proxyLocked: isPolicyLocked('proxy'),
+  policyNoProxy: readPolicy().policy.noProxy,
+});
 
 // Wherever IT has set a policy, the gateway always checks TLS certificates:
 // NODE_TLS_REJECT_UNAUTHORIZED=0 would switch that off for every connection.
