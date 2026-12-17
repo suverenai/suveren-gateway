@@ -169,7 +169,8 @@
         "boundField": "read_access",
         "requiredValue": "unlimited",
         "read": {
-          "ageField": "read_age_days"
+          "ageField": "read_age_days",
+          "resultDatePath": "received_at"
         }
       },
       "send_message": {

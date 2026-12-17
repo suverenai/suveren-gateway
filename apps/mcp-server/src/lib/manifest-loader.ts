@@ -1754,6 +1754,30 @@ export function invalidManifestReadGateReason(
   return null;
 }
 
+/**
+ * A read adapter that declares `ageField` (the profile's read-window bound) must
+ * also say HOW the window is applied, or the bound is resolved and never used.
+ * An enforcement point is one of: `ageFloorArg` (a lower time bound clamped into
+ * the call), `ageConstraint` together with `queryArg` (a clause ANDed into the
+ * search), or `resultDatePath` (the item's date checked after the fetch).
+ * Refuses the manifest otherwise.
+ */
+export function invalidManifestAgeEnforcementReason(manifest: Pick<IntegrationManifest, 'toolGating'>): string | null {
+  const overrides = (manifest.toolGating?.overrides ?? {}) as unknown as Record<string, Record<string, unknown> | null>;
+  for (const [toolName, entry] of Object.entries(overrides)) {
+    const read = entry?.read;
+    if (read === null || typeof read !== 'object' || Array.isArray(read)) continue;
+    const r = read as Record<string, unknown>;
+    if (r.ageField === undefined) continue;
+    const has = (k: string) => (typeof r[k] === 'string' && (r[k] as string).length > 0)
+      || (Array.isArray(r[k]) && (r[k] as unknown[]).length > 0 && (r[k] as unknown[]).every(v => typeof v === 'string' && v.length > 0));
+    if (has('ageFloorArg') || has('resultDatePath') || (has('ageConstraint') && has('queryArg'))) continue;
+    return `override "${toolName}".read sets ageField but nothing applies the read window: add ageFloorArg, ` +
+      `ageConstraint with queryArg, or resultDatePath`;
+  }
+  return null;
+}
+
 // ─── Mode display labels ───────────────────────────────────────────────────
 
 /**
@@ -2217,6 +2241,10 @@ export function manifestRefusalReason(manifest: IntegrationManifest, loaded: Int
   const readGateReason = invalidManifestReadGateReason(manifest);
   if (readGateReason) {
     return readGateReason;
+  }
+  const ageEnforcementReason = invalidManifestAgeEnforcementReason(manifest);
+  if (ageEnforcementReason) {
+    return ageEnforcementReason;
   }
   if (manifest.localOnly !== undefined && typeof manifest.localOnly !== 'boolean') {
     return `localOnly must be a boolean`;
