@@ -154,12 +154,36 @@ describe('shipped connector file check', () => {
     expect(lines.join('\n')).toMatch(/not in the shipped list/);
   });
 
-  it('another installed version than the list is for is skipped, not refused', async () => {
+  it('another installed version than the list is for is a refusal (a dependency too), and would be reported in report-only', async () => {
     const { lockDir, tree } = make();
     writeFileSync(join(tree, 'node_modules', 'conn', 'package.json'), '{"name":"conn","version":"9.9.9"}');
+    expect(await check(lockDir, tree)).toMatch(/is version 9\.9\.9, and this gateway ships 1\.0\.0/);
+    const b = make();
+    writeFileSync(join(b.tree, 'node_modules', 'conn', 'node_modules', 'dep', 'package.json'), '{"name":"dep","version":"99.0.0"}');
+    expect(await check(b.lockDir, b.tree)).toMatch(/node_modules\/conn\/node_modules\/dep is version 99\.0\.0/);
     const lines: string[] = [];
-    expect(await shippedProgramRefusal({ npmPackage: 'conn' }, tree, { lockDir, enforce: true, log: (l) => lines.push(l) })).toBeNull();
-    expect(lines.join('\n')).toMatch(/9\.9\.9/);
+    expect(await shippedProgramRefusal({ npmPackage: 'conn' }, b.tree, { lockDir: b.lockDir, enforce: false, log: (l) => lines.push(l) })).toBeNull();
+    expect(lines.join('\n')).toMatch(/report-only: would refuse conn: .*99\.0\.0/);
+  });
+
+  it('report-only gives no resolved command, so a connector starts exactly as before the check; enforced gives the shim path', async () => {
+    const { lockDir, tree } = make();
+    const off = await checkShippedProgram({ npmPackage: 'conn', binName: 'conn' }, tree, { lockDir, enforce: false, log: () => {}, home: HOME });
+    expect(off).toEqual({ reason: null });
+    rmSync(join(tree, 'node_modules', 'conn', 'dist', 'index.js'));
+    expect(await checkShippedProgram({ npmPackage: 'conn', binName: 'conn' }, tree, { lockDir, enforce: false, log: () => {}, home: HOME })).toEqual({ reason: null });
+  });
+
+  it('.DS_Store in node_modules, a scope folder, .bin and a nested node_modules is not drift; as a folder it is', async () => {
+    const { lockDir, tree } = make();
+    for (const d of [join(tree, 'node_modules'), join(tree, 'node_modules', '.bin'), join(tree, 'node_modules', 'conn', 'node_modules')]) {
+      mkdirSync(d, { recursive: true });
+      writeFileSync(join(d, '.DS_Store'), 'x');
+    }
+    expect(await check(lockDir, tree)).toBeNull();
+    rmSync(join(tree, 'node_modules', '.DS_Store'));
+    mkdirSync(join(tree, 'node_modules', '.DS_Store'));
+    expect(await check(lockDir, tree)).toMatch(/does not name \(\.DS_Store\)/);
   });
 
   it('report-only: a difference is logged and nothing is refused', async () => {

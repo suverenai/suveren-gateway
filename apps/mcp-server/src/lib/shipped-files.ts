@@ -17,9 +17,26 @@
  * paths people type with a leading "~" (the ERP connector's settings). Decide first: keep the refusal, only log it, or
  * give the connector its own HOME and a real path for "~".
  *
- * ENFORCEMENT IS OFF. The check ran on clean npm, Docker and Windows-installer trees before it may refuse anything (an
- * unexpected file would stop a shipped connector for every customer). Until then a difference is only logged as
- * "[ShippedFiles] report-only: would refuse ...". The one switch is `ENFORCE_SHIPPED_FILE_CHECK` below.
+ * ALSO OPEN BEFORE ENFORCEMENT (found by review; each makes the check refuse a normal install or miss a case):
+ *  - a link in the path ABOVE the tree (for example `integrations/trees` itself) is not followed: the search for node_modules
+ *    folders above the tree must start from the real path of the tree;
+ *  - `<integrations>/node_modules` is accepted as "the flat install of an earlier gateway" at every start, although it is
+ *    removed only once at start: after that clean-up has run in this process it must count like any other folder above;
+ *  - in the Docker image the gateway's own packages sit in `/app/node_modules`, above `/app/integrations`, so every shipped
+ *    connector would be refused there (a `~/node_modules` from a stray install does the same): decide what counts above the tree;
+ *  - the Windows installer removes `.d.ts`, `.map` and `.md` files and other platforms' binaries after install, which the list
+ *    names: the installer needs its own list made after that, or the check must accept exactly those;
+ *  - on the report export path only the bin name is passed, so a package without a shim has no command to refuse; and the
+ *    start path checks before the command is replaced by the manifest's own;
+ *  - only the connector's own dependency closure is hashed: other top-level packages of the lock are accepted by name;
+ *  - a package the person pinned to another version than the lock is reported (see the version rule below): decide what is
+ *    allowed for connectors the manifest pins differently;
+ *  - the check has to run with enforcement forced on on npm (macOS, Linux), Docker and the Windows installer as CI jobs.
+ *
+ * ENFORCEMENT IS OFF. The check has to run on clean npm, Docker and Windows-installer trees before it may refuse anything (an
+ * unexpected file would stop a shipped connector for every customer; it has run on one macOS npm install only). Until then a
+ * difference is only logged as "[ShippedFiles] report-only: would refuse ...", and the connector starts exactly as before
+ * (same command, same lookup). The one switch is `ENFORCE_SHIPPED_FILE_CHECK` below.
  */
 import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -124,8 +141,8 @@ async function filesOf(dir: string, budget: { left: number }): Promise<{ files: 
       const st = await lstat(full);
       if (rel === '' && name === 'node_modules' && st.isDirectory()) {
         for (const n of await readdir(full)) {
-          if (n === '.bin' || n === '.package-lock.json') continue;
-          if (n.startsWith('@')) { for (const inner of await readdir(join(full, n))) nested.push(`${n}/${inner}`); } else nested.push(n);
+          if (n === '.bin' || n === '.package-lock.json' || await isSystemFile(join(full, n), n)) continue;
+          if (n.startsWith('@')) { for (const inner of await readdir(join(full, n))) { if (!await isSystemFile(join(full, n, inner), inner)) nested.push(`${n}/${inner}`); } } else nested.push(n);
         }
         continue;
       }
@@ -174,10 +191,11 @@ export async function checkShippedProgram(
   const enforce = opts.enforce ?? ENFORCE_SHIPPED_FILE_CHECK;
   const log = opts.log ?? ((l: string) => console.error(l));
   const r = await shippedProgramReason(target, treeRoot, opts.lockDir ?? connectorLockDir(), log, opts.home ?? homedir());
-  if (r.reason === null) return r;
   if (enforce) return r;
-  log(`[ShippedFiles] report-only: would refuse ${target.npmPackage ?? target.binName}: ${r.reason}`);
-  return { reason: null, command: r.command };
+  // Report-only: nothing changes for the caller. No resolved command either, so the connector starts by the same command and
+  // lookup as before the check existed.
+  if (r.reason !== null) log(`[ShippedFiles] report-only: would refuse ${target.npmPackage ?? target.binName}: ${r.reason}`);
+  return { reason: null };
 }
 
 /** As above, for callers that only want the refusal. */
@@ -187,6 +205,12 @@ export async function shippedProgramRefusal(
   opts: { lockDir?: string; enforce?: boolean; log?: (line: string) => void; home?: string } = {},
 ): Promise<string | null> {
   return (await checkShippedProgram(target, treeRoot, opts)).reason;
+}
+
+/** A plain file with a name the operating system adds (.DS_Store, ...): never loaded as code, never drift. A folder with such a name is not. */
+async function isSystemFile(path: string, name: string): Promise<boolean> {
+  if (!SYSTEM_FILES.has(name)) return false;
+  try { return (await lstat(path)).isFile(); } catch { return false; }
 }
 
 async function isLink(path: string): Promise<boolean | 'absent'> {
@@ -244,14 +268,16 @@ async function shippedProgramReason(
   const allowed = allowedTopLevel(packages);
   try {
     for (const name of (await readdir(join(treeRoot, 'node_modules'))).sort()) {
-      if (name === '.bin' || name === '.package-lock.json') continue;
+      if (name === '.bin' || name === '.package-lock.json' || await isSystemFile(join(treeRoot, 'node_modules', name), name)) continue;
       if (name.startsWith('@')) {
         for (const inner of await readdir(join(treeRoot, 'node_modules', name))) {
+          if (await isSystemFile(join(treeRoot, 'node_modules', name, inner), inner)) continue;
           if (!allowed.names.has(`${name}/${inner}`)) return refuse(T.SHIPPED_FILE_EXTRA('node_modules', `${name}/${inner}`));
         }
       } else if (!allowed.names.has(name)) return refuse(T.SHIPPED_FILE_EXTRA('node_modules', name));
     }
     for (const name of (await readdir(join(treeRoot, 'node_modules', '.bin'))).sort()) {
+      if (await isSystemFile(join(treeRoot, 'node_modules', '.bin', name), name)) continue;
       if (!allowed.bins.has(name)) return refuse(T.SHIPPED_FILE_EXTRA('.bin', name));
     }
   } catch (e) {
@@ -300,12 +326,11 @@ async function shippedProgramReason(
       if (entry?.optional || entry?.peer) continue;
       return refuse(T.SHIPPED_FILE_MISSING(key, '(the whole package)'));
     }
-    // The installed version is the one the lock names: another one (custom connectors) is not this list's business.
+    // The installed version must be the one the lock names.
     let installedVersion: string | undefined;
     try { installedVersion = readJson<{ version?: string }>(join(dir, 'package.json')).version; } catch { /* listed below as missing */ }
     if (installedVersion !== undefined && installedVersion !== want.version) {
-      log(`[ShippedFiles] ${key} is version ${installedVersion}, the list is for ${want.version}: its files are not checked`);
-      return { reason: null };
+      return refuse(T.SHIPPED_VERSION(key, installedVersion, want.version));
     }
     let got;
     try { got = await filesOf(dir, budget); } catch (e) { return refuse(T.SHIPPED_LIST_MISSING(`${key} cannot be read: ${(e as Error).message}`)); }
