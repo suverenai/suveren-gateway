@@ -580,6 +580,25 @@ function parseFirstJson(result: ToolResult): unknown {
  * optional coarse token (e.g. a calendar name) — never content. Recording never
  * breaks the denial (denialLog may be absent in tests → optional-chain).
  */
+/** How much of a connector's error text is passed on to the AI. */
+export const CONNECTOR_ERROR_TEXT_MAX = 500;
+
+/**
+ * A connector's own error answer, reduced to the first text item cut to
+ * CONNECTOR_ERROR_TEXT_MAX characters. An error answer is never handed on whole: it may carry an
+ * item and its size is the connector's word.
+ */
+export function connectorErrorAnswer(result: unknown): ToolResult {
+  const content = (result as { content?: unknown })?.content;
+  const first = Array.isArray(content)
+    ? content.find((c): c is { type: string; text: string } => c?.type === 'text' && typeof c.text === 'string')
+    : undefined;
+  const chars = Array.from((first?.text ?? '').slice(0, CONNECTOR_ERROR_TEXT_MAX * 2));
+  const cut = chars.length > CONNECTOR_ERROR_TEXT_MAX;
+  const text = chars.slice(0, CONNECTOR_ERROR_TEXT_MAX).join('') + (cut || (first?.text.length ?? 0) > CONNECTOR_ERROR_TEXT_MAX * 2 ? ' [cut]' : '');
+  return { content: [{ type: 'text', text: text || 'The connector reported an error.' }], isError: true };
+}
+
 function denyRead(
   state: SharedState,
   tool: DiscoveredTool,
@@ -1350,9 +1369,9 @@ function createGatedToolHandlerInner(
           return { content: [{ type: 'text', text: 'Read blocked by Gatekeeper: the connector answered with more than one item, and this read is checked on a single item. Its contents were not returned.' }], isError: true };
         }
         result = shape.result as unknown as typeof fetched;
-        // The connector itself reported an error: pass that on as an error (its words go through the
-        // gateway's cleaner), not as a date or container refusal.
-        if ((result as { isError?: boolean }).isError) return result;
+        // The connector itself reported an error: pass on only a short cleaned cut of its sentence as an
+        // error, never the whole answer (the date and container checks did not run on it).
+        if ((result as { isError?: boolean }).isError) return connectorErrorAnswer(result) as unknown as typeof result;
       }
 
       // F7 — post-fetch container exclusion: block a get-by-id whose item is in

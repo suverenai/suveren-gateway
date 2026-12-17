@@ -215,7 +215,7 @@ export function createMcpServer(
   }
 
   /**
-   * G5: clean and cap what a connector's answer carries to the AI. Runs on the finished
+   * Clean and cap what a connector's answer carries to the AI. Runs on the finished
    * answer, after the gateway has read it itself (age check, created ids, previews), and
    * BEFORE `withNotes`, so the gateway's own notes are never cut. A tool that returns files
    * declares its own limit in its manifest (`maxResultBytes`); that replaces the text limit.
@@ -259,7 +259,7 @@ export function createMcpServer(
       // the MCP server at all, so `tools/list` never names them and `tools/call`
       // answers "not found" exactly as it would for a name that never existed.
       if (tool.internal) continue;
-      // G5: a connector's tool whose name or schema the AI services or the gateway cannot take
+      // A connector's tool whose name or schema the AI services or the gateway cannot take
       // safely is not offered (connector-limits.ts `refuseTool`). Built-ins are the gateway's own.
       if (!integrationManager.isBuiltin?.(tool.integrationId)) {
         const why = refuseTool(tool);

@@ -51,6 +51,8 @@ export const CUT_NOTICE_READ = '[Suveren gateway] The answer was cut at {size} a
 export const CUT_NOTICE_WRITE = '[Suveren gateway] The answer was cut at {size} and is incomplete. The action itself already ran.';
 /** DRAFT. A tool that declares its own limit answered with more than that limit: nothing is shown. `{size}` is the limit. */
 export const OVER_DECLARED_NOTICE = '[Suveren gateway] The answer is larger than this tool allows ({size}). Nothing of it is shown.';
+/** DRAFT. Same, for a write that already ran. */
+export const OVER_DECLARED_NOTICE_WRITE = '[Suveren gateway] The answer is larger than this tool allows ({size}). Nothing of it is shown. The action itself already ran.';
 /** DRAFT. Fallback for an answer the gateway could not process. */
 export const UNREADABLE_READ_NOTICE = '[Suveren gateway] The answer could not be shown.';
 /** DRAFT. The answer could not be read after the action ran: the action is not reported as failed. */
@@ -180,7 +182,6 @@ const LOOKALIKE: Record<string, string> = {
   'г': 'r', 'ʀ': 'r', 'п': 'n', 'ո': 'n', 'ɴ': 'n',
 };
 // Brackets that open a gateway marker (after folding).
-const OPENERS = new Set(['[', '［', '【', '〔', '⟦', '❲', '⁅']);
 const FOLD_SKIP = /[\p{Cf}\p{Zs}\p{Mn}︀-️\u0000- \u007F-\u009F]/u;
 const MARKER = 'suveren';
 
@@ -189,39 +190,71 @@ function foldChar(ch: string): string {
   return Array.from(n).map(c => LOOKALIKE[c] ?? c).join('');
 }
 
-/** True when the text starting at `points[i]` (a bracket) is followed by "suveren" once invisible characters, spaces, accents and look-alikes are folded. */
-function markerFollows(points: string[], i: number): boolean {
-  let folded = '';
-  for (let j = i + 1; j < points.length && j < i + 40; j++) {
-    const ch = points[j]!;
-    if (FOLD_SKIP.test(ch)) continue;
-    folded += foldChar(ch);
-    if (folded.length >= MARKER.length) break;
+/** Characters the comparison steps over without a regular expression (the common invisible ones). */
+function quickSkip(c: number): boolean {
+  return c <= 0x20 || (c >= 0x7f && c <= 0xa0) || c === 0xad || c === 0x34f || c === 0x61c || c === 0x180e ||
+    (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202f) || (c >= 0x2060 && c <= 0x206f) ||
+    (c >= 0xfe00 && c <= 0xfe0f) || c === 0xfeff;
+}
+
+/**
+ * True when the bracket at `text[i]` is followed by "suveren" once invisible characters, spaces,
+ * accents and look-alikes are folded. Linear and allocation-free: at most 40 characters are
+ * looked at, each compared by code, and the first mismatch ends it. Only a character outside
+ * ASCII that is not a common invisible one is folded (normalised), and only for the comparison.
+ */
+function markerFollows(text: string, i: number): boolean {
+  let k = 0;
+  const end = Math.min(text.length, i + 1 + 40);
+  for (let j = i + 1; j < end; j++) {
+    const c = text.charCodeAt(j);
+    if (quickSkip(c)) continue;
+    if (c < 0x80) {
+      if ((c | 0x20) !== MARKER.charCodeAt(k)) return false;
+    } else {
+      const cp = text.codePointAt(j)!;
+      const ch = String.fromCodePoint(cp);
+      if (cp > 0xffff) j++;
+      if (FOLD_SKIP.test(ch)) continue;
+      const f = foldChar(ch);
+      for (let m = 0; m < f.length; m++) {
+        if (f.charCodeAt(m) !== MARKER.charCodeAt(k)) return false;
+        if (++k === MARKER.length) return true;
+      }
+      continue;
+    }
+    if (++k === MARKER.length) return true;
   }
-  return folded.startsWith(MARKER);
+  return false;
+}
+
+function isOpener(c: number): boolean {
+  return c === 0x5B || c === 0xFF3B || c === 0x3010 || c === 0x3014 || c === 0x27E6 || c === 0x2772 || c === 0x2045;
 }
 
 /**
  * Make connector text unable to pass as a gateway line. The gateway's own lines start with
  * "[Suveren gateway]". Wherever a bracket is followed by "Suveren" (after spaces, invisible
  * characters, accents, full-width and look-alike letters), in a line start or in the middle of a
- * line, the bracket becomes "(". Line breaks of every kind count (\n, \r, \r\n, U+2028, U+2029,
- * U+0085), because an AI client may show any of them as a new line.
+ * line, the bracket becomes "(". Line breaks of every kind count, because the rule does not look
+ * at lines at all. Linear in the text; never expands the whole text.
  *
  * Reduces, does not prevent: the same words without a bracket, other brackets not listed, or
  * text inside a JSON string that the AI reads decoded still pass. The gateway's own lines are
  * separate items at the end of an answer, and the cut line starts with the same marker.
  */
 export function escapeGatewayMarkers(text: string, _opts: { anywhere?: boolean } = {}): string {
-  let has = false;
-  for (const o of OPENERS) if (text.includes(o)) { has = true; break; }
-  if (!has) return text;
-  const points = Array.from(text);
-  let changed = false;
-  for (let i = 0; i < points.length; i++) {
-    if (OPENERS.has(points[i]!) && markerFollows(points, i)) { points[i] = '('; changed = true; }
+  let out: string[] | undefined;
+  let from = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (!isOpener(text.charCodeAt(i))) continue;
+    if (!markerFollows(text, i)) continue;
+    (out ??= []).push(text.slice(from, i), '(');
+    from = i + 1;
   }
-  return changed ? points.join('') : text;
+  if (!out) return text;
+  out.push(text.slice(from));
+  return out.join('');
 }
 
 // ─── Descriptions and schemas ────────────────────────────────────────────────
@@ -383,7 +416,7 @@ function textOf(value: unknown): string {
 }
 
 /** A deep copy of `structuredContent` with every string and key cleaned, or undefined when too deep, too big or unreadable. */
-export function cleanStructured(value: unknown): Record<string, unknown> | undefined {
+export function cleanStructured(value: unknown): Record<string, unknown> | undefined | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   let nodes = 0;
   const walk = (v: unknown, depth: number): unknown => {
@@ -399,7 +432,7 @@ export function cleanStructured(value: unknown): Record<string, unknown> | undef
     }
     return typeof v === 'number' || typeof v === 'boolean' || v === null ? v : undefined;
   };
-  try { return walk(value, 0) as Record<string, unknown>; } catch { return undefined; }
+  try { return walk(value, 0) as Record<string, unknown>; } catch { return null; } // null: too deep or too big
 }
 
 function noticeFor(max: number, ran: boolean | undefined): string {
@@ -440,7 +473,7 @@ function limitInner<R extends LimitableResult>(result: R, opts: LimitOptions): R
     for (const it of result.content) {
       total += wireBytes(textOf((it as { text?: unknown })?.text)) + CONNECTOR_ITEM_OVERHEAD_BYTES;
       if (total > max) {
-        return { ...result, content: [{ type: 'text', text: OVER_DECLARED_NOTICE.replace('{size}', formatSize(max)) }], structuredContent: undefined } as unknown as R;
+        return { ...result, content: [{ type: 'text', text: (opts.ran ? OVER_DECLARED_NOTICE_WRITE : OVER_DECLARED_NOTICE).replace('{size}', formatSize(max)) }], structuredContent: undefined } as unknown as R;
       }
     }
   }
@@ -465,8 +498,9 @@ function limitInner<R extends LimitableResult>(result: R, opts: LimitOptions): R
     if (fit.cut || roomy.cut) { cutHere = true; droppedItems = droppedItems || taken.length > items.length; break; }
   }
 
-  let structured = cleanStructured(result.structuredContent);
-  let structuredDropped = false;
+  const cleanedStructured = cleanStructured(result.structuredContent);
+  let structured: Record<string, unknown> | undefined = cleanedStructured ?? undefined;
+  let structuredDropped = cleanedStructured === null;
   if (structured) {
     let sBytes = Number.POSITIVE_INFINITY;
     try { sBytes = utf8Length(JSON.stringify(structured)); } catch { /* dropped below */ }
@@ -485,7 +519,7 @@ function limitInner<R extends LimitableResult>(result: R, opts: LimitOptions): R
 export function limitText(text: string, opts: LimitOptions = {}): string {
   try {
     const max = opts.maxBytes ?? CONNECTOR_RESULT_MAX_BYTES;
-    if (opts.declared && wireBytes(String(text ?? '')) > max) return OVER_DECLARED_NOTICE.replace('{size}', formatSize(max));
+    if (opts.declared && wireBytes(String(text ?? '')) > max) return (opts.ran ? OVER_DECLARED_NOTICE_WRITE : OVER_DECLARED_NOTICE).replace('{size}', formatSize(max));
     const roomy = cutUtf8(String(text ?? ''), max * 6 + 64);
     const cut = cutWire(cleanResultText(roomy.text), max);
     const shown = escapeGatewayMarkers(cut.text);
@@ -508,3 +542,4 @@ export function checkedReadShape<R extends LimitableResult>(result: R): { ok: tr
   const { structuredContent: _dropped, ...rest } = result;
   return { ok: true, result: rest as R };
 }
+

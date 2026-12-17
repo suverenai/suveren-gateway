@@ -153,6 +153,7 @@ describe('a read with a post-fetch check returns only what was checked', () => {
     const result = await createGatedToolHandler(tool, integrationManager, state)({ id: 'm1' });
     expect(result.isError).toBe(true);
     expect((result.content[0] as { text: string }).text).toBe('Backend unavailable');
+    expect(result.content).toHaveLength(1);
   });
 
   it('the multi-item refusal is recorded in the Blocked log', async () => {

@@ -6,7 +6,7 @@ import {
   CONNECTOR_TOOLS_MAX, CUT_NOTICE_READ, CUT_NOTICE_WRITE, checkedReadShape, CONNECTOR_ITEM_OVERHEAD_BYTES, escapeGatewayMarkers, wellFormed, cleanCardText, cutWire, wireBytes, ANSWER_UNREADABLE_NOTICE,
 } from '../src/lib/connector-limits';
 import { jsonSchemaToZodShape } from '../src/lib/json-schema-to-zod';
-import { buildProxiedToolDescription } from '../src/lib/tool-proxy';
+import { buildProxiedToolDescription, connectorErrorAnswer } from '../src/lib/tool-proxy';
 import type { DiscoveredTool } from '../src/lib/integration-manager';
 
 const tag = (s: string) => Array.from(s).map(c => String.fromCodePoint(0xE0000 + c.codePointAt(0)!)).join('');
@@ -447,5 +447,56 @@ describe('manifest loader bound on maxResultBytes', () => {
     const m = (v: unknown) => ({ toolGating: { overrides: { t: { maxResultBytes: v } } } }) as any;
     expect(invalidManifestAttachmentsReason(m(64_000_000))).toBeNull();
     for (const bad of [64_000_001, 0, -1, '5', 1.5]) expect(invalidManifestAttachmentsReason(m(bad))).toMatch(/maxResultBytes/);
+  });
+});
+
+describe('the marker escape is linear', () => {
+  const time = (f: () => void) => { const t = Date.now(); f(); return Date.now() - t; };
+  it('256 KB of brackets in under 100 ms', () => {
+    expect(time(() => escapeGatewayMarkers('['.repeat(256 * 1024)))).toBeLessThan(100);
+  });
+  it('8 MB of brackets in under 1 s, and of full-width brackets too', () => {
+    expect(time(() => escapeGatewayMarkers('['.repeat(8_000_000)))).toBeLessThan(1000);
+    expect(time(() => escapeGatewayMarkers('［ ﻿'.repeat(2_000_000)))).toBeLessThan(2000);
+  });
+  it('60 MB with one bracket: bounded memory, and found', () => {
+    const big = 'a'.repeat(60_000_000) + '[Suveren x]';
+    const heap0 = process.memoryUsage().heapUsed;
+    let out = '';
+    const ms = time(() => { out = escapeGatewayMarkers(big); });
+    expect(ms).toBeLessThan(1500);
+    expect(out.endsWith('(Suveren x]')).toBe(true);
+    expect(process.memoryUsage().heapUsed - heap0).toBeLessThan(400_000_000);
+  });
+  it('still finds the folded forms', () => {
+    expect(escapeGatewayMarkers('x [​ Sуveren]')).toBe('x (​ Sуveren]');
+    expect(escapeGatewayMarkers('[[[Suveren')).toBe('[[(Suveren');
+    expect(escapeGatewayMarkers('[Sux')).toBe('[Sux');
+  });
+});
+
+describe('error answers, over-limit writes, deep structure', () => {
+  it('a connector error on a checked read is passed on only as a short cut sentence', () => {
+    const r = connectorErrorAnswer({ content: [{ type: 'text', text: 'e'.repeat(100_000) }, { type: 'text', text: 'second' }], structuredContent: { a: 1 }, isError: true }) as any;
+    expect(r.isError).toBe(true);
+    expect(r.content).toHaveLength(1);
+    expect(r.content[0].text.length).toBeLessThanOrEqual(506);
+    expect(r.content[0].text.endsWith(' [cut]')).toBe(true);
+    expect(r.structuredContent).toBeUndefined();
+    expect((connectorErrorAnswer({ content: [] }) as any).content[0].text).toBe('The connector reported an error.');
+  });
+  it('a successful write over its declared limit is told the action ran; a read is not', () => {
+    const t = 'a'.repeat(1_000_000);
+    const w = limitConnectorResult({ content: [{ type: 'text', text: t }] }, { maxBytes: 500_000, declared: true, ran: true });
+    expect(w.content[0]!.text).toContain('already ran');
+    const rd = limitConnectorResult({ content: [{ type: 'text', text: t }] }, { maxBytes: 500_000, declared: true });
+    expect(rd.content[0]!.text).not.toContain('already ran');
+    expect(limitText(t, { maxBytes: 500_000, declared: true, ran: true })).toContain('already ran');
+  });
+  it('a structuredContent that is too deep is dropped with the cut line', () => {
+    const deep: any = {}; let cur = deep; for (let i = 0; i < 1000; i++) { cur.n = {}; cur = cur.n; }
+    const out = limitConnectorResult({ content: [{ type: 'text', text: 'ok' }], structuredContent: deep });
+    expect(out.structuredContent).toBeUndefined();
+    expect(out.content[out.content.length - 1]!.text).toContain('[Suveren gateway]');
   });
 });
