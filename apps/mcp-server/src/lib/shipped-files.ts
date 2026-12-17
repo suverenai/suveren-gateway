@@ -198,6 +198,30 @@ export async function checkShippedProgram(
   return { reason: null };
 }
 
+/**
+ * What a start or an export calls. Enforced: the check is awaited and its answer decides. Report-only: it runs in the
+ * background, every error is caught and only logged, and the caller gets "no reason, no command" at once, so a report can
+ * never delay or stop a start (the check reads and hashes every file of the connector, which takes a while on a slow disk).
+ * Returns the background run too, for tests.
+ */
+export function checkShippedProgramForStart(
+  target: { npmPackage?: string; binName?: string },
+  treeRoot: string,
+  opts: { lockDir?: string; enforce?: boolean; log?: (line: string) => void; home?: string } = {},
+): Promise<ShippedCheck> & { background?: Promise<void> } {
+  const enforce = opts.enforce ?? ENFORCE_SHIPPED_FILE_CHECK;
+  if (enforce) return checkShippedProgram(target, treeRoot, opts);
+  const log = opts.log ?? ((l: string) => console.error(l));
+  const background = (async () => {
+    try { await checkShippedProgram(target, treeRoot, { ...opts, log }); } catch (err) {
+      try { log(`[ShippedFiles] report-only: the check of ${target.npmPackage ?? target.binName} could not run: ${err instanceof Error ? err.message : String(err)}`); } catch { /* a failing logger must not matter either */ }
+    }
+  })();
+  const result = Promise.resolve({ reason: null } as ShippedCheck) as Promise<ShippedCheck> & { background?: Promise<void> };
+  result.background = background;
+  return result;
+}
+
 /** As above, for callers that only want the refusal. */
 export async function shippedProgramRefusal(
   target: { npmPackage?: string; binName?: string },

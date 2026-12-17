@@ -6,7 +6,7 @@
  */
 
 import { companyHomeFor, companyStartRefusal } from './company-connectors';
-import { checkShippedProgram } from './shipped-files';
+import { checkShippedProgramForStart } from './shipped-files';
 import { homedir } from 'node:os';
 import { join, delimiter } from 'node:path';
 import { existsSync, writeFileSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -943,7 +943,7 @@ export class IntegrationManager {
       await this.ensureInstalled(config);
       startRoot = treeRoot();
       // The shipped connector's files must be the shipped ones (shipped-files.ts; report-only until proven on clean installs).
-      const shipped = await checkShippedProgram({ npmPackage: config.npmPackage, binName: config.command }, startRoot);
+      const shipped = await checkShippedProgramForStart({ npmPackage: config.npmPackage, binName: config.command }, startRoot);
       if (shipped.reason) throw new Error(`${config.id}: ${shipped.reason}`);
       checkedCommand = shipped.command;
     }

@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync,
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { checkShippedProgram, dependencyClosure, loadShippedList, shippedProgramRefusal as realRefusal, ENFORCE_SHIPPED_FILE_CHECK } from '../src/lib/shipped-files';
+import { checkShippedProgram, checkShippedProgramForStart, dependencyClosure, loadShippedList, shippedProgramRefusal as realRefusal, ENFORCE_SHIPPED_FILE_CHECK } from '../src/lib/shipped-files';
 import { execFileSync } from 'node:child_process';
 
 // A home folder of its own: the real one may hold a ~/.node_modules.
@@ -172,6 +172,30 @@ describe('shipped connector file check', () => {
     expect(off).toEqual({ reason: null });
     rmSync(join(tree, 'node_modules', 'conn', 'dist', 'index.js'));
     expect(await checkShippedProgram({ npmPackage: 'conn', binName: 'conn' }, tree, { lockDir, enforce: false, log: () => {}, home: HOME })).toEqual({ reason: null });
+  });
+
+  it('report-only start: the check runs in the background; a check that throws is only logged and never stops or delays the start', async () => {
+    const { lockDir, tree } = make({ listOverride: (l) => { delete l.packages['node_modules/conn'].files; } });
+    const lines: string[] = [];
+    const call = checkShippedProgramForStart({ npmPackage: 'conn', binName: 'conn' }, tree, { lockDir, enforce: false, log: (l) => lines.push(l), home: HOME });
+    await expect(call).resolves.toEqual({ reason: null });
+    await call.background;
+    expect(lines.join('\n')).toMatch(/could not run/);
+    // a difference is reported the same way, and the answer is still "no reason"
+    const b = make();
+    writeFileSync(join(b.tree, 'node_modules', 'conn', 'dist', 'index.js'), 'changed');
+    const more: string[] = [];
+    const c = checkShippedProgramForStart({ npmPackage: 'conn' }, b.tree, { lockDir: b.lockDir, enforce: false, log: (l) => more.push(l), home: HOME });
+    await expect(c).resolves.toEqual({ reason: null });
+    await c.background;
+    expect(more.join('\n')).toMatch(/report-only: would refuse conn/);
+  });
+
+  it('enforced start: the answer is awaited and decides', async () => {
+    const { lockDir, tree } = make();
+    writeFileSync(join(tree, 'node_modules', 'conn', 'dist', 'index.js'), 'changed');
+    const r = await checkShippedProgramForStart({ npmPackage: 'conn' }, tree, { lockDir, enforce: true, log: () => {}, home: HOME });
+    expect(r.reason).toMatch(/not the one shipped/);
   });
 
   it('.DS_Store in node_modules, a scope folder, .bin and a nested node_modules is not drift; as a folder it is', async () => {

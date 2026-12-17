@@ -24,7 +24,7 @@ import { inheritedConnectorEnv } from '../connector-env';
 import { delimiter, dirname } from 'node:path';
 import type { ExportSystem, RunConnectorExport } from './types';
 import { reportSystem } from './systems';
-import { checkShippedProgram } from '../shipped-files';
+import { checkShippedProgramForStart } from '../shipped-files';
 
 export interface ConnectorExportConfig {
   /** `SUVEREN_INTEGRATIONS_DIR/node_modules/.bin` — where the connector's
@@ -82,7 +82,7 @@ export function createConnectorExportRunner(config: ConnectorExportConfig): RunC
     };
 
     // The same file check as before a connector starts (shipped-files.ts): <root>/node_modules/.bin -> <root>.
-    const shipped = await checkShippedProgram({ binName: bin }, dirname(dirname(binDir)));
+    const shipped = await checkShippedProgramForStart({ binName: bin }, dirname(dirname(binDir)));
     if (shipped.reason) throw new ConnectorExportError(`${bin} export was not run: ${shipped.reason}`, system);
 
     let stdout: string;
