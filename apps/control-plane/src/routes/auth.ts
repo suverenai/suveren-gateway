@@ -9,6 +9,7 @@
 
 import { ACCOUNT_MISMATCH, PASSWORD_CHANGED } from '../lib/signin-texts';
 import { withTransientRetry } from '../lib/transient-retry';
+import { handOffToMcp, MCP_HANDOFF_FAILED_MESSAGE } from '../lib/mcp-handoff';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { credentialsToPush } from '../lib/sign-in-group';
 import { runReplacements } from '../lib/connector-replacement';
@@ -586,10 +587,14 @@ export function createAuthRouter(
 
       // Push session cookie + vault key to MCP server (must complete before responding)
       if (sessionCookie && mcpKeyHex) {
-        try {
-          await configure(sessionCookie, mcpKeyHex);
-        } catch (err) {
-          console.error('[Control Plane] Failed to configure MCP:', err);
+        const handoff = await handOffToMcp(configure, sessionCookie, mcpKeyHex);
+        if (!handoff.ok) {
+          // The MCP server did not get the session: every gated call would fail. Do not report success;
+          // end the half-open sign-in here (as logout does locally) so the page shows the failure.
+          console.error('[Control Plane] Failed to configure MCP:', handoff.error);
+          vault.clearKey();
+          res.status(503).json({ error: 'mcp_handoff_failed', code: 'mcp_handoff_failed', message: MCP_HANDOFF_FAILED_MESSAGE });
+          return;
         }
       }
 
