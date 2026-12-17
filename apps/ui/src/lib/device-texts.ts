@@ -11,6 +11,7 @@
 
 import { liveTexts } from '@suveren/approval-card/lib/as-host';
 import { onWindows } from '@suveren/approval-card/lib/platform-words';
+import { APPROVE_GATE_TEXTS } from '@suveren/approval-card/lib/approve-gate';
 
 const T_BASE = liveTexts({
   // Screen 1: password
@@ -423,6 +424,8 @@ export function textForCode(code: string | undefined, ctx: TextContext = {}): st
     case 'session_missing':
     case 'session_invalid': return T.sessionClosed;
     case 'locked': return T.locked;
+    // The device check an approval needs (B3): one DRAFT text in approval-card lib/approve-gate.ts
+    case 'check_required': return APPROVE_GATE_TEXTS.checkInvalid;
     case 'unauthorized': return T.sessionClosed;
     case 'origin_refused': return T.originRefused;
     case 'not_local': return T.notLocal;
@@ -529,6 +532,7 @@ const DECISION_CODES: ReadonlySet<string> = new Set([
   'unauthorized', 'origin_refused', 'not_local', 'bad_request', 'locked', 'not_set_up', 'chain_unreadable', 'not_signed_in',
   'key_missing', 'key_mismatch', 'proposal_unknown', 'proposal_not_pending', 'content_mismatch', 'content_not_shown',
   'content_unreadable', 'facts_unavailable', 'as_unreachable', 'as_tls_mismatch', 'as_answer_invalid',
+  'check_required', 'check_invalid',
 ]);
 
 export function isDecisionCode(code: string): boolean {

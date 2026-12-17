@@ -17,6 +17,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import type { Vault } from '../lib/vault';
 import { pageSessionVerdict, type PageSessionDeps } from '../middleware/auth';
 import { DeviceDecisions, DecisionRefusal, DECISION_ROUTES, type DecisionRoute } from '../lib/device-decision';
+import type { ApproveChecks } from '../lib/approve-check';
 import type { DeviceChainStore } from '../lib/device-chain-store';
 
 /** Placeholder messages, by code. Wording is the maintainer's (O19). */
@@ -40,6 +41,14 @@ export const DECISION_MESSAGES: Record<string, string> = {
   as_unreachable: 'The Authority Server could not be reached.',
   as_tls_mismatch: 'The Authority Server connection did not match its pin.',
   as_answer_invalid: 'The Authority Server answered with something unexpected.',
+  // B3: the device check an approval needs. Codes only; the page has the words (DRAFT, lib/approve-check-texts.ts).
+  check_required: 'An approval needs a device check.',
+  check_invalid: 'The device check does not fit this approval.',
+  no_check_key: 'Nothing is set up on this computer to confirm with.',
+  check_unavailable: 'The device check could not be made.',
+  check_password_required: 'The unlock password is needed.',
+  wrong_password: 'This is not the unlock password.',
+  too_many_attempts: 'Too many tries.',
 };
 
 function fail(res: Response, status: number, code: string, extra: Record<string, unknown> = {}): void {
@@ -51,10 +60,12 @@ export interface DeviceDecisionRouterDeps {
   pageSession: PageSessionDeps;
   store: DeviceChainStore;
   decisions: DeviceDecisions;
+  /** B3: how this computer approves (for the page's footer). Absent: the page is told `none`. */
+  approveChecks?: ApproveChecks;
 }
 
 export function createDeviceDecisionRouter(deps: DeviceDecisionRouterDeps): Router {
-  const { vault, pageSession, store, decisions } = deps;
+  const { vault, pageSession, store, decisions, approveChecks } = deps;
   const router = Router();
 
   router.use((req: Request, res: Response, next: NextFunction): void => {
@@ -68,6 +79,26 @@ export function createDeviceDecisionRouter(deps: DeviceDecisionRouterDeps): Rout
   router.get('/status', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, deviceKeys: store.exists() });
+  });
+
+  // B3: how this computer approves now: `touch`, `password`, `phone` or `none`. Read-only; starts no touch.
+  router.get('/approve-way', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const way = approveChecks ? await approveChecks.approveWay() : { via: 'none', presenceForPassword: false, phone: false };
+    res.json({ ok: true, ...way });
+  });
+
+  // B3: the device check for ONE approval. Body: `content_hash` (what the page showed) and, on a computer whose check is the unlock
+  // password, `password` or `withPlatform: true`. Answers `{ checkProof, expiresIn }`; the proof goes in the approve request.
+  router.post('/:id/check', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const out = await decisions.issueCheck(req.params.id, req.body);
+      res.status(200).json({ ok: true, ...out });
+    } catch (err) {
+      if (err instanceof DecisionRefusal) { fail(res, err.status, err.code, err.extra); return; }
+      fail(res, 500, 'bad_request');
+    }
   });
 
   router.post('/:id/:route', async (req: Request, res: Response) => {
