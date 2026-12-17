@@ -32,7 +32,7 @@ import { homedir } from 'node:os';
   }
 })();
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { createProxyMiddleware, fixRequestBody } from 'http-proxy-middleware';
+import { createProxyMiddleware } from 'http-proxy-middleware';
 import { Vault } from './lib/vault';
 import {
   groupOfMember, oauthApplies, effectiveCredentials, resolveGroupClient,
@@ -53,6 +53,8 @@ import { scrubProxyRequest } from './lib/proxy-headers';
 import { OAuthStartTickets } from './lib/oauth-start-ticket';
 import { RekeyRetrier } from './lib/rekey-retry';
 import { mountDeviceKeyRoutes, deviceKeysHealth } from './routes/device-keys-mount';
+import { signedProfileIdFor } from './lib/signed-profile';
+import { asProxyRequestHandler } from './lib/as-proxy-request';
 import { legacyDecisionRefused, legacyDecisionNeedsBody } from './lib/legacy-decision-guard';
 import { PlatformHelper, locateHelper } from './lib/platform-helper';
 import { CheckKeyStore } from './lib/platform-checks';
@@ -331,7 +333,7 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
     decision: {
       facts: getProposalFacts,
       // The area the touch prompt names is the signed mandate's profile (null: this gateway does not hold the mandate).
-      signedProfileId: async (authorizationId) => { const r = await getSignedMandate(authorizationId); return 'old' in r ? r.old.profileId : null; },
+      signedProfileId: (authorizationId) => signedProfileIdFor(authorizationId, { held: getEnrichedAuthorizations, signed: getSignedMandate }),
       onDecided: (route) => {
         if (route === 'resolve') { eventBus.emit('proposal-resolved'); void runCommittedProposals().catch(() => {}); }
         else if (route === 'approve') { eventBus.emit('proposal-approved'); void runCommittedProposals().catch(() => {}); }
@@ -1222,18 +1224,9 @@ const asProxy = createProxyMiddleware({
     pathFilter: (pathname: string) => isApiPath(pathname),
     ...(pinnedProxyAgent ? { agent: pinnedProxyAgent } : {}),
     on: {
-      proxyReq: (proxyReq, req) => {
-        // A resolve whose body the guard had to read: the proxy sends it on exactly as it was parsed.
-        if ((req as Request & { bodyParsedForProxy?: boolean }).bodyParsedForProxy) fixRequestBody(proxyReq, req as Request);
-        // Without a limit one lost answer kept the page on "Loading..." until a reload (= a new sign-in).
-        // Not the `proxyTimeout` option: it aborts, an aborted request raises no error, and the caller never gets an answer.
-        proxyReq.setTimeout(AS_PROXY_TIMEOUT_MS, () => {
-          proxyReq.destroy(Object.assign(new Error('Authority Server did not answer'), { code: 'ETIMEDOUT' }));
-        });
-        // The server-side AS session cookie replaces whatever the browser sent; the
-        // page session's secrets never leave this process (lib/proxy-headers.ts).
-        scrubProxyRequest(proxyReq, vault.getSpCookie());
-      },
+      // Without a limit one lost answer kept the page on "Loading..." until a reload (= a new sign-in). The order inside is the point:
+      // see lib/as-proxy-request.ts.
+      proxyReq: asProxyRequestHandler({ timeoutMs: AS_PROXY_TIMEOUT_MS, spCookie: () => vault.getSpCookie() }),
       // A pin check failure means the connection never completed its TLS
       // handshake — nothing (not even this call's own cookie) reached the
       // network. Lock the gateway with the real reason, loudly; an ordinary
@@ -1358,8 +1351,10 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     // and so is a resolve that is not an explicit reject (its body is read for that, then handed on to the proxy as it was).
     const chain = chainNow();
     const refuse = (): void => { res.status(409).json({ error: 'device_decision_required', code: 'device_decision_required', message: 'Approvals on this computer need the device check.' }); };
-    if (legacyDecisionRefused(req.method, req.originalUrl, chain) && !legacyDecisionNeedsBody(req.method, req.originalUrl, chain)) { refuse(); return; }
-    if (legacyDecisionNeedsBody(req.method, req.originalUrl, chain) || legacyDecisionNeedsBody(req.method, req.path, chain)) {
+    // Judged on both spellings of the path (the proxy and Express read it differently); an approve is refused on either.
+    const needsBody = legacyDecisionNeedsBody(req.method, req.originalUrl, chain) || legacyDecisionNeedsBody(req.method, req.path, chain);
+    if (!needsBody && (legacyDecisionRefused(req.method, req.originalUrl, chain) || legacyDecisionRefused(req.method, req.path, chain))) { refuse(); return; }
+    if (needsBody) {
       express.json({ limit: '1mb' })(req, res, (err?: unknown) => {
         if (err || legacyDecisionRefused(req.method, req.originalUrl, chain, req.body) || legacyDecisionRefused(req.method, req.path, chain, req.body)) { refuse(); return; }
         (req as Request & { bodyParsedForProxy?: boolean }).bodyParsedForProxy = true;
