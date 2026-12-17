@@ -48,7 +48,7 @@
  * `apps/control-plane/src/lib/policy.ts`. Keep all three in step.
  */
 
-import { closeSync, existsSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
@@ -577,15 +577,34 @@ function windowsPolicyFileUntrustedReason(path) {
 
 let policyFileTrustForTests = null;
 /** Test-only: replace the Windows owner/ACL check of the policy file. */
-export function _setPolicyFileTrustForTests(check) { policyFileTrustForTests = check; }
+let policyFileCheckAnyPlatform = false;
+export function _setPolicyFileTrustForTests(check, opts = {}) { policyFileTrustForTests = check; policyFileCheckAnyPlatform = !!(check && opts.anyPlatform); }
 
-/** IT's policy file at its system place. On Windows it counts only if it passes windowsPolicyFileUntrustedReason; if not, it is ignored whole, with a line on stderr. */
+/**
+ * Windows only: why the policy file or its folder is a link or junction, or null. A person may create a junction named
+ * `Suveren` in ProgramData that points at someone else's old administrator-owned file, and the owner check would then read the
+ * target. Node reports a junction as a symbolic link. Not verified on a managed Windows laptop.
+ */
+export function policyFileLinkReason(path) {
+  for (const p of [dirname(path), path]) {
+    try { if (lstatSync(p).isSymbolicLink()) return `${p} is a link or junction`; } catch { /* missing: the caller reads the file and reports that */ }
+  }
+  return null;
+}
+
+/**
+ * IT's policy file at its system place. On Windows a file that is not owned and protected like IT's still gives the keys
+ * 0.56.0 honoured (a company whose IT did not restrict the folder keeps its AsUrl, Team and PinTls), with a warning; the two
+ * keys that name or vouch for a program (ConnectorsDir, ConnectorFingerprints) are never taken from it (see mergeBySource).
+ * The fact is kept in `untrustedReason` and shown by readPolicy().policyFileUntrusted.
+ */
 function readSystemPolicyFile(path) {
-  if (process.platform === 'win32' && existsSync(path)) {
-    const reason = (policyFileTrustForTests ?? windowsPolicyFileUntrustedReason)(path);
+  if ((process.platform === 'win32' || policyFileCheckAnyPlatform) && existsSync(path)) {
+    const reason = policyFileLinkReason(path) ?? (policyFileTrustForTests ?? windowsPolicyFileUntrustedReason)(path);
     if (reason) {
-      process.stderr.write(`Suveren gateway: the policy file ${path} is ignored, every key in it: ${reason}.\n`);
-      return { values: {}, source: `the policy file (${path})`, present: false };
+      // DRAFT text (the owner decides the wording).
+      process.stderr.write(`Suveren gateway: WARNING: the policy file ${path} is not protected like IT's own file (${reason}). Its settings are used as before, but ConnectorsDir and ConnectorFingerprints in it are ignored. To use them, let only Administrators change the file and its folder.\n`);
+      return { ...readPolicyFileAt(path), untrustedReason: reason };
     }
   }
   return readPolicyFileAt(path);
@@ -659,8 +678,8 @@ function mergeBySource(entries) {
     const machineOnly = MACHINE_WIDE_ONLY.includes(key);
     for (const entry of entries) {
       if (Object.prototype.hasOwnProperty.call(entry.values, key) && entry.values[key] !== undefined) {
-        if (machineOnly && entry.userScope) {
-          process.stderr.write(`Suveren gateway: ${key} in ${entry.source} is ignored. Only machine-wide policy (HKLM or the system policy file) may set it.\n`);
+        if (machineOnly && (entry.userScope || entry.untrustedReason)) {
+          process.stderr.write(`Suveren gateway: ${key} in ${entry.source} is ignored. Only machine-wide policy (HKLM, or the system policy file when only Administrators can change it) may set it.\n`);
           continue;
         }
         merged[key] = entry.values[key];
@@ -838,7 +857,8 @@ export function readPolicy() {
     locked.add('appOrigin');
   }
 
-  cached = { policy, locked };
+  const policyFileUntrusted = entries.find((e) => e.untrustedReason)?.untrustedReason;
+  cached = { policy, locked, ...(policyFileUntrusted ? { policyFileUntrusted } : {}) };
   return cached;
 }
 

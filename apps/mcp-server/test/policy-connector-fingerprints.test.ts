@@ -4,9 +4,9 @@
  * switches. All three copies of the policy reader agree, and a bad value never stops the gateway.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import * as mcpServer from '../src/lib/policy';
 import * as controlPlane from '../../control-plane/src/lib/policy';
 // @ts-expect-error plain-ESM reader with its own type file
@@ -143,30 +143,63 @@ describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
     try { return fn(); } finally { Object.defineProperty(process, 'platform', original); m._setPolicyFileTrustForTests(null); }
   };
 
-  it('counts only if its owner and access check passes; otherwise the whole file is ignored, with a line on stderr', () => {
+  it('a file that is not protected like IT\'s still gives the keys 0.56.0 honoured, but never ConnectorsDir or ConnectorFingerprints; it warns', () => {
     const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-    const path = policyFile({ Team: 't1', ConnectorsDir: '/x', ConnectorFingerprints: `a-b=${FP_A}` });
-    m._setPolicyFileTrustForTests(() => 'the file is not owned by Administrators or SYSTEM, so a person using this computer could have made it');
-    const ignored = withPlatform('win32', () => m._readSystemPolicyFileForTests(path));
-    expect(ignored.present).toBe(false);
-    expect(ignored.values).toEqual({});
-    expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/is ignored, every key in it: the file is not owned/);
+    const path = policyFile({ Team: 't1', AsUrl: 'https://as.example.com', ConnectorsDir: '/x', ConnectorFingerprints: `a-b=${FP_A}` });
+    m._setPolicyFileTrustForTests(() => 'its folder is not owned by Administrators or SYSTEM');
+    const untrusted = withPlatform('win32', () => m._readSystemPolicyFileForTests(path));
+    expect(untrusted.present).toBe(true); // as in 0.56.0: IT has a policy, so the test switches stay off
+    expect(untrusted.values.Team).toBe('t1');
+    expect(untrusted.untrustedReason).toMatch(/not owned/);
+    expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/WARNING: the policy file .* is not protected like IT's own file/);
+    const merged = m._mergeBySourceForTests([untrusted]).merged;
+    expect(merged.Team).toBe('t1');
+    expect(merged.AsUrl).toBe('https://as.example.com');
+    expect(merged.ConnectorsDir).toBeUndefined();
+    expect(merged.ConnectorFingerprints).toBeUndefined();
     m._setPolicyFileTrustForTests(() => null);
     const trusted = withPlatform('win32', () => m._readSystemPolicyFileForTests(path));
-    expect(trusted.present).toBe(true);
-    expect(trusted.values.Team).toBe('t1');
-    expect(trusted.values.ConnectorsDir).toBe('/x'); // a trusted file is machine-wide
+    expect(trusted.untrustedReason).toBeUndefined();
+    expect(m._mergeBySourceForTests([trusted]).merged.ConnectorsDir).toBe('/x'); // a trusted file is machine-wide
   });
 
-  it('an untrusted file that is not even JSON does not stop the gateway; a trusted one still does', () => {
+  it('readPolicy gives the keys of an untrusted file, no connector keys, and says so in policyFileUntrusted', () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const path = policyFile({ Team: 't1', ConnectorsDir: '/x', ConnectorFingerprints: `a-b=${FP_A}` });
+    m._setSystemPolicyLocationsForTests({ file: path });
+    m._resetPolicyCacheForTests();
+    m._setPolicyFileTrustForTests(() => 'the user running the gateway can create files in its folder', { anyPlatform: true });
+    const r = m.readPolicy();
+    expect(r.policy.team).toBe('t1');
+    expect(r.policy.connectorsDir).toBeUndefined();
+    expect(r.policy.connectorFingerprints).toBeUndefined();
+    expect(r.policyFileUntrusted).toMatch(/can create files/);
+  });
+
+  it('a link or junction in place of the policy file or its folder is untrusted', () => {
+    const real = policyFile({ Team: 't1' });
+    const linkDir = mkdtempSync(join(tmpdir(), 'policy-link-'));
+    dirs.push(linkDir);
+    expect(m.policyFileLinkReason(real)).toBeNull();
+    const linkFile = join(linkDir, 'gateway-policy.json');
+    symlinkSync(real, linkFile);
+    expect(m.policyFileLinkReason(linkFile)).toMatch(/is a link or junction/);
+    const linkFolder = join(linkDir, 'Suveren');
+    symlinkSync(dirname(real), linkFolder);
+    expect(m.policyFileLinkReason(join(linkFolder, 'policy.json'))).toMatch(/is a link or junction/);
+    // and the read treats it as untrusted even when the owner check would pass
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    m._setPolicyFileTrustForTests(() => null);
+    expect(withPlatform('win32', () => m._readSystemPolicyFileForTests(linkFile)).untrustedReason).toMatch(/link or junction/);
+  });
+
+  it('an untrusted file that is not even JSON stops the gateway as it did in 0.56.0', () => {
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const dir = mkdtempSync(join(tmpdir(), 'policy-garbage-'));
     dirs.push(dir);
     const path = join(dir, 'policy.json');
     writeFileSync(path, 'not json', 'utf8');
     m._setPolicyFileTrustForTests(() => 'not owned');
-    expect(withPlatform('win32', () => m._readSystemPolicyFileForTests(path)).present).toBe(false);
-    m._setPolicyFileTrustForTests(() => null);
     expect(() => withPlatform('win32', () => m._readSystemPolicyFileForTests(path))).toThrow(/Could not parse policy file/);
   });
 
