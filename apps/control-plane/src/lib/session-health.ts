@@ -22,3 +22,12 @@ export function buildSessionHealth(vault: Vault): SessionHealth {
     ...(lockedReason ? { lockedReason } : {}),
   };
 }
+
+/**
+ * Is the gateway's session with the Authority Server established, not only the vault open? With device keys the vault can be
+ * unlocked while the device sign-in has not happened or failed; then the vault holds no server credential. `/health` carries this
+ * as the separate, additive `asSession`; a gateway that predates it does not send the field.
+ */
+export function asSessionEstablished(vault: Vault): boolean {
+  return vault.isUnlocked() && vault.getSpCookie() !== null;
+}
