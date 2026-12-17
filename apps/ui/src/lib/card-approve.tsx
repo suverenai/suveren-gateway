@@ -39,14 +39,19 @@ export function approveCheckWords(err: unknown): string {
 }
 
 export function useCardApproveGate(proposal: Proposal): ApproveGate | null {
-  // The same fact the decision path uses (`/device-decision/status`), not another one: a card never offers a plain Approve that the
-  // decision path would then refuse. `loading` until known; `unknown` (the read failed) is an error state, never the old button.
-  const [chainState, setChainState] = useState<'loading' | 'chain' | 'none' | 'unknown'>(() => spClient.knownDeviceState() ?? 'loading');
+  // The same fact the decision path uses (`spClient.deviceDecisionPath()`, set from /health and the sign-in), not another one: a card never
+  // offers a plain Approve that the decision path would then refuse. `unknown` until the page has been told: no approve button yet.
+  const [chainState, setChainState] = useState<'chain' | 'none' | 'unknown'>(() => spClient.deviceDecisionPath());
   useEffect(() => {
-    let live = true;
-    void spClient.deviceDecisionState().then(s => { if (live) setChainState(s); });
-    return () => { live = false; };
+    setChainState(spClient.deviceDecisionPath());
+    if (spClient.deviceDecisionPath() !== 'unknown') return;
+    // Not told yet: look again shortly; nothing is requested here.
+    const t = setInterval(() => { const s = spClient.deviceDecisionPath(); if (s !== 'unknown') { setChainState(s); setNotTold(false); clearInterval(t); } }, 250);
+    // Still not told after a while: say so (an error state), never the plain Approve.
+    const w = setTimeout(() => setNotTold(true), 6000);
+    return () => { clearInterval(t); clearTimeout(w); };
   }, [proposal.id]);
+  const [notTold, setNotTold] = useState(false);
   const chain = chainState === 'chain';
   const navigate = useNavigate();
   // The gateway's platform names the prompt ("Touch ID" or "Windows Hello") before the texts below are read.
@@ -77,8 +82,9 @@ export function useCardApproveGate(proposal: Proposal): ApproveGate | null {
   const none: Omit<ApproveGate, 'via' | 'label'> = { hint: null, field: null, ready: false, waitLine: '', extra: null, press: async () => null };
 
   const unreadable: ApproveGate = { ...none, via: 'loading', label: T.passwordButton, hint: T.wayUnknown, press: async () => { throw new Error(T.wayUnknown); } };
-  if (chainState === 'unknown' || way === 'unknown') return unreadable;
-  if (chainState === 'loading' || way === undefined) return { ...none, via: 'loading', label: T.passwordButton };
+  if (chainState === 'unknown') return notTold ? unreadable : { ...none, via: 'loading', label: T.passwordButton };
+  if (way === 'unknown') return unreadable;
+  if (way === undefined) return { ...none, via: 'loading', label: T.passwordButton };
   if (way.via === 'unknown') return unreadable;
 
   if (way.via === 'touch') {

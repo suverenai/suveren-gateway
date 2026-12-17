@@ -573,6 +573,7 @@ class SPClient {
 
   setDeviceDecisions(on: boolean): void {
     this.deviceDecisions = on;
+    this.deviceDecisionsKnown = true;
   }
 
   /**
@@ -581,38 +582,22 @@ class SPClient {
    * Authority Server (DEVICE_DECISION_REQUIRED) is then what the person sees: never a silent fallback to unsigned.
    */
   async detectDeviceDecisions(): Promise<boolean> {
-    // Only an explicit yes switches the path; anything unreadable keeps the legacy path (as before B3).
-    this.deviceDecisions = (await this.deviceDecisionState()) === 'chain';
+    try {
+      const res = await this.fetch('/device-decision/status');
+      const body = res.ok ? await res.json().catch(() => null) : null;
+      this.deviceDecisions = (body as { deviceKeys?: unknown } | null)?.deviceKeys === true;
+    } catch {
+      this.deviceDecisions = false;
+    }
+    this.deviceDecisionsKnown = true;
     return this.deviceDecisions;
   }
 
-  /** What this page last learned about the device chain: `chain`, `none`, or null (not asked, or it could not be read). */
-  private deviceState: 'chain' | 'none' | null = null;
-  knownDeviceState(): 'chain' | 'none' | null { return this.deviceState; }
-
-  /**
-   * The ONE fact the approval card and the decision path share: does this computer have a device chain (`/device-decision/status`)?
-   * `unknown`: the read failed or the session was refused; nothing may then be offered that could not work.
-   */
-  async deviceDecisionState(): Promise<'chain' | 'none' | 'unknown'> {
-    let state: 'chain' | 'none' | 'unknown';
-    try {
-      const res = await this.fetch('/device-decision/status');
-      if (res.ok) {
-        const body = await res.json().catch(() => null);
-        const flag = (body as { deviceKeys?: unknown } | null)?.deviceKeys;
-        state = flag === true ? 'chain' : flag === false ? 'none' : 'unknown';
-      } else {
-        // 404: the gateway has no device keys; 409: no password session. Both mean the legacy path. Anything else is not known.
-        state = res.status === 404 || res.status === 409 ? 'none' : 'unknown';
-      }
-    } catch {
-      state = 'unknown';
-    }
-    this.deviceState = state === 'unknown' ? null : state;
-    if (state === 'chain') this.deviceDecisions = true;
-    else if (state === 'none') this.deviceDecisions = false;
-    return state;
+  /** Has the page been told (by `/health` or by {@link detectDeviceDecisions}) whether decisions go the device way? */
+  private deviceDecisionsKnown = false;
+  /** B3: the ONE fact the decision path and the approval card share: `chain` (decisions are signed on this computer), `none`, or `unknown` (not told yet). */
+  deviceDecisionPath(): 'chain' | 'none' | 'unknown' {
+    return !this.deviceDecisionsKnown ? 'unknown' : this.deviceDecisions ? 'chain' : 'none';
   }
 
   /**
@@ -649,7 +634,7 @@ class SPClient {
 
   setSessionToken(token: string | null): void {
     this.sessionToken = token;
-    if (!token) { unreachableRetry.cancelAll(); this.deviceState = null; }
+    if (!token) unreachableRetry.cancelAll();
   }
 
   hasPageSession(): boolean {
