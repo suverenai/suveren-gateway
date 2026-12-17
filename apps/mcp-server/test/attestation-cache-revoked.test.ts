@@ -38,3 +38,36 @@ describe('AttestationCache.syncAuthorization — revoked filtering', () => {
     expect(cache.getAllAuthorizations().some(a => a.authorizationId === 'authz_act')).toBe(true);
   });
 });
+
+describe('AttestationCache.recheckAll — without a grant gate (device keys off)', () => {
+  it('drops an authorization the Authority Server has since ended', async () => {
+    let revoked = false;
+    const sp = { getAttestations: async () => ({ ...baseResult(revoked), authorization_id: 'authz_act' }) } as unknown as ConstructorParameters<typeof AttestationCache>[0];
+    const cache = new AttestationCache(sp);
+    expect(await cache.syncAuthorization('authz_act')).not.toBeNull();
+    revoked = true;
+    await cache.recheckAll();
+    expect(cache.getAllAuthorizations().some(a => a.authorizationId === 'authz_act')).toBe(false);
+  });
+
+  it('keeps an authorization when the check fails', async () => {
+    let fail = false;
+    const sp = { getAttestations: async () => { if (fail) throw new Error('down'); return { ...baseResult(false), authorization_id: 'authz_act' }; } } as unknown as ConstructorParameters<typeof AttestationCache>[0];
+    const cache = new AttestationCache(sp);
+    await cache.syncAuthorization('authz_act');
+    fail = true;
+    await cache.recheckAll();
+    expect(cache.getAllAuthorizations().some(a => a.authorizationId === 'authz_act')).toBe(true);
+  });
+});
+
+describe('AttestationCache.recheckIntervalMs (test hook)', () => {
+  it('only ever shortens the interval', () => {
+    const f = (v?: string) => AttestationCache.recheckIntervalMs(v === undefined ? {} : { SUVEREN_RECHECK_INTERVAL_MS: v });
+    expect(f()).toBe(300_000);
+    expect(f('5000')).toBe(5000);
+    expect(f('900000')).toBe(300_000);
+    expect(f('10')).toBe(300_000);
+    expect(f('abc')).toBe(300_000);
+  });
+});
