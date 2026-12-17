@@ -10,6 +10,10 @@ export const LIMIT_TEXT =
   'The fingerprint detects drift, not an attacker: it shows that the files in the connector\'s folder are the ones IT recorded. ' +
   'It does not cover the program that runs the script, the gateway itself, or libraries a program loads from outside its folder.';
 
+/** The home-folder rule for company connectors (also in docs/connector-fingerprints.md). */
+export const HOME_FOLDER_RULE =
+  'A company connector must not write to the home folder; use HAP_DATA_DIR for what it keeps.';
+
 export const NO_FINGERPRINT_RECORDED = (id: string): string =>
   `IT's policy records no fingerprint for ${id}. Run check-manifest and record it.`;
 
