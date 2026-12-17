@@ -160,12 +160,19 @@ export class AttestationCache {
   static readonly GRANT_RECHECK_MS = 5 * 60_000;
   static readonly GRANT_MAX_AGE_MS = 15 * 60_000;
   /**
-   * Test hook: SUVEREN_RECHECK_INTERVAL_MS may only SHORTEN the interval (never below 1 s); a larger or invalid value is
+   * Test hook: SUVEREN_GRANT_RECHECK_MS may only SHORTEN the interval (never below 1 s); a larger or invalid value is
    * ignored, so the five-minute limit cannot be lengthened from the environment.
    */
   static recheckIntervalMs(env: NodeJS.ProcessEnv = process.env): number {
-    const n = Number(env.SUVEREN_RECHECK_INTERVAL_MS);
-    return Number.isFinite(n) && n >= 1000 && n < AttestationCache.GRANT_RECHECK_MS ? Math.floor(n) : AttestationCache.GRANT_RECHECK_MS;
+    return AttestationCache.shortenOnly(env.SUVEREN_GRANT_RECHECK_MS, AttestationCache.GRANT_RECHECK_MS);
+  }
+  /** Test hook, same rule: SUVEREN_GRANT_MAX_AGE_MS may only shorten the 15 minutes (never below 1 s). */
+  static maxAgeMs(env: NodeJS.ProcessEnv = process.env): number {
+    return AttestationCache.shortenOnly(env.SUVEREN_GRANT_MAX_AGE_MS, AttestationCache.GRANT_MAX_AGE_MS);
+  }
+  private static shortenOnly(raw: string | undefined, dflt: number): number {
+    const n = Number(raw);
+    return raw !== undefined && Number.isFinite(n) && n >= 1000 && n < dflt ? Math.floor(n) : dflt;
   }
   private verifiedAt = new Map<string, number>();
   private recheckTimer: ReturnType<typeof setInterval> | null = null;
@@ -177,7 +184,7 @@ export class AttestationCache {
   private stale(id: string): boolean {
     // Device keys on or off: an entry the Authority Server has not confirmed for 15 minutes is not honoured (memory only).
     const at = this.verifiedAt.get(id);
-    return at === undefined || Date.now() - at > AttestationCache.GRANT_MAX_AGE_MS;
+    return at === undefined || Date.now() - at > AttestationCache.maxAgeMs();
   }
 
   /** Re-run the gate over every cached authorization (what the timer does). A refusal drops the entry; an error leaves it until it is stale. */

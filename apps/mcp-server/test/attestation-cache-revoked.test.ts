@@ -62,13 +62,40 @@ describe('AttestationCache.recheckAll — without a grant gate (device keys off)
   });
 });
 
+describe('AttestationCache.maxAgeMs (test hook)', () => {
+  it('only ever shortens the 15 minutes', () => {
+    const f = (v?: string) => AttestationCache.maxAgeMs(v === undefined ? {} : { SUVEREN_GRANT_MAX_AGE_MS: v });
+    expect(f()).toBe(900_000);
+    expect(f('20000')).toBe(20_000);
+    expect(f('900000')).toBe(900_000);
+    expect(f('3600000')).toBe(900_000);
+    expect(f('999')).toBe(900_000);
+    expect(f('')).toBe(900_000);
+    expect(f('abc')).toBe(900_000);
+  });
+  it('a shortened age hides an unconfirmed entry sooner', async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('SUVEREN_GRANT_MAX_AGE_MS', '30000');
+    try {
+      const sp = { getAttestations: async () => ({ ...baseResult(false), authorization_id: 'authz_act' }) } as unknown as ConstructorParameters<typeof AttestationCache>[0];
+      const cache = new AttestationCache(sp);
+      await cache.syncAuthorization('authz_act');
+      vi.advanceTimersByTime(29_000);
+      expect(cache.getAllAuthorizations()).toHaveLength(1);
+      vi.advanceTimersByTime(2_000);
+      expect(cache.getAllAuthorizations()).toHaveLength(0);
+    } finally { vi.unstubAllEnvs(); vi.useRealTimers(); }
+  });
+});
+
 describe('AttestationCache.recheckIntervalMs (test hook)', () => {
   it('only ever shortens the interval', () => {
-    const f = (v?: string) => AttestationCache.recheckIntervalMs(v === undefined ? {} : { SUVEREN_RECHECK_INTERVAL_MS: v });
+    const f = (v?: string) => AttestationCache.recheckIntervalMs(v === undefined ? {} : { SUVEREN_GRANT_RECHECK_MS: v });
     expect(f()).toBe(300_000);
     expect(f('5000')).toBe(5000);
     expect(f('900000')).toBe(300_000);
-    expect(f('10')).toBe(300_000);
+    expect(f("10")).toBe(300_000);
+    expect(f("")).toBe(300_000);
     expect(f('abc')).toBe(300_000);
   });
 });
