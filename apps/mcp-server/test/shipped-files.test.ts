@@ -3,7 +3,7 @@
  * kind of difference can be made. The real lock and list are checked in shipped-files-real-list.test.ts.
  */
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -210,6 +210,21 @@ describe('what the lock does not explain', () => {
     const b = make();
     mkdirSync(join(HOME, '.node_modules'), { recursive: true });
     try { expect(await check(b.lockDir, b.tree)).toMatch(/\.node_modules/); } finally { rmSync(join(HOME, '.node_modules'), { recursive: true }); }
+  });
+
+  it('the flat install of an earlier gateway (integrations/node_modules above trees/<name>) is not a refusal; one elsewhere above still is', async () => {
+    const a = make();
+    const integrations = join(dirname(a.tree), 'integrations');
+    const tree = join(integrations, 'trees', 't1');
+    mkdirSync(join(integrations, 'trees'), { recursive: true });
+    renameSync(a.tree, tree);
+    mkdirSync(join(integrations, 'node_modules', 'old-dep'), { recursive: true });
+    const lines: string[] = [];
+    const r = await checkShippedProgram({ npmPackage: 'conn', binName: 'conn' }, tree, { lockDir: a.lockDir, enforce: true, log: (l) => lines.push(l), home: HOME });
+    expect(r.reason).toBeNull();
+    expect(lines.join('\n')).toMatch(/flat install of an earlier gateway/);
+    mkdirSync(join(dirname(integrations), 'node_modules'));
+    expect(await check(a.lockDir, tree)).toMatch(/Node looks in it for libraries/);
   });
 
   it.skipIf(process.platform === 'win32')('a FIFO in a package is refused without being opened (no hang)', async () => {

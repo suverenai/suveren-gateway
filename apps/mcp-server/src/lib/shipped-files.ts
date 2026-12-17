@@ -20,7 +20,7 @@ import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { dirname, join, relative, isAbsolute, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, isAbsolute, resolve, sep } from 'node:path';
 import { connectorLockDir } from './connector-install';
 import * as T from './connector-fingerprint-texts';
 
@@ -254,7 +254,16 @@ async function shippedProgramReason(
   }
 
   // Folders Node also looks in: node_modules above the tree, and the home folder's two.
-  for (let p = dirname(resolve(treeRoot)); ; p = dirname(p)) {
+  // The flat install an older gateway made sits at <integrations>/node_modules, above trees/<name>. The gateway removes it at
+  // start (removeOldTrees, once a tree is active), so it is the old layout and not a planted folder: it is logged, not refused.
+  const resolvedRoot = resolve(treeRoot);
+  const flatHome = basename(dirname(resolvedRoot)) === 'trees' ? dirname(dirname(resolvedRoot)) : null;
+  for (let p = dirname(resolvedRoot); ; p = dirname(p)) {
+    if (p === flatHome && await isLink(join(p, 'node_modules')).catch(() => 'absent') !== 'absent') {
+      log(`[ShippedFiles] ${join(p, 'node_modules')} is the flat install of an earlier gateway; it is removed at start and not counted`);
+      if (dirname(p) === p) break;
+      continue;
+    }
     if (await isLink(join(p, 'node_modules')).catch(() => 'absent') !== 'absent') return refuse(T.SHIPPED_ABOVE(join(p, 'node_modules')));
     if (dirname(p) === p) break;
   }
