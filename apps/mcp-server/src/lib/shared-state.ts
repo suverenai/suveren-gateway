@@ -102,8 +102,9 @@ export class SharedState {
     // switch off sets nothing, and the cache is the one of every earlier release.
     if (deviceKeysEnabled()) {
       this.cache.setGrantGate(makeGrantGate({ sp: this.spClient, cp: controlPlaneDevice, bodies: this.bodyHold() }));
-      this.cache.startGrantRecheck();
     }
+    // The re-check runs in both modes: an ended mandate stops reads within about five minutes.
+    this.cache.startGrantRecheck();
     this.gateStore = new GateStore(gateStorePath);
     this.replacedMandates = new ReplacedMandates(gateStorePath);
     this.cache.useReplacedMandates((id) => this.replacedMandates.has(id));
