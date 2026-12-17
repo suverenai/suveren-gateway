@@ -631,5 +631,33 @@ describe('approving needs a device check (B3)', () => {
   });
 });
 
+describe('keys on, but no device chain on this computer (B3 scope)', () => {
+  async function noChain() {
+    const as = await new StubAs().listen();
+    open.push(as);
+    const helper = new PlatformHelper({ platform: 'linux', locate: () => ({ unavailable: 'unsupported_platform' }) });
+    hosts.push(helper);
+    const gw = await bootGateway({ as, platform: helper, decision: { facts: async () => ({ mandateId: 'm', actionType: 'send' }) } });
+    open.push(gw);
+    const h = sessionHeaders(await gw.unlock());
+    return { gw, h };
+  }
+
+  it('the page is told there is no chain, so approvals keep the legacy path', async () => {
+    const { gw, h } = await noChain();
+    const st = await call(gw.port, 'GET', '/device-decision/status', { headers: h });
+    expect(st.body).toMatchObject({ ok: true, deviceKeys: false });
+  });
+
+  it('the device routes sign nothing and make no check without a chain: approve, check and the way all answer "not set up" or "none"', async () => {
+    const { gw, h } = await noChain();
+    const post = (path: string, body: unknown = {}) => call(gw.port, 'POST', path, { headers: h, body });
+    expect((await post('/device-decision/p1/approve', { content_hash: HASH, checkProof: 'x' })).body.code).toBe('not_set_up');
+    expect((await post('/device-decision/p1/check', { content_hash: HASH, password: PW })).body.code).toBe('not_set_up');
+    const way = await call(gw.port, 'GET', '/device-decision/approve-way', { headers: h });
+    expect(way.body).toMatchObject({ via: 'none', phone: false });
+  });
+});
+
 export type { GatewayRig, Reply };
 void tmpDir;
