@@ -246,9 +246,8 @@ function markerFollows(text: string, i: number): boolean {
   return end === i + 1 + MARKER_SCAN_MAX && k === 0;
 }
 
-function isOpener(c: number): boolean {
-  return c === 0x5B || c === 0xFF3B || c === 0x3010 || c === 0x3014 || c === 0x27E6 || c === 0x2772 || c === 0x2045;
-}
+/** Opening brackets, found by the regular expression engine (fast on long text without them). */
+const OPENER_RE = /[\[\uFF3B\u3010\u3014\u27E6\u2772\u2045]/g;
 
 /**
  * Make connector text unable to pass as a gateway line. The gateway's own lines start with
@@ -264,8 +263,10 @@ function isOpener(c: number): boolean {
 export function escapeGatewayMarkers(text: string, _opts: { anywhere?: boolean } = {}): string {
   let out: string[] | undefined;
   let from = 0;
-  for (let i = 0; i < text.length; i++) {
-    if (!isOpener(text.charCodeAt(i))) continue;
+  OPENER_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = OPENER_RE.exec(text)) !== null) {
+    const i = m.index;
     if (!markerFollows(text, i)) continue;
     (out ??= []).push(text.slice(from, i), '(');
     from = i + 1;
