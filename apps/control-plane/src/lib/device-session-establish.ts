@@ -100,14 +100,15 @@ export function createEstablish(d: EstablishDeps): (s: DeviceSession, first: boo
       mcpKeyHex = moved.mcpKeyHex;
     }
     if (!vault.isUnlocked()) throw new Error('locked'); // locked while the MCP server was moved
+    // No key for the MCP server: the move to a fresh vault key is unfinished and its stores fit neither key. It could
+    // not be given a session, so this sign-in does not succeed (nothing is kept; the caller ends the server session
+    // and tries again by itself, as "reconnecting", until the move is finished).
+    if (!mcpKeyHex) throw new Error('rekey_incomplete');
     vault.setSpCookie(credential);
     vault.setSessionExpiresAt(null);
     vault.setSessionUser({ id: session.user.id, did: session.user.did });
     d.onSessionEstablished?.();
-    // No key (mcpKeyHex null) happens only while a move to a fresh vault key is unfinished and the MCP server's stores
-    // cannot be read with either key: by design it is then given nothing, and the sign-in is reported as not finished
-    // (rekeyPending), never as complete.
-    if (mcpKeyHex) {
+    {
       const handed = await handOffToMcp(d.configure, credential, mcpKeyHex, { delaysMs: d.handoffDelaysMs });
       if (!handed.ok) {
         // The MCP server did not get the session: do not keep a half-open sign-in (the caller ends the AS session).

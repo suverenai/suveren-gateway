@@ -341,7 +341,8 @@ export class DeviceSignin {
       } catch (e) {
         await this.endQuietly(session.token);
         if (e instanceof Error && e.message === 'mcp_handoff_failed') return { ok: false, code: 'mcp_handoff_failed', transient: true }; // tried again by itself: the AI is told "reconnecting", not "refused"
-        return { ok: false, code: e instanceof Error && e.message === 'rekey_incomplete' ? 'rekey_incomplete' : 'establish_failed', transient: false };
+        if (e instanceof Error && e.message === 'rekey_incomplete') return { ok: false, code: 'rekey_incomplete', transient: true };
+        return { ok: false, code: 'establish_failed', transient: false };
       }
       if (gen !== this.gen) {
         // Locked while handing over: nothing of this session may stay anywhere.

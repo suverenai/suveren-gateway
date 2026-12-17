@@ -250,6 +250,18 @@ describe('the hand-over after a sign-in', () => {
     expect(v2.getSpCookie()).toBe('Bearer old-token');
   });
 
+  it('a move whose key cannot be determined gives the MCP server nothing, so the sign-in does not succeed and keeps nothing', async () => {
+    const { v } = await pwVault();
+    vi.spyOn(v, 'hasPendingRekey').mockReturnValue(true);
+    vi.spyOn(v, 'reconcileRekey').mockResolvedValue({ outcome: 'pending', mcpKeyHex: null });
+    const configured: unknown[] = [];
+    const establish = createEstablish({ vault: v, configure: async (...a) => { configured.push(a); }, log: () => {} });
+    await expect(establish(session, true)).rejects.toThrow('rekey_incomplete');
+    expect(configured).toEqual([]);
+    expect(v.getSpCookie()).toBeNull();
+    expect(v.getSessionUser()).toBeNull();
+  });
+
   it('a locked vault takes nothing, for the first sign-in of an unlock and for a renewal', async () => {
     const { v } = await pwVault();
     v.clearKey();
