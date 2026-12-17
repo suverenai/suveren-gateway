@@ -7,10 +7,10 @@
 
 /** The limit, in one sentence. Used in the module header of company-connectors.ts and the IT guide. */
 export const LIMIT_TEXT =
-  'The fingerprint detects drift, not an attacker: it shows that the files in the connector\'s folder are the ones IT recorded. ' +
-  'It does not cover the program that runs the script, the gateway itself, or libraries a program loads from outside its folder.';
+  'The fingerprint notices when a file in the connector\'s folder differs from what IT recorded. ' +
+  'It does not stop someone who can also change IT\'s record, and it does not cover the program that runs the script, the gateway itself, ' +
+  'libraries a program loads from outside its folder, or what it leaves out on purpose (system files such as .DS_Store, file modes, empty folders).';
 
-/** The home-folder rule for company connectors (also in docs/connector-fingerprints.md). */
 export const HOME_FOLDER_RULE =
   'A company connector must not write to the home folder; use HAP_DATA_DIR for what it keeps.';
 
@@ -22,6 +22,9 @@ export const FINGERPRINT_DIFFERS = (): string =>
 
 export const FINGERPRINT_POLICY_UNUSABLE = (why: string): string =>
   `IT's ConnectorFingerprints setting cannot be used (${why}). Every company connector stays refused until it is corrected.`;
+
+export const FINGERPRINT_NAME_NOT_AN_ID =
+  'the folder name is not a connector id (2 to 40 lowercase letters, digits or dashes, starting with a letter), so it is left out of the value. Rename the folder';
 
 export const FINGERPRINT_CANNOT_BE_MADE = (why: string): string =>
   `the program's fingerprint cannot be made: ${why}`;

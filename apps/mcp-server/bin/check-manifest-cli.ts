@@ -146,13 +146,15 @@ async function printFingerprintValue(path: string, out: (line: string) => void):
   const byId = new Map<string, string>();
   let failed = false;
   for (const folder of folders) {
+    // The gateway reads this value as one id per entry: a folder whose name is not a valid id would make it refuse every company connector.
+    if (!/^[a-z][a-z0-9-]{1,39}$/.test(basename(folder))) { out(`${basename(folder)}: ${T.FINGERPRINT_NAME_NOT_AN_ID}`); failed = true; continue; }
     const r = await fingerprintFolder(folder);
     if (!r.ok) { out(`${basename(folder)}: ${T.FINGERPRINT_CANNOT_BE_MADE(r.reason)}`); failed = true; continue; }
     byId.set(basename(folder), r.fingerprint);
   }
-  if (failed) return 1;
-  out(policyValueFor(byId));
-  return 0;
+  // Only entries for valid ids are printed; a folder that is left out is named above and the exit code says so.
+  if (byId.size > 0) out(policyValueFor(byId));
+  return failed ? 1 : 0;
 }
 
 async function oneConnector(folder: string, bundledIds: ReadonlySet<string>, asIt: boolean, manifestOnly: boolean, fp: { fingerprintPolicy?: ConnectorFingerprintsPolicy; enforceFingerprint: boolean }): Promise<CompanyLoadResult> {

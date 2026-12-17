@@ -75,6 +75,16 @@ describe('check-manifest and the program fingerprint', () => {
     expect(r.text).toBe(`acme-alpha=${await fp(folders[1])}; acme-zeta=${await fp(folders[0])}`);
   });
 
+  it('--fingerprints leaves out a folder whose name is not a valid connector id, names it, and exits 1', async () => {
+    const { root, folders } = folderWith(['acme-notes', 'Old_ERP']);
+    const r = await run(['--fingerprints', root]);
+    expect(r.code).toBe(1);
+    const lines = r.text.split('\n');
+    expect(lines.some((l) => /^Old_ERP: the folder name is not a connector id/.test(l))).toBe(true);
+    expect(lines).toContain(`acme-notes=${await fp(folders[0])}`);
+    expect(r.text).not.toMatch(/Old_ERP=/);
+  });
+
   it('--fingerprints for one connector folder, and it cannot be combined with --as-it', async () => {
     const { folders } = folderWith(['acme-notes']);
     expect((await run(['--fingerprints', folders[0]])).text).toBe(`acme-notes=${await fp(folders[0])}`);

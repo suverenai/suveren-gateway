@@ -37,7 +37,7 @@ import type { IntegrationManifest } from './manifest-loader';
 import { getAllManifests, manifestRefusalReason, declaredManifestVersion, manifestVersionReason, registerCompanyManifest } from './manifest-loader';
 import { shippedProfileIds } from './profile-loader';
 import { powerShellEnv, readPolicy, windowsSystemRoot, type ConnectorFingerprintsPolicy } from './policy';
-import { fingerprintFolder, isSystemFilePath } from './program-fingerprint';
+import { fingerprintFolder } from './program-fingerprint';
 import * as T from './connector-fingerprint-texts';
 import { BUILTIN_IDS } from './builtins/ids';
 import { bundledPaths } from './bundle-paths';
@@ -346,8 +346,6 @@ export async function folderWritableReason(folder: string): Promise<string | nul
     for (const entry of await readdir(dir)) {
       if (++seen > WALK_LIMIT) return `the folder holds more than ${WALK_LIMIT} files, which is too many to check`;
       const path = join(dir, entry);
-      // What the operating system adds (.DS_Store, __MACOSX, ...) is never loaded as code and is left out of the fingerprint too.
-      if (isSystemFilePath(relative(folder, path).split(sep).join('/'))) continue;
       const st = await lstat(path);
       if (st.isSymbolicLink()) {
         let target: string;
