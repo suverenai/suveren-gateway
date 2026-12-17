@@ -12,6 +12,11 @@
  * Not covered: the contents of the `.bin` shims on Windows (cmd files npm writes at install), the files npm keeps in node_modules itself
  * (`.package-lock.json`, which `installedDiffersFromLock` compares), and the node program that runs the script.
  *
+ * BEFORE ENFORCEMENT (open): a `.node_modules` or `.node_libraries` folder in the person's home makes the check refuse. Giving
+ * shipped connectors another HOME, as company connectors get, is not an option as it stands: connectors read the real home for
+ * paths people type with a leading "~" (the ERP connector's settings). Decide first: keep the refusal, only log it, or
+ * give the connector its own HOME and a real path for "~".
+ *
  * ENFORCEMENT IS OFF. The check ran on clean npm, Docker and Windows-installer trees before it may refuse anything (an
  * unexpected file would stop a shipped connector for every customer). Until then a difference is only logged as
  * "[ShippedFiles] report-only: would refuse ...". The one switch is `ENFORCE_SHIPPED_FILE_CHECK` below.
