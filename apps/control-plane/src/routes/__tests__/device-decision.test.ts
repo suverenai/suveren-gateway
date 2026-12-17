@@ -32,7 +32,7 @@ const HASH = computeProposalContentHash(ARGS);
  * `linux`: a computer without Touch ID, whose check key is the password check key (the unlock password typed for each approval).
  * `checkKey: false`: set up without a check key (nothing to confirm with on this computer).
  */
-async function world(opts: { facts?: () => Promise<{ mandateId: string; actionType: string }>; linux?: boolean; checkKey?: boolean } = {}) {
+async function world(opts: { facts?: () => Promise<{ mandateId: string; actionType: string }>; linux?: boolean; checkKey?: boolean; signedProfileId?: (authorizationId: string) => Promise<string | null> } = {}) {
   const as = await new StubAs().listen();
   open.push(as);
   const props = new StubProposals(as);
@@ -48,6 +48,7 @@ async function world(opts: { facts?: () => Promise<{ mandateId: string; actionTy
     decision: {
       facts: async p => { factsAsked.push(p); return opts.facts ? opts.facts() : { mandateId: props.mandateId, actionType: props.actionType }; },
       onDecided: (route, kind) => { decided.push([route, kind]); },
+      ...(opts.signedProfileId ? { signedProfileId: opts.signedProfileId } : {}),
     },
   });
   open.push(gw);
@@ -581,6 +582,48 @@ describe('approving needs a device check (B3)', () => {
     const o = JSON.parse(seen[0]);
     expect(o).toMatchObject({ typ: 'suveren-proposal-approve', proposal_id: 'p1', content_hash: HASH, area: 'Email', action: 'send' });
     expect(Object.keys(o).sort()).toEqual(['action', 'area', 'content_hash', 'issued_at', 'nonce', 'proposal_id', 'typ', 'v']);
+  });
+
+  describe('the area comes from the signed mandate (N-1)', () => {
+    const promptOf = async (w: Awaited<ReturnType<typeof world>>) => {
+      const seen: string[] = [];
+      const fake = await import('../../lib/platform-checks');
+      const real = fake.PlatformChecks.prototype.sign;
+      const spy = vi.spyOn(fake.PlatformChecks.prototype, 'sign').mockImplementation(async function (this: unknown, key, object, ...rest) {
+        seen.push(new TextDecoder().decode(object));
+        return real.call(this as never, key, object, ...rest);
+      });
+      return { seen, spy };
+    };
+
+    it('where this gateway holds the mandate, the signed profile is what the prompt names, and it must agree with the proposal', async () => {
+      const w = await world({ signedProfileId: async () => 'email@0.9' });
+      add(w, 'p1');
+      const { seen } = await promptOf(w);
+      expect((await w.check('p1')).status).toBe(200);
+      expect(JSON.parse(seen[0]).area).toBe('Email');
+    });
+
+    it('a proposal whose submitted profile differs from the signed mandate gets no check and no prompt', async () => {
+      const w = await world({ signedProfileId: async () => 'calendar@0.6' });
+      add(w, 'p1');
+      const { seen } = await promptOf(w);
+      const r = await w.check('p1');
+      expect(r.status).toBe(409);
+      expect(r.body.code).toBe('facts_unavailable');
+      expect(seen).toEqual([]);
+    });
+
+    it('a signed mandate that cannot be read gives no check; one this gateway does not hold falls back to the Authority Server\'s word', async () => {
+      const bad = await world({ signedProfileId: async () => { throw new Error('mcp down'); } });
+      add(bad, 'p1');
+      expect((await bad.check('p1')).body.code).toBe('facts_unavailable');
+      const notHeld = await world({ signedProfileId: async () => null });
+      add(notHeld, 'p1');
+      const { seen } = await promptOf(notHeld);
+      expect((await notHeld.check('p1')).status).toBe(200);
+      expect(JSON.parse(seen[0]).area).toBe('Email');
+    });
   });
 
   it('a name that is not plain makes no check: nothing is asked of the person', async () => {

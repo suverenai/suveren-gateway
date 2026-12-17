@@ -32,7 +32,7 @@ import { homedir } from 'node:os';
   }
 })();
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { createProxyMiddleware } from 'http-proxy-middleware';
+import { createProxyMiddleware, fixRequestBody } from 'http-proxy-middleware';
 import { Vault } from './lib/vault';
 import {
   groupOfMember, oauthApplies, effectiveCredentials, resolveGroupClient,
@@ -53,7 +53,7 @@ import { scrubProxyRequest } from './lib/proxy-headers';
 import { OAuthStartTickets } from './lib/oauth-start-ticket';
 import { RekeyRetrier } from './lib/rekey-retry';
 import { mountDeviceKeyRoutes, deviceKeysHealth } from './routes/device-keys-mount';
-import { legacyDecisionRefused } from './lib/legacy-decision-guard';
+import { legacyDecisionRefused, legacyDecisionNeedsBody } from './lib/legacy-decision-guard';
 import { PlatformHelper, locateHelper } from './lib/platform-helper';
 import { CheckKeyStore } from './lib/platform-checks';
 import { DeviceChainStore } from './lib/device-chain-store';
@@ -330,6 +330,8 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
     // Server accepted it the same events and the same executor nudge follow as for a decision through the /api proxy below.
     decision: {
       facts: getProposalFacts,
+      // The area the touch prompt names is the signed mandate's profile (null: this gateway does not hold the mandate).
+      signedProfileId: async (authorizationId) => { const r = await getSignedMandate(authorizationId); return 'old' in r ? r.old.profileId : null; },
       onDecided: (route) => {
         if (route === 'resolve') { eventBus.emit('proposal-resolved'); void runCommittedProposals().catch(() => {}); }
         else if (route === 'approve') { eventBus.emit('proposal-approved'); void runCommittedProposals().catch(() => {}); }
@@ -1220,7 +1222,9 @@ const asProxy = createProxyMiddleware({
     pathFilter: (pathname: string) => isApiPath(pathname),
     ...(pinnedProxyAgent ? { agent: pinnedProxyAgent } : {}),
     on: {
-      proxyReq: (proxyReq) => {
+      proxyReq: (proxyReq, req) => {
+        // A resolve whose body the guard had to read: the proxy sends it on exactly as it was parsed.
+        if ((req as Request & { bodyParsedForProxy?: boolean }).bodyParsedForProxy) fixRequestBody(proxyReq, req as Request);
         // Without a limit one lost answer kept the page on "Loading..." until a reload (= a new sign-in).
         // Not the `proxyTimeout` option: it aborts, an aborted request raises no error, and the caller never gets an answer.
         proxyReq.setTimeout(AS_PROXY_TIMEOUT_MS, () => {
@@ -1348,12 +1352,23 @@ const asProxy = createProxyMiddleware({
 const chainNow = (): 'none' | 'present' | 'unreadable' => { if (!deviceChainState) return 'none'; try { return deviceChainState(); } catch { return 'unreadable'; } };
 app.use((req: Request, res: Response, next: NextFunction) => {
   if (!isApiPath(req.path)) { next(); return; }
-  // B3: with a device chain, approvals are made on /device-decision (a device check); the plain route is closed here.
-  if (legacyDecisionRefused(req.method, req.originalUrl, chainNow()) || legacyDecisionRefused(req.method, req.path, chainNow())) {
-    res.status(409).json({ error: 'device_decision_required', code: 'device_decision_required', message: 'Approvals on this computer need the device check.' });
-    return;
-  }
-  authGuard(req, res, () => { void asProxy(req, res, next); });
+  // The session check comes first: an unauthenticated request is answered 401 and learns nothing about a chain.
+  authGuard(req, res, () => {
+    // B3: with a device chain, approvals are made on /device-decision (a device check); the plain approve route is closed here,
+    // and so is a resolve that is not an explicit reject (its body is read for that, then handed on to the proxy as it was).
+    const chain = chainNow();
+    const refuse = (): void => { res.status(409).json({ error: 'device_decision_required', code: 'device_decision_required', message: 'Approvals on this computer need the device check.' }); };
+    if (legacyDecisionRefused(req.method, req.originalUrl, chain) && !legacyDecisionNeedsBody(req.method, req.originalUrl, chain)) { refuse(); return; }
+    if (legacyDecisionNeedsBody(req.method, req.originalUrl, chain) || legacyDecisionNeedsBody(req.method, req.path, chain)) {
+      express.json({ limit: '1mb' })(req, res, (err?: unknown) => {
+        if (err || legacyDecisionRefused(req.method, req.originalUrl, chain, req.body) || legacyDecisionRefused(req.method, req.path, chain, req.body)) { refuse(); return; }
+        (req as Request & { bodyParsedForProxy?: boolean }).bodyParsedForProxy = true;
+        void asProxy(req, res, next);
+      });
+      return;
+    }
+    void asProxy(req, res, next);
+  });
 });
 
 // ─── Health check (public) ──────────────────────────────────────────────

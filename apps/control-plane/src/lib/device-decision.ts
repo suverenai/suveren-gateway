@@ -70,6 +70,12 @@ export interface DeviceDecisionDeps {
    * Reject and withdrawal never ask for it.
    */
   approveChecks?: ApproveChecks;
+  /**
+   * The profile id of the SIGNED mandate the proposal is checked against, as this gateway read and verified it. Null when this gateway
+   * does not hold that mandate (an approver's gateway). Throws when it cannot be read. The area the touch prompt names comes from here
+   * where it can, never from the profile id the proposal's submitter wrote.
+   */
+  signedProfileId?: (authorizationId: string) => Promise<string | null>;
   /** Told after the Authority Server accepted a decision (events, the executor nudge). */
   onDecided?: (route: DecisionRoute, kind: DecisionKind) => void;
   /** Epoch seconds. */
@@ -242,7 +248,13 @@ export class DeviceDecisions {
       throw new DecisionRefusal(502, 'facts_unavailable');
     }
     if (!isObj(facts) || !str(facts.mandateId) || !str(facts.actionType)) throw new DecisionRefusal(409, 'facts_unavailable');
-    const label = approveLabel((proposal as { profileId?: unknown }).profileId, facts.actionType);
+    // The area is the signed mandate's profile. The proposal's own `profileId` is only what its submitter wrote: where this gateway holds the
+    // mandate the two must agree, or no prompt is shown. An approver's gateway does not hold it and has the Authority Server's word alone.
+    const submitted = (proposal as { profileId?: unknown }).profileId;
+    let signed: string | null = null;
+    try { signed = d.signedProfileId ? await d.signedProfileId(proposal.authorizationId) : null; } catch { throw new DecisionRefusal(502, 'facts_unavailable'); }
+    if (signed !== null && signed !== submitted) throw new DecisionRefusal(409, 'facts_unavailable');
+    const label = approveLabel(signed ?? submitted, facts.actionType);
     if (!label) throw new DecisionRefusal(409, 'facts_unavailable');
     try {
       return await d.approveChecks.issue(proposal.id, hash, label, checkAuthFrom(body));

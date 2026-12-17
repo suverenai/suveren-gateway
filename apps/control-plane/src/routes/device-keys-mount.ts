@@ -98,6 +98,8 @@ export interface DeviceSetupOptions {
   decision?: {
     facts: (p: { proposalId: string; authorizationId: string; tool: string; reportedActionType?: string; approverDid?: string }) => Promise<ProposalFacts>;
     onDecided?: (route: DecisionRoute, kind: DecisionKind) => void;
+    /** The signed mandate's profile id (see DeviceDecisionDeps.signedProfileId). */
+    signedProfileId?: (authorizationId: string) => Promise<string | null>;
   };
 }
 
@@ -308,7 +310,7 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
       if (approveChecks) o.vault.onLocked(() => approveChecks.clear());
       decisions = new DeviceDecisions({
         vault: o.vault, store: device.store, client: device.client,
-        facts: o.device.decision.facts, onDecided: o.device.decision.onDecided,
+        facts: o.device.decision.facts, onDecided: o.device.decision.onDecided, signedProfileId: o.device.decision.signedProfileId,
         now: o.device.now,
         ...(approveChecks ? { approveChecks } : {}),
       });
