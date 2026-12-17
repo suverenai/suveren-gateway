@@ -199,9 +199,16 @@ function quickSkip(c: number): boolean {
 
 /** Folded form of a non-ASCII code point for the comparison; '' means "skipped". Small cache, cleared when it grows. */
 const FOLD_CACHE = new Map<number, string>();
-function foldedFor(cp: number): string {
+/** Uncached folds left for the current call; past it, a bracket followed by a non-ASCII character is escaped unfolded. */
+const FOLD_BUDGET = 50_000;
+let foldBudget = FOLD_BUDGET;
+
+/** undefined = budget spent (the caller escapes without folding). */
+function foldedFor(cp: number): string | undefined {
   let f = FOLD_CACHE.get(cp);
   if (f === undefined) {
+    if (foldBudget <= 0) return undefined;
+    foldBudget--;
     const ch = String.fromCodePoint(cp);
     f = FOLD_SKIP.test(ch) ? '' : foldChar(ch);
     if (FOLD_CACHE.size > 20_000) FOLD_CACHE.clear();
@@ -233,6 +240,7 @@ function markerFollows(text: string, i: number): boolean {
       const cp = text.codePointAt(j)!;
       if (cp > 0xffff) j++;
       const f = foldedFor(cp);
+      if (f === undefined) return true; // fold budget spent: escape without folding
       if (f === '') continue;
       for (let m = 0; m < f.length; m++) {
         if (f.charCodeAt(m) !== MARKER.charCodeAt(k)) return false;
@@ -242,8 +250,9 @@ function markerFollows(text: string, i: number): boolean {
     }
     if (++k === MARKER.length) return true;
   }
-  // Only skipped characters up to the cap: treat as a marker. The end of the text is not the cap.
-  return end === i + 1 + MARKER_SCAN_MAX && k === 0;
+  // The cap was reached (only skipped characters, or a partly matched marker padded out): treat as a marker.
+  // The end of the text is not the cap.
+  return i + 1 + MARKER_SCAN_MAX <= text.length;
 }
 
 /** Opening brackets, found by the regular expression engine (fast on long text without them). */
@@ -264,6 +273,7 @@ export function escapeGatewayMarkers(text: string, _opts: { anywhere?: boolean }
   let out: string[] | undefined;
   let from = 0;
   OPENER_RE.lastIndex = 0;
+  foldBudget = FOLD_BUDGET;
   let m: RegExpExecArray | null;
   while ((m = OPENER_RE.exec(text)) !== null) {
     const i = m.index;

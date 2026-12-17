@@ -529,3 +529,26 @@ describe('padding between the bracket and the marker', () => {
     expect(t2).toBeLessThan(1000);
   });
 });
+
+describe('padding cap and fold budget', () => {
+  const Z = '​';
+  it('padding after a partly matched marker is escaped at the cap', () => {
+    for (const t of [`[S${Z.repeat(4090)}uveren gateway] x`, `[${Z.repeat(4095)}Suveren gateway] x`, `[${Z.repeat(2000)}S${Z.repeat(2000)}u${Z.repeat(2000)}veren gateway]`]) {
+      expect(escapeGatewayMarkers(t).startsWith('(')).toBe(true);
+    }
+  });
+  it('ordinary text with brackets is untouched', () => {
+    for (const t of ['["a","b"]', '[link](https://example.org)', '[Suver', '[Suverin gateway]', 'x [Suver', '[S' + Z.repeat(10) + 'uverin]']) {
+      expect(escapeGatewayMarkers(t)).toBe(t);
+    }
+  });
+  it('40,000 distinct non-ASCII characters after brackets at 8 MB stay under 1 s of CPU', () => {
+    const parts: string[] = [];
+    for (let i = 0; i < 40_000; i++) parts.push('[' + String.fromCodePoint(0x4e00 + (i % 20000)) + String.fromCodePoint(0x20000 + Math.floor(i / 20000) * 0 + (i % 20000)));
+    const unit = parts.join('');
+    const big = unit.repeat(Math.ceil(8_000_000 / unit.length));
+    let out = '';
+    expect(time(() => { out = escapeGatewayMarkers(big); })).toBeLessThan(1000);
+    expect(out.length).toBe(big.length);
+  });
+});
