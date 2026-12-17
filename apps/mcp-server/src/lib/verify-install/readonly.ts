@@ -133,7 +133,9 @@ export async function runReadOnly(deps: ReadOnlyDeps): Promise<{ items: ItemResu
   const pushMerged = (id: string, parts: Part[]) => {
     const rank: ItemStatus[] = ['failed', 'not-checked', 'passed', 'note'];
     const status = rank.find((r) => parts.some((p) => p.status === r)) ?? 'note';
-    push(id, status, parts.map((p) => p.text).join(' '));
+    // Failed and refused parts come first, so they survive the length cut.
+    const ordered = [...parts].sort((a, b) => rank.indexOf(a.status) - rank.indexOf(b.status));
+    push(id, status, ordered.map((p) => p.text).join(' '));
   };
 
   // R1 ── the gateway answers
@@ -232,7 +234,7 @@ export async function runReadOnly(deps: ReadOnlyDeps): Promise<{ items: ItemResu
     else if (!h.ok && h.kind === 'tls-ca') push('R8', 'failed', W.r8.bad(W.r8.caUnreadableWhy));
     else if (!h.ok && (h.kind === 'tls-trust' || h.kind === 'tls-pin')) push('R8', 'failed', W.r8.bad(h.message));
     else if (!h.ok) push('R8', 'not-checked', W.r8.unreached);
-    else push('R8', 'passed', W.r8.ok(caFile ?? null, h.pinMatched === true));
+    else push('R8', 'passed', W.r8.ok(caFile ?? null, h.pinMatched === true) + (tls.pinnedSpkiHex && h.pinMatched === false ? ` ${W.r8.pinDiffers(pinTls)}` : ''));
 
     // R9 ── protocol and minimum gateway version
     const c = await deps.getAs(`${asUrl}/api/as/compat`, tls);
@@ -269,7 +271,11 @@ export async function runReadOnly(deps: ReadOnlyDeps): Promise<{ items: ItemResu
   else if (!active) push('R11', 'not-checked', W.r11.notConnected);
   else if (typeof health.asSession !== 'boolean') push('R11', 'not-checked', W.r11.cannotTell); // a gateway that predates the field
   else if (health.asSession !== true) push('R11', 'not-checked', W.r11.noSession);
-  else push('R11', 'passed', W.r11.ok(policy?.policy.team ?? null));
+  else {
+    // The team words come from the gateway's own list of locked settings, not from this command's own policy read.
+    const gatewayLocksTeam = Array.isArray(health.policyLocked) && health.policyLocked.includes('team');
+    push('R11', 'passed', W.r11.ok(gatewayLocksTeam ? policy?.policy.team ?? null : null));
+  }
   if (!health) push('R12', 'not-checked', W.r12.unreached);
   else if (active && health.vaultUnlocked === true) push('R12', 'passed', W.r12.ok);
   else push('R12', 'not-checked', W.r12.locked);

@@ -109,6 +109,7 @@ export const W = {
     ok: (ca: string | null, pinned: boolean) => `The server's certificate is trusted${ca ? ` (company certificate from ${ca})` : ''}${pinned ? ' and matches the pinned fingerprint' : ''}.`,
     bad: (why: string) => `The server's certificate is not trusted: ${why}.`,
     caUnreadable: (path: string) => `The company certificate file cannot be read: ${path}`,
+    pinDiffers: (enforced: boolean) => `A pinned fingerprint is on file and this server's certificate does not match it${enforced ? '' : '; pin-tls is off, so it is not enforced'}.`,
     plain: 'The server address is not https, so there is no certificate to check.',
     unreached: 'The server did not answer, so its certificate could not be checked.',
   },
@@ -129,7 +130,7 @@ export const W = {
     badKey: 'The server answered, but gave no signing key.',
   },
   r11: {
-    ok: (team: string | null) => `The gateway is connected to an account${team ? `, in the team IT set (${team})` : ''}.`,
+    ok: (team: string | null) => `The gateway says it is signed in to the Authority Server${team ? `, and in the team IT set (${team})` : ''}.`,
     cannotTell: 'The gateway is unlocked, but this version of the gateway does not say whether it is signed in to the server. Not checked.',
     noSession: 'The gateway is unlocked, but it is not signed in to the Authority Server. Sign in on the gateway page, then run this again.',
     notConnected: 'The gateway is not connected to an account. Connect on the gateway page, then run this again.',

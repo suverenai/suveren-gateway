@@ -73,6 +73,12 @@ describe('buildSessionHealth', () => {
       vault.clearSpCookie();
       expect(asSessionEstablished(vault)).toBe(false);
     });
+    it('an empty credential is not a session', async () => {
+      const vault = new Vault(tmp());
+      await vault.deriveAndSetKey('api-key');
+      vault.setSpCookie('');
+      expect(asSessionEstablished(vault)).toBe(false);
+    });
     it('lock after a credential: not established', async () => {
       const vault = new Vault(tmp());
       await vault.deriveAndSetKey('api-key');

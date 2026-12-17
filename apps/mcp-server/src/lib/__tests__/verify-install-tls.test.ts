@@ -91,9 +91,12 @@ describe('verify-install over real TLS', () => {
     expect(line(r.lines, /certificate is trusted/)).toMatch(/^passed/);
   });
 
-  it('a wrong pin that is not enforced is never claimed as a match', async () => {
+  it('a wrong pin that is not enforced is never claimed as a match, and is said to differ', async () => {
     const r = await run({ ca: true, pin: 'aa'.repeat(32) });
-    expect(line(r.lines, /certificate is trusted/)).not.toMatch(/pinned/);
+    const l = line(r.lines, /certificate is trusted/);
+    expect(l).not.toContain('matches the pinned fingerprint');
+    expect(l).toContain('does not match');
+    expect(l).toContain('not enforced');
   });
 
   it('the right pin is compared and named', async () => {

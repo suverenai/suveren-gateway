@@ -57,7 +57,7 @@ const tmp = () => mkdtempSync(join(tmpdir(), 'auth-pairing-'));
  *  `getKeypair()` currently reports, so a key change between calls produces
  *  a challenge that fails to verify under an old pin, exactly like a real
  *  key rotation would), and `/api/auth/session`. */
-function fakeAs(getKeypair: () => TestKeypair): Promise<{ url: string; close: () => Promise<void> }> {
+function fakeAs(getKeypair: () => TestKeypair, withCookie = true): Promise<{ url: string; close: () => Promise<void> }> {
   const server: Server = createServer((req, res) => {
     if (req.url === '/api/as/pubkey') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -75,7 +75,7 @@ function fakeAs(getKeypair: () => TestKeypair): Promise<{ url: string; close: ()
       return;
     }
     if (req.url === '/api/auth/session' && req.method === 'POST') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.writeHead(200, withCookie ? { 'Content-Type': 'application/json', 'Set-Cookie': 'hap-session=test; Path=/' } : { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ user: { id: 'u1' }, sessionExpiresAt: 1_800_000_000 }));
       return;
     }
@@ -134,6 +134,21 @@ describe('POST /auth/login — AS key pairing', () => {
     expect(pairing?.publicKeyHex).toBe(kp.publicKeyHex);
   });
 
+  it('REFUSAL: a sign-in answer that opens no session is no sign-in (nothing is held as a credential)', async () => {
+    const kp = realEd25519Keypair();
+    const { url: asUrl, close: c1 } = await fakeAs(() => kp, false); stopAs = c1;
+    const dataDir = tmp();
+    setInternalSecret('test-secret');
+    const vault = new Vault(dataDir);
+    const { url: gwUrl, close: c2 } = await startGateway(vault, asUrl, dataDir); stopGw = c2;
+
+    const res = await fetch(`${gwUrl}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': 'hap_test' } });
+    expect(res.status).toBe(502);
+    expect((await res.json() as { error?: string }).error).toBe('as_no_session');
+    expect(vault.getSpCookie()).toBeNull();
+    expect(vault.isUnlocked()).toBe(false);
+  });
+
   it('signing in again with the SAME key is a no-op (still pinned, still succeeds)', async () => {
     const kp = realEd25519Keypair();
     const { url: asUrl, close: c1 } = await fakeAs(() => kp); stopAs = c1;
@@ -187,7 +202,7 @@ describe('POST /auth/login — AS key pairing', () => {
       if (req.url === '/api/as/pubkey') { res.writeHead(500); res.end(); return; }
       if (req.url === '/api/auth/session' && req.method === 'POST') {
         sessionCallReached = true;
-        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': 'hap-session=test; Path=/' });
         res.end(JSON.stringify({ user: { id: 'u1' }, sessionExpiresAt: 1_800_000_000 }));
         return;
       }

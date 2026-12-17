@@ -172,6 +172,20 @@ describe('verify-install read-only items', () => {
       expect(r.one('R8').text).toContain('/etc/ca.pem');
       expect(r.one('R8').text).toContain('pinned');
     });
+    it('does not name the team when the gateway itself does not list it as locked', async () => {
+      const r = await run({ readPolicy: () => ({ policy: { team: 'team_1' }, locked: new Set(['team']) as ResolvedPolicy['locked'] }) });
+      expect(r.one('R11').text).not.toContain('team_1');
+    });
+    it('a pin on file that does not match, pin-tls off: passed with a note about it', async () => {
+      const d = deps({ readPairing: () => ({ asUrl: AS, publicKeyHex: KEY, pairedAt: 'x', tlsSpkiPinHex: 'ff' }) });
+      const base = d.getAs;
+      d.getAs = async (u, t) => (u.endsWith('/api/health') ? { ok: true, status: 200, pinMatched: false, json: { status: 'ok', version: '1', checks: { store: true, signingKey: true, config: true } } } : base(u, t));
+      const { items } = await runReadOnly(d);
+      const r8 = items.find((i) => i.id === 'R8')!;
+      expect(r8.status).toBe('passed');
+      expect(r8.text).toContain('does not match');
+      expect(r8.text).toContain('not enforced');
+    });
     it('says nothing about a pin that was not compared', async () => {
       const r = await run({ readPairing: () => ({ asUrl: AS, publicKeyHex: KEY, pairedAt: 'x', tlsSpkiPinHex: 'ff' }) });
       expect(r.one('R8').status).toBe('passed');
@@ -245,7 +259,7 @@ describe('verify-install read-only items', () => {
   describe('R11 R12', () => {
     it('active', async () => { const r = await run(); expect(r.one('R11').status).toBe('passed'); expect(r.one('R12').status).toBe('passed'); });
     it('names the team IT set', async () => {
-      const r = await run({ readPolicy: () => ({ policy: { team: 'team_1' }, locked: new Set(['team']) as ResolvedPolicy['locked'] }) });
+      const r = await run({ cp: ok(health({ policyLocked: ['team'] })), readPolicy: () => ({ policy: { team: 'team_1' }, locked: new Set(['team']) as ResolvedPolicy['locked'] }) });
       expect(r.one('R11').text).toContain('team_1');
     });
     it('unlocked but not signed in to the server (device keys): not checked', async () => {
@@ -287,6 +301,11 @@ describe('verify-install read-only items', () => {
       expect(r.by('R15').map((i) => i.status)).toEqual(['failed']);
       expect(r.one('R15').text).toContain('crm');
       expect(r.one('R15').text).toContain('bad');
+    });
+    it('refusals come first so a long list cannot cut them off', async () => {
+      const many = Array.from({ length: 40 }, (_, i) => `connector${i}`);
+      const r = await run({ ...withDir, checkConnectors: async (dir) => ({ dir, loaded: many, refused: [{ id: 'bad', folder: '/f', reason: 'no manifest' }], notes: [] }) });
+      expect(r.one('R15').text.startsWith('Company connector bad is refused')).toBe(true);
     });
     it('all loaded: not checked only because of the fingerprints', async () => {
       const r = await run({ ...withDir, checkConnectors: async (dir) => ({ dir, loaded: ['crm'], refused: [], notes: [] }) });

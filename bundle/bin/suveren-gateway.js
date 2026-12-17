@@ -19,7 +19,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildLaunchAgentPlist, buildMacLauncher, buildSystemdUnit, buildWindowsTaskXml, serviceOwnsInstall } from '../lib/autostart-templates.mjs';
 import { keepUsedAuthorityServer, keptAuthorityServerLine } from '../lib/as-url-migration.mjs';
 import { asInUseLine } from '../lib/as-in-use-words.mjs';
-import { describeAsUrl, testServerStartNote, readConfig, writeConfig, validateAsUrl, validateCaFile, validateAppOrigin, validateProxyUrl, validatePinTls, resolveAsUrl, resolveAsUrlWithSource, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation, resolveDeviceKeys } from '../lib/config.mjs';
+import { describeAsUrl, testServerStartNote, readConfig, writeConfig, validateAsUrl, validateCaFile, validateAppOrigin, validateProxyUrl, validatePinTls, resolveProxyUrl, resolveAsUrl, resolveAsUrlWithSource, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation, resolveDeviceKeys } from '../lib/config.mjs';
+import { applyProxyEnv } from '../lib/apply-proxy-env.mjs';
 import { unlockWith } from '../lib/unlock-words.mjs';
 import { asHostOf, asHostText } from '../lib/as-host-words.mjs';
 import { createInterface } from 'node:readline/promises';
@@ -1727,6 +1728,14 @@ async function verifyInstall(args) {
     process.exitCode = 2;
     return;
   }
+  // The proxy the gateway itself uses (IT policy, `config set proxy`, then the terminal), so the server calls take its road.
+  try {
+    applyProxyEnv(process.env, { proxyUrl: resolveProxyUrl(DATA_DIR), proxyLocked: isPolicyLocked('proxy'), policyNoProxy: readPolicy().policy.noProxy });
+  } catch (err) {
+    console.error(`verify-install could not read the proxy setting: ${err instanceof Error ? err.message : String(err)}`);
+    process.exitCode = 2;
+    return;
+  }
   const mod = await import(pathToFileURL(modPath).href);
   process.exitCode = await mod.runVerifyInstallCli(args, {
     dataDir: DATA_DIR,
@@ -1816,7 +1825,7 @@ Usage:
                                               (see \`suveren-gateway check-manifest --help\`)
   suveren-gateway verify-install [--read-only] [--hosted]
                                               Check this computer's Suveren setup, one item at a time
-                                              (see `suveren-gateway verify-install --help`)
+                                              (see \`suveren-gateway verify-install --help\`)
   suveren-gateway reset-data [--yes]          Move this gateway's data aside and start empty (stop it first)
   suveren-gateway help                        Print this help
 

@@ -29,5 +29,5 @@ export function buildSessionHealth(vault: Vault): SessionHealth {
  * as the separate, additive `asSession`; a gateway that predates it does not send the field.
  */
 export function asSessionEstablished(vault: Vault): boolean {
-  return vault.isUnlocked() && vault.getSpCookie() !== null;
+  return vault.isUnlocked() && Boolean(vault.getSpCookie());
 }
