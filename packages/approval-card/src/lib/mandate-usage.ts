@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useVisiblePolling } from '../hooks/useVisiblePolling';
 import type { AgentProfile } from '@hap/core';
 import type { ExecutionReceipt } from '../types';
-import { hostData } from '../host';
+import { hostData, approvalHost } from '../host';
 import { isToday } from './core-objects';
 import { windowUsage } from './receipt-summary';
 
@@ -79,13 +79,18 @@ export function useMandateUsage(
   const current = useRef(authorizationId);
   current.current = authorizationId;
   useEffect(() => { live.current = true; setReceipt(undefined); return () => { live.current = false; }; }, [authorizationId]);
-  useVisiblePolling(() => {
+  const read = () => {
     const id = authorizationId;
     recentTickets().then(
       (rs) => { if (live.current && current.current === id) setReceipt(newestToday(rs, id, Date.now())); },
       () => { if (live.current && current.current === id) setReceipt('failed'); },
     );
-  }, USAGE_REFRESH_MS, authorizationId);
+  };
+  useVisiblePolling(read, USAGE_REFRESH_MS, authorizationId);
+  // An approval or a recorded ticket changes the count: read again at once, never from a read that began before it.
+  const refresh = () => { inFlight = null; read(); };
+  approvalHost().useServerEvent('proposal-approved', refresh);
+  approvalHost().useServerEvent('ticket-recorded', refresh);
   if (receipt === undefined) return { state: 'loading' };
   if (receipt === 'failed') return { state: 'unavailable' };
   if (receipt === null) return { state: 'none' };

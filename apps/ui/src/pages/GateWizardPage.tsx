@@ -11,7 +11,7 @@ import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
 import { resolveAdvisoryLinks, type AdvisoryGrant } from '../lib/advisory-links';
 import type { AgentProfile, AgentBoundsParams, AgentScopeParams } from '@hap/core';
 
-import { INTENT_TEMPLATE, intentPlaceholder } from '../lib/intent-placeholder';
+import { intentPlaceholder } from '../lib/intent-placeholder';
 
 interface AuthData {
   profileId: string;

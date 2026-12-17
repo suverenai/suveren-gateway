@@ -159,6 +159,8 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
     }
   };
 
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const phoneOffered = o.chain && phoneGiveOffered(prepared);
   const giveOnPhone = async () => {
     if (!request || !prepared || phoneGiveBusy(phoneGive)) return;
@@ -171,6 +173,8 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
       const code = e instanceof MandateSignError ? e.code : undefined;
       if (code === 'changed_since_prepare' || code === 'prepare_required') recheck();
       const r = await phoneRefusalText(e, request.team);
+      // The page may have moved on while the names were read.
+      if (!mounted.current) return;
       setPhoneGive(st => afterRefusal(st, code, r.text));
     }
   };
