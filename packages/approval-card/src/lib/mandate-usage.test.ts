@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { newestToday, usageLines, recentTickets } from './mandate-usage';
+import { newestToday, usageLines, recentTickets, startFreshRead } from './mandate-usage';
 import { configureApprovalHost } from '../host';
 import type { ExecutionReceipt } from '../types';
 
@@ -57,6 +57,17 @@ describe('Covered by — the count is read afresh, never kept', () => {
     const later = await recentTickets();           // a card shown after an approval: a new read
     expect(calls).toBe(2);
     expect(later[0].cumulativeState.daily.count).toBe(2);
+  });
+  it('an event makes every open card read again, but ONE read serves them all', async () => {
+    let calls = 0;
+    host(async () => ({ receipts: [ticket({ at: '2026-10-22T10:00:00', count: ++calls })] }));
+    const early = recentTickets();                 // a poll that began before the event
+    for (let i = 0; i < 5; i++) { startFreshRead(); void recentTickets(); }   // five cards hear the same event
+    await early;
+    expect(calls).toBe(2);                         // the early read and ONE read for the event
+    await new Promise(r => setTimeout(r, 5));      // the next event is a new turn: a new read
+    startFreshRead(); await recentTickets();
+    expect(calls).toBe(3);
   });
   it('a failed read fails visibly and is not remembered', async () => {
     let fail = true;

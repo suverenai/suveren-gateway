@@ -31,6 +31,19 @@ export function recentTickets(): Promise<ExecutionReceipt[]> {
   return inFlight;
 }
 
+/**
+ * An event (an approval, a recorded ticket) makes every open card read again. The FIRST card to hear it drops the read that may have begun
+ * before the event and starts a new one; the others, in the same turn of the event loop, share that one: one read per event, however many
+ * cards are open.
+ */
+let freshThisTurn = false;
+export function startFreshRead(): void {
+  if (freshThisTurn) return;
+  freshThisTurn = true;
+  inFlight = null;
+  setTimeout(() => { freshThisTurn = false; }, 0);
+}
+
 /** DRAFT: the card's line when today's count could not be read. */
 export const COVERED_UNAVAILABLE = "Today's count could not be read right now.";
 
@@ -88,7 +101,7 @@ export function useMandateUsage(
   };
   useVisiblePolling(read, USAGE_REFRESH_MS, authorizationId);
   // An approval or a recorded ticket changes the count: read again at once, never from a read that began before it.
-  const refresh = () => { inFlight = null; read(); };
+  const refresh = () => { startFreshRead(); read(); };
   approvalHost().useServerEvent('proposal-approved', refresh);
   approvalHost().useServerEvent('ticket-recorded', refresh);
   if (receipt === undefined) return { state: 'loading' };
