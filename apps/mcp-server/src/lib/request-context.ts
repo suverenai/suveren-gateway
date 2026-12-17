@@ -18,6 +18,7 @@
  *     asked for its latest entries matching a gathered key of its own
  *     declared `byKey` type (§2–§3).
  */
+import { cleanCardText } from './connector-limits';
 import { getByDottedPath } from './read-gate';
 import { resolveFieldPath } from './field-path';
 import { readPreview, type PreviewBody } from './preview';
@@ -427,7 +428,9 @@ export function createdRecordsOf(
 }
 
 function asString(v: unknown): string | undefined {
-  return typeof v === 'string' && v.length > 0 ? v : undefined;
+  if (typeof v !== 'string') return undefined;
+  const clean = cleanCardText(v);
+  return clean.length > 0 ? clean : undefined;
 }
 
 /** doc §3: "hard cap 20 kB read" on the Request block's body text. */

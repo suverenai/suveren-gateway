@@ -37,9 +37,9 @@ function convert(schema: unknown, depth: number): z.ZodTypeAny {
       let str = z.string();
       if (typeof s.minLength === 'number') str = str.min(s.minLength);
       if (typeof s.maxLength === 'number') str = str.max(s.maxLength);
-      if (typeof s.pattern === 'string') {
-        try { str = str.regex(new RegExp(s.pattern)); } catch { /* invalid pattern: ignore */ }
-      }
+      // A connector's `pattern` is never compiled or run here: a regular expression the connector
+      // wrote, run on the AI's arguments, can stall the whole gateway (catastrophic backtracking).
+      // The connector checks its own arguments.
       t = str;
       break;
     }
@@ -85,6 +85,9 @@ function shapeOf(schema: Json, depth: number): Record<string, z.ZodTypeAny> {
   const required = new Set(Array.isArray(schema.required) ? (schema.required as string[]) : []);
   const shape: Record<string, z.ZodTypeAny> = {};
   for (const [key, prop] of Object.entries(properties)) {
+    // `__proto__` would set the shape's prototype instead of adding a property (such tools are not
+    // offered at all, connector-limits.ts `refuseTool`); skip it here as the second guard.
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
     const t = convert(prop, depth);
     shape[key] = required.has(key) ? t : t.optional();
   }

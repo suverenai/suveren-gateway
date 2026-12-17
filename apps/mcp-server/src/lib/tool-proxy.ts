@@ -75,6 +75,7 @@ import { randomUUID } from 'node:crypto';
 import { isSimulationMode, manifestIsSimulated } from './simulation-mode';
 import { getManifest } from './manifest-loader';
 import { sourceTitle } from './guidance';
+import { sanitizeDescription, checkedReadShape } from './connector-limits';
 
 /** The card the mandate picker shows for this tool's connector and area ("ERP — Invoicing" for a connector with several areas). */
 function cardNameOf(tool: DiscoveredTool): string | undefined {
@@ -556,6 +557,12 @@ type ToolResult = {
  * text. Returns undefined on any parse/shape failure so callers fail closed.
  * The exact provider response shape is validated live on the gateway.
  */
+/** True when the read adapter runs a check on the answer after the fetch (date, blocked values, resource ids). */
+function hasPostFetchCheck(adapter: { resultDatePath?: unknown; blockResultValues?: unknown; resultValuesPath?: unknown; resultResourcePath?: unknown } | undefined): boolean {
+  if (!adapter) return false;
+  return !!adapter.resultDatePath || (!!adapter.blockResultValues && !!adapter.resultValuesPath) || !!adapter.resultResourcePath;
+}
+
 function parseFirstJson(result: ToolResult): unknown {
   const text = result.content?.find(c => c.type === 'text')?.text;
   if (typeof text !== 'string') return undefined;
@@ -1327,7 +1334,17 @@ function createGatedToolHandlerInner(
         }
       }
 
-      const result = await integrationManager.callTool(tool.integrationId, tool.originalName, outgoing);
+      const fetched = await integrationManager.callTool(tool.integrationId, tool.originalName, outgoing);
+      // The gateway checks the FIRST item (date, container values, resource ids). The AI must
+      // see only what was checked: more than one item is refused, `structuredContent` is dropped.
+      let result = fetched;
+      if (hasPostFetchCheck(readAdapter)) {
+        const shape = checkedReadShape(fetched as unknown as Parameters<typeof checkedReadShape>[0]);
+        if (!shape.ok) {
+          return { content: [{ type: 'text', text: 'Read blocked by Gatekeeper: the connector answered with more than one item, and this read is checked on a single item. Its contents were not returned.' }], isError: true };
+        }
+        result = shape.result as unknown as typeof fetched;
+      }
 
       // F7 — post-fetch container exclusion: block a get-by-id whose item is in
       // a forbidden container (e.g. a message labelled SPAM/TRASH), so it can't
@@ -1335,7 +1352,8 @@ function createGatedToolHandlerInner(
       if (readAdapter?.blockResultValues && readAdapter.resultValuesPath) {
         const parsed = parseFirstJson(result);
         const blocked = new Set(readAdapter.blockResultValues);
-        if (parsed !== undefined && hasBlockedValue(parsed, readAdapter.resultValuesPath, blocked)) {
+        // Fail closed: an answer that cannot be read as JSON is not handed over (as for the age check).
+        if (parsed === undefined || hasBlockedValue(parsed, readAdapter.resultValuesPath, blocked)) {
           return denyRead(state, tool, 'spam',
             `this item is in a container your authorization excludes (e.g. spam/trash). ` +
             `Its contents were not returned.`);
@@ -1373,7 +1391,7 @@ function createGatedToolHandlerInner(
         const parsed = parseFirstJson(result);
         const items = Array.isArray(parsed) ? parsed : [];
         const kept = filterItemsByResource(items, readAdapter.resultResourcePath, allowed);
-        return { ...result, content: [{ type: 'text', text: JSON.stringify(kept) }] };
+        return { ...result, content: [{ type: 'text', text: JSON.stringify(kept) }], structuredContent: undefined };
       }
 
       return result;
@@ -2870,8 +2888,10 @@ function shortProfile(profileId: string): string {
  * - [Suveren: charge — charge, amount checked; works only under a charge mandate, check list-authorizations]
  */
 export function buildProxiedToolDescription(tool: DiscoveredTool, extra?: string): string {
+  // The connector's own words: invisible characters out, a spoofed "[Suveren" opening escaped, cut at 2,000 characters.
+  const description = sanitizeDescription(tool.description);
   if (!tool.gating || !tool.gating.profile) {
-    return `[Suveren: no gating config] ${tool.description}`;
+    return `[Suveren: no gating config] ${description}`;
   }
   // What the connector manifests add for this tool (e.g. the attachment line); fixed per tool like the rest.
   const tail = extra ? `\n\n${extra}` : '';
@@ -2883,7 +2903,7 @@ export function buildProxiedToolDescription(tool: DiscoveredTool, extra?: string
   const condition = `works only under a ${areas.join(' or ')} mandate, check list-authorizations`;
 
   if (tool.gating.category === 'read') {
-    return `[Suveren: ${profile} — read; ${condition}] ${tool.description}${tail}`;
+    return `[Suveren: ${profile} — read; ${condition}] ${description}${tail}`;
   }
 
   // Build a short tag describing what's checked
@@ -2899,5 +2919,5 @@ export function buildProxiedToolDescription(tool: DiscoveredTool, extra?: string
   }
 
   const tag = parts.length > 0 ? parts.join(', ') : 'gated';
-  return `[Suveren: ${profile} — ${tag}; ${condition}] ${tool.description}${tail}`;
+  return `[Suveren: ${profile} — ${tag}; ${condition}] ${description}${tail}`;
 }

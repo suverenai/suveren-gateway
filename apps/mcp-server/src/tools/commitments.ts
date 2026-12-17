@@ -43,6 +43,8 @@ import { resolveWhoLabel } from '../lib/who-label';
 import { resolveProposalToolArgs, decryptRejectionNote, computeProposalContentHash, ProposalContentError } from '../lib/proposal-content';
 import { checkDeviceDecisions, controlPlaneDevice } from '../lib/device-decisions';
 import { makeGrantGate } from '../lib/mandate-grants';
+import { limitText, resultLimitFor } from '../lib/connector-limits';
+import { getManifest } from '../lib/manifest-loader';
 
 /**
  * Retain what a committed proposal's execution actually produced — the
@@ -751,7 +753,7 @@ export async function executeCommitted(
       return {
         text:
           `Proposal ${proposal.id} was approved, but ${integrationId} refused to run it — nothing was done.\n` +
-          `Reason: ${resultText}`,
+          `Reason: ${limitText(resultText)}`,
         isError: true,
       };
     }
@@ -773,7 +775,7 @@ export async function executeCommitted(
         : proposal.executionContext,
       timestamp: Math.floor(Date.now() / 1000),
     });
-    return { text: `Proposal ${proposal.id} committed and executed.\nResult: ${resultText}` };
+    return { text: `Proposal ${proposal.id} committed and executed.\nResult: ${limitText(resultText, { maxBytes: resultLimitFor((getManifest(integrationId)?.toolGating?.overrides as Record<string, { maxResultBytes?: unknown } | null> | undefined)?.[toolName]?.maxResultBytes), ran: true })}` };
   } catch (err) {
     // Receipt is already signed at the SP — the user got credit for this
     // commitment. The tool itself failed, which is a local error.
