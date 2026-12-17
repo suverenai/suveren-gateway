@@ -11,14 +11,7 @@ import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
 import { resolveAdvisoryLinks, type AdvisoryGrant } from '../lib/advisory-links';
 import type { AgentProfile, AgentBoundsParams, AgentScopeParams } from '@hap/core';
 
-/** Initial textarea content for the Intent step. The user replaces
- *  these prompt lines with their own words; the Continue button stays
- *  disabled until the text differs from this template. */
-const INTENT_TEMPLATE = `Why — What's the situation? Why does this need to happen?
-
-Goal — What should the agent try to achieve?
-
-Watch out — What should the agent avoid or be careful about?`;
+import { INTENT_TEMPLATE, intentPlaceholder } from '../lib/intent-placeholder';
 
 interface AuthData {
   profileId: string;
@@ -74,7 +67,7 @@ export function GateWizardPage() {
   // Display names from scope discovery (value → label per context field);
   // stored with the local gate entry so IDs render as names everywhere.
   const [contextLabels, setContextLabels] = useState<Record<string, Record<string, string>>>({});
-  const [intent, setIntent] = useState(INTENT_TEMPLATE);
+  const [intent, setIntent] = useState('');
   const [chatOpenMobile, setChatOpenMobile] = useState(false);
   // The AI helper beside the intent only exists with an AI assistant set up
   // (Settings) — without one it is an empty box. null until known.
@@ -99,9 +92,6 @@ export function GateWizardPage() {
     if (!stored) { navigate('/mandates?new=1'); return; }
     const data: AuthData = JSON.parse(stored);
     setAuthData(data);
-    // Seed the intent with the integration's starter text, if it has one; a draft
-    // restored below (the person navigated back) wins over it.
-    if (data.intentHint) setIntent(data.intentHint);
     spClient.getCredential('ai-config')
       .then(c => setAiConfigured(c.configured))
       .catch(() => setAiConfigured(false));
@@ -176,10 +166,9 @@ export function GateWizardPage() {
     setStep(3);
   };
 
-  /** True when the textarea has been edited away from the template
-   *  (and is non-empty). Gates the Continue button. */
-  const intentChanged =
-    intent.trim() !== INTENT_TEMPLATE.trim() && intent.trim() !== '';
+  /** True when the person has written something. The starter text is only a
+   *  placeholder and never counts as, or becomes, the intent. Gates Continue. */
+  const intentChanged = intent.trim() !== '';
 
   const handleApplyDraft = (text: string) => {
     if (intentChanged && !confirm('Replace your current intent with the AI draft?')) return;
@@ -317,6 +306,7 @@ export function GateWizardPage() {
               <textarea
                 className="intent-textarea"
                 value={intent}
+                placeholder={intentPlaceholder(authData?.intentHint)}
                 onChange={e => handleIntentChange(e.target.value)}
               />
               <div className="char-counter">{intent.length} / 2000</div>
