@@ -32,7 +32,7 @@ import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync
 import { lstat, open, readdir, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { IntegrationManifest } from './manifest-loader';
 import { getAllManifests, manifestRefusalReason, declaredManifestVersion, manifestVersionReason, registerCompanyManifest } from './manifest-loader';
 import { shippedProfileIds } from './profile-loader';

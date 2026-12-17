@@ -16,9 +16,11 @@ folder.
 
 - Like `ConnectorsDir`, it is read from machine-wide policy only: the registry under HKLM and the system policy file. HKCU and
   the test switches do not count.
-- On Windows the policy file (`C:\ProgramData\Suveren\gateway-policy.json`) counts only if the file and its folder are owned
-  by Administrators, SYSTEM or TrustedInstaller and the user running the gateway cannot change either. Otherwise the gateway
-  ignores the whole file, every key in it, and says so in its log. (A standard user can create files in ProgramData.)
+- On Windows the policy file (`C:\ProgramData\Suveren\gateway-policy.json`) counts as IT's for these two keys only if the file
+  and its folder are owned by Administrators, SYSTEM or TrustedInstaller, are not links, and the user running the gateway cannot
+  change either. Otherwise (or when who owns it cannot be read) the gateway still uses the other keys in the file, as before,
+  but takes neither `ConnectorsDir` nor `ConnectorFingerprints` from it, and says so in its log. (A standard user can create
+  files in ProgramData.)
 - A connector with no entry is refused: "IT's policy records no fingerprint for {id}. Run check-manifest and record it."
 - A malformed value (empty entry, an id twice, upper-case digits, a version other than v1) refuses every company connector.
   The gateway still starts.
@@ -37,7 +39,7 @@ A name that is not in Unicode normal form C, two names that differ only in lette
 Windows device name (CON, NUL, COM1 ...), a link with an absolute or backslash target, and any file that is not a plain file,
 folder or link. The folder is refused with the name in the sentence, so two computers never silently disagree.
 
-Left out of the fingerprint, and never refused: files named `.DS_Store`, `Thumbs.db` and `desktop.ini`, and any folder named
+Left out of the fingerprint, and never refused: plain files named `.DS_Store`, `Thumbs.db` and `desktop.ini` (a folder with such a name counts), and any folder named
 `__MACOSX` (at any depth). The operating system adds them and nothing loads them as code.
 
 ## What the folder must not hold
