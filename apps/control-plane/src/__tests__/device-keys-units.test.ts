@@ -244,7 +244,10 @@ describe('the hand-over after a sign-in', () => {
     await expect(dead(session, true)).rejects.toThrow('mcp_handoff_failed');
     expect(n).toBe(3);
     expect(v2.getSpCookie()).toBeNull();
+    // A failed renewal leaves the vault with the token it had, not the new one.
+    v2.setSpCookie('Bearer old-token');
     await expect(dead(session, false)).rejects.toThrow('mcp_handoff_failed');
+    expect(v2.getSpCookie()).toBe('Bearer old-token');
   });
 
   it('a locked vault takes nothing, for the first sign-in of an unlock and for a renewal', async () => {

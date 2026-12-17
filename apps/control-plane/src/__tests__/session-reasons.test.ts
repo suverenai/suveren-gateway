@@ -6,7 +6,7 @@ const vault = (unlocked: boolean, reason: string | null) => ({ isUnlocked: () =>
 
 describe('signInFailedReason', () => {
   it('reconnecting only while it can pass by itself', () => {
-    for (const code of ['as_unreachable', 'as_error', 'rate_limited']) expect(signInFailedReason({ code })).toBe('reconnecting');
+    for (const code of ['as_unreachable', 'as_error', 'rate_limited', 'mcp_handoff_failed']) expect(signInFailedReason({ code })).toBe('reconnecting');
   });
   it('device-refused for a refusal or a sign-in that cannot work', () => {
     for (const code of ['signin_refused', 'chain_invalid', 'head_mismatch', 'device_removed', 'key_mismatch', 'key_missing', 'as_url_mismatch', 'aud_mismatch', 'as_answer_invalid']) {

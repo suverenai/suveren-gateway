@@ -11,7 +11,7 @@ import { withTransientRetry } from './transient-retry';
 /** DRAFT (owner decides wording): shown on the sign-in page when the handoff failed. */
 export const MCP_HANDOFF_FAILED_MESSAGE = 'Signing in did not finish. Try again in a moment.'; // DRAFT
 
-/** Delays before retry 1..3; the whole handoff stays under ~4 s of waiting. */
+/** Delays before retry 1..3: 3 s of waiting; with the 5 s timeout of each try the worst case is about 23 s. */
 export const MCP_HANDOFF_DELAYS_MS = [250, 750, 2_000];
 
 export type McpHandoffResult = { ok: true } | { ok: false; error: unknown };

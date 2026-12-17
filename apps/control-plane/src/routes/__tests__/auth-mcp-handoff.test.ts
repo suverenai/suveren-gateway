@@ -46,11 +46,13 @@ const closed = () => Object.assign(new TypeError('fetch failed'), { cause: Objec
 /** The AS answers the session; the MCP server's /internal/configure fails `failures` times (a closed socket), then works. */
 function stub(serverUrl: string, failures: number) {
   let configureCalls = 0;
+  const seen: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (url.startsWith(serverUrl)) return realFetch(url, init);
     if (url.includes('/api/auth/session')) {
       return { ok: true, status: 200, headers: { getSetCookie: () => ['hap-session=abc; Path=/; HttpOnly'] }, json: async () => ({ user: { id: 'u1' }, sessionExpiresAt: 1_800_000_000 }) } as unknown as Response;
     }
+    seen.push(url);
     if (url.includes('/internal/configure')) {
       configureCalls += 1;
       if (configureCalls <= failures) throw closed();
@@ -58,7 +60,7 @@ function stub(serverUrl: string, failures: number) {
     return { ok: true, status: 200, json: async () => ({}) } as unknown as Response;
   }));
   setInternalSecret('test-secret');
-  return { calls: () => configureCalls };
+  return { calls: () => configureCalls, seen };
 }
 
 const login = (url: string) => fetch(`${url}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': 'hap_test' } });
@@ -85,5 +87,17 @@ describe('POST /auth/login — the MCP server must have the session before sign-
     expect(body.message).toBeTruthy();
     expect(s.calls()).toBe(4);
     expect(vault.isUnlocked()).toBe(false);
+    // As logout does: the MCP server is told to drop its session, and the new session ends on the Authority Server.
+    expect(s.seen.some(u => u.includes('/internal/clear-session'))).toBe(true);
+    expect(s.seen.some(u => u.includes('/api/auth/logout'))).toBe(true);
+  });
+
+  it('a successful sign-in does not clear the MCP session or end the server session', { timeout: 15_000 }, async () => {
+    const vault = new Vault(tmp());
+    const { url, close } = await startServer(vault); stop = close;
+    const s = stub(url, 0);
+    expect((await login(url)).status).toBe(200);
+    expect(s.seen.some(u => u.includes('/internal/clear-session'))).toBe(false);
+    expect(s.seen.some(u => u.includes('/api/auth/logout'))).toBe(false);
   });
 });

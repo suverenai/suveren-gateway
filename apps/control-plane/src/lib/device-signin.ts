@@ -340,6 +340,7 @@ export class DeviceSignin {
         await d.establish(session, first);
       } catch (e) {
         await this.endQuietly(session.token);
+        if (e instanceof Error && e.message === 'mcp_handoff_failed') return { ok: false, code: 'mcp_handoff_failed', transient: true }; // tried again by itself: the AI is told "reconnecting", not "refused"
         return { ok: false, code: e instanceof Error && e.message === 'rekey_incomplete' ? 'rekey_incomplete' : 'establish_failed', transient: false };
       }
       if (gen !== this.gen) {

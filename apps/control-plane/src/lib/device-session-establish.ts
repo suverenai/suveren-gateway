@@ -79,16 +79,17 @@ export function createEstablish(d: EstablishDeps): (s: DeviceSession, first: boo
     }
 
     if (!first) {
-      vault.setSpCookie(credential);
-      // The token's end must never lock the vault: it only means "sign in again" (lib/device-signin.ts).
-      vault.setSessionExpiresAt(null);
-      d.onSessionEstablished?.();
-      // Retried on a closed connection; if the MCP server still did not get it, the renewal fails (never reported as done).
+      // The MCP server gets the new token first; the vault keeps the one it holds until that worked, so a failed
+      // renewal never leaves a token in the vault that the caller then ends. Retried on a closed connection.
       const handed = await handOffToMcp(d.configure, credential, undefined, { delaysMs: d.handoffDelaysMs });
       if (!handed.ok) {
         log(`[Control Plane] Could not give the renewed session to the MCP server: ${handed.error instanceof Error ? handed.error.message : 'error'}`);
         throw new Error('mcp_handoff_failed');
       }
+      vault.setSpCookie(credential);
+      // The token's end must never lock the vault: it only means "sign in again" (lib/device-signin.ts).
+      vault.setSessionExpiresAt(null);
+      d.onSessionEstablished?.();
       return;
     }
 
@@ -103,6 +104,9 @@ export function createEstablish(d: EstablishDeps): (s: DeviceSession, first: boo
     vault.setSessionExpiresAt(null);
     vault.setSessionUser({ id: session.user.id, did: session.user.did });
     d.onSessionEstablished?.();
+    // No key (mcpKeyHex null) happens only while a move to a fresh vault key is unfinished and the MCP server's stores
+    // cannot be read with either key: by design it is then given nothing, and the sign-in is reported as not finished
+    // (rekeyPending), never as complete.
     if (mcpKeyHex) {
       const handed = await handOffToMcp(d.configure, credential, mcpKeyHex, { delaysMs: d.handoffDelaysMs });
       if (!handed.ok) {

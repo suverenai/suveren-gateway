@@ -592,7 +592,10 @@ export function createAuthRouter(
           // The MCP server did not get the session: every gated call would fail. Do not report success;
           // end the half-open sign-in here (as logout does locally) so the page shows the failure.
           console.error('[Control Plane] Failed to configure MCP:', handoff.error);
+          // Exactly what logout does: the MCP server may still hold an earlier session and key (a refused or
+          // unanswered handoff), so it is told, and the new session ends on the Authority Server.
           vault.clearKey();
+          await endSessionEverywhere(sessionCookie);
           res.status(503).json({ error: 'mcp_handoff_failed', code: 'mcp_handoff_failed', message: MCP_HANDOFF_FAILED_MESSAGE });
           return;
         }
@@ -728,25 +731,11 @@ export function createAuthRouter(
   });
 
   /**
-   * POST /auth/logout
-   * Requires valid X-API-Key — prevents anonymous DoS.
-   *
-   * Clears the in-memory vault key + SP cookie. Deliberately leaves
-   * running integrations and the integration registry alone — agents
-   * acting under existing attestations continue working asynchronously
-   * regardless of whether the human is logged into the UI. That's the
-   * point of Suveren's bounded-authority model. To halt all agent traffic,
-   * use `suveren-gateway stop` (clean process shutdown) or revoke the
-   * relevant attestations (protocol-level, granular, audited).
+   * Ends a session everywhere but the vault: in the MCP server (the AI gets no more tickets) and on the Authority
+   * Server (a 30-day session must not outlive it). Best effort, never throws. Used by logout and by a sign-in whose
+   * handoff to the MCP server failed.
    */
-  router.post('/logout', logoutAuth, async (_req: Request, res: Response) => {
-    // Signing out must stop the agent too. Clearing only the vault key left the
-    // MCP server holding the AS session, so tickets kept being issued after the
-    // UI showed "signed out". End the session everywhere: here, in the MCP
-    // server, and on the Authority Server (a 30-day session must not outlive
-    // the sign-out). The last two are best effort: the local lock is what counts.
-    const cookie = vault.getSpCookie();
-    vault.clearKey();
+  async function endSessionEverywhere(cookie: string | null): Promise<void> {
     // Enforce the TLS pin here too, for the same reason as every other AS
     // call in this file — but a mismatch on LOGOUT must never block it: the
     // vault key is already cleared above (that's what actually matters
@@ -783,6 +772,29 @@ export function createAuthRouter(
           })
         : Promise.resolve(),
     ]);
+  }
+
+  /**
+   * POST /auth/logout
+   * Requires valid X-API-Key — prevents anonymous DoS.
+   *
+   * Clears the in-memory vault key + SP cookie. Deliberately leaves
+   * running integrations and the integration registry alone — agents
+   * acting under existing attestations continue working asynchronously
+   * regardless of whether the human is logged into the UI. That's the
+   * point of Suveren's bounded-authority model. To halt all agent traffic,
+   * use `suveren-gateway stop` (clean process shutdown) or revoke the
+   * relevant attestations (protocol-level, granular, audited).
+   */
+  router.post('/logout', logoutAuth, async (_req: Request, res: Response) => {
+    // Signing out must stop the agent too. Clearing only the vault key left the
+    // MCP server holding the AS session, so tickets kept being issued after the
+    // UI showed "signed out". End the session everywhere: here, in the MCP
+    // server, and on the Authority Server (a 30-day session must not outlive
+    // the sign-out). The last two are best effort: the local lock is what counts.
+    const cookie = vault.getSpCookie();
+    vault.clearKey();
+    await endSessionEverywhere(cookie);
     res.json({ ok: true });
   });
 

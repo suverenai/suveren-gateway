@@ -482,6 +482,7 @@ export function textForCode(code: string | undefined, ctx: TextContext = {}): st
     case 'key_missing': return T.deviceCannotSignIn;
     case 'signin_refused': return T.signinRefused;
     case 'establish_failed':
+    case 'mcp_handoff_failed':
     case 'signin_failed':
     case 'use_device_signin':
     case 'vault_unreadable': return T.generic;
