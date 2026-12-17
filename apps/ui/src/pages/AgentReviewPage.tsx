@@ -920,7 +920,7 @@ export function AgentReviewPage() {
           <p role="alert" data-testid="give-prepare-blocked" className="msg-error">{giveErrorText({ code: prepared.blocked.code, approverNames: driver.blockedNames })}</p>
         )}
         {chain && !prepared && prepareError && <p role="alert" data-testid="give-prepare-error" className="msg-error">{prepareError}</p>}
-        {chain && !phoneOffered && !byPassword && phoneGive.s === 'offered' && (
+        {chain && !phoneOffered && !byPassword && prepared?.blocked?.code !== 'no_check_key' && phoneGive.s === 'offered' && (
           <p className="cta-helper" data-testid="give-touch-note" style={{ marginBottom: '0.5rem' }}>
             {S13.giveTouchNote.replace('{area}', profileDisplayName(authData.profileId))}
             {approverBlocked && <> <button type="button" className="info-edit" onClick={() => setPrepareTick(0)}>{S13.heldCheckAgain}</button></>}

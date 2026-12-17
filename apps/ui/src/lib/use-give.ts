@@ -76,6 +76,13 @@ export async function closeReplacedProposal(proposalId: string, userId: string):
   }
 }
 
+/** The sentence for a refused phone give; approvers without a device chain are named when the team data says who. */
+async function phoneRefusalText(e: unknown, team: string): Promise<{ code: string | undefined; text: string }> {
+  if (!(e instanceof MandateSignError)) return { code: undefined, text: S13.giveErrNotAccepted };
+  const names = e.code === 'approver_has_no_chain' && e.approverIds?.length ? await approverNamesFor(e.approverIds, team) : [];
+  return { code: e.code, text: givePhoneRefusalText(e.code, giveErrorText({ code: e.code, reason: e.reason, approverNames: names })) };
+}
+
 const closeProblemText = (problem: string) => `Your mandate is given and active. The AI's proposal could not be withdrawn (${problem}) — reject it under Approvals.`;
 
 export function useGive(request: GiveRequest | null, o: { chain: boolean; fromProposal?: string; userId: string; onGiven?: () => void }): GiveDriver {
@@ -163,7 +170,8 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
     } catch (e) {
       const code = e instanceof MandateSignError ? e.code : undefined;
       if (code === 'changed_since_prepare' || code === 'prepare_required') recheck();
-      setPhoneGive(st => afterRefusal(st, code, givePhoneRefusalText(code, e instanceof MandateSignError ? giveErrorText({ code: e.code, reason: e.reason }) : S13.giveErrNotAccepted)));
+      const r = await phoneRefusalText(e, request.team);
+      setPhoneGive(st => afterRefusal(st, code, r.text));
     }
   };
   const stopPhone = () => {
@@ -172,6 +180,8 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
   };
   const resetPhone = () => setPhoneGive({ s: 'offered' });
 
+  const teamRef = useRef(request?.team ?? '');
+  teamRef.current = request?.team ?? teamRef.current;
   const phoneRef = useRef(phoneGive);
   phoneRef.current = phoneGive;
   const waitingId = phoneGive.s === 'waiting' ? phoneGive.mandateId : '';
@@ -185,7 +195,7 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
         a => { if (live) setPhoneGive(st => afterPoll(st, a)); },
         e => {
           const code = e instanceof MandateSignError ? e.code : undefined;
-          if (live) setPhoneGive(st => afterRefusal(st, code, givePhoneRefusalText(code, e instanceof MandateSignError ? giveErrorText({ code: e.code, reason: e.reason }) : S13.giveErrNotAccepted)));
+          void phoneRefusalText(e, teamRef.current).then(r => { if (live) setPhoneGive(st => afterRefusal(st, code, r.text)); });
         },
       );
     }, GIVE_PHONE_POLL_MS);
