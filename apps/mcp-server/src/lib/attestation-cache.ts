@@ -152,7 +152,7 @@ export class AttestationCache {
   private withheld = new Map<string, { code: string; text: string; profileId?: string; ownerDid?: string; mandateId?: string }>();
 
   /**
-   * With a gate set, an entry is only as old as its last successful check. Rechecked every GRANT_RECHECK_MS (the owner's revoke,
+   * An entry is only as old as its last successful check. Rechecked every GRANT_RECHECK_MS (the owner's revoke,
    * a newer version, a rolled back chain reach this gateway within about that time) and dropped from every read once GRANT_MAX_AGE_MS
    * passed without one (the Authority Server unreachable: nothing could be ticketed then anyway). Five minutes: a revocation is not
    * faster than a person's next request, and the check costs two calls per mandate; fifteen: three missed rechecks.
@@ -175,7 +175,7 @@ export class AttestationCache {
   }
 
   private stale(id: string): boolean {
-    if (!this.grantGate) return false;
+    // Device keys on or off: an entry the Authority Server has not confirmed for 15 minutes is not honoured (memory only).
     const at = this.verifiedAt.get(id);
     return at === undefined || Date.now() - at > AttestationCache.GRANT_MAX_AGE_MS;
   }
@@ -406,10 +406,8 @@ export class AttestationCache {
       return null;
     }
 
-    if (this.stale(path)) {
-      this.authorizations.delete(path);
-      return null;
-    }
+    // Not confirmed for too long: not honoured, but kept in memory so the next successful re-check brings it back.
+    if (this.stale(path)) return null;
 
     // Check if all attestations have expired
     const now = Math.floor(Date.now() / 1000);
@@ -612,7 +610,8 @@ export class AttestationCache {
         this.authorizations.delete(path);
         continue;
       }
-      if (this.stale(path) || this.isReplaced(auth.authorizationId)) {
+      if (this.stale(path)) continue; // hidden until a re-check confirms it again (see above)
+      if (this.isReplaced(auth.authorizationId)) {
         this.authorizations.delete(path);
         continue;
       }

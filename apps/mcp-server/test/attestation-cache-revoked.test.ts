@@ -5,7 +5,8 @@
  * it only produces dead proposals. syncAuthorization (the path that runs on every
  * gate-content push / restart re-sync) must drop it once the AS reports `revoked`.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { SPClient } from '../src/lib/sp-client';
 import { AttestationCache } from '../src/lib/attestation-cache';
 
 const future = Math.floor(Date.now() / 1000) + 3600;
@@ -69,5 +70,52 @@ describe('AttestationCache.recheckIntervalMs (test hook)', () => {
     expect(f('900000')).toBe(300_000);
     expect(f('10')).toBe(300_000);
     expect(f('abc')).toBe(300_000);
+  });
+});
+
+describe('AttestationCache — not confirmed for 15 minutes (device keys off)', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('is not honoured after 15 minutes without a successful check, is kept in memory, and comes back with the next one', async () => {
+    vi.useFakeTimers();
+    let fail = false;
+    const sp = { getAttestations: async () => { if (fail) throw new Error('down'); return { ...baseResult(false), authorization_id: 'authz_act' }; } } as unknown as ConstructorParameters<typeof AttestationCache>[0];
+    const cache = new AttestationCache(sp);
+    await cache.syncAuthorization('authz_act');
+    fail = true;
+    vi.advanceTimersByTime(14 * 60_000);
+    await cache.recheckAll();
+    expect(cache.getAllAuthorizations()).toHaveLength(1);           // 14 minutes: still honoured
+    vi.advanceTimersByTime(2 * 60_000);
+    expect(cache.getAllAuthorizations()).toHaveLength(0);           // 16 minutes since the last good check: hidden
+    fail = false;
+    await cache.recheckAll();
+    expect(cache.getAllAuthorizations()).toHaveLength(1);           // the Authority Server answers again: honoured again
+  });
+});
+
+describe('a suspended account (the Authority Server answers 401 to the re-check)', () => {
+  afterEach(() => { vi.unstubAllGlobals(); delete process.env.SUVEREN_INTERNAL_SECRET; });
+
+  it('locks the gateway (every gated call stops, reads included) and keeps the mandates in memory for the sign-in after activation', async () => {
+    process.env.SUVEREN_INTERNAL_SECRET = 'test-secret';
+    let status = 200;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/internal/event')) return { ok: true, status: 200, json: async () => ({}) } as unknown as Response;
+      return { ok: status === 200, status, json: async () => (status === 200 ? { ...baseResult(false), authorization_id: 'authz_act' } : { error: 'Authentication required' }) } as unknown as Response;
+    }));
+    const sp = new SPClient('http://sp.test');
+    sp.setSessionCookie('hap-session=abc');
+    const cache = new AttestationCache(sp);
+    await cache.syncAuthorization('authz_act');
+    status = 401;                                   // suspended: the session is gone
+    await cache.recheckAll();
+    expect(sp.isUnlocked()).toBe(false);            // tool-proxy's lockedGuard refuses every gated call, reads too
+    expect(sp.getLockReason()).toBe('expired');
+    expect(cache.getAllAuthorizations()).toHaveLength(1);   // not deleted: nothing to re-create after activation
+    status = 200;                                   // activated, signed in again
+    sp.setSessionCookie('hap-session=new');
+    expect(sp.isUnlocked()).toBe(true);
+    expect(cache.getAllAuthorizations()).toHaveLength(1);
   });
 });
