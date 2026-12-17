@@ -229,6 +229,24 @@ describe('the hand-over after a sign-in', () => {
     expect(v.getSpCookie()).toBeNull();
   });
 
+  it('a hand-over the MCP server never receives fails the sign-in (after bounded retries) and keeps nothing; a closed connection is retried', async () => {
+    const closed = () => Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_SOCKET' } });
+    const { v } = await pwVault();
+    let calls = 0;
+    const flaky = createEstablish({ vault: v, configure: async () => { calls += 1; if (calls < 3) throw closed(); }, log: () => {}, handoffDelaysMs: [1, 1, 1] });
+    await flaky(session, true);
+    expect(calls).toBe(3);
+    expect(v.getSpCookie()).toBe(`Bearer ${session.token}`);
+
+    const { v: v2 } = await pwVault();
+    let n = 0;
+    const dead = createEstablish({ vault: v2, configure: async () => { n += 1; throw closed(); }, log: () => {}, handoffDelaysMs: [1, 1] });
+    await expect(dead(session, true)).rejects.toThrow('mcp_handoff_failed');
+    expect(n).toBe(3);
+    expect(v2.getSpCookie()).toBeNull();
+    await expect(dead(session, false)).rejects.toThrow('mcp_handoff_failed');
+  });
+
   it('a locked vault takes nothing, for the first sign-in of an unlock and for a renewal', async () => {
     const { v } = await pwVault();
     v.clearKey();

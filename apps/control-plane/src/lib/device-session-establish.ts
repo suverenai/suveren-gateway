@@ -28,6 +28,7 @@
 import type { Vault, McpRekeyClient } from './vault';
 import type { DeviceSession } from './device-signin';
 import { bearerCredential } from './as-credential';
+import { handOffToMcp } from './mcp-handoff';
 
 export interface EstablishDeps {
   vault: Vault;
@@ -40,6 +41,8 @@ export interface EstablishDeps {
   /** The background work after a login. Errors are the sweep's own to log. */
   sweep?: () => Promise<void>;
   log?: (m: string) => void;
+  /** Test seam: waits between handoff retries (lib/mcp-handoff.ts). */
+  handoffDelaysMs?: number[];
   /** A managed gateway (IT policy `Team`): only this team's account may sign in. Unset: not managed. */
   managedTeam?: {
     teamId: string;
@@ -80,7 +83,12 @@ export function createEstablish(d: EstablishDeps): (s: DeviceSession, first: boo
       // The token's end must never lock the vault: it only means "sign in again" (lib/device-signin.ts).
       vault.setSessionExpiresAt(null);
       d.onSessionEstablished?.();
-      try { await d.configure(credential); } catch (err) { log(`[Control Plane] Could not give the renewed session to the MCP server: ${err instanceof Error ? err.message : 'error'}`); }
+      // Retried on a closed connection; if the MCP server still did not get it, the renewal fails (never reported as done).
+      const handed = await handOffToMcp(d.configure, credential, undefined, { delaysMs: d.handoffDelaysMs });
+      if (!handed.ok) {
+        log(`[Control Plane] Could not give the renewed session to the MCP server: ${handed.error instanceof Error ? handed.error.message : 'error'}`);
+        throw new Error('mcp_handoff_failed');
+      }
       return;
     }
 
@@ -96,7 +104,14 @@ export function createEstablish(d: EstablishDeps): (s: DeviceSession, first: boo
     vault.setSessionUser({ id: session.user.id, did: session.user.did });
     d.onSessionEstablished?.();
     if (mcpKeyHex) {
-      try { await d.configure(credential, mcpKeyHex); } catch (err) { log(`[Control Plane] Failed to configure MCP: ${err instanceof Error ? err.message : 'error'}`); }
+      const handed = await handOffToMcp(d.configure, credential, mcpKeyHex, { delaysMs: d.handoffDelaysMs });
+      if (!handed.ok) {
+        // The MCP server did not get the session: do not keep a half-open sign-in (the caller ends the AS session).
+        log(`[Control Plane] Failed to configure MCP: ${handed.error instanceof Error ? handed.error.message : 'error'}`);
+        vault.clearSpCookie();
+        vault.setSessionUser(null);
+        throw new Error('mcp_handoff_failed');
+      }
     }
     if (d.sweep) void d.sweep().catch(() => { /* logged by the sweep */ });
   };

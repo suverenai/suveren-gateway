@@ -19,7 +19,7 @@ export type McpHandoffResult = { ok: true } | { ok: false; error: unknown };
 export async function handOffToMcp(
   configure: (sessionCookie: string, vaultKeyHex?: string) => Promise<void>,
   sessionCookie: string,
-  vaultKeyHex: string,
+  vaultKeyHex: string | undefined,
   o: { delaysMs?: number[]; sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<McpHandoffResult> {
   try {
