@@ -1,0 +1,397 @@
+{
+ "formatVersion": 1,
+ "algorithm": "v1",
+ "description": "Test vectors for the program fingerprint, algorithm v1 (apps/mcp-server/src/lib/program-fingerprint.ts). Each vector is a tree: build it in a folder and the fingerprint must equal `fingerprint`; a vector marked `refused` must give no fingerprint. Line for a file: \"F <sha256 of its bytes> <path>\"; for a link: \"L <sha256 of its target text, UTF-8> <path>\"; folders give no line; files named .DS_Store, Thumbs.db, desktop.ini and folders named __MACOSX (any depth) are left out; lines sorted by the UTF-8 bytes of the path; fingerprint = \"v1:sha256:\" + sha256 of every line followed by a line feed.",
+ "vectors": [
+  {
+   "name": "one-file",
+   "description": "one file",
+   "entries": [
+    {
+     "path": "manifest.json",
+     "type": "file",
+     "contentBase64": "e30K"
+    }
+   ],
+   "lines": [
+    "F ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356 manifest.json"
+   ],
+   "fingerprint": "v1:sha256:ff26ef53ae2a170be6904da6a056d2733e60e4024aecabfdcb840650c8e497c6"
+  },
+  {
+   "name": "empty-file",
+   "description": "an empty file (the SHA-256 of nothing)",
+   "entries": [
+    {
+     "path": "empty",
+     "type": "file",
+     "contentBase64": ""
+    }
+   ],
+   "lines": [
+    "F e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 empty"
+   ],
+   "fingerprint": "v1:sha256:7a3e3d99e3473541df1720f4901af86bfab6e5817074cbd618d3868ed7912b98"
+  },
+  {
+   "name": "order-by-path-bytes",
+   "description": "the order is the bytes of the path: \"a-b\" < \"a.b\" < \"a/b\"",
+   "entries": [
+    {
+     "path": "a/b",
+     "type": "file",
+     "contentBase64": "Mw=="
+    },
+    {
+     "path": "a.b",
+     "type": "file",
+     "contentBase64": "Mg=="
+    },
+    {
+     "path": "a-b",
+     "type": "file",
+     "contentBase64": "MQ=="
+    }
+   ],
+   "lines": [
+    "F 6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b a-b",
+    "F d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35 a.b",
+    "F 4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce a/b"
+   ],
+   "fingerprint": "v1:sha256:253540b08c885f138e45726d88e063a611b6204c84dd22bb717b95ed7a7f3d4a"
+  },
+  {
+   "name": "spaces-in-path",
+   "description": "spaces in a path are part of the path",
+   "entries": [
+    {
+     "path": "my file.txt",
+     "type": "file",
+     "contentBase64": "eA=="
+    },
+    {
+     "path": "dir with space/other file",
+     "type": "file",
+     "contentBase64": "eQ=="
+    }
+   ],
+   "lines": [
+    "F a1fce4363854ff888cff4b8e7875d600c2682390412a8cf79b37d0b11148b0fa dir with space/other file",
+    "F 2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881 my file.txt"
+   ],
+   "fingerprint": "v1:sha256:bf66e36b7eb8d1b2fc9b3bb078e2e0225e0cf072489de7147f6f07413df74ade"
+  },
+  {
+   "name": "utf8-order-not-utf16",
+   "description": "U+FF5E sorts before U+1F600 in UTF-8 bytes, after it in UTF-16",
+   "entries": [
+    {
+     "path": "😀.txt",
+     "type": "file",
+     "contentBase64": "Yg=="
+    },
+    {
+     "path": "～.txt",
+     "type": "file",
+     "contentBase64": "YQ=="
+    }
+   ],
+   "lines": [
+    "F ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb ～.txt",
+    "F 3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d 😀.txt"
+   ],
+   "fingerprint": "v1:sha256:8000dd81955f7422423cef62471ea232753ca5ce3fe2da26c9742a0e6a091188"
+  },
+  {
+   "name": "non-ascii",
+   "description": "a name with a non-ASCII letter, exactly as stored (no normalisation)",
+   "entries": [
+    {
+     "path": "préface.txt",
+     "type": "file",
+     "contentBase64": "eA=="
+    }
+   ],
+   "lines": [
+    "F 2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881 préface.txt"
+   ],
+   "fingerprint": "v1:sha256:29c86b2f734e9aa50a906bce9c472036158fa4bbd4d841a92ff680ad32b8efb8"
+  },
+  {
+   "name": "empty-folder-ignored",
+   "description": "an empty folder gives no line: this equals the same tree without it",
+   "entries": [
+    {
+     "path": "a",
+     "type": "file",
+     "contentBase64": "MQ=="
+    },
+    {
+     "path": "empty-dir",
+     "type": "dir"
+    },
+    {
+     "path": "x/y/z",
+     "type": "dir"
+    }
+   ],
+   "lines": [
+    "F 6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b a"
+   ],
+   "fingerprint": "v1:sha256:f95ac21a0da4836a462c58be5f7cccfa5267d52dcd806022a551eca4337e8e7c"
+  },
+  {
+   "name": "no-empty-folder",
+   "description": "the tree of the vector before, without the empty folders (same fingerprint)",
+   "entries": [
+    {
+     "path": "a",
+     "type": "file",
+     "contentBase64": "MQ=="
+    }
+   ],
+   "lines": [
+    "F 6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b a"
+   ],
+   "fingerprint": "v1:sha256:f95ac21a0da4836a462c58be5f7cccfa5267d52dcd806022a551eca4337e8e7c"
+  },
+  {
+   "name": "link",
+   "description": "a link: the target text is hashed",
+   "entries": [
+    {
+     "path": "data/x.txt",
+     "type": "file",
+     "contentBase64": "MQ=="
+    },
+    {
+     "path": "link",
+     "type": "link",
+     "target": "data/x.txt"
+    }
+   ],
+   "lines": [
+    "F 6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b data/x.txt",
+    "L 36a556bbf413d4823e510de6f6b905b7ad66d316f5c81bf389487fd2b353325a link"
+   ],
+   "fingerprint": "v1:sha256:c2fc03682b531b582d33bd07ca4aa6e9df19d9b831ccdf619d47b07fbd12abcb"
+  },
+  {
+   "name": "link-target-with-space-and-newline",
+   "description": "a link target with a space and a line feed cannot be mistaken for part of the line",
+   "entries": [
+    {
+     "path": "l",
+     "type": "link",
+     "target": "a b\nF 0000000000000000000000000000000000000000000000000000000000000000 evil"
+    }
+   ],
+   "lines": [
+    "L 0abd5ff3f53d691f1f1442bb10716a9e15cd74ef1ffbd9cea63ae7365609b1b1 l"
+   ],
+   "fingerprint": "v1:sha256:b64dbffb55f39eae52ae22c101a15b7318f7737a37331326aef5395900c094b5"
+  },
+  {
+   "name": "crlf-is-kept",
+   "description": "line endings are not changed: CRLF and LF give different values",
+   "entries": [
+    {
+     "path": "script.js",
+     "type": "file",
+     "contentBase64": "YQ0KYg0K"
+    }
+   ],
+   "lines": [
+    "F 58055bdcc73787eb88c78d36f0b4939e9c5dc1c3ad17e25cc85a6833cf1a0cab script.js"
+   ],
+   "fingerprint": "v1:sha256:7fb81bf1ee4a5d22ca3e15ea3efaf4ac231eb48b168d019cdd1f7f675b0cf3c5"
+  },
+  {
+   "name": "lf",
+   "description": "the same text with LF",
+   "entries": [
+    {
+     "path": "script.js",
+     "type": "file",
+     "contentBase64": "YQpiCg=="
+    }
+   ],
+   "lines": [
+    "F 911169ddaaf146aff539f58c26c489af3b892dff0fe283c1c264c65ae5aa59a2 script.js"
+   ],
+   "fingerprint": "v1:sha256:2594f5a03b23693db31edf62632bc68d76d03cfb7dddad8eb3000432c339e5e0"
+  },
+  {
+   "name": "refused-line-feed-in-path",
+   "description": "a path with a line feed refuses the whole folder",
+   "entries": [
+    {
+     "path": "bad\nname",
+     "type": "file",
+     "contentBase64": "eA=="
+    }
+   ],
+   "refused": true
+  },
+  {
+   "name": "refused-carriage-return-in-path",
+   "description": "a path with a carriage return refuses the whole folder",
+   "entries": [
+    {
+     "path": "bad\rname",
+     "type": "file",
+     "contentBase64": "eA=="
+    }
+   ],
+   "refused": true
+  },
+  {
+   "name": "backslash-is-a-name-character",
+   "description": "on Linux and macOS a backslash is part of a name: \"lib\\x.js\" and \"lib/x.js\" are two files, nothing is replaced",
+   "posixOnly": true,
+   "entries": [
+    {
+     "path": "lib\\x.js",
+     "type": "file",
+     "contentBase64": "MQ=="
+    },
+    {
+     "path": "lib/x.js",
+     "type": "file",
+     "contentBase64": "Mg=="
+    }
+   ],
+   "lines": [
+    "F d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35 lib/x.js",
+    "F 6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b lib\\x.js"
+   ],
+   "fingerprint": "v1:sha256:ad3f024322589503899197912d4d4ba53803a0122f1beb48a92f29b4b09262d9"
+  },
+  {
+   "name": "refused-decomposed-name",
+   "description": "a name not in normal form C (\"e\" + combining accent) refuses the folder",
+   "refused": true,
+   "entries": [
+    {
+     "path": "café.js",
+     "type": "file",
+     "contentBase64": "eA=="
+    }
+   ]
+  },
+  {
+   "name": "refused-case-collision",
+   "description": "two paths that differ only in case refuse the folder",
+   "refused": true,
+   "entries": [
+    {
+     "path": "Util.js",
+     "type": "file",
+     "contentBase64": "MQ=="
+    },
+    {
+     "path": "util.js",
+     "type": "file",
+     "contentBase64": "Mg=="
+    }
+   ]
+  },
+  {
+   "name": "refused-trailing-dot",
+   "description": "a name ending in a dot refuses the folder",
+   "refused": true,
+   "entries": [
+    {
+     "path": "notes.",
+     "type": "file",
+     "contentBase64": "eA=="
+    }
+   ]
+  },
+  {
+   "name": "refused-trailing-space",
+   "description": "a name ending in a space refuses the folder",
+   "refused": true,
+   "entries": [
+    {
+     "path": "notes ",
+     "type": "file",
+     "contentBase64": "eA=="
+    }
+   ]
+  },
+  {
+   "name": "refused-windows-device-name",
+   "description": "a Windows device name refuses the folder",
+   "refused": true,
+   "entries": [
+    {
+     "path": "lib/CON.txt",
+     "type": "file",
+     "contentBase64": "eA=="
+    }
+   ]
+  },
+  {
+   "name": "system-files-ignored",
+   "description": ".DS_Store, Thumbs.db, desktop.ini at any depth and any __MACOSX folder with its content give no line: this equals the vector one-file",
+   "entries": [
+    {
+     "path": "manifest.json",
+     "type": "file",
+     "contentBase64": "e30K"
+    },
+    {
+     "path": ".DS_Store",
+     "type": "file",
+     "contentBase64": "eA=="
+    },
+    {
+     "path": "sub/Thumbs.db",
+     "type": "file",
+     "contentBase64": "eA=="
+    },
+    {
+     "path": "sub/desktop.ini",
+     "type": "file",
+     "contentBase64": "eA=="
+    },
+    {
+     "path": "__MACOSX/._manifest.json",
+     "type": "file",
+     "contentBase64": "eA=="
+    },
+    {
+     "path": "a/__MACOSX/b/c",
+     "type": "file",
+     "contentBase64": "eA=="
+    }
+   ],
+   "lines": [
+    "F ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356 manifest.json"
+   ],
+   "fingerprint": "v1:sha256:ff26ef53ae2a170be6904da6a056d2733e60e4024aecabfdcb840650c8e497c6"
+  },
+  {
+   "name": "similar-names-are-not-ignored",
+   "description": "only the exact names are ignored: \".DS_Store.bak\" and \"__MACOSX2/x\" count",
+   "entries": [
+    {
+     "path": ".DS_Store.bak",
+     "type": "file",
+     "contentBase64": "MQ=="
+    },
+    {
+     "path": "__MACOSX2/x",
+     "type": "file",
+     "contentBase64": "Mg=="
+    }
+   ],
+   "lines": [
+    "F 6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b .DS_Store.bak",
+    "F d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35 __MACOSX2/x"
+   ],
+   "fingerprint": "v1:sha256:0348ddea3f195fdc02878bbf493a3211452a1341418ac0a14cca23fa14d3b677"
+  }
+ ]
+}
