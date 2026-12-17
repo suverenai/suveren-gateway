@@ -368,7 +368,7 @@ it (see 3).
 - IT is the only party that vouches for the connector. A second confirmation on the Authority Server, and a check that
   the program is the one IT installed, are not part of this version.
 - A connector marked as a read that really changes something runs without a ticket.
-- DRAFT. What your program sends to the AI is limited. Descriptions are cut at 4,096 characters and answers at 256 KB of text (a tool that carries files declares its own limit in its manifest; an answer over that limit is not shown). A tool with a name of more than 64 characters (including your connector id; letters, digits, `_`, `-`, no `__` inside the tool name) or a schema over 32 KB is not offered. Your program's own regular expressions (`pattern`) are not run by the gateway.
+- DRAFT. What your program sends to the AI is limited. Descriptions are cut at 4,096 characters and answers at 256 KB of text (a tool that carries files declares its own limit in its manifest; an answer over that limit is not shown). At most 200 tools; a connector with more is refused. A tool with a name of more than 64 characters (including your connector id; letters, digits, `_`, `-`, no `__` inside the tool name) or a schema over 32 KB is not offered. Your program's own regular expressions (`pattern`) are not run by the gateway.
 - A company connector's program runs as the person using the computer, the same as the connectors Suveren ships. It can
   read the gateway's data folder. The gateway holds the credential of each system in its own encrypted store and gives a
   program only its own.
