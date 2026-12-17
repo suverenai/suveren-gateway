@@ -5,6 +5,7 @@
  * Each downstream server runs as a child process communicating via stdio.
  */
 
+import { refuseTool, refuseToolCount } from './connector-limits';
 import { companyStartRefusal } from './company-connectors';
 import { homedir } from 'node:os';
 import { join, delimiter } from 'node:path';
@@ -1112,7 +1113,15 @@ export class IntegrationManager {
     const profileGating = config.toolGating ?? null;
     const statusTool = getManifest(config.id)?.status?.tool;
 
-    const tools: DiscoveredTool[] = (toolsResult.tools ?? []).map(tool => {
+    // G5: count first, before any per-tool work. A connector that offers more tools than the limit is refused.
+    const tooMany = refuseToolCount((toolsResult.tools ?? []).length);
+    if (tooMany) throw new Error(`Connector "${config.id}" is refused: ${tooMany}.`);
+    const tools: DiscoveredTool[] = (toolsResult.tools ?? []).filter(tool => {
+      // A tool whose name or schema cannot be offered safely is left out (connector-limits.ts `refuseTool`).
+      const why = refuseTool({ originalName: tool.name, integrationId: config.id, inputSchema: tool.inputSchema });
+      if (why) console.error(`[IntegrationManager] Not offering ${config.id} tool: ${why}`);
+      return !why;
+    }).map(tool => {
       const gating = this.resolveToolGating(config.profile, profileGating, tool.name);
       withoutBuiltinOnlyGating(gating);
 
@@ -1796,7 +1805,7 @@ export class IntegrationManager {
     if (!profileId || !profileGating) return null;
 
     // Check overrides first
-    if (profileGating.overrides && toolName in profileGating.overrides) {
+    if (profileGating.overrides && Object.hasOwn(profileGating.overrides, toolName)) {
       const override = profileGating.overrides[toolName];
       // Manifest entries may carry read-gate descriptors (boundField/
       // requiredValue) and a 'disabled' category that the base
