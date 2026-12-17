@@ -142,9 +142,9 @@ describe('the result file', () => {
 
 describe('output cleaning', () => {
   it('removes escape codes, bell, line breaks and bidi overrides', () => {
-    const dirty = 'a\u001b[31mb\u001b]0;title\u0007c\r\nd‮e f\u0085g\u007fh';
+    const dirty = 'a\u001b[31mb\u001b]0;title\u0007c\r\nd\u202ee\u2028f\u0085g\u007fh';
     const c = clean(dirty);
-    expect(c).not.toMatch(/[\u0000-\u001f\u007f-\u009f  ‪-‮]/);
+    expect(c).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e]/);
     expect(c.startsWith('a')).toBe(true);
   });
   it('cuts very long text', () => { expect(clean('x'.repeat(5000)).length).toBeLessThan(700); });

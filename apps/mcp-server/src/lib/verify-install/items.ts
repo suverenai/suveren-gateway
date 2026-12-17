@@ -33,7 +33,7 @@ export function clean(value: unknown): string {
   const s = String(value);
   const out = s
     // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f-\u009f  ‎‏‪-‮⁦-⁩﻿]+/g, '?');
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]+/g, '?');
   return out.length > MAX_TEXT ? `${out.slice(0, MAX_TEXT)}...` : out;
 }
 
