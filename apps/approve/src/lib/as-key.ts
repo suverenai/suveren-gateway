@@ -17,7 +17,7 @@ import { UnreachableError } from './transport';
 
 export type AsKeyCheck =
   | { ok: true; keyHex: string }
-  | { ok: false; code: 'as_unreachable' | 'as_unverified' | 'as_key_mismatch' | 'as_answer_invalid' };
+  | { ok: false; code: 'as_unreachable' | 'as_busy' | 'as_unverified' | 'as_key_mismatch' | 'as_answer_invalid' };
 
 const CHALLENGE_TYPE = 'hap-as-challenge';
 const DOMAIN_PREFIX = 'hap-as-challenge\u0000';
@@ -46,7 +46,9 @@ export async function proveAsKey(t: Transport, keyHex: string, now: () => number
     if (e instanceof UnreachableError) return { ok: false, code: 'as_unreachable' };
     throw e;
   }
-  if (reply.status >= 500 || reply.status === 429) return { ok: false, code: 'as_unreachable' };
+  // 429: the server answered and asked to wait; that is not "cannot reach".
+  if (reply.status === 429) return { ok: false, code: 'as_busy' };
+  if (reply.status >= 500) return { ok: false, code: 'as_unreachable' };
   const b = reply.body as Record<string, unknown> | null;
   if (reply.status !== 200 || !b || typeof b !== 'object') return { ok: false, code: 'as_answer_invalid' };
   if (b.typ !== CHALLENGE_TYPE || b.nonce !== nonce || typeof b.issuedAt !== 'number' || !Number.isFinite(b.issuedAt)
