@@ -39,11 +39,18 @@ export function resultFileName(at: Date): string {
   return `verify-${at.toISOString().replace(/\.\d+Z$/, 'Z').replace(/:/g, '-')}.json`;
 }
 
-/** Writes the file (owner only) and returns its path. Throws when it cannot be written. */
+/** Writes the file (owner only) and returns its path. A second run in the same second gets a number. Throws when it cannot be written. */
 export function writeResultFile(dataDir: string, content: ResultFileContent, at: Date): string {
   const dir = join(dataDir, 'verify-install');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const path = join(dir, resultFileName(at));
-  writeFileSync(path, `${JSON.stringify(content, null, 2)}\n`, { encoding: 'utf-8', mode: 0o600, flag: 'wx' });
-  return path;
+  const base = resultFileName(at).replace(/\.json$/, '');
+  for (let n = 1; ; n++) {
+    const path = join(dir, n === 1 ? `${base}.json` : `${base}-${n}.json`);
+    try {
+      writeFileSync(path, `${JSON.stringify(content, null, 2)}\n`, { encoding: 'utf-8', mode: 0o600, flag: 'wx' });
+      return path;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || n >= 50) throw e;
+    }
+  }
 }

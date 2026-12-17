@@ -11,12 +11,13 @@ import type { Pairing } from '../as-pairing';
 import type { ResolvedPolicy } from '../policy';
 import type { CompanyLoadResult } from '../company-connectors';
 import { isLoopbackBind, resolveBindHost } from '../agent-access';
-import { item, plainUrl, type ItemResult } from './items';
+import { item, plainUrl, type ItemResult, type ItemStatus } from './items';
 import { W } from './words';
 
 export type Answer =
-  | { ok: true; status: number; json: unknown }
-  | { ok: false; kind: 'tls-trust' | 'tls-pin' | 'tls-ca' | 'network' | 'timeout'; message: string };
+  /** `pinMatched`: set only when a pin is on file; true when it was compared on this connection and matched. */
+  | { ok: true; status: number; json: unknown; pinMatched?: boolean }
+  | { ok: false; kind: 'tls-trust' | 'tls-pin' | 'tls-ca' | 'network' | 'timeout' | 'redirect'; message: string };
 
 export type McpProbe =
   | { kind: 'ok' }
@@ -37,6 +38,8 @@ export interface ReadOnlyDeps {
   env: NodeJS.ProcessEnv;
   /** Where this copy of the gateway sits on disk. */
   installPath: string;
+  /** NODE_TLS_REJECT_UNAUTHORIZED=0 (or the like) was set in this terminal: certificate checking is off for other programs. */
+  insecureTls?: boolean;
   /** `--hosted`: Suveren's own tests may run against Suveren's hosted server. */
   hosted: boolean;
   /** The protocol versions this gateway speaks (hap-core's SUPPORTED_VERSIONS). */
@@ -58,6 +61,22 @@ export interface ReadOnlyDeps {
 export interface ReadOnlyFacts {
   gatewayVersion: string;
   asUrl: string;
+}
+
+interface Part { status: ItemStatus; text: string }
+
+/**
+ * The address in one normal form (what a request and the hosted-server guard both see): scheme and host in lower case, no user,
+ * password, query or fragment, no trailing slash. Empty when it is not an address.
+ */
+export function normalizeServerUrl(url: string): string {
+  if (!url) return '';
+  try {
+    const u = new URL(url);
+    return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return '';
+  }
 }
 
 export function isHostedUrl(url: string): boolean {
@@ -110,6 +129,12 @@ function why(a: Extract<Answer, { ok: false }>): string {
 export async function runReadOnly(deps: ReadOnlyDeps): Promise<{ items: ItemResult[]; facts: ReadOnlyFacts }> {
   const items: ItemResult[] = [];
   const push = (id: string, status: ItemResult['status'], text: string) => { items.push(item(id, status, text)); };
+  // Several lines about one item become ONE item (one per id): failed beats not checked beats passed beats note.
+  const pushMerged = (id: string, parts: Part[]) => {
+    const rank: ItemStatus[] = ['failed', 'not-checked', 'passed', 'note'];
+    const status = rank.find((r) => parts.some((p) => p.status === r)) ?? 'note';
+    push(id, status, parts.map((p) => p.text).join(' '));
+  };
 
   // R1 ── the gateway answers
   const cp = await deps.getGateway(`http://127.0.0.1:${deps.cpPort}/health`);
@@ -143,18 +168,19 @@ export async function runReadOnly(deps: ReadOnlyDeps): Promise<{ items: ItemResu
     push('R4', 'failed', W.r4.bad((e as Error).message));
   }
 
-  // R5 ── the Authority Server address
+  // R5 ── the Authority Server address. Without the gateway's own answer it is only what the settings name: not "passed".
   let asUrl = '';
   if (health && typeof health.spUrl === 'string' && health.spUrl) asUrl = health.spUrl;
   else if (!health) {
     try { asUrl = deps.resolveAsUrl(deps.dataDir) ?? ''; } catch { asUrl = ''; }
   }
-  asUrl = asUrl.replace(/\/+$/, '');
-  // What is printed or saved never carries a user, password or query that the address might hold.
-  const shown = plainUrl(asUrl);
+  // One normal form, used for the guard, the requests and the printed lines alike: no user, password, query or fragment.
+  asUrl = normalizeServerUrl(asUrl);
+  const shown = asUrl;
   if (!asUrl) push('R5', 'failed', W.r5.none);
+  else if (!health) push('R5', 'not-checked', W.r5.fromSettings(shown));
   else {
-    const byIt = policy ? policy.locked.has('asUrl') : health !== null && Array.isArray(health.policyLocked) && health.policyLocked.includes('asUrl');
+    const byIt = policy ? policy.locked.has('asUrl') : Array.isArray(health.policyLocked) && health.policyLocked.includes('asUrl');
     push('R5', 'passed', W.r5.ok(shown, byIt ? 'it' : 'you'));
   }
 
@@ -170,17 +196,25 @@ export async function runReadOnly(deps: ReadOnlyDeps): Promise<{ items: ItemResu
   let pairing: Pairing | null = null;
   try { pairing = deps.readPairing(deps.dataDir); } catch { pairing = null; }
 
+  let caFile: string | undefined;
+  let pinTls = false;
+  let settingsError: string | null = null;
+  try { caFile = deps.resolveCaFile(deps.dataDir); pinTls = deps.resolvePinTls(deps.dataDir); } catch (e) { settingsError = (e as Error).message; }
+  const insecure = deps.insecureTls === true || deps.env.NODE_TLS_REJECT_UNAUTHORIZED === '0';
+
   if (!remote) {
     for (const id of ['R7', 'R8', 'R9', 'R10']) push(id, 'not-checked', skipText);
+  } else if (settingsError !== null) {
+    // The trust settings cannot be read: no call is made with defaults in their place.
+    for (const id of ['R7', 'R9', 'R10']) push(id, 'not-checked', W.r8.settingsUnread);
+    push('R8', 'failed', W.r8.settings(settingsError));
   } else {
-    let caFile: string | undefined;
-    let pinTls = false;
-    try { caFile = deps.resolveCaFile(deps.dataDir); pinTls = deps.resolvePinTls(deps.dataDir); } catch { /* the settings are read again by the gateway; use defaults */ }
     const tls: AsTlsSettings = { caFile, pinTls, pinnedSpkiHex: pairing?.tlsSpkiPinHex };
 
     // R7 ── AS health
     const h = await deps.getAs(`${asUrl}/api/health`, tls);
-    if (!h.ok) push('R7', 'failed', W.r7.down(shown, why(h)));
+    if (!h.ok && (h.kind === 'tls-trust' || h.kind === 'tls-pin' || h.kind === 'tls-ca')) push('R7', 'failed', W.r7.certificate(shown));
+    else if (!h.ok) push('R7', 'failed', W.r7.down(shown, why(h)));
     else if (!isObject(h.json) || !isObject(h.json.checks)) push('R7', 'failed', W.r7.notAs(shown));
     else {
       const checks = h.json.checks as Record<string, unknown>;
@@ -192,12 +226,13 @@ export async function runReadOnly(deps: ReadOnlyDeps): Promise<{ items: ItemResu
       else push('R7', 'failed', W.r7.unhealthy(bad.length > 0 ? bad.join(', and ') : W.r7.notHealthy));
     }
 
-    // R8 ── TLS trust or pin (decided by the same request as R7)
-    if (!/^https:/i.test(asUrl)) push('R8', 'not-checked', W.r8.plain);
+    // R8 ── TLS trust or pin (decided by the same request as R7). The pin is mentioned only when it was compared.
+    if (insecure) push('R8', 'failed', W.r8.insecure);
+    else if (!/^https:/i.test(asUrl)) push('R8', 'not-checked', W.r8.plain);
     else if (!h.ok && h.kind === 'tls-ca') push('R8', 'failed', W.r8.bad(W.r8.caUnreadableWhy));
     else if (!h.ok && (h.kind === 'tls-trust' || h.kind === 'tls-pin')) push('R8', 'failed', W.r8.bad(h.message));
     else if (!h.ok) push('R8', 'not-checked', W.r8.unreached);
-    else push('R8', 'passed', W.r8.ok(caFile ?? null, Boolean(tls.pinnedSpkiHex)));
+    else push('R8', 'passed', W.r8.ok(caFile ?? null, h.pinMatched === true));
 
     // R9 ── protocol and minimum gateway version
     const c = await deps.getAs(`${asUrl}/api/as/compat`, tls);
@@ -226,12 +261,14 @@ export async function runReadOnly(deps: ReadOnlyDeps): Promise<{ items: ItemResu
     }
   }
 
-  // R11 / R12 ── connected account, vault unlocked
+  // R11 / R12 ── connected to the server (a session, not only an open vault), vault unlocked
   const session = health && isObject(health.session) ? health.session : null;
   const active = session?.state === 'active';
   if (!health) push('R11', 'not-checked', W.r11.unreached);
   else if (session?.lockedReason === 'managed-wrong-team') push('R11', 'failed', W.r11.wrongTeam);
   else if (!active) push('R11', 'not-checked', W.r11.notConnected);
+  else if (typeof health.asSession !== 'boolean') push('R11', 'not-checked', W.r11.cannotTell); // a gateway that predates the field
+  else if (health.asSession !== true) push('R11', 'not-checked', W.r11.noSession);
   else push('R11', 'passed', W.r11.ok(policy?.policy.team ?? null));
   if (!health) push('R12', 'not-checked', W.r12.unreached);
   else if (active && health.vaultUnlocked === true) push('R12', 'passed', W.r12.ok);
@@ -243,34 +280,40 @@ export async function runReadOnly(deps: ReadOnlyDeps): Promise<{ items: ItemResu
   if (health) push('R14', 'note', health.simulation === true ? W.r14.on : W.r14.off);
   else push('R14', 'not-checked', W.r14.unreached);
 
-  // R15 ── company connectors (fingerprints wait for the file-list check)
+  // R15 ── company connectors (fingerprints wait for the file-list check). One item: the worst part decides.
   const dir = policy?.policy.connectorsDir;
-  if (!dir) push('R15', 'note', W.r15.none);
+  if (!policy) push('R15', 'not-checked', W.r15.policyUnread);
+  else if (!dir) push('R15', 'note', W.r15.none);
   else {
+    const parts: Part[] = [];
     try {
       const r = await deps.checkConnectors(dir);
-      if (r.folderReason) push('R15', 'failed', W.r15.folder(r.dir, r.folderReason));
-      for (const id of r.loaded) push('R15', 'passed', W.r15.ok(id));
-      for (const x of r.refused) push('R15', 'failed', W.r15.refused(x.id, x.reason));
-      if (!r.folderReason && r.loaded.length + r.refused.length === 0) push('R15', 'note', W.r15.empty(dir));
+      if (r.folderReason) parts.push({ status: 'failed', text: W.r15.folder(r.dir, r.folderReason) });
+      for (const id of r.loaded) parts.push({ status: 'passed', text: W.r15.ok(id) });
+      for (const x of r.refused) parts.push({ status: 'failed', text: W.r15.refused(x.id, x.reason) });
+      if (!r.folderReason && r.loaded.length + r.refused.length === 0) parts.push({ status: 'note', text: W.r15.empty(dir) });
     } catch (e) {
-      push('R15', 'failed', W.r15.failed((e as Error).message));
+      parts.push({ status: 'failed', text: W.r15.failed((e as Error).message) });
     }
-    push('R15', 'not-checked', W.r15.fingerprints);
+    parts.push({ status: 'not-checked', text: W.r15.fingerprints });
+    pushMerged('R15', parts);
   }
 
-  // R16 ── the MCP endpoint
+  // R16 ── the MCP endpoint. One item: the worst part decides.
   const mcpUrl = `http://127.0.0.1:${deps.mcpPort}/mcp`;
   const token = deps.env.SUVEREN_MCP_TOKEN?.trim() ?? '';
   const bindHost = resolveBindHost(deps.env);
-  if (!token && !isLoopbackBind(bindHost)) push('R16', 'failed', W.r16.exposed(bindHost));
+  const r16: Part[] = [];
+  if (!token && !isLoopbackBind(bindHost)) r16.push({ status: 'failed', text: W.r16.exposed(bindHost) });
   const probe = await deps.probeMcp(mcpUrl, token);
   if (probe.kind === 'ok') {
-    push('R16', 'passed', W.r16.ok(mcpUrl));
-    if (token) push('R16', 'note', W.r16.tokenNote);
-  } else if (probe.kind === 'unauthorized') push('R16', 'not-checked', token ? W.r16.wrongToken(mcpUrl) : W.r16.needsToken(mcpUrl));
-  else if (probe.kind === 'down') push('R16', 'failed', W.r16.down(mcpUrl, probe.message));
-  else push('R16', 'failed', W.r16.down(mcpUrl, `it answered ${probe.status}`));
+    r16.push({ status: 'passed', text: W.r16.ok(mcpUrl) });
+    if (token) r16.push({ status: 'note', text: W.r16.tokenNote });
+  } else if (probe.kind === 'unauthorized') r16.push({ status: 'not-checked', text: token ? W.r16.wrongToken(mcpUrl) : W.r16.needsToken(mcpUrl) });
+  else if (probe.kind === 'down') r16.push({ status: 'failed', text: W.r16.down(mcpUrl, probe.message) });
+  else r16.push({ status: 'failed', text: W.r16.down(mcpUrl, `it answered ${probe.status}`) });
+  r16.push({ status: 'note', text: W.r16.listenNote });
+  pushMerged('R16', r16);
 
   // R17 ── shipped connector files against the built-in file list: not built yet
   push('R17', 'not-checked', W.r17);

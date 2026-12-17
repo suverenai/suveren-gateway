@@ -81,6 +81,7 @@ export const W = {
   r5: {
     ok: (url: string, by: 'it' | 'you') => `The gateway uses the Authority Server at ${url} (set by ${by === 'it' ? 'IT policy' : 'your settings'}).`,
     none: 'No Authority Server is set.',
+    fromSettings: (url: string) => `The settings name the Authority Server ${url}, but the gateway does not answer, so what it really uses was not checked.`,
   },
   r6: {
     hosted: (url: string) => `${url} is Suveren's hosted server. This command is for your company's own server. Use --hosted only for Suveren's own tests.`,
@@ -98,8 +99,12 @@ export const W = {
     notHealthy: 'it reports that it is not healthy',
     notAs: (url: string) => `The server at ${url} answers, but not like a Suveren Authority Server.`,
     down: (url: string, why: string) => `The Authority Server at ${url} does not answer: ${why}`,
+    certificate: (url: string) => `The Authority Server at ${url} could not be checked: its certificate was refused. See the certificate item.`,
   },
   r8: {
+    insecure: 'Certificate checking is switched off in this terminal (NODE_TLS_REJECT_UNAUTHORIZED=0). A passed certificate check would mean nothing. This command checked with it switched on, but it cannot say how the gateway itself runs.',
+    settings: (why: string) => `The trust settings cannot be read, so no call was made: ${why}`,
+    settingsUnread: 'Not contacted: the trust settings (company certificate, pin) cannot be read.',
     caUnreadableWhy: 'the company certificate file cannot be read',
     ok: (ca: string | null, pinned: boolean) => `The server's certificate is trusted${ca ? ` (company certificate from ${ca})` : ''}${pinned ? ' and matches the pinned fingerprint' : ''}.`,
     bad: (why: string) => `The server's certificate is not trusted: ${why}.`,
@@ -125,6 +130,8 @@ export const W = {
   },
   r11: {
     ok: (team: string | null) => `The gateway is connected to an account${team ? `, in the team IT set (${team})` : ''}.`,
+    cannotTell: 'The gateway is unlocked, but this version of the gateway does not say whether it is signed in to the server. Not checked.',
+    noSession: 'The gateway is unlocked, but it is not signed in to the Authority Server. Sign in on the gateway page, then run this again.',
     notConnected: 'The gateway is not connected to an account. Connect on the gateway page, then run this again.',
     wrongTeam: 'The account is not in the team IT set.',
     unreached: 'The gateway does not answer, so the account could not be read.',
@@ -141,6 +148,7 @@ export const W = {
     refused: (id: string, why: string) => `Company connector ${id} is refused: ${why}`,
     folder: (dir: string, why: string) => `The company connector folder ${dir} is refused: ${why}`,
     none: 'No company connectors are set by IT.',
+    policyUnread: 'The IT policy could not be read, so whether IT set company connectors is not known.',
     empty: (dir: string) => `The company connector folder ${dir} has no connector folders.`,
     failed: (why: string) => `The company connectors could not be checked: ${why}`,
     fingerprints: "Company connector fingerprints. They are not checked by this version of the command.",
@@ -151,6 +159,7 @@ export const W = {
     needsToken: (url: string) => `The gateway at ${url} asks for a token. Set SUVEREN_MCP_TOKEN for this command and run it again.`,
     wrongToken: (url: string) => `The gateway at ${url} refused the token this command has (SUVEREN_MCP_TOKEN).`,
     exposed: (host: string) => `This command's settings let other computers connect as your AI (listen address ${host}, no token).`,
+    listenNote: 'This command cannot read the listen address the running gateway uses.',
     tokenNote: 'The gateway asks for a token before an AI can connect; this command used the one in SUVEREN_MCP_TOKEN.',
   },
   r17: 'The shipped connector files against the file list built into this gateway. They are not checked by this version of the command.',

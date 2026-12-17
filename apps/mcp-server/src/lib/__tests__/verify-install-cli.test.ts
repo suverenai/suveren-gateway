@@ -15,7 +15,7 @@ const ok = (json: unknown, status = 200): Answer => ({ ok: true, status, json })
 function healthy(over: Partial<ReadOnlyDeps> = {}): Partial<ReadOnlyDeps> {
   return {
     getGateway: async (url) => (url.includes(':3400')
-      ? ok({ status: 'ok', version: '0.57.0', installMethod: 'npm', spUrl: AS, simulation: false, vaultUnlocked: true, session: { state: 'active' }, policyLocked: [] })
+      ? ok({ status: 'ok', version: '0.57.0', installMethod: 'npm', spUrl: AS, simulation: false, vaultUnlocked: true, asSession: true, session: { state: 'active' }, policyLocked: [] })
       : ok({ status: 'ok' })),
     getAs: async (url) => (url.endsWith('/api/health') ? ok({ status: 'ok', version: '1', checks: { store: true, signingKey: true, config: true } })
       : url.endsWith('/compat') ? ok({ supportedVersions: ['0.8', '0.7'], minGatewayVersion: null })
@@ -129,6 +129,12 @@ describe('the result file', () => {
     expect(r.text).not.toContain('tok-SECRET-123');
   });
 
+  it('two runs in the same second both keep their file', async () => {
+    const now = () => new Date('2026-12-17T10:20:30.000Z');
+    await cli([], {}, { now });
+    await cli([], {}, { now });
+    expect(readdirSync(join(dir, 'verify-install')).sort()).toEqual(['verify-2026-12-17T10-20-30Z-2.json', 'verify-2026-12-17T10-20-30Z.json']);
+  });
   it('plainUrl strips user, password, query and fragment', () => {
     expect(plainUrl('https://u:p@x.test:8443/a?k=v#f')).toBe('https://x.test:8443/a');
     expect(plainUrl('nonsense')).toBe('');
@@ -147,6 +153,13 @@ describe('output cleaning', () => {
     expect(c).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e]/);
     expect(c.startsWith('a')).toBe(true);
   });
+  it('removes zero-width, tag and arabic-letter marks, and drops a user and password from an address', () => {
+    const c = clean('a\u200bb\u061cc\u{e0041}d\u2060e see https://user:hunter2@host.test/x');
+    expect(c).not.toMatch(/[\u200b\u061c\u2060]|\u{e0041}/u);
+    expect(c).not.toContain('hunter2');
+    expect(c).toContain('https://host.test/x');
+  });
+  it('the length cut never splits a character', () => { const c = clean('\u{1F600}'.repeat(700)); expect(c.endsWith('...')).toBe(true); expect(c).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/); });
   it('cuts very long text', () => { expect(clean('x'.repeat(5000)).length).toBeLessThan(700); });
   it('item() cleans', () => { expect(item('R1', 'passed', 'ok\u001b[2J').text).not.toContain('\u001b'); });
   it('a server text with escape codes never reaches the printed output or the file', async () => {

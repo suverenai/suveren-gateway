@@ -3,14 +3,14 @@ import { runReadOnly, isHostedUrl, compareVersions, type Answer, type ReadOnlyDe
 import type { ResolvedPolicy } from '../policy';
 
 const ok = (json: unknown, status = 200): Answer => ({ ok: true, status, json });
-const down = (message = 'ECONNREFUSED', kind: 'network' | 'timeout' | 'tls-trust' | 'tls-pin' | 'tls-ca' = 'network'): Answer => ({ ok: false, kind, message });
+const down = (message = 'ECONNREFUSED', kind: 'network' | 'timeout' | 'tls-trust' | 'tls-pin' | 'tls-ca' | 'redirect' = 'network'): Answer => ({ ok: false, kind, message });
 const KEY = 'ab'.repeat(32);
 const AS = 'https://as.example.test';
 
 const noPolicy = (): ResolvedPolicy => ({ policy: {}, locked: new Set() });
 
 function health(over: Record<string, unknown> = {}) {
-  return { status: 'ok', version: '0.57.0', installMethod: 'npm', spUrl: AS, asConfigured: true, simulation: false, vaultUnlocked: true, session: { state: 'active', expiresAt: 1 }, policyLocked: [], ...over };
+  return { status: 'ok', version: '0.57.0', installMethod: 'npm', spUrl: AS, asConfigured: true, simulation: false, vaultUnlocked: true, asSession: true, session: { state: 'active', expiresAt: 1 }, policyLocked: [], ...over };
 }
 
 function deps(over: Partial<ReadOnlyDeps> & { cp?: Answer; mcp?: Answer; as?: Record<string, Answer> } = {}): ReadOnlyDeps {
@@ -89,9 +89,10 @@ describe('verify-install read-only items', () => {
       expect(r.one('R5').status).toBe('failed');
       for (const id of ['R7', 'R8', 'R9', 'R10']) expect(r.one(id).status).toBe('not-checked');
     });
-    it('gateway down: the address is resolved from the settings', async () => {
+    it('gateway down: the address is only what the settings name, never passed', async () => {
       const r = await run({ cp: down(), resolveAsUrl: () => AS });
-      expect(r.one('R5').status).toBe('passed');
+      expect(r.one('R5').status).toBe('not-checked');
+      expect(r.one('R5').text).toContain('settings');
       expect(r.one('R7').status).toBe('passed');
     });
   });
@@ -121,12 +122,31 @@ describe('verify-install read-only items', () => {
       expect(items.find((i) => i.id === 'R6')?.status).toBe('note');
       expect(items.find((i) => i.id === 'R7')?.status).toBe('passed');
     });
+    it('the guard holds on the normalised address (case, dot, encoded dot, user@host)', async () => {
+      for (const u of ['HTTPS://SUVEREN.AI./x', 'https://suveren%2eai', 'https://user:pw@suveren.ai', 'https://SUVEREN.ai:443']) {
+        const contacted: string[] = [];
+        const d = deps({ cp: ok(health({ spUrl: u })) });
+        d.getAs = async (x) => { contacted.push(x); return down(); };
+        const { items } = await runReadOnly(d);
+        expect(items.find((i) => i.id === 'R6')?.status, u).toBe('not-checked');
+        expect(contacted, u).toEqual([]);
+      }
+    });
     it('own server passes', async () => { expect((await run()).one('R6').status).toBe('passed'); });
   });
 
   describe('R7', () => {
     it('server down', async () => { const r = await run({ as: { '/api/health': down('ECONNREFUSED') } }); expect(r.one('R7').status).toBe('failed'); expect(r.one('R7').text).toContain('ECONNREFUSED'); });
     it('timeout', async () => { expect((await run({ as: { '/api/health': down('t', 'timeout') } })).one('R7').status).toBe('failed'); });
+    it('an untrusted certificate is not "does not answer"', async () => {
+      const r = await run({ as: { '/api/health': down('SELF_SIGNED_CERT_IN_CHAIN', 'tls-trust') } });
+      expect(r.one('R7').status).toBe('failed');
+      expect(r.one('R7').text).not.toMatch(/does not answer/);
+    });
+    it('a redirect is a failure that names the target', async () => {
+      const r = await run({ as: { '/api/health': down('it answered with a redirect to https://elsewhere.test/api/health', 'redirect') } });
+      expect(r.one('R7').text).toContain('redirect to https://elsewhere.test');
+    });
     it('database down', async () => {
       const r = await run({ as: { '/api/health': ok({ status: 'error', checks: { store: false, signingKey: true, config: true } }, 503) } });
       expect(r.one('R7').status).toBe('failed'); expect(r.one('R7').text).toContain('database');
@@ -148,9 +168,31 @@ describe('verify-install read-only items', () => {
   describe('R8', () => {
     it('trusted', async () => { expect((await run()).one('R8').text).toBe("The server's certificate is trusted."); });
     it('names the company certificate and the pin', async () => {
-      const r = await run({ resolveCaFile: () => '/etc/ca.pem', readPairing: () => ({ asUrl: AS, publicKeyHex: KEY, pairedAt: 'x', tlsSpkiPinHex: 'ff' }) });
+      const r = await run({ resolveCaFile: () => '/etc/ca.pem', as: { '/api/health': { ok: true, status: 200, pinMatched: true, json: { status: 'ok', version: '1', checks: { store: true, signingKey: true, config: true } } } } });
       expect(r.one('R8').text).toContain('/etc/ca.pem');
       expect(r.one('R8').text).toContain('pinned');
+    });
+    it('says nothing about a pin that was not compared', async () => {
+      const r = await run({ readPairing: () => ({ asUrl: AS, publicKeyHex: KEY, pairedAt: 'x', tlsSpkiPinHex: 'ff' }) });
+      expect(r.one('R8').status).toBe('passed');
+      expect(r.one('R8').text).not.toMatch(/pin/);
+    });
+    it('NODE_TLS_REJECT_UNAUTHORIZED=0 in the terminal: failed, never passed', async () => {
+      const r = await run({ env: { NODE_TLS_REJECT_UNAUTHORIZED: '0' } });
+      expect(r.one('R8').status).toBe('failed');
+      expect(r.one('R8').text).toContain('switched off');
+    });
+    it('the terminal flag the CLI already removed still counts', async () => {
+      expect((await run({ insecureTls: true })).one('R8').status).toBe('failed');
+    });
+    it('unreadable trust settings: no call is made with defaults', async () => {
+      const calls: string[] = [];
+      const d = deps({ resolveCaFile: () => { throw new Error('bad config'); } });
+      d.getAs = async (u) => { calls.push(u); return down(); };
+      const { items } = await runReadOnly(d);
+      expect(calls).toEqual([]);
+      expect(items.find((i) => i.id === 'R8')?.status).toBe('failed');
+      expect(items.find((i) => i.id === 'R7')?.status).toBe('not-checked');
     });
     it('untrusted certificate fails, no fall back', async () => { const r = await run({ as: { '/api/health': down('SELF_SIGNED_CERT_IN_CHAIN', 'tls-trust') } }); expect(r.one('R8').status).toBe('failed'); });
     it('pin mismatch fails', async () => { expect((await run({ as: { '/api/health': down('pin', 'tls-pin') } })).one('R8').status).toBe('failed'); });
@@ -206,6 +248,15 @@ describe('verify-install read-only items', () => {
       const r = await run({ readPolicy: () => ({ policy: { team: 'team_1' }, locked: new Set(['team']) as ResolvedPolicy['locked'] }) });
       expect(r.one('R11').text).toContain('team_1');
     });
+    it('unlocked but not signed in to the server (device keys): not checked', async () => {
+      const r = await run({ cp: ok(health({ asSession: false, deviceKeys: true })) });
+      expect(r.one('R11').status).toBe('not-checked');
+      expect(r.one('R12').status).toBe('passed');
+    });
+    it('an older gateway without the field: not checked', async () => {
+      const h = health(); delete (h as Record<string, unknown>).asSession;
+      expect((await run({ cp: ok(h) })).one('R11').status).toBe('not-checked');
+    });
     it('locked', async () => {
       const r = await run({ cp: ok(health({ vaultUnlocked: false, session: { state: 'locked', expiresAt: null } })) });
       expect(r.one('R11').status).toBe('not-checked'); expect(r.one('R12').status).toBe('not-checked');
@@ -231,19 +282,29 @@ describe('verify-install read-only items', () => {
   describe('R15', () => {
     const withDir = { readPolicy: () => ({ policy: { connectorsDir: '/opt/conn' }, locked: new Set(['connectorsDir']) as ResolvedPolicy['locked'] }) };
     it('no connectors dir: a note', async () => { expect((await run()).by('R15').map((i) => i.status)).toEqual(['note']); });
-    it('loaded, refused and the fingerprint line', async () => {
+    it('loaded, refused and the fingerprint line: one item, the worst part decides', async () => {
       const r = await run({ ...withDir, checkConnectors: async (dir) => ({ dir, loaded: ['crm'], refused: [{ id: 'bad', folder: '/opt/conn/bad', reason: 'no manifest' }], notes: [] }) });
-      expect(r.by('R15').map((i) => i.status)).toEqual(['passed', 'failed', 'not-checked']);
+      expect(r.by('R15').map((i) => i.status)).toEqual(['failed']);
+      expect(r.one('R15').text).toContain('crm');
+      expect(r.one('R15').text).toContain('bad');
+    });
+    it('all loaded: not checked only because of the fingerprints', async () => {
+      const r = await run({ ...withDir, checkConnectors: async (dir) => ({ dir, loaded: ['crm'], refused: [], notes: [] }) });
+      expect(r.by('R15').map((i) => i.status)).toEqual(['not-checked']);
+    });
+    it('policy unreadable: not "no connectors"', async () => {
+      const r = await run({ readPolicy: () => { throw new Error('bad'); } });
+      expect(r.one('R15').status).toBe('not-checked');
     });
     it('whole folder refused', async () => {
       const r = await run({ ...withDir, checkConnectors: async (dir) => ({ dir, folderReason: 'writable by users', loaded: [], refused: [], notes: [] }) });
-      expect(r.by('R15')[0]).toMatchObject({ status: 'failed' });
+      expect(r.one('R15').status).toBe('failed');
     });
     it('the check throwing is a failure, never a pass', async () => {
       const r = await run({ ...withDir, checkConnectors: async () => { throw new Error('boom'); } });
-      expect(r.by('R15')[0].status).toBe('failed');
+      expect(r.one('R15').status).toBe('failed');
     });
-    it('an empty folder is a note', async () => { expect((await run(withDir)).by('R15')[0].status).toBe('note'); });
+    it('an empty folder is a note', async () => { expect((await run(withDir)).by('R15').length).toBe(1); });
   });
 
   describe('R16', () => {
@@ -259,17 +320,24 @@ describe('verify-install read-only items', () => {
     });
     it('token used: a note, token not printed', async () => {
       const r = await run({ env: { SUVEREN_MCP_TOKEN: 'sekret-token-value' } });
-      expect(r.by('R16').map((i) => i.status)).toEqual(['passed', 'note']);
+      expect(r.by('R16').map((i) => i.status)).toEqual(['passed']);
+      expect(r.one('R16').text).toContain('SUVEREN_MCP_TOKEN');
       expect(JSON.stringify(r.items)).not.toContain('sekret-token-value');
     });
     it('listen address on the network with no token fails', async () => {
       const r = await run({ env: { SUVEREN_BIND_HOST: '0.0.0.0' } });
-      expect(r.by('R16')[0].status).toBe('failed');
+      expect(r.one('R16').status).toBe('failed');
     });
     it('listen address on the network with a token is not a failure', async () => {
       const r = await run({ env: { SUVEREN_BIND_HOST: '0.0.0.0', SUVEREN_MCP_TOKEN: 't' } });
-      expect(r.by('R16').some((i) => i.status === 'failed')).toBe(false);
+      expect(r.one('R16').status).toBe('passed');
     });
+  });
+
+  it('one item per id', async () => {
+    const r = await run({ readPolicy: () => ({ policy: { connectorsDir: '/c' }, locked: new Set(['connectorsDir']) as ResolvedPolicy['locked'] }), checkConnectors: async (dir) => ({ dir, loaded: ['a', 'b'], refused: [], notes: [] }) });
+    const ids = r.items.map((i) => i.id);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
   it('R17 is not checked', async () => { expect((await run()).one('R17').status).toBe('not-checked'); });

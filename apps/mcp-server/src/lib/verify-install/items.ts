@@ -26,15 +26,19 @@ export const ITEMS: ReadonlyArray<{ id: string; part: ItemPart }> = [
 const MAX_TEXT = 600;
 
 /**
- * One line of plain text: every control character (escape, bell, carriage return, line break, tab, the C1 range),
- * the Unicode line separators and the bidirectional overrides are replaced by "?" (a run of them by one).
+ * One line of plain text: every control character (escape, bell, carriage return, line break, tab, the C1 range), the
+ * Unicode line separators, the bidirectional marks and overrides, zero-width and invisible format characters and tag
+ * characters are replaced by "?" (a run of them by one). A user and password in a web address are dropped. The cut at
+ * the length limit never splits a character.
  */
+const INVISIBLE = new RegExp(
+  '[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2069\\ufeff\\u{e0000}-\\u{e007f}]+',
+  'gu',
+);
 export function clean(value: unknown): string {
-  const s = String(value);
-  const out = s
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]+/g, '?');
-  return out.length > MAX_TEXT ? `${out.slice(0, MAX_TEXT)}...` : out;
+  const out = String(value).replace(/(:\/\/)[^\s/@]*@/g, '$1').replace(INVISIBLE, '?');
+  const chars = Array.from(out);
+  return chars.length > MAX_TEXT ? `${chars.slice(0, MAX_TEXT).join('')}...` : out;
 }
 
 /** A server address without anything that could be a secret: no user, password, query or fragment. */
