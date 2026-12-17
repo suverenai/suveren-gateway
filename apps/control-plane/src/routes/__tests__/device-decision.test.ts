@@ -559,6 +559,38 @@ describe('approving needs a device check (B3)', () => {
     expect(stale.body.code).toBe('content_mismatch');
   });
 
+  it('the check needs the fingerprint of what the page showed', async () => {
+    const w = await world();
+    add(w, 'p1');
+    const r = await w.post('/device-decision/p1/check', {});
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe('content_not_shown');
+  });
+
+  it('the touch prompt is built from the gateway\'s own words: the area from the mandate\'s profile, the action type from its facts', async () => {
+    const w = await world();
+    add(w, 'p1');
+    const seen: string[] = [];
+    const fake = await import('../../lib/platform-checks');
+    const real = fake.PlatformChecks.prototype.sign;
+    vi.spyOn(fake.PlatformChecks.prototype, 'sign').mockImplementation(async function (this: unknown, key, object, ...rest) {
+      seen.push(JSON.stringify(JSON.parse(new TextDecoder().decode(object))));
+      return real.call(this as never, key, object, ...rest);
+    });
+    expect((await w.check('p1')).status).toBe(200);
+    const o = JSON.parse(seen[0]);
+    expect(o).toMatchObject({ typ: 'suveren-proposal-approve', proposal_id: 'p1', content_hash: HASH, area: 'Email', action: 'send' });
+    expect(Object.keys(o).sort()).toEqual(['action', 'area', 'content_hash', 'issued_at', 'nonce', 'proposal_id', 'typ', 'v']);
+  });
+
+  it('a name that is not plain makes no check: nothing is asked of the person', async () => {
+    const w = await world({ facts: async () => ({ mandateId: 'mandate-1', actionType: 'se"nd' }) });
+    add(w, 'p1');
+    const r = await w.check('p1');
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe('facts_unavailable');
+  });
+
   it('a proof that is not one the gateway made is refused', async () => {
     const w = await world();
     add(w, 'p1');

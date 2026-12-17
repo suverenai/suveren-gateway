@@ -23,7 +23,8 @@ const SWITCH_MEMBERS = sorted(['typ', 'v', 'action', 'nonce', 'issued_at']);
 const CANCEL_MEMBERS = sorted(['typ', 'v', 'aud', 'root_did', 'key_id', 'request_id', 'chain_seq', 'chain_head', 'issued_at']);
 const PASSKEY_MEMBERS = sorted(['typ', 'v', 'root_did', 'key_id', 'chain_seq', 'chain_head', 'request_id', 'cred_id', 'rp_id', 'issued_at']);
 const GRANT_FIXED = ['typ', 'v', 'op', 'owner_did', 'key_id', 'chain_seq', 'chain_head', 'mandate_id', 'mandate_version', 'granted_at', 'nonce'];
-const PROPOSAL_APPROVE_MEMBERS = sorted(['typ', 'v', 'proposal_id', 'content_hash', 'nonce', 'issued_at']);
+const PROPOSAL_APPROVE_MEMBERS = sorted(['typ', 'v', 'proposal_id', 'content_hash', 'area', 'action', 'nonce', 'issued_at']);
+const APPROVE_NAME = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}$/;
 const ANCHOR_MEMBERS = sorted(['typ', 'v', 'member_did', 'team_id', 'admin_did', 'version', 'prev', 'key_id', 'chain_seq', 'chain_head', 'created_at', 'nonce']);
 const LIST_MEMBERS = sorted(['typ', 'v', 'team_id', 'version', 'prev', 'admin_did', 'members', 'handover', 'key_id', 'chain_seq', 'chain_head', 'created_at', 'nonce']);
 const CODE_RE = /^[0-9]{4}( [0-9]{4}){5}$/;
@@ -63,8 +64,9 @@ export function checkReasonFor(bytes: Uint8Array, focus?: string, previous?: Uin
   } else if (o.typ === 'suveren-passkey-register' && keysOf(o) === PASSKEY_MEMBERS) {
     text = 'add a passkey for your Suveren dashboard';
   } else if (o.typ === 'suveren-proposal-approve' && keysOf(o) === PROPOSAL_APPROVE_MEMBERS) {
-    // DRAFT wording. No name in the prompt: nothing a connector or an AI could write reaches it.
-    text = 'approve a request in Suveren';
+    // DRAFT wording. The area and the action are the gateway's own words (the mandate's profile name, the action type), plain characters only.
+    if (typeof o.area !== 'string' || typeof o.action !== 'string' || !APPROVE_NAME.test(o.area) || !APPROVE_NAME.test(o.action)) return no('approval names are not plain.');
+    text = `approve a ${quoted(o.action)} action in ${quoted(o.area)}`;
   } else if (o.typ === 'suveren-team-anchor' && keysOf(o) === ANCHOR_MEMBERS) {
     text = o.admin_did === null ? 'stop trusting the admin of a team' : 'trust the admin of the team you asked to join';
   } else if (o.typ === 'suveren-team-members' && keysOf(o) === LIST_MEMBERS) {

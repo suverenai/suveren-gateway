@@ -16,7 +16,6 @@ import { APPROVE_GATE_TEXTS as T } from '@suveren/approval-card/lib/approve-gate
 import { contentHashForDecision } from '@suveren/approval-card/lib/use-proposal-content';
 import type { Proposal } from '@suveren/approval-card/types';
 import { spClient, ApproveCheckError, type ApproveWayAnswer } from './sp-client';
-import { useDeviceChain } from './use-device-chain';
 import { useCheckModes } from './use-check-modes';
 import { WITH_HELLO, type CheckSecret } from './check-secret';
 import { PW, passwordCheckText, textForCode } from './device-texts';
@@ -30,6 +29,8 @@ export function approveCheckWords(err: unknown): string {
     case 'wrong_password':
     case 'too_many_attempts': return passwordCheckText(err.code, err.retryAfterSeconds);
     case 'check_unavailable': return T.touchFailed;
+    case 'check_busy': return T.checkBusy;
+    case 'check_unreadable': return T.wayUnknown;
     case 'no_check_key': return T.unsetText;
     case 'check_invalid':
     case 'check_required': return T.checkInvalid;
@@ -38,7 +39,15 @@ export function approveCheckWords(err: unknown): string {
 }
 
 export function useCardApproveGate(proposal: Proposal): ApproveGate | null {
-  const chain = useDeviceChain();
+  // The same fact the decision path uses (`/device-decision/status`), not another one: a card never offers a plain Approve that the
+  // decision path would then refuse. `loading` until known; `unknown` (the read failed) is an error state, never the old button.
+  const [chainState, setChainState] = useState<'loading' | 'chain' | 'none' | 'unknown'>(() => spClient.knownDeviceState() ?? 'loading');
+  useEffect(() => {
+    let live = true;
+    void spClient.deviceDecisionState().then(s => { if (live) setChainState(s); });
+    return () => { live = false; };
+  }, [proposal.id]);
+  const chain = chainState === 'chain';
   const navigate = useNavigate();
   // The gateway's platform names the prompt ("Touch ID" or "Windows Hello") before the texts below are read.
   useCheckModes(undefined, chain);
@@ -53,7 +62,7 @@ export function useCardApproveGate(proposal: Proposal): ApproveGate | null {
   const pw = usePasswordInput();
   const [usePassword, setUsePassword] = useState(false);
   const [handedToPhone, setHandedToPhone] = useState(false);
-  if (!chain) return null;
+  if (chainState === 'none') return null;
 
   const check = async (secret?: CheckSecret): Promise<string> => {
     const hash = await contentHashForDecision(proposal);
@@ -67,8 +76,10 @@ export function useCardApproveGate(proposal: Proposal): ApproveGate | null {
   };
   const none: Omit<ApproveGate, 'via' | 'label'> = { hint: null, field: null, ready: false, waitLine: '', extra: null, press: async () => null };
 
-  if (way === undefined) return { ...none, via: 'loading', label: T.passwordButton };
-  if (way === 'unknown') return { ...none, via: 'loading', label: T.passwordButton, hint: T.wayUnknown, press: async () => { throw new Error(T.wayUnknown); } };
+  const unreadable: ApproveGate = { ...none, via: 'loading', label: T.passwordButton, hint: T.wayUnknown, press: async () => { throw new Error(T.wayUnknown); } };
+  if (chainState === 'unknown' || way === 'unknown') return unreadable;
+  if (chainState === 'loading' || way === undefined) return { ...none, via: 'loading', label: T.passwordButton };
+  if (way.via === 'unknown') return unreadable;
 
   if (way.via === 'touch') {
     return { ...none, via: 'touch', label: T.touchButton, hint: T.touchNote, ready: true, waitLine: T.touchWait, press: () => check() };

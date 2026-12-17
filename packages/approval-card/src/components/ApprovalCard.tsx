@@ -136,6 +136,7 @@ export function ApprovalCard({
   const gate = isMandate ? null : hostGate;
   // The line while the check is made (a touch is awaited): the card stays readable, only the buttons give way to it.
   const [checkingLine, setCheckingLine] = useState<string | null>(null);
+  const checkingRef = useRef(false);
   // Whether THIS device can decrypt the content — nothing can be approved that
   // this device cannot show (PE1 mockup §4).
   const [contentLoading, setContentLoading] = useState(false);
@@ -206,19 +207,23 @@ export function ApprovalCard({
   };
 
   const approveWithCheck = async () => {
-    if (!gate || goneHere || checkingLine !== null || phase.t === 'working' || phase.t === 'done') return;
+    // A ref, not state: two quick clicks must not start two checks (two touches) before the first render.
+    if (!gate || goneHere || checkingRef.current || checkingLine !== null || phase.t === 'working' || phase.t === 'done') return;
     // Automation that announces itself may not approve (defense in depth — lib/automation.ts); the check itself is the real lock.
     if (isAutomatedBrowser()) { setError(AUTOMATION_REFUSAL); return; }
     setError('');
+    checkingRef.current = true;
     if (gate.waitLine) setCheckingLine(gate.waitLine);
     let proof: string | null;
     try {
       proof = await gate.press();
     } catch (err) {
+      checkingRef.current = false;
       setCheckingLine(null);
       setError(err instanceof Error && err.message ? err.message : APPROVE_GATE_TEXTS.checkInvalid);
       return;
     }
+    checkingRef.current = false;
     setCheckingLine(null);
     if (proof === null) return;
     await run('approve', undefined, proof);

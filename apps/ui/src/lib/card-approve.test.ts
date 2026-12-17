@@ -24,6 +24,12 @@ describe('approveCheckWords', () => {
     expect(approveCheckWords(new ApproveCheckError('no_check_key', 409))).toBe(T.unsetText);
   });
 
+  it('busy and unreadable have their own words: an unreadable way is never "nothing is set up"', () => {
+    expect(approveCheckWords(new ApproveCheckError('check_busy', 409))).toBe(T.checkBusy);
+    expect(approveCheckWords(new ApproveCheckError('check_unreadable', 409))).toBe(T.wayUnknown);
+    expect(T.wayUnknown).not.toBe(T.unsetText);
+  });
+
   it('an unknown code or a foreign error is never shown raw', () => {
     expect(approveCheckWords(new ApproveCheckError('some_new_code', 500))).not.toContain('some_new_code');
     expect(approveCheckWords(new Error('boom'))).toBe(T.checkInvalid);

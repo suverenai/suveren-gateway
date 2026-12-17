@@ -53,6 +53,7 @@ import { scrubProxyRequest } from './lib/proxy-headers';
 import { OAuthStartTickets } from './lib/oauth-start-ticket';
 import { RekeyRetrier } from './lib/rekey-retry';
 import { mountDeviceKeyRoutes, deviceKeysHealth } from './routes/device-keys-mount';
+import { legacyDecisionRefused } from './lib/legacy-decision-guard';
 import { PlatformHelper, locateHelper } from './lib/platform-helper';
 import { CheckKeyStore } from './lib/platform-checks';
 import { DeviceChainStore } from './lib/device-chain-store';
@@ -1343,8 +1344,15 @@ const asProxy = createProxyMiddleware({
       },
     },
   });
+// The chain as the legacy-approval guard needs it: a chain that cannot be read counts as stored.
+const chainNow = (): 'none' | 'present' | 'unreadable' => { if (!deviceChainState) return 'none'; try { return deviceChainState(); } catch { return 'unreadable'; } };
 app.use((req: Request, res: Response, next: NextFunction) => {
   if (!isApiPath(req.path)) { next(); return; }
+  // B3: with a device chain, approvals are made on /device-decision (a device check); the plain route is closed here.
+  if (legacyDecisionRefused(req.method, req.originalUrl, chainNow()) || legacyDecisionRefused(req.method, req.path, chainNow())) {
+    res.status(409).json({ error: 'device_decision_required', code: 'device_decision_required', message: 'Approvals on this computer need the device check.' });
+    return;
+  }
   authGuard(req, res, () => { void asProxy(req, res, next); });
 });
 

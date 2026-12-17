@@ -33,7 +33,7 @@ import { DeviceAsClient, AsUnreachableError } from './device-as-client';
 import { AsTlsMismatchError } from './as-tls-pin';
 import { isBearerCredential } from './as-credential';
 import { loadDeviceSigningKey, loadOrGenerateKeyPair } from './e2e-key-manager';
-import { ApproveChecks, ApproveCheckRefusal } from './approve-check';
+import { ApproveChecks, ApproveCheckRefusal, approveLabel } from './approve-check';
 import { checkAuthFrom } from './platform-checks';
 import { computeProposalContentHash, decryptProposalContent, type ProposalContentWire } from './content-crypto';
 // What is signed, and the request body, are built by ONE implementation shared with the phone approval app.
@@ -225,11 +225,27 @@ export class DeviceDecisions {
     const proposal = await this.readProposal(proposalId, credential);
     if (proposal.status !== 'pending') throw new DecisionRefusal(409, 'proposal_not_pending');
     const { hash } = await this.fingerprint(proposal, 'commit');
-    // What the page showed must be what the check is made for: a stale card costs no touch.
+    // What the page showed must be what the check is made for, and the page must say it: a stale card costs no touch.
     const shown = body.proposalContentHash ?? body.content_hash;
-    if (shown !== undefined && shown !== null && (typeof shown !== 'string' || shown !== hash)) throw new DecisionRefusal(409, 'content_mismatch');
+    if (typeof shown !== 'string') throw new DecisionRefusal(409, 'content_not_shown');
+    if (shown !== hash) throw new DecisionRefusal(409, 'content_mismatch');
+    // The prompt names the area and the action type: the gateway's own records (the mandate's profile, the action type its manifest
+    // or submission declares), checked as the approval will check them. Never text from the request.
+    let facts: ProposalFacts;
     try {
-      return await d.approveChecks.issue(proposal.id, hash, checkAuthFrom(body));
+      facts = await d.facts({
+        proposalId: proposal.id, authorizationId: proposal.authorizationId, tool: proposal.tool,
+        ...(str(proposal.actionType) ? { reportedActionType: proposal.actionType } : str(proposal.action_type) ? { reportedActionType: proposal.action_type } : {}),
+        approverDid: stored.rootDid,
+      });
+    } catch {
+      throw new DecisionRefusal(502, 'facts_unavailable');
+    }
+    if (!isObj(facts) || !str(facts.mandateId) || !str(facts.actionType)) throw new DecisionRefusal(409, 'facts_unavailable');
+    const label = approveLabel((proposal as { profileId?: unknown }).profileId, facts.actionType);
+    if (!label) throw new DecisionRefusal(409, 'facts_unavailable');
+    try {
+      return await d.approveChecks.issue(proposal.id, hash, label, checkAuthFrom(body));
     } catch (err) {
       if (err instanceof ApproveCheckRefusal) throw new DecisionRefusal(err.status, err.code, err.extra);
       throw err;

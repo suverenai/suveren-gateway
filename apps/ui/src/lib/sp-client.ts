@@ -505,7 +505,7 @@ export class ApproveCheckError extends Error {
 }
 
 /** How this computer approves, as `/device-decision/approve-way` says it. */
-export interface ApproveWayAnswer { via: 'touch' | 'password' | 'phone' | 'none'; presenceForPassword: boolean; phone: boolean }
+export interface ApproveWayAnswer { via: 'touch' | 'password' | 'phone' | 'none' | 'unknown'; presenceForPassword: boolean; phone: boolean }
 
 export function asErrorMessage(body: unknown, fallback: string): string {
   const r = readRefusal(body, fallback);
@@ -581,14 +581,38 @@ class SPClient {
    * Authority Server (DEVICE_DECISION_REQUIRED) is then what the person sees: never a silent fallback to unsigned.
    */
   async detectDeviceDecisions(): Promise<boolean> {
+    // Only an explicit yes switches the path; anything unreadable keeps the legacy path (as before B3).
+    this.deviceDecisions = (await this.deviceDecisionState()) === 'chain';
+    return this.deviceDecisions;
+  }
+
+  /** What this page last learned about the device chain: `chain`, `none`, or null (not asked, or it could not be read). */
+  private deviceState: 'chain' | 'none' | null = null;
+  knownDeviceState(): 'chain' | 'none' | null { return this.deviceState; }
+
+  /**
+   * The ONE fact the approval card and the decision path share: does this computer have a device chain (`/device-decision/status`)?
+   * `unknown`: the read failed or the session was refused; nothing may then be offered that could not work.
+   */
+  async deviceDecisionState(): Promise<'chain' | 'none' | 'unknown'> {
+    let state: 'chain' | 'none' | 'unknown';
     try {
       const res = await this.fetch('/device-decision/status');
-      const body = res.ok ? await res.json().catch(() => null) : null;
-      this.deviceDecisions = (body as { deviceKeys?: unknown } | null)?.deviceKeys === true;
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const flag = (body as { deviceKeys?: unknown } | null)?.deviceKeys;
+        state = flag === true ? 'chain' : flag === false ? 'none' : 'unknown';
+      } else {
+        // 404: the gateway has no device keys; 409: no password session. Both mean the legacy path. Anything else is not known.
+        state = res.status === 404 || res.status === 409 ? 'none' : 'unknown';
+      }
     } catch {
-      this.deviceDecisions = false;
+      state = 'unknown';
     }
-    return this.deviceDecisions;
+    this.deviceState = state === 'unknown' ? null : state;
+    if (state === 'chain') this.deviceDecisions = true;
+    else if (state === 'none') this.deviceDecisions = false;
+    return state;
   }
 
   /**
@@ -625,7 +649,7 @@ class SPClient {
 
   setSessionToken(token: string | null): void {
     this.sessionToken = token;
-    if (!token) unreachableRetry.cancelAll();
+    if (!token) { unreachableRetry.cancelAll(); this.deviceState = null; }
   }
 
   hasPageSession(): boolean {
@@ -1941,7 +1965,7 @@ class SPClient {
     const res = await this.fetch('/device-decision/approve-way');
     const body = res.ok ? await res.json().catch(() => null) : null;
     const via = (body as { via?: unknown } | null)?.via;
-    if (via !== 'touch' && via !== 'password' && via !== 'phone' && via !== 'none') throw new Error('approve-way unreadable');
+    if (via !== 'touch' && via !== 'password' && via !== 'phone' && via !== 'none' && via !== 'unknown') throw new Error('approve-way unreadable');
     const b = body as { presenceForPassword?: unknown; phone?: unknown };
     return { via, presenceForPassword: b.presenceForPassword === true, phone: b.phone === true };
   }

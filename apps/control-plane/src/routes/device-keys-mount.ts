@@ -303,7 +303,7 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
       // B3: approving needs this computer's device check (a touch, or the unlock password where there is no Touch ID). Without a
       // helper there is no check key, so no approval is signed on this computer (the phone approves).
       const approveChecks = checks && o.platform
-        ? new ApproveChecks({ checks, checkStore: o.platform.checkStore, way: () => device!.grants.giveWay(), now: o.device.now })
+        ? new ApproveChecks({ checks, checkStore: o.platform.checkStore, way: () => device!.grants.giveWay(), hasChain: () => device!.store.exists(), now: o.device.now })
         : undefined;
       if (approveChecks) o.vault.onLocked(() => approveChecks.clear());
       decisions = new DeviceDecisions({

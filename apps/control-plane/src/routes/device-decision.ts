@@ -46,6 +46,9 @@ export const DECISION_MESSAGES: Record<string, string> = {
   check_invalid: 'The device check does not fit this approval.',
   no_check_key: 'Nothing is set up on this computer to confirm with.',
   check_unavailable: 'The device check could not be made.',
+  check_busy: 'Another approval check is waiting for its touch.',
+  check_unreadable: 'How this computer approves could not be read.',
+  device_decision_required: 'Approvals on this computer need the device check.',
   check_password_required: 'The unlock password is needed.',
   wrong_password: 'This is not the unlock password.',
   too_many_attempts: 'Too many tries.',
@@ -85,6 +88,7 @@ export function createDeviceDecisionRouter(deps: DeviceDecisionRouterDeps): Rout
   router.get('/approve-way', async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const way = approveChecks ? await approveChecks.approveWay() : { via: 'none', presenceForPassword: false, phone: false };
+    // `none` here means nothing can be done on this computer; `unknown` (from the checks) means it could not be read.
     res.json({ ok: true, ...way });
   });
 

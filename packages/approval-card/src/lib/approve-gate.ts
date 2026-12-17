@@ -15,8 +15,8 @@ import type { ReactNode } from 'react';
 const BASE = liveTexts({
   /** DRAFT: the button on a Mac with Touch ID (pattern of "Give this mandate with Touch ID"). */
   touchButton: 'Approve with Touch ID',
-  /** DRAFT: under the button. The prompt of the device names no tool, area or person; the card has the details. */
-  touchNote: 'Your device asks for your touch. The details are on this page.',
+  /** DRAFT: under the button. The prompt of the device names the action and the area (the gateway's own words); the card has the details. */
+  touchNote: 'Your device asks for your touch. It names the action and the area. The details are on this page.',
   /** The wait for the touch: the existing give text. */
   touchWait: 'Waiting for your touch...',
   /** DRAFT: the touch did not work (cancelled, no sensor, helper failed). */
@@ -39,7 +39,11 @@ const BASE = liveTexts({
   /** DRAFT: the check did not fit this request (made for another, used, run out). */
   checkInvalid: 'The check did not fit this request. Nothing changed. Try again.',
   /** DRAFT: the way this computer approves could not be read. */
-  wayUnknown: 'This page could not tell how this computer approves. Nothing changed. Reload the page.',
+  wayUnknown: 'This page could not check how this computer approves. Nothing changed. Reload the page.',
+  /** DRAFT: the page used the old approval route on a computer that now needs the device check. */
+  outOfDate: 'This page is out of date. Nothing changed. Reload the page.',
+  /** DRAFT: another approval check is waiting for its touch. */
+  checkBusy: 'Another approval is waiting for your touch. Finish that one first, then try again.',
 });
 
 const WINDOWS = liveTexts({
