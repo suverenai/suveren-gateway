@@ -23,7 +23,7 @@ export const CONNECTOR_RESULT_MAX_BYTES = 256 * 1024;
 /** Content items kept per answer. */
 export const CONNECTOR_RESULT_MAX_ITEMS = 100;
 /** A tool description, in characters. */
-export const CONNECTOR_DESCRIPTION_MAX_CHARS = 2000;
+export const CONNECTOR_DESCRIPTION_MAX_CHARS = 4096;
 /** A schema property description or title, in characters. */
 export const CONNECTOR_SCHEMA_TEXT_MAX_CHARS = 1000;
 /** The JSON of one `inputSchema`, in bytes. Over it, the tool is not offered. */
@@ -224,7 +224,7 @@ export function escapeSpoofedTag(text: string): string {
   return escapeGatewayMarkers(text, { anywhere: true });
 }
 
-/** What the AI reads of a connector's tool description: cleaned, escaped, cut at 2,000 characters. */
+/** What the AI reads of a connector's tool description: cleaned, escaped, cut at 4,096 characters. */
 export function sanitizeDescription(text: unknown): string {
   const s = typeof text === 'string' ? text : '';
   const head = cutChars(s, CONNECTOR_DESCRIPTION_MAX_CHARS * 10);

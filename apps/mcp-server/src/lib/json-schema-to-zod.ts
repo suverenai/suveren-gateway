@@ -37,9 +37,12 @@ function convert(schema: unknown, depth: number): z.ZodTypeAny {
       let str = z.string();
       if (typeof s.minLength === 'number') str = str.min(s.minLength);
       if (typeof s.maxLength === 'number') str = str.max(s.maxLength);
-      // A connector's `pattern` is never compiled or run here: a regular expression the connector
-      // wrote, run on the AI's arguments, can stall the whole gateway (catastrophic backtracking).
-      // The connector checks its own arguments.
+      // The gateway's own tools (built-ins) keep their patterns. A CONNECTOR's `pattern` never gets
+      // here: connector-limits.ts `sanitizeSchema` removes it first, because a regular expression
+      // the connector wrote, run on the AI's arguments, can stall the whole gateway.
+      if (typeof s.pattern === 'string') {
+        try { str = str.regex(new RegExp(s.pattern)); } catch { /* invalid pattern: ignore */ }
+      }
       t = str;
       break;
     }

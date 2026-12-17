@@ -325,7 +325,7 @@ export function createMcpServer(
       // one such as gmail threadId/bcc, or an unknown one) must reach the gate and be REFUSED
       // openly. A plain shape let the SDK strip it silently, so the call ran without it and the
       // AI was never told (2026-11-07, Rehearsal A16 on the real Gmail test account).
-      const zodShape = z.object(jsonSchemaToZodShape(sanitizeSchema(tool.inputSchema))).passthrough();
+      const zodShape = z.object(jsonSchemaToZodShape(integrationManager?.isBuiltin?.(tool.integrationId) ? tool.inputSchema : sanitizeSchema(tool.inputSchema))).passthrough();
       const description = describeProxied(tool);
 
       try {
