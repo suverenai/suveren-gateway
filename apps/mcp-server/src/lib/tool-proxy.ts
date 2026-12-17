@@ -688,7 +688,7 @@ function recordAttachmentRefusal(
     value: refused.join(','),
     ...(only ? { mandateId: only.authorizationId, limit: valueOf(only) ?? '' } : {}),
     who: 'gateway',
-    code: 'BOUND_EXCEEDED',
+    code: 'SCOPE_INVALID_VALUE',
   });
 }
 
@@ -1878,7 +1878,7 @@ function createGatedToolHandlerInner(
         }
       } else {
         const reasons = result.errors.map(e => {
-          if (e.code === 'BOUND_EXCEEDED') {
+          if (e.code === 'BOUND_EXCEEDED' || e.code === 'SCOPE_INVALID_VALUE') {
             return `${candidate.path}: ${e.field}: ${e.message}`;
           }
           return `${candidate.path}: ${e.message}`;
