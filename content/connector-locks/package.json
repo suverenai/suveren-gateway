@@ -6,7 +6,7 @@
   "dependencies": {
     "@humanagencyp/crm-mcp": "1.6.0",
     "@humanagencyp/deploy-mcp": "0.5.1",
-    "@humanagencyp/email-mcp": "0.5.2",
+    "@humanagencyp/email-mcp": "0.5.3",
     "@humanagencyp/erp-mcp": "0.10.1",
     "@humanagencyp/files-mcp": "0.1.2",
     "@humanagencyp/google-calendar-mcp": "0.1.2",
