@@ -19,18 +19,26 @@
  *  - every tool has a description of its own (an empty one counts as a read), and a tool marked read whose name does not start
  *    with a reading word (get, list, find, ...) needs a stated reason.
  *
+ * And the program: `ConnectorFingerprints` (IT policy, machine-wide only) records one fingerprint per connector (algorithm v1,
+ * program-fingerprint.ts). A connector with no fingerprint, or a different one, is refused, at load and again before every
+ * start, restart and respawn. A `node_modules` folder in the connectors folder or above it refuses the folder. A company
+ * connector starts with HOME and USERPROFILE set to its own folder, so Node's lookup of `~/.node_modules` and
+ * `~/.node_libraries` reads files the fingerprint covers, not the person's.
+ *
  * What this does not do: check that the manifest is right (a change marked read under a reading name runs without a ticket),
- * that the program is honest, or that it is still the one IT installed.
+ * or that the program is honest. The fingerprint detects drift, not an attacker (see connector-fingerprint-texts.ts).
  */
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { lstat, open, readdir, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { IntegrationManifest } from './manifest-loader';
 import { getAllManifests, manifestRefusalReason, declaredManifestVersion, manifestVersionReason, registerCompanyManifest } from './manifest-loader';
 import { shippedProfileIds } from './profile-loader';
-import { powerShellEnv, readPolicy, windowsSystemRoot } from './policy';
+import { powerShellEnv, readPolicy, windowsSystemRoot, type ConnectorFingerprintsPolicy } from './policy';
+import { fingerprintFolder, isSystemFilePath } from './program-fingerprint';
+import * as T from './connector-fingerprint-texts';
 import { BUILTIN_IDS } from './builtins/ids';
 import { bundledPaths } from './bundle-paths';
 
@@ -50,6 +58,10 @@ export interface CompanyLoadResult {
   loaded: string[];
   /** The `manifestVersion` of each loaded connector, by id (check-manifest prints it). */
   versions?: Record<string, string>;
+  /** The program fingerprint of each connector that passed the other checks, by id (check-manifest prints it). */
+  fingerprints?: Record<string, string>;
+  /** How each of those compares with IT's recorded value (check-manifest prints it). */
+  fingerprintStatus?: Record<string, 'matches' | 'differs' | 'not recorded' | 'no policy'>;
   refused: CompanyRefusal[];
   /** Said, not refused: the check ran as a user who may differ from the gateway's. Only for `check-manifest`. */
   notes: string[];
@@ -293,6 +305,32 @@ export async function rootFolderReason(dir: string): Promise<string | null> {
 }
 
 /**
+ * Node loads a module a script asks for from `node_modules` folders in every folder above the script. The fingerprint covers
+ * the connector's own folder only. So a `node_modules` in the connectors folder itself is refused. One in a folder above it is
+ * refused only when it is not the system's (not system-owned, or this user can create files in it): a root-owned
+ * /usr/local/lib/node_modules, where a global npm package lives, is IT's and does not stop the folder.
+ */
+export async function nodeModulesOnPathReason(dir: string): Promise<string | null> {
+  const top = resolve(dir);
+  for (let p = top; ; p = dirname(p)) {
+    const candidate = join(p, 'node_modules');
+    let present = true;
+    try { await lstat(candidate); } catch (e) {
+      if ((e as NodeJS.ErrnoException)?.code === 'ENOENT' || (e as NodeJS.ErrnoException)?.code === 'ENOTDIR') present = false;
+      else return `"${candidate}" cannot be checked: ${(e as Error).message}`;
+    }
+    if (present) {
+      if (p === top) return T.NODE_MODULES_ON_PATH(candidate);
+      const owners = await ownerCheck([candidate]);
+      if (typeof owners === 'string') return owners;
+      if (owners.get(candidate) !== true || await canCreateIn(candidate)) return T.NODE_MODULES_ON_PATH(candidate);
+    }
+    if (dirname(p) === p) break;
+  }
+  return null;
+}
+
+/**
  * The reason a connector folder cannot be trusted, or null. Walks it without following links: every folder and file is
  * owned by the system, no folder lets this user create a file, no file can be opened for writing, and no link is in it.
  */
@@ -308,6 +346,8 @@ export async function folderWritableReason(folder: string): Promise<string | nul
     for (const entry of await readdir(dir)) {
       if (++seen > WALK_LIMIT) return `the folder holds more than ${WALK_LIMIT} files, which is too many to check`;
       const path = join(dir, entry);
+      // What the operating system adds (.DS_Store, __MACOSX, ...) is never loaded as code and is left out of the fingerprint too.
+      if (isSystemFilePath(relative(folder, path).split(sep).join('/'))) continue;
       const st = await lstat(path);
       if (st.isSymbolicLink()) {
         let target: string;
@@ -470,7 +510,7 @@ export function companyManifestReason(manifest: IntegrationManifest, ctx: Compan
 }
 
 /** Environment names a company manifest may not set: they change how a program loads, or what it trusts. */
-const FORBIDDEN_ENV = /^(NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|NODE_TLS_REJECT_UNAUTHORIZED|LD_[A-Z_]*|DYLD_[A-Z_]*|PATH|PATHEXT|BASH_ENV|ENV|IFS|SSL_CERT_FILE|SSL_CERT_DIR|PYTHONPATH|PYTHONSTARTUP|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|HAP_[A-Z_]*|SUVEREN_[A-Z_]*)$/i;
+const FORBIDDEN_ENV = /^(NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|NODE_TLS_REJECT_UNAUTHORIZED|LD_[A-Z_]*|DYLD_[A-Z_]*|HOME|USERPROFILE|PATH|PATHEXT|BASH_ENV|ENV|IFS|SSL_CERT_FILE|SSL_CERT_DIR|PYTHONPATH|PYTHONSTARTUP|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|HAP_[A-Z_]*|SUVEREN_[A-Z_]*)$/i;
 
 // ─── Loading ─────────────────────────────────────────────────────────────────
 
@@ -503,7 +543,7 @@ export function trustNote(reason: string, why: '--as-it' | '--manifest-only'): s
 }
 
 /** What was loaded from where, so the folder can be checked again right before each start. */
-interface LoadedCompany { folder: string; root: string; manifestSha: string }
+interface LoadedCompany { folder: string; root: string; manifestSha: string; fingerprint: string }
 const loadedCompany = new Map<string, LoadedCompany>();
 
 const sha = (file: string): string => createHash('sha256').update(readFileSync(file)).digest('hex');
@@ -567,8 +607,21 @@ async function candidateFolders(dir: string): Promise<Array<{ path: string; link
   return out;
 }
 
+/** How a made fingerprint compares with what IT recorded. `policy` undefined: IT has not set the key. */
+function compareFingerprint(id: string, fingerprint: string, policy: ConnectorFingerprintsPolicy | undefined): 'matches' | 'differs' | 'not recorded' {
+  if (!policy || !policy.ok) return 'not recorded';
+  const recorded = policy.byId.get(id);
+  if (recorded === undefined) return 'not recorded';
+  return recorded === fingerprint ? 'matches' : 'differs';
+}
+
 /** Load the company's connectors from `dir`: register what passes, record why the rest does not. */
-export async function loadCompanyConnectorsFrom(dir: string, opts: { register: boolean; enforceTrust: boolean; writableIsNote?: boolean; noteWhy?: '--as-it' | '--manifest-only'; bundledIds?: ReadonlySet<string> }): Promise<CompanyLoadResult> {
+export async function loadCompanyConnectorsFrom(dir: string, opts: {
+  register: boolean; enforceTrust: boolean; writableIsNote?: boolean; noteWhy?: '--as-it' | '--manifest-only'; bundledIds?: ReadonlySet<string>;
+  /** IT's recorded fingerprints (the policy value). With `enforceFingerprint`, a connector that does not match is refused. */
+  fingerprintPolicy?: ConnectorFingerprintsPolicy;
+  enforceFingerprint?: boolean;
+}): Promise<CompanyLoadResult> {
   const result: CompanyLoadResult = { dir, loaded: [], refused: [], notes: [] };
   const bundledIds = opts.bundledIds ?? new Set(getAllManifests().map((m) => m.id));
 
@@ -588,6 +641,13 @@ export async function loadCompanyConnectorsFrom(dir: string, opts: { register: b
     result.notes.push(trustNote(rootReason, opts.noteWhy ?? '--manifest-only'));
   }
 
+  // Node's lookup of modules above a script: a node_modules here or above is not covered by any connector's fingerprint.
+  if (opts.enforceFingerprint) {
+    const nm = await nodeModulesOnPathReason(dir);
+    if (nm) { result.folderReason = nm; return result; }
+    if (opts.fingerprintPolicy && !opts.fingerprintPolicy.ok) { result.folderReason = T.FINGERPRINT_POLICY_UNUSABLE(opts.fingerprintPolicy.error); return result; }
+  }
+
   const loadedSoFar = [...getAllManifests()];
   for (const { path: folder, link } of folders) {
     if (link) {
@@ -600,13 +660,27 @@ export async function loadCompanyConnectorsFrom(dir: string, opts: { register: b
     }
     const r = await checkCompanyConnector(folder, bundledIds, loadedSoFar, { enforceTrust: opts.enforceTrust, writableIsNote: opts.writableIsNote, noteWhy: opts.noteWhy });
     if (!r.ok) { result.refused.push(r.refusal); continue; }
+    const fp = await fingerprintFolder(folder);
+    if (!fp.ok) {
+      if (opts.enforceFingerprint) { result.refused.push({ id: r.manifest.id, name: r.manifest.name, folder, reason: T.FINGERPRINT_CANNOT_BE_MADE(fp.reason) }); continue; }
+      result.notes.push(`${r.manifest.id}: ${T.FINGERPRINT_CANNOT_BE_MADE(fp.reason)}`);
+    } else {
+      (result.fingerprints ??= {})[r.manifest.id] = fp.fingerprint;
+      const status = opts.fingerprintPolicy ? compareFingerprint(r.manifest.id, fp.fingerprint, opts.fingerprintPolicy) : 'not recorded';
+      (result.fingerprintStatus ??= {})[r.manifest.id] = opts.fingerprintPolicy ? status : 'no policy';
+      if (opts.enforceFingerprint && status !== 'matches') {
+        const reason = status === 'differs' ? T.FINGERPRINT_DIFFERS() : T.NO_FINGERPRINT_RECORDED(r.manifest.id);
+        result.refused.push({ id: r.manifest.id, name: r.manifest.name, folder, reason });
+        continue;
+      }
+    }
     result.notes.push(...r.notes);
     loadedSoFar.push(r.manifest);
     result.loaded.push(r.manifest.id);
     (result.versions ??= {})[r.manifest.id] = declaredManifestVersion(r.manifest) as string;
     if (opts.register) {
       registerCompanyManifest(r.manifest);
-      loadedCompany.set(r.manifest.id, { folder, root: dir, manifestSha: sha(join(folder, 'manifest.json')) });
+      loadedCompany.set(r.manifest.id, { folder, root: dir, manifestSha: sha(join(folder, 'manifest.json')), fingerprint: fp.ok ? fp.fingerprint : '' });
     }
   }
   return result;
@@ -628,6 +702,12 @@ export async function companyStartRefusal(id: string): Promise<string | null> {
     if (sha(join(known.folder, 'manifest.json')) !== known.manifestSha) {
       return `${id} was not started: its manifest.json changed since the gateway started. Restart the gateway after IT has checked it`;
     }
+    const nm = await nodeModulesOnPathReason(known.root);
+    if (nm) return `${id} was not started: ${nm}`;
+    // The program: the folder as it is now must give the fingerprint that matched IT's recorded value at load.
+    const now = await fingerprintFolder(known.folder);
+    if (!now.ok) return `${id} was not started: ${T.FINGERPRINT_CANNOT_BE_MADE(now.reason)}`;
+    if (now.fingerprint !== known.fingerprint) return T.PROGRAM_CHANGED_SINCE_START(id);
   } catch (e) {
     return `${id} was not started: its folder cannot be checked (${(e as Error).message})`;
   }
@@ -647,7 +727,8 @@ export async function loadCompanyConnectors(): Promise<CompanyLoadResult | null>
     return null;
   }
   if (!dir) { lastResult = null; return null; }
-  const result = await loadCompanyConnectorsFrom(dir, { register: true, enforceTrust: true });
+  const fingerprintPolicy = readPolicy().policy.connectorFingerprints ?? { ok: true as const, byId: new Map<string, string>() };
+  const result = await loadCompanyConnectorsFrom(dir, { register: true, enforceTrust: true, fingerprintPolicy, enforceFingerprint: true });
   lastResult = result;
   if (result.folderReason) {
     console.error(`[CompanyConnectors] Folder refused (${dir}): ${result.folderReason}`);
@@ -708,6 +789,11 @@ export async function dropUntrustedSourceEnv(env: NodeJS.ProcessEnv = process.en
     }
   }
   return dropped;
+}
+
+/** The folder a company connector's program runs with as HOME / USERPROFILE, or undefined when it is not a company connector. */
+export function companyHomeFor(id: string): string | undefined {
+  return loadedCompany.get(id)?.folder;
 }
 
 /** For tests: forget the last load. */
