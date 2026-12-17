@@ -176,6 +176,19 @@ describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
     expect(r.policyFileUntrusted).toMatch(/can create files/);
   });
 
+  it('an owner that cannot be read does not stop the gateway: the file counts as unprotected, with a warning', () => {
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const path = policyFile({ Team: 't1', ConnectorsDir: '/x', ConnectorFingerprints: `a-b=${FP_A}` });
+    m._setPolicyFileTrustForTests(() => { throw new Error('PowerShell is blocked for this user'); });
+    const read = withPlatform('win32', () => m._readSystemPolicyFileForTests(path));
+    expect(read.untrustedReason).toMatch(/could not be read \(PowerShell is blocked/);
+    expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/WARNING: the policy file/);
+    const merged = m._mergeBySourceForTests([read]).merged;
+    expect(merged.Team).toBe('t1');
+    expect(merged.ConnectorsDir).toBeUndefined();
+    expect(merged.ConnectorFingerprints).toBeUndefined();
+  });
+
   it('a link or junction in place of the policy file or its folder is untrusted', () => {
     const real = policyFile({ Team: 't1' });
     const linkDir = mkdtempSync(join(tmpdir(), 'policy-link-'));

@@ -550,7 +550,7 @@ export function policyFileOwnerIsTrusted(sddl) {
  * files in ProgramData, so the file counts only if it AND its folder are owned by Administrators, SYSTEM or TrustedInstaller
  * (the owner read from the security descriptor by PowerShell, as company-connectors.ts does), and this user cannot change
  * either: real attempts to open the file for writing and to create a file in its folder. Throws when the owner cannot be read
- * (fail closed, like an unreadable registry key). Not verified on a managed Windows laptop.
+ * (the caller then treats the file as unprotected). Not verified on a managed Windows laptop.
  */
 function windowsPolicyFileUntrustedReason(path) {
   const dir = dirname(path);
@@ -600,7 +600,10 @@ export function policyFileLinkReason(path) {
  */
 function readSystemPolicyFile(path) {
   if ((process.platform === 'win32' || policyFileCheckAnyPlatform) && existsSync(path)) {
-    const reason = policyFileLinkReason(path) ?? (policyFileTrustForTests ?? windowsPolicyFileUntrustedReason)(path);
+    // A check that cannot be made (PowerShell blocked, a timeout) is "not known to be protected", never a stop: 0.56.0 started here.
+    let reason;
+    try { reason = policyFileLinkReason(path) ?? (policyFileTrustForTests ?? windowsPolicyFileUntrustedReason)(path); }
+    catch (err) { reason = `who owns it could not be read (${err instanceof Error ? err.message.slice(0, 200) : String(err)})`; }
     if (reason) {
       // DRAFT text (the owner decides the wording).
       process.stderr.write(`Suveren gateway: WARNING: the policy file ${path} is not protected like IT's own file (${reason}). Its settings are used as before, but ConnectorsDir and ConnectorFingerprints in it are ignored. To use them, let only Administrators change the file and its folder.\n`);
