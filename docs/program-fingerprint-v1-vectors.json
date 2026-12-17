@@ -297,6 +297,39 @@
    ]
   },
   {
+   "name": "refused-case-collision-empty-folder",
+   "description": "an empty folder and a file whose names differ only in case refuse the folder (a folder counts, even when empty)",
+   "refused": true,
+   "entries": [
+    {
+     "path": "lib",
+     "type": "file",
+     "contentBase64": "MQ=="
+    },
+    {
+     "path": "Lib",
+     "type": "dir"
+    }
+   ]
+  },
+  {
+   "name": "refused-case-collision-folders",
+   "description": "two folders that differ only in case refuse the folder, even when their files have different names",
+   "refused": true,
+   "entries": [
+    {
+     "path": "A/x.js",
+     "type": "file",
+     "contentBase64": "MQ=="
+    },
+    {
+     "path": "a/y.js",
+     "type": "file",
+     "contentBase64": "Mg=="
+    }
+   ]
+  },
+  {
    "name": "refused-trailing-dot",
    "description": "a name ending in a dot refuses the folder",
    "refused": true,

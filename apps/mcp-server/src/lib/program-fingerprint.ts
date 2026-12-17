@@ -19,7 +19,7 @@
  *     case folding, no Unicode normalisation). It is the rest of the line, so spaces in it are fine.
  *  5. These refuse the whole folder (so two computers can never silently disagree): a path with a line feed, a carriage
  *     return or a NUL; a name that is not valid UTF-8; a name that is not in Unicode normal form C (a decomposed "e" +
- *     accent, as some zip tools and old macOS file systems write it); two paths that differ only in letter case; a
+ *     accent, as some zip tools and old macOS file systems write it); two paths, or a folder and a path, that differ only in letter case (a folder counts even when empty); a
  *     name that ends in a space or a dot, or is a Windows device name (CON, NUL, COM1, ...); a link whose target is
  *     absolute or has a backslash; anything that is not a plain file, folder or link (a socket, a device, a pipe). A
  *     special file is never opened.
@@ -54,8 +54,9 @@ export function isSystemFilePath(path: string): boolean {
 export type FingerprintResult = { ok: true; fingerprint: string; entries: number } | { ok: false; reason: string };
 
 export interface FingerprintEntry {
-  kind: 'F' | 'L';
-  /** SHA-256 of the file's bytes (F) or of the link's target text (L), lowercase hex. */
+  /** F file, L link, D folder (gives no line; it only takes part in the letter-case check, so an empty folder `Lib` next to a file `lib` is refused). */
+  kind: 'F' | 'L' | 'D';
+  /** SHA-256 of the file's bytes (F) or of the link's target text (L), lowercase hex. Not read for D. */
   hash: string;
   /** Relative path, `/` separators. */
   path: string;
@@ -65,17 +66,26 @@ export interface FingerprintEntry {
 export function fingerprintFromEntries(entries: readonly FingerprintEntry[]): FingerprintResult {
   const rows: Array<{ pathBytes: Buffer; line: string }> = [];
   const seen = new Set<string>();
-  const folded = new Set<string>();
+  const folded = new Map<string, string>();
   for (const e of entries) {
     if (isSystemFilePath(e.path)) continue;
-    if (e.kind !== 'F' && e.kind !== 'L') return { ok: false, reason: `unknown entry kind "${String(e.kind)}"` };
-    if (!/^[0-9a-f]{64}$/.test(e.hash)) return { ok: false, reason: `the hash of "${e.path}" is not 64 lowercase hex digits` };
+    if (e.kind !== 'F' && e.kind !== 'L' && e.kind !== 'D') return { ok: false, reason: `unknown entry kind "${String(e.kind)}"` };
+    if (e.kind !== 'D' && !/^[0-9a-f]{64}$/.test(e.hash)) return { ok: false, reason: `the hash of "${e.path}" is not 64 lowercase hex digits` };
     const bad = pathRefusal(e.path);
     if (bad) return { ok: false, reason: bad };
+    // Every folder on the way, and the entry itself, counts for the letter-case check: `A/x` and `a/y` name two folders that
+    // another file system would merge, as do an empty folder `Lib` and a file `lib`.
+    const parts = e.path.split('/');
+    for (let i = 1; i <= parts.length; i++) {
+      const prefix = parts.slice(0, i).join('/');
+      const key = prefix.toLowerCase();
+      const other = folded.get(key);
+      if (other !== undefined && other !== prefix) return { ok: false, reason: `"${prefix}" differs from "${other}" only in letter case, so another file system would merge them. Rename one` };
+      folded.set(key, prefix);
+    }
+    if (e.kind === 'D') continue;
     if (seen.has(e.path)) return { ok: false, reason: `"${e.path}" appears twice` };
-    if (folded.has(e.path.toLowerCase())) return { ok: false, reason: `"${e.path}" differs from another path only in letter case, so another file system would merge them. Rename one` };
     seen.add(e.path);
-    folded.add(e.path.toLowerCase());
     rows.push({ pathBytes: Buffer.from(e.path, 'utf8'), line: `${e.kind} ${e.hash} ${e.path}\n` });
   }
   rows.sort((a, b) => Buffer.compare(a.pathBytes, b.pathBytes));
@@ -133,6 +143,7 @@ export async function fingerprintFolder(folder: string): Promise<FingerprintResu
       } else if (st.isDirectory()) {
         const bad = pathRefusal(relPath);
         if (bad) return bad;
+        entries.push({ kind: 'D', hash: '', path: relPath });
         const inner = await walk(full, relPath);
         if (inner) return inner;
       } else if (st.isFile()) {

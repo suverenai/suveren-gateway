@@ -21,7 +21,7 @@ function tmp(): string { const d = mkdtempSync(join(tmpdir(), 'fingerprint-')); 
 const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 
 function toEntries(v: (typeof vectors.vectors)[number]): FingerprintEntry[] {
-  return v.entries.filter((e) => e.type !== 'dir').map((e) => e.type === 'file'
+  return v.entries.map((e) => e.type === 'dir' ? { kind: 'D' as const, hash: '', path: e.path } : e.type === 'file'
     ? { kind: 'F' as const, hash: sha(Buffer.from(e.contentBase64!, 'base64')), path: e.path }
     : { kind: 'L' as const, hash: sha(e.target!), path: e.path });
 }
@@ -65,9 +65,9 @@ describe('algorithm v1 vectors', () => {
 
   it.skipIf(process.platform === 'win32')('a refused vector is refused from a real folder too (where the file system can hold it)', async () => {
     for (const v of vectors.vectors.filter((x) => x.refused)) {
-      if (v.name === 'refused-case-collision' && process.platform !== 'linux') continue; // a case-insensitive file system holds one file
+      if (v.name.startsWith('refused-case-collision') && process.platform !== 'linux') continue; // a case-insensitive file system holds one file
       const root = tmp();
-      try { for (const e of v.entries) { const full = join(root, ...e.path.split('/')); mkdirSync(dirname(full), { recursive: true }); writeFileSync(full, ''); } } catch { continue; }
+      try { for (const e of v.entries) { const full = join(root, ...e.path.split('/')); if (e.type === 'dir') { mkdirSync(full, { recursive: true }); continue; } mkdirSync(dirname(full), { recursive: true }); writeFileSync(full, ''); } } catch { continue; }
       const r = await fingerprintFolder(root);
       expect(r.ok, v.name).toBe(false);
     }
