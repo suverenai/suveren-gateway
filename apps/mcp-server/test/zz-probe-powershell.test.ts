@@ -22,21 +22,20 @@ it.skipIf(process.platform !== 'win32')('probe', () => {
   const base = { ...powerShellEnv(root, ''), SUVEREN_POLICY_PATHS: paths } as Record<string, string>;
   const without = (...keys: string[]) => { const e = { ...base }; for (const k of keys) delete e[k]; return e; };
   const real = process.env as Record<string, string>;
+  const pick = (...keys: string[]) => { const e: Record<string, string> = {}; for (const k of keys) if (real[k] !== undefined) e[k] = real[k]; return e; };
   const variants: Array<[string, Record<string, string>]> = [
-    ['scrubbed (as now)', base],
-    ['minus LOGONSERVER', without('LOGONSERVER')],
-    ['minus LOGONSERVER USERDOMAIN USERNAME', without('LOGONSERVER', 'USERDOMAIN', 'USERNAME')],
-    ['plus real USERPROFILE', { ...base, USERPROFILE: real.USERPROFILE, HOMEDRIVE: real.HOMEDRIVE, HOMEPATH: real.HOMEPATH }],
-    ['plus real LOCALAPPDATA and APPDATA', { ...base, LOCALAPPDATA: real.LOCALAPPDATA, APPDATA: real.APPDATA }],
-    ['plus real USERPROFILE LOCALAPPDATA APPDATA', { ...base, USERPROFILE: real.USERPROFILE, LOCALAPPDATA: real.LOCALAPPDATA, APPDATA: real.APPDATA }],
-    ['plus COMPUTERNAME', { ...base, COMPUTERNAME: real.COMPUTERNAME }],
-    ['plus ProgramFiles ProgramData ALLUSERSPROFILE PUBLIC', { ...base, ProgramFiles: real.ProgramFiles, ProgramData: real.ProgramData, ALLUSERSPROFILE: real.ALLUSERSPROFILE, PUBLIC: real.PUBLIC }],
-    ['real env without PSModulePath', (() => { const e = { ...real, SUVEREN_POLICY_PATHS: paths }; delete e.PSModulePath; return e; })()],
-    ['real env with TEMP TMP USERPROFILE as scrubbed', { ...real, SUVEREN_POLICY_PATHS: paths, TEMP: base.TEMP, TMP: base.TMP, USERPROFILE: base.USERPROFILE }],
+    ['plus PROCESSOR_* and NUMBER_OF_PROCESSORS', { ...base, ...pick('PROCESSOR_ARCHITECTURE', 'PROCESSOR_IDENTIFIER', 'PROCESSOR_LEVEL', 'PROCESSOR_REVISION', 'NUMBER_OF_PROCESSORS') }],
+    ['plus PATHEXT ComSpec OS', { ...base, ...pick('PATHEXT', 'ComSpec', 'OS') }],
+    ['plus real PATH', { ...base, PATH: real.PATH }],
+    ['real env with scrubbed PATH', { ...real, SUVEREN_POLICY_PATHS: paths, PATH: base.PATH }],
+    ['real env with scrubbed SystemRoot windir SystemDrive', { ...real, SUVEREN_POLICY_PATHS: paths, SystemRoot: base.SystemRoot, windir: base.windir, SystemDrive: base.SystemDrive }],
+    ['real env with scrubbed USERNAME USERDOMAIN LOGONSERVER HOMEDRIVE HOMEPATH', { ...real, SUVEREN_POLICY_PATHS: paths, USERNAME: base.USERNAME, USERDOMAIN: base.USERDOMAIN, LOGONSERVER: base.LOGONSERVER, HOMEDRIVE: base.HOMEDRIVE, HOMEPATH: base.HOMEPATH }],
+    ['plus real PATH and PROCESSOR_* and PATHEXT ComSpec OS COMPUTERNAME', { ...base, PATH: real.PATH, ...pick('PROCESSOR_ARCHITECTURE', 'PROCESSOR_IDENTIFIER', 'PROCESSOR_LEVEL', 'PROCESSOR_REVISION', 'NUMBER_OF_PROCESSORS', 'PATHEXT', 'ComSpec', 'OS', 'COMPUTERNAME') }],
+    ['scrubbed again (control)', base],
   ];
   for (const [name, env] of variants) {
     const t = Date.now();
     const r = spawnSync(exe, [...flags, '-Command', script], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000, env });
-    console.error(`[PROBE2] ${name}: ${Date.now() - t} ms; status ${r.status} ${String(r.stderr).trim().slice(0, 80)}`);
+    console.error(`[PROBE3] ${name}: ${Date.now() - t} ms; status ${r.status} ${String(r.stderr).trim().slice(0, 80)}`);
   }
 }, 600_000);
