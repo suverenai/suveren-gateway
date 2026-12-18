@@ -94,7 +94,7 @@ export function reasonFor(bytes, focus, previous) {
   } else if (o.typ === 'suveren-proposal-approve' && Object.keys(o).sort().join(',') === PROPOSAL_APPROVE_MEMBERS) {
     const plain = (x) => typeof x === 'string' && /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}$/.test(x);
     if (!plain(o.area) || !plain(o.action)) throw err('bad_request', 'approval names are not plain.');
-    text = `approve a ${quoted(o.action)} action in ${quoted(o.area)}`;
+    text = `approve one ${quoted(o.action)} action in ${quoted(o.area)}`;
   } else if (o.typ === 'suveren-team-anchor' && Object.keys(o).sort().join(',') === ANCHOR_MEMBERS) {
     text = o.admin_did === null ? 'stop trusting the admin of a team' : 'trust the admin of the team you asked to join';
   } else if (o.typ === 'suveren-team-members' && Object.keys(o).sort().join(',') === LIST_MEMBERS) {

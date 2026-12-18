@@ -6,7 +6,7 @@
  *   phone     "Approve on your phone" (nothing is set up here, a phone of the chain can approve)
  *   none      the reason and "Open Settings": no approve button that cannot work
  * The check is made by the gateway BEFORE the approval is sent and answers a single-use proof for this proposal; the gateway refuses an
- * approval without it, whatever this page does. The words are in the approval card's lib/approve-gate.ts (DRAFT); nothing here takes text from
+ * approval without it, whatever this page does. The words are in the approval card's lib/approve-gate.ts; nothing here takes text from
  * a proposal or the AI.
  */
 import { createElement, useEffect, useState } from 'react';

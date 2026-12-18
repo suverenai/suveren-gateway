@@ -424,7 +424,7 @@ export function textForCode(code: string | undefined, ctx: TextContext = {}): st
     case 'session_missing':
     case 'session_invalid': return T.sessionClosed;
     case 'locked': return T.locked;
-    // The device check an approval needs (B3): one DRAFT text in approval-card lib/approve-gate.ts
+    // The device check an approval needs (B3): the words are in approval-card lib/approve-gate.ts
     case 'check_required': return APPROVE_GATE_TEXTS.checkInvalid;
     case 'check_busy': return APPROVE_GATE_TEXTS.checkBusy;
     case 'check_unreadable': return APPROVE_GATE_TEXTS.wayUnknown;

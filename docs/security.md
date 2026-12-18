@@ -160,6 +160,18 @@ The gateway does not authenticate agents directly (beyond the agent port rules a
 
 The API key never reaches the browser after login. The control-plane holds it server-side.
 
+## Approving on the gateway page
+
+Approving on the gateway page needs a confirmation on the computer: Touch ID, Windows Hello or the unlock password. The confirmation proves that a person approved, not which request.
+
+On a Mac, the Touch ID window names the kind of action and the area, not the details. A swap to another area shows there if the person reads it. A swap within the same kind and area does not show: an AI that controls the person's browser can put its own email in place of the person's while the person touches.
+
+Windows Hello names nothing about the request, so there no swap shows.
+
+The unlock password is typed into the gateway page. An AI that controls the browser can read it there, and then approve without the person.
+
+Approving on the phone closes these gaps: an AI on the computer cannot change what the phone shows or use the phone's key.
+
 ## Fail-Closed Design
 
 The system is designed to fail closed — if any component is unavailable, execution stops:

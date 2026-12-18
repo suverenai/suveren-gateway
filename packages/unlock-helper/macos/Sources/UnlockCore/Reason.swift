@@ -47,9 +47,9 @@ public enum ReasonText {
     public static let rotateRoot = "replace the recovery code"
     public static let cancelIdentityReset = "cancel the request for a new identity"
     public static let registerDashboardPasskey = "add a passkey for your Suveren dashboard"
-    /// DRAFT wording. Approving one request on the gateway page: the prompt names the action type and the area, both the gateway's own words
+    /// Approving one request on the gateway page: the prompt names the action type and the area, both the gateway's own words
     /// (plain characters only, see `isPlainName`), never text an AI or a connector wrote.
-    public static func approveRequest(_ action: String, _ area: String) -> String { "approve a \(quoted(action)) action in \(quoted(area))" }
+    public static func approveRequest(_ action: String, _ area: String) -> String { "approve one \(quoted(action)) action in \(quoted(area))" }
     /// A name in the approval object: 1 to 40 plain characters, starting with a letter or digit. `\z`: the end of the text, not before a final newline.
     static func isPlainName(_ s: String) -> Bool {
         s.range(of: #"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}\z"#, options: .regularExpression) != nil

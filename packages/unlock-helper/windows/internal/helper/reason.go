@@ -177,7 +177,7 @@ func ReasonForObject(b []byte, focus *string, previous []byte) (string, error) {
 		if !okA || !okB || !plainNameRe.MatchString(area) || !plainNameRe.MatchString(action) {
 			return "", Err("bad_request", "approval names are not plain.")
 		}
-		return "approve a " + quoted(action) + " action in " + quoted(area), nil
+		return "approve one " + quoted(action) + " action in " + quoted(area), nil
 	}
 	if typ == "suveren-identity-cancel" && keysEqual(o, identityCancelMembers) {
 		return reasonCancelReset, nil

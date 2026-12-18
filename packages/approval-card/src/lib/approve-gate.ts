@@ -3,8 +3,8 @@
  * gateway page asks for this computer's check (a touch; the unlock password on a computer without Touch ID), or sends the person to
  * their phone, or says why nothing can be done here. Reject and "Ask for changes" never ask.
  *
- * ALL TEXTS BELOW ARE DRAFT (one place, listed in the hand-over report) except where a comment says otherwise. Nothing here takes text
- * from a proposal, a tool, a connector or the AI: the card shows only what is bound plus the gateway's own words.
+ * The texts below are the owner's decided wording (text round 0.57, 2026-12-18) unless a comment says otherwise. Nothing here takes
+ * text from a proposal, a tool, a connector or the AI: the card shows only what is bound plus the gateway's own words.
  *
  * Pure: no React, no network.
  */
@@ -13,37 +13,37 @@ import { onWindows } from './platform-words';
 import type { ReactNode } from 'react';
 
 const BASE = liveTexts({
-  /** DRAFT: the button on a Mac with Touch ID (pattern of "Give this mandate with Touch ID"). */
+  /** The button on a Mac with Touch ID (pattern of "Give this mandate with Touch ID"). */
   touchButton: 'Approve with Touch ID',
-  /** DRAFT: under the button. The prompt of the device names the action and the area (the gateway's own words); the card has the details. */
-  touchNote: 'Your device asks for your touch. It names the action and the area. The details are on this page.',
+  /** Under the button, before the click. The prompt of the device names only the kind of action and the area; the card has the details. */
+  touchNote: 'Your Mac will ask for your touch. Its window shows only the kind of action and the area. Check the details here first.',
   /** The wait for the touch: the existing give text. */
   touchWait: 'Waiting for your touch...',
-  /** DRAFT: the touch did not work (cancelled, no sensor, helper failed). */
+  /** The touch did not work (cancelled, no sensor, helper failed). */
   touchFailed: 'Touch ID did not work this time. Nothing changed. Try again.',
-  /** DRAFT: computer without Touch ID, unlock password. */
+  /** Computer without Touch ID, unlock password. */
   passwordHint: 'Type your unlock password to approve this action.',
-  /** DRAFT: the button on the password card. */
+  /** The button on the password card. */
   passwordButton: 'Approve',
-  /** DRAFT: while the password is checked. */
+  /** While the password is checked. */
   passwordWait: 'Checking your password...',
-  /** DRAFT: nothing is set up on this computer and no phone either. */
-  unsetText: 'This computer cannot approve yet: nothing is set up on it to confirm with. Nothing changed. Open Settings, "This computer", and turn it on.',
+  /** Nothing is set up on this computer and no phone either. */
+  unsetText: 'This computer cannot approve yet. Set it up under Settings, "This computer".',
   unsetButton: 'Open Settings',
   /** Owner wording (2026-12-17): nothing is set up here, a phone can approve. */
   phoneText: 'Nothing is set up on this computer to confirm with. Approve on your phone: it shows you the same, and you approve there with your touch.',
-  /** DRAFT. */
+  /** The button that sends the person to the phone. */
   phoneButton: 'Approve on your phone',
-  /** DRAFT: after the button, while the person goes to the phone. */
+  /** After the button, while the person goes to the phone. */
   phoneWaiting: 'Waiting for your phone... Open Suveren on your phone and approve it there.',
-  /** DRAFT: the check did not fit this request (made for another, used, run out). */
-  checkInvalid: 'The check did not fit this request. Nothing changed. Try again.',
-  /** DRAFT: the way this computer approves could not be read. */
-  wayUnknown: 'This page could not check how this computer approves. Nothing changed. Reload the page.',
-  /** DRAFT: the page used the old approval route on a computer that now needs the device check. */
+  /** The check did not fit this request (made for another, used, run out), and any unexpected error. */
+  checkInvalid: 'This approval was not confirmed. Nothing changed. Try again.',
+  /** The way this computer approves could not be read. */
+  wayUnknown: 'This page cannot tell how you approve on this computer. Reload the page.',
+  /** The page used the old approval route on a computer that now needs the device check. */
   outOfDate: 'This page is out of date. Nothing changed. Reload the page.',
-  /** DRAFT: another approval check is waiting for its touch. */
-  checkBusy: 'Another approval is waiting for your touch. Finish that one first, then try again.',
+  /** Another approval check is waiting for its touch. If the person did not start it, it is not theirs: they cancel it. */
+  checkBusy: 'Your Mac is already asking for your touch for another approval. If you did not start that one, press Cancel in the Touch ID window. Then try again.',
 });
 
 const WINDOWS = liveTexts({

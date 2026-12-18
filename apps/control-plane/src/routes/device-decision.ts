@@ -41,7 +41,7 @@ export const DECISION_MESSAGES: Record<string, string> = {
   as_unreachable: 'The Authority Server could not be reached.',
   as_tls_mismatch: 'The Authority Server connection did not match its pin.',
   as_answer_invalid: 'The Authority Server answered with something unexpected.',
-  // B3: the device check an approval needs. Codes only; the page has the words (DRAFT, lib/approve-check-texts.ts).
+  // B3: the device check an approval needs. Codes only; the page has the words (approval card lib/approve-gate.ts).
   check_required: 'An approval needs a device check.',
   check_invalid: 'The device check does not fit this approval.',
   no_check_key: 'Nothing is set up on this computer to confirm with.',

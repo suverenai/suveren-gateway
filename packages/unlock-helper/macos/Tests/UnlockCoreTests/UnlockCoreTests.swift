@@ -158,7 +158,7 @@ func sha256hex(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: 
         let passkey = "{\"typ\":\"suveren-passkey-register\",\"v\":1,\"root_did\":\"d\",\"key_id\":\"k\",\"chain_seq\":1,\"chain_head\":\"h\",\"request_id\":\"r\",\"cred_id\":\"c\",\"rp_id\":\"suveren.ai\",\"issued_at\":1}"
         #expect(reason(Data(passkey.utf8)) == "add a passkey for your Suveren dashboard")
         let approve = "{\"typ\":\"suveren-proposal-approve\",\"v\":1,\"proposal_id\":\"p1\",\"content_hash\":\"sha256:aa\",\"area\":\"Email\",\"action\":\"send\",\"nonce\":\"n\",\"issued_at\":1}"
-        #expect(reason(Data(approve.utf8)) == "approve a \"send\" action in \"Email\"")
+        #expect(reason(Data(approve.utf8)) == "approve one \"send\" action in \"Email\"")
         func grant(_ op: String, _ profile: String = "email@0.9") -> Data {
             Data("{\"typ\":\"suveren-mandate-grant\",\"v\":1,\"op\":\"\(op)\",\"owner_did\":\"d\",\"key_id\":\"k\",\"chain_seq\":1,\"chain_head\":\"h\",\"mandate_id\":\"m\",\"mandate_version\":1,\"granted_at\":1,\"nonce\":\"n\",\"profile_id\":\"\(profile)\",\"bounds_hash\":\"x\"}".utf8)
         }

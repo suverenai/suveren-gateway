@@ -64,9 +64,9 @@ export function checkReasonFor(bytes: Uint8Array, focus?: string, previous?: Uin
   } else if (o.typ === 'suveren-passkey-register' && keysOf(o) === PASSKEY_MEMBERS) {
     text = 'add a passkey for your Suveren dashboard';
   } else if (o.typ === 'suveren-proposal-approve' && keysOf(o) === PROPOSAL_APPROVE_MEMBERS) {
-    // DRAFT wording. The area and the action are the gateway's own words (the mandate's profile name, the action type), plain characters only.
+    // The area and the action are the gateway's own words (the mandate's profile name, the action type), plain characters only.
     if (typeof o.area !== 'string' || typeof o.action !== 'string' || !APPROVE_NAME.test(o.area) || !APPROVE_NAME.test(o.action)) return no('approval names are not plain.');
-    text = `approve a ${quoted(o.action)} action in ${quoted(o.area)}`;
+    text = `approve one ${quoted(o.action)} action in ${quoted(o.area)}`;
   } else if (o.typ === 'suveren-team-anchor' && keysOf(o) === ANCHOR_MEMBERS) {
     text = o.admin_did === null ? 'stop trusting the admin of a team' : 'trust the admin of the team you asked to join';
   } else if (o.typ === 'suveren-team-members' && keysOf(o) === LIST_MEMBERS) {
