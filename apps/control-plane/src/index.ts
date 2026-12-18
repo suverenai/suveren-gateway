@@ -108,7 +108,7 @@ import { eventBus } from './lib/event-bus';
 import { createSessionLock, createAsKeyMismatchLock, createAsTlsMismatchLock, createManagedWrongTeamLock } from './lib/session-lock';
 import { SessionExpiryScheduler } from './lib/session-expiry-scheduler';
 import { activeTeamId, ManagedTeamScheduler } from './lib/managed-team';
-import { buildSessionHealth } from './lib/session-health';
+import { asSessionEstablished, buildSessionHealth } from './lib/session-health';
 import { loadDenials, selectDenials } from './lib/denials-reader';
 import { AGENT_CONTEXT_MAX_BYTES, agentBriefPath, readAgentBrief } from './lib/agent-brief-store';
 import { resolveAsUrl, resolvePinTls, validatePinTlsForUrl, AS_NOT_CONFIGURED_URL } from './lib/as-config';
@@ -344,7 +344,11 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
 });
 if (deviceSignin) deviceSessionEnded = () => deviceSignin.sessionLost();
 // An unfinished move to a fresh vault key is retried in the background, with backoff.
-if (deviceKeys) new RekeyRetrier(vault, mcpRekeyClient).start();
+if (deviceKeys) new RekeyRetrier(vault, mcpRekeyClient, Date.now, async () => {
+  // The sign-in that ran during the unfinished move gave the MCP server no session: give it now.
+  const cookie = vault.getSpCookie();
+  if (cookie && vault.isUnlocked()) await configureMcp(cookie, vault.getVaultKeyHex());
+}, () => unconfigureSession(discardReason(vault))).start();
 app.use('/auth', jsonParser, createAuthRouter(
   vault,
   requireAuth(vault, pageSessionDeps),
@@ -1468,6 +1472,8 @@ app.get('/health', async (req: Request, res: Response) => {
     // lib/mcp-public-port.ts for why the UI must not guess it.
     mcpPort: mcpPublicPort(process.env, MCP_BASE),
     session: buildSessionHealth(vault),
+    // Is the session with the Authority Server established (a credential is held), not only the vault open. Additive.
+    asSession: asSessionEstablished(vault),
     security: {
       note: 'Gateway secures tool execution. Agent host isolation is the user\'s responsibility.',
     },
