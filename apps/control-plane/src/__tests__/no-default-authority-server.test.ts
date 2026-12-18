@@ -31,7 +31,6 @@ const ALLOWED: Array<[string, string]> = [
   ['bundle/package.json.tpl', '"homepage": "https://www.suveren.ai"'], // the npm package's homepage (metadata)
   ['bundle/lib/autostart-templates.mjs', 'Documentation=https://www.suveren.ai'], // the login service's documentation link
   ['bundle/lib/as-url-migration.mjs', "PREVIOUS_DEFAULT_AS_URL = 'https://www.suveren.ai'"], // keeps an existing install on it
-  ['apps/ui/src/components/AuthorityServerCard.tsx', 'href="https://www.suveren.ai/security"'], // the public security page, linked only while suveren.ai is the server in use (isHostedAs)
 ];
 
 const ADDRESS = /https?:\/\/(?:www\.)?suveren\.ai(?![\w.-])/i;
