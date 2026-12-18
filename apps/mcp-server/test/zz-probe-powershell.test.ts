@@ -22,20 +22,24 @@ it.skipIf(process.platform !== 'win32')('probe', () => {
   const base = { ...powerShellEnv(root, ''), SUVEREN_POLICY_PATHS: paths } as Record<string, string>;
   const without = (...keys: string[]) => { const e = { ...base }; for (const k of keys) delete e[k]; return e; };
   const real = process.env as Record<string, string>;
-  const pick = (...keys: string[]) => { const e: Record<string, string> = {}; for (const k of keys) if (real[k] !== undefined) e[k] = real[k]; return e; };
-  const variants: Array<[string, Record<string, string>]> = [
-    ['plus PROCESSOR_* and NUMBER_OF_PROCESSORS', { ...base, ...pick('PROCESSOR_ARCHITECTURE', 'PROCESSOR_IDENTIFIER', 'PROCESSOR_LEVEL', 'PROCESSOR_REVISION', 'NUMBER_OF_PROCESSORS') }],
-    ['plus PATHEXT ComSpec OS', { ...base, ...pick('PATHEXT', 'ComSpec', 'OS') }],
-    ['plus real PATH', { ...base, PATH: real.PATH }],
-    ['real env with scrubbed PATH', { ...real, SUVEREN_POLICY_PATHS: paths, PATH: base.PATH }],
-    ['real env with scrubbed SystemRoot windir SystemDrive', { ...real, SUVEREN_POLICY_PATHS: paths, SystemRoot: base.SystemRoot, windir: base.windir, SystemDrive: base.SystemDrive }],
-    ['real env with scrubbed USERNAME USERDOMAIN LOGONSERVER HOMEDRIVE HOMEPATH', { ...real, SUVEREN_POLICY_PATHS: paths, USERNAME: base.USERNAME, USERDOMAIN: base.USERDOMAIN, LOGONSERVER: base.LOGONSERVER, HOMEDRIVE: base.HOMEDRIVE, HOMEPATH: base.HOMEPATH }],
-    ['plus real PATH and PROCESSOR_* and PATHEXT ComSpec OS COMPUTERNAME', { ...base, PATH: real.PATH, ...pick('PROCESSOR_ARCHITECTURE', 'PROCESSOR_IDENTIFIER', 'PROCESSOR_LEVEL', 'PROCESSOR_REVISION', 'NUMBER_OF_PROCESSORS', 'PATHEXT', 'ComSpec', 'OS', 'COMPUTERNAME') }],
-    ['scrubbed again (control)', base],
-  ];
-  for (const [name, env] of variants) {
+  const run = (env: Record<string, string>): number => {
     const t = Date.now();
-    const r = spawnSync(exe, [...flags, '-Command', script], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000, env });
-    console.error(`[PROBE3] ${name}: ${Date.now() - t} ms; status ${r.status} ${String(r.stderr).trim().slice(0, 80)}`);
+    spawnSync(exe, [...flags, '-Command', script], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000, env });
+    return Date.now() - t;
+  };
+  const withKeys = (keys: string[]) => { const e = { ...base }; for (const k of keys) e[k] = real[k]; return e; };
+  const extra = Object.keys(real).filter((k) => !(k in base) && real[k] !== undefined);
+  console.error(`[PROBE4] ${extra.length} extra variable names: ${extra.join(',')}`);
+  console.error(`[PROBE4] base plus all extras: ${run(withKeys(extra))} ms`);
+  // ddmin-style: drop chunks of the extra names while the run stays fast
+  let keep = extra.slice();
+  for (let size = Math.ceil(keep.length / 2); size >= 1; size = size === 1 ? 0 : Math.ceil(size / 2)) {
+    for (let i = 0; i < keep.length; ) {
+      const trial = keep.slice(0, i).concat(keep.slice(i + size));
+      const ms = run(withKeys(trial));
+      if (ms < 5000) { keep = trial; } else { i += size; }
+    }
+    if (size === 1) break;
   }
+  console.error(`[PROBE4] smallest set that keeps it fast: ${keep.join(',')} => ${run(withKeys(keep))} ms`);
 }, 600_000);
