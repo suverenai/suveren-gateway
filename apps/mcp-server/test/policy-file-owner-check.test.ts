@@ -5,7 +5,7 @@
  * of suveren-e2e (test/program-fingerprint.test.ts).
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as mcpServer from '../src/lib/policy';
@@ -114,5 +114,18 @@ describe.each(readers)('%s: the policy file owner check (macOS and Linux)', (_na
     expect(read.present).toBe(false);
     expect(read.untrustedReason).toBeUndefined();
     expect(err).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(posixOnly)('the content comes from the file that was checked, even when another file takes its place in between', () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const w = world();
+    const other = join(w.dir, 'other.json');
+    writeFileSync(other, JSON.stringify({ Team: 'swapped' }));
+    // The check runs after the file is opened and before it is read: that is where a swap would have to happen.
+    m._setPolicyFileTrustForTests(() => { renameSync(other, w.file); return null; });
+    try {
+      const read = m._readSystemPolicyFileForTests(w.file);
+      expect(read.values.Team).toBe('t1');
+    } finally { m._setPolicyFileTrustForTests(null); }
   });
 });
