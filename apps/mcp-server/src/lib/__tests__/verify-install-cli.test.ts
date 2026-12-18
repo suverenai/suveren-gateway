@@ -53,14 +53,14 @@ describe('the command', () => {
     const r = await cli([]);
     expect(r.code).toBe(3);
     expect(r.text).not.toMatch(/FAILED/);
-    for (const id of words.SIGNED_IDS) expect(r.text).toContain(words.SIGNED_LABELS[id]);
+    expect(r.text).toContain(words.SIGNED_NOT_BUILT);
     expect(r.lines[0]).toBe(words.HEADER_LINES[0]);
     expect(r.lines.at(-1)).toBe(words.LAST_LINE);
   });
   it('--read-only says why the signed items are not run, and exits 3', async () => {
     const r = await cli(['--read-only']);
     expect(r.code).toBe(3);
-    expect(r.text).toContain('--read-only was given');
+    expect(r.text).toContain(words.SIGNED_NOT_BUILT);
   });
   it('a failure exits 1', async () => {
     const r = await cli([], { probeMcp: async () => ({ kind: 'down', message: 'ECONNREFUSED' }) });
@@ -113,7 +113,7 @@ describe('the result file', () => {
     const content = JSON.parse(readFileSync(join(folder, files[0]), 'utf8'));
     expect(content).toMatchObject({ format: 'suveren-verify-install', formatVersion: 1, gatewayVersion: '0.57.0', asUrl: AS, exitCode: r.code });
     expect(Object.keys(content).sort()).toEqual(['asUrl', 'exitCode', 'finishedAt', 'format', 'formatVersion', 'gatewayVersion', 'items', 'startedAt']);
-    expect(content.items.length).toBe(26);
+    expect(content.items.length).toBe(18); // R1 to R17 and one line for S1 to S9
     for (const i of content.items) { expect(Object.keys(i).sort()).toEqual(['id', 'status', 'text']); expect(['passed', 'failed', 'not-checked', 'note']).toContain(i.status); }
     if (process.platform !== 'win32') expect(statSync(join(folder, files[0])).mode & 0o077).toBe(0);
     expect(r.text).toContain(files[0]);
@@ -179,11 +179,9 @@ describe('output cleaning', () => {
 });
 
 describe('signed placeholders', () => {
-  it('lists S1 to S9 as not checked, whatever the flag', () => {
-    for (const ro of [true, false]) {
-      const s = signedPlaceholders(ro);
-      expect(s.map((i) => i.id)).toEqual(['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'S9']);
-      expect(s.every((i) => i.status === 'not-checked')).toBe(true);
-    }
+  it('lists S1 to S9 as one line, not checked', () => {
+    const s = signedPlaceholders();
+    expect(s.map((i) => i.id)).toEqual(['S1-S9']);
+    expect(s.every((i) => i.status === 'not-checked')).toBe(true);
   });
 });

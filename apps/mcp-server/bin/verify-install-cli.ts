@@ -227,7 +227,7 @@ export async function runVerifyInstallCli(args: string[], opts: VerifyInstallOpt
   const known = new Set(['--read-only', '--hosted']);
   const bad = args.find((a) => !known.has(a));
   if (bad) { out(clean(unknownArgument(bad))); out(HELP); return 2; }
-  const readOnly = args.includes('--read-only');
+  // --read-only is accepted: in this version every check changes nothing, so it changes nothing either.
   const hosted = args.includes('--hosted');
 
   // It runs as the person, never as the administrator or root: it refuses before it reads or contacts anything.
@@ -244,7 +244,7 @@ export async function runVerifyInstallCli(args: string[], opts: VerifyInstallOpt
   let asUrl: string;
   try {
     const run = await runReadOnly({ ...realDeps(opts, hosted), insecureTls, ...opts.deps });
-    items = [...run.items, ...signedPlaceholders(readOnly)];
+    items = [...run.items, ...signedPlaceholders()];
     gatewayVersion = run.facts.gatewayVersion || opts.version || 'unknown';
     asUrl = run.facts.asUrl;
   } catch (e) {

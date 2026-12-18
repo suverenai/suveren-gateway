@@ -5,7 +5,7 @@
  * a path, an error message) is cleaned in `item()`, the one place an item is made, so no terminal escape code and no
  * line break from a server or a policy reaches the screen or the result file.
  */
-import { SIGNED_IDS, SIGNED_LABELS, signedNotRun } from './words';
+import { SIGNED_ID, SIGNED_NOT_BUILT } from './words';
 
 export type ItemStatus = 'passed' | 'failed' | 'not-checked' | 'note';
 export type ItemPart = 'read-only' | 'signed';
@@ -20,7 +20,7 @@ export interface ItemResult {
 export const READ_ONLY_IDS = ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9', 'R10', 'R11', 'R12', 'R13', 'R14', 'R15', 'R16', 'R17'] as const;
 export const ITEMS: ReadonlyArray<{ id: string; part: ItemPart }> = [
   ...READ_ONLY_IDS.map((id) => ({ id, part: 'read-only' as const })),
-  ...SIGNED_IDS.map((id) => ({ id, part: 'signed' as const })),
+  { id: SIGNED_ID, part: 'signed' as const },
 ];
 
 const MAX_TEXT = 600;
@@ -74,7 +74,7 @@ export function counts(items: ReadonlyArray<ItemResult>): { passed: number; fail
   };
 }
 
-/** The signed items. In this version none of them runs: each is listed as not checked, so the exit code is never 0. */
-export function signedPlaceholders(readOnly: boolean): ItemResult[] {
-  return SIGNED_IDS.map((id) => item(id, 'not-checked', signedNotRun(SIGNED_LABELS[id], readOnly)));
+/** The signed part. In this version it does not run: one line says so as not checked, so the exit code is never 0. */
+export function signedPlaceholders(): ItemResult[] {
+  return [item(SIGNED_ID, 'not-checked', SIGNED_NOT_BUILT)];
 }

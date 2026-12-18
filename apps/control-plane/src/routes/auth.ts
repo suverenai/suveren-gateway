@@ -455,8 +455,7 @@ export function createAuthRouter(
       if (!sessionCookie) {
         res.status(502).json({
           error: 'as_no_session',
-          // DRAFT (owner's text)
-          message: 'The Authority Server accepted the sign-in but did not open a session. You are not signed in. Try again, and tell IT if it happens again.',
+          message: 'You are not signed in. The server accepted your sign-in but did not finish it. Try again, and tell IT if it happens again.',
         });
         return;
       }
