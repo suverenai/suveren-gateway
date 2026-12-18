@@ -90,7 +90,7 @@ describe('the fingerprint is checked at load', () => {
     const { root } = company();
     const r = await load(root, `acme-notes=v1:sha256:${'0'.repeat(64)}`);
     expect(r.loaded).toEqual([]);
-    expect(r.refused[0].reason).toMatch(/not the one IT recorded/);
+    expect(r.refused[0].reason).toMatch(/not the ones IT recorded/);
   });
 
   it('a program changed after IT recorded it is refused; the other connector still loads', async () => {
