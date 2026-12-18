@@ -6,7 +6,7 @@ import { manifestsFields } from '../contexts/IntegrationStatusContext';
 import type { PolicyFileNotice } from '../lib/sp-client';
 
 // The page reads its state from the connector-status context; the test feeds it what that context would hold.
-const status: { notice: PolicyFileNotice | null } = { notice: null };
+const status: { notice: PolicyFileNotice | null; entries: IntegrationEntry[] } = { notice: null, entries: [] };
 vi.mock('@suveren/approval-card/components/LoadGate', async (orig) => {
   const real = await orig<typeof import('@suveren/approval-card/components/LoadGate')>();
   return { ...real, useNetworkSettled: () => true, LoadGate: ({ children }: { children: React.ReactNode }) => <>{children}</>, Gated: ({ children }: { children: React.ReactNode }) => <>{children}</> };
@@ -16,7 +16,7 @@ vi.mock('../contexts/IntegrationStatusContext', async (orig) => {
   const real = await orig<typeof import('../contexts/IntegrationStatusContext')>();
   return {
     ...real,
-    useIntegrationStatus: () => ({ loading: false, mcpServerUp: true, manifestsError: false, entries: [], companyConnectors: null, policyFileNotice: status.notice, attentionCount: 0, activeSessions: 0, refresh: async () => {} }),
+    useIntegrationStatus: () => ({ loading: false, mcpServerUp: true, manifestsError: false, entries: status.entries, companyConnectors: null, policyFileNotice: status.notice, attentionCount: 0, activeSessions: 0, refresh: async () => {} }),
   };
 });
 import type { IntegrationEntry } from '../contexts/IntegrationStatusContext';
@@ -127,6 +127,18 @@ describe('IT policy file notice', () => {
     expect(none).not.toContain('policy-file-notice');
     expect(shown).toContain('policy-file-notice');
     expect(shown).toContain(BODY);
+  });
+
+  it('the page shows the block at the top, above the connector list', () => {
+    status.notice = NOTICE;
+    status.entries = [entry('a', 'Alpha', 'sales'), entry('b', 'Beta', 'records')];
+    const html = renderToStaticMarkup(<MemoryRouter><IntegrationsPage /></MemoryRouter>);
+    status.notice = null;
+    status.entries = [];
+    const block = html.indexOf('data-testid="company-refusals"');
+    expect(block).toBeGreaterThan(-1);
+    expect(html.indexOf('class="card-title ob-title"')).toBeGreaterThan(block);
+    expect(html.indexOf('>Alpha<')).toBeGreaterThan(block);
   });
 
   it('the context takes the field from the manifests answer', () => {

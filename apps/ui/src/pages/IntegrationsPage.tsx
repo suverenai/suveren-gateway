@@ -97,6 +97,8 @@ export function IntegrationsPage() {
       // which cards open — and appear together once those reads are done, never opening one after the other.
       <LoadGate parts={['connectors']}>
       <ConnectorsGated>
+      {/* At the top, above the connector list: what the company's IT set up but this gateway did not load. */}
+      <CompanyRefusals info={companyConnectors} notice={policyFileNotice} />
       {mcpServerUp === false ? (
         <div className="status-banner status-banner-error">
           <span className="status-banner-icon">!</span>
@@ -161,7 +163,6 @@ export function IntegrationsPage() {
           {entries.length === 0 && <EmptyState manifestsError={manifestsError} />}
         </>
       )}
-      <CompanyRefusals info={companyConnectors} notice={policyFileNotice} />
       </ConnectorsGated>
       </LoadGate>
       )}
