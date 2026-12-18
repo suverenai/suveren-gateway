@@ -43,19 +43,19 @@ export const CONNECTOR_STRUCTURED_MAX_DEPTH = 64;
 /** Most nodes of `structuredContent` the gateway walks; more is dropped whole. */
 export const CONNECTOR_STRUCTURED_MAX_NODES = 100_000;
 
-// ─── DRAFT text people and the AI read ───────────────────────────────────────
+// ─── Text people and the AI read (decided, text round 0.57) ──────────────────
 
-/** DRAFT. Added by the gateway after a cut answer. `{size}` is "256 KB". */
-export const CUT_NOTICE_READ = '[Suveren gateway] The answer was cut at {size} and is incomplete. Do not treat it as the whole list. Ask for less (limit or offset) if the tool offers it.';
-/** DRAFT. Same, for an action that already ran: the action is not undone by the cut. */
+/** Added by the gateway after a cut answer. `{size}` is "256 KB". */
+export const CUT_NOTICE_READ = '[Suveren gateway] The answer was cut at {size} and is incomplete. Do not treat it as complete. If the tool takes a limit or offset, ask for less.';
+/** Same, for an action that already ran: the action is not undone by the cut. */
 export const CUT_NOTICE_WRITE = '[Suveren gateway] The answer was cut at {size} and is incomplete. The action itself already ran.';
-/** DRAFT. A tool that declares its own limit answered with more than that limit: nothing is shown. `{size}` is the limit. */
-export const OVER_DECLARED_NOTICE = '[Suveren gateway] The answer is larger than this tool allows ({size}). Nothing of it is shown.';
-/** DRAFT. Same, for a write that already ran. */
-export const OVER_DECLARED_NOTICE_WRITE = '[Suveren gateway] The answer is larger than this tool allows ({size}). Nothing of it is shown. The action itself already ran.';
-/** DRAFT. Fallback for an answer the gateway could not process. */
+/** A tool that declares its own limit answered with more than that limit: nothing is shown. `{size}` is the limit. */
+export const OVER_DECLARED_NOTICE = "[Suveren gateway] The answer is over this tool's limit of {size}. Nothing of it is shown.";
+/** Same, for a write that already ran. */
+export const OVER_DECLARED_NOTICE_WRITE = "[Suveren gateway] The answer is over this tool's limit of {size}. Nothing of it is shown. The action itself already ran.";
+/** Fallback for an answer the gateway could not process. */
 export const UNREADABLE_READ_NOTICE = '[Suveren gateway] The answer could not be shown.';
-/** DRAFT. The answer could not be read after the action ran: the action is not reported as failed. */
+/** The answer could not be read after the action ran: the action is not reported as failed. */
 export const ANSWER_UNREADABLE_NOTICE = '[Suveren gateway] The action ran. Its answer could not be shown.';
 
 // ─── Cutting ─────────────────────────────────────────────────────────────────

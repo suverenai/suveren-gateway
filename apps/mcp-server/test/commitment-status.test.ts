@@ -193,8 +193,8 @@ describe('EXECUTED on the AS but refused by the connector here', () => {
     const res = await handlerWithJournal({ state: 'failed', outcome: 'refused' })({ proposal_id: BASE.id });
     const text = (res.content[0] as { text: string }).text;
     expect(text).not.toMatch(/EXECUTED/);
-    expect(text).toMatch(/refused/i);
-    expect(text).toMatch(/nothing was done/i);
+    expect(text).toMatch(/answered with an error/i);
+    expect(text).toMatch(/Whether the action ran is unknown/i);
     expect(res.isError).toBe(true);
   });
 
@@ -258,7 +258,7 @@ describe('EXECUTED on the AS, but this gateway itself journaled an AS refusal (p
     expect(text).not.toMatch(/EXECUTED/);
     expect(text).toMatch(/Authority Server refused/i);
     expect(text).toMatch(/nothing ran/i);
-    expect(text).not.toMatch(/erp refused to run it/i);
+    expect(text).not.toMatch(/erp answered with an error/i);
     expect(res.isError).toBe(true);
   });
 });

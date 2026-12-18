@@ -162,7 +162,16 @@ The API key never reaches the browser after login. The control-plane holds it se
 
 ## What a connector sends to the AI
 
-DRAFT wording. A connector's answers, tool descriptions and argument descriptions go to the AI. The gateway removes some invisible characters (hidden tag characters, text-direction overrides, terminal control codes, and in descriptions zero-width characters) and cuts long text (a description at 4,096 characters, an answer at 256 KB), escapes some text that imitates the gateway's own notes, and does not offer some tools whose name or schema it cannot offer safely. These measures reduce what hidden instructions can do; they do not prevent it. The gateway cannot stop instructions hidden in data. It stops their effects only through mandates, tickets and approvals. File contents and text that is encoded are not looked into.
+The gateway cannot stop instructions hidden in what a connector sends to the AI. It limits what they can cause: every action still needs a mandate and a ticket, and an approval where the mandate asks for one. Within the mandate, a hidden instruction can still steer the AI.
+
+The gateway also reduces what hidden text can do:
+
+- it removes some invisible characters (hidden tag characters, text-direction overrides, terminal control codes; in descriptions also zero-width characters);
+- it cuts long text (a description at 4,096 characters, an answer at 256 KB);
+- it escapes some text that imitates the gateway's own notes;
+- it does not offer a tool whose name or schema is over the limits (see "Connect your own system").
+
+It does not look into file contents or encoded text.
 
 ## Fail-Closed Design
 
