@@ -48,6 +48,9 @@ export function readSignedMandate(state: SharedState, id: string): SignedMandate
   const decoded = latestSigned(auth);
   const ownerDid = decoded?.payload.mandate_owners?.[0]?.did;
   if (!decoded || !ownerDid) return { refusal: 'This mandate\'s signed copy cannot be read here, so it cannot be changed.', code: 'MANDATE_NOT_READABLE' };
+  // The profile this mandate names is the one its SIGNED copy names: the cached `auth.profileId` is only what this gateway filed it under.
+  const signedProfile = decoded.payload.profile_id;
+  if (typeof signedProfile === 'string' && signedProfile !== auth.profileId) return { refusal: 'This gateway\'s copy of the mandate does not match the signed mandate, so it cannot be used. Nothing ran. Tell the person; their IT needs to look at it.', code: 'MANDATE_COPY_MISMATCH' };
   const profile = getProfile(auth.profileId);
   if (!profile) return { refusal: `This gateway does not know the area version this mandate was signed on (${auth.profileId}). Ask the person to update the gateway.`, code: 'MANDATE_NOT_READABLE' };
 

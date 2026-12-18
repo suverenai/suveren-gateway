@@ -19,7 +19,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildLaunchAgentPlist, buildMacLauncher, buildSystemdUnit, buildWindowsTaskXml, serviceOwnsInstall } from '../lib/autostart-templates.mjs';
 import { keepUsedAuthorityServer, keptAuthorityServerLine } from '../lib/as-url-migration.mjs';
 import { asInUseLine } from '../lib/as-in-use-words.mjs';
-import { describeAsUrl, testServerStartNote, readConfig, writeConfig, validateAsUrl, validateCaFile, validateAppOrigin, validateProxyUrl, validatePinTls, resolveAsUrl, resolveAsUrlWithSource, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation, resolveDeviceKeys } from '../lib/config.mjs';
+import { describeAsUrl, testServerStartNote, readConfig, writeConfig, validateAsUrl, validateCaFile, validateAppOrigin, validateProxyUrl, validatePinTls, resolveProxyUrl, resolveAsUrl, resolveAsUrlWithSource, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation, resolveDeviceKeys } from '../lib/config.mjs';
+import { applyProxyEnv } from '../lib/apply-proxy-env.mjs';
 import { unlockWith } from '../lib/unlock-words.mjs';
 import { asHostOf, asHostText } from '../lib/as-host-words.mjs';
 import { createInterface } from 'node:readline/promises';
@@ -1715,6 +1716,39 @@ async function checkManifest(args) {
 }
 
 /**
+ * `suveren-gateway verify-install [--read-only] [--hosted]` — checks this computer's Suveren setup, one item at a time
+ * (see apps/mcp-server/bin/verify-install-cli.ts). It runs as the person, never as administrator or root.
+ * Exit codes: 0 all passed, 1 something failed, 2 it could not run, 3 nothing failed but something was not checked.
+ */
+async function verifyInstall(args) {
+  const modPath = join(PKG_ROOT, 'dist', 'mcp-server', 'verify-install-cli.mjs');
+  if (!existsSync(modPath)) {
+    console.error(`verify-install is unavailable: ${modPath} not found.`);
+    console.error('This checkout has no built mcp-server bundle — install the published package, or build one first.');
+    process.exitCode = 2;
+    return;
+  }
+  // The proxy the gateway itself uses (IT policy, `config set proxy`, then the terminal), so the server calls take its road.
+  try {
+    applyProxyEnv(process.env, { proxyUrl: resolveProxyUrl(DATA_DIR), proxyLocked: isPolicyLocked('proxy'), policyNoProxy: readPolicy().policy.noProxy });
+  } catch (err) {
+    console.error(`verify-install could not read the proxy setting: ${err instanceof Error ? err.message : String(err)}`);
+    process.exitCode = 2;
+    return;
+  }
+  const mod = await import(pathToFileURL(modPath).href);
+  process.exitCode = await mod.runVerifyInstallCli(args, {
+    dataDir: DATA_DIR,
+    cpPort: Number(SUVEREN_PORT),
+    mcpPort: Number(MCP_PORT),
+    installPath: PKG_ROOT,
+    version: CLI_VERSION,
+    profilesDir: join(PKG_ROOT, 'profiles'),
+    manifestsDir: join(PKG_ROOT, 'content', 'integrations'),
+  });
+}
+
+/**
  * `suveren-gateway open` — open the UI in the default browser, on whatever
  * port is configured. The Windows Start Menu entry and the installer's
  * Finish checkbox use this (via launcher.cmd) instead of a hard-coded port.
@@ -1789,6 +1823,9 @@ Usage:
   suveren-gateway check-manifest [--as-it | --manifest-only] [<file|folder>]
                                               Check a company connector the way the gateway checks it at start
                                               (see \`suveren-gateway check-manifest --help\`)
+  suveren-gateway verify-install [--read-only] [--hosted]
+                                              Check this computer's Suveren setup, one item at a time
+                                              (see \`suveren-gateway verify-install --help\`)
   suveren-gateway reset-data [--yes]          Move this gateway's data aside and start empty (stop it first)
   suveren-gateway help                        Print this help
 
@@ -1890,6 +1927,7 @@ async function main() {
     case 'reset-data': await resetData(argv.slice(1)); break;
     case 'verify-report': await verifyReport(argv.slice(1)); break;
     case 'check-manifest': await checkManifest(argv.slice(1)); break;
+    case 'verify-install': await verifyInstall(argv.slice(1)); break;
     case 'help':
     case '--help':
     case '-h':

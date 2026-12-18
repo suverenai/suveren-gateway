@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { LoadGate, Gated, SkelLine, SkelBlock, SkelButton, SkelArea } from '@suveren/approval-card/components/LoadGate';
 import { autoTitleUnlessTyped } from '../lib/auto-title';
 import { COMMITMENT_LABEL, COMMITMENT_REVIEW, COMMITMENT_AUTOMATIC } from '@suveren/approval-card/lib/commitment-words';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { spClient } from '../lib/sp-client';
 import { computeBoundsHashBrowser } from '../lib/frame';
@@ -917,10 +917,10 @@ export function AgentReviewPage() {
         )}
 
         {chain && prepared?.blocked && prepared.blocked.code !== 'approver_identity_unconfirmed' && !phoneOffered && (
-          <p role="alert" data-testid="give-prepare-blocked" className="msg-error">{giveErrorText({ code: prepared.blocked.code })}</p>
+          <p role="alert" data-testid="give-prepare-blocked" className="msg-error">{giveErrorText({ code: prepared.blocked.code, approverNames: driver.blockedNames })}</p>
         )}
         {chain && !prepared && prepareError && <p role="alert" data-testid="give-prepare-error" className="msg-error">{prepareError}</p>}
-        {chain && !phoneOffered && !byPassword && phoneGive.s === 'offered' && (
+        {chain && !phoneOffered && !byPassword && prepared?.blocked?.code !== 'no_check_key' && phoneGive.s === 'offered' && (
           <p className="cta-helper" data-testid="give-touch-note" style={{ marginBottom: '0.5rem' }}>
             {S13.giveTouchNote.replace('{area}', profileDisplayName(authData.profileId))}
             {approverBlocked && <> <button type="button" className="info-edit" onClick={() => setPrepareTick(0)}>{S13.heldCheckAgain}</button></>}
@@ -940,6 +940,16 @@ export function AgentReviewPage() {
                 driver.resetPhone();
               }}
             />
+          </div>
+        ) : chain && prepared?.blocked?.code === 'no_check_key' ? (
+          // This computer has no key to confirm with and no phone can: no give button that cannot work, the next step instead.
+          <div className="card av3-card" style={{ position: 'relative' }}>
+            <footer className="av3-foot" data-testid="give-no-check-key">
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <button type="button" className="btn btn-ghost" onClick={() => navigate('/mandates/new/intent')}>Back</button>
+                <Link to="/settings" className="btn btn-primary btn-lg" style={{ flex: 1, textAlign: 'center' }} data-testid="give-no-check-key-settings">{S13.giveNoCheckKeyOpen}</Link>
+              </div>
+            </footer>
           </div>
         ) : chain && byPassword ? (
           <div className="card av3-card" style={{ position: 'relative' }}>

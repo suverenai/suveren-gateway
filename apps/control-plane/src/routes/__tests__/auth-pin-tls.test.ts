@@ -54,6 +54,7 @@ import { canonicalize } from '@hap/core';
 import { Vault } from '../../lib/vault';
 import { createAuthRouter } from '../auth';
 import { setInternalSecret } from '../../lib/mcp-bridge';
+import { useMcpStandIn } from './mcp-standin';
 import { readPairing, writePairing } from '../../lib/as-pairing';
 import { spkiSha256Hex } from '../../lib/as-tls-pin';
 
@@ -147,6 +148,7 @@ function startFakeHttpsAs(cert: Cert, getKeypair: () => SigningKeypair, port = 0
   });
   app.post('/api/auth/session', (req, res) => {
     sessionCalls.push({ apiKey: req.headers['x-api-key'] as string | undefined });
+    res.setHeader('Set-Cookie', 'hap-session=test; Path=/');
     res.json({ user: { id: 'u1' }, sessionExpiresAt: 1_800_000_000 });
   });
   app.use((_req, res) => res.status(404).end());
@@ -235,6 +237,8 @@ afterEach(async () => {
   if (originalExtraCa === undefined) delete process.env.NODE_EXTRA_CA_CERTS;
   else process.env.NODE_EXTRA_CA_CERTS = originalExtraCa;
 });
+
+useMcpStandIn();
 
 describe('POST /auth/login — opt-in TLS pinning (config set pin-tls on), real TLS', () => {
   it('captures the TLS pin on first sign-in, alongside the signing-key pin', async () => {

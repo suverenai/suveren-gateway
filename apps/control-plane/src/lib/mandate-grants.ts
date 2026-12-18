@@ -142,7 +142,7 @@ export interface PreparedGrant {
   /** `confirmed`: this approver is in the team's verified member list (or is this person). `name` is the label the admin signed in the list. */
   approvers: Array<{ userId: string; did: string; identityCode: string; isYou: boolean; confirmed: boolean; name?: string }>;
   chainDids: string[];
-  blocked: { code: string; message: string; approvers?: Array<{ userId: string; did: string; identityCode: string; name?: string }> } | null;
+  blocked: { code: string; message: string; approvers?: Array<{ userId: string; did: string; identityCode: string; name?: string }>; approverIds?: string[] } | null;
   /** The person's phone (another active device with a check key) can give this mandate instead: `/give-on-phone`. */
   onPhone: boolean;
 }
@@ -520,7 +520,7 @@ export class MandateGrants {
         onPhone: onPhone && (blocked === null || blocked.code === 'no_check_key'),
       };
     } catch (e) {
-      if (e instanceof GrantRefusal) return empty({ code: e.code, message: e.message, ...(Array.isArray(e.extra.approvers) ? { approvers: e.extra.approvers as never } : {}) });
+      if (e instanceof GrantRefusal) return empty({ code: e.code, message: e.message, ...(Array.isArray(e.extra.approvers) ? { approvers: e.extra.approvers as never } : {}), ...(Array.isArray(e.extra.approverIds) ? { approverIds: e.extra.approverIds.filter((x): x is string => typeof x === 'string') } : {}) });
       throw e;
     }
   }

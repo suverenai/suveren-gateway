@@ -36,6 +36,7 @@ import { IdentityResetAlarm } from '../lib/identity-reset-alarm';
 import { eventBus } from '../lib/event-bus';
 import { DeviceDecisions, type DecisionRoute, type DecisionKind, type ProposalFacts } from '../lib/device-decision';
 import { createDeviceDecisionRouter } from './device-decision';
+import { ApproveChecks } from '../lib/approve-check';
 import { DevicePinStore } from '../lib/device-pin-store';
 import { createInternalDeviceRouter } from './internal-device';
 import { isBearerCredential } from '../lib/as-credential';
@@ -97,6 +98,8 @@ export interface DeviceSetupOptions {
   decision?: {
     facts: (p: { proposalId: string; authorizationId: string; tool: string; reportedActionType?: string; approverDid?: string }) => Promise<ProposalFacts>;
     onDecided?: (route: DecisionRoute, kind: DecisionKind) => void;
+    /** The signed mandate's profile id (see DeviceDecisionDeps.signedProfileId). */
+    signedProfileId?: (authorizationId: string) => Promise<string | null>;
   };
 }
 
@@ -299,16 +302,24 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
       },
     }, () => o.vault.hasPassword(), () => device.grants.giveWay()));
     if (o.device?.decision) {
+      // B3: approving needs this computer's device check (a touch, or the unlock password where there is no Touch ID). Without a
+      // helper there is no check key, so no approval is signed on this computer (the phone approves).
+      const approveChecks = checks && o.platform
+        ? new ApproveChecks({ checks, checkStore: o.platform.checkStore, way: () => device!.grants.giveWay(), hasChain: () => device!.store.exists(), now: o.device.now })
+        : undefined;
+      if (approveChecks) o.vault.onLocked(() => approveChecks.clear());
       decisions = new DeviceDecisions({
         vault: o.vault, store: device.store, client: device.client,
-        facts: o.device.decision.facts, onDecided: o.device.decision.onDecided,
+        facts: o.device.decision.facts, onDecided: o.device.decision.onDecided, signedProfileId: o.device.decision.signedProfileId,
         now: o.device.now,
+        ...(approveChecks ? { approveChecks } : {}),
       });
       app.use('/device-decision', json, createDeviceDecisionRouter({
         vault: o.vault,
         pageSession: o.pageSession,
         store: device.store,
         decisions,
+        ...(approveChecks ? { approveChecks } : {}),
       }));
     }
   }

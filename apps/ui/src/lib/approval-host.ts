@@ -13,6 +13,7 @@ import { useSimulationMode } from '../hooks/useSimulationMode';
 import { useDeviceChain } from './use-device-chain';
 import { useCardMandateGive } from './card-give';
 import { useCardChangeGive } from './card-change-give';
+import { useCardApproveGate } from './card-approve';
 import { gatewayPages } from './page-host';
 
 function HostLink(props: { to: string; className?: string; children?: ReactNode }) {
@@ -57,6 +58,8 @@ configureApprovalHost({
     const change = useCardChangeGive(proposal, isChange ? args : null, o);
     return isChange ? change : create;
   },
+  // The device check an approval needs on a gateway with a device chain (B3); null elsewhere, the card is then as it was.
+  useApproveGate: useCardApproveGate,
   useOpenMandateScreen() {
     const navigate = useNavigate();
     return (handoff) => {

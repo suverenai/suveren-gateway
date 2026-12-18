@@ -26,6 +26,7 @@ const ALLOWED: Record<string, string> = {
   'mcp-server/src/lib/cp-notify.ts': 'calls only the control plane on this computer (checked below)',
   'mcp-server/src/lib/cp-content-client.ts': 'calls only the control plane on this computer (checked below)',
   'mcp-server/src/lib/cp-mandate.ts': 'calls only the control plane on this computer (checked below)',
+  'mcp-server/bin/verify-install-cli.ts': 'the Authority Server calls take the proxy road through its own dispatcher (selectProxyUrl); every other call is to this computer',
   'mcp-server/src/lib/device-decisions.ts': 'calls only the control plane on this computer (checked below)',
 };
 

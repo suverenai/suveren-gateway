@@ -104,6 +104,8 @@ export async function unconfigureSession(reason?: McpSessionReason): Promise<voi
     method: 'POST',
     headers: internalHeaders(),
     body: JSON.stringify({ reason }),
+    // A hanging MCP server must not hold a sign-in answer or a logout.
+    signal: AbortSignal.timeout(5_000),
   });
   if (!res.ok) {
     throw new Error(`MCP clear-session failed: ${res.status}`);
