@@ -12,8 +12,8 @@ You write them once per computer, and the gateway reads them every time it start
 ## Where the settings go
 
 Each system has one fixed place.
-The gateway does not check who owns that place.
-So set it up yourself: only administrators may change the settings, and every user must be able to read them.
+For ConnectorsDir and ConnectorFingerprints, the gateway checks that only IT can change the policy file.
+Set it up yourself: only administrators may change the settings, and every user must be able to read them.
 If a user cannot read them, the gateway does not start.
 
 ### Windows

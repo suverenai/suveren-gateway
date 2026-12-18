@@ -214,7 +214,8 @@ describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
 
   it('a long error text from the owner check is cut once, at a word, with no bracket missing', () => {
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-    const path = policyFile({ Team: 't1' });
+    // ConnectorsDir set: only then is the owner check run (a file without either connector key is read as it is).
+    const path = policyFile({ Team: 't1', ConnectorsDir: '/x' });
     m._setPolicyFileTrustForTests(() => { throw new Error('word '.repeat(80)); });
     const read = withPlatform('win32', () => m._readSystemPolicyFileForTests(path));
     expect(read.untrustedReason).toMatch(/^it could not be checked \(word( word)*…\)$/);
@@ -254,8 +255,20 @@ describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
     expect(merged.ConnectorFingerprints).toBeUndefined();
   });
 
+  it('a file that sets neither ConnectorsDir nor ConnectorFingerprints is read with no owner check (no PowerShell at start)', () => {
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const path = policyFile({ Team: 't1', AsUrl: 'https://as.example.com' });
+    const check = vi.fn(() => 'not owned');
+    m._setPolicyFileTrustForTests(check);
+    const read = withPlatform('win32', () => m._readSystemPolicyFileForTests(path));
+    expect(check).not.toHaveBeenCalled();
+    expect(read.untrustedReason).toBeUndefined();
+    expect(read.values.Team).toBe('t1');
+    expect(err).not.toHaveBeenCalled();
+  });
+
   it('a link or junction in place of the policy file or its folder is untrusted', () => {
-    const real = policyFile({ Team: 't1' });
+    const real = policyFile({ Team: 't1', ConnectorsDir: '/x' });
     const linkDir = mkdtempSync(join(tmpdir(), 'policy-link-'));
     dirs.push(linkDir);
     expect(m.policyFileLinkReason(real)).toBeNull();
