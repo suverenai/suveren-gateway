@@ -1,11 +1,12 @@
 /**
- * DRAFT: every line a person (IT, or the owner reading the connectors page) can read about program fingerprints and
- * the shipped-file check. The owner decides the wording in one round; nothing else in the code builds these sentences.
+ * Every line a person (IT, or the owner reading the connectors page) can read about program fingerprints and the
+ * shipped-file check; nothing else in the code builds these sentences. The owner's decided wording (text round 0.57,
+ * 2026-12-18), except the lines marked DRAFT, which the owner still decides.
  * (Two more DRAFT lines sit in policy.ts and its mirrors, which cannot import from here: the "is ignored. Only
  * machine-wide policy ..." line and the parse errors of parseConnectorFingerprints.)
  */
 
-/** The limit, in one sentence. Used in the module header of company-connectors.ts and the IT guide. */
+/** DRAFT. The limit, in one sentence. Used in the module header of company-connectors.ts and the IT guide. */
 export const LIMIT_TEXT =
   'The fingerprint notices when a file in the connector\'s folder differs from what IT recorded. ' +
   'It does not stop someone who can also change IT\'s record, and it does not cover the program that runs the script, the gateway itself, ' +
@@ -18,11 +19,12 @@ export const NO_FINGERPRINT_RECORDED = (id: string): string =>
   `IT's policy records no fingerprint for ${id}. Run check-manifest and record it.`;
 
 export const FINGERPRINT_DIFFERS = (): string =>
-  'the program in this folder is not the one IT recorded: its fingerprint differs from the one in IT\'s policy. Run check-manifest, and record the new value if the change is intended.';
+  'its files are not the ones IT recorded. Run check-manifest; if the change is intended, record the new value.';
 
 export const FINGERPRINT_POLICY_UNUSABLE = (why: string): string =>
   `IT's ConnectorFingerprints setting cannot be used (${why}). Every company connector stays refused until it is corrected.`;
 
+/** DRAFT. */
 export const FINGERPRINT_NAME_NOT_AN_ID =
   'the folder name is not a connector id (2 to 40 lowercase letters, digits or dashes, starting with a letter), so it is left out of the value. Rename the folder';
 
