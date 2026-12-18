@@ -50,7 +50,8 @@
  * `apps/control-plane/src/lib/policy.ts`. Keep all three in step.
  */
 
-import { closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync, type Stats } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { dirname, isAbsolute, resolve } from 'node:path';
 
 import { spawnSync } from 'node:child_process';
@@ -607,28 +608,64 @@ function windowsPolicyFileUntrustedReason(path: string): string | null {
   }
   if (!policyFileOwnerIsTrusted(lines[0])) return 'the file is not owned by Administrators or SYSTEM, so a person using this computer could have made it';
   if (!policyFileOwnerIsTrusted(lines[1])) return `its folder ${dir} is not owned by Administrators or SYSTEM`;
-  try { closeSync(openSync(path, 'r+')); return 'the user running the gateway can change the file'; } catch { /* cannot write: good */ }
-  const probe = `${dir}\\.suveren-write-probe-${process.pid}-${Date.now()}`;
-  try { writeFileSync(probe, '', { flag: 'wx' }); try { unlinkSync(probe); } catch { /* stray empty file */ } return `the user running the gateway can create files in ${dir}`; } catch { /* cannot create: good */ }
+  if (canOpenForWriteSync(path)) return 'the user running the gateway can change the file';
+  if (canCreateInSync(dir, '\\')) return `the user running the gateway can create files in ${dir}`;
   return null;
 }
 
+/** Only these errors mean the system refused a write attempt. Any other error (the name is taken, the disk is full, the file is gone) proves nothing about the rights, so it counts as "not protected". */
+const WRITE_REFUSED_CODES = new Set(['EACCES', 'EPERM', 'EROFS']);
+export function writeAttemptRefused(err: unknown): boolean {
+  return WRITE_REFUSED_CODES.has(String((err as { code?: unknown } | null)?.code ?? ''));
+}
+
+/** A real attempt to open `path` for writing, without changing it. True unless the system refused (see writeAttemptRefused). */
+function canOpenForWriteSync(path: string): boolean {
+  try { closeSync(openSync(path, 'r+')); return true; } catch (err) { return !writeAttemptRefused(err); }
+}
+
+/** A real attempt to create a file in `dir` (random name), removed again. True unless the system refused (see writeAttemptRefused). */
+function canCreateInSync(dir: string, sep = '/'): boolean {
+  const probe = `${dir}${sep}.suveren-write-probe-${randomBytes(6).toString('hex')}`;
+  try { writeFileSync(probe, '', { flag: 'wx' }); } catch (err) { return !writeAttemptRefused(err); }
+  try { unlinkSync(probe); } catch { /* a stray empty file: the folder is refused anyway */ }
+  return true;
+}
+
+/** Test-only knobs for the macOS/Linux check: who counts as root, who this process is, where the walk up stops. */
+export type PosixPolicyCheckOptions = { trustedUid?: number; euid?: number; stopAt?: string };
+
 /**
- * macOS and Linux. Why the policy file cannot count as IT's, or null when it can. Its place (/etc/suveren, /Library/Application
- * Support/Suveren) is root's, but IT may have left the file or its folder to a person's account. The file counts only if it
- * AND its folder are owned by root and this user cannot change either: real attempts to open the file for writing and to
- * create a file in its folder. A gateway that runs as root can change both, so there the file never names or vouches for a
- * connector program (a company connector is refused under root anyway).
+ * macOS and Linux. Why the policy file cannot count as IT's, or null when it can. `fileStat` is the stat of the handle the
+ * content is read from. Its place (/etc/suveren, /Library/Application Support/Suveren) is root's, but IT may have left the
+ * file or a folder on the way to a person's account. The file counts only if: root owns it and its folder; neither lets
+ * group or others write (mode & 0o022); every folder above up to / is root's and not group- or other-writable (the same rule as
+ * the connector folder check, written here because that one is async and this module has no dependency on it); and, for
+ * a user who is not root, real attempts to open the file for writing and to create a file in its folder fail with a
+ * refusal (EACCES, EPERM, EROFS; any other error means not protected). Run as root those attempts always work, so root
+ * decides by owner, mode and folders alone and makes no write attempt.
  */
-function posixPolicyFileUntrustedReason(path: string): string | null {
+function posixPolicyFileUntrustedReason(path: string, fileStat: Stats, opts: PosixPolicyCheckOptions = {}): string | null {
+  const trustedUid = opts.trustedUid ?? 0;
+  const euid = opts.euid ?? (typeof process.geteuid === 'function' ? process.geteuid() : -1);
   const dir = dirname(path);
-  if (statSync(path).uid !== 0) return 'the file is not owned by root, so a person using this computer could have made it';
-  if (statSync(dir).uid !== 0) return `its folder ${dir} is not owned by root`;
-  try { closeSync(openSync(path, 'r+')); return 'the user running the gateway can change the file'; } catch { /* cannot write: good */ }
-  const probe = `${dir}/.suveren-write-probe-${process.pid}-${Date.now()}`;
-  try { writeFileSync(probe, '', { flag: 'wx' }); try { unlinkSync(probe); } catch { /* stray empty file */ } return `the user running the gateway can create files in ${dir}`; } catch { /* cannot create: good */ }
+  if (!fileStat.isFile()) return 'it is not a plain file';
+  if (fileStat.uid !== trustedUid) return 'the file is not owned by root, so a person using this computer could have made it';
+  if (fileStat.mode & 0o022) return 'group or others can write to the file';
+  const realDir = realpathSync(dir);
+  for (let p = realDir; ; p = dirname(p)) {
+    const st = statSync(p);
+    if (st.uid !== trustedUid) return p === realDir ? `its folder ${dir} is not owned by root` : `the folder ${p} above it is not owned by root`;
+    if (st.mode & 0o022) return p === realDir ? `group or others can create files in its folder ${dir}` : `group or others can change the folder ${p} above it`;
+    if (dirname(p) === p || (opts.stopAt !== undefined && p === opts.stopAt)) break;
+  }
+  if (euid !== 0) {
+    if (canOpenForWriteSync(path)) return 'the user running the gateway can change the file';
+    if (canCreateInSync(dir)) return `the user running the gateway can create files in ${dir}`;
+  }
   return null;
 }
+export const _posixPolicyFileUntrustedReasonForTests = posixPolicyFileUntrustedReason;
 
 let policyFileTrustForTests: ((path: string) => string | null) | null = null;
 /** Test-only: replace the owner/ACL check of the policy file (Windows, or with anyPlatform every system). */
@@ -656,18 +693,54 @@ export function policyFileLinkReason(path: string): string | null {
  * (`_setPolicyFileTrustForTests`), except on Windows.
  */
 function readSystemPolicyFile(path: string): SourceRead {
-  if ((process.platform === 'win32' || policyFileCheckAnyPlatform || !systemLocationsForTests?.file) && existsSync(path)) {
-    // A check that cannot be made (PowerShell blocked, a timeout) is "not known to be protected", never a stop: 0.56.0 started here.
-    let reason: string | null;
-    try { reason = policyFileLinkReason(path) ?? (policyFileTrustForTests ?? (process.platform === 'win32' ? windowsPolicyFileUntrustedReason : posixPolicyFileUntrustedReason))(path); }
-    catch (err) { reason = `who owns it could not be read (${err instanceof Error ? err.message.slice(0, 200) : String(err)})`; }
-    if (reason) {
-      // DRAFT text (the owner decides the wording).
-      process.stderr.write(`Suveren gateway: WARNING: the policy file ${path} is not protected like IT's own file (${reason}). Its settings are used as before, but ConnectorsDir and ConnectorFingerprints in it are ignored. To use them, let only ${process.platform === 'win32' ? 'Administrators' : 'root'} change the file and its folder.\n`);
-      return { ...readPolicyFileAt(path), untrustedReason: reason };
-    }
+  if (!(process.platform === 'win32' || policyFileCheckAnyPlatform || !systemLocationsForTests?.file)) return readPolicyFileAt(path);
+  if (process.platform !== 'win32') return readCheckedPosixPolicyFile(path);
+  if (!existsSync(path)) return readPolicyFileAt(path);
+  // A check that cannot be made (PowerShell blocked, a timeout) is "not known to be protected", never a stop: 0.56.0 started here.
+  let reason: string | null;
+  try { reason = policyFileLinkReason(path) ?? (policyFileTrustForTests ?? windowsPolicyFileUntrustedReason)(path); }
+  catch (err) { reason = `who owns it could not be read (${err instanceof Error ? err.message.slice(0, 200) : String(err)})`; }
+  return untrustedOrPlain(path, reason, () => readPolicyFileAt(path));
+}
+
+/** The warning and the result for a policy file that is not protected (reason set), or the plain read when it is (null). */
+function untrustedOrPlain(path: string, reason: string | null, read: () => SourceRead): SourceRead {
+  if (!reason) return read();
+  // DRAFT text (the owner decides the wording).
+  process.stderr.write(`Suveren gateway: WARNING: the policy file ${path} is not protected like IT's own file (${reason}). Its settings are used as before, but ConnectorsDir and ConnectorFingerprints in it are ignored. To use them, let only ${process.platform === 'win32' ? 'Administrators' : 'root'} change the file and its folder.\n`);
+  return { ...read(), untrustedReason: reason };
+}
+
+/**
+ * macOS and Linux: the file is opened ONCE (not following a link where the system can refuse that), the owner and mode are read
+ * from that handle, and the content is read from the same handle. So what is checked is what is read, and "no file" and
+ * "checked" cannot disagree.
+ */
+function readCheckedPosixPolicyFile(path: string): SourceRead {
+  const source = `the policy file (${path})`;
+  const codeOf = (err: unknown) => (err as NodeJS.ErrnoException)?.code;
+  const couldNotCheck = (err: unknown) => new Error(`Could not check ${source} (${err instanceof Error ? err.message : String(err)}), so IT's settings cannot be checked. The gateway stops here rather than run without them.`);
+  let linkReason: string | null = null;
+  let fd: number;
+  try { fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)); }
+  catch (err) {
+    if (codeOf(err) === 'ENOENT') return { values: {}, source, present: false };
+    if (codeOf(err) !== 'ELOOP' && codeOf(err) !== 'EMLINK') throw couldNotCheck(err);
+    // A link in place of the file: it is read (as 0.56.0 did) but never counts as IT's.
+    linkReason = `${path} is a link or junction`;
+    try { fd = openSync(path, 'r'); }
+    catch (err2) { if (codeOf(err2) === 'ENOENT') return { values: {}, source, present: false }; throw couldNotCheck(err2); }
   }
-  return readPolicyFileAt(path);
+  try {
+    let reason: string | null;
+    try { reason = linkReason ?? policyFileLinkReason(path) ?? (policyFileTrustForTests ? policyFileTrustForTests(path) : posixPolicyFileUntrustedReason(path, fstatSync(fd))); }
+    catch (err) { reason = `who owns it could not be read (${err instanceof Error ? err.message.slice(0, 200) : String(err)})`; }
+    let text: string;
+    try { text = readFileSync(fd, 'utf8'); } catch (err) { throw new Error(`Could not parse policy file ${path}: ${err instanceof Error ? err.message : String(err)}`); }
+    return untrustedOrPlain(path, reason, () => policyValuesFromText(text, path, source));
+  } finally {
+    closeSync(fd);
+  }
 }
 export const _readSystemPolicyFileForTests = readSystemPolicyFile;
 
@@ -683,9 +756,16 @@ function readPolicyFileAt(path: string): SourceRead {
     if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return { values: {}, source, present: false };
     throw new Error(`Could not check ${source} (${err instanceof Error ? err.message : String(err)}), so IT's settings cannot be checked. The gateway stops here rather than run without them.`);
   }
+  let text: string;
+  try { text = readFileSync(path, 'utf8'); } catch (err) { throw new Error(`Could not parse policy file ${path}: ${err instanceof Error ? err.message : String(err)}`); }
+  return policyValuesFromText(text, path, source);
+}
+
+/** The settings in a policy file's text. Throws when it is not valid JSON. */
+function policyValuesFromText(text: string, path: string, source: string): SourceRead {
   let data: Record<string, unknown>;
   try {
-    data = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+    data = JSON.parse(text) as Record<string, unknown>;
   } catch (err) {
     throw new Error(`Could not parse policy file ${path}: ${err instanceof Error ? err.message : String(err)}`);
   }
