@@ -16,7 +16,8 @@ import { z } from 'zod';
 import { SharedState } from './lib/shared-state';
 import { attachmentLine, attachmentSources, type GuideManifest } from './lib/guidance';
 import { toolNameOf } from './lib/guidance-runtime';
-import { getAllManifests } from './lib/manifest-loader';
+import { getAllManifests, getManifest } from './lib/manifest-loader';
+import { limitConnectorResult, sanitizeSchema, refuseTool, resultLimitFor, CONNECTOR_RESULT_MAX_BYTES, type LimitableResult } from './lib/connector-limits';
 import { isSimulationMode } from './lib/simulation-mode';
 import { buildMandateBrief } from './lib/mandate-brief';
 import { listAuthorizationsHandler } from './tools/authorizations';
@@ -213,6 +214,24 @@ export function createMcpServer(
     return buildProxiedToolDescription(tool, extra);
   }
 
+  /**
+   * Clean and cap what a connector's answer carries to the AI. Runs on the finished
+   * answer, after the gateway has read it itself (age check, created ids, previews), and
+   * BEFORE `withNotes`, so the gateway's own notes are never cut. A tool that returns files
+   * declares its own limit in its manifest (`maxResultBytes`); that replaces the text limit.
+   * Never turns an answer into an error: a write that already ran stays a success.
+   */
+  function limitedResultHandler(tool: DiscoveredTool, handler: (...a: any[]) => unknown) {
+    const overrides = getManifest(tool.integrationId)?.toolGating?.overrides as Record<string, { maxResultBytes?: unknown } | null> | undefined;
+    const declared = overrides?.[tool.originalName]?.maxResultBytes;
+    const maxBytes = resultLimitFor(declared);
+    const ran = !!tool.gating && tool.gating.category !== 'read';
+    return async (...a: unknown[]) => {
+      const out = await handler(...a);
+      return limitConnectorResult(out as LimitableResult, { maxBytes, ran, declared: maxBytes > CONNECTOR_RESULT_MAX_BYTES });
+    };
+  }
+
   function registerProxiedTools() {
     if (!integrationManager) {
       console.error('[MCP] registerProxiedTools: no integrationManager');
@@ -240,6 +259,18 @@ export function createMcpServer(
       // the MCP server at all, so `tools/list` never names them and `tools/call`
       // answers "not found" exactly as it would for a name that never existed.
       if (tool.internal) continue;
+      // A connector's tool whose name or schema the AI services or the gateway cannot take
+      // safely is not offered (connector-limits.ts `refuseTool`). Built-ins are the gateway's own.
+      if (!integrationManager.isBuiltin?.(tool.integrationId)) {
+        const why = refuseTool(tool);
+        if (why) {
+          console.error(`[MCP] Not offering ${tool.integrationId} tool: ${why}`);
+          proxiedTools.get(tool.namespacedName)?.registered.remove();
+          proxiedTools.delete(tool.namespacedName);
+          callable.delete(tool.namespacedName);
+          continue;
+        }
+      }
       // Same name but a different DiscoveredTool object means the integration
       // restarted — possibly with different gating. The registered handler
       // closed over the OLD tool (and its gating), so it must be replaced;
@@ -294,7 +325,7 @@ export function createMcpServer(
       // one such as gmail threadId/bcc, or an unknown one) must reach the gate and be REFUSED
       // openly. A plain shape let the SDK strip it silently, so the call ran without it and the
       // AI was never told (2026-11-07, Rehearsal A16 on the real Gmail test account).
-      const zodShape = z.object(jsonSchemaToZodShape(tool.inputSchema)).passthrough();
+      const zodShape = z.object(jsonSchemaToZodShape(integrationManager?.isBuiltin?.(tool.integrationId) ? tool.inputSchema : sanitizeSchema(tool.inputSchema))).passthrough();
       const description = describeProxied(tool);
 
       try {
@@ -316,7 +347,7 @@ export function createMcpServer(
             ? handler
             : integrationManager?.isBuiltin?.(tool.integrationId)
               ? changeNotice.wrap(handler as (...args: unknown[]) => unknown)
-              : withNotes(handler)) as Parameters<typeof server.registerTool>[2],
+              : withNotes(limitedResultHandler(tool, handler as (...a: any[]) => unknown) as typeof handler)) as Parameters<typeof server.registerTool>[2],
         );
         proxiedTools.set(tool.namespacedName, { tool, registered, description });
         callable.set(tool.namespacedName, registered);

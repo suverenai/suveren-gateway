@@ -411,7 +411,8 @@
       "export_crm": {
         "category": "read",
         "boundField": "export_access",
-        "requiredValue": "allowed"
+        "requiredValue": "allowed",
+        "maxResultBytes": 8000000
       },
       "load_simulation": {
         "executionMapping": {},

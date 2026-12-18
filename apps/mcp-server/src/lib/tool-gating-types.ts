@@ -392,6 +392,13 @@ export interface ProfileToolGatingEntry {
    */
   maxAttachmentBytes?: number;
   /**
+   * For a tool that hands the AI file bytes (an attachment read, an export): the
+   * most its answer may weigh in bytes, replacing the gateway's 256 KB text limit
+   * (connector-limits.ts). Smaller than the text limit has no effect. The file's own
+   * limit still applies where it is declared.
+   */
+  maxResultBytes?: number;
+  /**
    * Names THIS tool's own text argument(s) eligible for `{{placeholder}}`
    * substitution via a sibling `insert` argument (insert-values.ts) — e.g.
    * `["body"]`. A placeholder in a listed field with no matching `insert`
