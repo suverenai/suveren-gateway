@@ -336,7 +336,7 @@ describe('who owns the folder', () => {
     expect(await rootFolderReason(root)).toBe('the owner of the files could not be read (test)');
     expect((await check(root, true)).folderReason).toMatch(/could not be read/);
   });
-  it.skipIf(!POSIX_USER)('files the operating system adds are left out of the fingerprint but stay in the owner check', async () => {
+  it.skipIf(!POSIX_USER)('files the operating system adds stay in the owner check', async () => {
     const { root } = company();
     const folder = join(root, 'acme-notes');
     mkdirSync(join(folder, '__MACOSX'));

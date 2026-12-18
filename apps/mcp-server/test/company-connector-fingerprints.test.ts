@@ -152,17 +152,26 @@ describe.skipIf(!POSIX_USER)('the fingerprint is checked again before every star
 });
 
 describe('files the operating system adds', () => {
-  it('.DS_Store, Thumbs.db, desktop.ini and __MACOSX neither change the fingerprint nor refuse the folder', async () => {
+  it('.DS_Store, Thumbs.db and desktop.ini neither change the fingerprint nor refuse the folder', async () => {
     const { root, folders } = company();
     const folder = folders['acme-notes'];
     const before = await fp(folder);
     writeFileSync(join(folder, '.DS_Store'), 'x');
     writeFileSync(join(folder, 'Thumbs.db'), 'x');
-    mkdirSync(join(folder, '__MACOSX'));
-    writeFileSync(join(folder, '__MACOSX', '._server.mjs'), 'x');
     expect(await fp(folder)).toBe(before);
     const r = await load(root, `acme-notes=${before}`);
     expect(r.loaded).toEqual(['acme-notes']);
+  });
+
+  it('an entry named __MACOSX refuses the connector, with a reason that says to remove it', async () => {
+    const { root, folders } = company();
+    const folder = folders['acme-notes'];
+    const before = await fp(folder);
+    mkdirSync(join(folder, '__MACOSX'));
+    writeFileSync(join(folder, '__MACOSX', '._server.mjs'), 'x');
+    const r = await load(root, `acme-notes=${before}`);
+    expect(r.loaded).toEqual([]);
+    expect(JSON.stringify(r)).toMatch(/__MACOSX.*Remove it/);
   });
 });
 

@@ -39,8 +39,11 @@ A name that is not in Unicode normal form C, two names that differ only in lette
 Windows device name (CON, NUL, COM1 ...), a link with an absolute or backslash target, and any file that is not a plain file,
 folder or link. The folder is refused with the name in the sentence, so two computers never silently disagree.
 
-Left out of the fingerprint, and never refused: plain files named `.DS_Store`, `Thumbs.db` and `desktop.ini` (a folder with such a name counts), and any folder named
-`__MACOSX` (at any depth). The operating system adds them and nothing loads them as code.
+Left out of the fingerprint, and never refused: plain files named `.DS_Store`, `Thumbs.db` and `desktop.ini` (a folder with such a name counts). The operating system adds them and nothing loads them as code.
+
+Refused: anything named `__MACOSX` (a folder, a file or a link, at any depth). A zip tool on a Mac adds one when it unpacks. A program
+that loads what it finds in a folder would load it, and the fingerprint would not cover it, so remove it before you record the
+value.
 
 ## What the folder must not hold
 
