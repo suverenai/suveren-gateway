@@ -152,13 +152,28 @@ export class AttestationCache {
   private withheld = new Map<string, { code: string; text: string; profileId?: string; ownerDid?: string; mandateId?: string }>();
 
   /**
-   * With a gate set, an entry is only as old as its last successful check. Rechecked every GRANT_RECHECK_MS (the owner's revoke,
+   * An entry is only as old as its last successful check. Rechecked every GRANT_RECHECK_MS (the owner's revoke,
    * a newer version, a rolled back chain reach this gateway within about that time) and dropped from every read once GRANT_MAX_AGE_MS
    * passed without one (the Authority Server unreachable: nothing could be ticketed then anyway). Five minutes: a revocation is not
    * faster than a person's next request, and the check costs two calls per mandate; fifteen: three missed rechecks.
    */
   static readonly GRANT_RECHECK_MS = 5 * 60_000;
   static readonly GRANT_MAX_AGE_MS = 15 * 60_000;
+  /**
+   * Test hook: SUVEREN_GRANT_RECHECK_MS may only SHORTEN the interval (never below 1 s); a larger or invalid value is
+   * ignored, so the five-minute limit cannot be lengthened from the environment.
+   */
+  static recheckIntervalMs(env: NodeJS.ProcessEnv = process.env): number {
+    return AttestationCache.shortenOnly(env.SUVEREN_GRANT_RECHECK_MS, AttestationCache.GRANT_RECHECK_MS);
+  }
+  /** Test hook, same rule: SUVEREN_GRANT_MAX_AGE_MS may only shorten the 15 minutes (never below 1 s). */
+  static maxAgeMs(env: NodeJS.ProcessEnv = process.env): number {
+    return AttestationCache.shortenOnly(env.SUVEREN_GRANT_MAX_AGE_MS, AttestationCache.GRANT_MAX_AGE_MS);
+  }
+  private static shortenOnly(raw: string | undefined, dflt: number): number {
+    const n = Number(raw);
+    return raw !== undefined && Number.isFinite(n) && n >= 1000 && n < dflt ? Math.floor(n) : dflt;
+  }
   private verifiedAt = new Map<string, number>();
   private recheckTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -167,14 +182,15 @@ export class AttestationCache {
   }
 
   private stale(id: string): boolean {
-    if (!this.grantGate) return false;
+    // Device keys on or off: an entry the Authority Server has not confirmed for 15 minutes is not honoured (memory only).
     const at = this.verifiedAt.get(id);
-    return at === undefined || Date.now() - at > AttestationCache.GRANT_MAX_AGE_MS;
+    return at === undefined || Date.now() - at > AttestationCache.maxAgeMs();
   }
 
   /** Re-run the gate over every cached authorization (what the timer does). A refusal drops the entry; an error leaves it until it is stale. */
   async recheckAll(): Promise<void> {
-    if (!this.grantGate) return;
+    // Without a gate (device keys off) the re-check still runs: the Authority Server's answer drops an ended mandate
+    // (revoked) here too. A failed check keeps the entry until it is not confirmed for GRANT_MAX_AGE_MS (then it is hidden, not deleted).
     // Held-back mandates too: a refusal drops the entry from `authorizations`, so without them here a mandate that was held back and
     // then ended (revoked or replaced) would stay on the page's held-back list until the gateway restarts.
     for (const id of new Set([...this.authorizations.keys(), ...this.withheld.keys()])) {
@@ -183,8 +199,8 @@ export class AttestationCache {
   }
 
   startGrantRecheck(): void {
-    if (this.recheckTimer || !this.grantGate) return;
-    this.recheckTimer = setInterval(() => { void this.recheckAll(); }, AttestationCache.GRANT_RECHECK_MS);
+    if (this.recheckTimer) return;
+    this.recheckTimer = setInterval(() => { void this.recheckAll(); }, AttestationCache.recheckIntervalMs());
     this.recheckTimer.unref?.();
   }
 
@@ -397,10 +413,8 @@ export class AttestationCache {
       return null;
     }
 
-    if (this.stale(path)) {
-      this.authorizations.delete(path);
-      return null;
-    }
+    // Not confirmed for too long: not honoured, but kept in memory so the next successful re-check brings it back.
+    if (this.stale(path)) return null;
 
     // Check if all attestations have expired
     const now = Math.floor(Date.now() / 1000);
@@ -603,7 +617,8 @@ export class AttestationCache {
         this.authorizations.delete(path);
         continue;
       }
-      if (this.stale(path) || this.isReplaced(auth.authorizationId)) {
+      if (this.stale(path)) continue; // hidden until a re-check confirms it again (see above)
+      if (this.isReplaced(auth.authorizationId)) {
         this.authorizations.delete(path);
         continue;
       }
