@@ -34,6 +34,23 @@ describe('the server proves it holds the key the phone pinned', () => {
     expect(await proveAsKey(as, as.keyHex, as.now)).toEqual({ ok: false, code: 'as_unreachable' });
   });
 
+  it('a server that says "too many tries" (429) is busy, not unreachable; a 500 is still unreachable', async () => {
+    const as = await FakeAs.create();
+    const original = as.call.bind(as);
+    let status = 429;
+    as.call = (async (m, p, o) => (p === '/api/as/challenge' ? { status, body: { error: 'too many tries' } } : original(m, p, o))) as FakeAs['call'];
+    expect(await proveAsKey(as, as.keyHex, as.now)).toEqual({ ok: false, code: 'as_busy' });
+    status = 503;
+    expect(await proveAsKey(as, as.keyHex, as.now)).toEqual({ ok: false, code: 'as_unreachable' });
+  });
+
+  it('learning the key: a 429 on the key read is busy as well', async () => {
+    const as = await FakeAs.create();
+    const original = as.call.bind(as);
+    as.call = (async (m, p, o) => (p === '/api/as/pubkey' ? { status: 429, body: { error: 'too many tries' } } : original(m, p, o))) as FakeAs['call'];
+    expect(await learnAsKey(as, as.now)).toEqual({ ok: false, code: 'as_busy' });
+  });
+
   it('the first registration learns the key the server names, and only if it proves it holds it', async () => {
     const as = await FakeAs.create();
     expect(await learnAsKey(as, as.now)).toEqual({ ok: true, keyHex: as.keyHex });
