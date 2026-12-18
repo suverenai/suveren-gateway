@@ -216,10 +216,27 @@ describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
     expect(() => withPlatform('win32', () => m._readSystemPolicyFileForTests(path))).toThrow(/Could not parse policy file/);
   });
 
-  it('is not checked off Windows (root owns it there by the file system, and the existing rules apply)', () => {
-    const path = policyFile({ Team: 't1' });
-    m._setPolicyFileTrustForTests(() => { throw new Error('must not run'); });
-    expect(withPlatform('linux', () => m._readSystemPolicyFileForTests(path)).values.Team).toBe('t1');
+  // macOS and Linux: the place is root's, but the file can still be the person's (IT copied it in with `sudo mv`, which keeps
+  // the owner). The real check runs here, on the test's own file, which this user owns.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('off Windows a file owned by the gateway\'s user is unprotected: the keys 0.56.0 honoured, never ConnectorsDir or ConnectorFingerprints; it warns', () => {
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const path = policyFile({ Team: 't1', ConnectorsDir: '/x', ConnectorFingerprints: `a-b=${FP_A}` });
+    const read = m._readSystemPolicyFileForTests(path);
+    expect(read.present).toBe(true);
+    expect(read.untrustedReason).toMatch(/not owned by root/);
+    expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/WARNING: the policy file .* let only root change the file/);
+    const merged = m._mergeBySourceForTests([read]).merged;
+    expect(merged.Team).toBe('t1');
+    expect(merged.ConnectorsDir).toBeUndefined();
+    expect(merged.ConnectorFingerprints).toBeUndefined();
+  });
+
+  it('off Windows the replaceable check is the one used, so a protected file still names the connectors', () => {
+    const path = policyFile({ Team: 't1', ConnectorsDir: '/x' });
+    m._setPolicyFileTrustForTests(() => null);
+    const read = withPlatform('linux', () => m._readSystemPolicyFileForTests(path));
+    expect(read.untrustedReason).toBeUndefined();
+    expect(m._mergeBySourceForTests([read]).merged.ConnectorsDir).toBe('/x');
   });
 
   it('the owner in an SDDL string: Administrators, SYSTEM and TrustedInstaller are IT; anyone else is not', () => {
