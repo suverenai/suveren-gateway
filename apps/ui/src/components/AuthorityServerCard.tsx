@@ -40,20 +40,8 @@ export function TestServerCardNote({ asUrl }: { asUrl: string }) {
   return <p className="ob-one ob-bold" data-testid="test-server-card-note">{T.testServerCardNote}</p>;
 }
 
-/**
- * Where the person gets the fingerprint to compare the one above with. The same rule as the test-server note
- * (`isHostedAs`, compared by origin): suveren.ai, with or without `www.`, is the hosted server; any other address is a
- * company's own server.
- */
-export function FingerprintCheck({ asUrl }: { asUrl: string }) {
-  if (isHostedAs(asUrl)) {
-    return (
-      <p className="ob-one">
-        Compare it with the fingerprint published at{' '}
-        <a href="https://www.suveren.ai/security" target="_blank" rel="noopener noreferrer">suveren.ai/security</a>.
-      </p>
-    );
-  }
+/** Where the person gets the fingerprint to compare the one above with: the same text for every server. */
+export function FingerprintCheck(_props: { asUrl?: string }) {
   return (
     <p className="ob-one">
       Ask your administrator for this server's key fingerprint and compare it with the one above, by phone or in
