@@ -13,6 +13,7 @@ import { isRetriableRead, unreachableRetry } from './unreachable-retry';
 import { T, textForCode, isDecisionCode } from './device-texts';
 import { queueDomains, mergeProposals } from './my-queue';
 import { checkBody, type CheckSecret } from './check-secret';
+import { APPROVE_GATE_TEXTS } from '@suveren/approval-card/lib/approve-gate';
 import { isAutomatedBrowser, AUTOMATION_REFUSAL } from '@suveren/approval-card/lib/automation';
 import type { MemberJoinApi, AdminJoinApi, JoinResult, TeamChangesApi, TeamChangesView } from '@suveren/approval-card/mandate-screens';
 import type { TicketHeadlineMaps, ShownSnapshotResponse, LocalAuthorization, SignatureStatus, LocalReceiptEntry, SentArgsCheck, TicketResult } from '@suveren/approval-card/pages-host/tickets/types';
@@ -498,6 +499,14 @@ export class MandateSignError extends Error {
   constructor(message: string, readonly code: string | undefined, readonly status: number, readonly approvers?: Array<{ userId: string; did: string; identityCode: string }>, readonly reason?: string, readonly approverIds?: string[], readonly retryAfterSeconds?: number) { super(message); this.name = 'MandateSignError'; }
 }
 
+/** A refusal of the device check an approval needs (B3): the gateway's neutral code, and the wait it named for too many tries. */
+export class ApproveCheckError extends Error {
+  constructor(readonly code: string, readonly status: number, readonly retryAfterSeconds?: number) { super(code); this.name = 'ApproveCheckError'; }
+}
+
+/** How this computer approves, as `/device-decision/approve-way` says it. */
+export interface ApproveWayAnswer { via: 'touch' | 'password' | 'phone' | 'none' | 'unknown'; presenceForPassword: boolean; phone: boolean }
+
 export function asErrorMessage(body: unknown, fallback: string): string {
   const r = readRefusal(body, fallback);
   return r.code && r.message !== r.code ? `${r.message} (${r.code})` : r.message;
@@ -564,6 +573,7 @@ class SPClient {
 
   setDeviceDecisions(on: boolean): void {
     this.deviceDecisions = on;
+    this.deviceDecisionsKnown = true;
   }
 
   /**
@@ -579,7 +589,15 @@ class SPClient {
     } catch {
       this.deviceDecisions = false;
     }
+    this.deviceDecisionsKnown = true;
     return this.deviceDecisions;
+  }
+
+  /** Has the page been told (by `/health` or by {@link detectDeviceDecisions}) whether decisions go the device way? */
+  private deviceDecisionsKnown = false;
+  /** B3: the ONE fact the decision path and the approval card share: `chain` (decisions are signed on this computer), `none`, or `unknown` (not told yet). */
+  deviceDecisionPath(): 'chain' | 'none' | 'unknown' {
+    return !this.deviceDecisionsKnown ? 'unknown' : this.deviceDecisions ? 'chain' : 'none';
   }
 
   /**
@@ -598,6 +616,8 @@ class SPClient {
     if (this.deviceDecisions) {
       // On the device path only the gateway's own codes have words; anything else (a refusal of the Authority Server
       // passed through, an unknown code) reads as the generic text, never as the server's message.
+      // `check_invalid` has its own words here: in textForCode it is the confirm screens' (a failed touch).
+      if (code === 'check_invalid') return APPROVE_GATE_TEXTS.checkInvalid;
       return typeof code === 'string' && isDecisionCode(code) ? textForCode(code, { screen: 'general' }) : T.generic;
     }
     return asErrorMessage(body, fallback);
@@ -1873,9 +1893,11 @@ class SPClient {
        *  (preview + request/history + read time), from `saveShownSnapshot`.
        *  Nullable on the wire: an older AS ignores an unknown field. */
       shownHash?: string;
+      /** B3 — the single-use proof of this computer's device check, for a commit on a gateway with a device chain. */
+      checkProof?: string;
     },
   ): Promise<{ status: string; receipt?: unknown }> {
-    const { noteEncrypted, contentHash, shownHash, note, ...rest } = opts ?? {};
+    const { noteEncrypted, contentHash, shownHash, note, checkProof, ...rest } = opts ?? {};
     const res = await this.fetch(this.decisionPath(id, 'resolve'), {
       method: 'POST',
       body: JSON.stringify({
@@ -1889,6 +1911,7 @@ class SPClient {
         // is what today's AS reads — both through the transition.
         ...(contentHash ? { content_hash: contentHash, proposalContentHash: contentHash } : {}),
         ...(shownHash ? { shown_hash: shownHash } : {}),
+        ...(checkProof ? { checkProof } : {}),
       }),
     });
     if (!res.ok) {
@@ -1922,6 +1945,32 @@ class SPClient {
     return data.proposals ?? [];
   }
 
+  /** B3 — how this computer approves now (`touch`, `password`, `phone`, `none`). Throws when the gateway cannot say. */
+  async approveWay(): Promise<ApproveWayAnswer> {
+    const res = await this.fetch('/device-decision/approve-way');
+    const body = res.ok ? await res.json().catch(() => null) : null;
+    const via = (body as { via?: unknown } | null)?.via;
+    if (via !== 'touch' && via !== 'password' && via !== 'phone' && via !== 'none' && via !== 'unknown') throw new Error('approve-way unreadable');
+    const b = body as { presenceForPassword?: unknown; phone?: unknown };
+    return { via, presenceForPassword: b.presenceForPassword === true, phone: b.phone === true };
+  }
+
+  /**
+   * B3 — the device check for ONE approval: a touch on this computer, or the unlock password (or Windows Hello) where it has no Touch ID.
+   * Answers the single-use proof that goes with the approval. The password goes in this one request and is not kept.
+   */
+  async approveCheck(id: string, contentHash: string | undefined, secret?: CheckSecret): Promise<string> {
+    const res = await this.fetch(`/device-decision/${encodeURIComponent(id)}/check`, {
+      method: 'POST',
+      body: JSON.stringify({ ...(contentHash ? { content_hash: contentHash, proposalContentHash: contentHash } : {}), ...passwordBody(secret) }),
+    });
+    const body = await res.json().catch(() => null) as { checkProof?: unknown; code?: unknown; retryAfterSeconds?: unknown } | null;
+    if (!res.ok || typeof body?.checkProof !== 'string') {
+      throw new ApproveCheckError(typeof body?.code === 'string' ? body.code : 'check_unavailable', res.status, typeof body?.retryAfterSeconds === 'number' ? body.retryAfterSeconds : undefined);
+    }
+    return body.checkProof;
+  }
+
   /**
    * Approve an above-cap action proposal.
    * SP endpoint: POST /api/proposals/:id/approve
@@ -1931,6 +1980,8 @@ class SPClient {
     contentHash?: string,
     /** AU10 §8.4 — see {@link resolveProposal}'s matching parameter. */
     shownHash?: string,
+    /** B3 — see {@link resolveProposal}'s matching parameter. */
+    checkProof?: string,
   ): Promise<{
     receipt: Record<string, unknown>;
     status: string;
@@ -1951,6 +2002,7 @@ class SPClient {
     // PE1 — the fingerprint of the toolArgs THIS device decrypted and showed.
     if (contentHash) { body.content_hash = contentHash; body.proposalContentHash = contentHash; } // v0.8 wire name beside the legacy one
     if (shownHash) body.shown_hash = shownHash;
+    if (checkProof) body.checkProof = checkProof;
     const res = await this.fetch(this.decisionPath(id, 'approve'), {
       method: 'POST',
       body: Object.keys(body).length > 0 ? JSON.stringify(body) : undefined,

@@ -212,6 +212,10 @@ These locks stop changes through the gateway.
 They do not stop someone who can run programs of their own on the computer: that person could start a changed copy.
 Against that, block programs you have not approved.
 
+On a computer without Touch ID, people approve by typing the unlock password into the gateway page.
+An AI that controls the browser can read it there and then approve without the person.
+Have these people approve on the phone.
+
 ## All settings
 
 The [full reference](managed-settings.md) lists every key, including the proxy, the data folder and simulation mode.

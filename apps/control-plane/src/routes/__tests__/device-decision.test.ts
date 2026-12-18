@@ -7,10 +7,12 @@
  * answer in the real routes' shapes) and the MCP server's address (a recorder of `facts`).
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { fileURLToPath } from 'node:url';
 import { encryptProposalContent } from '@hap/core';
 import { StubAs } from '../../__tests__/helpers/stub-as';
 import { StubProposals } from '../../__tests__/helpers/stub-as-proposals';
-import { bootGateway, call, sessionHeaders, tmpDir, type GatewayRig, type Reply } from '../../__tests__/helpers/device-rig';
+import { bootGateway, call, sessionHeaders, tmpDir, PW, type GatewayRig, type Reply } from '../../__tests__/helpers/device-rig';
+import { PlatformHelper } from '../../lib/platform-helper';
 import { computeProposalContentHash } from '../../lib/content-crypto';
 import { loadOrGenerateKeyPair } from '../../lib/e2e-key-manager';
 import { DeviceChainStore } from '../../lib/device-chain-store';
@@ -18,36 +20,60 @@ import { DevicePinStore } from '../../lib/device-pin-store';
 import { deviceKeysHealth } from '../device-keys-mount';
 import type { DecisionRoute, DecisionKind } from '../../lib/device-decision';
 
+const FAKE = fileURLToPath(new URL('../../../../../packages/unlock-helper/test/fake-helper.mjs', import.meta.url));
 const open: Array<{ close: () => Promise<void> }> = [];
-afterEach(async () => { for (const o of open.splice(0).reverse()) await o.close(); vi.restoreAllMocks(); });
+const hosts: PlatformHelper[] = [];
+afterEach(async () => { for (const o of open.splice(0).reverse()) await o.close(); for (const h of hosts.splice(0)) h.close(); vi.restoreAllMocks(); });
 
 const ARGS = { to: 'a@example.test', subject: 'Hello' };
 const HASH = computeProposalContentHash(ARGS);
 
-async function world(opts: { facts?: () => Promise<{ mandateId: string; actionType: string }> } = {}) {
+/**
+ * `linux`: a computer without Touch ID, whose check key is the password check key (the unlock password typed for each approval).
+ * `checkKey: false`: set up without a check key (nothing to confirm with on this computer).
+ */
+async function world(opts: { facts?: () => Promise<{ mandateId: string; actionType: string }>; linux?: boolean; checkKey?: boolean; signedProfileId?: (authorizationId: string) => Promise<string | null> } = {}) {
   const as = await new StubAs().listen();
   open.push(as);
   const props = new StubProposals(as);
   const decided: Array<[DecisionRoute, DecisionKind]> = [];
   const factsAsked: Array<{ proposalId: string; authorizationId: string; tool: string; reportedActionType?: string; approverDid?: string }> = [];
+  const helper = opts.linux
+    ? new PlatformHelper({ platform: 'linux', locate: () => ({ unavailable: 'unsupported_platform' }) })
+    : new PlatformHelper({ platform: 'darwin', locate: () => ({ spec: { command: process.execPath, args: [FAKE], env: { ...process.env }, files: [] } }), idleMs: 30, touchTimeoutMs: 20_000 });
+  hosts.push(helper);
   const gw = await bootGateway({
     as,
+    platform: helper,
     decision: {
       facts: async p => { factsAsked.push(p); return opts.facts ? opts.facts() : { mandateId: props.mandateId, actionType: props.actionType }; },
       onDecided: (route, kind) => { decided.push([route, kind]); },
+      ...(opts.signedProfileId ? { signedProfileId: opts.signedProfileId } : {}),
     },
   });
   open.push(gw);
   const session = await gw.unlock();
   const h = sessionHeaders(session);
   const post = (path: string, body: unknown = {}) => call(gw.port, 'POST', path, { headers: h, body });
-  const start = await post('/auth/device/setup/start');
+  const start = await post('/auth/device/setup/start', opts.checkKey === false ? {} : { checkKey: true, ...(opts.linux ? { password: PW } : {}) });
   const fin = await post('/auth/device/setup/finish', { setupId: start.body.setupId, enrolmentCode: as.issueEnrolmentCode() });
   expect(fin.status).toBe(200);
   // The page sends the fingerprint of what it showed (UI: contentHashForDecision); a test that wants none says `content_hash: undefined`.
-  const decide = (id: string, route: string, body: Record<string, unknown> = {}) =>
-    post(`/device-decision/${id}/${route}`, 'content_hash' in body || 'proposalContentHash' in body ? body : { ...body, content_hash: HASH, proposalContentHash: HASH });
-  return { as, props, gw, h, post, decide, decided, factsAsked, rootDid: String(start.body.rootDid), keyId: String(start.body.deviceKeyId) };
+  const withHash = (body: Record<string, unknown>) => 'content_hash' in body || 'proposalContentHash' in body ? body : { ...body, content_hash: HASH, proposalContentHash: HASH };
+  // The raw call: exactly this body, no check made for it.
+  const decideRaw = (id: string, route: string, body: Record<string, unknown> = {}) => post(`/device-decision/${id}/${route}`, withHash(body));
+  // The device check for one approval (a touch; on a linux world the unlock password), as the page makes it.
+  const check = (id: string, body: Record<string, unknown> = {}) => post(`/device-decision/${id}/check`, { content_hash: HASH, ...(opts.linux ? { password: PW } : {}), ...body });
+  // What the page does: an approval first makes the device check for that proposal, then sends the proof with the decision. A refusal of the
+  // check itself is answered as it is. Reject, change-needed and withdraw never ask for one.
+  const decide = async (id: string, route: string, body: Record<string, unknown> = {}) => {
+    const commit = route === 'approve' || (route === 'resolve' && body.action === 'commit');
+    if (!commit || 'checkProof' in body) return decideRaw(id, route, body);
+    const c = await check(id, 'content_hash' in body ? { content_hash: body.content_hash } : {});
+    if (c.status !== 200) return c;
+    return decideRaw(id, route, { ...body, checkProof: c.body.checkProof });
+  };
+  return { as, props, gw, h, post, decide, decideRaw, check, decided, factsAsked, rootDid: String(start.body.rootDid), keyId: String(start.body.deviceKeyId) };
 }
 
 const sentDecision = (w: Awaited<ReturnType<typeof world>>) => w.props.posts.at(-1)!.body.device_decision as { decision: Record<string, unknown>; sig: string };
@@ -476,6 +502,235 @@ describe('pins and the replay ledger', () => {
     expect(deviceKeysHealth(() => 'present')).toEqual({ deviceKeys: true });
     for (const st of ['none', 'unreadable'] as const) expect(deviceKeysHealth(() => st)).toEqual({});
     expect(deviceKeysHealth(undefined)).toEqual({});
+  });
+});
+
+describe('approving needs a device check (B3)', () => {
+  const add = (w: Awaited<ReturnType<typeof world>>, id: string) => w.props.add({ id, tool: 'email__send', toolArgs: ARGS, contentHash: HASH });
+
+  it('an approval without a proof is refused, for approve and for resolve(commit); the Authority Server is not asked and nothing is announced', async () => {
+    const w = await world();
+    add(w, 'p1');
+    for (const [route, body] of [['approve', {}], ['resolve', { action: 'commit', domain: 'u1' }]] as const) {
+      const r = await w.decideRaw('p1', route, body);
+      expect(r.status).toBe(403);
+      expect(r.body.code).toBe('check_required');
+    }
+    expect(w.props.posts).toHaveLength(0);
+    expect(w.decided).toEqual([]);
+  });
+
+  it('reject, change needed and withdraw need no check', async () => {
+    const w = await world();
+    for (const [i, [route, body]] of ([['reject', {}], ['resolve', { action: 'reject', domain: 'u1', outcome: 'change_needed' }], ['withdraw', {}]] as const).entries()) {
+      add(w, `q${i}`);
+      expect((await w.decideRaw(`q${i}`, route, body)).status, route).toBe(200);
+    }
+  });
+
+  it('the proof is single use: the same proof again is refused', async () => {
+    const w = await world();
+    add(w, 'p1'); add(w, 'p2');
+    const c = await w.check('p1');
+    expect(c.status).toBe(200);
+    expect(typeof c.body.checkProof).toBe('string');
+    expect((await w.decideRaw('p1', 'approve', { checkProof: c.body.checkProof })).status).toBe(200);
+    const again = await w.decideRaw('p2', 'approve', { checkProof: c.body.checkProof });
+    expect(again.status).toBe(403);
+    expect(again.body.code).toBe('check_invalid');
+  });
+
+  it('a proof made for one proposal does not approve another, and a refused attempt spends it', async () => {
+    const w = await world();
+    add(w, 'p1'); add(w, 'p2');
+    const c = await w.check('p1');
+    const other = await w.decideRaw('p2', 'approve', { checkProof: c.body.checkProof });
+    expect(other.status).toBe(403);
+    expect(other.body.code).toBe('check_invalid');
+    // the proof is gone: it no longer fits even the proposal it was made for
+    expect((await w.decideRaw('p1', 'approve', { checkProof: c.body.checkProof })).body.code).toBe('check_invalid');
+    expect(w.props.posts).toHaveLength(0);
+  });
+
+  it('a proof is bound to the content fingerprint it was made for', async () => {
+    const w = await world();
+    add(w, 'p1');
+    const stale = await w.check('p1', { content_hash: computeProposalContentHash({ other: 1 }) });
+    expect(stale.status).toBe(409);
+    expect(stale.body.code).toBe('content_mismatch');
+  });
+
+  it('the check needs the fingerprint of what the page showed', async () => {
+    const w = await world();
+    add(w, 'p1');
+    const r = await w.post('/device-decision/p1/check', {});
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe('content_not_shown');
+  });
+
+  it('the touch prompt is built from the gateway\'s own words: the area from the mandate\'s profile, the action type from its facts', async () => {
+    const w = await world();
+    add(w, 'p1');
+    const seen: string[] = [];
+    const fake = await import('../../lib/platform-checks');
+    const real = fake.PlatformChecks.prototype.sign;
+    vi.spyOn(fake.PlatformChecks.prototype, 'sign').mockImplementation(async function (this: unknown, key, object, ...rest) {
+      seen.push(JSON.stringify(JSON.parse(new TextDecoder().decode(object))));
+      return real.call(this as never, key, object, ...rest);
+    });
+    expect((await w.check('p1')).status).toBe(200);
+    const o = JSON.parse(seen[0]);
+    expect(o).toMatchObject({ typ: 'suveren-proposal-approve', proposal_id: 'p1', content_hash: HASH, area: 'Email', action: 'send' });
+    expect(Object.keys(o).sort()).toEqual(['action', 'area', 'content_hash', 'issued_at', 'nonce', 'proposal_id', 'typ', 'v']);
+  });
+
+  describe('the area comes from the signed mandate (N-1)', () => {
+    const promptOf = async (w: Awaited<ReturnType<typeof world>>) => {
+      const seen: string[] = [];
+      const fake = await import('../../lib/platform-checks');
+      const real = fake.PlatformChecks.prototype.sign;
+      const spy = vi.spyOn(fake.PlatformChecks.prototype, 'sign').mockImplementation(async function (this: unknown, key, object, ...rest) {
+        seen.push(new TextDecoder().decode(object));
+        return real.call(this as never, key, object, ...rest);
+      });
+      return { seen, spy };
+    };
+
+    it('where this gateway holds the mandate, the signed profile is what the prompt names, and it must agree with the proposal', async () => {
+      const w = await world({ signedProfileId: async () => 'email@0.9' });
+      add(w, 'p1');
+      const { seen } = await promptOf(w);
+      expect((await w.check('p1')).status).toBe(200);
+      expect(JSON.parse(seen[0]).area).toBe('Email');
+    });
+
+    it('a proposal whose submitted profile differs from the signed mandate gets no check and no prompt', async () => {
+      const w = await world({ signedProfileId: async () => 'calendar@0.6' });
+      add(w, 'p1');
+      const { seen } = await promptOf(w);
+      const r = await w.check('p1');
+      expect(r.status).toBe(409);
+      expect(r.body.code).toBe('facts_unavailable');
+      expect(seen).toEqual([]);
+    });
+
+    it('a signed mandate that cannot be read gives no check; one this gateway does not hold falls back to the Authority Server\'s word', async () => {
+      const bad = await world({ signedProfileId: async () => { throw new Error('mcp down'); } });
+      add(bad, 'p1');
+      expect((await bad.check('p1')).body.code).toBe('facts_unavailable');
+      const notHeld = await world({ signedProfileId: async () => null });
+      add(notHeld, 'p1');
+      const { seen } = await promptOf(notHeld);
+      expect((await notHeld.check('p1')).status).toBe(200);
+      expect(JSON.parse(seen[0]).area).toBe('Email');
+    });
+  });
+
+  it('a name that is not plain makes no check: nothing is asked of the person', async () => {
+    const w = await world({ facts: async () => ({ mandateId: 'mandate-1', actionType: 'se"nd' }) });
+    add(w, 'p1');
+    const r = await w.check('p1');
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe('facts_unavailable');
+  });
+
+  it('a proof that is not one the gateway made is refused', async () => {
+    const w = await world();
+    add(w, 'p1');
+    for (const bad of ['AAAA', 'x'.repeat(500), 12345, { a: 1 }]) {
+      const r = await w.decideRaw('p1', 'approve', { checkProof: bad });
+      expect(r.status).toBe(403);
+      expect(r.body.code).toBe('check_invalid');
+    }
+  });
+
+  it('the proof is never passed to the Authority Server', async () => {
+    const w = await world();
+    add(w, 'p1');
+    const c = await w.check('p1');
+    await w.decideRaw('p1', 'approve', { checkProof: c.body.checkProof, check_proof: 'x' });
+    expect(JSON.stringify(w.props.posts.at(-1)!.body)).not.toContain(String(c.body.checkProof));
+    expect(Object.keys(w.props.posts.at(-1)!.body).sort()).toEqual(['content_hash', 'device_decision', 'proposalContentHash']);
+  });
+
+  it('a computer with no check key cannot make the check or approve; the way says so', async () => {
+    const w = await world({ checkKey: false });
+    add(w, 'p1');
+    const c = await w.check('p1');
+    expect(c.status).toBe(409);
+    expect(c.body.code).toBe('no_check_key');
+    expect((await w.decideRaw('p1', 'approve', { checkProof: 'x' })).body.code).toBe('check_invalid');
+    const way = await call(w.gw.port, 'GET', '/device-decision/approve-way', { headers: w.h });
+    expect(way.body).toMatchObject({ ok: true, via: 'none', phone: false });
+  });
+
+  it('the way is touch on a computer with Touch ID and password on one without', async () => {
+    const t = await world();
+    expect((await call(t.gw.port, 'GET', '/device-decision/approve-way', { headers: t.h })).body.via).toBe('touch');
+    const l = await world({ linux: true });
+    expect((await call(l.gw.port, 'GET', '/device-decision/approve-way', { headers: l.h })).body.via).toBe('password');
+  });
+
+  it('without a touch no proof exists: a cancelled touch makes no check and nothing is approved', async () => {
+    const w = await world();
+    add(w, 'p1');
+    // the next touch is cancelled by the person
+    const fake = await import('../../lib/platform-checks');
+    vi.spyOn(fake.PlatformChecks.prototype, 'sign').mockRejectedValueOnce(new fake.CheckError('helper_failed', 'cancelled'));
+    const c = await w.check('p1');
+    expect(c.status).toBe(409);
+    expect(c.body.code).toBe('check_unavailable');
+    expect(w.props.posts).toHaveLength(0);
+  });
+
+  describe('on a computer without Touch ID (the unlock password is the check)', () => {
+    it('the right password makes the proof and the approval goes through', async () => {
+      const w = await world({ linux: true });
+      add(w, 'p1');
+      expect((await w.decide('p1', 'approve')).status).toBe(200);
+      expect(w.decided).toEqual([['approve', 'commit']]);
+    });
+
+    it('no password, a wrong password: no proof, nothing approved, and the password is never echoed', async () => {
+      const w = await world({ linux: true });
+      add(w, 'p1');
+      const none = await w.post('/device-decision/p1/check', { content_hash: HASH });
+      expect(none.status).toBe(400);
+      expect(none.body.code).toBe('check_password_required');
+      const wrong = await w.post('/device-decision/p1/check', { content_hash: HASH, password: 'not the password' });
+      expect(wrong.status).toBe(401);
+      expect(wrong.body.code).toBe('wrong_password');
+      expect(wrong.text).not.toContain('not the password');
+      expect(w.props.posts).toHaveLength(0);
+    });
+  });
+});
+
+describe('keys on, but no device chain on this computer (B3 scope)', () => {
+  async function noChain() {
+    const as = await new StubAs().listen();
+    open.push(as);
+    const helper = new PlatformHelper({ platform: 'linux', locate: () => ({ unavailable: 'unsupported_platform' }) });
+    hosts.push(helper);
+    const gw = await bootGateway({ as, platform: helper, decision: { facts: async () => ({ mandateId: 'm', actionType: 'send' }) } });
+    open.push(gw);
+    const h = sessionHeaders(await gw.unlock());
+    return { gw, h };
+  }
+
+  it('the page is told there is no chain, so approvals keep the legacy path', async () => {
+    const { gw, h } = await noChain();
+    const st = await call(gw.port, 'GET', '/device-decision/status', { headers: h });
+    expect(st.body).toMatchObject({ ok: true, deviceKeys: false });
+  });
+
+  it('the device routes sign nothing and make no check without a chain: approve, check and the way all answer "not set up" or "none"', async () => {
+    const { gw, h } = await noChain();
+    const post = (path: string, body: unknown = {}) => call(gw.port, 'POST', path, { headers: h, body });
+    expect((await post('/device-decision/p1/approve', { content_hash: HASH, checkProof: 'x' })).body.code).toBe('not_set_up');
+    expect((await post('/device-decision/p1/check', { content_hash: HASH, password: PW })).body.code).toBe('not_set_up');
+    const way = await call(gw.port, 'GET', '/device-decision/approve-way', { headers: h });
+    expect(way.body).toMatchObject({ via: 'none', phone: false });
   });
 });
 
