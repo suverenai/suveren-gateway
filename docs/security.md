@@ -174,6 +174,19 @@ We accept this limit in 0.57.0. Where people approve with the unlock password, h
 
 Approving on the phone closes these gaps: an AI on the computer cannot change what the phone shows or use the phone's key.
 
+## What a connector sends to the AI
+
+The gateway cannot stop instructions hidden in what a connector sends to the AI. It limits what they can cause: every action still needs a mandate and a ticket, and an approval where the mandate asks for one. Within the mandate, a hidden instruction can still steer the AI.
+
+The gateway also reduces what hidden text can do:
+
+- it removes some invisible characters (hidden tag characters, text-direction overrides, terminal control codes; in descriptions also zero-width characters);
+- it cuts long text (a description at 4,096 characters, an answer at 256 KB);
+- it escapes some text that imitates the gateway's own notes;
+- it does not offer a tool whose name or schema is over the limits (see "Connect your own system").
+
+It does not look into file contents or encoded text.
+
 ## Fail-Closed Design
 
 The system is designed to fail closed — if any component is unavailable, execution stops:

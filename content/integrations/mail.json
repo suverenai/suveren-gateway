@@ -168,6 +168,7 @@
         "category": "read",
         "boundField": "read_access",
         "requiredValue": "unlimited",
+        "maxResultBytes": 26000000,
         "read": {
           "ageField": "read_age_days"
         }

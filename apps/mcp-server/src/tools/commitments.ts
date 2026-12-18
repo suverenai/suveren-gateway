@@ -43,6 +43,8 @@ import { resolveWhoLabel } from '../lib/who-label';
 import { resolveProposalToolArgs, decryptRejectionNote, computeProposalContentHash, ProposalContentError } from '../lib/proposal-content';
 import { checkDeviceDecisions, controlPlaneDevice } from '../lib/device-decisions';
 import { makeGrantGate } from '../lib/mandate-grants';
+import { limitText, resultLimitFor, CONNECTOR_RESULT_MAX_BYTES } from '../lib/connector-limits';
+import { getManifest } from '../lib/manifest-loader';
 
 /**
  * Retain what a committed proposal's execution actually produced — the
@@ -750,8 +752,9 @@ export async function executeCommitted(
       void notifyControlPlane('execution-failed');
       return {
         text:
-          `Proposal ${proposal.id} was approved, but ${integrationId} refused to run it — nothing was done.\n` +
-          `Reason: ${resultText}`,
+          `Proposal ${proposal.id} was approved, but ${integrationId} answered with an error. Whether the action ran is unknown. ` +
+          `Before asking again, check with a read in ${integrationId} whether it happened. A new attempt needs a new request and a new approval.\n` +
+          `Reason: ${limitText(resultText)}`,
         isError: true,
       };
     }
@@ -773,7 +776,9 @@ export async function executeCommitted(
         : proposal.executionContext,
       timestamp: Math.floor(Date.now() / 1000),
     });
-    return { text: `Proposal ${proposal.id} committed and executed.\nResult: ${resultText}` };
+    const declaredLimit = (getManifest(integrationId)?.toolGating?.overrides as Record<string, { maxResultBytes?: unknown } | null> | undefined)?.[toolName]?.maxResultBytes;
+    const shownMax = resultLimitFor(declaredLimit);
+    return { text: `Proposal ${proposal.id} committed and executed.\nResult: ${limitText(resultText, { maxBytes: shownMax, declared: shownMax > CONNECTOR_RESULT_MAX_BYTES, ran: true })}` };
   } catch (err) {
     // Receipt is already signed at the SP — the user got credit for this
     // commitment. The tool itself failed, which is a local error.
@@ -851,8 +856,8 @@ function localOutcomeOfExecuted(proposal: SPProposal, state: SharedState): { tex
         ? `Proposal ${proposal.id} was approved, but the Authority Server refused its ticket — nothing ran. ` +
           `Do not retry the same values; ask the person (e.g. for a higher limit).${reasonSuffix}`
         : entry.outcome === 'refused'
-        ? `Proposal ${proposal.id} was approved, but ${integration} refused to run it — nothing was done. ` +
-          `Do not call the tool again with the same values; a new attempt needs a new request and approval.${reasonSuffix}`
+        ? `Proposal ${proposal.id} was approved, but ${integration} answered with an error. Whether the action ran is unknown. ` +
+          `Before asking again, check with a read in ${integration} whether it happened. A new attempt needs a new request and a new approval.${reasonSuffix}`
         // 'changed' covers a changed record AND a changed attachment/inserted
         // value (AU4 + documents by reference); the Reason line says which.
         // Wording A, signed off by maintainer 2026-11-05 (A14 found the old line

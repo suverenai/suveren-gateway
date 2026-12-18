@@ -186,6 +186,7 @@ These stay known limits of gateway 1.0:
 - The public ticket projection and the verifier policy.
 - The accountability and export gaps, and signing-key rotation.
 - The gaps in read authorization and content binding.
+- What a connector sends to the AI. The gateway removes some invisible characters and terminal control codes from it, cuts long answers (256 KB of text per answer; a few tools that carry files or exports declare a larger limit in their manifest), and does not offer some tools whose names or schemas it cannot offer safely. It cannot stop instructions written in plain, visible or encoded text, or inside file contents. It limits what they can cause: every action still needs a mandate and a ticket, and an approval where the mandate asks for one.
 - Multi-owner coverage.
 - Signed team configuration: the administrator's device does not yet confirm a change to a team's limits or approvers.
 

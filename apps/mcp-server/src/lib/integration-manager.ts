@@ -5,6 +5,7 @@
  * Each downstream server runs as a child process communicating via stdio.
  */
 
+import { refuseTool, refuseToolCount } from './connector-limits';
 import { companyHomeFor, companyStartRefusal } from './company-connectors';
 import { checkShippedProgramForStart } from './shipped-files';
 import { homedir } from 'node:os';
@@ -314,6 +315,9 @@ export const CONNECTOR_TEXT_MAX = 500;
  * terminal colour codes removed, whitespace collapsed, at most
  * {@link CONNECTOR_TEXT_MAX} characters. Empty → undefined.
  */
+/** The gateway's own line when the call to a connector threw (no answer, connection lost, time-out). Texts: N-22, decided 2026-12-18. */
+export const CONNECTOR_CALL_FAILED = 'The call to the connector failed: ';
+
 export function plainConnectorText(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const text = raw
@@ -1126,7 +1130,15 @@ export class IntegrationManager {
     const profileGating = config.toolGating ?? null;
     const statusTool = getManifest(config.id)?.status?.tool;
 
-    const tools: DiscoveredTool[] = (toolsResult.tools ?? []).map(tool => {
+    // G5: count first, before any per-tool work. A connector that offers more tools than the limit is refused.
+    const tooMany = refuseToolCount((toolsResult.tools ?? []).length);
+    if (tooMany) throw new Error(`Connector "${config.id}" is refused: ${tooMany}.`);
+    const tools: DiscoveredTool[] = (toolsResult.tools ?? []).filter(tool => {
+      // A tool whose name or schema cannot be offered safely is left out (connector-limits.ts `refuseTool`).
+      const why = refuseTool({ originalName: tool.name, integrationId: config.id, inputSchema: tool.inputSchema });
+      if (why) console.error(`[IntegrationManager] Not offering ${config.id} tool: ${why}`);
+      return !why;
+    }).map(tool => {
       const gating = this.resolveToolGating(config.profile, profileGating, tool.name);
       withoutBuiltinOnlyGating(gating);
 
@@ -1505,7 +1517,7 @@ export class IntegrationManager {
         };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        return { content: [{ type: 'text', text: `Tool call failed: ${message}` }], isError: true };
+        return { content: [{ type: 'text', text: `${CONNECTOR_CALL_FAILED}${message}` }], isError: true };
       }
     }
     const entry = this.running.get(integrationId);
@@ -1532,7 +1544,7 @@ export class IntegrationManager {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       return {
-        content: [{ type: 'text', text: `Tool call failed: ${message}` }],
+        content: [{ type: 'text', text: `${CONNECTOR_CALL_FAILED}${message}` }],
         isError: true,
       };
     }
@@ -1810,7 +1822,7 @@ export class IntegrationManager {
     if (!profileId || !profileGating) return null;
 
     // Check overrides first
-    if (profileGating.overrides && toolName in profileGating.overrides) {
+    if (profileGating.overrides && Object.hasOwn(profileGating.overrides, toolName)) {
       const override = profileGating.overrides[toolName];
       // Manifest entries may carry read-gate descriptors (boundField/
       // requiredValue) and a 'disabled' category that the base
