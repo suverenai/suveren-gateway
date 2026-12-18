@@ -1405,6 +1405,9 @@ function createGatedToolHandlerInner(
       // dimension (the
       // unset case failed closed above).
       if (readAdapter && hasAgeDimension && readAdapter.resultDatePath && readMaxAge !== null) {
+        // A connector error (unknown id, bad argument) carries no item and no date: pass it on as the
+        // error it is, so the AI can correct its call instead of reading a wrong "older than the window".
+        if ((result as { isError?: boolean }).isError) return connectorErrorAnswer(result);
         const parsed = parseFirstJson(result);
         // Candidate paths, first parseable wins — a provider may carry the date
         // in more than one shape (timed vs all-day events). Unparseable stays

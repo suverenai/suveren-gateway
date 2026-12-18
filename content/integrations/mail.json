@@ -7,7 +7,7 @@
   "icon": "mail",
   "profile": "email",
   "npmPackage": "@humanagencyp/email-mcp",
-  "npmVersion": "0.5.2",
+  "npmVersion": "0.5.3",
   "readPolicy": {
     "defaultAgeDays": 30
   },
@@ -170,7 +170,8 @@
         "requiredValue": "unlimited",
         "maxResultBytes": 26000000,
         "read": {
-          "ageField": "read_age_days"
+          "ageField": "read_age_days",
+          "resultDatePath": "received_at"
         }
       },
       "send_message": {
