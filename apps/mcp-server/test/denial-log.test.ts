@@ -67,7 +67,7 @@ describe('DenialLog', () => {
     expect(log.size).toBe(200);
     // Oldest dropped: the newest 200 (ts 10050..10249) remain.
     expect(log.getRecent()[log.size - 1].ts).toBe(10_050);
-  });
+  }, 30_000); // 250 encrypted writes: more than 5 seconds on a Windows runner
 
   it('drops records older than 30 days', () => {
     const log = new DenialLog(tmp());
