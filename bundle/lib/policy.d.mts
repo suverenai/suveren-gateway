@@ -52,3 +52,4 @@ export declare function readRegistryKeyWithPowerShell(path: string): { present: 
 export declare function readRegistryKeySure(path: string): { present: boolean; values: Record<string, string | number> };
 export declare function powerShellEnv(root: string, key: string): Record<string, string>;
 export declare function writeAttemptRefused(err: unknown): boolean;
+export declare function _setPolicyFileTrustForTests(check: ((path: string) => string | null) | null, opts?: { anyPlatform?: boolean }): void;
