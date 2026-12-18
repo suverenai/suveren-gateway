@@ -377,7 +377,9 @@ async function start(args) {
     // "started" must mean SERVING. A detached child that dies on startup takes
     // its error to the log, so reporting success on spawn alone hands the user
     // a pid that no longer exists and a browser tab that will not connect.
-    const serving = await waitForListening(SUVEREN_PORT, 20_000);
+    // On Windows each of the three processes asks PowerShell who owns IT's policy file when one is set (about 12 seconds each on a
+    // loaded runner), so a start with a policy file takes longer than 20 seconds.
+    const serving = await waitForListening(SUVEREN_PORT, process.platform === 'win32' ? 90_000 : 20_000);
     if (!serving) {
       safeUnlink(PID_FILE);
       console.error(`suveren-gateway failed to start — nothing is listening on ${SUVEREN_PORT}.`);
