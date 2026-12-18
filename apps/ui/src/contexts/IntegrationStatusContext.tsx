@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
-import { spClient, type CompanyConnectorsInfo, type IntegrationManifest, type McpIntegrationStatus } from '../lib/sp-client';
+import { spClient, type CompanyConnectorsInfo, type PolicyFileNotice, type IntegrationManifest, type McpIntegrationStatus } from '../lib/sp-client';
 import { useVisiblePolling } from '@suveren/approval-card/hooks/useVisiblePolling';
 import { useSSEEvent } from './EventSourceContext';
 import { useSimulationMode } from '../hooks/useSimulationMode';
@@ -33,6 +33,8 @@ interface ContextValue {
   entries: IntegrationEntry[];
   /** What the gateway found in the company's connectors folder (IT policy); null where there is none. */
   companyConnectors: CompanyConnectorsInfo | null;
+  /** Set when IT's policy file was not trusted and held keys that were not used; null otherwise. */
+  policyFileNotice: PolicyFileNotice | null;
   /** Count of entries that need user attention (not-running, error, OR a failed
    *  OAuth token that needs reconnect). `starting` is excluded. */
   attentionCount: number;
@@ -85,6 +87,7 @@ interface AuthHealth {
 interface RawState {
   manifests: IntegrationManifest[];
   companyConnectors: CompanyConnectorsInfo | null;
+  policyFileNotice: PolicyFileNotice | null;
   integrations: McpIntegrationStatus[];
   activeSessions: number;
   mcpServerUp: boolean | null;
@@ -93,10 +96,20 @@ interface RawState {
   authHealth: Record<string, AuthHealth>;
 }
 
+/** What the manifests answer puts into the page's state (the fields the connectors page reads besides the entries). */
+export function manifestsFields(data: { manifests: IntegrationManifest[]; companyConnectors?: CompanyConnectorsInfo | null; policyFileNotice?: PolicyFileNotice }): Pick<RawState, 'manifests' | 'companyConnectors' | 'policyFileNotice'> {
+  return {
+    manifests: data.manifests,
+    companyConnectors: data.companyConnectors ?? null,
+    policyFileNotice: data.policyFileNotice ?? null,
+  };
+}
+
 export function IntegrationStatusProvider({ children }: { children: ReactNode }) {
   const [raw, setRaw] = useState<RawState>({
     manifests: [],
     companyConnectors: null,
+    policyFileNotice: null,
     integrations: [],
     activeSessions: 0,
     mcpServerUp: null,
@@ -116,8 +129,7 @@ export function IntegrationStatusProvider({ children }: { children: ReactNode })
     ]);
     setRaw(prev => ({
       ...prev,
-      manifests: manifestsData.manifests,
-      companyConnectors: ('companyConnectors' in manifestsData ? manifestsData.companyConnectors : null) ?? null,
+      ...manifestsFields(manifestsData),
       integrations: healthData?.integrations ?? prev.integrations,
       activeSessions: healthData?.activeSessions ?? prev.activeSessions,
       mcpServerUp: healthData ? true : false,
@@ -212,6 +224,7 @@ export function IntegrationStatusProvider({ children }: { children: ReactNode })
     manifestsError: raw.manifestsError,
     entries,
     companyConnectors: raw.companyConnectors,
+    policyFileNotice: raw.policyFileNotice,
     attentionCount,
     activeSessions: raw.activeSessions,
     refresh,

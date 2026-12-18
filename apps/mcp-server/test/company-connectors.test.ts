@@ -586,6 +586,10 @@ describe('what the AI is told', () => {
   });
   it('nothing when everything loaded or there is no folder', async () => {
     expect(unavailableCompanyConnectorsNotice(await check(company().root))).toBeNull();
-    expect(unavailableCompanyConnectorsNotice(null)).toBeNull();
+    expect(unavailableCompanyConnectorsNotice(null, [])).toBeNull();
+    // IT's policy file was not trusted and named the connectors folder: the AI gets the one fact, no reason, no path.
+    const fact = unavailableCompanyConnectorsNotice(null, ['ConnectorsDir'])!;
+    expect(fact).toBe("The company's own connectors are not available. The company's IT has to fix that; nothing the person can do here helps.");
+    expect(unavailableCompanyConnectorsNotice(null, ['ConnectorFingerprints'])).toBeNull();
   });
 });

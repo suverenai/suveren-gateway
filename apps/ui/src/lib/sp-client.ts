@@ -384,6 +384,15 @@ export interface CompanyConnectorsInfo {
   refused: Array<{ id: string; name?: string; folder: string; reason: string }>;
 }
 
+/** IT's machine-wide policy file was not trusted and held keys the gateway therefore did not use (absent otherwise). */
+export interface PolicyFileNotice {
+  /** The gateway's own reason, as the policy reader wrote it. */
+  reason: string;
+  ignoredKeys: string[];
+  /** Where the file is, as the gateway read it. */
+  path: string;
+}
+
 export class ConfirmationCancelled extends Error {
   constructor() { super('confirmation_cancelled'); this.name = 'ConfirmationCancelled'; }
 }
@@ -1671,7 +1680,7 @@ class SPClient {
     }
   }
 
-  async getIntegrationManifests(): Promise<{ manifests: IntegrationManifest[]; signInGroups?: SignInGroup[]; builtins?: IntegrationManifest[]; companyConnectors?: CompanyConnectorsInfo | null }> {
+  async getIntegrationManifests(): Promise<{ manifests: IntegrationManifest[]; signInGroups?: SignInGroup[]; builtins?: IntegrationManifest[]; companyConnectors?: CompanyConnectorsInfo | null; policyFileNotice?: PolicyFileNotice }> {
     const res = await this.fetch('/mcp/integrations/manifests');
     if (!res.ok) throw new Error(`Failed to fetch manifests: ${res.status}`);
     return res.json();

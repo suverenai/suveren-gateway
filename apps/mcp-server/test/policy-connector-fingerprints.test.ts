@@ -164,6 +164,16 @@ describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
     expect(m._mergeBySourceForTests([trusted]).merged.ConnectorsDir).toBe('/x'); // a trusted file is machine-wide
   });
 
+  it('the "is ignored" line names only what exists on the system (HKLM only on Windows)', () => {
+    const lines: string[] = [];
+    vi.spyOn(process.stderr, 'write').mockImplementation((c: unknown) => { lines.push(String(c)); return true; });
+    const entry = { values: { ConnectorsDir: '/x' }, source: 'the policy file (/p)', untrustedReason: 'r' };
+    withPlatform('linux', () => m._mergeBySourceForTests([entry]));
+    withPlatform('win32', () => m._mergeBySourceForTests([entry]));
+    expect(lines[0]).toBe("Suveren gateway: ConnectorsDir in the policy file (/p) is ignored. Only the system policy file may set it, and only when it counts as IT's.\n");
+    expect(lines[1]).toBe("Suveren gateway: ConnectorsDir in the policy file (/p) is ignored. Only machine-wide policy may set it: the registry under HKLM, or the policy file when it counts as IT's.\n");
+  });
+
   it('readPolicy gives the keys of an untrusted file, no connector keys, and says so in policyFileUntrusted', () => {
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const path = policyFile({ Team: 't1', ConnectorsDir: '/x', ConnectorFingerprints: `a-b=${FP_A}` });
@@ -175,6 +185,63 @@ describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
     expect(r.policy.connectorsDir).toBeUndefined();
     expect(r.policy.connectorFingerprints).toBeUndefined();
     expect(r.policyFileUntrusted).toMatch(/can create files/);
+    expect(r.policyFileIgnoredKeys).toEqual(['ConnectorsDir', 'ConnectorFingerprints']);
+    expect(r.policyFileUntrustedPath).toBe(path);
+  });
+
+  it('a key another source supplied is not counted as ignored (a trusted source before the untrusted file)', () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const trusted = { values: { ConnectorsDir: '/hklm', ConnectorFingerprints: `a-b=${FP_A}` }, source: 'the registry policy' };
+    const untrusted = { values: { ConnectorsDir: '/file', ConnectorFingerprints: `a-b=${FP_A}` }, source: 'the policy file (/p)', untrustedReason: 'r' };
+    const both = m._mergeBySourceForTests([trusted, untrusted]);
+    expect(both.merged.ConnectorsDir).toBe('/hklm');
+    expect(both.ignoredByUntrustedFile).toEqual([]);
+    const mixed = m._mergeBySourceForTests([{ ...trusted, values: { ConnectorsDir: '/hklm' } }, untrusted]);
+    expect(mixed.ignoredByUntrustedFile).toEqual(['ConnectorFingerprints']);
+    expect(m._mergeBySourceForTests([untrusted]).ignoredByUntrustedFile).toEqual(['ConnectorsDir', 'ConnectorFingerprints']);
+  });
+
+  it('an untrusted file with only ConnectorFingerprints and no folder anywhere gives no ignored keys', () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const path = policyFile({ Team: 't1', ConnectorFingerprints: `a-b=${FP_A}` });
+    m._setSystemPolicyLocationsForTests({ file: path });
+    m._resetPolicyCacheForTests();
+    m._setPolicyFileTrustForTests(() => 'the user running the gateway can create files in its folder', { anyPlatform: true });
+    const r = m.readPolicy();
+    expect(r.policyFileUntrusted).toBeDefined();
+    expect(r.policyFileIgnoredKeys).toBeUndefined();
+  });
+
+  it('a long error text from the owner check is cut once, at a word, with no bracket missing', () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    // ConnectorsDir set: only then is the owner check run (a file without either connector key is read as it is).
+    const path = policyFile({ Team: 't1', ConnectorsDir: '/x' });
+    m._setPolicyFileTrustForTests(() => { throw new Error('word '.repeat(80)); });
+    const read = withPlatform('win32', () => m._readSystemPolicyFileForTests(path));
+    expect(read.untrustedReason).toMatch(/^it could not be checked \(word( word)*…\)$/);
+  });
+
+  it('an untrusted file that held neither connector key leaves policyFileIgnoredKeys unset', () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const path = policyFile({ Team: 't1' });
+    m._setSystemPolicyLocationsForTests({ file: path });
+    m._resetPolicyCacheForTests();
+    m._setPolicyFileTrustForTests(() => 'the user running the gateway can create files in its folder', { anyPlatform: true });
+    const r = m.readPolicy();
+    // On Windows a file that sets neither connector key is read as it is, without the owner check.
+    if (process.platform !== 'win32') expect(r.policyFileUntrusted).toBeDefined();
+    else expect(r.policyFileUntrusted).toBeUndefined();
+    expect(r.policyFileIgnoredKeys).toBeUndefined();
+  });
+
+  it('a trusted file sets neither', () => {
+    const path = policyFile({ Team: 't1', ConnectorsDir: '/x' });
+    m._setSystemPolicyLocationsForTests({ file: path });
+    m._resetPolicyCacheForTests();
+    m._setPolicyFileTrustForTests(() => null, { anyPlatform: true });
+    const r = m.readPolicy();
+    expect(r.policyFileUntrusted).toBeUndefined();
+    expect(r.policyFileIgnoredKeys).toBeUndefined();
   });
 
   it('an owner that cannot be read does not stop the gateway: the file counts as unprotected, with a warning', () => {

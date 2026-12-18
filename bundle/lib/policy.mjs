@@ -538,6 +538,14 @@ function readRegistryKey(path) {
   }
 }
 
+/** One line, cut once at a word boundary ("…" added when cut), for a system's own error text that is placed in a reason. */
+function shortText(text, max = 100) {
+  const one = text.replace(/\s+/g, ' ').trim();
+  if (one.length <= max) return one;
+  const cut = one.slice(0, max);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), 1))}…`;
+}
+
 /** Owners that are IT's on Windows: Administrators, SYSTEM, TrustedInstaller (SDDL alias or SID). Same list as company-connectors.ts. */
 const POLICY_FILE_OWNERS = new Set([
   'BA', 'SY', 'S-1-5-32-544', 'S-1-5-18',
@@ -570,7 +578,7 @@ function windowsPolicyFileUntrustedReason(path) {
   });
   const lines = String(r.stdout || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (r.error || r.status !== 0 || lines.length !== 2) {
-    throw new Error(`Could not check who owns the policy file ${path} (${r.error ? r.error.message : `exit ${r.status ?? r.signal}: ${String(r.stderr || '').trim().slice(0, 200)}`}), so IT's settings cannot be checked. The gateway stops here rather than run without them.`);
+    throw new Error(`Windows PowerShell could not read the owner (${shortText(r.error ? r.error.message : `exit ${r.status ?? r.signal}: ${String(r.stderr || '')}`)})`);
   }
   if (!policyFileOwnerIsTrusted(lines[0])) return 'the file is not owned by Administrators or SYSTEM, so a person using this computer could have made it';
   if (!policyFileOwnerIsTrusted(lines[1])) return `its folder ${dir} is not owned by Administrators or SYSTEM`;
@@ -686,7 +694,7 @@ function readSystemPolicyFile(path) {
   // A check that cannot be made (PowerShell blocked, a timeout) is "not known to be protected", never a stop: 0.56.0 started here.
   let reason;
   try { reason = policyFileLinkReason(path) ?? (policyFileTrustForTests ?? windowsPolicyFileUntrustedReason)(path); }
-  catch (err) { reason = `it could not be checked (${err instanceof Error ? err.message.slice(0, 200) : String(err)})`; }
+  catch (err) { reason = `it could not be checked (${shortText(err instanceof Error ? err.message : String(err), 160)})`; }
   // What is used is read again after the check. It counts only if the settings are the same as in the first read AND the file is the
   // same file (device, file number, size, modification time) before and after. That catches a file replaced or rewritten during
   // the check, also one put back to the same content. It does not catch a replacement that restores all four values, and it does
@@ -703,7 +711,7 @@ function untrustedOrPlain(path, reason, read) {
     ? 'Administrators or SYSTEM must own the file and its folder, neither may be a link or junction, and the user running the gateway must not be able to change them.'
     : 'root must own the file and every folder above it, with no write access for group or others (file 644, folders 755), and neither the file nor its folder may be a link.';
   process.stderr.write(`Suveren gateway: WARNING: the policy file ${path} does not count as IT's: ${reason}. ConnectorsDir and ConnectorFingerprints in it are ignored, so company connectors named there are not loaded. The other settings in it are used as before. To fix: ${fix}\n`);
-  return { ...read(), untrustedReason: reason };
+  return { ...read(), untrustedReason: reason, untrustedPath: path };
 }
 
 /**
@@ -729,7 +737,7 @@ function readCheckedPosixPolicyFile(path) {
   try {
     let reason;
     try { reason = linkReason ?? policyFileLinkReason(path) ?? (policyFileTrustForTests ? policyFileTrustForTests(path) : posixPolicyFileUntrustedReason(path, fstatSync(fd))); }
-    catch (err) { reason = `it could not be checked (${err instanceof Error ? err.message.slice(0, 200) : String(err)})`; }
+    catch (err) { reason = `it could not be checked (${shortText(err instanceof Error ? err.message : String(err), 160)})`; }
     let text;
     try { text = readFileSync(fd, 'utf8'); } catch (err) { throw new Error(`Could not parse policy file ${path}: ${err instanceof Error ? err.message : String(err)}`); }
     return untrustedOrPlain(path, reason, () => policyValuesFromText(text, path, source));
@@ -809,12 +817,16 @@ function readSwitchedSources() {
 function mergeBySource(entries) {
   const merged = {};
   const sourceOf = {};
+  const droppedFromUntrusted = [];
   for (const key of POLICY_KEYS) {
     const machineOnly = MACHINE_WIDE_ONLY.includes(key);
     for (const entry of entries) {
       if (Object.prototype.hasOwnProperty.call(entry.values, key) && entry.values[key] !== undefined) {
         if (machineOnly && (entry.userScope || entry.untrustedReason)) {
-          process.stderr.write(`Suveren gateway: ${key} in ${entry.source} is ignored. Only machine-wide policy (HKLM, or the system policy file when only Administrators can change it) may set it.\n`);
+          process.stderr.write(process.platform === 'win32'
+            ? `Suveren gateway: ${key} in ${entry.source} is ignored. Only machine-wide policy may set it: the registry under HKLM, or the policy file when it counts as IT's.\n`
+            : `Suveren gateway: ${key} in ${entry.source} is ignored. Only the system policy file may set it, and only when it counts as IT's.\n`);
+          if (entry.untrustedReason && !droppedFromUntrusted.includes(key)) droppedFromUntrusted.push(key);
           continue;
         }
         merged[key] = entry.values[key];
@@ -823,7 +835,9 @@ function mergeBySource(entries) {
       }
     }
   }
-  return { merged, sourceOf };
+  // Only a key that no other source supplied counts as ignored (HKLM may have set it: then nothing was lost).
+  const ignoredByUntrustedFile = droppedFromUntrusted.filter((key) => merged[key] === undefined);
+  return { merged, sourceOf, ignoredByUntrustedFile };
 }
 
 /** Test-only: the merge on its own, so a test can feed it an HKCU entry (no registry on this platform). */
@@ -859,7 +873,7 @@ export function readPolicy() {
   }
   const entries = !itPolicyPresent && testSwitchesSet() ? readSwitchedSources() : system;
 
-  const { merged, sourceOf } = mergeBySource(entries);
+  const { merged, sourceOf, ignoredByUntrustedFile } = mergeBySource(entries);
   // ConnectorsDir names a folder whose programs the gateway runs: only IT's own policy places may set it, never the test
   // switches (SUVEREN_POLICY_FILE and the like), which the person's environment can reach.
   if (!itPolicyPresent && testSwitchesSet()) { delete merged.ConnectorsDir; delete merged.ConnectorFingerprints; }
@@ -993,7 +1007,11 @@ export function readPolicy() {
   }
 
   const policyFileUntrusted = entries.find((e) => e.untrustedReason)?.untrustedReason;
-  cached = { policy, locked, ...(policyFileUntrusted ? { policyFileUntrusted } : {}) };
+  const policyFileUntrustedPath = entries.find((e) => e.untrustedReason)?.untrustedPath;
+  // The keys the untrusted file held that no other source supplied. A notice only where company connectors are at stake:
+  // ConnectorsDir was lost, or one is in effect (so lost fingerprints matter). A file with only fingerprints and no folder anywhere says nothing.
+  const policyFileIgnoredKeys = ignoredByUntrustedFile.includes('ConnectorsDir') || (ignoredByUntrustedFile.length > 0 && merged.ConnectorsDir !== undefined) ? ignoredByUntrustedFile : [];
+  cached = { policy, locked, ...(policyFileUntrusted ? { policyFileUntrusted } : {}), ...(policyFileUntrusted && policyFileIgnoredKeys.length > 0 ? { policyFileIgnoredKeys, ...(policyFileUntrustedPath ? { policyFileUntrustedPath } : {}) } : {}) };
   return cached;
 }
 
