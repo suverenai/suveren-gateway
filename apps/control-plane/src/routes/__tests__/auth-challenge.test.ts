@@ -89,7 +89,7 @@ function fakeAs(getOpts: () => FakeAsOptions): Promise<{
     }
     if (req.url === '/api/auth/session' && req.method === 'POST') {
       sessionCalls.push({ apiKey: req.headers['x-api-key'] as string | undefined });
-      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': 'hap-session=test; Path=/' });
       res.end(JSON.stringify({ user: { id: 'u1' }, sessionExpiresAt: 1_800_000_000 }));
       return;
     }

@@ -105,7 +105,7 @@ import { eventBus } from './lib/event-bus';
 import { createSessionLock, createAsKeyMismatchLock, createAsTlsMismatchLock, createManagedWrongTeamLock } from './lib/session-lock';
 import { SessionExpiryScheduler } from './lib/session-expiry-scheduler';
 import { activeTeamId, ManagedTeamScheduler } from './lib/managed-team';
-import { buildSessionHealth } from './lib/session-health';
+import { asSessionEstablished, buildSessionHealth } from './lib/session-health';
 import { loadDenials, selectDenials } from './lib/denials-reader';
 import { AGENT_CONTEXT_MAX_BYTES, agentBriefPath, readAgentBrief } from './lib/agent-brief-store';
 import { resolveAsUrl, resolvePinTls, validatePinTlsForUrl, AS_NOT_CONFIGURED_URL } from './lib/as-config';
@@ -1450,6 +1450,8 @@ app.get('/health', async (req: Request, res: Response) => {
     // lib/mcp-public-port.ts for why the UI must not guess it.
     mcpPort: mcpPublicPort(process.env, MCP_BASE),
     session: buildSessionHealth(vault),
+    // Is the session with the Authority Server established (a credential is held), not only the vault open. Additive.
+    asSession: asSessionEstablished(vault),
     security: {
       note: 'Gateway secures tool execution. Agent host isolation is the user\'s responsibility.',
     },

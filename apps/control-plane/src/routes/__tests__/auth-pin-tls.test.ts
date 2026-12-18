@@ -147,6 +147,7 @@ function startFakeHttpsAs(cert: Cert, getKeypair: () => SigningKeypair, port = 0
   });
   app.post('/api/auth/session', (req, res) => {
     sessionCalls.push({ apiKey: req.headers['x-api-key'] as string | undefined });
+    res.setHeader('Set-Cookie', 'hap-session=test; Path=/');
     res.json({ user: { id: 'u1' }, sessionExpiresAt: 1_800_000_000 });
   });
   app.use((_req, res) => res.status(404).end());

@@ -451,6 +451,14 @@ export function createAuthRouter(
       // Capture SP session cookie — store server-side, never send to browser
       const setCookieHeaders = spRes.headers.getSetCookie?.() ?? [];
       const sessionCookie = setCookieHeaders.join('; ');
+      // An answer that opens no session is no sign-in: no session is stored (the pairing record of the server may already be written), and the gateway is not shown as signed in with an empty credential.
+      if (!sessionCookie) {
+        res.status(502).json({
+          error: 'as_no_session',
+          message: 'You are not signed in. The server accepted your sign-in but did not finish it. Try again, and tell IT if it happens again.',
+        });
+        return;
+      }
 
       // WS4 (work-plan "Added 2026-10-11 — an account is Personal OR in one
       // team"): a managed gateway (IT policy `Team`, lib/policy.ts) only
