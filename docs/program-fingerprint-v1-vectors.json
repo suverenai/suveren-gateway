@@ -1,7 +1,7 @@
 {
  "formatVersion": 1,
  "algorithm": "v1",
- "description": "Test vectors for the program fingerprint, algorithm v1 (apps/mcp-server/src/lib/program-fingerprint.ts). Each vector is a tree: build it in a folder and the fingerprint must equal `fingerprint`; a vector marked `refused` must give no fingerprint. Line for a file: \"F <sha256 of its bytes> <path>\"; for a link: \"L <sha256 of its target text, UTF-8> <path>\"; folders give no line; files named .DS_Store, Thumbs.db, desktop.ini and folders named __MACOSX (any depth) are left out; lines sorted by the UTF-8 bytes of the path; fingerprint = \"v1:sha256:\" + sha256 of every line followed by a line feed.",
+ "description": "Test vectors for the program fingerprint, algorithm v1 (apps/mcp-server/src/lib/program-fingerprint.ts). Each vector is a tree: build it in a folder and the fingerprint must equal `fingerprint`; a vector marked `refused` must give no fingerprint. Line for a file: \"F <sha256 of its bytes> <path>\"; for a link: \"L <sha256 of its target text, UTF-8> <path>\"; folders give no line; plain files named .DS_Store, Thumbs.db and desktop.ini are left out; an entry named __MACOSX (folder, file or link, any depth) refuses the folder; lines sorted by the UTF-8 bytes of the path; fingerprint = \"v1:sha256:\" + sha256 of every line followed by a line feed.",
  "vectors": [
   {
    "name": "one-file",
@@ -367,7 +367,7 @@
   },
   {
    "name": "system-files-ignored",
-   "description": ".DS_Store, Thumbs.db, desktop.ini at any depth and any __MACOSX folder with its content give no line: this equals the vector one-file",
+   "description": ".DS_Store, Thumbs.db, desktop.ini at any depth give no line: this equals the vector one-file",
    "entries": [
     {
      "path": "manifest.json",
@@ -388,11 +388,38 @@
      "path": "sub/desktop.ini",
      "type": "file",
      "contentBase64": "eA=="
+    }
+   ],
+   "lines": [
+    "F ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356 manifest.json"
+   ],
+   "fingerprint": "v1:sha256:ff26ef53ae2a170be6904da6a056d2733e60e4024aecabfdcb840650c8e497c6"
+  },
+  {
+   "name": "refused-macosx-folder-top-level",
+   "description": "a folder named __MACOSX at the top refuses the whole folder, with what is in it (unzip adds one; remove it)",
+   "entries": [
+    {
+     "path": "manifest.json",
+     "type": "file",
+     "contentBase64": "e30K"
     },
     {
      "path": "__MACOSX/._manifest.json",
      "type": "file",
      "contentBase64": "eA=="
+    }
+   ],
+   "refused": true
+  },
+  {
+   "name": "refused-macosx-folder-nested",
+   "description": "a folder named __MACOSX deeper down refuses the whole folder too",
+   "entries": [
+    {
+     "path": "manifest.json",
+     "type": "file",
+     "contentBase64": "e30K"
     },
     {
      "path": "a/__MACOSX/b/c",
@@ -400,10 +427,57 @@
      "contentBase64": "eA=="
     }
    ],
-   "lines": [
-    "F ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356 manifest.json"
+   "refused": true
+  },
+  {
+   "name": "refused-macosx-empty-folder",
+   "description": "an empty folder named __MACOSX refuses the whole folder",
+   "entries": [
+    {
+     "path": "manifest.json",
+     "type": "file",
+     "contentBase64": "e30K"
+    },
+    {
+     "path": "a/__MACOSX",
+     "type": "dir"
+    }
    ],
-   "fingerprint": "v1:sha256:ff26ef53ae2a170be6904da6a056d2733e60e4024aecabfdcb840650c8e497c6"
+   "refused": true
+  },
+  {
+   "name": "refused-macosx-file",
+   "description": "a plain file named __MACOSX refuses the whole folder",
+   "entries": [
+    {
+     "path": "manifest.json",
+     "type": "file",
+     "contentBase64": "e30K"
+    },
+    {
+     "path": "plugins/__MACOSX",
+     "type": "file",
+     "contentBase64": "eA=="
+    }
+   ],
+   "refused": true
+  },
+  {
+   "name": "refused-macosx-link",
+   "description": "a link named __MACOSX refuses the whole folder",
+   "entries": [
+    {
+     "path": "manifest.json",
+     "type": "file",
+     "contentBase64": "e30K"
+    },
+    {
+     "path": "__MACOSX",
+     "type": "link",
+     "target": "manifest.json"
+    }
+   ],
+   "refused": true
   },
   {
    "name": "similar-names-are-not-ignored",
