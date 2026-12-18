@@ -576,18 +576,16 @@ function windowsPolicyFileUntrustedReason(path) {
 }
 
 /**
- * Whether a failed write attempt decides the question "may this user write here?" (true: it counts as "cannot write"), or says
- * nothing about the rights (false: the attempt proves nothing, so the place is NOT counted as protected). Errors that a person could
- * cause on purpose without having any right (the probe name is taken, the disk or quota is full, no file handles left) and
- * transient ones prove nothing. Every other error, EACCES, EPERM and EROFS above all, counts as "cannot write", as before 0.57.0;
- * one that is not one of those three is said on stderr (DRAFT text), so a machine that answers in an unusual way can be seen.
+ * Whether a failed write attempt shows that the system refused this user (true: counts as "cannot write"). Only EACCES, EPERM
+ * and EROFS do. Any other error (the probe name is taken, the disk or quota is full, no file handles left, an odd file
+ * system) shows nothing about the rights, and a person can cause some of them on purpose, so the place is NOT counted as
+ * protected: it fails closed. Such an error is said on stderr (DRAFT text) when `where` is given, so an unusual machine can be seen.
  */
-const WRITE_ATTEMPT_PROVES_NOTHING = new Set(['EEXIST', 'ENOSPC', 'EDQUOT', 'EMFILE', 'ENFILE', 'ENOMEM', 'EBUSY', 'EAGAIN', 'EINTR', 'EIO']);
 export function writeAttemptRefused(err, where = '') {
-  const code = String((err)?.code ?? '');
-  if (WRITE_ATTEMPT_PROVES_NOTHING.has(code)) return false;
-  if (where && code !== 'EACCES' && code !== 'EPERM' && code !== 'EROFS') process.stderr.write(`Suveren gateway: the write attempt in ${where} failed with ${code || 'an error without a code'}, which is counted as "cannot write".\n`);
-  return true;
+  const code = String(err?.code ?? '');
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') return true;
+  if (where) process.stderr.write(`Suveren gateway: the write attempt in ${where} failed with ${code || 'an error without a code'}, which does not show that writing is refused, so ${where} is not counted as protected.\n`);
+  return false;
 }
 
 /** A real attempt to open `path` for writing, without changing it. True unless the system refused (see writeAttemptRefused). */
