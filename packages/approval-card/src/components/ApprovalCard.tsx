@@ -33,6 +33,7 @@ import {
   decisionAwaitsOutcome, decisionErrorWords, mandateEndedHead, outcomeOfProposal, type ApprovalOutcome,
 } from '../lib/approval-outcome';
 import { useVisiblePolling } from '../hooks/useVisiblePolling';
+import { APPROVE_GATE_TEXTS } from '../lib/approve-gate';
 import { approveRoute, workingWord, stampWord, stampLine, announceApprovalGone, isNoLongerWaiting, isAlreadyDecidedRefusal, isUnclearFailure, serverHoldsKind, DECIDED_ELSEWHERE, type DecisionKind, type DecisionResult } from '../lib/approval-flow';
 
 /** How often an open, undecided card asks whether its proposal is still waiting. */
@@ -47,6 +48,8 @@ export interface DecideArgs {
   note?: string;
   /** AU10 §8.4 — the hash of exactly what this card showed. */
   shownHash?: string;
+  /** B3 — the single-use proof of this computer's device check, for kind 'approve' on a gateway that asks for one. */
+  checkProof?: string;
 }
 
 interface Props {
@@ -127,6 +130,13 @@ export function ApprovalCard({
   const hostGive = (approvalHost().useMandateGive ?? noMandateGive)(proposal, mandateArgs, { onClose: () => onDismissResult?.(), onGiven });
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
+  // B3: the device check an approval needs (a host without one gives none: the card approves as it always did). Not for a mandate:
+  // giving one has its own check (the give driver above).
+  const hostGate = (approvalHost().useApproveGate ?? noApproveGate)(proposal);
+  const gate = isMandate ? null : hostGate;
+  // The line while the check is made (a touch is awaited): the card stays readable, only the buttons give way to it.
+  const [checkingLine, setCheckingLine] = useState<string | null>(null);
+  const checkingRef = useRef(false);
   // Whether THIS device can decrypt the content — nothing can be approved that
   // this device cannot show (PE1 mockup §4).
   const [contentLoading, setContentLoading] = useState(false);
@@ -153,7 +163,7 @@ export function ApprovalCard({
     announceApprovalGone(proposal.id);
   };
 
-  const run = async (kind: DecisionKind, changeNote?: string) => {
+  const run = async (kind: DecisionKind, changeNote?: string, checkProof?: string) => {
     if (goneHere || phase.t === 'working' || phase.t === 'done') return;
     // Automation that announces itself may not approve (defense in depth — lib/automation.ts).
     if (kind === 'approve' && isAutomatedBrowser()) { setError(AUTOMATION_REFUSAL); return; }
@@ -161,7 +171,7 @@ export function ApprovalCard({
     setPhase({ t: 'working', kind });
     try {
       const shownHash = await saveShownHash();
-      const result = await decide({ kind, note: changeNote, shownHash });
+      const result = await decide({ kind, note: changeNote, shownHash, ...(checkProof ? { checkProof } : {}) });
       unclearKindRef.current = null;
       // The gateway has answered — only now does the stamp appear.
       setPhase({ t: 'done', kind, result });
@@ -194,6 +204,29 @@ export function ApprovalCard({
       setError(decisionErrorWords(err instanceof Error ? err.message : 'Failed'));
       setPhase(kind === 'change' ? { t: 'change' } : { t: 'idle' });
     }
+  };
+
+  const approveWithCheck = async () => {
+    // A ref, not state: two quick clicks must not start two checks (two touches) before the first render.
+    if (!gate || goneHere || checkingRef.current || checkingLine !== null || phase.t === 'working' || phase.t === 'done') return;
+    // Automation that announces itself may not approve (defense in depth — lib/automation.ts); the check itself is the real lock.
+    if (isAutomatedBrowser()) { setError(AUTOMATION_REFUSAL); return; }
+    setError('');
+    checkingRef.current = true;
+    if (gate.waitLine) setCheckingLine(gate.waitLine);
+    let proof: string | null;
+    try {
+      proof = await gate.press();
+    } catch (err) {
+      checkingRef.current = false;
+      setCheckingLine(null);
+      setError(err instanceof Error && err.message ? err.message : APPROVE_GATE_TEXTS.checkInvalid);
+      return;
+    }
+    checkingRef.current = false;
+    setCheckingLine(null);
+    if (proof === null) return;
+    await run('approve', undefined, proof);
   };
 
   const sendChange = () => {
@@ -317,23 +350,25 @@ export function ApprovalCard({
     return () => { el.removeEventListener('scroll', update); ro?.disconnect(); };
   }, [isMandate, busy]);
   useEffect(() => {
-    onBusyChange?.(busy);
-    return () => { if (busy) onBusyChange?.(false); };
+    const out = busy || checkingLine !== null;
+    onBusyChange?.(out);
+    return () => { if (out) onBusyChange?.(false); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [busy]);
+  }, [busy, checkingLine]);
   const typingNote = phase.t === 'change';
   useEffect(() => {
     onTypingChange?.(typingNote);
     return () => { if (typingNote) onTypingChange?.(false); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [typingNote]);
-  const showButtons = !alreadyDecided && !goneHere && !busy && decisionButtonsVisible({ loading: contentLoading, readable: contentReadable });
+  const showButtons = !alreadyDecided && !goneHere && !busy && checkingLine === null && decisionButtonsVisible({ loading: contentLoading, readable: contentReadable });
   const dismiss = onDismissResult && dismissLabel ? { label: dismissLabel, onDismiss: onDismissResult } : null;
   // A chain account gives a mandate with its device touch (DEC-80): same words as the review step, shared text module.
   const giveWording = (approvalHost().useGiveWording ?? (() => false))();
   const approveWord = giveWording
     ? (isMandate && hostGive ? giveButtonText(hostGive.via) : isChange ? S13.giveCardApprove : isMandate ? giveButtonText(hostGive?.via) : 'Approve')
     : isChange ? 'Approve and sign' : isMandate ? 'Sign mandate' : 'Approve';
+  const approveLabel = gate ? gate.label : approveWord;
   const describedBy = `human-only-${proposal.id}`;
 
   return (
@@ -378,6 +413,14 @@ export function ApprovalCard({
 
       {hostGive?.active && <div data-testid="card-give">{hostGive.footer}</div>}
 
+      {checkingLine !== null && !busy && (
+        <footer className="av3-foot" data-testid="approve-check-busy">
+          <div className="av3-stamp-wait" role="status" aria-live="polite" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 44 }}>
+            <span className="av3-spin" aria-hidden="true" />{checkingLine}
+          </div>
+        </footer>
+      )}
+
       {goneHere && <p className="av3-gone" role="status" data-testid="approval-gone-card">{DECIDED_ELSEWHERE}</p>}
 
       {showButtons && !hostGive?.active && phase.t !== 'change' && (
@@ -386,6 +429,12 @@ export function ApprovalCard({
         {isMandate && !isChange && typeof mandateArgs?.mode === 'string' && <CommitmentBand mode={mandateArgs.mode} />}
         <footer className="av3-foot">
           {error && <p className="msg-error av3-error" role="alert">{error}</p>}
+          {gate && canApprove && !mandateEnded && (
+            <div data-testid="approve-gate">
+              {gate.field}
+              {gate.hint && <p className="form-hint" data-testid="approve-gate-hint">{gate.hint}</p>}
+            </div>
+          )}
           {mandateEnded && (
             <div className="refusal-result" role="status" data-testid="mandate-ended">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
@@ -397,15 +446,17 @@ export function ApprovalCard({
           )}
           {/* The give button names how it is given ("…with Touch ID", "…on your phone"): too long for a third of the row, so it
               takes the whole first row and the others share the row below. */}
-          <div className={`av3-btns${isMandate && (!isChange || !!hostGive) && canApprove && !mandateEnded ? ' av3-btns-give' : canApprove && !mandateEnded && !isChange && canAskChanges ? '' : ' av3-btns-two'}`}>
+          <div className={`av3-btns${(isMandate && (!isChange || !!hostGive) && canApprove && !mandateEnded) || (!!gate && canApprove && !mandateEnded) ? ' av3-btns-give' : canApprove && !mandateEnded && !isChange && canAskChanges ? '' : ' av3-btns-two'}`}>
             {canApprove && !mandateEnded && (
-              <button type="button" className="av3-btn av3-btn-primary" data-testid="btn-approve" aria-describedby={describedBy} onClick={() => {
+              <button type="button" className="av3-btn av3-btn-primary" data-testid="btn-approve" aria-describedby={describedBy} disabled={gate ? !gate.ready : undefined} onClick={() => {
+                // B3: an approval asks for this computer's device check first (or hands over to the phone / Settings).
+                if (gate) { void approveWithCheck(); return; }
                 // A chain account gives a mandate with its device touch on the give page (one implementation, DEC-80/91 direction 2026-11-20).
                 // An AI-proposed change is given the same way: a chain gateway never executes the proposal itself (it would refuse).
                 if (approveRoute({ giveWording, isMandate, canGive: !!hostGive }) === 'give') { hostGive!.start(); return; }
                 void run('approve');
               }}>
-                {approveWord}
+                {approveLabel}
               </button>
             )}
             {!mandateEnded && !isChange && canAskChanges && (
@@ -417,6 +468,7 @@ export function ApprovalCard({
               Reject
             </button>
           </div>
+          {gate && canApprove && !mandateEnded && gate.extra}
         </footer>
         </div>
       )}
@@ -445,6 +497,9 @@ export function ApprovalCard({
     </div>
   );
 }
+
+/** No device check (the host asks for none). */
+function noApproveGate(): null { return null; }
 
 /** No in-place give (the host does not give mandates this way). */
 function noMandateGive(): null { return null; }

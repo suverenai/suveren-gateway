@@ -231,6 +231,7 @@ describe('buildCreationView — the combined "What will be created" view', () =>
     expect(view.rows.some((r) => r.key === 'find_contacts')).toBe(false);
     expect(view.sections).toHaveLength(1);
     expect(view.sections[0].heading).toMatch(/find contacts/i);
+    expect(view.sections[0].heading).not.toMatch(/from the system/i);
   });
 
   it('with no displayHints at all, every bound field still renders plainly, in its own key order', () => {

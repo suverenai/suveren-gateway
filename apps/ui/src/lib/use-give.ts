@@ -15,6 +15,7 @@ import { phoneGiveOffered, afterPoll, afterRefusal, phoneGiveBusy, waitExpired, 
 import { replacedOutcomeArgs, replacedWithdrawRoute } from '@suveren/approval-card/lib/reject-outcome';
 import { replacedRevokeProblem } from './mandate-replace';
 import { giveRefusalText } from './give-error-text';
+import { approverNamesFor } from './approver-names';
 import { checkBody, type CheckSecret } from './check-secret';
 
 export interface GiveRequest {
@@ -43,6 +44,8 @@ export interface GiveDriver {
   /** The mandate is live: its id. */
   givenId: string | null;
   error: string;
+  /** The names of the approvers the check before the touch found without a device chain (empty until read, or when nobody can be named). */
+  blockedNames: string[];
   busy: boolean;
   /**
    * `password`: only where this computer's check is the unlock password; it goes in this one request and is not kept. `WITH_HELLO`
@@ -73,6 +76,13 @@ export async function closeReplacedProposal(proposalId: string, userId: string):
   }
 }
 
+/** The sentence for a refused phone give; approvers without a device chain are named when the team data says who. */
+async function phoneRefusalText(e: unknown, team: string): Promise<{ code: string | undefined; text: string }> {
+  if (!(e instanceof MandateSignError)) return { code: undefined, text: S13.giveErrNotAccepted };
+  const names = e.code === 'approver_has_no_chain' && e.approverIds?.length ? await approverNamesFor(e.approverIds, team) : [];
+  return { code: e.code, text: givePhoneRefusalText(e.code, giveErrorText({ code: e.code, reason: e.reason, approverNames: names })) };
+}
+
 const closeProblemText = (problem: string) => `Your mandate is given and active. The AI's proposal could not be withdrawn (${problem}) — reject it under Approvals.`;
 
 export function useGive(request: GiveRequest | null, o: { chain: boolean; fromProposal?: string; userId: string; onGiven?: () => void }): GiveDriver {
@@ -84,6 +94,7 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
   const [givenId, setGivenId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [blockedNames, setBlockedNames] = useState<string[]>([]);
   const onProgress = useCallback((payload: unknown) => {
     setTouchView(v => afterProgress(v, (payload as { stage?: unknown } | null)?.stage));
   }, []);
@@ -102,6 +113,16 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
     return () => { live = false; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [o.chain, key, tick]);
+  // Who has no device chain, by name, when the check before the touch says so (read from the team data this gateway holds).
+  const noChainKey = prepared?.blocked?.code === 'approver_has_no_chain' ? (prepared.blocked.approverIds ?? []).join(',') : '';
+  useEffect(() => {
+    setBlockedNames([]);
+    if (!noChainKey || !request) return;
+    let live = true;
+    void approverNamesFor(noChainKey.split(','), request.team).then(n => { if (live) setBlockedNames(n); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noChainKey, request?.team]);
   const recheck = useCallback(() => setTick(t => t + 1), []);
 
   const give = async (password?: CheckSecret) => {
@@ -123,7 +144,13 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
       setTouchView({ s: 'offered' });
       if (e instanceof MandateSignError) {
         if (e.code === 'approver_identity_unconfirmed' || e.code === 'changed_since_prepare' || e.code === 'prepare_required') recheck();
-        if (e.code !== 'approver_identity_unconfirmed') setError(giveRefusalText(e));
+        if (e.code !== 'approver_identity_unconfirmed') {
+          setError(giveRefusalText(e));
+          if (e.code === 'approver_has_no_chain' && e.approverIds?.length) {
+            const names = await approverNamesFor(e.approverIds, request.team);
+            if (names.length > 0) setError(giveRefusalText(e, names));
+          }
+        }
       } else {
         setError(e instanceof Error ? e.message : S13.giveErrNotAccepted);
       }
@@ -132,6 +159,8 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
     }
   };
 
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const phoneOffered = o.chain && phoneGiveOffered(prepared);
   const giveOnPhone = async () => {
     if (!request || !prepared || phoneGiveBusy(phoneGive)) return;
@@ -143,7 +172,10 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
     } catch (e) {
       const code = e instanceof MandateSignError ? e.code : undefined;
       if (code === 'changed_since_prepare' || code === 'prepare_required') recheck();
-      setPhoneGive(st => afterRefusal(st, code, givePhoneRefusalText(code, e instanceof MandateSignError ? giveErrorText({ code: e.code, reason: e.reason }) : S13.giveErrNotAccepted)));
+      const r = await phoneRefusalText(e, request.team);
+      // The page may have moved on while the names were read.
+      if (!mounted.current) return;
+      setPhoneGive(st => afterRefusal(st, code, r.text));
     }
   };
   const stopPhone = () => {
@@ -152,6 +184,8 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
   };
   const resetPhone = () => setPhoneGive({ s: 'offered' });
 
+  const teamRef = useRef(request?.team ?? '');
+  teamRef.current = request?.team ?? teamRef.current;
   const phoneRef = useRef(phoneGive);
   phoneRef.current = phoneGive;
   const waitingId = phoneGive.s === 'waiting' ? phoneGive.mandateId : '';
@@ -165,7 +199,7 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
         a => { if (live) setPhoneGive(st => afterPoll(st, a)); },
         e => {
           const code = e instanceof MandateSignError ? e.code : undefined;
-          if (live) setPhoneGive(st => afterRefusal(st, code, givePhoneRefusalText(code, e instanceof MandateSignError ? giveErrorText({ code: e.code, reason: e.reason }) : S13.giveErrNotAccepted)));
+          void phoneRefusalText(e, teamRef.current).then(r => { if (live) setPhoneGive(st => afterRefusal(st, code, r.text)); });
         },
       );
     }, GIVE_PHONE_POLL_MS);
@@ -180,5 +214,5 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phoneGive.s]);
 
-  return { prepared, prepareError, recheck, touchView, phoneGive, phoneOffered, givenId, error, busy, give, giveOnPhone, stopPhone, resetPhone };
+  return { prepared, prepareError, recheck, touchView, phoneGive, phoneOffered, givenId, error, blockedNames, busy, give, giveOnPhone, stopPhone, resetPhone };
 }

@@ -14,12 +14,14 @@ interface Args {
   kind: DecisionKind;
   note?: string;
   shownHash?: string;
+  /** B3 — the proof of this computer's device check, for an approval. */
+  checkProof?: string;
 }
 
 /** Review-mode ("Send with Review"): the proposal waits in a workspace queue. */
 export async function decideInQueue(
   proposal: Proposal,
-  { kind, note, shownHash }: Args,
+  { kind, note, shownHash, checkProof }: Args,
   ctx: { activeDomain: string | null | undefined; userId: string },
 ): Promise<DecisionResult> {
   // Resolve under the proposal's own queue — a personal one stays 'owner' in team context.
@@ -27,7 +29,7 @@ export async function decideInQueue(
   // PE1 — the fingerprint of what THIS device decrypted and showed.
   const contentHash = await contentHashForDecision(proposal);
   if (kind === 'approve') {
-    const res = await spClient.resolveProposal(proposal.id, 'commit', domain, { contentHash, shownHash });
+    const res = await spClient.resolveProposal(proposal.id, 'commit', domain, { contentHash, shownHash, checkProof });
     return { ticketId: ticketIdOf(res.receipt) };
   }
   if (kind === 'reject') {
@@ -55,13 +57,13 @@ export function friendlyApprovalError(err: unknown): string {
 /** Above-cap: the person is one of the proposal's required approvers. */
 export async function decideAsApprover(
   proposal: Proposal,
-  { kind, note, shownHash }: Args,
+  { kind, note, shownHash, checkProof }: Args,
   ctx: { userId: string },
 ): Promise<DecisionResult> {
   try {
     const contentHash = await contentHashForDecision(proposal);
     if (kind === 'approve') {
-      const result = await spClient.approveProposal(proposal.id, contentHash, shownHash);
+      const result = await spClient.approveProposal(proposal.id, contentHash, shownHash, checkProof);
       // Intent as an accountability record (best-effort; the approval is already recorded).
       try {
         const intentData = await spClient.getAttestationIntent(proposal.authorizationId);

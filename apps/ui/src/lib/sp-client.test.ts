@@ -469,6 +469,19 @@ describe('decisions on a gateway with a device chain', () => {
   });
 });
 
+describe('the approval card and the decision path share ONE fact (B3)', () => {
+  it('`deviceDecisionPath` follows what the page was told: chain, none, never a guess from another request', async () => {
+    spClient.setDeviceDecisions(true);
+    expect(spClient.deviceDecisionPath()).toBe('chain');
+    spClient.setDeviceDecisions(false);
+    expect(spClient.deviceDecisionPath()).toBe('none');
+    // a gateway without device keys answers the status route with its page (200 HTML): that is "none", not "unknown" and not a logout
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response('<html></html>', { status: 200 })) as unknown as typeof fetch;
+    await spClient.detectDeviceDecisions();
+    expect(spClient.deviceDecisionPath()).toBe('none');
+  });
+});
+
 describe('the page learns from /health whether this gateway has device keys', () => {
   it('only an explicit deviceKeys:true sends decisions to the signing route; a gateway without the member keeps the legacy path', () => {
     expect(deviceDecisionsFromHealth({ status: 'ok', deviceKeys: true })).toBe(true);
