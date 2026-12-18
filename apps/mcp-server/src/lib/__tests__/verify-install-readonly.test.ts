@@ -78,6 +78,21 @@ describe('verify-install read-only items', () => {
       expect(r.one('R4').text).toContain('asUrl, team');
       expect(r.one('R5').text).toContain('IT policy');
     });
+    it('an untrusted policy file fails, with path and reason, and does not claim "Set by IT"', async () => {
+      const r = await run({ readPolicy: () => ({ policy: { team: 'team_1' }, locked: new Set(['team']) as ResolvedPolicy['locked'], policyFileUntrusted: 'the folder is owned by a standard user', policyFileUntrustedPath: '/etc/suveren/gateway-policy.json' }) });
+      expect(r.one('R4').status).toBe('failed');
+      expect(r.one('R4').text).toBe("The policy file /etc/suveren/gateway-policy.json does not count as IT's: the folder is owned by a standard user. ConnectorsDir and ConnectorFingerprints in it are ignored. The person could change the other settings in it.");
+      expect(r.one('R4').text).not.toContain('Set by IT');
+    });
+    it('an untrusted file naming no connector keys still fails (path from the policy source)', async () => {
+      const r = await run({ readPolicy: () => ({ policy: {}, locked: new Set(), policyFileUntrusted: 'group can write' }) });
+      expect(r.one('R4').status).toBe('failed');
+      expect(r.one('R4').text).toContain('/etc/suveren/gateway-policy.json does not count');
+    });
+    it('a trusted file and an absent file print as before', async () => {
+      expect((await run({ readPolicy: () => ({ policy: { asUrl: AS }, locked: new Set(['asUrl']) as ResolvedPolicy['locked'] }) })).one('R4').text).toContain('Set by IT: asUrl.');
+      expect((await run({})).one('R4').text).toBe('There is no IT policy on this computer.');
+    });
     it('policy that cannot be read fails', async () => {
       const r = await run({ readPolicy: () => { throw new Error('bad AsUrl'); } });
       expect(r.one('R4').status).toBe('failed');

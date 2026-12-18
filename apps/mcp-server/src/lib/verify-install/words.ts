@@ -54,6 +54,7 @@ export const W = {
   r4: {
     some: (source: string, keys: string) => `IT policy read from ${source}. Set by IT: ${keys}.`,
     none: 'There is no IT policy on this computer.',
+    untrusted: (path: string, reason: string) => `The policy file ${path} does not count as IT's: ${reason}. ConnectorsDir and ConnectorFingerprints in it are ignored. The person could change the other settings in it.`,
     bad: (why: string) => `The IT policy cannot be read: ${why}`,
   },
   r5: {
