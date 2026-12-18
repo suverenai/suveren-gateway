@@ -1412,7 +1412,7 @@ async function serviceInstallWindows() {
   console.log('✓ Suveren gateway installed as a login task.');
   console.log('');
   console.log('  It starts automatically from your NEXT logon, and restarts if it crashes.');
-  console.log('  Your current gateway keeps running — nothing was interrupted.');
+  if (await isAlreadyRunning()) console.log('  Your current gateway keeps running — nothing was interrupted.');
   printAfterRestart();
   console.log('');
   console.log(`  Task:       ${WIN_TASK_NAME} (Task Scheduler, current user)`);
@@ -1494,7 +1494,7 @@ async function serviceInstallLinux() {
   console.log('✓ Suveren gateway installed as a user service.');
   console.log('');
   console.log('  It starts automatically from your NEXT login, and restarts if it crashes.');
-  console.log('  Your current gateway keeps running — nothing was interrupted.');
+  if (await isAlreadyRunning()) console.log('  Your current gateway keeps running — nothing was interrupted.');
   printAfterRestart();
   console.log('');
   console.log(`  Unit:       ${unitPath}`);

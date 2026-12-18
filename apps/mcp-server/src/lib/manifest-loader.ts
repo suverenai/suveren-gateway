@@ -12,6 +12,7 @@
  * to leak package.json + node_modules/ into the repo.
  */
 
+import { MAX_RESULT_BYTES_DECLARED } from './connector-limits';
 import { bundledPaths } from './bundle-paths';
 import { underItPolicy } from './registry-check';
 import { TIME_TRANSFORMS } from '@hap/core/execution-mapping';
@@ -1610,6 +1611,10 @@ export function invalidManifestAttachmentsReason(
       if (e.maxAttachmentBytes === undefined) {
         return `override "${toolName}" declares "attachmentsArg" but no "maxAttachmentBytes"`;
       }
+    }
+    const limit = (entry as { maxResultBytes?: unknown }).maxResultBytes;
+    if (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit <= 0 || limit > MAX_RESULT_BYTES_DECLARED)) {
+      return `override "${toolName}".maxResultBytes must be a positive whole number of bytes, at most ${MAX_RESULT_BYTES_DECLARED}`;
     }
     if (e.maxAttachmentBytes !== undefined) {
       if (typeof e.maxAttachmentBytes !== 'number' || !Number.isSafeInteger(e.maxAttachmentBytes) || e.maxAttachmentBytes <= 0) {

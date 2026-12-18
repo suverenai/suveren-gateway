@@ -36,6 +36,9 @@ Suveren checks that:
   `export`) and has no word in it that says a change (`delete`, `send`, `pay`, `replace`, ...) or joins two steps (`and`, `or`,
   `then`, `to`), unless the manifest
   states why.
+- the program is the one IT recorded: IT puts a fingerprint of each connector folder into its policy (`ConnectorFingerprints`),
+  and the gateway refuses a connector whose files differ or for which none is recorded (see
+  [connector-fingerprints.md](connector-fingerprints.md));
 - the connector brings no sign-in of its own, no report declaration, and no environment variable that changes how a
   program loads (`NODE_OPTIONS`, `LD_PRELOAD`, `DYLD_...`, `PATH`, ...).
 
@@ -44,8 +47,12 @@ Suveren does **not** check that:
 - the manifest is right. If a tool changes something but the manifest marks it as a read, with a name that does not
   sound like a change (`sync_orders`, say), it runs **without a ticket and without limits**. This is the one mistake
   Suveren cannot catch. Whoever approves the manifest has to read the list of tools marked as reads.
-- the program is honest, or still the one IT installed. The program can do anything in its own system. It can also give
+- the program is honest. The program can do anything in its own system. It can also give
   false answers, including the data shown on an approval card.
+- a scope value the AI passes is true. It is the AI's claim. Suveren checks the claim against the mandate, not against your
+  system: an AI allowed only `lead` that passes `lead` for a record that is really a `customer` passes the check, and the
+  approval card shows `lead`. The connector has to read the real value from its own system and refuse when it differs (see
+  step 2).
 - anything holds on a computer without IT policy, or against someone who can change the gateway's own files.
 
 ## Step by step
@@ -54,23 +61,28 @@ Suveren does **not** check that:
 
 A profile says what the person can limit. Look at the profiles Suveren ships
 (<https://github.com/humanagencyprotocol/hap-profiles>) and take the one that fits your system. For a customer register
-that is `customers`. Open its newest file (for example `customers/0.9.profile.json`) and read:
+that is `customers`. Open its newest file (for example `customers/0.12.profile.json`) and read:
 
 - `boundsSchema.actionTypes`: the kinds of change the profile knows (`write`, `delete`, `setup`). Each change tool of
   your connector must say which one it is.
 - `boundsSchema.fields`: the limits. `read_access` allows reads. `write_daily_max` is the most writes per day.
   The Authority Server counts them across all of the person's AIs.
-- the scope (`contextSchema`): values that narrow where the mandate applies, for example `contact_type`. A change tool
+- the scope (`scopeSchema`): values that narrow where the mandate applies, for example `contact_type`. A change tool
   must pass the value the person's scope is checked against. You map one of the tool's arguments to it.
 
 Use the profile's **full id**, written as in the catalog's `index.json`, for example
-`github.com/humanagencyprotocol/hap-profiles/customers@0.9`. The short name `customers` is refused: the check tells you
-the full id to use. A new kind of authority (your own profile) is not possible in this version.
+`github.com/humanagencyprotocol/hap-profiles/customers@0.12`. The short name `customers` is refused: the check tells you
+the full id to use. Use the version your team switched on under **Profiles** on the Authority Server's Team page. A new kind of authority (your own profile) is not possible in this version.
 
 ### 2. Write the program
 
 The program is an MCP server that speaks over standard input and output. This one has no dependencies and handles five
-tools. Replace the in-memory list with calls to your own system. (You can also use the official MCP SDK; a program with
+tools. Replace the in-memory list with calls to your own system.
+
+**Rule: a scope value the AI passes is a claim.** Suveren checks it against the person's mandate, nothing more. A tool that
+changes or deletes a record must read the record's real value (here: its type) from your own system and refuse when it does
+not match the value the AI passed. Without that check, an AI allowed only `lead` can change a `customer` by saying `lead`,
+and the approval card shows the false `lead`. `update_contact` and `delete_contact` below do this check. (You can also use the official MCP SDK; a program with
 its own `node_modules` folder inside the connector's folder works too.)
 
 `acme-customers/server.mjs`:
@@ -85,6 +97,9 @@ const contacts = new Map([['c1', { id: 'c1', name: 'Ada Example', type: 'custome
 let next = 2;
 
 const text = (value) => ({ content: [{ type: 'text', text: JSON.stringify(value) }] });
+const refuse = (message) => ({ isError: true, content: [{ type: 'text', text: message }] });
+// The AI passes `contact_type` as a claim. Check it against the record's real type before acting.
+const realTypeMatches = (contact, claimed) => contact.type === claimed;
 const tools = {
   find_contacts: { description: 'Find contacts by name', properties: { query: { type: 'string' } },
     run: ({ query = '' }) => text([...contacts.values()].filter((c) => c.name.toLowerCase().includes(String(query).toLowerCase()))) },
@@ -93,9 +108,15 @@ const tools = {
   create_contact: { description: 'Create a contact', properties: { name: { type: 'string' }, type: { type: 'string' } }, required: ['name', 'type'],
     run: ({ name, type }) => { const c = { id: `c${next++}`, name, type }; contacts.set(c.id, c); return text(c); } },
   update_contact: { description: 'Change a contact', properties: { id: { type: 'string' }, name: { type: 'string' }, contact_type: { type: 'string' } }, required: ['id', 'contact_type'],
-    run: ({ id, name }) => { const c = contacts.get(id); if (!c) return text(null); if (name) c.name = name; return text(c); } },
+    run: ({ id, name, contact_type }) => {
+      const c = contacts.get(id); if (!c) return text(null);
+      if (!realTypeMatches(c, contact_type)) return refuse(`Contact ${id} is a ${c.type}, not a ${contact_type}. Nothing was changed.`);
+      if (name) c.name = name; return text(c); } },
   delete_contact: { description: 'Delete a contact', properties: { id: { type: 'string' }, contact_type: { type: 'string' } }, required: ['id', 'contact_type'],
-    run: ({ id }) => text({ deleted: contacts.delete(id) }) },
+    run: ({ id, contact_type }) => {
+      const c = contacts.get(id); if (!c) return text({ deleted: false });
+      if (!realTypeMatches(c, contact_type)) return refuse(`Contact ${id} is a ${c.type}, not a ${contact_type}. Nothing was deleted.`);
+      return text({ deleted: contacts.delete(id) }); } },
 };
 
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
@@ -140,7 +161,7 @@ other value and says which versions it reads.
   "version": "1.0.0",
   "description": "Acme's own customer register",
   "icon": "users",
-  "profile": "github.com/humanagencyprotocol/hap-profiles/customers@0.9",
+  "profile": "github.com/humanagencyprotocol/hap-profiles/customers@0.12",
   "mcp": {
     "command": "node",
     "args": [
@@ -190,7 +211,7 @@ other value and says which versions it reads.
         "actionLabel": "Contact updated"
       },
       "delete_contact": {
-        "summary": "Delete a {contact_type} contact",
+        "summary": "Delete contact {id}",
         "executionMapping": {
           "contact_type": "contact_type"
         },
@@ -237,7 +258,7 @@ would always be refused. IT runs the check without that flag (see "For IT").
 
 ### 5. Hand it to IT
 
-IT puts the folder where only IT can change it and names it in the policy (see below). The gateway loads it at its next
+IT puts the folder where only IT can change it, names it in the policy and records its fingerprint (see below). The gateway loads it at its next
 start. The person then switches the connector on at **Connectors** (it says "Added by your company") and gives a mandate
 under the profile.
 
@@ -343,20 +364,31 @@ superuser (root) can always write, so it always refuses the folder.
 in `gateway-policy.json`, or as a string value `ConnectorsDir` in `HKLM\SOFTWARE\Policies\Suveren\Gateway`. There is no
 environment variable, option or saved setting for it, by design. See [managed-settings.md](managed-settings.md).
 
-**3. Before a rollout and before every gateway update.** Run `suveren-gateway check-manifest <folder>` with the gateway
+**3. Record the fingerprint.** After the last change to the connector folders, print the value:
+
+```
+suveren-gateway check-manifest --fingerprints "/etc/suveren/connectors"
+```
+
+Put the line it prints into the policy as `ConnectorFingerprints`, next to `ConnectorsDir`. Record it again after every
+change to a connector's files. A connector with no entry, or whose files differ, is refused. Updating from gateway 0.56.0:
+record the fingerprints first, then update. Details: [connector-fingerprints.md](connector-fingerprints.md).
+
+**4. Before a rollout and before every gateway update.** Run `suveren-gateway check-manifest <folder>` with the gateway
 version you are about to roll out, as the user the gateway runs as: a folder that user can change is refused here exactly as
 the gateway refuses it (exit 1, "refused"), and so is a folder the system does not own. If you run it as an administrator
 who may change the folder, add `--as-it`: then "the gateway's user can change it" is only printed as a note, and the
-result says nothing about that. A newer gateway can add a check that an older manifest fails, or stop reading an old manifest version. The connector is then
+result says nothing about that. With `--as-it` you can leave the folder out: the command then checks the `ConnectorsDir` your
+policy names, for example `sudo suveren-gateway check-manifest --as-it`. Do not write `.`: that is the current folder. A newer gateway can add a check that an older manifest fails, or stop reading an old manifest version. The connector is then
 refused with a reason on the **Connectors** page, and the AI is told only that it is not available and that IT has to fix
 it.
 
-**4. What the person sees.** A loaded connector says "Added by your company". A refused one is listed under "Not loaded"
+**5. What the person sees.** A loaded connector says "Added by your company". A refused one is listed under "Not loaded"
 with the reason. A change of the folder takes effect at the gateway's next start.
 
-**5. What survives.** The folder is outside the gateway's install folder and outside the person's data folder, and the
+**6. What survives.** The folder is outside the gateway's install folder and outside the person's data folder, and the
 policy key stays. A gateway update, or a reinstall, does not remove the connector. What a gateway update can do is refuse
-it (see 3).
+it (see 4).
 
 ## Limits of this version
 
@@ -365,9 +397,15 @@ it (see 3).
   this key.
 - Only profiles Suveren ships. Your own profile is not possible yet.
 - A program from the folder only. No npm package.
-- IT is the only party that vouches for the connector. A second confirmation on the Authority Server, and a check that
-  the program is the one IT installed, are not part of this version.
+- IT is the only party that vouches for the connector. A second confirmation on the Authority Server is not part of this
+  version.
 - A connector marked as a read that really changes something runs without a ticket.
+- What your program sends to the AI is limited:
+  - descriptions: cut at 4,096 characters;
+  - answers: cut at 256 KB of text. A tool that carries files declares its own limit in the manifest (`maxResultBytes`); an answer over that limit is not shown at all;
+  - at most 200 tools; a connector with more is refused;
+  - a tool name over 64 characters (counting your connector id; letters, digits, `_`, `-`; no `__` inside the name) or a schema over 32 KB: that tool is not offered;
+  - the gateway does not run your schema's regular expressions (`pattern`).
 - A company connector's program runs as the person using the computer, the same as the connectors Suveren ships. It can
   read the gateway's data folder. The gateway holds the credential of each system in its own encrypted store and gives a
   program only its own.

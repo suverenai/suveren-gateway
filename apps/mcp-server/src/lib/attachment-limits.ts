@@ -24,6 +24,8 @@ export const DOCUMENT_READ_TIMEOUT_MS = 60_000;
  * document of about 5 MiB or more (the reply holds the base64 twice: as text and
  * as structured content). 128 MiB covers an 18 MB file twice, with room for a larger declared limit.
  */
+// This buffer is NOT the limit on what the AI is shown: that is connector-limits.ts (256 KB of text per
+// answer unless the tool's manifest declares `maxResultBytes`).
 export const CONNECTOR_STDIO_MAX_BUFFER_BYTES = 128 * 1024 * 1024;
 
 /** "18 MB" for 18000000. Decimal megabytes, as the limits are declared. */

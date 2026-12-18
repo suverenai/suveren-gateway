@@ -19,6 +19,7 @@
  *   - commitments.ts's executeCommitted, which re-reads and compares that
  *     hash right before the tool runs.
  */
+import { cleanCardText } from './connector-limits';
 import { computeContentHash } from '@hap/core';
 import type { IntegrationManager } from './integration-manager';
 import { getManifest } from './manifest-loader';
@@ -56,7 +57,9 @@ export const PREVIEW_MESSAGE_CAP = 500;
 
 export function capText(text: string | undefined, max = PREVIEW_MESSAGE_CAP): string | undefined {
   if (text === undefined) return undefined;
-  return text.length > max ? text.slice(0, max) : text;
+  // Words of the connector that the person reads: no hidden or reordering characters.
+  const clean = cleanCardText(text);
+  return clean.length > max ? clean.slice(0, max) : clean;
 }
 
 /**

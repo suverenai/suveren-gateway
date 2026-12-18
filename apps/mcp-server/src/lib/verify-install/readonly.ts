@@ -164,7 +164,8 @@ export async function runReadOnly(deps: ReadOnlyDeps): Promise<{ items: ItemResu
   let policy: ResolvedPolicy | null = null;
   try {
     policy = deps.readPolicy();
-    if (policy.locked.size > 0) push('R4', 'note', W.r4.some(deps.policySource(), [...policy.locked].sort().join(', ')));
+    if (policy.policyFileUntrusted) push('R4', 'failed', W.r4.untrusted(policy.policyFileUntrustedPath ?? deps.policySource(), policy.policyFileUntrusted));
+    else if (policy.locked.size > 0) push('R4', 'note', W.r4.some(deps.policySource(), [...policy.locked].sort().join(', ')));
     else push('R4', 'note', W.r4.none);
   } catch (e) {
     push('R4', 'failed', W.r4.bad((e as Error).message));
