@@ -4,7 +4,7 @@
  * switches. All three copies of the policy reader agree, and a bad value never stops the gateway.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import * as mcpServer from '../src/lib/policy';
@@ -217,6 +217,48 @@ describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     m._setPolicyFileTrustForTests(() => null);
     expect(withPlatform('win32', () => m._readSystemPolicyFileForTests(linkFile)).untrustedReason).toMatch(/link or junction/);
+  });
+
+  describe('a file that changes while it is being checked is not trusted', () => {
+    const connectorKeys = { Team: 't1', ConnectorsDir: '/x' };
+    const readWhile = (path: string, during: () => void) => {
+      vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      m._setPolicyFileTrustForTests(() => { during(); return null; }); // the check passes; what happens to the file during it is the test
+      return withPlatform('win32', () => m._readSystemPolicyFileForTests(path));
+    };
+    it('its settings change during the check', () => {
+      const path = policyFile(connectorKeys);
+      const read = readWhile(path, () => writeFileSync(path, JSON.stringify({ Team: 't1', ConnectorsDir: '/elsewhere' })));
+      expect(read.untrustedReason).toBe('the file changed while it was being checked');
+      expect(m._mergeBySourceForTests([read]).merged.ConnectorsDir).toBeUndefined();
+    });
+    it('another file with the very same settings takes its place during the check (swap and swap back)', () => {
+      const path = policyFile(connectorKeys);
+      const read = readWhile(path, () => {
+        const other = `${path}.other`;
+        writeFileSync(other, JSON.stringify(connectorKeys));
+        renameSync(other, path);
+      });
+      expect(read.untrustedReason).toBe('the file changed while it was being checked');
+    });
+    it('an untouched file is trusted', () => {
+      const path = policyFile(connectorKeys);
+      const read = readWhile(path, () => {});
+      expect(read.untrustedReason).toBeUndefined();
+      expect(m._mergeBySourceForTests([read]).merged.ConnectorsDir).toBe('/x');
+    });
+    it('a file created just after a look-up is checked like any other (no look-up in front of the read)', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'policy-late-'));
+      dirs.push(dir);
+      const path = join(dir, 'policy.json');
+      const check = vi.fn(() => 'not owned');
+      m._setPolicyFileTrustForTests(check);
+      vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      writeFileSync(path, JSON.stringify(connectorKeys));
+      expect(withPlatform('win32', () => m._readSystemPolicyFileForTests(path)).untrustedReason).toBe('not owned');
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(withPlatform('win32', () => m._readSystemPolicyFileForTests(join(dir, 'absent.json'))).present).toBe(false);
+    });
   });
 
   it('an untrusted file that is not even JSON stops the gateway as it did in 0.56.0', () => {
