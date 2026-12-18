@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { resetHelperPlatform, setHelperPlatform } from '@suveren/approval-card/lib/platform-words';
-import { APPROVE_GATE_TEXTS as T } from '@suveren/approval-card/lib/approve-gate';
+import { APPROVE_GATE_TEXTS as T, CHECK_BUSY_PASSWORD_DRAFT, passwordHintFor } from '@suveren/approval-card/lib/approve-gate';
 import { ApproveCheckError } from './sp-client';
 import { approveCheckWords } from './card-approve';
 import { PW } from './device-texts';
@@ -42,5 +42,24 @@ describe('approveCheckWords', () => {
     resetHelperPlatform();
     setHelperPlatform('macos');
     expect(T.touchButton).toBe('Approve with Touch ID');
+  });
+});
+
+describe('passwordHintFor', () => {
+  it('points to the phone only where a phone of the chain can approve', () => {
+    expect(passwordHintFor(true)).toBe(`${T.passwordHint} ${T.passwordPhoneHint}`);
+    expect(passwordHintFor(false)).toBe(T.passwordHint);
+  });
+});
+
+describe('check_busy by way', () => {
+  const busy = new ApproveCheckError('check_busy', 409);
+  it('Touch ID, Windows Hello and the password each read their own sentence', () => {
+    setHelperPlatform('macos');
+    expect(approveCheckWords(busy, 'touch')).toContain('Touch ID');
+    setHelperPlatform('windows');
+    expect(approveCheckWords(busy, 'touch')).toContain('Windows Hello');
+    expect(approveCheckWords(busy, 'touch')).not.toContain('Touch ID');
+    expect(approveCheckWords(busy, 'password')).toBe(CHECK_BUSY_PASSWORD_DRAFT);
   });
 });

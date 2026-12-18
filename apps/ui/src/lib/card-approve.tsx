@@ -12,7 +12,7 @@
 import { createElement, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ApproveGate } from '@suveren/approval-card/lib/approve-gate';
-import { APPROVE_GATE_TEXTS as T } from '@suveren/approval-card/lib/approve-gate';
+import { APPROVE_GATE_TEXTS as T, CHECK_BUSY_PASSWORD_DRAFT, passwordHintFor } from '@suveren/approval-card/lib/approve-gate';
 import { contentHashForDecision } from '@suveren/approval-card/lib/use-proposal-content';
 import type { Proposal } from '@suveren/approval-card/types';
 import { spClient, ApproveCheckError, type ApproveWayAnswer } from './sp-client';
@@ -22,14 +22,15 @@ import { PW, passwordCheckText, textForCode } from './device-texts';
 import { PasswordField, usePasswordInput } from '../components/device/PasswordField';
 
 /** The words for a refused check. A refusal of the check is never shown as an approval problem; nothing was approved. */
-export function approveCheckWords(err: unknown): string {
+export function approveCheckWords(err: unknown, via?: string): string {
   if (!(err instanceof ApproveCheckError)) return T.checkInvalid;
   switch (err.code) {
     case 'check_password_required':
     case 'wrong_password':
     case 'too_many_attempts': return passwordCheckText(err.code, err.retryAfterSeconds);
     case 'check_unavailable': return T.touchFailed;
-    case 'check_busy': return T.checkBusy;
+    // touch: the Touch ID / Windows Hello sentence of this platform; password: no touch window is involved
+    case 'check_busy': return via === 'password' ? CHECK_BUSY_PASSWORD_DRAFT : T.checkBusy;
     case 'check_unreadable': return T.wayUnknown;
     case 'no_check_key': return T.unsetText;
     case 'check_invalid':
@@ -69,6 +70,8 @@ export function useCardApproveGate(proposal: Proposal): ApproveGate | null {
   const [handedToPhone, setHandedToPhone] = useState(false);
   if (chainState === 'none') return null;
 
+  const checkVia = way && way !== 'unknown' ? way.via : undefined;
+  // password with Hello standing in for it is a touch check
   const check = async (secret?: CheckSecret): Promise<string> => {
     const hash = await contentHashForDecision(proposal);
     // Nothing can be approved that this page cannot show: no touch is asked for it.
@@ -76,7 +79,7 @@ export function useCardApproveGate(proposal: Proposal): ApproveGate | null {
     try {
       return await spClient.approveCheck(proposal.id, hash, secret);
     } catch (err) {
-      throw new Error(approveCheckWords(err));
+      throw new Error(approveCheckWords(err, secret === WITH_HELLO ? 'touch' : checkVia));
     }
   };
   const none: Omit<ApproveGate, 'via' | 'label'> = { hint: null, field: null, ready: false, waitLine: '', extra: null, press: async () => null };
@@ -100,7 +103,7 @@ export function useCardApproveGate(proposal: Proposal): ApproveGate | null {
       };
     }
     return {
-      ...none, via: 'password', label: T.passwordButton, hint: T.passwordHint, ready: pw.value.length > 0, waitLine: T.passwordWait,
+      ...none, via: 'password', label: T.passwordButton, hint: passwordHintFor(way.phone), ready: pw.value.length > 0, waitLine: T.passwordWait,
       field: createElement(PasswordField, { id: `approve-password-${proposal.id}`, value: pw.value, onChange: pw.set, onEnter: undefined }),
       press: () => check(pw.take()),
       extra: way.presenceForPassword
