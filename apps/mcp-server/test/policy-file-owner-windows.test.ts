@@ -51,9 +51,10 @@ function policyFile(owner: string, closed: boolean): { dir: string; file: string
   icacls(sub, '/setowner', owner);
   if (closed) {
     const me = mySid();
-    // Named rights, not (W): generic write includes SYNCHRONIZE and READ_CONTROL, and denying those stops the file being opened to read.
-    icacls(file, '/deny', `${me}:(WD,AD,WEA,WA,D)`);
-    icacls(sub, '/deny', `${me}:(OI)(CI)(WD,AD,D,DC)`);
+    // Only the two rights that write file data and add to a folder. Wider denies (generic write, attributes, delete) made opening
+    // the file to READ fail too (EPERM): the system's open asks for more than data.
+    icacls(file, '/deny', `${me}:(WD,AD)`);
+    icacls(sub, '/deny', `${me}:(OI)(CI)(WD,AD)`);
   }
   return { dir, file };
 }
