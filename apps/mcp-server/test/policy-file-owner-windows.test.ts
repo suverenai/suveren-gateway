@@ -51,7 +51,8 @@ function policyFile(owner: string, closed: boolean): { dir: string; file: string
   icacls(sub, '/setowner', owner);
   if (closed) {
     const me = mySid();
-    icacls(file, '/deny', `${me}:(W,D)`);
+    // Named rights, not (W): generic write includes SYNCHRONIZE and READ_CONTROL, and denying those stops the file being opened to read.
+    icacls(file, '/deny', `${me}:(WD,AD,WEA,WA,D)`);
     icacls(sub, '/deny', `${me}:(OI)(CI)(WD,AD,D,DC)`);
   }
   return { dir, file };
