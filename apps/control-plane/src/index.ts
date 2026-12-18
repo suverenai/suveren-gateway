@@ -339,7 +339,11 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
 });
 if (deviceSignin) deviceSessionEnded = () => deviceSignin.sessionLost();
 // An unfinished move to a fresh vault key is retried in the background, with backoff.
-if (deviceKeys) new RekeyRetrier(vault, mcpRekeyClient).start();
+if (deviceKeys) new RekeyRetrier(vault, mcpRekeyClient, Date.now, async () => {
+  // The sign-in that ran during the unfinished move gave the MCP server no session: give it now.
+  const cookie = vault.getSpCookie();
+  if (cookie && vault.isUnlocked()) await configureMcp(cookie, vault.getVaultKeyHex());
+}, () => unconfigureSession(discardReason(vault))).start();
 app.use('/auth', jsonParser, createAuthRouter(
   vault,
   requireAuth(vault, pageSessionDeps),
