@@ -40,11 +40,19 @@ describe.each(readers)('%s: the policy file owner check (macOS and Linux)', (_na
   const check = (w: { base: string; file: string }, o: { euid?: number } = {}) =>
     m._posixPolicyFileUntrustedReasonForTests(w.file, statSync(w.file), { trustedUid: me, stopAt: w.base, ...o });
 
-  it.skipIf(posixOnly)('a write error that is not a refusal does not count as "cannot write" (EEXIST, ENOENT, ENOSPC, EDQUOT)', () => {
-    for (const code of ['EACCES', 'EPERM', 'EROFS']) expect(m.writeAttemptRefused({ code }), code).toBe(true);
-    for (const code of ['EEXIST', 'ENOENT', 'ENOSPC', 'EDQUOT', 'EIO', 'ELOOP']) expect(m.writeAttemptRefused({ code }), code).toBe(false);
-    expect(m.writeAttemptRefused(new Error('no code'))).toBe(false);
-    expect(m.writeAttemptRefused(undefined)).toBe(false);
+  it.skipIf(posixOnly)('a write error that proves nothing about the rights does not count as "cannot write" (EEXIST, ENOSPC, EDQUOT ...)', () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    for (const code of ['EACCES', 'EPERM', 'EROFS', 'ENOENT', 'ENOTDIR']) expect(m.writeAttemptRefused({ code }), code).toBe(true);
+    for (const code of ['EEXIST', 'ENOSPC', 'EDQUOT', 'EMFILE', 'EIO']) expect(m.writeAttemptRefused({ code }), code).toBe(false);
+    expect(m.writeAttemptRefused(new Error('no code'))).toBe(true);
+  });
+
+  it.skipIf(posixOnly)('an error other than EACCES, EPERM, EROFS that still counts as "cannot write" is said on stderr', () => {
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    expect(m.writeAttemptRefused({ code: 'EACCES' }, '/opt')).toBe(true);
+    expect(err).not.toHaveBeenCalled();
+    expect(m.writeAttemptRefused({ code: 'ENOENT' }, '/opt')).toBe(true);
+    expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/in \/opt failed with ENOENT/);
   });
 
   it.skipIf(posixOnly || me === 0)('a user who can write to the file or its folder is refused, by a real attempt', () => {
