@@ -63,7 +63,11 @@ describe.each(readers)('%s: the real Windows owner check', (_name, m) => {
   it.skipIf(!WINDOWS)('a file and folder owned by Administrators that this user cannot change are IT\'s', () => {
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const { file } = policyFile(ADMINISTRATORS, true);
+    const started = Date.now();
     const read = m._readSystemPolicyFileForTests(file);
+    const took = Date.now() - started;
+    console.error(`[policy-owner-check] the real check took ${took} ms`);
+    expect(took, 'every Windows start with a policy file pays this once per process').toBeLessThan(5000);
     expect(read.untrustedReason).toBeUndefined();
     expect(m._mergeBySourceForTests([read]).merged.ConnectorsDir).toBe('C:\\Program Files\\Suveren\\connectors');
   }, PS_TIMEOUT);
