@@ -44,7 +44,7 @@ export function startFreshRead(): void {
   setTimeout(() => { freshThisTurn = false; }, 0);
 }
 
-/** DRAFT: the card's line when today's count could not be read. */
+/** The card's line when today's count could not be read. */
 export const COVERED_UNAVAILABLE = "Today's count could not be read right now.";
 
 export interface UsageLine { label: string; text: string }
