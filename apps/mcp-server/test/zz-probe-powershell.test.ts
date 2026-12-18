@@ -17,28 +17,26 @@ it.skipIf(process.platform !== 'win32')('probe', () => {
   const loop = "foreach ($x in ($env:SUVEREN_POLICY_PATHS -split '\\|')) { (Microsoft.PowerShell.Security\\Get-Acl -LiteralPath $x).Sddl }";
   const loopPlain = "foreach ($x in ($env:SUVEREN_POLICY_PATHS -split '\\|')) { (Get-Acl -LiteralPath $x).Sddl }";
   const net = "foreach ($x in ($env:SUVEREN_POLICY_PATHS -split '\\|')) { if (Test-Path -LiteralPath $x -PathType Container) { (New-Object System.IO.DirectoryInfo $x).GetAccessControl().GetSecurityDescriptorSddlForm('Owner') } else { (New-Object System.IO.FileInfo $x).GetAccessControl().GetSecurityDescriptorSddlForm('Owner') } }";
-  const variants: Array<[string, string, string[], boolean]> = [
-    ['baseline exit (scrubbed env)', 'exit 0', ['-NoLogo', '-NoProfile', '-NonInteractive'], true],
-    ['current script (scrubbed env)', `$ErrorActionPreference='Stop'; ${imp}${loop}`, ['-NoLogo', '-NoProfile', '-NonInteractive'], true],
-    ['current script (normal env)', `$ErrorActionPreference='Stop'; ${imp}${loop}`, ['-NoLogo', '-NoProfile', '-NonInteractive'], false],
-    ['no Import-Module (scrubbed env)', `$ErrorActionPreference='Stop'; ${loopPlain}`, ['-NoLogo', '-NoProfile', '-NonInteractive'], true],
-    ['no Import-Module (normal env)', `$ErrorActionPreference='Stop'; ${loopPlain}`, ['-NoLogo', '-NoProfile', '-NonInteractive'], false],
-    ['.NET GetAccessControl owner only (scrubbed env)', `$ErrorActionPreference='Stop'; ${net}`, ['-NoLogo', '-NoProfile', '-NonInteractive'], true],
-    ['.NET GetAccessControl owner only (normal env)', `$ErrorActionPreference='Stop'; ${net}`, ['-NoLogo', '-NoProfile', '-NonInteractive'], false],
-    ['current script + ExecutionPolicy Bypass (scrubbed env)', `$ErrorActionPreference='Stop'; ${imp}${loop}`, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass'], true],
+  const script = `$ErrorActionPreference='Stop'; ${imp}${loop}`;
+  const flags = ['-NoLogo', '-NoProfile', '-NonInteractive'];
+  const base = { ...powerShellEnv(root, ''), SUVEREN_POLICY_PATHS: paths } as Record<string, string>;
+  const without = (...keys: string[]) => { const e = { ...base }; for (const k of keys) delete e[k]; return e; };
+  const real = process.env as Record<string, string>;
+  const variants: Array<[string, Record<string, string>]> = [
+    ['scrubbed (as now)', base],
+    ['minus LOGONSERVER', without('LOGONSERVER')],
+    ['minus LOGONSERVER USERDOMAIN USERNAME', without('LOGONSERVER', 'USERDOMAIN', 'USERNAME')],
+    ['plus real USERPROFILE', { ...base, USERPROFILE: real.USERPROFILE, HOMEDRIVE: real.HOMEDRIVE, HOMEPATH: real.HOMEPATH }],
+    ['plus real LOCALAPPDATA and APPDATA', { ...base, LOCALAPPDATA: real.LOCALAPPDATA, APPDATA: real.APPDATA }],
+    ['plus real USERPROFILE LOCALAPPDATA APPDATA', { ...base, USERPROFILE: real.USERPROFILE, LOCALAPPDATA: real.LOCALAPPDATA, APPDATA: real.APPDATA }],
+    ['plus COMPUTERNAME', { ...base, COMPUTERNAME: real.COMPUTERNAME }],
+    ['plus ProgramFiles ProgramData ALLUSERSPROFILE PUBLIC', { ...base, ProgramFiles: real.ProgramFiles, ProgramData: real.ProgramData, ALLUSERSPROFILE: real.ALLUSERSPROFILE, PUBLIC: real.PUBLIC }],
+    ['real env without PSModulePath', (() => { const e = { ...real, SUVEREN_POLICY_PATHS: paths }; delete e.PSModulePath; return e; })()],
+    ['real env with TEMP TMP USERPROFILE as scrubbed', { ...real, SUVEREN_POLICY_PATHS: paths, TEMP: base.TEMP, TMP: base.TMP, USERPROFILE: base.USERPROFILE }],
   ];
-  for (const [name, script, flags, scrub] of variants) {
-    const times: number[] = [];
-    let out = '';
-    for (let i = 0; i < 2; i++) {
-      const t = Date.now();
-      const r = spawnSync(exe, [...flags, '-Command', script], {
-        encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000,
-        env: scrub ? { ...powerShellEnv(root, ''), SUVEREN_POLICY_PATHS: paths } : { ...process.env, SUVEREN_POLICY_PATHS: paths },
-      });
-      times.push(Date.now() - t);
-      out = `status ${r.status} ${String(r.stdout).trim().replace(/\s+/g, ' ').slice(0, 60)} ${String(r.stderr).trim().slice(0, 80)}`;
-    }
-    console.error(`[PROBE] ${name}: ${times.join(' ms, ')} ms; ${out}`);
+  for (const [name, env] of variants) {
+    const t = Date.now();
+    const r = spawnSync(exe, [...flags, '-Command', script], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000, env });
+    console.error(`[PROBE2] ${name}: ${Date.now() - t} ms; status ${r.status} ${String(r.stderr).trim().slice(0, 80)}`);
   }
 }, 600_000);
