@@ -752,7 +752,8 @@ export async function executeCommitted(
       void notifyControlPlane('execution-failed');
       return {
         text:
-          `Proposal ${proposal.id} was approved, but ${integrationId} refused to run it — nothing was done.\n` +
+          `Proposal ${proposal.id} was approved, but ${integrationId} answered with an error. Whether the action ran is unknown. ` +
+          `Before asking again, check with a read in ${integrationId} whether it happened. A new attempt needs a new request and a new approval.\n` +
           `Reason: ${limitText(resultText)}`,
         isError: true,
       };
@@ -855,8 +856,8 @@ function localOutcomeOfExecuted(proposal: SPProposal, state: SharedState): { tex
         ? `Proposal ${proposal.id} was approved, but the Authority Server refused its ticket — nothing ran. ` +
           `Do not retry the same values; ask the person (e.g. for a higher limit).${reasonSuffix}`
         : entry.outcome === 'refused'
-        ? `Proposal ${proposal.id} was approved, but ${integration} refused to run it — nothing was done. ` +
-          `Do not call the tool again with the same values; a new attempt needs a new request and approval.${reasonSuffix}`
+        ? `Proposal ${proposal.id} was approved, but ${integration} answered with an error. Whether the action ran is unknown. ` +
+          `Before asking again, check with a read in ${integration} whether it happened. A new attempt needs a new request and a new approval.${reasonSuffix}`
         // 'changed' covers a changed record AND a changed attachment/inserted
         // value (AU4 + documents by reference); the Reason line says which.
         // Wording A, signed off by maintainer 2026-11-05 (A14 found the old line

@@ -401,7 +401,7 @@ describe('executeCommitted × ExecutionJournal', () => {
 
     expect(r.isError).toBe(true);
     const text = (r.content as Array<{ text: string }>)[0].text;
-    expect(text).toMatch(/refused to run it/);
+    expect(text).toMatch(/answered with an error\. Whether the action ran is unknown\./);
     expect(text).toMatch(/Reason: Quote Q-0001 is at revision 2; this request is for revision 1\./);
   });
 

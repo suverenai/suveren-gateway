@@ -1362,7 +1362,7 @@ function createGatedToolHandlerInner(
         if (!shape.ok) {
           recordBlocked(state, tool, {
             kind: 'check',
-            detail: 'The connector answered with more than one item; this read is checked on a single item.',
+            detail: 'The connector sent more than one item where the gateway can check only one. Nothing was passed to your AI.',
             who: 'gateway',
             code: 'RESULT_SHAPE',
           });
