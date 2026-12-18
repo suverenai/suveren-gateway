@@ -70,6 +70,10 @@ sudo chown root:root /etc/suveren/gateway-policy.json
 sudo chmod 644 /etc/suveren/gateway-policy.json
 ```
 
+At every start the gateway tests on purpose whether its user can change the policy file, its folder and the connectors folder: it tries to open the file for writing and to create a file named `.suveren-write-probe-…`.
+Your system refuses these attempts, and security tools may log them.
+That is expected.
+
 ## The settings almost every company needs
 
 | Key | Value | When |

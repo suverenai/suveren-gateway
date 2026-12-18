@@ -96,6 +96,15 @@ interface RawState {
   authHealth: Record<string, AuthHealth>;
 }
 
+/** What the manifests answer puts into the page's state (the fields the connectors page reads besides the entries). */
+export function manifestsFields(data: { manifests: IntegrationManifest[]; companyConnectors?: CompanyConnectorsInfo | null; policyFileNotice?: PolicyFileNotice }): Pick<RawState, 'manifests' | 'companyConnectors' | 'policyFileNotice'> {
+  return {
+    manifests: data.manifests,
+    companyConnectors: data.companyConnectors ?? null,
+    policyFileNotice: data.policyFileNotice ?? null,
+  };
+}
+
 export function IntegrationStatusProvider({ children }: { children: ReactNode }) {
   const [raw, setRaw] = useState<RawState>({
     manifests: [],
@@ -120,9 +129,7 @@ export function IntegrationStatusProvider({ children }: { children: ReactNode })
     ]);
     setRaw(prev => ({
       ...prev,
-      manifests: manifestsData.manifests,
-      companyConnectors: ('companyConnectors' in manifestsData ? manifestsData.companyConnectors : null) ?? null,
-      policyFileNotice: ('policyFileNotice' in manifestsData ? manifestsData.policyFileNotice : null) ?? null,
+      ...manifestsFields(manifestsData),
       integrations: healthData?.integrations ?? prev.integrations,
       activeSessions: healthData?.activeSessions ?? prev.activeSessions,
       mcpServerUp: healthData ? true : false,

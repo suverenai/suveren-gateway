@@ -152,7 +152,7 @@ describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
     expect(untrusted.present).toBe(true); // as in 0.56.0: IT has a policy, so the test switches stay off
     expect(untrusted.values.Team).toBe('t1');
     expect(untrusted.untrustedReason).toMatch(/not owned/);
-    expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/WARNING: the policy file .* is not protected like IT's own file/);
+    expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/WARNING: the policy file .* does not count as IT's: /);
     const merged = m._mergeBySourceForTests([untrusted]).merged;
     expect(merged.Team).toBe('t1');
     expect(merged.AsUrl).toBe('https://as.example.com');
@@ -186,6 +186,38 @@ describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
     expect(r.policy.connectorFingerprints).toBeUndefined();
     expect(r.policyFileUntrusted).toMatch(/can create files/);
     expect(r.policyFileIgnoredKeys).toEqual(['ConnectorsDir', 'ConnectorFingerprints']);
+    expect(r.policyFileUntrustedPath).toBe(path);
+  });
+
+  it('a key another source supplied is not counted as ignored (a trusted source before the untrusted file)', () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const trusted = { values: { ConnectorsDir: '/hklm', ConnectorFingerprints: `a-b=${FP_A}` }, source: 'the registry policy' };
+    const untrusted = { values: { ConnectorsDir: '/file', ConnectorFingerprints: `a-b=${FP_A}` }, source: 'the policy file (/p)', untrustedReason: 'r' };
+    const both = m._mergeBySourceForTests([trusted, untrusted]);
+    expect(both.merged.ConnectorsDir).toBe('/hklm');
+    expect(both.ignoredByUntrustedFile).toEqual([]);
+    const mixed = m._mergeBySourceForTests([{ ...trusted, values: { ConnectorsDir: '/hklm' } }, untrusted]);
+    expect(mixed.ignoredByUntrustedFile).toEqual(['ConnectorFingerprints']);
+    expect(m._mergeBySourceForTests([untrusted]).ignoredByUntrustedFile).toEqual(['ConnectorsDir', 'ConnectorFingerprints']);
+  });
+
+  it('an untrusted file with only ConnectorFingerprints and no folder anywhere gives no ignored keys', () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const path = policyFile({ Team: 't1', ConnectorFingerprints: `a-b=${FP_A}` });
+    m._setSystemPolicyLocationsForTests({ file: path });
+    m._resetPolicyCacheForTests();
+    m._setPolicyFileTrustForTests(() => 'the user running the gateway can create files in its folder', { anyPlatform: true });
+    const r = m.readPolicy();
+    expect(r.policyFileUntrusted).toBeDefined();
+    expect(r.policyFileIgnoredKeys).toBeUndefined();
+  });
+
+  it('a long error text from the owner check is cut once, at a word, with no bracket missing', () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const path = policyFile({ Team: 't1' });
+    m._setPolicyFileTrustForTests(() => { throw new Error('word '.repeat(80)); });
+    const read = withPlatform('win32', () => m._readSystemPolicyFileForTests(path));
+    expect(read.untrustedReason).toMatch(/^it could not be checked \(word( word)*…\)$/);
   });
 
   it('an untrusted file that held neither connector key leaves policyFileIgnoredKeys unset', () => {
@@ -214,7 +246,7 @@ describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
     const path = policyFile({ Team: 't1', ConnectorsDir: '/x', ConnectorFingerprints: `a-b=${FP_A}` });
     m._setPolicyFileTrustForTests(() => { throw new Error('PowerShell is blocked for this user'); });
     const read = withPlatform('win32', () => m._readSystemPolicyFileForTests(path));
-    expect(read.untrustedReason).toMatch(/could not be read \(PowerShell is blocked/);
+    expect(read.untrustedReason).toMatch(/could not be checked \(PowerShell is blocked/);
     expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/WARNING: the policy file/);
     const merged = m._mergeBySourceForTests([read]).merged;
     expect(merged.Team).toBe('t1');
@@ -229,10 +261,10 @@ describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
     expect(m.policyFileLinkReason(real)).toBeNull();
     const linkFile = join(linkDir, 'gateway-policy.json');
     symlinkSync(real, linkFile);
-    expect(m.policyFileLinkReason(linkFile)).toMatch(/is a link or junction/);
+    expect(m.policyFileLinkReason(linkFile)).toMatch(process.platform === 'win32' ? /is a link or junction$/ : /is a link$/);
     const linkFolder = join(linkDir, 'Suveren');
     symlinkSync(dirname(real), linkFolder);
-    expect(m.policyFileLinkReason(join(linkFolder, 'policy.json'))).toMatch(/is a link or junction/);
+    expect(m.policyFileLinkReason(join(linkFolder, 'policy.json'))).toMatch(process.platform === 'win32' ? /is a link or junction$/ : /is a link$/);
     // and the read treats it as untrusted even when the owner check would pass
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     m._setPolicyFileTrustForTests(() => null);
@@ -257,7 +289,7 @@ describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
     const read = m._readSystemPolicyFileForTests(path);
     expect(read.present).toBe(true);
     expect(read.untrustedReason).toMatch(/not owned by root/);
-    expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/WARNING: the policy file .* let only root change the file/);
+    expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/WARNING: the policy file .* To fix: root must own the file/);
     const merged = m._mergeBySourceForTests([read]).merged;
     expect(merged.Team).toBe('t1');
     expect(merged.ConnectorsDir).toBeUndefined();

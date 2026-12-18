@@ -157,10 +157,10 @@ describe('shipped connector file check', () => {
   it('another installed version than the list is for is a refusal (a dependency too), and would be reported in report-only', async () => {
     const { lockDir, tree } = make();
     writeFileSync(join(tree, 'node_modules', 'conn', 'package.json'), '{"name":"conn","version":"9.9.9"}');
-    expect(await check(lockDir, tree)).toMatch(/is version 9\.9\.9, and this gateway ships 1\.0\.0/);
+    expect(await check(lockDir, tree)).toMatch(/is installed as version 9\.9\.9, but this gateway ships version 1\.0\.0/);
     const b = make();
     writeFileSync(join(b.tree, 'node_modules', 'conn', 'node_modules', 'dep', 'package.json'), '{"name":"dep","version":"99.0.0"}');
-    expect(await check(b.lockDir, b.tree)).toMatch(/node_modules\/conn\/node_modules\/dep is version 99\.0\.0/);
+    expect(await check(b.lockDir, b.tree)).toMatch(/node_modules\/conn\/node_modules\/dep is installed as version 99\.0\.0/);
     const lines: string[] = [];
     expect(await shippedProgramRefusal({ npmPackage: 'conn' }, b.tree, { lockDir: b.lockDir, enforce: false, log: (l) => lines.push(l) })).toBeNull();
     expect(lines.join('\n')).toMatch(/report-only: would refuse conn: .*99\.0\.0/);

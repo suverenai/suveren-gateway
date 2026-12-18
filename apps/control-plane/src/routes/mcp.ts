@@ -25,8 +25,8 @@ export function withPolicyFileNotice(data: unknown): unknown {
   if (typeof data !== 'object' || data === null) return data;
   let resolved: ReturnType<typeof readPolicy>;
   try { resolved = readPolicy(); } catch { return data; }
-  if (!resolved.policyFileUntrusted || !resolved.policyFileIgnoredKeys?.length) return data;
-  return { ...data, policyFileNotice: { reason: resolved.policyFileUntrusted, ignoredKeys: resolved.policyFileIgnoredKeys, path: resolved.policyFileUntrustedPath ?? null } };
+  if (!resolved.policyFileUntrusted || !resolved.policyFileIgnoredKeys?.length || !resolved.policyFileUntrustedPath) return data;
+  return { ...data, policyFileNotice: { reason: resolved.policyFileUntrusted, ignoredKeys: resolved.policyFileIgnoredKeys, path: resolved.policyFileUntrustedPath } };
 }
 
 export function createMCPRouter(opts: { version?: () => string; bridgePath?: () => string | null } = {}): Router {

@@ -9,8 +9,8 @@ export const POLICY_NOTICE = {
   heading: 'Not loaded',
   sub: "your company's connectors",
   body: "This gateway did not load your company's connectors. The file with IT's settings on this computer is not protected the way this version needs. Your AI cannot use them until IT fixes it.",
-  forIt: (path: string | null, reason: string) =>
-    `For IT: ${path ?? 'the policy file'} does not count as IT's: ${reason}.`,
+  forIt: (path: string, reason: string) =>
+    `For IT: ${path} does not count as IT's: ${reason}.`,
 } as const;
 
 export function policyNoticeForIt(n: PolicyFileNotice): string {

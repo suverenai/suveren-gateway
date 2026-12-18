@@ -107,6 +107,8 @@ limits, tickets and approvals. The guide for the person who writes one is
   no `npmPackage` (nothing is downloaded); no `personalDefault`, `replaces` or `mcp.passEnv`; every tool has an entry of its own, and a tool marked as a
   read whose name does not start with a reading word (get, list, find, search, read, show, count, check, export), or contains a word that says a change or joins two steps (and, or, then, to), is
   refused unless the manifest states why in `readReason`.
+- **Program fingerprints.** IT records one fingerprint per connector in `ConnectorFingerprints`; see
+  [connector-fingerprints.md](connector-fingerprints.md).
 - **A refusal is visible.** The connectors page lists what was not loaded and why; a loaded connector says "Added by
   your company". The AI is told only that the connector is not available and that IT has to fix it.
 - **Where it can be tested before a rollout.** `suveren-gateway check-manifest <file|folder>` runs the same checks and

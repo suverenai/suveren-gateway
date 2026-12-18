@@ -161,25 +161,10 @@ export function IntegrationsPage() {
           {entries.length === 0 && <EmptyState manifestsError={manifestsError} />}
         </>
       )}
-      <PolicyFileNoticeBanner notice={policyFileNotice} />
-      <CompanyRefusals info={companyConnectors} />
+      <CompanyRefusals info={companyConnectors} notice={policyFileNotice} />
       </ConnectorsGated>
       </LoadGate>
       )}
-    </div>
-  );
-}
-
-/** IT's policy file was not trusted and held keys that were not used. Renders nothing otherwise. */
-export function PolicyFileNoticeBanner({ notice }: { notice: PolicyFileNotice | null }) {
-  if (!notice) return null;
-  return (
-    <div data-testid="policy-file-notice">
-      <div className="su-sec">{POLICY_NOTICE.heading}<small>{POLICY_NOTICE.sub}</small></div>
-      <div className="status-banner status-banner-error">
-        <span className="status-banner-icon">!</span>
-        <span className="status-banner-text">{POLICY_NOTICE.body}<br />{policyNoticeForIt(notice)}</span>
-      </div>
     </div>
   );
 }
@@ -188,26 +173,38 @@ export function PolicyFileNoticeBanner({ notice }: { notice: PolicyFileNotice | 
  * Company connectors the gateway did not load, with the reason it gives (backend truth, shown as the gateway wrote it).
  * Renders nothing where the company has set no connectors folder or everything in it loaded.
  */
-export function CompanyRefusals({ info }: { info: CompanyConnectorsInfo | null }) {
-  if (!info || (!info.folderReason && info.refused.length === 0)) return null;
+export function CompanyRefusals({ info, notice = null }: { info: CompanyConnectorsInfo | null; notice?: PolicyFileNotice | null }) {
+  const refusals = !!info && (!!info.folderReason || info.refused.length > 0);
+  if (!refusals && !notice) return null;
+  // One heading for both blocks: the policy-file notice (IT's file not used) and the connectors the gateway refused.
   return (
     <div data-testid="company-refusals">
-      <div className="su-sec">Not loaded<small>your company's connectors</small></div>
-      <p className="int-paused-group-note">
-        Your company's IT put these in its connectors folder, but this gateway did not load them. Your AI cannot use them
-        until IT fixes them.
-      </p>
-      {info.folderReason ? (
-        <div className="status-banner status-banner-error" data-testid="company-folder-refused">
+      <div className="su-sec">{POLICY_NOTICE.heading}<small>{POLICY_NOTICE.sub}</small></div>
+      {notice && (
+        <div className="status-banner status-banner-error" data-testid="policy-file-notice">
           <span className="status-banner-icon">!</span>
-          <span className="status-banner-text">The connectors folder was not loaded: {info.folderReason}</span>
+          <span className="status-banner-text">{POLICY_NOTICE.body}<br />{policyNoticeForIt(notice)}</span>
         </div>
-      ) : info.refused.map(r => (
-        <div key={r.folder} className="status-banner status-banner-error" data-testid="company-refused-connector" data-connector-id={r.id}>
-          <span className="status-banner-icon">!</span>
-          <span className="status-banner-text"><b>{r.name ?? r.id}</b> was not loaded: {r.reason}</span>
-        </div>
-      ))}
+      )}
+      {refusals && info && (
+        <>
+          <p className="int-paused-group-note">
+            Your company's IT put these in its connectors folder, but this gateway did not load them. Your AI cannot use them
+            until IT fixes them.
+          </p>
+          {info.folderReason ? (
+            <div className="status-banner status-banner-error" data-testid="company-folder-refused">
+              <span className="status-banner-icon">!</span>
+              <span className="status-banner-text">The connectors folder was not loaded: {info.folderReason}</span>
+            </div>
+          ) : info.refused.map(r => (
+            <div key={r.folder} className="status-banner status-banner-error" data-testid="company-refused-connector" data-connector-id={r.id}>
+              <span className="status-banner-icon">!</span>
+              <span className="status-banner-text"><b>{r.name ?? r.id}</b> was not loaded: {r.reason}</span>
+            </div>
+          ))}
+        </>
+      )}
     </div>
   );
 }

@@ -53,7 +53,7 @@ describe.each(readers)('%s: the policy file owner check (macOS and Linux)', (_na
     expect(m.writeAttemptRefused({ code: 'EACCES' }, '/opt')).toBe(true);
     expect(err).not.toHaveBeenCalled();
     expect(m.writeAttemptRefused({ code: 'ENOENT' }, '/opt')).toBe(false);
-    expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/in \/opt failed with ENOENT/);
+    expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/on \/opt failed with ENOENT\./);
   });
 
   it.skipIf(posixOnly || me === 0)('a user who can write to the file or its folder is refused, by a real attempt', () => {
@@ -112,7 +112,7 @@ describe.each(readers)('%s: the policy file owner check (macOS and Linux)', (_na
     const read = m._readSystemPolicyFileForTests(link);
     expect(read.present).toBe(true);
     expect(read.values.Team).toBe('t1');
-    expect(read.untrustedReason).toMatch(/is a link or junction/);
+    expect(read.untrustedReason).toMatch(/is a link$/);
     expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/WARNING: the policy file/);
   });
 

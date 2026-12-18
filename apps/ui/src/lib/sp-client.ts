@@ -389,7 +389,7 @@ export interface PolicyFileNotice {
   reason: string;
   ignoredKeys: string[];
   /** Where the file is, as the gateway read it. */
-  path: string | null;
+  path: string;
 }
 
 export class ConfirmationCancelled extends Error {
