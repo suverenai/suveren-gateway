@@ -12,12 +12,13 @@ import { manifestDir } from '../src/lib/manifest-loader';
 import { builtinGuidesDir } from '../src/lib/guides';
 import { connectorLockDir } from '../src/lib/connector-install';
 import { dropUntrustedSourceEnv } from '../src/lib/company-connectors';
-import { _resetPolicyCacheForTests, _setSystemPolicyLocationsForTests } from '../src/lib/policy';
+import { _resetPolicyCacheForTests, _setPolicyFileTrustForTests, _setSystemPolicyLocationsForTests } from '../src/lib/policy';
 
 const dirs: string[] = [];
 const saved = { ...process.env };
 afterEach(() => {
   _setSystemPolicyLocationsForTests(null);
+  _setPolicyFileTrustForTests(null);
   _resetPolicyCacheForTests();
   for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
   Object.assign(process.env, saved);
@@ -45,6 +46,7 @@ function underPolicy(): void {
   const file = join(dir, 'policy.json');
   writeFileSync(file, JSON.stringify({ AsUrl: 'https://as.example.com' }));
   _setSystemPolicyLocationsForTests({ file });
+  _setPolicyFileTrustForTests(() => null); // stands for IT's protected file; the real owner check is tested in policy-file-owner-windows.test.ts
   _resetPolicyCacheForTests();
 }
 

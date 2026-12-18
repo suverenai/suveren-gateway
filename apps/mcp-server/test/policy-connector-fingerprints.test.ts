@@ -1,0 +1,301 @@
+/**
+ * `ConnectorFingerprints` (what IT recorded as each company connector's program fingerprint) and the rule it shares with
+ * `ConnectorsDir`: both come from machine-wide policy only, never from HKCU (the person's own hive) and never from the test
+ * switches. All three copies of the policy reader agree, and a bad value never stops the gateway.
+ */
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import * as mcpServer from '../src/lib/policy';
+import * as controlPlane from '../../control-plane/src/lib/policy';
+// @ts-expect-error plain-ESM reader with its own type file
+import * as cli from '../../../bundle/lib/policy.mjs';
+
+const dirs: string[] = [];
+const saved = { ...process.env };
+const HEX_A = 'a'.repeat(64);
+const HEX_B = 'b'.repeat(64);
+const FP_A = `v1:sha256:${HEX_A}`;
+const FP_B = `v1:sha256:${HEX_B}`;
+
+function policyFile(contents: unknown): string {
+  const dir = mkdtempSync(join(tmpdir(), 'policy-fingerprints-'));
+  dirs.push(dir);
+  const path = join(dir, 'policy.json');
+  writeFileSync(path, JSON.stringify(contents), 'utf8');
+  return path;
+}
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+  Object.assign(process.env, saved);
+  for (const m of [mcpServer, controlPlane, cli]) { m._setSystemPolicyLocationsForTests(null); m._setPolicyFileTrustForTests(null); }
+  mcpServer._resetPolicyCacheForTests();
+  controlPlane._resetPolicyCacheForTests();
+  cli._resetPolicyCacheForTests?.();
+  vi.restoreAllMocks();
+});
+
+const readers = [['mcp-server', mcpServer], ['control-plane', controlPlane], ['CLI and server.js (bundle/lib/policy.mjs)', cli]] as const;
+
+function itPolicy(m: { _setSystemPolicyLocationsForTests: (l: { file: string } | null) => void; _setPolicyFileTrustForTests: (c: (() => null) | null) => void; _resetPolicyCacheForTests: () => void }, contents: unknown): void {
+  m._setSystemPolicyLocationsForTests({ file: policyFile(contents) });
+  m._setPolicyFileTrustForTests(() => null); // this file stands for IT's protected one: on Windows the real owner check (PowerShell, seconds each) is covered by policy-file-owner-windows.test.ts
+  m._resetPolicyCacheForTests();
+}
+
+describe.each(readers)('%s reads ConnectorFingerprints', (_name, m) => {
+  it('as IT\'s policy, and locks it', () => {
+    itPolicy(m, { ConnectorFingerprints: `acme-erp=${FP_A}; acme-crm=${FP_B}` });
+    const r = m.readPolicy();
+    expect([...r.locked]).toContain('connectorFingerprints');
+    const f = r.policy.connectorFingerprints;
+    expect(f.ok).toBe(true);
+    expect(f.byId.get('acme-erp')).toBe(FP_A);
+    expect(f.byId.get('acme-crm')).toBe(FP_B);
+  });
+
+  it.each([
+    ['empty', ''],
+    ['no equals sign', 'acme-erp'],
+    ['upper-case digits', `acme-erp=v1:sha256:${'A'.repeat(64)}`],
+    ['too short', `acme-erp=v1:sha256:${'a'.repeat(63)}`],
+    ['too long', `acme-erp=v1:sha256:${'a'.repeat(65)}`],
+    ['unknown version', `acme-erp=v2:sha256:${HEX_A}`],
+    ['no prefix', `acme-erp=${HEX_A}`],
+    ['space inside', `acme-erp=v1:sha256: ${HEX_A}`],
+    ['same id twice', `acme-erp=${FP_A}; acme-erp=${FP_B}`],
+    ['trailing separator', `acme-erp=${FP_A};`],
+    ['doubled separator', `acme-erp=${FP_A};; acme-crm=${FP_B}`],
+    ['not an id', `Acme_ERP=${FP_A}`],
+    ['a number', 7],
+  ])('a malformed value (%s) does not stop the gateway: it is recorded as not usable', (_what, value) => {
+    itPolicy(m, { ConnectorFingerprints: value, Simulation: false });
+    const r = m.readPolicy();
+    expect(r.policy.connectorFingerprints.ok).toBe(false);
+    expect(typeof r.policy.connectorFingerprints.error).toBe('string');
+    expect([...r.locked]).toContain('simulation'); // the rest of the policy still reads
+  });
+
+  it('spaces around an entry are fine', () => {
+    itPolicy(m, { ConnectorFingerprints: `  acme-erp=${FP_A}  ;  acme-crm=${FP_B}  ` });
+    expect(m.readPolicy().policy.connectorFingerprints.ok).toBe(true);
+  });
+
+  it('is not taken from the test switches (SUVEREN_POLICY_FILE)', () => {
+    process.env.SUVEREN_POLICY_FILE = policyFile({ ConnectorFingerprints: `acme-erp=${FP_A}`, Simulation: false });
+    m._resetPolicyCacheForTests();
+    const r = m.readPolicy();
+    expect(r.policy.connectorFingerprints).toBeUndefined();
+    expect([...r.locked]).not.toContain('connectorFingerprints');
+    expect([...r.locked]).toContain('simulation');
+  });
+
+  it('is not set by the environment', () => {
+    process.env.SUVEREN_CONNECTOR_FINGERPRINTS = `acme-erp=${FP_A}`;
+    itPolicy(m, { Simulation: false });
+    expect(m.readPolicy().policy.connectorFingerprints).toBeUndefined();
+  });
+
+  it('ConnectorsDir and ConnectorFingerprints are ignored from HKCU, read from HKLM and the file', () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const values = { ConnectorsDir: '/hkcu/dir', ConnectorFingerprints: `acme-erp=${FP_A}`, Team: 't1' };
+    const hkcu = { values, source: 'HKCU', present: true, userScope: true };
+    const file = { values: { Team: 't2' }, source: 'file', present: true };
+    const a = m._mergeBySourceForTests([hkcu, file]);
+    expect(a.merged.ConnectorsDir).toBeUndefined();
+    expect(a.merged.ConnectorFingerprints).toBeUndefined();
+    expect(a.merged.Team).toBe('t1'); // other keys keep their HKCU place in the order
+    const hklm = { values: { ConnectorsDir: '/hklm/dir', ConnectorFingerprints: `acme-erp=${FP_B}` }, source: 'HKLM', present: true };
+    const b = m._mergeBySourceForTests([hklm, hkcu, file]);
+    expect(b.merged.ConnectorsDir).toBe('/hklm/dir');
+    expect(b.merged.ConnectorFingerprints).toBe(`acme-erp=${FP_B}`);
+    // a machine-wide value lower in the order still wins over an HKCU one above it
+    const c = m._mergeBySourceForTests([hkcu, { values: { ConnectorsDir: '/file/dir' }, source: 'file', present: true }]);
+    expect(c.merged.ConnectorsDir).toBe('/file/dir');
+  });
+});
+
+describe('parseConnectorFingerprints', () => {
+  it('gives the same answer in all three readers', () => {
+    const inputs = [`a-b=${FP_A}`, `a-b=${FP_A}; c-d=${FP_B}`, '', 'x', `a-b=v2:sha256:${HEX_A}`, `a-b=${FP_A}; a-b=${FP_A}`];
+    for (const v of inputs) {
+      const answers = [mcpServer, controlPlane, cli].map((m) => {
+        const r = m.parseConnectorFingerprints(v);
+        return r.ok ? { ok: true, entries: [...r.byId.entries()] } : { ok: false, error: r.error };
+      });
+      expect(answers[1]).toEqual(answers[0]);
+      expect(answers[2]).toEqual(answers[0]);
+    }
+  });
+
+  it('names an unknown version', () => {
+    const r = mcpServer.parseConnectorFingerprints(`acme-erp=v2:sha256:${HEX_A}`);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/version this gateway does not read/);
+  });
+});
+
+describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
+  const withPlatform = <T,>(platform: string, fn: () => T): T => {
+    const original = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: platform });
+    try { return fn(); } finally { Object.defineProperty(process, 'platform', original); m._setPolicyFileTrustForTests(null); }
+  };
+
+  it('a file that is not protected like IT\'s still gives the keys 0.56.0 honoured, but never ConnectorsDir or ConnectorFingerprints; it warns', () => {
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const path = policyFile({ Team: 't1', AsUrl: 'https://as.example.com', ConnectorsDir: '/x', ConnectorFingerprints: `a-b=${FP_A}` });
+    m._setPolicyFileTrustForTests(() => 'its folder is not owned by Administrators or SYSTEM');
+    const untrusted = withPlatform('win32', () => m._readSystemPolicyFileForTests(path));
+    expect(untrusted.present).toBe(true); // as in 0.56.0: IT has a policy, so the test switches stay off
+    expect(untrusted.values.Team).toBe('t1');
+    expect(untrusted.untrustedReason).toMatch(/not owned/);
+    expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/WARNING: the policy file .* does not count as IT's: /);
+    const merged = m._mergeBySourceForTests([untrusted]).merged;
+    expect(merged.Team).toBe('t1');
+    expect(merged.AsUrl).toBe('https://as.example.com');
+    expect(merged.ConnectorsDir).toBeUndefined();
+    expect(merged.ConnectorFingerprints).toBeUndefined();
+    m._setPolicyFileTrustForTests(() => null);
+    const trusted = withPlatform('win32', () => m._readSystemPolicyFileForTests(path));
+    expect(trusted.untrustedReason).toBeUndefined();
+    expect(m._mergeBySourceForTests([trusted]).merged.ConnectorsDir).toBe('/x'); // a trusted file is machine-wide
+  });
+
+  it('readPolicy gives the keys of an untrusted file, no connector keys, and says so in policyFileUntrusted', () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const path = policyFile({ Team: 't1', ConnectorsDir: '/x', ConnectorFingerprints: `a-b=${FP_A}` });
+    m._setSystemPolicyLocationsForTests({ file: path });
+    m._resetPolicyCacheForTests();
+    m._setPolicyFileTrustForTests(() => 'the user running the gateway can create files in its folder', { anyPlatform: true });
+    const r = m.readPolicy();
+    expect(r.policy.team).toBe('t1');
+    expect(r.policy.connectorsDir).toBeUndefined();
+    expect(r.policy.connectorFingerprints).toBeUndefined();
+    expect(r.policyFileUntrusted).toMatch(/can create files/);
+  });
+
+  it('an owner that cannot be read does not stop the gateway: the file counts as unprotected, with a warning', () => {
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const path = policyFile({ Team: 't1', ConnectorsDir: '/x', ConnectorFingerprints: `a-b=${FP_A}` });
+    m._setPolicyFileTrustForTests(() => { throw new Error('PowerShell is blocked for this user'); });
+    const read = withPlatform('win32', () => m._readSystemPolicyFileForTests(path));
+    expect(read.untrustedReason).toMatch(/could not be checked \(PowerShell is blocked/);
+    expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/WARNING: the policy file/);
+    const merged = m._mergeBySourceForTests([read]).merged;
+    expect(merged.Team).toBe('t1');
+    expect(merged.ConnectorsDir).toBeUndefined();
+    expect(merged.ConnectorFingerprints).toBeUndefined();
+  });
+
+  it('a file that sets neither ConnectorsDir nor ConnectorFingerprints is read with no owner check (no PowerShell at start)', () => {
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const path = policyFile({ Team: 't1', AsUrl: 'https://as.example.com' });
+    const check = vi.fn(() => 'not owned');
+    m._setPolicyFileTrustForTests(check);
+    const read = withPlatform('win32', () => m._readSystemPolicyFileForTests(path));
+    expect(check).not.toHaveBeenCalled();
+    expect(read.untrustedReason).toBeUndefined();
+    expect(read.values.Team).toBe('t1');
+    expect(err).not.toHaveBeenCalled();
+  });
+
+  it('a link or junction in place of the policy file or its folder is untrusted', () => {
+    const real = policyFile({ Team: 't1', ConnectorsDir: '/x' });
+    const linkDir = mkdtempSync(join(tmpdir(), 'policy-link-'));
+    dirs.push(linkDir);
+    expect(m.policyFileLinkReason(real)).toBeNull();
+    const linkFile = join(linkDir, 'gateway-policy.json');
+    symlinkSync(real, linkFile);
+    expect(m.policyFileLinkReason(linkFile)).toMatch(process.platform === 'win32' ? /is a link or junction$/ : /is a link$/);
+    const linkFolder = join(linkDir, 'Suveren');
+    symlinkSync(dirname(real), linkFolder);
+    expect(m.policyFileLinkReason(join(linkFolder, 'policy.json'))).toMatch(process.platform === 'win32' ? /is a link or junction$/ : /is a link$/);
+    // and the read treats it as untrusted even when the owner check would pass
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    m._setPolicyFileTrustForTests(() => null);
+    expect(withPlatform('win32', () => m._readSystemPolicyFileForTests(linkFile)).untrustedReason).toMatch(/link or junction/);
+  });
+
+  describe('a file that changes while it is being checked is not trusted', () => {
+    const connectorKeys = { Team: 't1', ConnectorsDir: '/x' };
+    const readWhile = (path: string, during: () => void) => {
+      vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      m._setPolicyFileTrustForTests(() => { during(); return null; }); // the check passes; what happens to the file during it is the test
+      return withPlatform('win32', () => m._readSystemPolicyFileForTests(path));
+    };
+    it('its settings change during the check', () => {
+      const path = policyFile(connectorKeys);
+      const read = readWhile(path, () => writeFileSync(path, JSON.stringify({ Team: 't1', ConnectorsDir: '/elsewhere' })));
+      expect(read.untrustedReason).toBe('the file changed while it was being checked');
+      expect(m._mergeBySourceForTests([read]).merged.ConnectorsDir).toBeUndefined();
+    });
+    it('another file with the very same settings takes its place during the check (swap and swap back)', () => {
+      const path = policyFile(connectorKeys);
+      const read = readWhile(path, () => {
+        const other = `${path}.other`;
+        writeFileSync(other, JSON.stringify(connectorKeys));
+        renameSync(other, path);
+      });
+      expect(read.untrustedReason).toBe('the file changed while it was being checked');
+    });
+    it('an untouched file is trusted', () => {
+      const path = policyFile(connectorKeys);
+      const read = readWhile(path, () => {});
+      expect(read.untrustedReason).toBeUndefined();
+      expect(m._mergeBySourceForTests([read]).merged.ConnectorsDir).toBe('/x');
+    });
+    it('a file created just after a look-up is checked like any other (no look-up in front of the read)', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'policy-late-'));
+      dirs.push(dir);
+      const path = join(dir, 'policy.json');
+      const check = vi.fn(() => 'not owned');
+      m._setPolicyFileTrustForTests(check);
+      vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      writeFileSync(path, JSON.stringify(connectorKeys));
+      expect(withPlatform('win32', () => m._readSystemPolicyFileForTests(path)).untrustedReason).toBe('not owned');
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(withPlatform('win32', () => m._readSystemPolicyFileForTests(join(dir, 'absent.json'))).present).toBe(false);
+    });
+  });
+
+  it('an untrusted file that is not even JSON stops the gateway as it did in 0.56.0', () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const dir = mkdtempSync(join(tmpdir(), 'policy-garbage-'));
+    dirs.push(dir);
+    const path = join(dir, 'policy.json');
+    writeFileSync(path, 'not json', 'utf8');
+    m._setPolicyFileTrustForTests(() => 'not owned');
+    expect(() => withPlatform('win32', () => m._readSystemPolicyFileForTests(path))).toThrow(/Could not parse policy file/);
+  });
+
+  // macOS and Linux: the place is root's, but the file can still be the person's (IT copied it in with `sudo mv`, which keeps
+  // the owner). The real check runs here, on the test's own file, which this user owns.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('off Windows a file owned by the gateway\'s user is unprotected: the keys 0.56.0 honoured, never ConnectorsDir or ConnectorFingerprints; it warns', () => {
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const path = policyFile({ Team: 't1', ConnectorsDir: '/x', ConnectorFingerprints: `a-b=${FP_A}` });
+    const read = m._readSystemPolicyFileForTests(path);
+    expect(read.present).toBe(true);
+    expect(read.untrustedReason).toMatch(/not owned by root/);
+    expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/WARNING: the policy file .* To fix: root must own the file/);
+    const merged = m._mergeBySourceForTests([read]).merged;
+    expect(merged.Team).toBe('t1');
+    expect(merged.ConnectorsDir).toBeUndefined();
+    expect(merged.ConnectorFingerprints).toBeUndefined();
+  });
+
+  it('off Windows the replaceable check is the one used, so a protected file still names the connectors', () => {
+    const path = policyFile({ Team: 't1', ConnectorsDir: '/x' });
+    m._setPolicyFileTrustForTests(() => null);
+    const read = withPlatform('linux', () => m._readSystemPolicyFileForTests(path));
+    expect(read.untrustedReason).toBeUndefined();
+    expect(m._mergeBySourceForTests([read]).merged.ConnectorsDir).toBe('/x');
+  });
+
+  it('the owner in an SDDL string: Administrators, SYSTEM and TrustedInstaller are IT; anyone else is not', () => {
+    for (const ok of ['O:BAG:SYD:(A;;FA;;;SY)', 'O:SYG:SY', 'O:S-1-5-32-544G:SY', 'O:S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464D:']) expect(m.policyFileOwnerIsTrusted(ok), ok).toBe(true);
+    for (const bad of ['O:S-1-5-21-111-222-333-1001G:SY', 'O:BUG:SY', 'O:CO', 'D:(A;;FA;;;BA)', '']) expect(m.policyFileOwnerIsTrusted(bad), bad).toBe(false);
+  });
+});
