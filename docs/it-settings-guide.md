@@ -82,6 +82,7 @@ That is expected.
 | `CaFile` | The full path to your company's certificate file. | When your company has its own certificate authority |
 | `InstallMethod` | `"managed"`. The gateway then offers the person no updates; new versions come from you. | Always, when you install the updates |
 | `Team` | The team id. The gateway then works only for accounts in that team. | When everyone on this computer works in one team |
+| `AppOrigin` | The address where people open the phone app for your own Authority Server, a bare `https://host`. | When people approve on the phone and you run your own Authority Server |
 | `Port` | The port of the gateway page (default 3400), 1024 to 65535. | Only when 3400 is taken |
 | `McpPort` | The port AI apps connect to (default 3430), 1024 to 65535, not the same as `Port`. | Only when 3430 is taken |
 
