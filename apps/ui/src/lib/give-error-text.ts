@@ -18,6 +18,6 @@ export function teamRefusalText(r: { code: string; retryAfterSeconds?: number },
 }
 
 /** The words for a refused give: the password refusals first, then the shared give texts. */
-export function giveRefusalText(e: Pick<MandateSignError, 'code' | 'reason' | 'retryAfterSeconds'>): string {
-  return passwordRefusalText(e.code, e.retryAfterSeconds) ?? giveErrorText({ code: e.code, reason: e.reason });
+export function giveRefusalText(e: Pick<MandateSignError, 'code' | 'reason' | 'retryAfterSeconds'>, approverNames?: string[]): string {
+  return passwordRefusalText(e.code, e.retryAfterSeconds) ?? giveErrorText({ code: e.code, reason: e.reason, approverNames });
 }

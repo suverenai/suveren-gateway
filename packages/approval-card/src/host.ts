@@ -33,6 +33,7 @@ import type {
   SignInGroup,
 } from './types';
 import type { AttachmentPreviewResult } from './lib/attachment-sealed';
+import type { ApproveGate } from './lib/approve-gate';
 import type { HostRoute } from './pages/route';
 import type { TicketsHost } from './pages/tickets/host';
 import type { MandatesHost } from './pages/mandates/host';
@@ -114,6 +115,11 @@ export interface ApprovalHost {
    * the host does not give mandates this way (no chain, no args yet, the phone app).
    */
   useMandateGive?(proposal: { id: string; tool: string }, args: Record<string, unknown> | null, o: { onClose: () => void; onGiven: () => void }): MandateGive | null;
+  /**
+   * The device check an approval needs (B3), for this proposal. Null: the host asks for none (the phone app already approves with
+   * its own touch, a gateway without device keys): the card approves as it always did. Called on every card, in the same order.
+   */
+  useApproveGate?(proposal: Proposal): ApproveGate | null;
   /** A link to a page of the host (`to` is a host path). */
   Link: ComponentType<{ to: string; className?: string; children?: ReactNode }>;
   /**

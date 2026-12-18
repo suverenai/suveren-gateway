@@ -52,6 +52,13 @@ const FAKE = fileURLToPath(new URL(`${PKG}test/fake-helper.mjs`, import.meta.url
 const haveSoft = (process.env.SUVEREN_TEST_HELPER !== undefined || process.platform === 'darwin') && existsSync(SOFT);
 const sit = it.skipIf(!haveSoft);
 
+// Each test here boots one to three real gateways, talks to them and to the stand-in Authority Server over real HTTP,
+// writes sealed vault files and starts a helper process. On the Windows CI runners that work alone takes 0.3 to 4 s per
+// test, and the same file takes 24 to 69 s from one run to the next, so the 5 s default cut off working tests. 30 s is
+// above the helper client's own time limits (10 s, and 20 s for a touch here): a helper that really hangs fails with
+// its own error, not with a bare test timeout.
+vi.setConfig({ testTimeout: 30_000 });
+
 const open: Array<{ close: () => Promise<void> }> = [];
 const hosts: PlatformHelper[] = [];
 afterEach(async () => {

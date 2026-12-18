@@ -73,6 +73,8 @@ WixToolset.UI.wixext/5.0.2`) on the machine you run it on.
 If you'd rather use a `.pfx` file instead of a certificate already in a
 store: `.\build-signed.ps1 -PfxPath .\your-cert.pfx`.
 
+On a computer without Touch ID, people approve by typing the unlock password into the gateway page. An AI that controls the browser can read it there and then approve without the person. Have these people approve on the phone.
+
 ## 4. Distribute via Intune
 
 The installer is **per-user** — it installs under

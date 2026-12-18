@@ -53,6 +53,9 @@ import { scrubProxyRequest } from './lib/proxy-headers';
 import { OAuthStartTickets } from './lib/oauth-start-ticket';
 import { RekeyRetrier } from './lib/rekey-retry';
 import { mountDeviceKeyRoutes, deviceKeysHealth } from './routes/device-keys-mount';
+import { signedProfileIdFor } from './lib/signed-profile';
+import { asProxyRequestHandler } from './lib/as-proxy-request';
+import { legacyDecisionRefused, legacyDecisionNeedsBody } from './lib/legacy-decision-guard';
 import { PlatformHelper, locateHelper } from './lib/platform-helper';
 import { CheckKeyStore } from './lib/platform-checks';
 import { DeviceChainStore } from './lib/device-chain-store';
@@ -105,7 +108,7 @@ import { eventBus } from './lib/event-bus';
 import { createSessionLock, createAsKeyMismatchLock, createAsTlsMismatchLock, createManagedWrongTeamLock } from './lib/session-lock';
 import { SessionExpiryScheduler } from './lib/session-expiry-scheduler';
 import { activeTeamId, ManagedTeamScheduler } from './lib/managed-team';
-import { buildSessionHealth } from './lib/session-health';
+import { asSessionEstablished, buildSessionHealth } from './lib/session-health';
 import { loadDenials, selectDenials } from './lib/denials-reader';
 import { AGENT_CONTEXT_MAX_BYTES, agentBriefPath, readAgentBrief } from './lib/agent-brief-store';
 import { resolveAsUrl, resolvePinTls, validatePinTlsForUrl, AS_NOT_CONFIGURED_URL } from './lib/as-config';
@@ -329,6 +332,8 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
     // Server accepted it the same events and the same executor nudge follow as for a decision through the /api proxy below.
     decision: {
       facts: getProposalFacts,
+      // The area the touch prompt names is the signed mandate's profile (null: this gateway does not hold the mandate).
+      signedProfileId: (authorizationId) => signedProfileIdFor(authorizationId, { held: getEnrichedAuthorizations, signed: getSignedMandate }),
       onDecided: (route) => {
         if (route === 'resolve') { eventBus.emit('proposal-resolved'); void runCommittedProposals().catch(() => {}); }
         else if (route === 'approve') { eventBus.emit('proposal-approved'); void runCommittedProposals().catch(() => {}); }
@@ -339,7 +344,11 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
 });
 if (deviceSignin) deviceSessionEnded = () => deviceSignin.sessionLost();
 // An unfinished move to a fresh vault key is retried in the background, with backoff.
-if (deviceKeys) new RekeyRetrier(vault, mcpRekeyClient).start();
+if (deviceKeys) new RekeyRetrier(vault, mcpRekeyClient, Date.now, async () => {
+  // The sign-in that ran during the unfinished move gave the MCP server no session: give it now.
+  const cookie = vault.getSpCookie();
+  if (cookie && vault.isUnlocked()) await configureMcp(cookie, vault.getVaultKeyHex());
+}, () => unconfigureSession(discardReason(vault))).start();
 app.use('/auth', jsonParser, createAuthRouter(
   vault,
   requireAuth(vault, pageSessionDeps),
@@ -1219,16 +1228,9 @@ const asProxy = createProxyMiddleware({
     pathFilter: (pathname: string) => isApiPath(pathname),
     ...(pinnedProxyAgent ? { agent: pinnedProxyAgent } : {}),
     on: {
-      proxyReq: (proxyReq) => {
-        // Without a limit one lost answer kept the page on "Loading..." until a reload (= a new sign-in).
-        // Not the `proxyTimeout` option: it aborts, an aborted request raises no error, and the caller never gets an answer.
-        proxyReq.setTimeout(AS_PROXY_TIMEOUT_MS, () => {
-          proxyReq.destroy(Object.assign(new Error('Authority Server did not answer'), { code: 'ETIMEDOUT' }));
-        });
-        // The server-side AS session cookie replaces whatever the browser sent; the
-        // page session's secrets never leave this process (lib/proxy-headers.ts).
-        scrubProxyRequest(proxyReq, vault.getSpCookie());
-      },
+      // Without a limit one lost answer kept the page on "Loading..." until a reload (= a new sign-in). The order inside is the point:
+      // see lib/as-proxy-request.ts.
+      proxyReq: asProxyRequestHandler({ timeoutMs: AS_PROXY_TIMEOUT_MS, spCookie: () => vault.getSpCookie() }),
       // A pin check failure means the connection never completed its TLS
       // handshake — nothing (not even this call's own cookie) reached the
       // network. Lock the gateway with the real reason, loudly; an ordinary
@@ -1343,9 +1345,29 @@ const asProxy = createProxyMiddleware({
       },
     },
   });
+// The chain as the legacy-approval guard needs it: a chain that cannot be read counts as stored.
+const chainNow = (): 'none' | 'present' | 'unreadable' => { if (!deviceChainState) return 'none'; try { return deviceChainState(); } catch { return 'unreadable'; } };
 app.use((req: Request, res: Response, next: NextFunction) => {
   if (!isApiPath(req.path)) { next(); return; }
-  authGuard(req, res, () => { void asProxy(req, res, next); });
+  // The session check comes first: an unauthenticated request is answered 401 and learns nothing about a chain.
+  authGuard(req, res, () => {
+    // B3: with a device chain, approvals are made on /device-decision (a device check); the plain approve route is closed here,
+    // and so is a resolve that is not an explicit reject (its body is read for that, then handed on to the proxy as it was).
+    const chain = chainNow();
+    const refuse = (): void => { res.status(409).json({ error: 'device_decision_required', code: 'device_decision_required', message: 'Approvals on this computer need the device check.' }); };
+    // Judged on both spellings of the path (the proxy and Express read it differently); an approve is refused on either.
+    const needsBody = legacyDecisionNeedsBody(req.method, req.originalUrl, chain) || legacyDecisionNeedsBody(req.method, req.path, chain);
+    if (!needsBody && (legacyDecisionRefused(req.method, req.originalUrl, chain) || legacyDecisionRefused(req.method, req.path, chain))) { refuse(); return; }
+    if (needsBody) {
+      express.json({ limit: '1mb' })(req, res, (err?: unknown) => {
+        if (err || legacyDecisionRefused(req.method, req.originalUrl, chain, req.body) || legacyDecisionRefused(req.method, req.path, chain, req.body)) { refuse(); return; }
+        (req as Request & { bodyParsedForProxy?: boolean }).bodyParsedForProxy = true;
+        void asProxy(req, res, next);
+      });
+      return;
+    }
+    void asProxy(req, res, next);
+  });
 });
 
 // ─── Health check (public) ──────────────────────────────────────────────
@@ -1450,6 +1472,8 @@ app.get('/health', async (req: Request, res: Response) => {
     // lib/mcp-public-port.ts for why the UI must not guess it.
     mcpPort: mcpPublicPort(process.env, MCP_BASE),
     session: buildSessionHealth(vault),
+    // Is the session with the Authority Server established (a credential is held), not only the vault open. Additive.
+    asSession: asSessionEstablished(vault),
     security: {
       note: 'Gateway secures tool execution. Agent host isolation is the user\'s responsibility.',
     },

@@ -80,7 +80,7 @@ Stored on disk at `~/.suveren/` (or `$SUVEREN_DATA_DIR`), encrypted with vault k
 How the vault key is protected depends on how the person opens the gateway (see *Authentication* below):
 
 - **Gateways with device keys** (`SUVEREN_DEVICE_KEYS=on`): the vault key is not derived from anything the person types. It is wrapped (AES-256-GCM) by a key that scrypt derives from the person's unlock password. On macOS a second wrap of the same key can sit behind Touch ID, if the person turned it on (the native unlock helper, `packages/unlock-helper`).
-- **The check key on a computer without Touch ID** (Windows, Linux, a Mac without the sensor): giving a mandate, adding a device and the other signed steps need this computer's check key. Where there is no Touch ID it is a software P-256 key whose private half is sealed in the vault. The gateway signs with it only inside a page request that carries the unlock password, checked against the vault with scrypt under the unlock's attempt limit (`apps/control-plane/src/lib/password-check.ts`). This protects against an AI that works through tools (MCP): it never has the password. It does not protect against an AI or program that controls the computer (screen, keyboard, terminal); that is the responsibility of the customer's IT. On a Mac with Touch ID the check key stays in the Secure Enclave.
+- **The check key on a computer without Touch ID** (Windows, Linux, a Mac without the sensor): giving a mandate, approving, adding a device and the other signed steps need this computer's check key. Where there is no Touch ID it is a software P-256 key whose private half is sealed in the vault. The gateway signs with it only inside a page request that carries the unlock password, checked against the vault with scrypt under the unlock's attempt limit (`apps/control-plane/src/lib/password-check.ts`). This protects against an AI that works through tools (MCP): it never has the password. It does not protect against an AI or program that controls the computer (screen, keyboard, terminal); that is the responsibility of the customer's IT. On a Mac with Touch ID the check key stays in the Secure Enclave.
 - **Older gateways** (device keys off): the vault key is derived from the person's Authority Server API key via PBKDF2 (100,000 iterations, SHA-256).
 
 Either way the vault key exists in memory only while the gateway is unlocked.
@@ -159,6 +159,20 @@ The gateway does not authenticate agents directly (beyond the agent port rules a
 5. MCP server uses the session cookie for Authority Server calls (mandate sync, tickets)
 
 The API key never reaches the browser after login. The control-plane holds it server-side.
+
+## Approving on the gateway page
+
+Approving on the gateway page needs a confirmation on the computer: Touch ID, Windows Hello or the unlock password. The confirmation proves that a person approved, not which request.
+
+On a Mac, the Touch ID window names the kind of action and the area, not the details. A swap to another area shows there if the person reads it. A swap within the same kind and area does not show: an AI that controls the person's browser can put its own email in place of the person's while the person touches.
+
+Windows Hello names nothing about the request, so there no swap shows.
+
+The unlock password is typed into the gateway page. An AI that controls the browser can read it there, and then approve without the person.
+
+We accept this limit in 0.57.0. Where people approve with the unlock password, have them approve on the phone instead.
+
+Approving on the phone closes these gaps: an AI on the computer cannot change what the phone shows or use the phone's key.
 
 ## Fail-Closed Design
 

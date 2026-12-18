@@ -30,7 +30,7 @@ import { useAreaCatalog } from '../lib/area-catalog';
 import { areaName, ageLabel, deadlineLabel } from '../lib/core-objects';
 import { areaIcon } from '../lib/area';
 import { AreaIcon } from './AreaIcon';
-import { useMandateUsage } from '../lib/mandate-usage';
+import { useMandateUsage, COVERED_UNAVAILABLE } from '../lib/mandate-usage';
 import { limitWordsForTool } from '../lib/limit-words';
 import { previewBoxView, sealedTileHeading } from '../lib/approval-preview-view';
 import { SystemBoxes } from './RenderedCreationView';
@@ -639,6 +639,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
               </dl>
             )}
             {usage.state === 'none' && <p className="av3-quiet">No ticket under this mandate yet today.</p>}
+            {usage.state === 'unavailable' && <p className="av3-quiet">{COVERED_UNAVAILABLE}</p>}
             <MandateIntent intent={intent} loading={intentLoading} error={intentError} expanded={expanded} onToggle={() => setExpanded(!expanded)} />
           </div>
         </details>
