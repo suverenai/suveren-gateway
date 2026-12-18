@@ -8,8 +8,8 @@
  */
 import { withTransientRetry } from './transient-retry';
 
-/** DRAFT (owner decides wording): shown on the sign-in page when the handoff failed. */
-export const MCP_HANDOFF_FAILED_MESSAGE = 'Signing in did not finish. Try again in a moment.'; // DRAFT
+/** Shown on the sign-in page when the handoff failed (the device sign-in shows the same words: apps/ui device-texts.ts `signinUnfinished`). */
+export const MCP_HANDOFF_FAILED_MESSAGE = 'Signing in did not finish. Try again in a moment.';
 
 /** Delays before retry 1..3: 3 s of waiting; with the 5 s timeout of each try the worst case is about 23 s. */
 export const MCP_HANDOFF_DELAYS_MS = [250, 750, 2_000];

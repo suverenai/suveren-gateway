@@ -9,7 +9,7 @@ import { DECISION_MESSAGES } from '../../../control-plane/src/routes/device-deci
 /** Codes whose text is deliberately the generic one (103) or silent: no text of their own in the recommendation. */
 const GENERIC_OR_SILENT = new Set([
   'bad_request', 'no_biometry', 'helper_unavailable', 'already_unlocked', 'confirmation_required',
-  'establish_failed', 'mcp_handoff_failed', 'signin_failed', 'use_device_signin', 'vault_unreadable', 'wipe_refused',
+  'establish_failed', 'signin_failed', 'use_device_signin', 'vault_unreadable', 'wipe_refused',
 ]);
 
 describe('every code of the control plane has a text of its own', () => {

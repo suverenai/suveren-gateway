@@ -137,6 +137,8 @@ const T_BASE = liveTexts({
   notLocal: 'This gateway can be reached from other computers, so passwords are off. Ask whoever runs it.', // 101 (B)
   originRefused: 'Request refused. Open the gateway page in your own browser and try again.', // 102
   generic: 'This did not work. Nothing was changed. Try again.', // 103 (B)
+  // Text round 0.57 (S-01, S-02): the same words as the password sign-in (control plane MCP_HANDOFF_FAILED_MESSAGE).
+  signinUnfinished: 'Signing in did not finish. Try again in a moment.',
   // Approved 2026-12-08 (option A): a key of another account on a gateway whose unlock password belongs to one account.
   accountMismatch: 'This gateway belongs to another account. Sign in with that account\'s key.',
   // Approved 2026-12-08 (option A): the unlock password was set or removed while this sign-in was under way.
@@ -481,8 +483,8 @@ export function textForCode(code: string | undefined, ctx: TextContext = {}): st
     case 'device_removed': return T.deviceRemoved;
     case 'key_missing': return T.deviceCannotSignIn;
     case 'signin_refused': return T.signinRefused;
+    case 'mcp_handoff_failed': return T.signinUnfinished;
     case 'establish_failed':
-    case 'mcp_handoff_failed':
     case 'signin_failed':
     case 'use_device_signin':
     case 'vault_unreadable': return T.generic;
