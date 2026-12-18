@@ -54,6 +54,7 @@ import { canonicalize } from '@hap/core';
 import { Vault } from '../../lib/vault';
 import { createAuthRouter } from '../auth';
 import { setInternalSecret } from '../../lib/mcp-bridge';
+import { useMcpStandIn } from './mcp-standin';
 import { readPairing, writePairing } from '../../lib/as-pairing';
 import { spkiSha256Hex } from '../../lib/as-tls-pin';
 
@@ -236,6 +237,8 @@ afterEach(async () => {
   if (originalExtraCa === undefined) delete process.env.NODE_EXTRA_CA_CERTS;
   else process.env.NODE_EXTRA_CA_CERTS = originalExtraCa;
 });
+
+useMcpStandIn();
 
 describe('POST /auth/login — opt-in TLS pinning (config set pin-tls on), real TLS', () => {
   it('captures the TLS pin on first sign-in, alongside the signing-key pin', async () => {

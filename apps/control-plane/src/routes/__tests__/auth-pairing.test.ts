@@ -23,6 +23,7 @@ import { canonicalize } from '@hap/core';
 import { Vault } from '../../lib/vault';
 import { createAuthRouter } from '../auth';
 import { setInternalSecret } from '../../lib/mcp-bridge';
+import { useMcpStandIn } from './mcp-standin';
 import { readPairing } from '../../lib/as-pairing';
 
 interface TestKeypair {
@@ -113,6 +114,8 @@ afterEach(async () => {
   await stopAs?.(); stopAs = null;
   await stopGw?.(); stopGw = null;
 });
+
+useMcpStandIn();
 
 describe('POST /auth/login — AS key pairing', () => {
   it('pins the key on first sign-in', async () => {

@@ -20,6 +20,7 @@ import { canonicalize } from '@hap/core';
 import { Vault } from '../../lib/vault';
 import { createAuthRouter } from '../auth';
 import { setInternalSecret } from '../../lib/mcp-bridge';
+import { useMcpStandIn } from './mcp-standin';
 import { readPairing } from '../../lib/as-pairing';
 
 interface TestKeypair {
@@ -144,6 +145,8 @@ async function login(gwUrl: string): Promise<Response> {
     headers: { 'Content-Type': 'application/json', 'X-API-Key': 'hap_test' },
   });
 }
+
+useMcpStandIn();
 
 describe('POST /auth/login — Authority Server holds-its-key challenge (G2)', () => {
   it('valid challenge: sign-in proceeds, pins the key, and the API key is sent only after', async () => {
