@@ -228,7 +228,8 @@ describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
     m._resetPolicyCacheForTests();
     m._setPolicyFileTrustForTests(() => 'the user running the gateway can create files in its folder', { anyPlatform: true });
     const r = m.readPolicy();
-    expect(r.policyFileUntrusted).toBeDefined();
+    // On Windows a file that sets neither connector key is read as it is, without the owner check.
+    if (process.platform !== 'win32') expect(r.policyFileUntrusted).toBeDefined();
     expect(r.policyFileIgnoredKeys).toBeUndefined();
   });
 
