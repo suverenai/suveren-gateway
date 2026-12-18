@@ -1,7 +1,7 @@
 {
   "integration": "mail",
   "npmPackage": "@humanagencyp/email-mcp",
-  "npmVersion": "0.5.2",
+  "npmVersion": "0.5.3",
   "tools": {
     "clear_simulation": {
       "type": "object",
