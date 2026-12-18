@@ -43,18 +43,18 @@ export const STATUS_DIFFERS = "differs from IT's policy";
 export const STATUS_NOT_RECORDED = "not recorded in IT's policy";
 export const STATUS_NO_POLICY = "no ConnectorFingerprints in IT's policy to compare with";
 
-/** The shipped connectors' own files (shipped-files.ts). DRAFT. */
+/** The shipped connectors' own files (shipped-files.ts). */
 export const SHIPPED_LIST_MISSING = (why: string): string =>
   `this gateway cannot check the connector's files (${why})`;
 export const SHIPPED_FILE_DIFFERS = (pkg: string, file: string): string =>
-  `${pkg} has a file that is not the one shipped with this gateway (${file}). Ask IT to check the connector files (reinstalling the gateway does not necessarily replace them)`;
+  `${pkg} has a file that is not the one shipped with this gateway (${file}). Have IT check the connector files; reinstalling the gateway may not replace them`;
 export const SHIPPED_FILE_EXTRA = (pkg: string, file: string): string =>
-  `${pkg} has a file the shipped list does not name (${file}). Ask IT to check the connector files (reinstalling the gateway does not necessarily replace them)`;
+  `${pkg} has a file the shipped list does not name (${file}). Have IT check the connector files; reinstalling the gateway may not replace them`;
 export const SHIPPED_FILE_MISSING = (pkg: string, file: string): string =>
-  `${pkg} is missing a file the shipped list names (${file}). Ask IT to check the connector files (reinstalling the gateway does not necessarily replace them)`;
+  `${pkg} is missing a file the shipped list names (${file}). Have IT check the connector files; reinstalling the gateway may not replace them`;
 export const SHIPPED_VERSION = (pkg: string, installed: string, shipped: string): string =>
-  `${pkg} is version ${installed}, and this gateway ships ${shipped}. Ask IT to check the connector files (reinstalling the gateway does not necessarily replace them)`;
+  `${pkg} is installed as version ${installed}, but this gateway ships version ${shipped}. Have IT check the connector files; reinstalling the gateway may not replace them`;
 export const SHIPPED_LINK = (path: string): string =>
-  `"${path}" is a link. Node would load the connector's libraries from beside the link's target. Ask IT to check the connector files (reinstalling the gateway does not necessarily replace them)`;
+  `"${path}" is a link. Node would load the connector's libraries from beside the link's target. Have IT check the connector files; reinstalling the gateway may not replace them`;
 export const SHIPPED_ABOVE = (path: string): string =>
   `"${path}" exists, and Node looks in it for libraries a connector does not bring. Remove it, or ask IT`;
