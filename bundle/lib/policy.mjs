@@ -583,13 +583,18 @@ function windowsPolicyFileUntrustedReason(path) {
  * Whether a failed write attempt shows that the system refused this user (true: counts as "cannot write"). Only EACCES, EPERM
  * and EROFS do. Any other error (the probe name is taken, the disk or quota is full, no file handles left, an odd file
  * system) shows nothing about the rights, and a person can cause some of them on purpose, so the place is NOT counted as
- * protected: it fails closed. Such an error is said on stderr (DRAFT text) when `where` is given, so an unusual machine can be seen.
+ * protected: it fails closed. Such an error is said on stderr when `where` is given, so an unusual machine can be seen.
  */
 export function writeAttemptRefused(err, where = '') {
   const code = String(err?.code ?? '');
   if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') return true;
-  if (where) process.stderr.write(`Suveren gateway: the write attempt in ${where} failed with ${code || 'an error without a code'}, which does not show that writing is refused, so ${where} is not counted as protected.\n`);
+  if (where) process.stderr.write(`Suveren gateway: the write test on ${where} failed with ${code || 'an error without a code'}. Only a refusal (EACCES, EPERM, EROFS) shows that the gateway's user cannot write there, so ${where} counts as not protected.\n`);
   return false;
+}
+
+/** A mode's permission bits as IT types them (644, 755). */
+function modeText(mode) {
+  return (mode & 0o777).toString(8).padStart(3, '0');
 }
 
 /** A real attempt to open `path` for writing, without changing it. True unless the system refused (see writeAttemptRefused). */
@@ -621,12 +626,12 @@ function posixPolicyFileUntrustedReason(path, fileStat, opts = {}) {
   const dir = dirname(path);
   if (!fileStat.isFile()) return 'it is not a plain file';
   if (fileStat.uid !== trustedUid) return 'the file is not owned by root, so a person using this computer could have made it';
-  if (fileStat.mode & 0o022) return 'group or others can write to the file';
+  if (fileStat.mode & 0o022) return `group or others can write to the file (mode ${modeText(fileStat.mode)}; it must be 644)`;
   const realDir = realpathSync(dir);
   for (let p = realDir; ; p = dirname(p)) {
     const st = statSync(p);
     if (st.uid !== trustedUid) return p === realDir ? `its folder ${dir} is not owned by root` : `the folder ${p} above it is not owned by root`;
-    if (st.mode & 0o022) return p === realDir ? `group or others can create files in its folder ${dir}` : `group or others can change the folder ${p} above it`;
+    if (st.mode & 0o022) return p === realDir ? `group or others can create files in its folder ${dir} (mode ${modeText(st.mode)}; it must be 755)` : `group or others can change the folder ${p} above it (mode ${modeText(st.mode)})`;
     if (dirname(p) === p || (opts.stopAt !== undefined && p === opts.stopAt)) break;
   }
   if (euid !== 0) {
@@ -649,7 +654,7 @@ export function _setPolicyFileTrustForTests(check, opts = {}) { policyFileTrustF
  */
 export function policyFileLinkReason(path) {
   for (const p of [dirname(path), path]) {
-    try { if (lstatSync(p).isSymbolicLink()) return `${p} is a link or junction`; } catch { /* missing: the caller reads the file and reports that */ }
+    try { if (lstatSync(p).isSymbolicLink()) return process.platform === 'win32' ? `${p} is a link or junction` : `${p} is a link`; } catch { /* missing: the caller reads the file and reports that */ }
   }
   return null;
 }
@@ -669,15 +674,17 @@ function readSystemPolicyFile(path) {
   // A check that cannot be made (PowerShell blocked, a timeout) is "not known to be protected", never a stop: 0.56.0 started here.
   let reason;
   try { reason = policyFileLinkReason(path) ?? (policyFileTrustForTests ?? windowsPolicyFileUntrustedReason)(path); }
-  catch (err) { reason = `who owns it could not be read (${err instanceof Error ? err.message.slice(0, 200) : String(err)})`; }
+  catch (err) { reason = `it could not be checked (${err instanceof Error ? err.message.slice(0, 200) : String(err)})`; }
   return untrustedOrPlain(path, reason, () => readPolicyFileAt(path));
 }
 
 /** The warning and the result for a policy file that is not protected (reason set), or the plain read when it is (null). */
 function untrustedOrPlain(path, reason, read) {
   if (!reason) return read();
-  // DRAFT text (the owner decides the wording).
-  process.stderr.write(`Suveren gateway: WARNING: the policy file ${path} is not protected like IT's own file (${reason}). Its settings are used as before, but ConnectorsDir and ConnectorFingerprints in it are ignored. To use them, let only ${process.platform === 'win32' ? 'Administrators' : 'root'} change the file and its folder.\n`);
+  const fix = process.platform === 'win32'
+    ? 'Administrators or SYSTEM must own the file and its folder, neither may be a link or junction, and the user running the gateway must not be able to change them.'
+    : 'root must own the file and every folder above it, with no write access for group or others (file 644, folders 755), and neither the file nor its folder may be a link.';
+  process.stderr.write(`Suveren gateway: WARNING: the policy file ${path} does not count as IT's: ${reason}. ConnectorsDir and ConnectorFingerprints in it are ignored, so company connectors named there are not loaded. The other settings in it are used as before. To fix: ${fix}\n`);
   return { ...read(), untrustedReason: reason };
 }
 
@@ -697,14 +704,14 @@ function readCheckedPosixPolicyFile(path) {
     if (codeOf(err) === 'ENOENT') return { values: {}, source, present: false };
     if (codeOf(err) !== 'ELOOP' && codeOf(err) !== 'EMLINK') throw couldNotCheck(err);
     // A link in place of the file: it is read (as 0.56.0 did) but never counts as IT's.
-    linkReason = `${path} is a link or junction`;
+    linkReason = `${path} is a link`;
     try { fd = openSync(path, 'r'); }
     catch (err2) { if (codeOf(err2) === 'ENOENT') return { values: {}, source, present: false }; throw couldNotCheck(err2); }
   }
   try {
     let reason;
     try { reason = linkReason ?? policyFileLinkReason(path) ?? (policyFileTrustForTests ? policyFileTrustForTests(path) : posixPolicyFileUntrustedReason(path, fstatSync(fd))); }
-    catch (err) { reason = `who owns it could not be read (${err instanceof Error ? err.message.slice(0, 200) : String(err)})`; }
+    catch (err) { reason = `it could not be checked (${err instanceof Error ? err.message.slice(0, 200) : String(err)})`; }
     let text;
     try { text = readFileSync(fd, 'utf8'); } catch (err) { throw new Error(`Could not parse policy file ${path}: ${err instanceof Error ? err.message : String(err)}`); }
     return untrustedOrPlain(path, reason, () => policyValuesFromText(text, path, source));
