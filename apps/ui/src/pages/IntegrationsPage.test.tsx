@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import { ConnectorCards, CompanyRefusals } from './IntegrationsPage';
+import { ConnectorCards, CompanyRefusals, PolicyFileNoticeBanner } from './IntegrationsPage';
 import type { IntegrationEntry } from '../contexts/IntegrationStatusContext';
 
 // A multi-area connector shaped like content/integrations/erp.json: manifest area `sales`, tool-level
@@ -82,5 +82,15 @@ describe('company connectors on the connectors page', () => {
     expect(folder).toContain('data-testid="company-folder-refused"');
     expect(renderToStaticMarkup(<CompanyRefusals info={null} />)).toBe('');
     expect(renderToStaticMarkup(<CompanyRefusals info={{ dir: '/x', folderReason: null, refused: [] }} />)).toBe('');
+  });
+});
+
+describe('IT policy file notice', () => {
+  it('says the connectors were not loaded, gives IT the path and the gateway reason, and nothing without a notice', () => {
+    const html = renderToStaticMarkup(<PolicyFileNoticeBanner notice={{ reason: 'the file is not owned by root', ignoredKeys: ['ConnectorsDir'], path: '/etc/suveren/gateway-policy.json' }} />);
+    expect(html).toContain('data-testid="policy-file-notice"');
+    expect(html).toContain("This gateway did not load your company&#x27;s connectors.");
+    expect(html).toContain("For IT: /etc/suveren/gateway-policy.json does not count as IT&#x27;s: the file is not owned by root.");
+    expect(renderToStaticMarkup(<PolicyFileNoticeBanner notice={null} />)).toBe('');
   });
 });

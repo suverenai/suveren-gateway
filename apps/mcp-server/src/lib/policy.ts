@@ -83,6 +83,10 @@ export interface ResolvedPolicy {
   locked: Set<PolicyKey>;
   /** Why the system policy file on this computer is not protected like IT's own (Windows), or absent. For verify-install. */
   policyFileUntrusted?: string;
+  /** Of ConnectorsDir and ConnectorFingerprints, the ones the untrusted file held and the gateway therefore did not use. Set only then. */
+  policyFileIgnoredKeys?: string[];
+  /** The path of that file (set together with policyFileIgnoredKeys). */
+  policyFileUntrustedPath?: string;
 }
 
 const POLICY_KEYS = ['AsUrl', 'CaFile', 'PinTls', 'Proxy', 'NoProxy', 'Simulation', 'InstallMethod', 'Team', 'AppOrigin', 'ConnectorsDir', 'ConnectorFingerprints'] as const;
@@ -288,6 +292,7 @@ interface SourcedRaw {
   source: string;
   userScope?: boolean;
   untrustedReason?: string;
+  untrustedPath?: string;
 }
 
 /** Keys that name or vouch for a program the gateway runs: only machine-wide policy (HKLM, the system file) may set them.
@@ -313,6 +318,8 @@ interface SourceRead {
   present: boolean;
   /** Windows policy file that is not protected like IT's own: ConnectorsDir and ConnectorFingerprints are not taken from it. */
   untrustedReason?: string;
+  /** The path of that file (set with untrustedReason). */
+  untrustedPath?: string;
   /** The person's own registry hive (HKCU): they can write it, so the keys in MACHINE_WIDE_ONLY are not read from it. */
   userScope?: boolean;
 }
@@ -608,7 +615,7 @@ function windowsPolicyFileUntrustedReason(path: string): string | null {
   });
   const lines = String(r.stdout || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (r.error || r.status !== 0 || lines.length !== 2) {
-    throw new Error(`Could not check who owns the policy file ${path} (${r.error ? r.error.message : `exit ${r.status ?? r.signal}: ${String(r.stderr || '').trim().slice(0, 200)}`}), so IT's settings cannot be checked. The gateway stops here rather than run without them.`);
+    throw new Error(`Windows PowerShell could not read the owner (${r.error ? r.error.message : `exit ${r.status ?? r.signal}: ${String(r.stderr || '').trim().slice(0, 200)}`})`);
   }
   if (!policyFileOwnerIsTrusted(lines[0])) return 'the file is not owned by Administrators or SYSTEM, so a person using this computer could have made it';
   if (!policyFileOwnerIsTrusted(lines[1])) return `its folder ${dir} is not owned by Administrators or SYSTEM`;
@@ -719,7 +726,7 @@ function untrustedOrPlain(path: string, reason: string | null, read: () => Sourc
   if (!reason) return read();
   // DRAFT text (the owner decides the wording).
   process.stderr.write(`Suveren gateway: WARNING: the policy file ${path} is not protected like IT's own file (${reason}). Its settings are used as before, but ConnectorsDir and ConnectorFingerprints in it are ignored. To use them, let only ${process.platform === 'win32' ? 'Administrators' : 'root'} change the file and its folder.\n`);
-  return { ...read(), untrustedReason: reason };
+  return { ...read(), untrustedReason: reason, untrustedPath: path };
 }
 
 /**
@@ -830,7 +837,9 @@ function mergeBySource(entries: SourcedRaw[]): { merged: RawPolicy; sourceOf: Pa
     for (const entry of entries) {
       if (Object.prototype.hasOwnProperty.call(entry.values, key) && entry.values[key] !== undefined) {
         if (machineOnly && (entry.userScope || entry.untrustedReason)) {
-          process.stderr.write(`Suveren gateway: ${key} in ${entry.source} is ignored. Only machine-wide policy (HKLM, or the system policy file when only Administrators can change it) may set it.\n`);
+          process.stderr.write(process.platform === 'win32'
+            ? `Suveren gateway: ${key} in ${entry.source} is ignored. Only machine-wide policy may set it: the registry under HKLM, or the policy file when it counts as IT's.\n`
+            : `Suveren gateway: ${key} in ${entry.source} is ignored. Only the system policy file may set it, and only when it counts as IT's.\n`);
           continue;
         }
         merged[key] = entry.values[key];
@@ -990,7 +999,11 @@ export function readPolicy(): ResolvedPolicy {
   }
 
   const policyFileUntrusted = entries.find((e) => e.untrustedReason)?.untrustedReason;
-  cached = { policy, locked, ...(policyFileUntrusted ? { policyFileUntrusted } : {}) };
+  const policyFileUntrustedPath = entries.find((e) => e.untrustedReason)?.untrustedPath;
+  // Which of the two machine-wide keys the untrusted file actually held (so a notice is shown only when something was dropped).
+  const policyFileIgnoredKeys = (MACHINE_WIDE_ONLY as readonly string[]).filter((key) =>
+    entries.some((e) => e.untrustedReason && Object.prototype.hasOwnProperty.call(e.values, key) && e.values[key as RawPolicyKey] !== undefined));
+  cached = { policy, locked, ...(policyFileUntrusted ? { policyFileUntrusted } : {}), ...(policyFileUntrusted && policyFileIgnoredKeys.length > 0 ? { policyFileIgnoredKeys, ...(policyFileUntrustedPath ? { policyFileUntrustedPath } : {}) } : {}) };
   return cached;
 }
 

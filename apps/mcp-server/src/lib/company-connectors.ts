@@ -741,7 +741,13 @@ export async function loadCompanyConnectors(): Promise<CompanyLoadResult | null>
  * (that is for IT, on the connectors page). Only ids of the plain form are named, so no text from a manifest or a folder
  * name reaches the AI.
  */
-export function unavailableCompanyConnectorsNotice(result: CompanyLoadResult | null = lastResult): string | null {
+export function unavailableCompanyConnectorsNotice(
+  result: CompanyLoadResult | null = lastResult,
+  policyFileIgnoredKeys: readonly string[] | undefined = readPolicy().policyFileIgnoredKeys,
+): string | null {
+  // IT's policy file was not trusted and named the connectors folder, so no company connector was even looked for. The
+  // AI gets this one fact, never the reason or the path (those are for IT, on the connectors page).
+  if (!result && policyFileIgnoredKeys?.includes('ConnectorsDir')) return "The company's own connectors are not available. The company's IT has to fix that; nothing the person can do here helps.";
   if (!result) return null;
   const ids = result.refused.map((r) => r.id).filter((id) => /^[a-z][a-z0-9-]{1,39}$/.test(id));
   if (result.folderReason) return "The company's own connectors are not available. The company's IT has to fix that; nothing the person can do here helps.";

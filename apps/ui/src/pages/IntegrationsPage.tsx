@@ -2,7 +2,8 @@ import { useState, useCallback, type ReactNode } from 'react';
 import { LoadGate, Gated, SkelBlock, SkelLine, SkelArea, useNetworkSettled } from '@suveren/approval-card/components/LoadGate';
 import { IntegrationCard } from '../components/IntegrationCard';
 import { useIntegrationStatus, type IntegrationEntry } from '../contexts/IntegrationStatusContext';
-import type { CompanyConnectorsInfo } from '../lib/sp-client';
+import type { CompanyConnectorsInfo, PolicyFileNotice } from '../lib/sp-client';
+import { POLICY_NOTICE, policyNoticeForIt } from '../lib/policy-notice-texts';
 import { useSimulationMode } from '../hooks/useSimulationMode';
 import { groupIntegrationsForDisplay, connectorAreas, sortConnectors, splitByUse } from '../lib/integration-grouping';
 import { integrationIcon } from '../lib/integration-icon';
@@ -59,7 +60,7 @@ function PausedRow({ entry }: { entry: IntegrationEntry }) {
 }
 
 export function IntegrationsPage() {
-  const { loading, mcpServerUp, manifestsError, entries, companyConnectors, refresh } = useIntegrationStatus();
+  const { loading, mcpServerUp, manifestsError, entries, companyConnectors, policyFileNotice, refresh } = useIntegrationStatus();
   const simulationOn = useSimulationMode();
   const [successMsg, setSuccessMsg] = useState('');
   const catalog = useAreaCatalog();
@@ -160,10 +161,25 @@ export function IntegrationsPage() {
           {entries.length === 0 && <EmptyState manifestsError={manifestsError} />}
         </>
       )}
+      <PolicyFileNoticeBanner notice={policyFileNotice} />
       <CompanyRefusals info={companyConnectors} />
       </ConnectorsGated>
       </LoadGate>
       )}
+    </div>
+  );
+}
+
+/** IT's policy file was not trusted and held keys that were not used. Renders nothing otherwise. */
+export function PolicyFileNoticeBanner({ notice }: { notice: PolicyFileNotice | null }) {
+  if (!notice) return null;
+  return (
+    <div data-testid="policy-file-notice">
+      <div className="su-sec">{POLICY_NOTICE.heading}<small>{POLICY_NOTICE.sub}</small></div>
+      <div className="status-banner status-banner-error">
+        <span className="status-banner-icon">!</span>
+        <span className="status-banner-text">{POLICY_NOTICE.body}<br />{policyNoticeForIt(notice)}</span>
+      </div>
     </div>
   );
 }
