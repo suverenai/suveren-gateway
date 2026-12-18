@@ -30,7 +30,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import type { IntegrationManifest } from './manifest-loader';
 import { getAllManifests, manifestRefusalReason, declaredManifestVersion, manifestVersionReason, registerCompanyManifest } from './manifest-loader';
 import { shippedProfileIds } from './profile-loader';
-import { powerShellEnv, readPolicy, windowsSystemRoot } from './policy';
+import { powerShellEnv, readPolicy, windowsSystemRoot, writeAttemptRefused } from './policy';
 import { BUILTIN_IDS } from './builtins/ids';
 import { bundledPaths } from './bundle-paths';
 
@@ -238,21 +238,21 @@ export function _checkParentsForTests(on: boolean): void { checkParents = on; }
 /** Tests only: who counts as the system. */
 export function _setOwnerCheckForTests(check: OwnerCheck | null): void { ownerCheck = check ?? systemOwnerCheck; }
 
-/** A real attempt to create a file in `dir`, as the user this process runs as. True when it worked (and is removed again). */
+/** A real attempt to create a file in `dir`, as the user this process runs as. True when it worked (and is removed again), and also when it failed for any reason other than a refusal (EACCES, EPERM, EROFS): a taken name or a full disk proves nothing about the rights, so the folder is not counted as protected. */
 export async function canCreateIn(dir: string): Promise<boolean> {
   const probe = join(dir, `.suveren-write-probe-${randomBytes(6).toString('hex')}`);
   try {
     await writeFile(probe, '', { flag: 'wx' });
-  } catch {
-    return false;
+  } catch (err) {
+    return !writeAttemptRefused(err);
   }
   try { await unlink(probe); } catch { /* a stray empty file: the folder is refused anyway */ }
   return true;
 }
 
-/** A real attempt to open the file for writing, without changing it. True when the system allowed it. */
+/** A real attempt to open the file for writing, without changing it. True when the system allowed it, and also when it failed for any reason other than a refusal (EACCES, EPERM, EROFS). */
 async function canOpenForWrite(path: string): Promise<boolean> {
-  try { const h = await open(path, 'r+'); await h.close(); return true; } catch { return false; }
+  try { const h = await open(path, 'r+'); await h.close(); return true; } catch (err) { return !writeAttemptRefused(err); }
 }
 
 const WALK_LIMIT = 50_000;
