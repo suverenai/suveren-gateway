@@ -40,7 +40,7 @@ const modules = [
 ] as const;
 
 afterEach(() => {
-  for (const [, m] of modules) m._setSystemPolicyLocationsForTests(null);
+  for (const [, m] of modules) { m._setSystemPolicyLocationsForTests(null); m._setPolicyFileTrustForTests(null); }
   for (const k of SWITCHES) {
     if (saved[k] === undefined) delete process.env[k];
     else process.env[k] = saved[k];
@@ -53,7 +53,7 @@ afterEach(() => {
 
 describe.each(modules)('%s — IT policy wins over the test switches', (_name, m) => {
   it('SUVEREN_POLICY_FILE pointing nowhere does not unlock IT\'s settings', () => {
-    m._setSystemPolicyLocationsForTests({ file: file('it.json', { AsUrl: 'https://as.company.internal', Simulation: false }) });
+    m._setSystemPolicyLocationsForTests({ file: file('it.json', { AsUrl: 'https://as.company.internal', Simulation: false }) }); m._setPolicyFileTrustForTests(() => null);
     process.env.SUVEREN_POLICY_FILE = absent();
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const r = m.readPolicy();
@@ -64,7 +64,7 @@ describe.each(modules)('%s — IT policy wins over the test switches', (_name, m
   });
 
   it('SUVEREN_POLICY_FILE pointing at a file of one\'s own is ignored', () => {
-    m._setSystemPolicyLocationsForTests({ file: file('it.json', { AsUrl: 'https://as.company.internal' }) });
+    m._setSystemPolicyLocationsForTests({ file: file('it.json', { AsUrl: 'https://as.company.internal' }) }); m._setPolicyFileTrustForTests(() => null);
     process.env.SUVEREN_POLICY_FILE = file('mine.json', { AsUrl: 'https://elsewhere.example', Simulation: true });
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const r = m.readPolicy();
@@ -74,7 +74,7 @@ describe.each(modules)('%s — IT policy wins over the test switches', (_name, m
   });
 
   it('SUVEREN_POLICY_REGISTRY=off and SUVEREN_POLICY_REGISTRY_KEY do not unlock IT\'s settings', () => {
-    m._setSystemPolicyLocationsForTests({ file: file('it.json', { PinTls: true }) });
+    m._setSystemPolicyLocationsForTests({ file: file('it.json', { PinTls: true }) }); m._setPolicyFileTrustForTests(() => null);
     process.env.SUVEREN_POLICY_REGISTRY = 'off';
     process.env.SUVEREN_POLICY_REGISTRY_KEY = 'SOFTWARE\\Policies\\Suveren\\Nowhere';
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
@@ -84,7 +84,7 @@ describe.each(modules)('%s — IT policy wins over the test switches', (_name, m
   });
 
   it('an empty IT policy file still counts as IT\'s: a switched file adds nothing', () => {
-    m._setSystemPolicyLocationsForTests({ file: file('it.json', {}) });
+    m._setSystemPolicyLocationsForTests({ file: file('it.json', {}) }); m._setPolicyFileTrustForTests(() => null);
     process.env.SUVEREN_POLICY_FILE = file('mine.json', { Simulation: true });
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const r = m.readPolicy();
@@ -92,7 +92,7 @@ describe.each(modules)('%s — IT policy wins over the test switches', (_name, m
   });
 
   it('says once on stderr that the switches are ignored', () => {
-    m._setSystemPolicyLocationsForTests({ file: file('it.json', { AsUrl: 'https://as.company.internal' }) });
+    m._setSystemPolicyLocationsForTests({ file: file('it.json', { AsUrl: 'https://as.company.internal' }) }); m._setPolicyFileTrustForTests(() => null);
     process.env.SUVEREN_POLICY_FILE = absent();
     const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     m.readPolicy();
@@ -103,7 +103,7 @@ describe.each(modules)('%s — IT policy wins over the test switches', (_name, m
   });
 
   it('without IT policy the switches still work (tests, Rehearsal, suveren-e2e)', () => {
-    m._setSystemPolicyLocationsForTests({ file: absent() });
+    m._setSystemPolicyLocationsForTests({ file: absent() }); m._setPolicyFileTrustForTests(() => null);
     process.env.SUVEREN_POLICY_FILE = file('mine.json', { AsUrl: 'https://as.test.example' });
     const r = m.readPolicy();
     expect(r.policy.asUrl).toBe('https://as.test.example');
@@ -113,7 +113,7 @@ describe.each(modules)('%s — IT policy wins over the test switches', (_name, m
   it('a broken IT policy file fails closed even when a switch points elsewhere', () => {
     const it = file('it.json', {});
     writeFileSync(it, '{ not json', 'utf8');
-    m._setSystemPolicyLocationsForTests({ file: it });
+    m._setSystemPolicyLocationsForTests({ file: it }); m._setPolicyFileTrustForTests(() => null);
     process.env.SUVEREN_POLICY_FILE = absent();
     expect(() => m.readPolicy()).toThrow(/Could not parse policy file/);
   });
