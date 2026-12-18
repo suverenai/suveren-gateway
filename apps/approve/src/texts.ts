@@ -343,7 +343,7 @@ const ERRORS: Record<string, string> = liveTexts({
   unsupported: 'This phone cannot make the passkey this app needs.', // DRAFT
   // suveren.ai
   as_unreachable: 'Cannot reach suveren.ai. Check your internet connection and try again.', // = T.asUnreachable (92)
-  as_busy: 'The server is busy. Try again in a minute.', // DRAFT
+  as_busy: 'The server is busy. Try again in a minute.',
   as_unverified: 'The server that answered is not the suveren.ai this app expects. Nothing was sent. Do not go on, and tell whoever runs your account.', // DRAFT (T.asWrongServer 93)
   as_key_mismatch: 'The server that answered is not the suveren.ai this app expects. Nothing was sent. Do not go on, and tell whoever runs your account.', // DRAFT (T.asWrongServer 93)
   aud_mismatch: 'The server that answered is not the suveren.ai this app expects. Nothing was sent. Do not go on, and tell whoever runs your account.', // DRAFT (T.asWrongServer 93)
