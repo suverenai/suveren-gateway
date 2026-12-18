@@ -202,6 +202,9 @@ describe.each([
       expect(call.env).toEqual({
         SystemRoot: 'D:\\Windows',
         windir: 'D:\\Windows',
+        // Windows PowerShell's own module folder only: never the gateway's (the user's) PSModulePath, which is set above. With no
+        // PSModulePath at all PowerShell 5.1 starts 13 to 20 seconds slower.
+        PSModulePath: 'D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules',
         SystemDrive: 'D:',
         PATH: 'D:\\Windows\\System32;D:\\Windows;D:\\Windows\\System32\\WindowsPowerShell\\v1.0',
         TEMP: 'D:\\Windows\\Temp',

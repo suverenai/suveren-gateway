@@ -442,7 +442,9 @@ export function parsePowerShellRegistryOutput(stdout) {
 
 /** The PowerShell child's whole environment, every value fixed or derived
  *  from the kernel's Windows folder. Nothing comes from whoever started the
- *  gateway: no PSModulePath (a module of their own), and the variables Node
+ *  gateway: PSModulePath is Windows PowerShell's own module folder and nothing else (a module of their own is never
+ *  found; and with NO PSModulePath at all, Windows PowerShell 5.1 took 13 to 20 seconds to start on a GitHub Windows runner,
+ *  measured 2026-12-18, against 0.25 seconds with it set), and the variables Node
  *  on Windows would otherwise copy from the gateway's own environment when
  *  they are missing (PATH, TEMP, USERPROFILE, HOMEDRIVE, HOMEPATH, USERNAME,
  *  USERDOMAIN, LOGONSERVER, SYSTEMDRIVE) are set here instead. So a
@@ -455,6 +457,7 @@ export function powerShellEnv(root, key) {
   return {
     SystemRoot: root,
     windir: root,
+    PSModulePath: `${root}\\System32\\WindowsPowerShell\\v1.0\\Modules`,
     SystemDrive: drive,
     PATH: `${root}\\System32;${root};${root}\\System32\\WindowsPowerShell\\v1.0`,
     TEMP: `${root}\\Temp`,
