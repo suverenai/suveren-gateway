@@ -55,10 +55,10 @@ function make(over: { lockOverride?: (l: any) => void; listOverride?: (l: any) =
       writeFileSync(full, c);
     }
   }
-  if (process.platform !== 'win32') {
-    mkdirSync(join(tree, 'node_modules', '.bin'), { recursive: true });
-    symlinkSync('../conn/dist/index.js', join(tree, 'node_modules', '.bin', 'conn'));
-  }
+  mkdirSync(join(tree, 'node_modules', '.bin'), { recursive: true });
+  // POSIX: the shim is a link into the package. Windows: npm writes a cmd file, as the check expects.
+  if (process.platform !== 'win32') symlinkSync('../conn/dist/index.js', join(tree, 'node_modules', '.bin', 'conn'));
+  else writeFileSync(join(tree, 'node_modules', '.bin', 'conn.cmd'), '@echo off\r\nnode "%~dp0\\..\\conn\\dist\\index.js" %*\r\n');
   return { lockDir, tree };
 }
 const check = (lockDir: string, tree: string, target = { npmPackage: 'conn' }) => shippedProgramRefusal(target, tree, { lockDir, enforce: true, log: () => {} });
