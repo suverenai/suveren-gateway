@@ -314,6 +314,9 @@ export const CONNECTOR_TEXT_MAX = 500;
  * terminal colour codes removed, whitespace collapsed, at most
  * {@link CONNECTOR_TEXT_MAX} characters. Empty → undefined.
  */
+/** The gateway's own line when the call to a connector threw (no answer, connection lost, time-out). Texts: N-22, decided 2026-12-18. */
+export const CONNECTOR_CALL_FAILED = 'The call to the connector failed: ';
+
 export function plainConnectorText(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const text = raw
@@ -1500,7 +1503,7 @@ export class IntegrationManager {
         };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        return { content: [{ type: 'text', text: `Tool call failed: ${message}` }], isError: true };
+        return { content: [{ type: 'text', text: `${CONNECTOR_CALL_FAILED}${message}` }], isError: true };
       }
     }
     const entry = this.running.get(integrationId);
@@ -1527,7 +1530,7 @@ export class IntegrationManager {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       return {
-        content: [{ type: 'text', text: `Tool call failed: ${message}` }],
+        content: [{ type: 'text', text: `${CONNECTOR_CALL_FAILED}${message}` }],
         isError: true,
       };
     }

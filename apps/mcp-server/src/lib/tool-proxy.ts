@@ -10,6 +10,7 @@
  */
 
 import type { IntegrationManager, DiscoveredTool } from './integration-manager';
+import { CONNECTOR_CALL_FAILED } from './integration-manager';
 import type { SharedState, EnrichedAuthorization } from './shared-state';
 import { lockedNoticeNow } from './locked-notice-now';
 import type { DenialReason, DenialKind } from './denial-log';
@@ -78,6 +79,17 @@ import { sourceTitle } from './guidance';
 import { sanitizeDescription, checkedReadShape } from './connector-limits';
 
 /** The card the mandate picker shows for this tool's connector and area ("ERP — Invoicing" for a connector with several areas). */
+/**
+ * N-22: an action that runs on its own and whose call to the connector threw: the gateway's "The call to the connector failed: …" line
+ * says only what happened; here, where it is known to be an action, the rest is added once.
+ */
+export function actionRunUnknown<T extends { content?: unknown; isError?: unknown }>(result: T): T {
+  const first = Array.isArray(result.content) ? (result.content[0] as { type?: string; text?: unknown } | undefined) : undefined;
+  if (!result.isError || first?.type !== 'text' || typeof first.text !== 'string' || !first.text.startsWith(CONNECTOR_CALL_FAILED)) return result;
+  const text = `${first.text}. Whether the action ran is unknown. Check with a read before you try again.`;
+  return { ...result, content: [{ ...first, text }, ...(result.content as unknown[]).slice(1)] };
+}
+
 function cardNameOf(tool: DiscoveredTool): string | undefined {
   const m = getManifest(tool.integrationId);
   return m && tool.gating?.profile ? pickerCard(m as never, tool.gating.profile, areaName) : m?.name;
@@ -2799,7 +2811,7 @@ function createGatedToolHandlerInner(
             };
           }
           try {
-            const result = await integrationManager.callTool(tool.integrationId, tool.originalName, outgoingArgs);
+            const result = actionRunUnknown(await integrationManager.callTool(tool.integrationId, tool.originalName, outgoingArgs));
             const created = createdRecordsOf(tool.integrationId, tool.originalName, result);
             if (created.length > 0) state.executionJournal.complete(receiptId, 'done', undefined, undefined, created);
             else state.executionJournal.complete(receiptId, 'done');
