@@ -137,11 +137,15 @@ cpSync(GATEWAY_BUNDLE_DIR, gatewayOut, { recursive: true });
 
 // ─── 3. Pinned connectors, installed with the BUNDLED node/npm ──────────
 //
-// Must exactly mirror ensureInstalled()'s shape (apps/mcp-server/src/lib/
-// integration-manager.ts): one shared `integrations/` directory, each
-// package installed via `npm install --no-fund --no-audit <pkg>@<version>`,
-// so SUVEREN_OFFLINE=1's version check (readInstalledVersion/isUsableInstall)
-// finds exactly what it expects at runtime.
+// Same install as the npm and Docker installs: the lockfile that ships with the gateway (content/connector-locks/),
+// `npm ci --ignore-scripts` (exact versions, integrity hashes, no install scripts), into one shared `integrations/`
+// directory, so SUVEREN_OFFLINE=1's version check (readInstalledVersion/isUsableInstall) finds what it expects at
+// runtime. The lock is taken from the bundle being packaged, so the installer carries the lock it was built from.
+
+const LOCK_DIR = process.env.SUVEREN_CONNECTOR_LOCK_DIR
+  ?? (existsSync(join(GATEWAY_BUNDLE_DIR, 'content', 'connector-locks', 'package-lock.json'))
+    ? join(GATEWAY_BUNDLE_DIR, 'content', 'connector-locks')
+    : join(REPO_ROOT, 'content', 'connector-locks'));
 
 function readManifestPins() {
   const index = JSON.parse(readFileSync(join(MANIFESTS_DIR, 'index.json'), 'utf8'));
@@ -162,10 +166,20 @@ for (const p of pins) console.log(`  - ${p.id}: ${p.npmPackage}@${p.npmVersion}`
 
 const integrationsOut = join(PAYLOAD_DIR, 'integrations');
 mkdirSync(integrationsOut, { recursive: true });
-writeFileSync(
-  join(integrationsOut, 'package.json'),
-  JSON.stringify({ name: 'suveren-integrations', version: '1.0.0', private: true }, null, 2) + '\n',
-);
+for (const f of ['package.json', 'package-lock.json']) {
+  if (!existsSync(join(LOCK_DIR, f))) throw new Error(`Connector lock file missing: ${join(LOCK_DIR, f)}`);
+  cpSync(join(LOCK_DIR, f), join(integrationsOut, f));
+}
+// Every pin must be vouched for by the lock at exactly that version (CI's connector-locks --check says the same).
+{
+  const lock = JSON.parse(readFileSync(join(LOCK_DIR, 'package-lock.json'), 'utf8'));
+  for (const p of pins) {
+    const entry = lock.packages?.[`node_modules/${p.npmPackage}`];
+    if (!entry || entry.version !== p.npmVersion) {
+      throw new Error(`${p.npmPackage}: the shipped lock holds ${entry?.version ?? '(nothing)'}, not the pinned ${p.npmVersion}`);
+    }
+  }
+}
 
 if (process.platform !== 'win32') {
   console.warn(
@@ -176,15 +190,12 @@ if (process.platform !== 'win32') {
 } else {
   const npmCmd = join(nodeDir, 'npm.cmd');
   if (!existsSync(npmCmd)) throw new Error(`Bundled npm not found at ${npmCmd}`);
-  for (const p of pins) {
-    const spec = `${p.npmPackage}@${p.npmVersion}`;
-    console.log(`[build-payload] npm install ${spec} (via bundled Node) …`);
-    execFileSync(npmCmd, ['install', '--no-fund', '--no-audit', spec], {
-      cwd: integrationsOut,
-      stdio: 'inherit',
-      shell: true, // npm.cmd on Windows
-    });
-  }
+  console.log('[build-payload] npm ci --ignore-scripts from the shipped lock (via bundled Node) …');
+  execFileSync(npmCmd, ['ci', '--ignore-scripts', '--no-fund', '--no-audit'], {
+    cwd: integrationsOut,
+    stdio: 'inherit',
+    shell: true, // npm.cmd on Windows
+  });
   // Prove every pin landed at exactly the pinned version before shipping —
   // the same invariant ensureInstalled() enforces at runtime, checked once
   // here instead of discovered on a user's machine.
@@ -192,7 +203,7 @@ if (process.platform !== 'win32') {
   for (const p of pins) {
     const pkgJsonPath = join(integrationsOut, 'node_modules', ...p.npmPackage.split('/'), 'package.json');
     if (!existsSync(pkgJsonPath)) {
-      throw new Error(`${p.npmPackage}: not installed after \`npm install ${p.npmPackage}@${p.npmVersion}\``);
+      throw new Error(`${p.npmPackage}: not installed after \`npm ci\``);
     }
     const installed = JSON.parse(readFileSync(pkgJsonPath, 'utf8')).version;
     if (installed !== p.npmVersion) {
