@@ -6,11 +6,11 @@
  * Algorithm v1. The kit (and any other tool) must compute exactly this; docs/program-fingerprint-v1-vectors.json holds
  * test vectors, and apps/mcp-server/test/program-fingerprint.test.ts runs them.
  *
- *  0. Left out entirely, at any depth, because the operating system adds them and nothing loads them as code: plain FILES
+ *  0. Left out entirely, at any depth, because the operating system adds them; they are not covered: plain FILES
  *     named `.DS_Store`, `Thumbs.db` and `desktop.ini` (a folder or link with one of those names is not left out, and what
  *     is in such a folder counts). Nothing else is left out. In particular an entry named `__MACOSX` (a folder, a file or
- *     a link, at any depth) is NOT left out: it refuses the whole folder (step 5), because a program that loads what it
- *     finds in a folder would load it, and the fingerprint would not cover it. Unzip adds one; IT removes it.
+ *     a link, at any depth) is NOT left out: it refuses the whole folder (step 5). Zip files made on a Mac contain one; IT
+ *     removes it.
  *  1. Walk the folder without following links. Look at files and links only. Folders give no line (an empty folder
  *     changes nothing, so packaging that drops empty folders cannot change the value). File mode and times are left out,
  *     so macOS, Linux and Windows agree.
@@ -25,7 +25,7 @@
  *     accent, as some zip tools and old macOS file systems write it); two paths, or a folder and a path, that differ only in letter case (a folder counts even when empty); a
  *     name that ends in a space or a dot, or is a Windows device name (CON, NUL, COM1, ...); a link whose target is
  *     absolute or has a backslash; anything that is not a plain file, folder or link (a socket, a device, a pipe). A
- *     special file is never opened; an entry named `__MACOSX` (see step 0).
+ *     special file is never opened. An entry named `__MACOSX` also refuses the folder (see step 0).
  *  6. Sort the lines by the UTF-8 bytes of the path (byte by byte, a shorter path first when it is a prefix).
  *  7. The fingerprint is `v1:sha256:` plus the lowercase hex of the SHA-256 over every line, each followed by a line
  *     feed (`\n`), in that order.
@@ -50,8 +50,7 @@ const SYSTEM_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
 
 /** Why an entry named `__MACOSX` (a folder, a file or a link, at any depth; step 0 and 5) refuses the folder, or null when no part of the path has that name. */
 export function macosxRefusal(path: string): string | null {
-  // DRAFT text (the owner decides the wording).
-  return path.split('/').includes('__MACOSX') ? `"${path}" is named __MACOSX, which a zip tool adds when it unpacks. Remove it from the connector folder` : null;
+  return path.split('/').includes('__MACOSX') ? `"${path}" is, or is inside, an entry named __MACOSX. Zip files made on a Mac contain one. Remove it from the connector folder` : null;
 }
 
 /** Whether a name is one of the files the operating system adds. Only plain files are left out, never a folder or a link. */
