@@ -110,6 +110,6 @@ describe('check-manifest and the program fingerprint', () => {
     writeFileSync(join(folders[0], 'server.mjs'), '// changed\n');
     const bad = await run(['--as-it', root]);
     expect(bad.code).toBe(1);
-    expect(bad.text).toMatch(/not the one IT recorded/);
+    expect(bad.text).toMatch(/not the ones IT recorded/);
   });
 });
