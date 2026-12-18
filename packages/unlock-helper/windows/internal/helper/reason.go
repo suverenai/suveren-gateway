@@ -75,6 +75,7 @@ var (
 	grantFixedMembers     = set("typ", "v", "op", "owner_did", "key_id", "chain_seq", "chain_head", "mandate_id", "mandate_version", "granted_at", "nonce")
 	identityCancelMembers = set("typ", "v", "aud", "root_did", "key_id", "request_id", "chain_seq", "chain_head", "issued_at")
 	// a dashboard passkey approval (AS step 17): exactly these members, no free text (Reason.swift passkeyRegisterMembers)
+	proposalApproveMembers = set("typ", "v", "proposal_id", "content_hash", "area", "action", "nonce", "issued_at")
 	passkeyRegisterMembers = set("typ", "v", "root_did", "key_id", "chain_seq", "chain_head", "request_id", "cred_id", "rp_id", "issued_at")
 	anchorMembers          = set("typ", "v", "member_did", "team_id", "admin_did", "version", "prev", "key_id", "chain_seq", "chain_head", "created_at", "nonce")
 	memberListMembers      = set("typ", "v", "team_id", "version", "prev", "admin_did", "members", "handover", "key_id", "chain_seq", "chain_head", "created_at", "nonce")
@@ -100,6 +101,8 @@ func keysSuperset(o map[string]any, want map[string]bool) bool {
 	}
 	return true
 }
+
+var plainNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}$`)
 
 var codeRe = regexp.MustCompile(`^[0-9]{4}( [0-9]{4}){5}$`)
 
@@ -165,6 +168,16 @@ func ReasonForObject(b []byte, focus *string, previous []byte) (string, error) {
 		case "disable":
 			return reasonDisableUnlock, nil
 		}
+	}
+	// An approval on the gateway page (Reason.swift proposalApproveMembers): the area and the action are plain names, never free text.
+	// Parity only: on Windows the check is the password check key, signed in the gateway, so this helper is not asked for it.
+	if typ == "suveren-proposal-approve" && keysEqual(o, proposalApproveMembers) {
+		area, okA := asString(o["area"])
+		action, okB := asString(o["action"])
+		if !okA || !okB || !plainNameRe.MatchString(area) || !plainNameRe.MatchString(action) {
+			return "", Err("bad_request", "approval names are not plain.")
+		}
+		return "approve one " + quoted(action) + " action in " + quoted(area), nil
 	}
 	if typ == "suveren-identity-cancel" && keysEqual(o, identityCancelMembers) {
 		return reasonCancelReset, nil

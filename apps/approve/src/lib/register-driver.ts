@@ -194,6 +194,6 @@ export class RegisterDriver extends Driver<RegisterState> {
    */
   private async undo(code: string): Promise<void> {
     await this.d.keys.deleteAll().catch(() => {});
-    this.set({ step: 'failed', error: errorText(code), canRetry: code === 'as_unreachable' });
+    this.set({ step: 'failed', error: errorText(code), canRetry: code === 'as_unreachable' || code === 'as_busy' });
   }
 }
