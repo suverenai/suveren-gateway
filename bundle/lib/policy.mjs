@@ -575,13 +575,30 @@ function windowsPolicyFileUntrustedReason(path) {
   return null;
 }
 
+/**
+ * macOS and Linux. Why the policy file cannot count as IT's, or null when it can. Its place (/etc/suveren, /Library/Application
+ * Support/Suveren) is root's, but IT may have left the file or its folder to a person's account. The file counts only if it
+ * AND its folder are owned by root and this user cannot change either: real attempts to open the file for writing and to
+ * create a file in its folder. A gateway that runs as root can change both, so there the file never names or vouches for a
+ * connector program (a company connector is refused under root anyway).
+ */
+function posixPolicyFileUntrustedReason(path) {
+  const dir = dirname(path);
+  if (statSync(path).uid !== 0) return 'the file is not owned by root, so a person using this computer could have made it';
+  if (statSync(dir).uid !== 0) return `its folder ${dir} is not owned by root`;
+  try { closeSync(openSync(path, 'r+')); return 'the user running the gateway can change the file'; } catch { /* cannot write: good */ }
+  const probe = `${dir}/.suveren-write-probe-${process.pid}-${Date.now()}`;
+  try { writeFileSync(probe, '', { flag: 'wx' }); try { unlinkSync(probe); } catch { /* stray empty file */ } return `the user running the gateway can create files in ${dir}`; } catch { /* cannot create: good */ }
+  return null;
+}
+
 let policyFileTrustForTests = null;
-/** Test-only: replace the Windows owner/ACL check of the policy file. */
+/** Test-only: replace the owner/ACL check of the policy file (Windows, or with anyPlatform every system). */
 let policyFileCheckAnyPlatform = false;
 export function _setPolicyFileTrustForTests(check, opts = {}) { policyFileTrustForTests = check; policyFileCheckAnyPlatform = !!(check && opts.anyPlatform); }
 
 /**
- * Windows only: why the policy file or its folder is a link or junction, or null. A person may create a junction named
+ * Why the policy file or its folder is a link or junction, or null (every system). A person may create a junction named
  * `Suveren` in ProgramData that points at someone else's old administrator-owned file, and the owner check would then read the
  * target. Node reports a junction as a symbolic link. Not verified on a managed Windows laptop.
  */
@@ -593,20 +610,22 @@ export function policyFileLinkReason(path) {
 }
 
 /**
- * IT's policy file at its system place. On Windows a file that is not owned and protected like IT's still gives the keys
- * 0.56.0 honoured (a company whose IT did not restrict the folder keeps its AsUrl, Team and PinTls), with a warning; the two
- * keys that name or vouch for a program (ConnectorsDir, ConnectorFingerprints) are never taken from it (see mergeBySource).
- * The fact is kept in `untrustedReason` and shown by readPolicy().policyFileUntrusted.
+ * IT's policy file at its system place. A file that is not owned and protected like IT's (on Windows by Administrators or
+ * SYSTEM, on macOS and Linux by root) still gives the keys 0.56.0 honoured (a company whose IT did not restrict the file keeps
+ * its AsUrl, Team and PinTls), with a warning; the two keys that name or vouch for a program (ConnectorsDir,
+ * ConnectorFingerprints) are never taken from it (see mergeBySource). The fact is kept in `untrustedReason` and shown by
+ * readPolicy().policyFileUntrusted. A test that points the system place at its own file is checked only when it asks to be
+ * (`_setPolicyFileTrustForTests`), except on Windows.
  */
 function readSystemPolicyFile(path) {
-  if ((process.platform === 'win32' || policyFileCheckAnyPlatform) && existsSync(path)) {
+  if ((process.platform === 'win32' || policyFileCheckAnyPlatform || !systemLocationsForTests?.file) && existsSync(path)) {
     // A check that cannot be made (PowerShell blocked, a timeout) is "not known to be protected", never a stop: 0.56.0 started here.
     let reason;
-    try { reason = policyFileLinkReason(path) ?? (policyFileTrustForTests ?? windowsPolicyFileUntrustedReason)(path); }
+    try { reason = policyFileLinkReason(path) ?? (policyFileTrustForTests ?? (process.platform === 'win32' ? windowsPolicyFileUntrustedReason : posixPolicyFileUntrustedReason))(path); }
     catch (err) { reason = `who owns it could not be read (${err instanceof Error ? err.message.slice(0, 200) : String(err)})`; }
     if (reason) {
       // DRAFT text (the owner decides the wording).
-      process.stderr.write(`Suveren gateway: WARNING: the policy file ${path} is not protected like IT's own file (${reason}). Its settings are used as before, but ConnectorsDir and ConnectorFingerprints in it are ignored. To use them, let only Administrators change the file and its folder.\n`);
+      process.stderr.write(`Suveren gateway: WARNING: the policy file ${path} is not protected like IT's own file (${reason}). Its settings are used as before, but ConnectorsDir and ConnectorFingerprints in it are ignored. To use them, let only ${process.platform === 'win32' ? 'Administrators' : 'root'} change the file and its folder.\n`);
       return { ...readPolicyFileAt(path), untrustedReason: reason };
     }
   }
