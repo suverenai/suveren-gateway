@@ -81,6 +81,7 @@ export const DEVICE_MESSAGES: Record<string, string> = {
   chain_fork: 'The chain differs from the one this computer verified.',
   device_removed: 'This computer was removed from the chain.',
   establish_failed: 'The sign-in could not be completed.',
+  mcp_handoff_failed: 'The sign-in could not be completed.',
   rekey_incomplete: 'Not finished.',
   signin_failed: 'The sign-in failed.',
   use_device_signin: 'This gateway signs in with its device key.',

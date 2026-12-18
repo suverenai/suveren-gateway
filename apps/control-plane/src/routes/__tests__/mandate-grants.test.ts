@@ -357,6 +357,9 @@ describe('teams: approvers, caps and the count go into the mandate before the ow
     w.mandates.users.get('u_ap2')!.chain = false;   // the Authority Server lists them with did: null
     const r = await w.sign({ team: 'g_team', confirmedApproverDids: t.dids });
     expect(r.body).toMatchObject({ code: 'grant_refused', grantCode: 'approver_has_no_chain', approverIds: ['u_ap2'] });
+    // the check before the touch names them too, so the page can say who
+    const prep = await w.post('/api/mandate/prepare', { ...REQ, team: 'g_team' });
+    expect(prep.body).toMatchObject({ blocked: { code: 'approver_has_no_chain', approverIds: ['u_ap2'] } });
     // and an approver whose DID it names but whose chain it does not serve
     w.mandates.users.get('u_ap2')!.chain = true;
     w.as.otherChains.delete(t.ap2.did);

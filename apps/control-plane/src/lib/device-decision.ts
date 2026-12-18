@@ -16,8 +16,9 @@
  *     4. the Authority Server gets the decision as `device_decision: { decision, sig }`
  *        beside the same fields the legacy call sends. Its answer is passed on unchanged.
  *
- * Approving is a click inside the page session (no check, DEC-47); a reject and a
- * withdrawal need no confirmation either (DEC-39). The page-session limits are enforced by
+ * Approving (a commit) needs a fresh device check for THIS proposal and its content: a single-use proof
+ * made by `issueCheck` (lib/approve-check.ts; B3, owner decision 2026-12-17, replacing the click of DEC-47).
+ * A reject and a withdrawal need no confirmation (DEC-39). The page-session limits are enforced by
  * the router in front of this (routes/device-decision.ts), never by the page.
  *
  * Never logs a body, a signature or a nonce. Codes are neutral; the words are the
@@ -32,6 +33,8 @@ import { DeviceAsClient, AsUnreachableError } from './device-as-client';
 import { AsTlsMismatchError } from './as-tls-pin';
 import { isBearerCredential } from './as-credential';
 import { loadDeviceSigningKey, loadOrGenerateKeyPair } from './e2e-key-manager';
+import { ApproveChecks, ApproveCheckRefusal, approveLabel } from './approve-check';
+import { checkAuthFrom } from './platform-checks';
 import { computeProposalContentHash, decryptProposalContent, type ProposalContentWire } from './content-crypto';
 // What is signed, and the request body, are built by ONE implementation shared with the phone approval app.
 import { decisionFields, decisionBody, readProposalHead } from '@hap/core/decision-input';
@@ -62,6 +65,17 @@ export interface DeviceDecisionDeps {
   client: DeviceAsClient;
   /** Ask the MCP server (its signed mandate, its manifests). Throws when it cannot say. */
   facts: (p: { proposalId: string; authorizationId: string; tool: string; reportedActionType?: string; approverDid?: string }) => Promise<ProposalFacts>;
+  /**
+   * The device check an approval needs. Without it NO approval is signed (fail closed): a commit is refused with `no_check_key`.
+   * Reject and withdrawal never ask for it.
+   */
+  approveChecks?: ApproveChecks;
+  /**
+   * The profile id of the SIGNED mandate the proposal is checked against, as this gateway read and verified it. Null when this gateway
+   * does not hold that mandate (an approver's gateway). Throws when it cannot be read. The area the touch prompt names comes from here
+   * where it can, never from the profile id the proposal's submitter wrote.
+   */
+  signedProfileId?: (authorizationId: string) => Promise<string | null>;
   /** Told after the Authority Server accepted a decision (events, the executor nudge). */
   onDecided?: (route: DecisionRoute, kind: DecisionKind) => void;
   /** Epoch seconds. */
@@ -135,6 +149,9 @@ export class DeviceDecisions {
     const shown = body.proposalContentHash ?? body.content_hash;
     if (shown !== undefined && shown !== null && (typeof shown !== 'string' || shown !== contentHash)) throw new DecisionRefusal(409, 'content_mismatch');
     if (kind === 'commit' && typeof shown !== 'string') throw new DecisionRefusal(409, 'content_not_shown');
+    // 2c. an approval needs the device check made for exactly this proposal and this content, once (B3). The proof is spent here,
+    //     before anything is signed or sent; it is never forwarded.
+    if (kind === 'commit') this.requireCheck(body, proposal.id, contentHash);
 
     // 3. what only this gateway can say about the proposal
     let facts: ProposalFacts;
@@ -182,6 +199,69 @@ export class DeviceDecisions {
       d.onDecided?.(route, kind);
     }
     return { status: reply.status, body: reply.body };
+  }
+
+  private requireCheck(body: Record<string, unknown>, proposalId: string, contentHash: string): void {
+    const checks = this.d.approveChecks;
+    if (!checks) throw new DecisionRefusal(409, 'no_check_key');
+    try {
+      checks.consume(body.checkProof, proposalId, contentHash);
+    } catch (err) {
+      if (err instanceof ApproveCheckRefusal) throw new DecisionRefusal(err.status, err.code, err.extra);
+      throw err;
+    }
+  }
+
+  /**
+   * The device check for approving `proposalId`: reads the proposal as the approval will, requires that this computer can show it,
+   * then asks the check key (a touch, or the unlock password in the body) to sign an object that names the proposal and its content
+   * fingerprint. Answers a single-use proof for the approve request. Nothing is sent to the Authority Server.
+   */
+  async issueCheck(proposalId: string, rawBody: unknown): Promise<{ checkProof: string; expiresIn: number }> {
+    const { d } = this;
+    const body: Record<string, unknown> = isObj(rawBody) ? rawBody : {};
+    if (!str(proposalId) || proposalId.length > 128) throw new DecisionRefusal(400, 'bad_request');
+    if (!d.approveChecks) throw new DecisionRefusal(409, 'no_check_key');
+    if (!d.vault.isUnlocked()) throw new DecisionRefusal(401, 'locked');
+    let stored;
+    try { stored = d.store.read(); } catch { throw new DecisionRefusal(500, 'chain_unreadable'); }
+    if (!stored) throw new DecisionRefusal(409, 'not_set_up');
+    const credential = d.vault.getSpCookie();
+    if (!isBearerCredential(credential)) throw new DecisionRefusal(409, 'not_signed_in');
+    const proposal = await this.readProposal(proposalId, credential);
+    if (proposal.status !== 'pending') throw new DecisionRefusal(409, 'proposal_not_pending');
+    const { hash } = await this.fingerprint(proposal, 'commit');
+    // What the page showed must be what the check is made for, and the page must say it: a stale card costs no touch.
+    const shown = body.proposalContentHash ?? body.content_hash;
+    if (typeof shown !== 'string') throw new DecisionRefusal(409, 'content_not_shown');
+    if (shown !== hash) throw new DecisionRefusal(409, 'content_mismatch');
+    // The prompt names the area and the action type: the gateway's own records (the mandate's profile, the action type its manifest
+    // or submission declares), checked as the approval will check them. Never text from the request.
+    let facts: ProposalFacts;
+    try {
+      facts = await d.facts({
+        proposalId: proposal.id, authorizationId: proposal.authorizationId, tool: proposal.tool,
+        ...(str(proposal.actionType) ? { reportedActionType: proposal.actionType } : str(proposal.action_type) ? { reportedActionType: proposal.action_type } : {}),
+        approverDid: stored.rootDid,
+      });
+    } catch {
+      throw new DecisionRefusal(502, 'facts_unavailable');
+    }
+    if (!isObj(facts) || !str(facts.mandateId) || !str(facts.actionType)) throw new DecisionRefusal(409, 'facts_unavailable');
+    // The area is the signed mandate's profile. The proposal's own `profileId` is only what its submitter wrote: where this gateway holds the
+    // mandate the two must agree, or no prompt is shown. An approver's gateway does not hold it and has the Authority Server's word alone.
+    const submitted = (proposal as { profileId?: unknown }).profileId;
+    let signed: string | null = null;
+    try { signed = d.signedProfileId ? await d.signedProfileId(proposal.authorizationId) : null; } catch { throw new DecisionRefusal(502, 'facts_unavailable'); }
+    if (signed !== null && signed !== submitted) throw new DecisionRefusal(409, 'facts_unavailable');
+    const label = approveLabel(signed ?? submitted, facts.actionType);
+    if (!label) throw new DecisionRefusal(409, 'facts_unavailable');
+    try {
+      return await d.approveChecks.issue(proposal.id, hash, label, checkAuthFrom(body));
+    } catch (err) {
+      if (err instanceof ApproveCheckRefusal) throw new DecisionRefusal(err.status, err.code, err.extra);
+      throw err;
+    }
   }
 
   private async readProposal(proposalId: string, credential: string): Promise<ProposalRead> {
