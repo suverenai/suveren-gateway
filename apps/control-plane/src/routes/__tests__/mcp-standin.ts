@@ -16,7 +16,7 @@ export function useMcpStandIn(): void {
       if (url.startsWith(`${MCP_BASE}/internal/`)) {
         return Promise.resolve(new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }));
       }
-      return realFetch(input as RequestInfo, init);
+      return realFetch(input as Parameters<typeof fetch>[0], init);
     });
   });
   afterEach(() => { vi.unstubAllGlobals(); });
