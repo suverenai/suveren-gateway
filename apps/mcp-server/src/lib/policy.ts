@@ -613,21 +613,30 @@ function windowsPolicyFileUntrustedReason(path: string): string | null {
   return null;
 }
 
-/** Only these errors mean the system refused a write attempt. Any other error (the name is taken, the disk is full, the file is gone) proves nothing about the rights, so it counts as "not protected". */
-const WRITE_REFUSED_CODES = new Set(['EACCES', 'EPERM', 'EROFS']);
-export function writeAttemptRefused(err: unknown): boolean {
-  return WRITE_REFUSED_CODES.has(String((err as { code?: unknown } | null)?.code ?? ''));
+/**
+ * Whether a failed write attempt decides the question "may this user write here?" (true: it counts as "cannot write"), or says
+ * nothing about the rights (false: the attempt proves nothing, so the place is NOT counted as protected). Errors that a person could
+ * cause on purpose without having any right (the probe name is taken, the disk or quota is full, no file handles left) and
+ * transient ones prove nothing. Every other error, EACCES, EPERM and EROFS above all, counts as "cannot write", as before 0.57.0;
+ * one that is not one of those three is said on stderr (DRAFT text), so a machine that answers in an unusual way can be seen.
+ */
+const WRITE_ATTEMPT_PROVES_NOTHING = new Set(['EEXIST', 'ENOSPC', 'EDQUOT', 'EMFILE', 'ENFILE', 'ENOMEM', 'EBUSY', 'EAGAIN', 'EINTR', 'EIO']);
+export function writeAttemptRefused(err: unknown, where: string = ''): boolean {
+  const code = String((err as { code?: unknown } | null)?.code ?? '');
+  if (WRITE_ATTEMPT_PROVES_NOTHING.has(code)) return false;
+  if (where && code !== 'EACCES' && code !== 'EPERM' && code !== 'EROFS') process.stderr.write(`Suveren gateway: the write attempt in ${where} failed with ${code || 'an error without a code'}, which is counted as "cannot write".\n`);
+  return true;
 }
 
 /** A real attempt to open `path` for writing, without changing it. True unless the system refused (see writeAttemptRefused). */
 function canOpenForWriteSync(path: string): boolean {
-  try { closeSync(openSync(path, 'r+')); return true; } catch (err) { return !writeAttemptRefused(err); }
+  try { closeSync(openSync(path, 'r+')); return true; } catch (err) { return !writeAttemptRefused(err, path); }
 }
 
 /** A real attempt to create a file in `dir` (random name), removed again. True unless the system refused (see writeAttemptRefused). */
 function canCreateInSync(dir: string, sep = '/'): boolean {
   const probe = `${dir}${sep}.suveren-write-probe-${randomBytes(6).toString('hex')}`;
-  try { writeFileSync(probe, '', { flag: 'wx' }); } catch (err) { return !writeAttemptRefused(err); }
+  try { writeFileSync(probe, '', { flag: 'wx' }); } catch (err) { return !writeAttemptRefused(err, dir); }
   try { unlinkSync(probe); } catch { /* a stray empty file: the folder is refused anyway */ }
   return true;
 }
