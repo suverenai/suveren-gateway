@@ -214,7 +214,7 @@ describe('the hand-over after a sign-in', () => {
     const configured: Array<{ c: string; k?: string }> = [];
     const establish = createEstablish({ vault: v, configure: async (c, k) => { configured.push({ c, k }); }, log: () => {} });
     await establish(session, true);
-    expect(reconcile).toHaveBeenCalled();
+    expect(reconcile).toHaveBeenCalledWith(undefined, { countFailure: false }); // the sign-in's own retries never count toward the lock
     expect(configured).toEqual([{ c: `Bearer ${session.token}`, k: 'ee'.repeat(32) }]);
   });
 
@@ -227,6 +227,39 @@ describe('the hand-over after a sign-in', () => {
     await expect(establish(session, true)).rejects.toThrow('rekey_incomplete');
     expect(configured).toEqual([]);
     expect(v.getSpCookie()).toBeNull();
+  });
+
+  it('a hand-over the MCP server never receives fails the sign-in (after bounded retries) and keeps nothing; a closed connection is retried', async () => {
+    const closed = () => Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_SOCKET' } });
+    const { v } = await pwVault();
+    let calls = 0;
+    const flaky = createEstablish({ vault: v, configure: async () => { calls += 1; if (calls < 3) throw closed(); }, log: () => {}, handoffDelaysMs: [1, 1, 1] });
+    await flaky(session, true);
+    expect(calls).toBe(3);
+    expect(v.getSpCookie()).toBe(`Bearer ${session.token}`);
+
+    const { v: v2 } = await pwVault();
+    let n = 0;
+    const dead = createEstablish({ vault: v2, configure: async () => { n += 1; throw closed(); }, log: () => {}, handoffDelaysMs: [1, 1] });
+    await expect(dead(session, true)).rejects.toThrow('mcp_handoff_failed');
+    expect(n).toBe(3);
+    expect(v2.getSpCookie()).toBeNull();
+    // A failed renewal leaves the vault with the token it had, not the new one.
+    v2.setSpCookie('Bearer old-token');
+    await expect(dead(session, false)).rejects.toThrow('mcp_handoff_failed');
+    expect(v2.getSpCookie()).toBe('Bearer old-token');
+  });
+
+  it('a move whose key cannot be determined gives the MCP server nothing, so the sign-in does not succeed and keeps nothing', async () => {
+    const { v } = await pwVault();
+    vi.spyOn(v, 'hasPendingRekey').mockReturnValue(true);
+    vi.spyOn(v, 'reconcileRekey').mockResolvedValue({ outcome: 'pending', mcpKeyHex: null });
+    const configured: unknown[] = [];
+    const establish = createEstablish({ vault: v, configure: async (...a) => { configured.push(a); }, log: () => {} });
+    await expect(establish(session, true)).rejects.toThrow('rekey_incomplete');
+    expect(configured).toEqual([]);
+    expect(v.getSpCookie()).toBeNull();
+    expect(v.getSessionUser()).toBeNull();
   });
 
   it('a locked vault takes nothing, for the first sign-in of an unlock and for a renewal', async () => {

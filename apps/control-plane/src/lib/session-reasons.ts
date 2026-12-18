@@ -15,7 +15,7 @@ import type { Vault } from './vault';
 export type McpSessionReason = 'locked' | 'reconnecting' | 'device-refused' | 'as-key-mismatch' | 'as-tls-mismatch' | 'as-url-changed' | 'managed-wrong-team';
 
 /** Sign-in failures that pass by themselves: the gateway keeps trying, so it is reconnecting. */
-const TRANSIENT_SIGNIN = new Set(['as_unreachable', 'as_certificate', 'as_error', 'rate_limited']);
+const TRANSIENT_SIGNIN = new Set(['as_unreachable', 'as_certificate', 'as_error', 'rate_limited', 'mcp_handoff_failed', 'rekey_incomplete']);
 
 export function signInFailedReason(r: { code: string }): 'reconnecting' | 'device-refused' {
   return TRANSIENT_SIGNIN.has(r.code) ? 'reconnecting' : 'device-refused';

@@ -8,12 +8,13 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { customConnectorsAllowed } from '../src/lib/registry-check';
 import { manifestDir } from '../src/lib/manifest-loader';
-import { _resetPolicyCacheForTests, _setSystemPolicyLocationsForTests } from '../src/lib/policy';
+import { _resetPolicyCacheForTests, _setPolicyFileTrustForTests, _setSystemPolicyLocationsForTests } from '../src/lib/policy';
 
 const dirs: string[] = [];
 const saved = { m: process.env.SUVEREN_MANIFESTS_DIR };
 afterEach(() => {
   _setSystemPolicyLocationsForTests(null);
+  _setPolicyFileTrustForTests(null);
   _resetPolicyCacheForTests();
   if (saved.m === undefined) delete process.env.SUVEREN_MANIFESTS_DIR; else process.env.SUVEREN_MANIFESTS_DIR = saved.m;
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
@@ -24,6 +25,7 @@ function policy(contents: unknown): void {
   const file = join(dir, 'policy.json');
   writeFileSync(file, JSON.stringify(contents));
   _setSystemPolicyLocationsForTests({ file });
+  _setPolicyFileTrustForTests(() => null); // stands for IT's protected file; the real owner check is tested in policy-file-owner-windows.test.ts
   _resetPolicyCacheForTests();
 }
 

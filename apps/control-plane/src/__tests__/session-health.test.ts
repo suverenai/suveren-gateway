@@ -9,7 +9,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Vault } from '../lib/vault';
-import { buildSessionHealth } from '../lib/session-health';
+import { asSessionEstablished, buildSessionHealth } from '../lib/session-health';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'session-health-'));
 
@@ -49,5 +49,42 @@ describe('buildSessionHealth', () => {
     vault.setSessionExpiresAt(1_800_000_000);
     vault.clearKey();
     expect(buildSessionHealth(vault)).toEqual({ state: 'locked', expiresAt: null });
+  });
+
+  describe('asSessionEstablished', () => {
+    it('locked vault: not established', () => {
+      expect(asSessionEstablished(new Vault(tmp()))).toBe(false);
+    });
+    it('unlocked but no server credential (device sign-in not done): not established', async () => {
+      const vault = new Vault(tmp());
+      await vault.deriveAndSetKey('api-key');
+      expect(asSessionEstablished(vault)).toBe(false);
+    });
+    it('unlocked with a server credential: established', async () => {
+      const vault = new Vault(tmp());
+      await vault.deriveAndSetKey('api-key');
+      vault.setSpCookie('cred');
+      expect(asSessionEstablished(vault)).toBe(true);
+    });
+    it('credential dropped (device session ended): not established', async () => {
+      const vault = new Vault(tmp());
+      await vault.deriveAndSetKey('api-key');
+      vault.setSpCookie('cred');
+      vault.clearSpCookie();
+      expect(asSessionEstablished(vault)).toBe(false);
+    });
+    it('an empty credential is not a session', async () => {
+      const vault = new Vault(tmp());
+      await vault.deriveAndSetKey('api-key');
+      vault.setSpCookie('');
+      expect(asSessionEstablished(vault)).toBe(false);
+    });
+    it('lock after a credential: not established', async () => {
+      const vault = new Vault(tmp());
+      await vault.deriveAndSetKey('api-key');
+      vault.setSpCookie('cred');
+      vault.clearKey();
+      expect(asSessionEstablished(vault)).toBe(false);
+    });
   });
 });

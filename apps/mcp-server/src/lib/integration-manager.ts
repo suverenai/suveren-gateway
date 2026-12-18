@@ -6,7 +6,8 @@
  */
 
 import { refuseTool, refuseToolCount } from './connector-limits';
-import { companyStartRefusal } from './company-connectors';
+import { companyHomeFor, companyStartRefusal } from './company-connectors';
+import { checkShippedProgramForStart } from './shipped-files';
 import { homedir } from 'node:os';
 import { join, delimiter } from 'node:path';
 import { existsSync, writeFileSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -119,13 +120,13 @@ export function getIntegrationsBinDir(): string {
  * Build PATH that includes the managed integrations directory
  * so on-demand installed MCP server binaries are found.
  */
-function buildPath(): string {
+function buildPath(root: string = treeRoot()): string {
   const base = process.env.PATH ?? '';
   // Use the platform PATH separator (';' on Windows, ':' on POSIX). Hardcoding
   // ':' mangled PATH on Windows — drive letters (C:) contain colons — so
   // cross-spawn couldn't find the connector .cmd shims in the integrations
   // .bin folder, and every "Activate" silently failed to spawn.
-  return [integrationsBin(), base].join(delimiter);
+  return [join(root, 'node_modules', '.bin'), base].join(delimiter);
 }
 
 /**
@@ -938,8 +939,17 @@ export class IntegrationManager {
     // whatever version happens to be on disk instead would be exactly the
     // "run a version nobody here vouches for" failure this feature exists to
     // prevent.
+    // The tree is read ONCE here, after the install may have switched it, and used for the file check, the PATH and the
+    // command that is spawned: reading the pointer again could name another tree than the one that was checked.
+    let startRoot = treeRoot();
+    let checkedCommand: string | undefined;
     if (config.npmPackage) {
       await this.ensureInstalled(config);
+      startRoot = treeRoot();
+      // The shipped connector's files must be the shipped ones (shipped-files.ts; report-only until proven on clean installs).
+      const shipped = await checkShippedProgramForStart({ npmPackage: config.npmPackage, binName: config.command }, startRoot);
+      if (shipped.reason) throw new Error(`${config.id}: ${shipped.reason}`);
+      checkedCommand = shipped.command;
     }
 
     // A pinned connector's spawn command must come from the CURRENT manifest,
@@ -1045,7 +1055,8 @@ export class IntegrationManager {
     // SQLite DBs to the same directory the gateway uses — critical in docker where
     // HOME=/root but the mounted volume is /app/data.
     const transport = new StdioClientTransport({
-      command: config.command,
+      // The file that was checked, by its full path: never a name looked up on PATH or in the current folder.
+      command: checkedCommand ?? config.command,
       args: config.args,
       // The SDK default (10 MiB) closes the connection on a document reply of
       // about 5 MiB or more — see attachment-limits.ts.
@@ -1061,10 +1072,13 @@ export class IntegrationManager {
       // server starts, and Node reads it only at process start.
       env: {
         ...inherited,
-        PATH: buildPath(),
+        PATH: buildPath(startRoot),
         HAP_DATA_DIR: DEFAULT_DATA_DIR,
         ...config.env,
         ...env,
+        // A company connector's home is its own folder (IT's, and covered by its fingerprint): Node looks for modules in
+        // ~/.node_modules and ~/.node_libraries, which must not be the person's.
+        ...(companyHomeFor(config.id) ? { HOME: companyHomeFor(config.id)!, USERPROFILE: companyHomeFor(config.id)! } : {}),
       } as Record<string, string>,
     });
 

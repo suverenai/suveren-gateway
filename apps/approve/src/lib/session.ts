@@ -31,7 +31,7 @@ import { proveAsKey } from './as-key';
 
 export type SessionCode =
   | 'not_paired' | 'keys_missing'
-  | 'as_unreachable' | 'as_unverified' | 'as_key_mismatch' | 'as_answer_invalid' | 'aud_mismatch' | 'as_error'
+  | 'as_unreachable' | 'as_busy' | 'as_unverified' | 'as_key_mismatch' | 'as_answer_invalid' | 'aud_mismatch' | 'as_error'
   | 'signin_refused' | 'rate_limited'
   | 'chain_invalid' | 'chain_rollback' | 'chain_fork' | 'head_mismatch' | 'device_removed'
   | 'cancelled' | 'unsupported' | 'no_user_verification' | 'check_failed';

@@ -2,7 +2,8 @@ import { useState, useCallback, type ReactNode } from 'react';
 import { LoadGate, Gated, SkelBlock, SkelLine, SkelArea, useNetworkSettled } from '@suveren/approval-card/components/LoadGate';
 import { IntegrationCard } from '../components/IntegrationCard';
 import { useIntegrationStatus, type IntegrationEntry } from '../contexts/IntegrationStatusContext';
-import type { CompanyConnectorsInfo } from '../lib/sp-client';
+import type { CompanyConnectorsInfo, PolicyFileNotice } from '../lib/sp-client';
+import { POLICY_NOTICE, policyNoticeForIt } from '../lib/policy-notice-texts';
 import { useSimulationMode } from '../hooks/useSimulationMode';
 import { groupIntegrationsForDisplay, connectorAreas, sortConnectors, splitByUse } from '../lib/integration-grouping';
 import { integrationIcon } from '../lib/integration-icon';
@@ -59,7 +60,7 @@ function PausedRow({ entry }: { entry: IntegrationEntry }) {
 }
 
 export function IntegrationsPage() {
-  const { loading, mcpServerUp, manifestsError, entries, companyConnectors, refresh } = useIntegrationStatus();
+  const { loading, mcpServerUp, manifestsError, entries, companyConnectors, policyFileNotice, refresh } = useIntegrationStatus();
   const simulationOn = useSimulationMode();
   const [successMsg, setSuccessMsg] = useState('');
   const catalog = useAreaCatalog();
@@ -96,6 +97,8 @@ export function IntegrationsPage() {
       // which cards open — and appear together once those reads are done, never opening one after the other.
       <LoadGate parts={['connectors']}>
       <ConnectorsGated>
+      {/* At the top, above the connector list: what the company's IT set up but this gateway did not load. */}
+      <CompanyRefusals info={companyConnectors} notice={policyFileNotice} />
       {mcpServerUp === false ? (
         <div className="status-banner status-banner-error">
           <span className="status-banner-icon">!</span>
@@ -160,7 +163,6 @@ export function IntegrationsPage() {
           {entries.length === 0 && <EmptyState manifestsError={manifestsError} />}
         </>
       )}
-      <CompanyRefusals info={companyConnectors} />
       </ConnectorsGated>
       </LoadGate>
       )}
@@ -172,26 +174,38 @@ export function IntegrationsPage() {
  * Company connectors the gateway did not load, with the reason it gives (backend truth, shown as the gateway wrote it).
  * Renders nothing where the company has set no connectors folder or everything in it loaded.
  */
-export function CompanyRefusals({ info }: { info: CompanyConnectorsInfo | null }) {
-  if (!info || (!info.folderReason && info.refused.length === 0)) return null;
+export function CompanyRefusals({ info, notice = null }: { info: CompanyConnectorsInfo | null; notice?: PolicyFileNotice | null }) {
+  const refusals = !!info && (!!info.folderReason || info.refused.length > 0);
+  if (!refusals && !notice) return null;
+  // One heading for both blocks: the policy-file notice (IT's file not used) and the connectors the gateway refused.
   return (
     <div data-testid="company-refusals">
-      <div className="su-sec">Not loaded<small>your company's connectors</small></div>
-      <p className="int-paused-group-note">
-        Your company's IT put these in its connectors folder, but this gateway did not load them. Your AI cannot use them
-        until IT fixes them.
-      </p>
-      {info.folderReason ? (
-        <div className="status-banner status-banner-error" data-testid="company-folder-refused">
+      <div className="su-sec">{POLICY_NOTICE.heading}<small>{POLICY_NOTICE.sub}</small></div>
+      {notice && (
+        <div className="status-banner status-banner-error" data-testid="policy-file-notice">
           <span className="status-banner-icon">!</span>
-          <span className="status-banner-text">The connectors folder was not loaded: {info.folderReason}</span>
+          <span className="status-banner-text">{POLICY_NOTICE.body}<br />{policyNoticeForIt(notice)}</span>
         </div>
-      ) : info.refused.map(r => (
-        <div key={r.folder} className="status-banner status-banner-error" data-testid="company-refused-connector" data-connector-id={r.id}>
-          <span className="status-banner-icon">!</span>
-          <span className="status-banner-text"><b>{r.name ?? r.id}</b> was not loaded: {r.reason}</span>
-        </div>
-      ))}
+      )}
+      {refusals && info && (
+        <>
+          <p className="int-paused-group-note">
+            Your company's IT put these in its connectors folder, but this gateway did not load them. Your AI cannot use them
+            until IT fixes them.
+          </p>
+          {info.folderReason ? (
+            <div className="status-banner status-banner-error" data-testid="company-folder-refused">
+              <span className="status-banner-icon">!</span>
+              <span className="status-banner-text">The connectors folder was not loaded: {info.folderReason}</span>
+            </div>
+          ) : info.refused.map(r => (
+            <div key={r.folder} className="status-banner status-banner-error" data-testid="company-refused-connector" data-connector-id={r.id}>
+              <span className="status-banner-icon">!</span>
+              <span className="status-banner-text"><b>{r.name ?? r.id}</b> was not loaded: {r.reason}</span>
+            </div>
+          ))}
+        </>
+      )}
     </div>
   );
 }

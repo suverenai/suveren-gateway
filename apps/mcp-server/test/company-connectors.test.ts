@@ -336,6 +336,16 @@ describe('who owns the folder', () => {
     expect(await rootFolderReason(root)).toBe('the owner of the files could not be read (test)');
     expect((await check(root, true)).folderReason).toMatch(/could not be read/);
   });
+  it.skipIf(!POSIX_USER)('files the operating system adds stay in the owner check', async () => {
+    const { root } = company();
+    const folder = join(root, 'acme-notes');
+    mkdirSync(join(folder, '__MACOSX'));
+    writeFileSync(join(folder, '__MACOSX', '._x'), 'x');
+    writeFileSync(join(folder, '.DS_Store'), 'x');
+    lock(root);
+    _setOwnerCheckForTests((paths) => new Map(paths.map((p) => [p, !/\.DS_Store$|\._x$/.test(p)] as const)));
+    expect(await folderWritableReason(folder)).toMatch(/(\.DS_Store|\._x)" is not owned by the system/);
+  });
   it.skipIf(!POSIX_USER)('a file the system does not own refuses its connector', async () => {
     const { root } = company();
     lock(root);
@@ -576,6 +586,10 @@ describe('what the AI is told', () => {
   });
   it('nothing when everything loaded or there is no folder', async () => {
     expect(unavailableCompanyConnectorsNotice(await check(company().root))).toBeNull();
-    expect(unavailableCompanyConnectorsNotice(null)).toBeNull();
+    expect(unavailableCompanyConnectorsNotice(null, [])).toBeNull();
+    // IT's policy file was not trusted and named the connectors folder: the AI gets the one fact, no reason, no path.
+    const fact = unavailableCompanyConnectorsNotice(null, ['ConnectorsDir'])!;
+    expect(fact).toBe("The company's own connectors are not available. The company's IT has to fix that; nothing the person can do here helps.");
+    expect(unavailableCompanyConnectorsNotice(null, ['ConnectorFingerprints'])).toBeNull();
   });
 });

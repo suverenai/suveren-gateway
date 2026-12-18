@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { DevicePairing } from '../lib/device-pairing';
-import { readPolicy, _resetPolicyCacheForTests, _setSystemPolicyLocationsForTests } from '../lib/policy';
+import { readPolicy, _resetPolicyCacheForTests, _setPolicyFileTrustForTests, _setSystemPolicyLocationsForTests } from '../lib/policy';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,13 +18,13 @@ const on = (asUrl: string, saved?: string) => new DevicePairing({
 const prev = process.env.SUVEREN_APP_ORIGIN;
 afterEach(() => {
   if (prev === undefined) delete process.env.SUVEREN_APP_ORIGIN; else process.env.SUVEREN_APP_ORIGIN = prev;
-  _setSystemPolicyLocationsForTests(null); _resetPolicyCacheForTests();
+  _setSystemPolicyLocationsForTests(null); _setPolicyFileTrustForTests(null); _resetPolicyCacheForTests();
 });
 
 function policy(json: object) {
   const file = join(dir, 'policy.json');
   writeFileSync(file, JSON.stringify(json));
-  _setSystemPolicyLocationsForTests({ file }); _resetPolicyCacheForTests();
+  _setSystemPolicyLocationsForTests({ file }); _setPolicyFileTrustForTests(() => null); _resetPolicyCacheForTests(); // stands for IT's protected file
 }
 
 describe('the saved phone app address', () => {
