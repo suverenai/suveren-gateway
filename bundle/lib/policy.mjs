@@ -671,11 +671,19 @@ function readSystemPolicyFile(path) {
   if (!(process.platform === 'win32' || policyFileCheckAnyPlatform || !systemLocationsForTests?.file)) return readPolicyFileAt(path);
   if (process.platform !== 'win32') return readCheckedPosixPolicyFile(path);
   if (!existsSync(path)) return readPolicyFileAt(path);
+  // The owner check starts PowerShell, which costs a second or more on a warm computer and up to 40 seconds the first time on a cold
+  // one (measured on a GitHub Windows runner, 2026-12-18). Only ConnectorsDir and ConnectorFingerprints depend on who owns the
+  // file, so a file that sets neither is read as it is, with no check and no PowerShell.
+  const first = readPolicyFileAt(path);
+  if (!Object.prototype.hasOwnProperty.call(first.values, 'ConnectorsDir') && !Object.prototype.hasOwnProperty.call(first.values, 'ConnectorFingerprints')) return first;
   // A check that cannot be made (PowerShell blocked, a timeout) is "not known to be protected", never a stop: 0.56.0 started here.
   let reason;
   try { reason = policyFileLinkReason(path) ?? (policyFileTrustForTests ?? windowsPolicyFileUntrustedReason)(path); }
   catch (err) { reason = `it could not be checked (${err instanceof Error ? err.message.slice(0, 200) : String(err)})`; }
-  return untrustedOrPlain(path, reason, () => readPolicyFileAt(path));
+  // What is used is read again after the check, and counts only if it is what was read first: a file swapped in between is not trusted.
+  const second = readPolicyFileAt(path);
+  if (reason === null && JSON.stringify(second.values) !== JSON.stringify(first.values)) reason = 'the file changed while it was being checked';
+  return untrustedOrPlain(path, reason, () => second);
 }
 
 /** The warning and the result for a policy file that is not protected (reason set), or the plain read when it is (null). */
