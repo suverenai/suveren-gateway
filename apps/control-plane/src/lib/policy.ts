@@ -700,6 +700,11 @@ export function policyFileLinkReason(path: string): string | null {
   return null;
 }
 
+/** Which file this path names right now: device, file number, size and modification time (null when it cannot be read). */
+function fileIdentity(path: string): string | null {
+  try { const st = statSync(path, { bigint: true }); return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}`; } catch { return null; }
+}
+
 /**
  * IT's policy file at its system place. A file that is not owned and protected like IT's (on Windows by Administrators or
  * SYSTEM, on macOS and Linux by root) still gives the keys 0.56.0 honoured (a company whose IT did not restrict the file keeps
@@ -711,19 +716,24 @@ export function policyFileLinkReason(path: string): string | null {
 function readSystemPolicyFile(path: string): SourceRead {
   if (!(process.platform === 'win32' || policyFileCheckAnyPlatform || !systemLocationsForTests?.file)) return readPolicyFileAt(path);
   if (process.platform !== 'win32') return readCheckedPosixPolicyFile(path);
-  if (!existsSync(path)) return readPolicyFileAt(path);
   // The owner check starts PowerShell, which costs a second or more on a warm computer and up to 40 seconds the first time on a cold
   // one (measured on a GitHub Windows runner, 2026-12-18). Only ConnectorsDir and ConnectorFingerprints depend on who owns the
   // file, so a file that sets neither is read as it is, with no check and no PowerShell.
   const first = readPolicyFileAt(path);
+  // No file (read, not looked up first: a file that appears just after a look-up must not skip the check below).
+  if (!first.present) return first;
+  const identityBefore = fileIdentity(path);
   if (!Object.prototype.hasOwnProperty.call(first.values, 'ConnectorsDir') && !Object.prototype.hasOwnProperty.call(first.values, 'ConnectorFingerprints')) return first;
   // A check that cannot be made (PowerShell blocked, a timeout) is "not known to be protected", never a stop: 0.56.0 started here.
   let reason: string | null;
   try { reason = policyFileLinkReason(path) ?? (policyFileTrustForTests ?? windowsPolicyFileUntrustedReason)(path); }
   catch (err) { reason = `it could not be checked (${err instanceof Error ? err.message.slice(0, 200) : String(err)})`; }
-  // What is used is read again after the check, and counts only if it is what was read first: a file swapped in between is not trusted.
+  // What is used is read again after the check. It counts only if the settings are the same as in the first read AND the file is the
+  // same file (device, file number, size, modification time) before and after. That catches a file replaced or rewritten during
+  // the check, also one put back to the same content. It does not catch a replacement that restores all four values, and it does
+  // not stop the swap itself: what protects is that the folder is closed to this user, which the check itself tested.
   const second = readPolicyFileAt(path);
-  if (reason === null && JSON.stringify(second.values) !== JSON.stringify(first.values)) reason = 'the file changed while it was being checked';
+  if (reason === null && (JSON.stringify(second.values) !== JSON.stringify(first.values) || fileIdentity(path) !== identityBefore)) reason = 'the file changed while it was being checked';
   return untrustedOrPlain(path, reason, () => second);
 }
 
