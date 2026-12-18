@@ -12,21 +12,23 @@ import {
   getAgentContact,
 } from '../lib/mcp-bridge';
 import { eventBus } from '../lib/event-bus';
-import { readPolicy } from '../lib/policy';
 import { mcpPublicPort } from '../lib/mcp-public-port';
 import { buildExtension, findBridge, EXTENSION_FILENAME } from '../lib/claude-desktop-extension';
 
 /**
- * Adds `policyFileNotice` to the manifests answer (additive; nothing else in the answer changes): present only when IT's
- * machine-wide policy file is not protected like IT's own AND held ConnectorsDir or ConnectorFingerprints, which the gateway
- * therefore did not use. `reason` is the reader's own text, shown on the connectors page for IT.
+ * The manifests answer as the MCP server gave it. `policyFileNotice` (additive) is the MCP server's own statement that IT's policy
+ * file did not count and held a connector key it did not use. The control plane never reads the policy for this: the page shows
+ * what the MCP server, which loads the connectors, actually did. A notice that is not of the expected shape is dropped; when the
+ * MCP server's answer is unavailable the route answers 502 and there is no notice.
  */
 export function withPolicyFileNotice(data: unknown): unknown {
-  if (typeof data !== 'object' || data === null) return data;
-  let resolved: ReturnType<typeof readPolicy>;
-  try { resolved = readPolicy(); } catch { return data; }
-  if (!resolved.policyFileUntrusted || !resolved.policyFileIgnoredKeys?.length || !resolved.policyFileUntrustedPath) return data;
-  return { ...data, policyFileNotice: { reason: resolved.policyFileUntrusted, ignoredKeys: resolved.policyFileIgnoredKeys, path: resolved.policyFileUntrustedPath } };
+  if (typeof data !== 'object' || data === null || !('policyFileNotice' in data)) return data;
+  const { policyFileNotice: n, ...rest } = data as Record<string, unknown>;
+  const ok = typeof n === 'object' && n !== null
+    && typeof (n as { reason?: unknown }).reason === 'string'
+    && typeof (n as { path?: unknown }).path === 'string'
+    && Array.isArray((n as { ignoredKeys?: unknown }).ignoredKeys) && (n as { ignoredKeys: unknown[] }).ignoredKeys.every((k) => typeof k === 'string');
+  return ok ? data : rest;
 }
 
 export function createMCPRouter(opts: { version?: () => string; bridgePath?: () => string | null } = {}): Router {
