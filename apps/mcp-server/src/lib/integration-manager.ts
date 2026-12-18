@@ -5,7 +5,7 @@
  * Each downstream server runs as a child process communicating via stdio.
  */
 
-import { companyStartRefusal } from './company-connectors';
+import { companyHomeFor, companyStartRefusal } from './company-connectors';
 import { homedir } from 'node:os';
 import { join, delimiter } from 'node:path';
 import { existsSync, writeFileSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -1061,6 +1061,9 @@ export class IntegrationManager {
         HAP_DATA_DIR: DEFAULT_DATA_DIR,
         ...config.env,
         ...env,
+        // A company connector's home is its own folder (IT's, and covered by its fingerprint): Node looks for modules in
+        // ~/.node_modules and ~/.node_libraries, which must not be the person's.
+        ...(companyHomeFor(config.id) ? { HOME: companyHomeFor(config.id)!, USERPROFILE: companyHomeFor(config.id)! } : {}),
       } as Record<string, string>,
     });
 
