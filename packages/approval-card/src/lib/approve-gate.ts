@@ -23,11 +23,8 @@ const BASE = liveTexts({
   touchFailed: 'Touch ID did not work this time. Nothing changed. Try again.',
   /** Computer without Touch ID, unlock password. */
   passwordHint: 'Type your unlock password to approve this action.',
-  /**
-   * DRAFT (0.57, B3 owner decision: accept the limit, recommend the phone; the owner picks the wording from temp/text-round-0.57-new.md).
-   * Added to the password hint when a phone of the chain could approve instead. Nothing is shown where no phone is paired.
-   */
-  passwordPhoneHint: 'On this computer your phone is the safer way to approve.',
+  /** N-01 (owner, 2026-12-18): added to the password hint only where a phone of the chain can approve instead. */
+  passwordPhoneHint: 'Approving on your phone is safer than typing your password here.',
   /** The button on the password card. */
   passwordButton: 'Approve',
   /** While the password is checked. */
@@ -55,13 +52,13 @@ const WINDOWS = liveTexts({
   touchButton: 'Approve with Windows Hello',
   touchNote: 'Windows Hello only asks you to confirm. The details are on this page.', // the existing Windows Hello hint (approved 2026-12-01)
   touchWait: 'Waiting for Windows Hello...', // approved 2026-12-01
-  /** DRAFT (0.57, C-14 variant for Windows Hello; the owner picks the wording). */
-  checkBusy: 'Windows is already asking you to confirm another approval. If you did not start that one, cancel it in the Windows Hello window. Then try again.',
+  /** N-04 (owner, 2026-12-18). */
+  checkBusy: 'Windows Hello is already asking you to confirm another approval. If you did not start that one, press Cancel in the Windows Hello window. Then try again.',
   touchFailed: 'Windows Hello did not work this time. Nothing changed. Try again, or use your unlock password.',
 });
 
-/** DRAFT (0.57, C-14 variant for the unlock password: no touch window is involved; the owner picks the wording). */
-export const CHECK_BUSY_PASSWORD_DRAFT = 'Another approval is being checked on this computer right now. Wait a moment. Then try again.';
+/** N-05 (owner, 2026-12-18): the password check has no window to cancel. */
+export const CHECK_BUSY_PASSWORD = 'Another approval is being checked right now. Wait a moment, then try again.';
 
 export const APPROVE_GATE_TEXTS = onWindows(BASE, WINDOWS);
 

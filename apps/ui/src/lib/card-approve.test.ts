@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { resetHelperPlatform, setHelperPlatform } from '@suveren/approval-card/lib/platform-words';
-import { APPROVE_GATE_TEXTS as T, CHECK_BUSY_PASSWORD_DRAFT, passwordHintFor } from '@suveren/approval-card/lib/approve-gate';
+import { APPROVE_GATE_TEXTS as T, CHECK_BUSY_PASSWORD, passwordHintFor } from '@suveren/approval-card/lib/approve-gate';
 import { ApproveCheckError } from './sp-client';
 import { approveCheckWords } from './card-approve';
 import { PW } from './device-texts';
@@ -60,6 +60,6 @@ describe('check_busy by way', () => {
     setHelperPlatform('windows');
     expect(approveCheckWords(busy, 'touch')).toContain('Windows Hello');
     expect(approveCheckWords(busy, 'touch')).not.toContain('Touch ID');
-    expect(approveCheckWords(busy, 'password')).toBe(CHECK_BUSY_PASSWORD_DRAFT);
+    expect(approveCheckWords(busy, 'password')).toBe(CHECK_BUSY_PASSWORD);
   });
 });
