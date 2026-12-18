@@ -15,6 +15,7 @@
  * - SUVEREN_MCP_TOKEN — when set, required to open an agent session
  */
 
+import { policyFileNotice } from '../src/lib/policy-file-notice';
 import { loadGuides, builtinGuidesDir } from '../src/lib/guides';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { internalSecret, loadInternalSecret, requireInternalSecret } from '../src/lib/internal-secret';
@@ -1143,11 +1144,14 @@ app.get('/internal/manifests', internalOnly, (_req: Request, res: Response) => {
   // `addedByCompany`: the manifest came from the folder IT named. `companyConnectors`: what that folder held and why
   // anything in it was refused (null when this gateway has no such folder), so the page shows backend truth.
   const company = companyLoadResult();
+  const policyNotice = policyFileNotice();
   res.json({
     manifests: getAllManifests().map((m) => (isCompanyManifest(m.id) ? { ...m, addedByCompany: true } : m)),
     signInGroups: getSignInGroups(),
     builtins: integrationManager?.getBuiltinLabels?.() ?? [],
     companyConnectors: company ? { dir: company.dir, folderReason: company.folderReason ?? null, refused: company.refused } : null,
+    // Only when IT's policy file did not count and held a connector key: the page shows this and nothing of its own reading.
+    ...(policyNotice ? { policyFileNotice: policyNotice } : {}),
   });
 });
 

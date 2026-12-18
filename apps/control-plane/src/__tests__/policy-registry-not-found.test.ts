@@ -202,6 +202,9 @@ describe.each([
       expect(call.env).toEqual({
         SystemRoot: 'D:\\Windows',
         windir: 'D:\\Windows',
+        // A folder that does not exist: never the gateway's (the user's) PSModulePath, which is set above, and not PowerShell's own
+        // module folders either (PowerShell 5.1 then scans them: 13 to 40 seconds per start).
+        PSModulePath: 'D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\SuverenNoModules',
         SystemDrive: 'D:',
         PATH: 'D:\\Windows\\System32;D:\\Windows;D:\\Windows\\System32\\WindowsPowerShell\\v1.0',
         TEMP: 'D:\\Windows\\Temp',

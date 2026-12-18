@@ -4,3 +4,5 @@
 # The bundle's lock is compared as text with what bundle/build.mjs generates, and npm reads it: keep it LF on every checkout.
 bundle/package-lock.json text eol=lf
 content/connector-locks/*.json text eol=lf
+# A script with a `#!` first line must keep LF on Windows: with CRLF the test runner's module transform fails on the first line.
+scripts/*.mjs text eol=lf

@@ -12,8 +12,8 @@ You write them once per computer, and the gateway reads them every time it start
 ## Where the settings go
 
 Each system has one fixed place.
-The gateway does not check who owns that place.
-So set it up yourself: only administrators may change the settings, and every user must be able to read them.
+For ConnectorsDir and ConnectorFingerprints, the gateway checks that only IT can change the policy file.
+Set it up yourself: only administrators may change the settings, and every user must be able to read them.
 If a user cannot read them, the gateway does not start.
 
 ### Windows
@@ -69,6 +69,10 @@ sudo chmod 755 /etc/suveren
 sudo chown root:root /etc/suveren/gateway-policy.json
 sudo chmod 644 /etc/suveren/gateway-policy.json
 ```
+
+At every start the gateway tests on purpose whether its user can change the policy file, its folder and the connectors folder: it tries to open the file for writing and to create a file named `.suveren-write-probe-…`.
+Your system refuses these attempts, and security tools may log them.
+That is expected.
 
 ## The settings almost every company needs
 
@@ -211,6 +215,10 @@ The gateway page marks these settings "set by your IT".
 These locks stop changes through the gateway.
 They do not stop someone who can run programs of their own on the computer: that person could start a changed copy.
 Against that, block programs you have not approved.
+
+On a computer without Touch ID, people approve by typing the unlock password into the gateway page.
+An AI that controls the browser can read it there and then approve without the person.
+Have these people approve on the phone.
 
 ## All settings
 

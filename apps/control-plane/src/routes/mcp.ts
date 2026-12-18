@@ -15,6 +15,22 @@ import { eventBus } from '../lib/event-bus';
 import { mcpPublicPort } from '../lib/mcp-public-port';
 import { buildExtension, findBridge, EXTENSION_FILENAME } from '../lib/claude-desktop-extension';
 
+/**
+ * The manifests answer as the MCP server gave it. `policyFileNotice` (additive) is the MCP server's own statement that IT's policy
+ * file did not count and held a connector key it did not use. The control plane never reads the policy for this: the page shows
+ * what the MCP server, which loads the connectors, actually did. A notice that is not of the expected shape is dropped; when the
+ * MCP server's answer is unavailable the route answers 502 and there is no notice.
+ */
+export function withPolicyFileNotice(data: unknown): unknown {
+  if (typeof data !== 'object' || data === null || !('policyFileNotice' in data)) return data;
+  const { policyFileNotice: n, ...rest } = data as Record<string, unknown>;
+  const ok = typeof n === 'object' && n !== null
+    && typeof (n as { reason?: unknown }).reason === 'string'
+    && typeof (n as { path?: unknown }).path === 'string'
+    && Array.isArray((n as { ignoredKeys?: unknown }).ignoredKeys) && (n as { ignoredKeys: unknown[] }).ignoredKeys.every((k) => typeof k === 'string');
+  return ok ? data : rest;
+}
+
 export function createMCPRouter(opts: { version?: () => string; bridgePath?: () => string | null } = {}): Router {
   const router = Router();
 
@@ -84,7 +100,7 @@ export function createMCPRouter(opts: { version?: () => string; bridgePath?: () 
   router.get('/integrations/manifests', async (_req: Request, res: Response) => {
     try {
       const data = await getManifests();
-      res.json(data);
+      res.json(withPolicyFileNotice(data));
     } catch (err) {
       res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to fetch manifests' });
     }

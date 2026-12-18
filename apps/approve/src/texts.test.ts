@@ -51,6 +51,8 @@ describe('the phone app\'s words (DEC-75, 78, 79; all DRAFT)', () => {
 
   it('says what happened and what to do, and says "Nothing changed" only for refusals', () => {
     expect(errorText('as_unreachable')).toMatch(/internet/i);
+    expect(errorText('as_busy')).not.toMatch(/internet/i);
+    expect(errorText('as_busy')).toMatch(/busy/i);
     expect(errorText('wrong_code')).toMatch(/Nothing was added/);
     expect(errorText('store_failed')).toMatch(/master code/);
   });

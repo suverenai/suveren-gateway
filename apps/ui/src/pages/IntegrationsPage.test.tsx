@@ -1,7 +1,24 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import { ConnectorCards, CompanyRefusals } from './IntegrationsPage';
+import { IntegrationsPage, ConnectorCards, CompanyRefusals } from './IntegrationsPage';
+import { manifestsFields } from '../contexts/IntegrationStatusContext';
+import type { PolicyFileNotice } from '../lib/sp-client';
+
+// The page reads its state from the connector-status context; the test feeds it what that context would hold.
+const status: { notice: PolicyFileNotice | null; entries: IntegrationEntry[] } = { notice: null, entries: [] };
+vi.mock('@suveren/approval-card/components/LoadGate', async (orig) => {
+  const real = await orig<typeof import('@suveren/approval-card/components/LoadGate')>();
+  return { ...real, useNetworkSettled: () => true, LoadGate: ({ children }: { children: React.ReactNode }) => <>{children}</>, Gated: ({ children }: { children: React.ReactNode }) => <>{children}</> };
+});
+vi.mock('../hooks/useSimulationMode', () => ({ useSimulationMode: () => false }));
+vi.mock('../contexts/IntegrationStatusContext', async (orig) => {
+  const real = await orig<typeof import('../contexts/IntegrationStatusContext')>();
+  return {
+    ...real,
+    useIntegrationStatus: () => ({ loading: false, mcpServerUp: true, manifestsError: false, entries: status.entries, companyConnectors: null, policyFileNotice: status.notice, attentionCount: 0, activeSessions: 0, refresh: async () => {} }),
+  };
+});
 import type { IntegrationEntry } from '../contexts/IntegrationStatusContext';
 
 // A multi-area connector shaped like content/integrations/erp.json: manifest area `sales`, tool-level
@@ -82,5 +99,50 @@ describe('company connectors on the connectors page', () => {
     expect(folder).toContain('data-testid="company-folder-refused"');
     expect(renderToStaticMarkup(<CompanyRefusals info={null} />)).toBe('');
     expect(renderToStaticMarkup(<CompanyRefusals info={{ dir: '/x', folderReason: null, refused: [] }} />)).toBe('');
+  });
+});
+
+const NOTICE: PolicyFileNotice = { reason: 'the file is not owned by root', ignoredKeys: ['ConnectorsDir'], path: '/etc/suveren/gateway-policy.json' };
+const BODY = "This gateway did not load your company&#x27;s connectors. The file with IT&#x27;s settings on this computer is not protected the way this version needs. Your AI cannot use them until IT fixes it.";
+
+describe('IT policy file notice', () => {
+  it('shows heading, the full decided body, and the For-IT line with path and reason; one heading with refusals', () => {
+    const html = renderToStaticMarkup(<CompanyRefusals info={null} notice={NOTICE} />);
+    expect(html).toContain('data-testid="policy-file-notice"');
+    expect(html).toContain("Not loaded<small>your company&#x27;s connectors</small>");
+    expect(html).toContain(BODY);
+    expect(html).toContain("For IT: /etc/suveren/gateway-policy.json does not count as IT&#x27;s: the file is not owned by root.");
+    expect(renderToStaticMarkup(<CompanyRefusals info={null} notice={null} />)).toBe('');
+    const both = renderToStaticMarkup(<CompanyRefusals notice={NOTICE} info={{ dir: '/x', folderReason: null, refused: [{ id: 'a', folder: '/x/a', reason: 'no fingerprint' }] }} />);
+    expect(both.match(/Not loaded</g)).toHaveLength(1);
+    expect(both).toContain('data-testid="policy-file-notice"');
+    expect(both).toContain('data-testid="company-refused-connector"');
+  });
+
+  it('the page renders the notice from the status context, and not without it', () => {
+    status.notice = NOTICE;
+    const shown = renderToStaticMarkup(<MemoryRouter><IntegrationsPage /></MemoryRouter>);
+    status.notice = null;
+    const none = renderToStaticMarkup(<MemoryRouter><IntegrationsPage /></MemoryRouter>);
+    expect(none).not.toContain('policy-file-notice');
+    expect(shown).toContain('policy-file-notice');
+    expect(shown).toContain(BODY);
+  });
+
+  it('the page shows the block at the top, above the connector list', () => {
+    status.notice = NOTICE;
+    status.entries = [entry('a', 'Alpha', 'sales'), entry('b', 'Beta', 'records')];
+    const html = renderToStaticMarkup(<MemoryRouter><IntegrationsPage /></MemoryRouter>);
+    status.notice = null;
+    status.entries = [];
+    const block = html.indexOf('data-testid="company-refusals"');
+    expect(block).toBeGreaterThan(-1);
+    expect(html.indexOf('class="card-title ob-title"')).toBeGreaterThan(block);
+    expect(html.indexOf('>Alpha<')).toBeGreaterThan(block);
+  });
+
+  it('the context takes the field from the manifests answer', () => {
+    expect(manifestsFields({ manifests: [], policyFileNotice: NOTICE }).policyFileNotice).toEqual(NOTICE);
+    expect(manifestsFields({ manifests: [] }).policyFileNotice).toBeNull();
   });
 });

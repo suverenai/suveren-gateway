@@ -909,7 +909,8 @@ export interface PreviewOwnSection {
 }
 
 function ownSectionHeading(tool: string): string {
-  return `${humanizeKey(tool)} — from the system`;
+  // The card adds the "from the system" tag next to this heading; saying it here too doubled it.
+  return humanizeKey(tool);
 }
 
 /**

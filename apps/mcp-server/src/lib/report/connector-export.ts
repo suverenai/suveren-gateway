@@ -21,9 +21,10 @@
  */
 import { execFile } from 'node:child_process';
 import { inheritedConnectorEnv } from '../connector-env';
-import { delimiter } from 'node:path';
+import { delimiter, dirname } from 'node:path';
 import type { ExportSystem, RunConnectorExport } from './types';
 import { reportSystem } from './systems';
+import { checkShippedProgramForStart } from '../shipped-files';
 
 export interface ConnectorExportConfig {
   /** `SUVEREN_INTEGRATIONS_DIR/node_modules/.bin` — where the connector's
@@ -71,12 +72,18 @@ export function createConnectorExportRunner(config: ConnectorExportConfig): RunC
     if (!bin) {
       throw new ConnectorExportError(`no connector declares the report system "${system}"`, system);
     }
+    // Read once: the folder that is checked, put on PATH and run from is the same one.
+    const binDir = typeof config.integrationsBinDir === 'function' ? config.integrationsBinDir() : config.integrationsBinDir;
     // The same allowlist a running connector gets (connector-env.ts): never the gateway's own secrets or tokens.
     const env: NodeJS.ProcessEnv = {
       ...inheritedConnectorEnv(process.env),
-      PATH: [typeof config.integrationsBinDir === 'function' ? config.integrationsBinDir() : config.integrationsBinDir, process.env.PATH ?? ''].join(delimiter),
+      PATH: [binDir, process.env.PATH ?? ''].join(delimiter),
       HAP_DATA_DIR: config.dataDir,
     };
+
+    // The same file check as before a connector starts (shipped-files.ts): <root>/node_modules/.bin -> <root>.
+    const shipped = await checkShippedProgramForStart({ binName: bin }, dirname(dirname(binDir)));
+    if (shipped.reason) throw new ConnectorExportError(`${bin} export was not run: ${shipped.reason}`, system);
 
     let stdout: string;
     try {
@@ -89,7 +96,10 @@ export function createConnectorExportRunner(config: ConnectorExportConfig): RunC
       // there is nothing for shell interpolation to exploit (contrast
       // integration-manager.ts's CVE-2024-27980 note, which is about NOT
       // using a shell when arguments ARE externally influenced).
-      const result = await execFileAsync(bin, ['export'], {
+      // A shipped connector runs by the full path of the file that was checked (never a name found in the current folder or on
+      // PATH). On Windows that is quoted for the shell; the path comes from the tree's own folder, not from outside.
+      const command = shipped.command ? (process.platform === 'win32' ? `"${shipped.command}"` : shipped.command) : bin;
+      const result = await execFileAsync(command, ['export'], {
         env,
         timeout: config.timeoutMs ?? 15_000,
         maxBuffer: 64 * 1024 * 1024,

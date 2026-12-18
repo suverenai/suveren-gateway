@@ -46,6 +46,14 @@ export function switchTo(integrationsDir: string, name: string): void {
 /** Remove every tree but the active one. Call only when no connector runs from them (at start). Never throws. */
 export function removeOldTrees(integrationsDir: string, log: (m: string) => void = () => {}): void {
   const active = activeTreeRoot(integrationsDir);
+  // The flat install an older gateway made (before trees): once a tree is active nothing reads it, and Node would still look
+  // in it for a library a connector does not bring. It is ours, so it goes with the old trees.
+  if (active !== integrationsDir) {
+    const flat = join(integrationsDir, 'node_modules');
+    try {
+      if (existsSync(flat)) { rmSync(flat, { recursive: true, force: true }); log('removed the old flat connector install (node_modules) left by an earlier gateway'); }
+    } catch (err) { log(`could not remove the old flat connector install: ${err instanceof Error ? err.message : String(err)}`); }
+  }
   const dir = join(integrationsDir, 'trees');
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {

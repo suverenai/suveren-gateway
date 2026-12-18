@@ -107,6 +107,8 @@ limits, tickets and approvals. The guide for the person who writes one is
   no `npmPackage` (nothing is downloaded); no `personalDefault`, `replaces` or `mcp.passEnv`; every tool has an entry of its own, and a tool marked as a
   read whose name does not start with a reading word (get, list, find, search, read, show, count, check, export), or contains a word that says a change or joins two steps (and, or, then, to), is
   refused unless the manifest states why in `readReason`.
+- **Program fingerprints.** IT records one fingerprint per connector in `ConnectorFingerprints`; see
+  [connector-fingerprints.md](connector-fingerprints.md).
 - **A refusal is visible.** The connectors page lists what was not loaded and why; a loaded connector says "Added by
   your company". The AI is told only that the connector is not available and that IT has to fix it.
 - **Where it can be tested before a rollout.** `suveren-gateway check-manifest <file|folder>` runs the same checks and
@@ -114,8 +116,8 @@ limits, tickets and approvals. The guide for the person who writes one is
   `--as-it` treats "this user can change it" as a note for an administrator, `--manifest-only` leaves the folder checks out). Run it again with each new gateway version before you roll that version out:
   a newer gateway may add a check.
 - **What it does not do.** It does not check that the manifest is right (a change marked as a read with a harmless name
-  runs without a ticket), that the program is honest, or that it is still the program IT installed. It does not help on a
-  computer without IT policy, or against someone who can change the gateway's own files.
+  runs without a ticket) or that the program is honest. With a recorded fingerprint, the gateway refuses a connector whose
+  program has changed since IT recorded it. It does not help on a computer without IT policy, or against someone who can change the gateway's own files.
 - **Updates.** The folder is outside the gateway's install folder and outside the person's data folder, and the policy key
   stays. A gateway update leaves them as they are.
 

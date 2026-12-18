@@ -33,7 +33,7 @@
  *
  * Registry value names = JSON file keys (PascalCase, matching what an IT
  * admin would see in either place): AsUrl, CaFile, PinTls, Proxy, NoProxy,
- * Simulation, InstallMethod, Port, McpPort, DataDir, Team, ConnectorsDir.
+ * Simulation, InstallMethod, Port, McpPort, DataDir, Team, ConnectorsDir, ConnectorFingerprints.
  *
  * `Team` (work-plan "Added 2026-10-11 — an account is Personal OR in one
  * team", WS4) binds a managed gateway to one team id (not name — names are
@@ -48,14 +48,18 @@
  * `apps/control-plane/src/lib/policy.ts`. Keep all three in step.
  */
 
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, resolve } from 'node:path';
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { dirname, isAbsolute, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 // Port, McpPort and DataDir exist ONLY here, not in the two apps' TS
 // mirrors: they are resolved by the CLI and bundle/server.js alone (see
 // install-settings.mjs), which hand the result to the apps as plain env vars.
-const POLICY_KEYS = ['AsUrl', 'CaFile', 'PinTls', 'Proxy', 'NoProxy', 'Simulation', 'InstallMethod', 'Port', 'McpPort', 'DataDir', 'Team', 'AppOrigin', 'ConnectorsDir'];
+/** Keys that name or vouch for a program the gateway runs: only machine-wide policy (HKLM, the system file) may set them.
+ *  HKCU is the signed-in person's own hive, so a value there is ignored. */
+const MACHINE_WIDE_ONLY = ['ConnectorsDir', 'ConnectorFingerprints'];
+const POLICY_KEYS = ['AsUrl', 'CaFile', 'PinTls', 'Proxy', 'NoProxy', 'Simulation', 'InstallMethod', 'Port', 'McpPort', 'DataDir', 'Team', 'AppOrigin', 'ConnectorsDir', 'ConnectorFingerprints'];
 
 /** The documented production path, relative to the hive — never changes for
  *  a real install. The test switch `SUVEREN_POLICY_REGISTRY_KEY` (ignored
@@ -185,6 +189,37 @@ function validateConnectorsDir(candidate) {
   if (!raw) return { ok: false, error: 'The connectors folder path is empty.' };
   if (!isAbsolute(raw)) return { ok: false, error: `"${raw}" is not a full path.` };
   return { ok: true, path: resolve(raw) };
+}
+
+/** One fingerprint as the program-fingerprint algorithm writes it: `v1:sha256:` and 64 lowercase hex digits. */
+const FINGERPRINT_RE = /^v1:sha256:[0-9a-f]{64}$/;
+const CONNECTOR_ID_RE = /^[a-z][a-z0-9-]{1,39}$/;
+
+/**
+ * ConnectorFingerprints: one text, `<id>=v1:sha256:<hex>; <id>=v1:sha256:<hex>`. Same rule as apps/mcp-server/src/lib/
+ * policy.ts (the reader that uses it). A bad value never throws: it comes back as { ok: false, error }.
+ */
+export function parseConnectorFingerprints(value) {
+  if (typeof value !== 'string') return { ok: false, error: 'the value must be text: <id>=v1:sha256:<64 hex digits>; <id>=...' };
+  if (value.trim() === '') return { ok: false, error: 'the value is empty' };
+  const byId = new Map();
+  for (const part of value.split(';')) {
+    const entry = part.trim();
+    if (entry === '') return { ok: false, error: 'it has an empty entry (a doubled or trailing ";")' };
+    const eq = entry.indexOf('=');
+    if (eq < 0) return { ok: false, error: `"${entry.slice(0, 60)}" is not <id>=<fingerprint>` };
+    const id = entry.slice(0, eq);
+    const fingerprint = entry.slice(eq + 1);
+    if (!CONNECTOR_ID_RE.test(id)) return { ok: false, error: `"${id.slice(0, 60)}" is not a connector id (2 to 40 lowercase letters, digits or dashes, starting with a letter)` };
+    if (!FINGERPRINT_RE.test(fingerprint)) {
+      return { ok: false, error: /^v[0-9]+:/.test(fingerprint) && !fingerprint.startsWith('v1:')
+        ? `the fingerprint of "${id}" has a version this gateway does not read`
+        : `the fingerprint of "${id}" is not v1:sha256: followed by 64 lowercase hex digits` };
+    }
+    if (byId.has(id)) return { ok: false, error: `"${id}" is listed twice` };
+    byId.set(id, fingerprint);
+  }
+  return { ok: true, byId };
 }
 
 /** Accepts a JSON boolean, or the DWORD-style 0/1 (as a number OR a string,
@@ -407,7 +442,10 @@ export function parsePowerShellRegistryOutput(stdout) {
 
 /** The PowerShell child's whole environment, every value fixed or derived
  *  from the kernel's Windows folder. Nothing comes from whoever started the
- *  gateway: no PSModulePath (a module of their own), and the variables Node
+ *  gateway: PSModulePath names a folder that does not exist, so no module of anyone's is ever found (every script here imports
+ *  the modules it needs by their full path under $PSHOME). It must NOT name Windows PowerShell's own module folders: with
+ *  them PowerShell 5.1 scans every module there to build its analysis cache, which took 13 to 40 seconds for each start
+ *  on a GitHub Windows runner (measured 2026-12-18), against 0.25 seconds with a path that holds no modules. The variables Node
  *  on Windows would otherwise copy from the gateway's own environment when
  *  they are missing (PATH, TEMP, USERPROFILE, HOMEDRIVE, HOMEPATH, USERNAME,
  *  USERDOMAIN, LOGONSERVER, SYSTEMDRIVE) are set here instead. So a
@@ -420,6 +458,7 @@ export function powerShellEnv(root, key) {
   return {
     SystemRoot: root,
     windir: root,
+    PSModulePath: `${root}\\System32\\WindowsPowerShell\\v1.0\\SuverenNoModules`,
     SystemDrive: drive,
     PATH: `${root}\\System32;${root};${root}\\System32\\WindowsPowerShell\\v1.0`,
     TEMP: `${root}\\Temp`,
@@ -499,6 +538,215 @@ function readRegistryKey(path) {
   }
 }
 
+/** One line, cut once at a word boundary ("…" added when cut), for a system's own error text that is placed in a reason. */
+function shortText(text, max = 100) {
+  const one = text.replace(/\s+/g, ' ').trim();
+  if (one.length <= max) return one;
+  const cut = one.slice(0, max);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), 1))}…`;
+}
+
+/** Owners that are IT's on Windows: Administrators, SYSTEM, TrustedInstaller (SDDL alias or SID). Same list as company-connectors.ts. */
+const POLICY_FILE_OWNERS = new Set([
+  'BA', 'SY', 'S-1-5-32-544', 'S-1-5-18',
+  'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',
+]);
+
+/** Whether the owner in an SDDL string (`O:BAG:SYD:...`) is one of IT's. */
+export function policyFileOwnerIsTrusted(sddl) {
+  const owner = /^O:(.*?)(?=G:|D:|S:|$)/.exec(sddl.trim())?.[1]?.trim();
+  return owner !== undefined && owner !== '' && POLICY_FILE_OWNERS.has(owner.toUpperCase());
+}
+
+/**
+ * Windows only. Why the policy file under ProgramData cannot count as IT's, or null when it can. A standard user can create
+ * files in ProgramData, so the file counts only if it AND its folder are owned by Administrators, SYSTEM or TrustedInstaller
+ * (the owner read from the security descriptor by PowerShell, as company-connectors.ts does), and this user cannot change
+ * either: real attempts to open the file for writing and to create a file in its folder. Throws when the owner cannot be read
+ * (the caller then treats the file as unprotected). Not verified on a managed Windows laptop.
+ */
+function windowsPolicyFileUntrustedReason(path) {
+  const dir = dirname(path);
+  const root = windowsSystemRoot();
+  const exe = `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+  const script =
+    "$ErrorActionPreference='Stop'; Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1'); " +
+    "foreach ($x in ($env:SUVEREN_POLICY_PATHS -split '\\|')) { (Microsoft.PowerShell.Security\\Get-Acl -LiteralPath $x).Sddl }";
+  const r = spawnSync(exe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000,
+    env: { ...powerShellEnv(root, ''), SUVEREN_POLICY_PATHS: `${path}|${dir}` },
+  });
+  const lines = String(r.stdout || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (r.error || r.status !== 0 || lines.length !== 2) {
+    throw new Error(`Windows PowerShell could not read the owner (${shortText(r.error ? r.error.message : `exit ${r.status ?? r.signal}: ${String(r.stderr || '')}`)})`);
+  }
+  if (!policyFileOwnerIsTrusted(lines[0])) return 'the file is not owned by Administrators or SYSTEM, so a person using this computer could have made it';
+  if (!policyFileOwnerIsTrusted(lines[1])) return `its folder ${dir} is not owned by Administrators or SYSTEM`;
+  if (canOpenForWriteSync(path)) return 'the user running the gateway can change the file';
+  if (canCreateInSync(dir, '\\')) return `the user running the gateway can create files in ${dir}`;
+  return null;
+}
+
+/**
+ * Whether a failed write attempt shows that the system refused this user (true: counts as "cannot write"). Only EACCES, EPERM
+ * and EROFS do. Any other error (the probe name is taken, the disk or quota is full, no file handles left, an odd file
+ * system) shows nothing about the rights, and a person can cause some of them on purpose, so the place is NOT counted as
+ * protected: it fails closed. Such an error is said on stderr when `where` is given, so an unusual machine can be seen.
+ */
+export function writeAttemptRefused(err, where = '') {
+  const code = String(err?.code ?? '');
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') return true;
+  if (where) process.stderr.write(`Suveren gateway: the write test on ${where} failed with ${code || 'an error without a code'}. Only a refusal (EACCES, EPERM, EROFS) shows that the gateway's user cannot write there, so ${where} counts as not protected.\n`);
+  return false;
+}
+
+/** A mode's permission bits as IT types them (644, 755). */
+function modeText(mode) {
+  return (mode & 0o777).toString(8).padStart(3, '0');
+}
+
+/** A real attempt to open `path` for writing, without changing it. True unless the system refused (see writeAttemptRefused). */
+function canOpenForWriteSync(path) {
+  try { closeSync(openSync(path, 'r+')); return true; } catch (err) { return !writeAttemptRefused(err, path); }
+}
+
+/** A real attempt to create a file in `dir` (random name), removed again. True unless the system refused (see writeAttemptRefused). */
+function canCreateInSync(dir, sep = '/') {
+  const probe = `${dir}${sep}.suveren-write-probe-${randomBytes(6).toString('hex')}`;
+  try { writeFileSync(probe, '', { flag: 'wx' }); } catch (err) { return !writeAttemptRefused(err, dir); }
+  try { unlinkSync(probe); } catch { /* a stray empty file: the folder is refused anyway */ }
+  return true;
+}
+
+/**
+ * macOS and Linux. Why the policy file cannot count as IT's, or null when it can. `fileStat` is the stat of the handle the
+ * content is read from. Its place (/etc/suveren, /Library/Application Support/Suveren) is root's, but IT may have left the
+ * file or a folder on the way to a person's account. The file counts only if: root owns it and its folder; neither lets
+ * group or others write (mode & 0o022); every folder above up to / is root's and not group- or other-writable (the same rule as
+ * the connector folder check, written here because that one is async and this module has no dependency on it); and, for
+ * a user who is not root, real attempts to open the file for writing and to create a file in its folder fail with a
+ * refusal (EACCES, EPERM, EROFS; any other error means not protected). Run as root those attempts always work, so root
+ * decides by owner, mode and folders alone and makes no write attempt.
+ */
+function posixPolicyFileUntrustedReason(path, fileStat, opts = {}) {
+  const trustedUid = opts.trustedUid ?? 0;
+  const euid = opts.euid ?? (typeof process.geteuid === 'function' ? process.geteuid() : -1);
+  const dir = dirname(path);
+  if (!fileStat.isFile()) return 'it is not a plain file';
+  if (fileStat.uid !== trustedUid) return 'the file is not owned by root, so a person using this computer could have made it';
+  if (fileStat.mode & 0o022) return `group or others can write to the file (mode ${modeText(fileStat.mode)}; it must be 644)`;
+  const realDir = realpathSync(dir);
+  for (let p = realDir; ; p = dirname(p)) {
+    const st = statSync(p);
+    if (st.uid !== trustedUid) return p === realDir ? `its folder ${dir} is not owned by root` : `the folder ${p} above it is not owned by root`;
+    if (st.mode & 0o022) return p === realDir ? `group or others can create files in its folder ${dir} (mode ${modeText(st.mode)}; it must be 755)` : `group or others can change the folder ${p} above it (mode ${modeText(st.mode)})`;
+    if (dirname(p) === p || (opts.stopAt !== undefined && p === opts.stopAt)) break;
+  }
+  if (euid !== 0) {
+    if (canOpenForWriteSync(path)) return 'the user running the gateway can change the file';
+    if (canCreateInSync(dir)) return `the user running the gateway can create files in ${dir}`;
+  }
+  return null;
+}
+export const _posixPolicyFileUntrustedReasonForTests = posixPolicyFileUntrustedReason;
+
+let policyFileTrustForTests = null;
+/** Test-only: replace the owner/ACL check of the policy file (Windows, or with anyPlatform every system). */
+let policyFileCheckAnyPlatform = false;
+export function _setPolicyFileTrustForTests(check, opts = {}) { policyFileTrustForTests = check; policyFileCheckAnyPlatform = !!(check && opts.anyPlatform); }
+
+/**
+ * Why the policy file or its folder is a link or junction, or null (every system). A person may create a junction named
+ * `Suveren` in ProgramData that points at someone else's old administrator-owned file, and the owner check would then read the
+ * target. Node reports a junction as a symbolic link. Not verified on a managed Windows laptop.
+ */
+export function policyFileLinkReason(path) {
+  for (const p of [dirname(path), path]) {
+    try { if (lstatSync(p).isSymbolicLink()) return process.platform === 'win32' ? `${p} is a link or junction` : `${p} is a link`; } catch { /* missing: the caller reads the file and reports that */ }
+  }
+  return null;
+}
+
+/** Which file this path names right now: device, file number, size and modification time (null when it cannot be read). */
+function fileIdentity(path) {
+  try { const st = statSync(path, { bigint: true }); return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}`; } catch { return null; }
+}
+
+/**
+ * IT's policy file at its system place. A file that is not owned and protected like IT's (on Windows by Administrators or
+ * SYSTEM, on macOS and Linux by root) still gives the keys 0.56.0 honoured (a company whose IT did not restrict the file keeps
+ * its AsUrl, Team and PinTls), with a warning; the two keys that name or vouch for a program (ConnectorsDir,
+ * ConnectorFingerprints) are never taken from it (see mergeBySource). The fact is kept in `untrustedReason` and shown by
+ * readPolicy().policyFileUntrusted. A test that points the system place at its own file is checked only when it asks to be
+ * (`_setPolicyFileTrustForTests`), except on Windows.
+ */
+function readSystemPolicyFile(path) {
+  if (!(process.platform === 'win32' || policyFileCheckAnyPlatform || !systemLocationsForTests?.file)) return readPolicyFileAt(path);
+  if (process.platform !== 'win32') return readCheckedPosixPolicyFile(path);
+  // The owner check starts PowerShell, which costs a second or more on a warm computer and up to 40 seconds the first time on a cold
+  // one (measured on a GitHub Windows runner, 2026-12-18). Only ConnectorsDir and ConnectorFingerprints depend on who owns the
+  // file, so a file that sets neither is read as it is, with no check and no PowerShell.
+  const first = readPolicyFileAt(path);
+  // No file (read, not looked up first: a file that appears just after a look-up must not skip the check below).
+  if (!first.present) return first;
+  const identityBefore = fileIdentity(path);
+  if (!Object.prototype.hasOwnProperty.call(first.values, 'ConnectorsDir') && !Object.prototype.hasOwnProperty.call(first.values, 'ConnectorFingerprints')) return first;
+  // A check that cannot be made (PowerShell blocked, a timeout) is "not known to be protected", never a stop: 0.56.0 started here.
+  let reason;
+  try { reason = policyFileLinkReason(path) ?? (policyFileTrustForTests ?? windowsPolicyFileUntrustedReason)(path); }
+  catch (err) { reason = `it could not be checked (${shortText(err instanceof Error ? err.message : String(err), 160)})`; }
+  // What is used is read again after the check. It counts only if the settings are the same as in the first read AND the file is the
+  // same file (device, file number, size, modification time) before and after. That catches a file replaced or rewritten during
+  // the check, also one put back to the same content. It does not catch a replacement that restores all four values, and it does
+  // not stop the swap itself: what protects is that the folder is closed to this user, which the check itself tested.
+  const second = readPolicyFileAt(path);
+  if (reason === null && (JSON.stringify(second.values) !== JSON.stringify(first.values) || fileIdentity(path) !== identityBefore)) reason = 'the file changed while it was being checked';
+  return untrustedOrPlain(path, reason, () => second);
+}
+
+/** The warning and the result for a policy file that is not protected (reason set), or the plain read when it is (null). */
+function untrustedOrPlain(path, reason, read) {
+  if (!reason) return read();
+  const fix = process.platform === 'win32'
+    ? 'Administrators or SYSTEM must own the file and its folder, neither may be a link or junction, and the user running the gateway must not be able to change them.'
+    : 'root must own the file and every folder above it, with no write access for group or others (file 644, folders 755), and neither the file nor its folder may be a link.';
+  process.stderr.write(`Suveren gateway: WARNING: the policy file ${path} does not count as IT's: ${reason}. ConnectorsDir and ConnectorFingerprints in it are ignored, so company connectors named there are not loaded. The other settings in it are used as before. To fix: ${fix}\n`);
+  return { ...read(), untrustedReason: reason, untrustedPath: path };
+}
+
+/**
+ * macOS and Linux: the file is opened ONCE (not following a link where the system can refuse that), the owner and mode are read
+ * from that handle, and the content is read from the same handle. So what is checked is what is read, and "no file" and
+ * "checked" cannot disagree.
+ */
+function readCheckedPosixPolicyFile(path) {
+  const source = `the policy file (${path})`;
+  const codeOf = (err) => err?.code;
+  const couldNotCheck = (err) => new Error(`Could not check ${source} (${err instanceof Error ? err.message : String(err)}), so IT's settings cannot be checked. The gateway stops here rather than run without them.`);
+  let linkReason = null;
+  let fd;
+  try { fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)); }
+  catch (err) {
+    if (codeOf(err) === 'ENOENT') return { values: {}, source, present: false };
+    if (codeOf(err) !== 'ELOOP' && codeOf(err) !== 'EMLINK') throw couldNotCheck(err);
+    // A link in place of the file: it is read (as 0.56.0 did) but never counts as IT's.
+    linkReason = `${path} is a link`;
+    try { fd = openSync(path, 'r'); }
+    catch (err2) { if (codeOf(err2) === 'ENOENT') return { values: {}, source, present: false }; throw couldNotCheck(err2); }
+  }
+  try {
+    let reason;
+    try { reason = linkReason ?? policyFileLinkReason(path) ?? (policyFileTrustForTests ? policyFileTrustForTests(path) : posixPolicyFileUntrustedReason(path, fstatSync(fd))); }
+    catch (err) { reason = `it could not be checked (${shortText(err instanceof Error ? err.message : String(err), 160)})`; }
+    let text;
+    try { text = readFileSync(fd, 'utf8'); } catch (err) { throw new Error(`Could not parse policy file ${path}: ${err instanceof Error ? err.message : String(err)}`); }
+    return untrustedOrPlain(path, reason, () => policyValuesFromText(text, path, source));
+  } finally {
+    closeSync(fd);
+  }
+}
+export const _readSystemPolicyFileForTests = readSystemPolicyFile;
+
 /** Throws (fail closed, audibly) when the file exists but is not valid JSON,
  *  or when it cannot be checked at all (say, a folder on the way that this
  *  account may not enter). Only "no such file" (ENOENT) is the normal "no
@@ -511,9 +759,16 @@ function readPolicyFileAt(path) {
     if (err?.code === 'ENOENT') return { values: {}, source, present: false };
     throw new Error(`Could not check ${source} (${err instanceof Error ? err.message : String(err)}), so IT's settings cannot be checked. The gateway stops here rather than run without them.`);
   }
+  let text;
+  try { text = readFileSync(path, 'utf8'); } catch (err) { throw new Error(`Could not parse policy file ${path}: ${err instanceof Error ? err.message : String(err)}`); }
+  return policyValuesFromText(text, path, source);
+}
+
+/** The settings in a policy file's text. Throws when it is not valid JSON. */
+function policyValuesFromText(text, path, source) {
   let data;
   try {
-    data = JSON.parse(readFileSync(path, 'utf8'));
+    data = JSON.parse(text);
   } catch (err) {
     throw new Error(`Could not parse policy file ${path}: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -531,8 +786,8 @@ function readSystemSources() {
   const baseKey = systemLocationsForTests?.registryBaseKey ?? DEFAULT_REGISTRY_BASE_KEY;
   return [
     readRegistryKey(`HKLM\\${baseKey}`),
-    readRegistryKey(`HKCU\\${baseKey}`),
-    readPolicyFileAt(systemPolicyFilePath()),
+    { ...readRegistryKey(`HKCU\\${baseKey}`), userScope: true },
+    readSystemPolicyFile(systemPolicyFilePath()),
   ];
 }
 
@@ -549,7 +804,7 @@ function readSwitchedSources() {
   const none = (hive) => ({ values: {}, source: `the registry policy (${registryKeyPath(hive)})`, present: false });
   return [
     registryOff ? none('HKLM') : readRegistryKey(registryKeyPath('HKLM')),
-    registryOff ? none('HKCU') : readRegistryKey(registryKeyPath('HKCU')),
+    { ...(registryOff ? none('HKCU') : readRegistryKey(registryKeyPath('HKCU'))), userScope: true },
     readPolicyFileAt(policyFilePath()),
   ];
 }
@@ -562,17 +817,31 @@ function readSwitchedSources() {
 function mergeBySource(entries) {
   const merged = {};
   const sourceOf = {};
+  const droppedFromUntrusted = [];
   for (const key of POLICY_KEYS) {
+    const machineOnly = MACHINE_WIDE_ONLY.includes(key);
     for (const entry of entries) {
       if (Object.prototype.hasOwnProperty.call(entry.values, key) && entry.values[key] !== undefined) {
+        if (machineOnly && (entry.userScope || entry.untrustedReason)) {
+          process.stderr.write(process.platform === 'win32'
+            ? `Suveren gateway: ${key} in ${entry.source} is ignored. Only machine-wide policy may set it: the registry under HKLM, or the policy file when it counts as IT's.\n`
+            : `Suveren gateway: ${key} in ${entry.source} is ignored. Only the system policy file may set it, and only when it counts as IT's.\n`);
+          if (entry.untrustedReason && !droppedFromUntrusted.includes(key)) droppedFromUntrusted.push(key);
+          continue;
+        }
         merged[key] = entry.values[key];
         sourceOf[key] = entry.source;
         break;
       }
     }
   }
-  return { merged, sourceOf };
+  // Only a key that no other source supplied counts as ignored (HKLM may have set it: then nothing was lost).
+  const ignoredByUntrustedFile = droppedFromUntrusted.filter((key) => merged[key] === undefined);
+  return { merged, sourceOf, ignoredByUntrustedFile };
 }
+
+/** Test-only: the merge on its own, so a test can feed it an HKCU entry (no registry on this platform). */
+export const _mergeBySourceForTests = mergeBySource;
 
 let cached = null;
 
@@ -604,10 +873,10 @@ export function readPolicy() {
   }
   const entries = !itPolicyPresent && testSwitchesSet() ? readSwitchedSources() : system;
 
-  const { merged, sourceOf } = mergeBySource(entries);
+  const { merged, sourceOf, ignoredByUntrustedFile } = mergeBySource(entries);
   // ConnectorsDir names a folder whose programs the gateway runs: only IT's own policy places may set it, never the test
   // switches (SUVEREN_POLICY_FILE and the like), which the person's environment can reach.
-  if (!itPolicyPresent && testSwitchesSet()) delete merged.ConnectorsDir;
+  if (!itPolicyPresent && testSwitchesSet()) { delete merged.ConnectorsDir; delete merged.ConnectorFingerprints; }
 
   const policy = {};
   const locked = new Set();
@@ -721,6 +990,13 @@ export function readPolicy() {
     locked.add('connectorsDir');
   }
 
+  // Outside the checks above on purpose: a bad value is not thrown, it refuses every company connector (see
+  // parseConnectorFingerprints), so the gateway still starts.
+  if (merged.ConnectorFingerprints !== undefined) {
+    policy.connectorFingerprints = parseConnectorFingerprints(merged.ConnectorFingerprints);
+    locked.add('connectorFingerprints');
+  }
+
   if (merged.AppOrigin !== undefined) {
     const v = validateAppOrigin(String(merged.AppOrigin));
     if (!v.ok) {
@@ -730,7 +1006,12 @@ export function readPolicy() {
     locked.add('appOrigin');
   }
 
-  cached = { policy, locked };
+  const policyFileUntrusted = entries.find((e) => e.untrustedReason)?.untrustedReason;
+  const policyFileUntrustedPath = entries.find((e) => e.untrustedReason)?.untrustedPath;
+  // The keys the untrusted file held that no other source supplied. A notice only where company connectors are at stake:
+  // ConnectorsDir was lost, or one is in effect (so lost fingerprints matter). A file with only fingerprints and no folder anywhere says nothing.
+  const policyFileIgnoredKeys = ignoredByUntrustedFile.includes('ConnectorsDir') || (ignoredByUntrustedFile.length > 0 && merged.ConnectorsDir !== undefined) ? ignoredByUntrustedFile : [];
+  cached = { policy, locked, ...(policyFileUntrusted ? { policyFileUntrusted } : {}), ...(policyFileUntrusted && policyFileIgnoredKeys.length > 0 ? { policyFileIgnoredKeys, ...(policyFileUntrustedPath ? { policyFileUntrustedPath } : {}) } : {}) };
   return cached;
 }
 

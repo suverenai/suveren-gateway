@@ -24,7 +24,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
   for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
   Object.assign(process.env, saved);
-  for (const m of [mcpServer, controlPlane, cli]) m._setSystemPolicyLocationsForTests(null);
+  for (const m of [mcpServer, controlPlane, cli]) { m._setSystemPolicyLocationsForTests(null); m._setPolicyFileTrustForTests(null); }
   mcpServer._resetPolicyCacheForTests();
   controlPlane._resetPolicyCacheForTests();
   cli._resetPolicyCacheForTests?.();
@@ -35,8 +35,9 @@ const readers = [['mcp-server', mcpServer], ['control-plane', controlPlane], ['C
 const folder = resolve(tmpdir(), 'it-connectors');
 
 /** IT's own place for the policy (the in-process hook; nothing outside the process can do the same). */
-function itPolicy(m: { _setSystemPolicyLocationsForTests: (l: { file: string } | null) => void; _resetPolicyCacheForTests: () => void }, contents: unknown): void {
+function itPolicy(m: { _setSystemPolicyLocationsForTests: (l: { file: string } | null) => void; _setPolicyFileTrustForTests: (c: (() => null) | null) => void; _resetPolicyCacheForTests: () => void }, contents: unknown): void {
   m._setSystemPolicyLocationsForTests({ file: policyFile(contents) });
+  m._setPolicyFileTrustForTests(() => null); // this file stands for IT's protected one: on Windows the real owner check (PowerShell, seconds each) is covered by policy-file-owner-windows.test.ts
   m._resetPolicyCacheForTests();
 }
 
