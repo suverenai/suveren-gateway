@@ -157,7 +157,8 @@
   },
   {
    "name": "link",
-   "description": "a link: the target text is hashed",
+   "description": "a link: the target text is hashed (posixOnly: Windows stores the relative target data/x.txt as data\\x.txt, and a backslash target is refused, see refused-link-backslash-target)",
+   "posixOnly": true,
    "entries": [
     {
      "path": "data/x.txt",
