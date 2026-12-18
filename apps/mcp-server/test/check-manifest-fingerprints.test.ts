@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { runCheckManifestCli } from '../bin/check-manifest-cli';
 import { loadProfiles, shippedProfileIds } from '../src/lib/profile-loader';
 import { _checkParentsForTests, _setOwnerCheckForTests } from '../src/lib/company-connectors';
-import { _resetPolicyCacheForTests, _setSystemPolicyLocationsForTests } from '../src/lib/policy';
+import { _resetPolicyCacheForTests, _setPolicyFileTrustForTests, _setSystemPolicyLocationsForTests } from '../src/lib/policy';
 import { fingerprintFolder } from '../src/lib/program-fingerprint';
 
 const MANIFESTS = resolve(__dirname, '..', '..', '..', 'content', 'integrations');
@@ -17,7 +17,7 @@ const roots: string[] = [];
 beforeEach(() => { _checkParentsForTests(false); _setOwnerCheckForTests((paths) => new Map(paths.map((p) => [p, true] as const))); });
 afterEach(() => {
   _setOwnerCheckForTests(null); _checkParentsForTests(true);
-  _setSystemPolicyLocationsForTests(null); _resetPolicyCacheForTests();
+  _setSystemPolicyLocationsForTests(null); _setPolicyFileTrustForTests(null); _resetPolicyCacheForTests();
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
 });
 
@@ -56,6 +56,7 @@ function itPolicy(contents: unknown): void {
   const file = join(dir, 'policy.json');
   writeFileSync(file, JSON.stringify(contents));
   _setSystemPolicyLocationsForTests({ file });
+  _setPolicyFileTrustForTests(() => null); // stands for IT's protected file; the real owner check is tested in policy-file-owner-windows.test.ts
   _resetPolicyCacheForTests();
 }
 
