@@ -24,13 +24,14 @@ import type { ExecutionReceipt, IntegrationManifest } from '../types';
 function profile(over: {
   scopeFields?: Record<string, unknown>;
   boundsFields?: Record<string, unknown>;
+  actionTypes?: string[];
 } = {}): AgentProfile {
   return {
     id: 'test/profile@1', version: '1', description: '',
     executionContextSchema: { fields: {} },
     requiredGates: [], ttl: { default: 0, max: 0 }, retention_minimum: 0,
     scopeSchema: { keyOrder: [], fields: over.scopeFields ?? {} },
-    boundsSchema: { keyOrder: [], fields: over.boundsFields ?? {} },
+    boundsSchema: { keyOrder: [], fields: over.boundsFields ?? {}, ...(over.actionTypes ? { actionTypes: over.actionTypes } : {}) },
   } as unknown as AgentProfile;
 }
 
@@ -189,11 +190,44 @@ describe('usageSummary — consumption paired with its limit, read from boundTyp
       cumulativeState: { daily: { amount: 45, count: 3 }, monthly: { amount: 45, count: 3 } },
     });
     const p = profile({
+      actionTypes: ['charge'],
       boundsFields: {
         amount_daily_max: { boundType: { kind: 'cumulative_sum', of: 'amount', window: 'daily' } },
       },
     });
     expect(usageSummary(r, { amount_daily_max: 100 }, p)).toContain('45 of 100 today');
+  });
+
+  // The Authority Server counts a bound over every action type it governs (appliesTo, else all). A ticket's
+  // cumulativeState is only its own action type's bucket, so "N of LIMIT" would understate what is used.
+  it('a bound over several action types: the ticket says its own calls, never "N of LIMIT"', () => {
+    const r = receipt({
+      actionType: 'send',
+      cumulativeState: { daily: { amount: 0, count: 2 }, monthly: { amount: 0, count: 2 } },
+    });
+    const field = { boundType: { kind: 'cumulative_count', window: 'daily' } };
+    // No appliesTo, two action types registered: counts both.
+    expect(usageSummary(r, { ops_daily_max: 5 }, profile({ actionTypes: ['send', 'write'], boundsFields: { ops_daily_max: field } })))
+      .toBe('2 calls today · 2 calls this month');
+    // appliesTo naming two.
+    expect(usageSummary(r, { ops_daily_max: 5 }, profile({ boundsFields: { ops_daily_max: { ...field, appliesTo: ['send', 'write'] } } })))
+      .toBe('2 calls today · 2 calls this month');
+    // The name says "send" but nothing says so in the profile: all action types, not just send.
+    expect(usageSummary(r, { send_daily_max: 5 }, profile({ actionTypes: ['send', 'write'], boundsFields: { send_daily_max: field } })))
+      .toBe('2 calls today · 2 calls this month');
+  });
+
+  it('a bound with no registry and no appliesTo is not provably one action type: own calls only', () => {
+    const r = receipt({ actionType: 'send', cumulativeState: { daily: { amount: 0, count: 2 }, monthly: { amount: 0, count: 2 } } });
+    expect(usageSummary(r, { ops_daily_max: 5 }, profile({ boundsFields: { ops_daily_max: { boundType: { kind: 'cumulative_count', window: 'daily' } } } })))
+      .toBe('2 calls today · 2 calls this month');
+  });
+
+  it('a bound over exactly one action type keeps "N of LIMIT" (appliesTo, or a one-type registry)', () => {
+    const r = receipt({ actionType: 'send', cumulativeState: { daily: { amount: 0, count: 2 }, monthly: { amount: 0, count: 2 } } });
+    const field = { boundType: { kind: 'cumulative_count', window: 'daily' } };
+    expect(usageSummary(r, { ops_daily_max: 5 }, profile({ boundsFields: { ops_daily_max: { ...field, appliesTo: ['send'] } } }))).toContain('2 of 5 today');
+    expect(usageSummary(r, { ops_daily_max: 5 }, profile({ actionTypes: ['send'], boundsFields: { ops_daily_max: field } }))).toContain('2 of 5 today');
   });
 
   it('never invents a denominator when no bound applies to this action type', () => {

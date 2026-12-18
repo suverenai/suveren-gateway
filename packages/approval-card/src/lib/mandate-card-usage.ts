@@ -12,6 +12,7 @@ import type { ExecutionReceipt } from '../types';
 import { hostData } from '../host';
 import { isToday } from './core-objects';
 import { chooseCumulativeBound } from './receipt-summary';
+import { ticketCountsWholeBound } from './bound-scope';
 
 export const RECEIPT_PAGE = 200;
 
@@ -38,8 +39,12 @@ export function ticketsUnder(receipts: ExecutionReceipt[], authorizationId: stri
 
 /**
  * The Authority Server's running figure per limit key, as numbers: the newest
- * ticket today carries it for the bound that governs it; a daily cumulative
- * bound with no ticket today and a complete read is 0.
+ * ticket today carries it for the bound that governs it, but only where that
+ * bound governs a single action type (a ticket's figure is its own action
+ * type's; a bound over several counts more, so no figure is given: the
+ * authorization's `cumulative_usage` is the source there, see
+ * cumulative-usage.ts). A daily cumulative bound with no ticket today and a
+ * complete read is 0.
  */
 export function usedTodayNumbers(opts: {
   receipts: ExecutionReceipt[];
@@ -61,7 +66,7 @@ export function usedTodayNumbers(opts: {
   if (newest) {
     const chosen = chooseCumulativeBound(newest, bounds, profile, 'daily');
     const state = newest.cumulativeState?.daily;
-    if (chosen && state) out[chosen.key] = chosen.isAmount ? state.amount : state.count;
+    if (chosen && chosen.wholeBound && state) out[chosen.key] = chosen.isAmount ? state.amount : state.count;
     return out;
   }
   if (!opts.coversToday) return out;
@@ -98,6 +103,7 @@ export function usedTodayForBound(opts: {
   if (!def || !bt || (bt.kind !== 'cumulative_sum' && bt.kind !== 'cumulative_count') || bt.window !== 'daily') return undefined;
   const family = (id: string) => id.replace(/@.*$/, '').split('/').pop();
   const governs = def.appliesTo;
+  const whole = ticketCountsWholeBound(def, opts.profile);
   let newest: ExecutionReceipt | null = null;
   for (const r of opts.receipts) {
     if (family(r.profileId) !== family(opts.profileId) || !isToday(r.timestamp, opts.nowMs)) continue;
@@ -107,6 +113,7 @@ export function usedTodayForBound(opts: {
       || (r.timestamp === newest.timestamp && (r.cumulativeState?.daily?.count ?? 0) > (newest.cumulativeState?.daily?.count ?? 0))) newest = r;
   }
   if (newest) {
+    if (!whole) return undefined;
     const state = newest.cumulativeState?.daily;
     return state ? (bt.kind === 'cumulative_sum' ? state.amount : state.count) : undefined;
   }

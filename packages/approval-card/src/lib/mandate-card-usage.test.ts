@@ -9,6 +9,7 @@ const sec = (iso: string) => Math.floor(new Date(iso).getTime() / 1000);
 const PROFILE = {
   boundsSchema: {
     keyOrder: [],
+    actionTypes: ['quote'],
     fields: {
       quotes_daily_max: { type: 'number', boundType: { kind: 'cumulative_count', window: 'daily' } },
       max_value: { type: 'number', boundType: { kind: 'per_transaction', of: 'amount' } },
@@ -77,5 +78,38 @@ describe('usedTodayNumbers / usedTodayForBound', () => {
     const r = [ticket({ profileId: 'email@0.5' })];
     expect(usedTodayForBound({ receipts: r, coversToday: true, profileId: 'sales@0.5', key: 'quotes_daily_max', profile: PROFILE, nowMs: NOW })).toBe(0);
     expect(usedTodayForBound({ receipts: r, coversToday: true, profileId: 'sales@0.5', key: 'max_value', profile: PROFILE, nowMs: NOW })).toBeUndefined();
+  });
+});
+
+describe('a bound over several action types: a ticket is one action type\'s bucket, not the bound', () => {
+  const MANY = {
+    boundsSchema: {
+      keyOrder: [],
+      actionTypes: ['quote', 'send'],
+      fields: {
+        // No appliesTo: governs both action types, whatever its name says.
+        quote_daily_max: { type: 'number', boundType: { kind: 'cumulative_count', window: 'daily' } },
+        send_daily_max: { type: 'number', appliesTo: ['send'], boundType: { kind: 'cumulative_count', window: 'daily' } },
+        pair_daily_max: { type: 'number', appliesTo: ['quote', 'send'], boundType: { kind: 'cumulative_count', window: 'daily' } },
+      },
+    },
+  } as unknown as AgentProfile;
+  const bounds = { quote_daily_max: 5, send_daily_max: 5, pair_daily_max: 5 };
+  const r = [ticket({ actionType: 'send', cumulativeState: { daily: { count: 2, amount: 0 }, monthly: { count: 2, amount: 0 } } })];
+
+  it('gives a figure only for the bound that governs the ticket\'s one action type', () => {
+    expect(usedTodayNumbers({ receipts: r, coversToday: true, authorizationId: 'a1', bounds, profile: MANY, nowMs: NOW }))
+      .toEqual({ send_daily_max: 2 });
+  });
+
+  it('a form bound over several action types has no figure from tickets, one over a single action type does', () => {
+    const args = { receipts: r, coversToday: true, profileId: 'sales@0.5', profile: MANY, nowMs: NOW };
+    expect(usedTodayForBound({ ...args, key: 'quote_daily_max' })).toBeUndefined();
+    expect(usedTodayForBound({ ...args, key: 'pair_daily_max' })).toBeUndefined();
+    expect(usedTodayForBound({ ...args, key: 'send_daily_max' })).toBe(2);
+  });
+
+  it('still says 0 when the complete read shows no ticket today', () => {
+    expect(usedTodayForBound({ receipts: [], coversToday: true, profileId: 'sales@0.5', key: 'quote_daily_max', profile: MANY, nowMs: NOW })).toBe(0);
   });
 });

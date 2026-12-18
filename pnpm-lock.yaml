@@ -240,8 +240,8 @@ importers:
   packages/hap-core:
     dependencies:
       '@humanagencyp/hap-core':
-        specifier: 0.17.0
-        version: 0.17.0
+        specifier: 0.18.0
+        version: 0.18.0
     devDependencies:
       tsup:
         specifier: ^8.0.0
@@ -897,8 +897,8 @@ packages:
     resolution: {integrity: sha512-pFxWl1nNJeQCSUFs7+GAblHvXBCjn9EPN65vdKlYQil2aURaRxfGMO6vBKGqm1YHTKwiAxJQNEI70PbSowMP9Q==}
     engines: {node: '>=16.0.0'}
 
-  '@humanagencyp/hap-core@0.17.0':
-    resolution: {integrity: sha512-Tiu/tScIaUibFvAH1Dwy+t5W/z3qAZFJbIyVyJywxWQ3RkEkOK1Qi7IaDke5aB2PBXwGW1BLNv/H6gIt5CuqOA==}
+  '@humanagencyp/hap-core@0.18.0':
+    resolution: {integrity: sha512-tas4xe2lwTz66JZbH/44S69XZV06fgA5ph0TWtoEgY1IVXd/Fe2ULShpCypjkdhB0dsjOj/6iIxoAkFqFhAwog==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -2802,7 +2802,7 @@ snapshots:
     dependencies:
       '@hpke/common': 1.10.1
 
-  '@humanagencyp/hap-core@0.17.0':
+  '@humanagencyp/hap-core@0.18.0':
     dependencies:
       '@hpke/core': 1.9.0
       '@noble/ed25519': 2.3.0

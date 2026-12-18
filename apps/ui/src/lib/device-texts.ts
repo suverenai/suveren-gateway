@@ -43,7 +43,7 @@ const T_BASE = liveTexts({
   // Screen 2b-2f: Connect
   connectTitle: 'Connect this computer to your Suveren account', // 52
   connectWhy: 'This gateway is not yet connected to your account. This step connects it. You do it once on every computer.', // 106
-  connectHow: 'The button opens suveren.ai in your browser. Enter your email there and open the link we send you. Then press Connect there and come back to this page.', // 53 (approved 2026-11-30, B5)
+  connectHow: 'The button opens suveren.ai in your browser. Sign in there with your email, then follow the steps on that page. Then press Connect there and come back to this page.', // 53 (approved 2026-11-30, B5; sign-in sentence approved 2026-12-16)
   connectButton: 'Connect', // 54
   // Shown only while the gateway uses the hosted Authority Server (isHostedAs); never sent to the AI. Approved 2026-12-10 (B1, B2).
   testServerNote: 'This gateway uses Suveren\'s test server. It is for trying Suveren out, not for real work. For real work, your company runs its own server.', // B1

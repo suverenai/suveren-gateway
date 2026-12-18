@@ -10,6 +10,7 @@
  *  - the folder, every folder above it, every connector folder and every file is owned by the system (root, or on Windows
  *    Administrators, SYSTEM or TrustedInstaller), and the gateway's own user cannot change any of it (real attempts to create
  *    and to open for writing). The same full check runs again right before each connector starts;
+ *  - `manifestVersion` ("1" when absent) is one this gateway reads (manifestVersionReason);
  *  - the id is the folder's name, is not the id of a bundled connector or a built-in tool group (the shipped one wins);
  *  - only profiles the gateway ships, by full id; no sign-in of its own; no report declaration;
  *  - the start command is a file inside the connector's own folder, or `node` plus a script inside it; no program
@@ -27,7 +28,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { IntegrationManifest } from './manifest-loader';
-import { getAllManifests, manifestRefusalReason, registerCompanyManifest } from './manifest-loader';
+import { getAllManifests, manifestRefusalReason, declaredManifestVersion, manifestVersionReason, registerCompanyManifest } from './manifest-loader';
 import { shippedProfileIds } from './profile-loader';
 import { powerShellEnv, readPolicy, windowsSystemRoot } from './policy';
 import { BUILTIN_IDS } from './builtins/ids';
@@ -47,6 +48,8 @@ export interface CompanyLoadResult {
   /** Why the whole folder is refused (every connector in it is then refused), if it is. */
   folderReason?: string;
   loaded: string[];
+  /** The `manifestVersion` of each loaded connector, by id (check-manifest prints it). */
+  versions?: Record<string, string>;
   refused: CompanyRefusal[];
   /** Said, not refused: the check ran as a user who may differ from the gateway's. Only for `check-manifest`. */
   notes: string[];
@@ -414,6 +417,8 @@ export function companyStartCommand(
 
 /** The extra checks. Returns the reason, or null; `normalized` carries the manifest with an absolute start command. */
 export function companyManifestReason(manifest: IntegrationManifest, ctx: CompanyContext): string | null {
+  const versionReason = manifestVersionReason(manifest);
+  if (versionReason) return versionReason;
   const id = (manifest as { id?: unknown }).id;
   if (typeof id !== 'string' || !/^[a-z][a-z0-9-]{1,39}$/.test(id)) {
     return `"id" must be 2 to 40 lowercase letters, digits or dashes, starting with a letter (it is ${JSON.stringify(id)})`;
@@ -598,6 +603,7 @@ export async function loadCompanyConnectorsFrom(dir: string, opts: { register: b
     result.notes.push(...r.notes);
     loadedSoFar.push(r.manifest);
     result.loaded.push(r.manifest.id);
+    (result.versions ??= {})[r.manifest.id] = declaredManifestVersion(r.manifest) as string;
     if (opts.register) {
       registerCompanyManifest(r.manifest);
       loadedCompany.set(r.manifest.id, { folder, root: dir, manifestSha: sha(join(folder, 'manifest.json')) });

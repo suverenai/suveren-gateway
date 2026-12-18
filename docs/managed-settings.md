@@ -101,7 +101,7 @@ limits, tickets and approvals. The guide for the person who writes one is
   administrator. On macOS and Linux these are the operating system's real answers. On Windows the owner is read with
   PowerShell from the security descriptor text (no .NET calls, so it also works in Constrained Language mode) and the write attempts go through the access list; none of this has been verified on a managed
   Windows laptop yet. Run `suveren-gateway check-manifest` there once as a standard user before a rollout.
-- **What is checked.** Every check a shipped manifest passes, and: the id is the folder's name and is not the id of a
+- **What is checked.** Every check a shipped manifest passes, and: `manifestVersion` ("1" when absent) is a version the gateway reads; the id is the folder's name and is not the id of a
   shipped connector (the shipped one wins); only profiles the gateway ships, named by their full id; no `oauth` and no `report`; no program environment that changes how a program loads (`NODE_OPTIONS`, `LD_PRELOAD`, ...); the id is not one of Suveren's own tool groups (`setup`, `report`); the start command is
   a file inside the connector's own folder, or `node` with a script inside it (the gateway runs it with its own Node);
   no `npmPackage` (nothing is downloaded); no `personalDefault`, `replaces` or `mcp.passEnv`; every tool has an entry of its own, and a tool marked as a

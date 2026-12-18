@@ -50,6 +50,8 @@ Set the threshold. Routine actions execute automatically within the bounds you d
 
 Both modes are bounded. In both, the Authority Server signs a ticket before the action runs — no ticket, no execution. The difference is whether you trust the bounds enough for autonomous execution, or want to review each action individually.
 
+Start with every action on review and low limits. Switch an action to automatic only after people have seen it work correctly for a while. Suveren checks that an action is allowed, not that its content is right.
+
 ---
 
 ## How It Works

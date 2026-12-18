@@ -1,4 +1,5 @@
 {
+  "manifestVersion": "1",
   "id": "calendar",
   "name": "Google Calendar",
   "version": "1.0.0",
