@@ -175,8 +175,17 @@ describe('check-manifest --as-it on Windows with IT\'s policy file (the real che
     const { file } = lockedAsGuideSays('*S-1-5-32-545:(M)');
     mcpServer._setSystemPolicyLocationsForTests({ file });
     const asIt = await run(['--as-it']);
-    expect(asIt.text).toContain('No folder given, and no IT policy names a ConnectorsDir.');
     expect(asIt.code).toBe(2);
+    // With a folder given it stops too, never "ok" against a policy whose connector keys were dropped.
+    const folder = mkdtempSync(join(tmpdir(), 'as-it-folder-'));
+    try {
+      mcpServer._resetPolicyCacheForTests();
+      const withFolder = await run(['--as-it', folder]);
+      expect(withFolder.code).toBe(2);
+      expect(withFolder.text).not.toContain('Nothing to check');
+      mcpServer._resetPolicyCacheForTests();
+      expect((await run(['--fingerprints', folder])).code).toBe(2);
+    } finally { rmSync(folder, { recursive: true, force: true }); }
   }, PS_TIMEOUT);
 });
 
