@@ -7,7 +7,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import * as mcpServer from '../src/lib/policy';
 import * as controlPlane from '../../control-plane/src/lib/policy';
@@ -62,6 +62,12 @@ function policyFile(owner: string, closed: boolean): { dir: string; file: string
     icacls(sub, '/deny', `${me}:(OI)(CI)(WD,AD)`);
   }
   return { dir, file };
+}
+
+/** The security descriptors of a file and its folder as the check reads them, for a failure message. */
+function sddlsOf(file: string): string {
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Acl -LiteralPath '${file}').Sddl; (Get-Acl -LiteralPath '${dirname(file)}').Sddl`], { encoding: 'utf8' });
+  return `${r.stdout}${r.stderr}`.trim();
 }
 
 /**
@@ -121,7 +127,7 @@ describe.each(readers)('%s: the real Windows owner check', (_name, m) => {
     const { file } = lockedAsGuideSays();
     expect(m._readSystemPolicyFileForTests(file).untrustedReason).toMatch(/can change the file/); // the gateway's judgement as this administrator
     m.judgePolicyFileByAccessList(true);
-    expect(m._readSystemPolicyFileForTests(file).untrustedReason).toBeUndefined();
+    expect(m._readSystemPolicyFileForTests(file).untrustedReason, sddlsOf(file)).toBeUndefined();
   }, PS_TIMEOUT);
 
   it.skipIf(!WINDOWS)('check-manifest --as-it: a file that Users may change, or that this user owns, is still not IT\'s', () => {
@@ -150,7 +156,7 @@ describe('check-manifest --as-it on Windows with IT\'s policy file (the real che
     const { file } = lockedAsGuideSays();
     mcpServer._setSystemPolicyLocationsForTests({ file });
     const asIt = await run(['--as-it']);
-    expect(asIt.text).not.toContain('no IT policy names a ConnectorsDir');
+    expect(asIt.text, sddlsOf(file)).not.toContain('no IT policy names a ConnectorsDir');
     expect(asIt.text).toContain('Nothing to check: no connector folders were found.');
     mcpServer._resetPolicyCacheForTests();
     const plain = await run([]);
