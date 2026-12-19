@@ -641,8 +641,7 @@ function windowsPolicyFileUntrustedReason(path) {
   if (!policyFileOwnerIsTrusted(lines[0])) return 'the file is not owned by Administrators or SYSTEM, so a person using this computer could have made it';
   if (!policyFileOwnerIsTrusted(lines[1])) return `its folder ${dir} is not owned by Administrators or SYSTEM`;
   if (judgeByAccessList) {
-    if (sddlLetsOthersWrite(lines[0])) return 'the user running the gateway can change the file';
-    if (sddlLetsOthersWrite(lines[1])) return `the user running the gateway can create files in ${dir}`;
+    if (sddlLetsOthersWrite(lines[0]) || sddlLetsOthersWrite(lines[1])) return 'a user who is not an administrator can change the file or its folder';
     return null;
   }
   if (canOpenForWriteSync(path)) return 'the user running the gateway can change the file';

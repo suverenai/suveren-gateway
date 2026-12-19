@@ -92,6 +92,10 @@ No further configuration is required for the app to install — the gateway
 starts itself and sets up autostart the first time the user opens it from the
 Start Menu.
 
+### Windows: one person per computer
+
+On a computer where someone already uses the gateway, a second Windows account gets no gateway. Do not install it in IT's own administrator account on someone else's computer: that can stop their gateway.
+
 ### Authority Server, port and data folder
 
 `AS_URL` names the Authority Server the gateway uses. There is no default: a

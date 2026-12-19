@@ -134,10 +134,13 @@ describe.each(readers)('%s: the real Windows owner check', (_name, m) => {
   }, PS_TIMEOUT);
 
   it.skipIf(!WINDOWS)('check-manifest --as-it: a file that Users may change, or that this user owns, is still not IT\'s', () => {
-    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     m.judgePolicyFileByAccessList(true);
-    expect(m._readSystemPolicyFileForTests(lockedAsGuideSays('*S-1-5-32-545:(M)').file).untrustedReason).toMatch(/the user running the gateway can change the file/);
-    expect(m._readSystemPolicyFileForTests(lockedAsGuideSays(undefined, '*S-1-5-32-545:(CI)(AD)').file).untrustedReason).toMatch(/the user running the gateway can create files in/);
+    const usersMayChange = lockedAsGuideSays('*S-1-5-32-545:(M)').file;
+    expect(m._readSystemPolicyFileForTests(usersMayChange).untrustedReason).toBe('a user who is not an administrator can change the file or its folder');
+    // IT's warning names the file and ends with the IT-mode reason (not "the user running the gateway", who is IT here).
+    expect(stderr.mock.calls.map((c) => String(c[0])).join('')).toContain(`WARNING: the policy file ${usersMayChange} does not count as IT's: a user who is not an administrator can change the file or its folder.`);
+    expect(m._readSystemPolicyFileForTests(lockedAsGuideSays(undefined, '*S-1-5-32-545:(CI)(AD)').file).untrustedReason).toBe('a user who is not an administrator can change the file or its folder');
     const own = policyFile(mySid(), true);
     expect(m._readSystemPolicyFileForTests(own.file).untrustedReason).toMatch(/not owned by Administrators or SYSTEM/);
   }, PS_TIMEOUT);
