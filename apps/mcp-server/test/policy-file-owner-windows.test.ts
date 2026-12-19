@@ -66,7 +66,10 @@ function policyFile(owner: string, closed: boolean): { dir: string; file: string
 
 /** The security descriptors of a file and its folder as the check reads them, for a failure message. */
 function sddlsOf(file: string): string {
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Acl -LiteralPath '${file}').Sddl; (Get-Acl -LiteralPath '${dirname(file)}').Sddl`], { encoding: 'utf8' });
+  const script = "Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1'); " +
+    `(Microsoft.PowerShell.Security\\Get-Acl -LiteralPath '${file}').Sddl; (Microsoft.PowerShell.Security\\Get-Acl -LiteralPath '${dirname(file)}').Sddl`;
+  const root = mcpServer.windowsSystemRoot();
+  const r = spawnSync(`${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`, ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', env: mcpServer.powerShellEnv(root, '') });
   return `${r.stdout}${r.stderr}`.trim();
 }
 
@@ -175,14 +178,14 @@ describe('check-manifest --as-it on Windows with IT\'s policy file (the real che
 });
 
 describe('the access-list judgement is switched on only by check-manifest', () => {
-  it('no file but check-manifest-cli.ts (and the policy readers that define it) calls judgePolicyFileByAccessList', () => {
+  it('no file but check-manifest-cli.ts and the check-manifest command of the CLI (and the policy readers that define it) calls judgePolicyFileByAccessList', () => {
     const root = resolve(__dirname, '..', '..', '..');
     const r = spawnSync('git', ['grep', '-l', 'judgePolicyFileByAccessList', '--', 'apps', 'bundle', 'packages'], { cwd: root, encoding: 'utf8' });
     expect(r.status).toBe(0);
     const files = r.stdout.split(/\r?\n/).filter(Boolean).filter((f) => !/\.test\.ts$/.test(f));
     expect(files.sort()).toEqual([
       'apps/control-plane/src/lib/policy.ts', 'apps/mcp-server/bin/check-manifest-cli.ts', 'apps/mcp-server/src/lib/policy.ts',
-      'bundle/lib/policy.d.mts', 'bundle/lib/policy.mjs',
+      'bundle/bin/suveren-gateway.js', 'bundle/lib/policy.d.mts', 'bundle/lib/policy.mjs',
     ]);
   });
 });
