@@ -358,6 +358,10 @@ describe('schemas', () => {
     const kept = sanitizeSchema(nested(100)) as any;
     let cur = kept; for (let i = 0; i < 99; i++) cur = cur.a;
     expect(cur).toEqual({ type: 'string' });
+    // At the limit itself: 128 levels keep the innermost value, 129 lose it (and refuseTool refuses that tool anyway).
+    const innermost = (s: any, wrappers: number) => { let c = s; for (let i = 0; i < wrappers; i++) c = c.a; return c; };
+    expect(innermost(sanitizeSchema(nested(128)), 127)).toEqual({ type: 'string' });
+    expect(innermost(sanitizeSchema(nested(129)), 128)).toEqual({ type: undefined });
   });
   it('a structuredContent 64 levels deep is kept, 65 is dropped', () => {
     const nest = (levels: number) => { let n: any = 1; for (let i = 0; i < levels; i++) n = { a: n }; return n; };
