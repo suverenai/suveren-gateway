@@ -401,10 +401,10 @@ it (see 4).
   version.
 - A connector marked as a read that really changes something runs without a ticket.
 - What your program sends to the AI is limited:
-  - descriptions: cut at 4,096 characters;
+  - descriptions: cut at 8,192 characters;
   - answers: cut at 256 KB of text. A tool that carries files declares its own limit in the manifest (`maxResultBytes`); an answer over that limit is not shown at all;
-  - at most 200 tools; a connector with more is refused;
-  - a tool name over 64 characters (counting your connector id; letters, digits, `_`, `-`; no `__` inside the name) or a schema over 32 KB: that tool is not offered;
+  - at most 300 tools; a connector with more is refused;
+  - a tool name over 64 characters (counting your connector id; letters, digits, `_`, `-`; no `__` inside the name) or a schema over 64 KB: that tool is not offered;
   - the gateway does not run your schema's regular expressions (`pattern`).
 - A company connector's program runs as the person using the computer, the same as the connectors Suveren ships. It can
   read the gateway's data folder. The gateway holds the credential of each system in its own encrypted store and gives a

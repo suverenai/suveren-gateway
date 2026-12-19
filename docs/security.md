@@ -181,7 +181,7 @@ The gateway cannot stop instructions hidden in what a connector sends to the AI.
 The gateway also reduces what hidden text can do:
 
 - it removes some invisible characters (hidden tag characters, text-direction overrides, terminal control codes; in descriptions also zero-width characters);
-- it cuts long text (a description at 4,096 characters, an answer at 256 KB);
+- it cuts long text (a description at 8,192 characters, an answer at 256 KB);
 - it escapes some text that imitates the gateway's own notes;
 - it does not offer a tool whose name or schema is over the limits (see "Connect your own system").
 

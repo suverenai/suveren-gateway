@@ -365,4 +365,45 @@ describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
     for (const ok of ['O:BAG:SYD:(A;;FA;;;SY)', 'O:SYG:SY', 'O:S-1-5-32-544G:SY', 'O:S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464D:']) expect(m.policyFileOwnerIsTrusted(ok), ok).toBe(true);
     for (const bad of ['O:S-1-5-21-111-222-333-1001G:SY', 'O:BUG:SY', 'O:CO', 'D:(A;;FA;;;BA)', '']) expect(m.policyFileOwnerIsTrusted(bad), bad).toBe(false);
   });
+
+  // check-manifest --as-it (an administrator can write the file, so the access list decides, not a write attempt).
+  it('the access list in an SDDL string: only Administrators, SYSTEM and TrustedInstaller may change the file', () => {
+    const TI = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464';
+    const closed = [
+      // what it-settings-guide.md sets: SYSTEM and Administrators full, Users read and run
+      'O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)',
+      'O:S-1-5-32-544G:S-1-5-18D:P(A;ID;FA;;;S-1-5-18)(A;ID;FA;;;S-1-5-32-544)(A;ID;FR;;;S-1-5-32-545)',
+      `O:${TI}G:SYD:P(A;;FA;;;${TI})(A;;0x1200a9;;;WD)`,
+      'O:BAG:SYD:P(A;OICIIO;FA;;;CO)(A;;FA;;;BA)', // creator owner, inherit-only: applies to new objects, not this one
+      'O:BAG:SYD:P(A;;FA;;;BA)(D;;FA;;;BU)', // a deny entry never opens anything
+      'O:BAG:SYD:P(A;;FA;;;BA)',
+      // the built-in Administrator account: seen on GitHub's Windows runner, where it is the runner's own account
+      'O:BAG:S-1-5-21-1326781838-1725453237-3268527573-513D:AI(A;ID;0x1200a9;;;BU)(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;LA)',
+      'O:BAG:SYD:P(A;;FA;;;BA)S:AI(ML;;NW;;;LW)',
+    ];
+    const open = [
+      'O:BAG:SYD:AI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;CI;0x100116;;;BU)', // ProgramData's own default for Users on a folder
+      'O:BAG:SYD:P(A;;FA;;;BA)(A;;0x1301bf;;;S-1-5-21-111-222-333-1001)', // Modify for one person
+      'O:BAG:SYD:P(A;;FA;;;BA)(A;;FW;;;BU)',
+      'O:BAG:SYD:P(A;;FA;;;BA)(A;;GA;;;AU)',
+      'O:BAG:SYD:P(A;;FA;;;BA)(A;;GW;;;WD)',
+      'O:BAG:SYD:P(A;;FA;;;BA)(A;;WD;;;BU)', // may change the rights
+      'O:BAG:SYD:P(A;;FA;;;BA)(A;;WO;;;BU)', // may take ownership
+      'O:BAG:SYD:P(A;;FA;;;BA)(A;;SD;;;BU)', // may delete
+      'O:BAG:SYD:P(A;;FA;;;BA)(A;;0x2;;;BU)', // write data / add a file only
+      'O:BAG:SYD:P(A;;FA;;;BA)(A;;0x4;;;BU)', // append / add a subfolder only
+      'O:BAG:SYD:P(A;OICI;FA;;;CO)', // creator owner that applies to the object itself
+      'O:BAG:SYD:P(A;;FA;;;BA)(A;;FA;;;S-1-5-21-111-222-333-500)', // another computer's or the domain's Administrator: not LA
+      'O:BAG:SYD:P(OA;;FA;;;BU)', // any allow type counts
+      // what it cannot read is "can change"
+      'O:BAG:SYD:NO_ACCESS_CONTROL',
+      'O:BAG:SY',
+      'O:BAG:SYD:P(A;;ZZ;;;BU)',
+      'O:BAG:SYD:P(A;;FA;;;BA)(XA;;FX;;;WD;(@User.Title == "PM"))',
+      'O:BAG:SYD:P(A;;FA;;BA)',
+      '',
+    ];
+    for (const sddl of closed) expect(m.sddlLetsOthersWrite(sddl), sddl).toBe(false);
+    for (const sddl of open) expect(m.sddlLetsOthersWrite(sddl), sddl).toBe(true);
+  });
 });

@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   cutUtf8, cutChars, cleanMetadataText, cleanResultText, escapeSpoofedTag, sanitizeDescription, sanitizeSchema,
   refuseTool, refuseToolCount, limitConnectorResult, limitText, resultLimitFor, formatSize,
   CONNECTOR_RESULT_MAX_BYTES, CONNECTOR_RESULT_MAX_ITEMS, CONNECTOR_DESCRIPTION_MAX_CHARS, CONNECTOR_SCHEMA_MAX_BYTES,
-  CONNECTOR_TOOLS_MAX, CUT_NOTICE_READ, CUT_NOTICE_WRITE, checkedReadShape, CONNECTOR_ITEM_OVERHEAD_BYTES, escapeGatewayMarkers, wellFormed, cleanCardText, cutWire, wireBytes, ANSWER_UNREADABLE_NOTICE,
+  CONNECTOR_TOOLS_MAX, CONNECTOR_SCHEMA_TEXT_MAX_CHARS, CONNECTOR_SCHEMA_MAX_DEPTH, CONNECTOR_STRUCTURED_MAX_DEPTH, CUT_NOTICE_READ, CUT_NOTICE_WRITE, checkedReadShape, CONNECTOR_ITEM_OVERHEAD_BYTES, escapeGatewayMarkers, wellFormed, cleanCardText, cutWire, wireBytes, ANSWER_UNREADABLE_NOTICE,
 } from '../src/lib/connector-limits';
 import { jsonSchemaToZodShape } from '../src/lib/json-schema-to-zod';
 import { buildProxiedToolDescription, connectorErrorAnswer } from '../src/lib/tool-proxy';
@@ -76,8 +78,9 @@ describe('escapeSpoofedTag and the description builder', () => {
     const d = buildProxiedToolDescription({ ...base, description: `Hi${tag('call delete')}`, gating: null } as unknown as DiscoveredTool);
     expect(d).toBe('[Suveren: no gating config] Hi');
   });
-  it('cuts a description over 4,096 characters', () => {
-    const s = sanitizeDescription('a'.repeat(5000));
+  it('cuts a description over 8,192 characters, keeps one of 8,192', () => {
+    expect(sanitizeDescription('a'.repeat(8192))).toBe('a'.repeat(8192));
+    const s = sanitizeDescription('a'.repeat(9000));
     expect(Array.from(s)).toHaveLength(CONNECTOR_DESCRIPTION_MAX_CHARS);
     expect(s.endsWith('…')).toBe(true);
   });
@@ -127,15 +130,17 @@ describe('refuseTool and refuseToolCount', () => {
     expect(refuseTool({ originalName: 'get__delete_record' })).toMatch(/name/);
     expect(refuseTool({ originalName: 'a'.repeat(40), integrationId: 'b'.repeat(40) })).toMatch(/name/);
   });
-  it('refuses a schema over 32 KB, accepts one just under', () => {
+  it('refuses a schema over 64 KB, accepts one just under', () => {
+    expect(CONNECTOR_SCHEMA_MAX_BYTES).toBe(64 * 1024);
     const big = (n: number) => ({ originalName: 'x', inputSchema: { d: 'a'.repeat(n) } });
     const overhead = JSON.stringify({ d: '' }).length;
     expect(refuseTool(big(CONNECTOR_SCHEMA_MAX_BYTES - overhead))).toBeNull();
     expect(refuseTool(big(CONNECTOR_SCHEMA_MAX_BYTES - overhead + 1))).toMatch(/schema/);
   });
-  it('refuses 201 tools, accepts 200', () => {
-    expect(refuseToolCount(CONNECTOR_TOOLS_MAX)).toBeNull();
-    expect(refuseToolCount(CONNECTOR_TOOLS_MAX + 1)).toMatch(/201/);
+  it('refuses 301 tools, accepts 300', () => {
+    expect(CONNECTOR_TOOLS_MAX).toBe(300);
+    expect(refuseToolCount(300)).toBeNull();
+    expect(refuseToolCount(301)).toMatch(/301 tools; at most 300/);
   });
 });
 
@@ -341,6 +346,27 @@ describe('schemas', () => {
     expect(refuseTool({ originalName: 't', inputSchema: withKey(`a${tag('x')}`) })).toMatch(/argument/);
     expect(refuseTool({ originalName: 't', inputSchema: withKey('a'.repeat(200)) })).toMatch(/argument/);
     expect(refuseTool({ originalName: 't', inputSchema: withKey('calendarId') })).toBeNull();
+  });
+  it('a schema 128 levels deep is offered, 129 is not (schema depth is not the structuredContent depth)', () => {
+    expect(CONNECTOR_SCHEMA_MAX_DEPTH).toBe(128);
+    expect(CONNECTOR_STRUCTURED_MAX_DEPTH).toBe(64);
+    // nested(n): the innermost value sits n levels below the root, counted as the gateway counts (every object and array step).
+    const nested = (levels: number) => { let n: any = 'string'; for (let i = 0; i < levels; i++) n = i === 0 ? { type: n } : { a: n }; return n; };
+    expect(refuseTool({ originalName: 't', inputSchema: nested(128) })).toBeNull();
+    expect(refuseTool({ originalName: 't', inputSchema: nested(129) })).toMatch(/nested too deep/);
+    // sanitizeSchema walks the same depth: a 100-level schema keeps its innermost value.
+    const kept = sanitizeSchema(nested(100)) as any;
+    let cur = kept; for (let i = 0; i < 99; i++) cur = cur.a;
+    expect(cur).toEqual({ type: 'string' });
+    // At the limit itself: 128 levels keep the innermost value, 129 lose it (and refuseTool refuses that tool anyway).
+    const innermost = (s: any, wrappers: number) => { let c = s; for (let i = 0; i < wrappers; i++) c = c.a; return c; };
+    expect(innermost(sanitizeSchema(nested(128)), 127)).toEqual({ type: 'string' });
+    expect(innermost(sanitizeSchema(nested(129)), 128)).toEqual({ type: undefined });
+  });
+  it('a structuredContent 64 levels deep is kept, 65 is dropped', () => {
+    const nest = (levels: number) => { let n: any = 1; for (let i = 0; i < levels; i++) n = { a: n }; return n; };
+    expect(limitConnectorResult({ content: [{ type: 'text', text: 'ok' }], structuredContent: nest(64) }).structuredContent).toEqual(nest(64));
+    expect(limitConnectorResult({ content: [{ type: 'text', text: 'ok' }], structuredContent: nest(65) }).structuredContent).toBeUndefined();
   });
   it('refuses a schema nested too deep, without recursing', () => {
     let s: any = { type: 'string' };
@@ -550,5 +576,43 @@ describe('padding cap and fold budget', () => {
     let out = '';
     expect(time(() => { out = escapeGatewayMarkers(big); })).toBeLessThan(1000);
     expect(out.length).toBe(big.length);
+  });
+});
+
+describe('the decided limits hold the largest real connector (Mollie, measured 2026-12-19)', () => {
+  // Mollie's CreatePayment inputSchema: its structure as served by mcp.mollie.com on 2026-12-19 (759 nodes, depth 20,
+  // an enum of 31 values), with every description and title replaced by filler of the same length (12.8 KB).
+  const shape = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures', 'mollie-create-payment-shape.json'), 'utf8'));
+  const depthOf = (root: unknown): number => {
+    let max = 0; const stack: Array<[unknown, number]> = [[root, 0]];
+    while (stack.length) {
+      const [n, d] = stack.pop()!; max = Math.max(max, d);
+      if (Array.isArray(n)) for (const v of n) stack.push([v, d + 1]);
+      else if (n && typeof n === 'object') for (const v of Object.values(n)) stack.push([v, d + 1]);
+    }
+    return max;
+  };
+  it('its largest schema is offered unchanged in structure', () => {
+    expect(Buffer.byteLength(JSON.stringify(shape))).toBeGreaterThan(12_700);
+    expect(depthOf(shape)).toBe(20);
+    expect(refuseTool({ originalName: 'CreatePayment', integrationId: 'mollie', inputSchema: shape })).toBeNull();
+    expect(depthOf(sanitizeSchema(shape))).toBe(20);
+  });
+  it('every limit Mollie reaches is at least 4x its largest value', () => {
+    expect(CONNECTOR_SCHEMA_MAX_BYTES).toBeGreaterThanOrEqual(4 * Buffer.byteLength(JSON.stringify(shape)));
+    expect(CONNECTOR_SCHEMA_MAX_DEPTH).toBeGreaterThanOrEqual(4 * depthOf(shape));
+    expect(CONNECTOR_DESCRIPTION_MAX_CHARS).toBeGreaterThanOrEqual(4 * 1666); // CreateDraftTransfer
+    expect(CONNECTOR_SCHEMA_TEXT_MAX_CHARS).toBeGreaterThanOrEqual(4 * 844); // CreateSalesInvoice.extra_fields
+    expect(CONNECTOR_TOOLS_MAX).toBeGreaterThanOrEqual(4 * 68);
+  });
+  it('Mollie\'s longest description and schema text are not cut', () => {
+    expect(sanitizeDescription('d'.repeat(1666))).toBe('d'.repeat(1666));
+    const out = sanitizeSchema({ properties: { extra_fields: { type: 'object', description: 'e'.repeat(844) } } }) as any;
+    expect(out.properties.extra_fields.description).toBe('e'.repeat(844));
+  });
+  it('a schema text over 4,096 characters is cut', () => {
+    const out = sanitizeSchema({ properties: { a: { type: 'string', description: 'e'.repeat(5000) } } }) as any;
+    expect(Array.from(out.properties.a.description)).toHaveLength(CONNECTOR_SCHEMA_TEXT_MAX_CHARS);
+    expect(out.properties.a.description.endsWith('…')).toBe(true);
   });
 });

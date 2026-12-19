@@ -26,7 +26,7 @@ import { asHostOf, asHostText } from '../lib/as-host-words.mjs';
 import { createInterface } from 'node:readline/promises';
 import { readPairing as readAsPairing, recordTlsPin, formatFingerprint, normalizeFingerprint } from '../lib/as-pairing.mjs';
 import { unsupportedNodeReason } from '../lib/node-version.mjs';
-import { readPolicy, isPolicyLocked } from '../lib/policy.mjs';
+import { readPolicy, isPolicyLocked, judgePolicyFileByAccessList } from '../lib/policy.mjs';
 import { claimFragment, openerFragment } from '../lib/claim-fragment.mjs';
 import { openLogForAppend } from '../lib/log-file.mjs';
 import { keepSettingsAfterMove, SETTINGS_FILE } from '../lib/reset-pending.mjs';
@@ -51,6 +51,10 @@ const SERVER_ENTRY = join(PKG_ROOT, 'server.js');
 // see and fix it.
 const COMMAND = process.argv[2] ?? 'help';
 const TOLERANT = ['config', 'help', '--help', '-h'].includes(COMMAND);
+// `check-manifest --as-it` and `--fingerprints` are IT's, run as an administrator who can write IT's policy file: the policy
+// read below judges that file as the command itself does (apps/mcp-server/bin/check-manifest-cli.ts), or it would warn that
+// IT's own file does not count. Nothing else in this process uses the policy before that command ends.
+if (COMMAND === 'check-manifest' && process.argv.slice(3).some((a) => a === '--as-it' || a === '--fingerprints')) judgePolicyFileByAccessList(true);
 let INSTALL;
 try {
   INSTALL = resolveInstallSettings({ tolerant: TOLERANT });
