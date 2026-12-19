@@ -641,8 +641,7 @@ function windowsPolicyFileUntrustedReason(path) {
   if (!policyFileOwnerIsTrusted(lines[0])) return 'the file is not owned by Administrators or SYSTEM, so a person using this computer could have made it';
   if (!policyFileOwnerIsTrusted(lines[1])) return `its folder ${dir} is not owned by Administrators or SYSTEM`;
   if (judgeByAccessList) {
-    if (sddlLetsOthersWrite(lines[0])) return 'the user running the gateway can change the file';
-    if (sddlLetsOthersWrite(lines[1])) return `the user running the gateway can create files in ${dir}`;
+    if (sddlLetsOthersWrite(lines[0]) || sddlLetsOthersWrite(lines[1])) return 'a user who is not an administrator can change the file or its folder';
     return null;
   }
   if (canOpenForWriteSync(path)) return 'the user running the gateway can change the file';
@@ -770,7 +769,10 @@ function readSystemPolicyFile(path) {
 /** The warning and the result for a policy file that is not protected (reason set), or the plain read when it is (null). */
 function untrustedOrPlain(path, reason, read) {
   if (!reason) return read();
-  const fix = process.platform === 'win32'
+  // IT's commands (judgeByAccessList: check-manifest --as-it and --fingerprints) are run by an administrator: the fix is said for IT.
+  const fix = process.platform === 'win32' && judgeByAccessList
+    ? 'only administrators may be able to change the policy file and its folder.'
+    : process.platform === 'win32'
     ? 'Administrators or SYSTEM must own the file and its folder, neither may be a link or junction, and the user running the gateway must not be able to change them.'
     : 'root must own the file and every folder above it, with no write access for group or others (file 644, folders 755), and neither the file nor its folder may be a link.';
   process.stderr.write(`Suveren gateway: WARNING: the policy file ${path} does not count as IT's: ${reason}. ConnectorsDir and ConnectorFingerprints in it are ignored, so company connectors named there are not loaded. The other settings in it are used as before. To fix: ${fix}\n`);

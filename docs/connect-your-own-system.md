@@ -374,12 +374,21 @@ Put the line it prints into the policy as `ConnectorFingerprints`, next to `Conn
 change to a connector's files. A connector with no entry, or whose files differ, is refused. Updating from gateway 0.56.0:
 record the fingerprints first, then update. Details: [connector-fingerprints.md](connector-fingerprints.md).
 
+On Windows, record with a copy of the gateway that you unpack without installing it. As administrator:
+
+```
+msiexec /a suveren-gateway-0.57.0-windows-unsigned.msi /qn TARGETDIR=C:\SuverenIT057
+"C:\SuverenIT057\LocalApp\Programs\Suveren\suveren-gateway.cmd" check-manifest --fingerprints "C:\Program Files\Suveren\connectors"
+```
+
+Do not install the gateway in your own administrator account for this. On a computer where someone already uses the gateway, that can stop theirs.
+
 **4. Before a rollout and before every gateway update.** Run `suveren-gateway check-manifest <folder>` with the gateway
 version you are about to roll out, as the user the gateway runs as: a folder that user can change is refused here exactly as
 the gateway refuses it (exit 1, "refused"), and so is a folder the system does not own. If you run it as an administrator
 who may change the folder, add `--as-it`: then "the gateway's user can change it" is only printed as a note, and the
 result says nothing about that. With `--as-it` you can leave the folder out: the command then checks the `ConnectorsDir` your
-policy names, for example `sudo suveren-gateway check-manifest --as-it`. Do not write `.`: that is the current folder. A newer gateway can add a check that an older manifest fails, or stop reading an old manifest version. The connector is then
+policy names, for example `sudo suveren-gateway check-manifest --as-it`. Do not write `.`: that is the current folder. `--as-it` also checks that only administrators can change IT's policy file. If anyone else can, it says so and stops. A newer gateway can add a check that an older manifest fails, or stop reading an old manifest version. The connector is then
 refused with a reason on the **Connectors** page, and the AI is told only that it is not available and that IT has to fix
 it.
 

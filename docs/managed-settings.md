@@ -113,7 +113,7 @@ limits, tickets and approvals. The guide for the person who writes one is
   your company". The AI is told only that the connector is not available and that IT has to fix it.
 - **Where it can be tested before a rollout.** `suveren-gateway check-manifest <file|folder>` runs the same checks and
   exits 1 when something would be refused, the folder checks included (run it as the user the gateway runs as;
-  `--as-it` treats "this user can change it" as a note for an administrator, `--manifest-only` leaves the folder checks out). Run it again with each new gateway version before you roll that version out:
+  `--as-it` treats "this user can change it" as a note for an administrator, `--manifest-only` leaves the folder checks out). `--as-it` also checks that only administrators can change IT's policy file. If anyone else can, it says so and stops. Run it again with each new gateway version before you roll that version out:
   a newer gateway may add a check.
 - **What it does not do.** It does not check that the manifest is right (a change marked as a read with a harmless name
   runs without a ticket) or that the program is honest. With a recorded fingerprint, the gateway refuses a connector whose

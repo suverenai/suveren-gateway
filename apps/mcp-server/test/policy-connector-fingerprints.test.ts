@@ -30,7 +30,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
   for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
   Object.assign(process.env, saved);
-  for (const m of [mcpServer, controlPlane, cli]) { m._setSystemPolicyLocationsForTests(null); m._setPolicyFileTrustForTests(null); }
+  for (const m of [mcpServer, controlPlane, cli]) { m._setSystemPolicyLocationsForTests(null); m._setPolicyFileTrustForTests(null); m.judgePolicyFileByAccessList(false); }
   mcpServer._resetPolicyCacheForTests();
   controlPlane._resetPolicyCacheForTests();
   cli._resetPolicyCacheForTests?.();
@@ -162,6 +162,23 @@ describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
     const trusted = withPlatform('win32', () => m._readSystemPolicyFileForTests(path));
     expect(trusted.untrustedReason).toBeUndefined();
     expect(m._mergeBySourceForTests([trusted]).merged.ConnectorsDir).toBe('/x'); // a trusted file is machine-wide
+  });
+
+  it('the "To fix" of the warning: for IT in check-manifest --as-it / --fingerprints on Windows; the gateway\'s own and macOS/Linux unchanged', () => {
+    const lines: string[] = [];
+    vi.spyOn(process.stderr, 'write').mockImplementation((c: unknown) => { lines.push(String(c)); return true; });
+    const path = policyFile({ ConnectorsDir: '/x' });
+    const warn = (platform: string, itMode: boolean): string => {
+      lines.length = 0;
+      m.judgePolicyFileByAccessList(itMode);
+      m._setPolicyFileTrustForTests(() => 'r', { anyPlatform: true });
+      withPlatform(platform, () => m._readSystemPolicyFileForTests(path));
+      m.judgePolicyFileByAccessList(false);
+      return lines.join('');
+    };
+    expect(warn('win32', true)).toContain("does not count as IT's: r. ConnectorsDir and ConnectorFingerprints in it are ignored, so company connectors named there are not loaded. The other settings in it are used as before. To fix: only administrators may be able to change the policy file and its folder.\n");
+    expect(warn('win32', false)).toContain('To fix: Administrators or SYSTEM must own the file and its folder, neither may be a link or junction, and the user running the gateway must not be able to change them.\n');
+    expect(warn('linux', true)).toContain('To fix: root must own the file and every folder above it');
   });
 
   it('the "is ignored" line names only what exists on the system (HKLM only on Windows)', () => {

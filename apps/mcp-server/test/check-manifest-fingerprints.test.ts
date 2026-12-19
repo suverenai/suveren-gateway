@@ -1,7 +1,7 @@
 /**
  * check-manifest: the program fingerprint on each ok line, how it compares with IT's policy, and `--fingerprints`.
  */
-import { describe, it, expect, afterEach, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeAll, beforeEach, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -19,6 +19,7 @@ afterEach(() => {
   _setOwnerCheckForTests(null); _checkParentsForTests(true);
   _setSystemPolicyLocationsForTests(null); _setPolicyFileTrustForTests(null); _resetPolicyCacheForTests();
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
+  vi.restoreAllMocks();
 });
 
 function manifest(id: string): string {
@@ -111,5 +112,86 @@ describe('check-manifest and the program fingerprint', () => {
     const bad = await run(['--as-it', root]);
     expect(bad.code).toBe(1);
     expect(bad.text).toMatch(/not the ones IT recorded/);
+  });
+});
+
+describe('IT\'s commands stop when IT\'s policy file does not count as IT\'s', () => {
+  function untrustedItPolicy(contents: unknown): void {
+    const dir = mkdtempSync(join(tmpdir(), 'check-fp-policy-'));
+    roots.push(dir);
+    const file = join(dir, 'policy.json');
+    writeFileSync(file, JSON.stringify(contents));
+    _setSystemPolicyLocationsForTests({ file });
+    // Stands for a file others can change; the real checks are in policy-file-owner-windows.test.ts and policy-file-owner-check.test.ts.
+    _setPolicyFileTrustForTests(() => 'a user who is not an administrator can change the file or its folder', { anyPlatform: true });
+    _resetPolicyCacheForTests();
+  }
+
+  it('--as-it with a folder given: exit 2, no ok line, and the warning says why', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const { root, folders } = folderWith(['acme-notes']);
+    untrustedItPolicy({ ConnectorsDir: root, ConnectorFingerprints: `acme-notes=${await fp(folders[0])}` });
+    const r = await run(['--as-it', root]);
+    expect(r.code).toBe(2);
+    expect(r.text).not.toMatch(/^ok /m);
+    expect(r.text).not.toContain('would load');
+    expect(stderr.mock.calls.map((c) => String(c[0])).join('')).toContain("does not count as IT's: a user who is not an administrator can change the file or its folder.");
+  });
+
+  it('--as-it with no folder: exit 2', async () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const { root } = folderWith(['acme-notes']);
+    untrustedItPolicy({ ConnectorsDir: root });
+    expect((await run(['--as-it'])).code).toBe(2);
+  });
+
+  it('a policy that cannot be read stops --as-it and --fingerprints with a folder given too (exit 2, says why)', async () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const { root } = folderWith(['acme-notes']);
+    untrustedItPolicy({ ConnectorsDir: root, AsUrl: 'not a url' });
+    for (const args of [['--as-it', root], ['--fingerprints', root]]) {
+      _resetPolicyCacheForTests();
+      const r = await run(args);
+      expect(r.code, args.join(' ')).toBe(2);
+      expect(r.text).toMatch(/^The IT policy cannot be read: /);
+      expect(r.text).not.toContain('acme-notes=');
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'check-fp-policy-'));
+    roots.push(dir);
+    writeFileSync(join(dir, 'policy.json'), '{ not json');
+    _setSystemPolicyLocationsForTests({ file: join(dir, 'policy.json') });
+    _setPolicyFileTrustForTests(() => null, { anyPlatform: true });
+    _resetPolicyCacheForTests();
+    expect((await run(['--fingerprints', root])).code).toBe(2);
+  });
+
+  it('--fingerprints with a folder given: exit 2, no value printed', async () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const { root } = folderWith(['acme-notes']);
+    untrustedItPolicy({ ConnectorsDir: root });
+    const r = await run(['--fingerprints', root]);
+    expect(r.code).toBe(2);
+    expect(r.text).not.toContain('acme-notes=');
+  });
+
+  it('plain check-manifest and --manifest-only are unchanged: they go on and compare nothing', async () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const { root } = folderWith(['acme-notes']);
+    untrustedItPolicy({ ConnectorsDir: root });
+    const plain = await run([root]);
+    expect(plain.code).toBe(1); // it ran: this temp folder is this user's, so the folder check refuses it, as before
+    expect(plain.text).toMatch(/^REFUSED /m);
+    const manifestOnly = await run(['--manifest-only', root]);
+    expect(manifestOnly.code).toBe(0);
+    expect(manifestOnly.text).toContain("no ConnectorFingerprints in IT's policy to compare with");
+  });
+
+  it('a file that counts as IT\'s is unchanged: --as-it and --fingerprints with a folder run as before', async () => {
+    const { root, folders } = folderWith(['acme-notes']);
+    itPolicy({ ConnectorsDir: root, ConnectorFingerprints: `acme-notes=${await fp(folders[0])}` });
+    const asIt = await run(['--as-it', root]);
+    expect(asIt.code).toBe(0);
+    expect(asIt.text).toContain("matches IT's policy");
+    expect((await run(['--fingerprints', root])).text).toBe(`acme-notes=${await fp(folders[0])}`);
   });
 });
