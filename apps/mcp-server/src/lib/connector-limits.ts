@@ -13,23 +13,23 @@
  * - committed path: tools/commitments.ts.
  * - descriptions and schemas: tool-proxy.ts / index.ts, and discovery.
  *
- * The numbers are DRAFT until the measurement in the report is signed off.
+ * The numbers were decided 2026-12-19 from the measurement of the shipped connectors and Mollie.
  */
 
-// ─── Numbers (DRAFT) ─────────────────────────────────────────────────────────
+// ─── Numbers (decided 2026-12-19) ────────────────────────────────────────────
 
 /** Text of one answer to the AI, in UTF-8 bytes, over every content item and `structuredContent`. */
 export const CONNECTOR_RESULT_MAX_BYTES = 256 * 1024;
 /** Content items kept per answer. */
 export const CONNECTOR_RESULT_MAX_ITEMS = 100;
 /** A tool description, in characters. */
-export const CONNECTOR_DESCRIPTION_MAX_CHARS = 4096;
+export const CONNECTOR_DESCRIPTION_MAX_CHARS = 8192;
 /** A schema property description or title, in characters. */
-export const CONNECTOR_SCHEMA_TEXT_MAX_CHARS = 1000;
+export const CONNECTOR_SCHEMA_TEXT_MAX_CHARS = 4096;
 /** The JSON of one `inputSchema`, in bytes. Over it, the tool is not offered. */
-export const CONNECTOR_SCHEMA_MAX_BYTES = 32 * 1024;
+export const CONNECTOR_SCHEMA_MAX_BYTES = 64 * 1024;
 /** Tools per connector. Over it, the connector is refused at start. */
-export const CONNECTOR_TOOLS_MAX = 200;
+export const CONNECTOR_TOOLS_MAX = 300;
 /** A tool name as the AI sees it (`<connector>__<tool>`), in characters. Strictest common grammar of the AI services. */
 export const CONNECTOR_TOOL_NAME_MAX_CHARS = 64;
 /** The most a manifest may declare as `maxResultBytes`; the manifest loader refuses more. */
@@ -40,7 +40,9 @@ export const CONNECTOR_PROPERTY_NAME_MAX_CHARS = 128;
 export const CONNECTOR_ITEM_OVERHEAD_BYTES = 32;
 /** Deepest `structuredContent` the gateway walks; deeper is dropped whole. */
 export const CONNECTOR_STRUCTURED_MAX_DEPTH = 64;
-/** Most nodes of `structuredContent` the gateway walks; more is dropped whole. */
+/** Deepest `inputSchema` the gateway walks. Over it, the tool is not offered. */
+export const CONNECTOR_SCHEMA_MAX_DEPTH = 128;
+/** Most nodes of `structuredContent` (dropped whole above it) and of an `inputSchema` (tool not offered above it) the gateway walks. */
 export const CONNECTOR_STRUCTURED_MAX_NODES = 100_000;
 
 // ─── Text people and the AI read (decided, text round 0.57) ──────────────────
@@ -297,7 +299,7 @@ export function escapeSpoofedTag(text: string): string {
   return escapeGatewayMarkers(text, { anywhere: true });
 }
 
-/** What the AI reads of a connector's tool description: cleaned, escaped, cut at 4,096 characters. */
+/** What the AI reads of a connector's tool description: cleaned, escaped, cut at 8,192 characters. */
 export function sanitizeDescription(text: unknown): string {
   const s = typeof text === 'string' ? text : '';
   const head = cutChars(s, CONNECTOR_DESCRIPTION_MAX_CHARS * 10);
@@ -311,7 +313,7 @@ export function sanitizeDescription(text: unknown): string {
  */
 export function sanitizeSchema<T>(schema: T): T {
   const walk = (node: unknown, key: string | undefined, depth: number): unknown => {
-    if (depth > CONNECTOR_STRUCTURED_MAX_DEPTH) return undefined;
+    if (depth > CONNECTOR_SCHEMA_MAX_DEPTH) return undefined;
     if (Array.isArray(node)) {
       return node.map(n => (key === 'enum' && typeof n === 'string' ? sanitizeSchemaText(n) : walk(n, undefined, depth + 1)));
     }
@@ -347,7 +349,7 @@ function schemaProblem(schema: unknown): string | null {
   while (stack.length > 0) {
     const { node, key, depth } = stack.pop()!;
     if (++nodes > CONNECTOR_STRUCTURED_MAX_NODES) return 'its schema is too large';
-    if (depth > CONNECTOR_STRUCTURED_MAX_DEPTH) return 'its schema is nested too deep';
+    if (depth > CONNECTOR_SCHEMA_MAX_DEPTH) return 'its schema is nested too deep';
     if (Array.isArray(node)) {
       if (key === 'enum' && node.length > MAX_ENUM_VALUES) return 'its schema lists too many values';
       for (const n of node) stack.push({ node: n, depth: depth + 1 });
