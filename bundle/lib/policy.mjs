@@ -583,7 +583,7 @@ function sddlRightsMask(rights) {
 
 /**
  * Whether the access list in an SDDL string (`O:BAG:SYD:PAI(A;;FA;;;SY)(A;;0x1200a9;;;BU)`) lets anyone but Administrators,
- * SYSTEM or TrustedInstaller change the file or folder: an allow entry with a write bit (WRITE_BITS) for any other account or
+ * SYSTEM, TrustedInstaller or this computer's built-in Administrator account (LA, always an administrator) change the file or folder: an allow entry with a write bit (WRITE_BITS) for any other account or
  * group, Users and Everyone included. It reads the list instead of trying to write, so it gives the same answer whoever asks;
  * `check-manifest --as-it` uses it, because an administrator can write the file. Deny entries are not counted (the answer can
  * only be stricter than the system's) and entries only for objects created inside (IO) do not apply here. A list it cannot
@@ -597,7 +597,7 @@ export function sddlLetsOthersWrite(sddl) {
     if (sid === undefined || rest.length > 0) return true;
     if (/^(D|OD)$/i.test(type)) continue;
     if ((flags.match(/../g) ?? []).some((f) => f.toUpperCase() === 'IO')) continue;
-    if (POLICY_FILE_OWNERS.has(sid.toUpperCase())) continue;
+    if (POLICY_FILE_OWNERS.has(sid.toUpperCase()) || sid.toUpperCase() === 'LA') continue;
     if (sddlRightsMask(rights) & WRITE_BITS) return true;
   }
   return false;

@@ -377,6 +377,8 @@ describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
       'O:BAG:SYD:P(A;OICIIO;FA;;;CO)(A;;FA;;;BA)', // creator owner, inherit-only: applies to new objects, not this one
       'O:BAG:SYD:P(A;;FA;;;BA)(D;;FA;;;BU)', // a deny entry never opens anything
       'O:BAG:SYD:P(A;;FA;;;BA)',
+      // the built-in Administrator account: seen on GitHub's Windows runner, where it is the runner's own account
+      'O:BAG:S-1-5-21-1326781838-1725453237-3268527573-513D:AI(A;ID;0x1200a9;;;BU)(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;LA)',
       'O:BAG:SYD:P(A;;FA;;;BA)S:AI(ML;;NW;;;LW)',
     ];
     const open = [
