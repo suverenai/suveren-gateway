@@ -74,9 +74,9 @@ export async function runCheckManifestCli(args: string[], opts: CheckManifestOpt
   const printFingerprints = args.includes('--fingerprints');
   const positional = args.filter((a) => !a.startsWith('-'));
   if (positional.length > 1 || args.length !== positional.length + (asIt ? 1 : 0) + (manifestOnly ? 1 : 0) + (printFingerprints ? 1 : 0) || (printFingerprints && (asIt || manifestOnly))) { out(HELP); return 2; }
-  // IT runs --as-it as an administrator, who can write IT's policy file: on Windows the file is then judged by its access list,
-  // not by write attempts (see judgePolicyFileByAccessList). Only for this run: the policy is read again afterwards.
-  judgePolicyFileByAccessList(asIt);
+  // IT runs --as-it and --fingerprints as an administrator, who can write IT's policy file: on Windows the file is then judged by
+  // its access list, not by write attempts (see judgePolicyFileByAccessList). Only for this run: the policy is read again afterwards.
+  judgePolicyFileByAccessList(asIt || printFingerprints);
   try { return await checkManifest(positional, asIt, manifestOnly, printFingerprints, opts, out); }
   finally { judgePolicyFileByAccessList(false); }
 }

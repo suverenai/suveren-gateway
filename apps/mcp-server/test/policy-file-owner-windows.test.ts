@@ -7,7 +7,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import * as mcpServer from '../src/lib/policy';
 import * as controlPlane from '../../control-plane/src/lib/policy';
@@ -65,11 +65,12 @@ function policyFile(owner: string, closed: boolean): { dir: string; file: string
 }
 
 /**
- * A policy file locked the way it-settings-guide.md says: its folder's inherited rights removed, SYSTEM and Administrators full
- * control, Users read and run; both owned by Administrators. This administrator can still write it (nothing is denied).
- * `extra` adds one more grant on the file (an icacls grant such as `*S-1-5-32-545:(M)`).
+ * A policy file locked the way it-settings-guide.md says: the rights are set on its folder only (inherited rights removed,
+ * SYSTEM and Administrators full control, Users read and run) and the file inherits them; both owned by Administrators. This
+ * administrator can still write it (nothing is denied). `extra` adds one more grant on the file, `folderExtra` on the folder
+ * (icacls grants such as `*S-1-5-32-545:(M)`).
  */
-function lockedAsGuideSays(extra?: string): { dir: string; file: string } {
+function lockedAsGuideSays(extra?: string, folderExtra?: string): { dir: string; file: string } {
   const dir = mkdtempSync(join(tmpdir(), 'policy-acl-win-'));
   dirs.push(dir);
   const sub = join(dir, 'Suveren');
@@ -78,11 +79,11 @@ function lockedAsGuideSays(extra?: string): { dir: string; file: string } {
   mkdirSync(connectors);
   const file = join(sub, 'gateway-policy.json');
   writeFileSync(file, JSON.stringify({ Team: 't1', ConnectorsDir: connectors }));
-  for (const p of [sub, file]) {
-    icacls(p, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', `${ADMINISTRATORS}:(OI)(CI)F`, '*S-1-5-32-545:(OI)(CI)RX');
-    icacls(p, '/setowner', ADMINISTRATORS);
-  }
+  icacls(sub, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', `${ADMINISTRATORS}:(OI)(CI)F`, '*S-1-5-32-545:(OI)(CI)RX');
+  icacls(file, '/reset');
+  for (const p of [sub, file]) icacls(p, '/setowner', ADMINISTRATORS);
   if (extra) icacls(file, '/grant', extra);
+  if (folderExtra) icacls(sub, '/grant', folderExtra);
   return { dir, file };
 }
 
@@ -127,6 +128,7 @@ describe.each(readers)('%s: the real Windows owner check', (_name, m) => {
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     m.judgePolicyFileByAccessList(true);
     expect(m._readSystemPolicyFileForTests(lockedAsGuideSays('*S-1-5-32-545:(M)').file).untrustedReason).toMatch(/the user running the gateway can change the file/);
+    expect(m._readSystemPolicyFileForTests(lockedAsGuideSays(undefined, '*S-1-5-32-545:(CI)(AD)').file).untrustedReason).toMatch(/the user running the gateway can create files in/);
     const own = policyFile(mySid(), true);
     expect(m._readSystemPolicyFileForTests(own.file).untrustedReason).toMatch(/not owned by Administrators or SYSTEM/);
   }, PS_TIMEOUT);
@@ -164,4 +166,17 @@ describe('check-manifest --as-it on Windows with IT\'s policy file (the real che
     expect(asIt.text).toContain('No folder given, and no IT policy names a ConnectorsDir.');
     expect(asIt.code).toBe(2);
   }, PS_TIMEOUT);
+});
+
+describe('the access-list judgement is switched on only by check-manifest', () => {
+  it('no file but check-manifest-cli.ts (and the policy readers that define it) calls judgePolicyFileByAccessList', () => {
+    const root = resolve(__dirname, '..', '..', '..');
+    const r = spawnSync('git', ['grep', '-l', 'judgePolicyFileByAccessList', '--', 'apps', 'bundle', 'packages'], { cwd: root, encoding: 'utf8' });
+    expect(r.status).toBe(0);
+    const files = r.stdout.split(/\r?\n/).filter(Boolean).filter((f) => !/\.test\.ts$/.test(f));
+    expect(files.sort()).toEqual([
+      'apps/control-plane/src/lib/policy.ts', 'apps/mcp-server/bin/check-manifest-cli.ts', 'apps/mcp-server/src/lib/policy.ts',
+      'bundle/lib/policy.d.mts', 'bundle/lib/policy.mjs',
+    ]);
+  });
 });
