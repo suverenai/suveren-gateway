@@ -7,7 +7,7 @@
 
 import { refuseTool, refuseToolCount } from './connector-limits';
 import { companyHomeFor, companyStartRefusal } from './company-connectors';
-import { checkShippedProgramForStart, dependencyClosure } from './shipped-files';
+import { checkShippedProgramForStart, dependencyClosure, ENFORCE_SHIPPED_FILE_CHECK } from './shipped-files';
 import { homedir } from 'node:os';
 import { join, delimiter } from 'node:path';
 import { existsSync, writeFileSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -22,7 +22,7 @@ import { watchInactivity, npmInstallIdleMs } from './inactivity-watch';
 import { remotePreflightTarget, preflightRemoteAuth } from './remote-auth-preflight';
 import { isSimulationMode, connectorCurrentlySimulated, SIMULATION_BLOCK_REASON, PRODUCTION_BLOCK_REASON } from './simulation-mode';
 import { inheritedConnectorEnv, npmInstallEnv } from './connector-env';
-import { lockRefusal, placeLock, installedDiffersFromLock, installedRecord, readShippedLock } from './connector-install';
+import { lockRefusal, placeLock, installedDiffersFromLock, installedRecord, treeDiffersFromLock } from './connector-install';
 import { activeTreeRoot, newTree, switchTo, removeOldTrees } from './connector-tree';
 import { customConnectorsAllowed } from './registry-check';
 import { withSourceLink } from './request-context';
@@ -95,32 +95,6 @@ export function withInstallLock<T>(task: () => Promise<T>): Promise<T> {
   installLock = run.then(() => undefined, () => undefined);
   return run;
 }
-/**
- * The first package of `npmPackage`'s closure (itself and everything it loads, resolved in the shipped lock and in the
- * tree's record) whose installed version or hash is not the shipped lock's, as a short reason; or null when they agree.
- * No record in the tree counts as a difference. A package the lock marks optional or peer may be absent (npm leaves out
- * another platform's binaries).
- */
-export function closureDiffersFromLock(root: string, npmPackage: string, lockDir?: string): string | null {
-  const shipped = readShippedLock(lockDir);
-  // Unreadable lock: nothing to compare with. The callers have just read it (lockRefusal), and an install from it would fail anyway.
-  if (shipped === null) return null;
-  const record = installedRecord(root);
-  if (record === null) return 'npm left no record of what it installed';
-  const rootKey = `node_modules/${npmPackage}`;
-  const keys = new Set([...dependencyClosure({ packages: shipped }, rootKey), ...dependencyClosure({ packages: record }, rootKey)]);
-  for (const key of [...keys].sort()) {
-    const want = shipped[key]; const got = record[key];
-    if (!want) return `${key} ${got?.version ?? '(no version)'} is installed but not in the shipped lock`;
-    if (!got) {
-      if (want.optional || want.peer) continue;
-      return `${key} ${want.version ?? '(no version)'} is not installed`;
-    }
-    if (want.version !== got.version || want.integrity !== got.integrity) return `${key} is ${got.version ?? '(no version)'}, the shipped lock holds ${want.version ?? '(no version)'}`;
-  }
-  return null;
-}
-
 /**
  * The first package that `npmPackage` loads (itself included) whose recorded version or hash differs between two trees,
  * as "<lock key> <old> → <new>", or null. Read from npm's record in each tree; no record in either counts as a change.
@@ -696,7 +670,18 @@ export class IntegrationManager {
         // still see it as the wrong version), which is the fail-closed half of
         // this: wrong-version-but-intact beats neither-version-at-all.
         const cleanFirst = !this.isUsableInstall(npmPackage);
-        await this.installNow(npmPackage, pinnedVersion, cleanFirst);
+        if (outdated === null) { await this.installNow(npmPackage, pinnedVersion, cleanFirst); return; }
+        // The connector itself is at the pin; only packages in the tree differ from the lock. While the shipped-file check
+        // only reports (ENFORCE_SHIPPED_FILE_CHECK), a failed reinstall (no network after an update) must not stop a
+        // connector that ran before the update: it starts from the tree in use, and the next start tries again. Enforced, the
+        // failure stops the start, as a failed version update does.
+        try { await this.installNow(npmPackage, pinnedVersion, cleanFirst); } catch (err) {
+          if (ENFORCE_SHIPPED_FILE_CHECK) throw err; // enforced: the old tree would be refused anyway
+          console.error(
+            `[IntegrationManager] ${npmPackage} ${pinnedVersion}: reinstalling from the lock failed, starting from the installed tree: ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
       });
     }
 
@@ -716,8 +701,8 @@ export class IntegrationManager {
    *
    * The pinned version is not all a connector is: the shipped lock also fixes the version and hash of every package it
    * loads, and a gateway update can change those alone (a patched dependency, connector version unchanged). npm's record
-   * in the tree says what was installed there; `closureDiffersFromLock` compares it with the lock this gateway ships now,
-   * for this connector and what it loads. `installNow` accepts a fresh tree only when the same comparison passes, so a tree
+   * in the tree says what was installed there; `treeDiffersFromLock` compares it with the lock this gateway ships now
+   * (the whole tree: an install from the lock installs all of it). `installNow` accepts a fresh tree only when the same comparison passes, so a tree
    * it installed never counts as outdated again (no reinstall at every start). Nothing is hashed: two JSON files are read.
    *
    * Only when the shipped lock vouches for the pin: otherwise the install could not come from the lock at all, and the
@@ -725,7 +710,7 @@ export class IntegrationManager {
    */
   private treeOutdatedReason(npmPackage: string, pinnedVersion: string): string | null {
     if (lockRefusal(npmPackage, pinnedVersion) !== null) return null;
-    return closureDiffersFromLock(treeRoot(), npmPackage);
+    return treeDiffersFromLock(treeRoot());
   }
 
   /**
@@ -842,7 +827,7 @@ export class IntegrationManager {
 
     if (tree) {
       // The same comparison the next start makes (treeOutdatedReason): a tree accepted here is never reinstalled for it.
-      const diff = installedDiffersFromLock(tree.root) ?? closureDiffersFromLock(tree.root, npmPackage);
+      const diff = installedDiffersFromLock(tree.root) ?? treeDiffersFromLock(tree.root);
       if (diff) { this.discardTree(tree.root); throw new Error(`Installed ${spec} but the result does not match the shipped lockfile: ${diff}.`); }
     }
     if (!this.isUsableInstall(npmPackage, installRoot)) {

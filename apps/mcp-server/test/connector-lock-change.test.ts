@@ -8,8 +8,10 @@
  * loads "@example/dep" too) and a fake npm that installs exactly the lock and writes npm's record of it: only the registry
  * is replaced, the decision is the gateway's own code.
  *
- *  - a connector whose closure in the lock changed is reinstalled at its start; one whose closure did not is not;
+ *  - the first connector that starts after the lock changed reinstalls the whole tree from it (an install from the lock
+ *    installs all of it); the others start from that tree without another install;
  *  - a second start does not install again;
+ *  - a reinstall that fails (no network) starts the connector from the tree in use while the shipped-file check only reports;
  *  - a running connector whose closure changed in a new tree is restarted from it; one whose closure did not keeps its process.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -84,35 +86,49 @@ describe('a change in the shipped lock below a connector reaches installs that a
     expect(im.isRunning('alpha') && im.isRunning('beta')).toBe(true);
   }, 60_000);
 
-  it('the gateway now ships dep 2.0.0 (alpha still 1.0.0): beta starts without an install, alpha is reinstalled once', async () => {
+  it('no network after an update to dep 2.0.0: the reinstall fails, the connector still starts from the tree in use', async () => {
     await im.shutdown();
     shipLock('2.0.0');
+    writeFileSync(join(work, 'fake-npm-control.json'), JSON.stringify({ log: npmLog, fail: true }));
+    try {
+      await im.startIntegration(cfg('alpha', '@example/alpha-mcp'));
+      expect(im.isRunning('alpha')).toBe(true);
+      expect(installedDep()).toBe('1.0.0');
+    } finally {
+      writeFileSync(join(work, 'fake-npm-control.json'), JSON.stringify({ log: npmLog }));
+    }
+    await im.shutdown();
+  }, 60_000);
+
+  it('the gateway ships dep 2.0.0 (alpha still 1.0.0): the first start reinstalls the tree once, then nothing more', async () => {
+    const before = installs();
     await im.startIntegration(cfg('beta', '@example/beta-mcp'));
-    expect(installs()).toBe(1); // beta does not load dep: nothing of it changed
-    await im.startIntegration(cfg('alpha', '@example/alpha-mcp'));
-    expect(installs()).toBe(2);
+    expect(installs()).toBe(before + 1);
     expect(installedDep()).toBe('2.0.0');
-    expect(im.isRunning('alpha')).toBe(true);
+    await im.startIntegration(cfg('alpha', '@example/alpha-mcp'));
+    expect(installs()).toBe(before + 1);
+    expect(im.isRunning('alpha') && im.isRunning('beta')).toBe(true);
 
     // Every later start: the tree is the lock, nothing is installed again.
     await im.stopIntegration('alpha');
     await im.startIntegration(cfg('alpha', '@example/alpha-mcp'));
     await im.startIntegration(cfg('gamma', '@example/gamma-mcp'));
-    expect(installs()).toBe(2);
+    expect(installs()).toBe(before + 1);
   }, 60_000);
 
   it('a new tree restarts the running connector whose closure changed, and leaves the other running', async () => {
     const alphaBefore = transportOf('alpha'); const betaBefore = transportOf('beta');
     expect(alphaBefore && betaBefore).toBeTruthy();
     await im.stopIntegration('gamma');
+    const before = installs();
     shipLock('3.0.0');
     await im.startIntegration(cfg('gamma', '@example/gamma-mcp'));
-    expect(installs()).toBe(3);
+    expect(installs()).toBe(before + 1);
     expect(installedDep()).toBe('3.0.0');
     for (let i = 0; i < 100 && (transportOf('alpha') === alphaBefore || !im.isRunning('alpha')); i++) await new Promise((r) => setTimeout(r, 100));
     expect(transportOf('alpha')).not.toBe(alphaBefore);
     expect(transportOf('beta')).toBe(betaBefore);
     expect(im.isRunning('alpha') && im.isRunning('beta') && im.isRunning('gamma')).toBe(true);
-    expect(installs()).toBe(3); // the restart did not install again
+    expect(installs()).toBe(before + 1); // the restart did not install again
   }, 60_000);
 });
