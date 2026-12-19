@@ -2931,7 +2931,7 @@ function shortProfile(profileId: string): string {
  * - [Suveren: charge — charge, amount checked; works only under a charge mandate, check list-authorizations]
  */
 export function buildProxiedToolDescription(tool: DiscoveredTool, extra?: string): string {
-  // The connector's own words: invisible characters out, a spoofed "[Suveren" opening escaped, cut at 4,096 characters.
+  // The connector's own words: invisible characters out, a spoofed "[Suveren" opening escaped, cut at 8,192 characters.
   const description = sanitizeDescription(tool.description);
   if (!tool.gating || !tool.gating.profile) {
     return `[Suveren: no gating config] ${description}`;
