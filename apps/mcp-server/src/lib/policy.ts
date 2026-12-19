@@ -642,6 +642,9 @@ export function sddlLetsOthersWrite(sddl: string): boolean {
     if (sid === undefined || rest.length > 0) return true;
     if (/^(D|OD)$/i.test(type)) continue;
     if ((flags.match(/../g) ?? []).some((f) => f.toUpperCase() === 'IO')) continue;
+    // LA as a writer only, never as an owner (policyFileOwnerIsTrusted): a file the built-in Administrator owns is still refused.
+    // Only the alias: Get-Acl prints LA for this computer's own account; a written-out SID ending in -500 is another computer's
+    // or the domain's, whose rights here come through a group IT can change.
     if (POLICY_FILE_OWNERS.has(sid.toUpperCase()) || sid.toUpperCase() === 'LA') continue;
     if (sddlRightsMask(rights) & WRITE_BITS) return true;
   }
@@ -650,7 +653,7 @@ export function sddlLetsOthersWrite(sddl: string): boolean {
 
 let judgeByAccessList = false;
 /**
- * `check-manifest --as-it` only, never the gateway: judge the Windows policy file by its access list (sddlLetsOthersWrite)
+ * `check-manifest --as-it` and `--fingerprints` only (the command and the CLI wrapper running it), never the gateway: judge the Windows policy file by its access list (sddlLetsOthersWrite)
  * instead of by real write attempts. IT runs that command as an administrator, who can write the file, so the attempts would
  * refuse every policy file. The owner checks, the link check and the read-check-read stay the same. macOS and Linux are not
  * affected: root is judged by owner and mode there already.

@@ -393,6 +393,7 @@ describe.each(readers)('%s: the policy file on Windows', (_name, m) => {
       'O:BAG:SYD:P(A;;FA;;;BA)(A;;0x2;;;BU)', // write data / add a file only
       'O:BAG:SYD:P(A;;FA;;;BA)(A;;0x4;;;BU)', // append / add a subfolder only
       'O:BAG:SYD:P(A;OICI;FA;;;CO)', // creator owner that applies to the object itself
+      'O:BAG:SYD:P(A;;FA;;;BA)(A;;FA;;;S-1-5-21-111-222-333-500)', // another computer's or the domain's Administrator: not LA
       'O:BAG:SYD:P(OA;;FA;;;BU)', // any allow type counts
       // what it cannot read is "can change"
       'O:BAG:SYD:NO_ACCESS_CONTROL',
