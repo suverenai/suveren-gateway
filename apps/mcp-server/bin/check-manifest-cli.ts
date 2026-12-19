@@ -17,7 +17,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { loadProfiles } from '../src/lib/profile-loader';
 import { declaredManifestVersion, getAllManifests, loadManifests } from '../src/lib/manifest-loader';
 import { checkCompanyConnector, isWritableReason, loadCompanyConnectorsFrom, rootFolderReason, trustNote, type CompanyLoadResult } from '../src/lib/company-connectors';
-import { readPolicy, type ConnectorFingerprintsPolicy } from '../src/lib/policy';
+import { judgePolicyFileByAccessList, readPolicy, type ConnectorFingerprintsPolicy } from '../src/lib/policy';
 import { fingerprintFolder, policyValueFor } from '../src/lib/program-fingerprint';
 import * as T from '../src/lib/connector-fingerprint-texts';
 
@@ -74,7 +74,14 @@ export async function runCheckManifestCli(args: string[], opts: CheckManifestOpt
   const printFingerprints = args.includes('--fingerprints');
   const positional = args.filter((a) => !a.startsWith('-'));
   if (positional.length > 1 || args.length !== positional.length + (asIt ? 1 : 0) + (manifestOnly ? 1 : 0) + (printFingerprints ? 1 : 0) || (printFingerprints && (asIt || manifestOnly))) { out(HELP); return 2; }
+  // IT runs --as-it and --fingerprints as an administrator, who can write IT's policy file: on Windows the file is then judged by
+  // its access list, not by write attempts (see judgePolicyFileByAccessList). Only for this run: the policy is read again afterwards.
+  judgePolicyFileByAccessList(asIt || printFingerprints);
+  try { return await checkManifest(positional, asIt, manifestOnly, printFingerprints, opts, out); }
+  finally { judgePolicyFileByAccessList(false); }
+}
 
+async function checkManifest(positional: string[], asIt: boolean, manifestOnly: boolean, printFingerprints: boolean, opts: CheckManifestOptions, out: (l: string) => void): Promise<number> {
   let target = positional[0];
   if (!target) {
     try { target = readPolicy().policy.connectorsDir ?? ''; } catch (e) { out(`The IT policy cannot be read: ${(e as Error).message}`); return 2; }
