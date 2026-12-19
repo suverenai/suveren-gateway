@@ -68,3 +68,23 @@ export function installedDiffersFromLock(installDir: string, lockDir: string = c
   }
   return null;
 }
+
+export interface RecordEntry {
+  version?: string;
+  integrity?: string;
+  optional?: boolean;
+  peer?: boolean;
+  dependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+}
+
+/** npm's record of what is installed in a tree (`node_modules/.package-lock.json`), or null when there is none or it cannot be read. */
+export function installedRecord(treeRoot: string): Record<string, RecordEntry> | null {
+  try { return readJson<{ packages?: Record<string, RecordEntry> }>(join(treeRoot, 'node_modules', '.package-lock.json')).packages ?? {}; } catch { return null; }
+}
+
+/** The shipped lock's packages, or null when it is missing or cannot be read. */
+export function readShippedLock(lockDir: string = connectorLockDir()): Record<string, RecordEntry> | null {
+  try { return readJson<{ packages?: Record<string, RecordEntry> }>(join(lockDir, 'package-lock.json')).packages ?? {}; } catch { return null; }
+}

@@ -35,6 +35,11 @@ function preInstall(pkg: string, version: string) {
   writeFileSync(join(dir, 'index.js'), '// old tree file\n');
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: pkg, version, bin: { [pkg.split('/').pop()!]: 'index.js' }, main: 'index.js' }));
   writeFileSync(join(bin, pkg.split('/').pop()!), '#!/usr/bin/env node\n');
+  // npm's record of what it installed, as every npm install writes it.
+  const recordPath = join(integrations, 'node_modules', '.package-lock.json');
+  const record = existsSync(recordPath) ? JSON.parse(readFileSync(recordPath, 'utf8')) as { packages: Record<string, unknown> } : { packages: {} };
+  record.packages[`node_modules/${pkg}`] = lockEntry(version);
+  writeFileSync(recordPath, JSON.stringify(record));
 }
 const cfg = (id: string, pkg: string) => ({ id, name: id, command: process.execPath, args: [SERVER_FIXTURE], envKeys: {}, profile: null, npmPackage: pkg, enabled: true });
 const lockEntry = (version: string) => ({ version, integrity: 'sha512-fixture' });
