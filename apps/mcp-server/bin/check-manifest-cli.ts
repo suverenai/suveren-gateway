@@ -81,10 +81,10 @@ export async function runCheckManifestCli(args: string[], opts: CheckManifestOpt
   try {
     // IT's two commands stop (exit 2) when IT's policy file does not count as IT's, also with a folder given: the policy reader has
     // said why on stderr (the WARNING). Never "ok" against a policy whose ConnectorsDir and ConnectorFingerprints were dropped.
-    // A policy that cannot be read at all is reported where checkManifest reads it.
+    // A policy that cannot be read at all stops them too (a person who can change the file can also make it unreadable).
     if (asIt || printFingerprints) {
-      let untrusted = false;
-      try { untrusted = readPolicy().policyFileUntrusted !== undefined; } catch { /* reported below */ }
+      let untrusted: boolean;
+      try { untrusted = readPolicy().policyFileUntrusted !== undefined; } catch (e) { out(`The IT policy cannot be read: ${(e as Error).message}`); return 2; }
       if (untrusted) return 2;
     }
     return await checkManifest(positional, asIt, manifestOnly, printFingerprints, opts, out);

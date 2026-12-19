@@ -145,6 +145,26 @@ describe('IT\'s commands stop when IT\'s policy file does not count as IT\'s', (
     expect((await run(['--as-it'])).code).toBe(2);
   });
 
+  it('a policy that cannot be read stops --as-it and --fingerprints with a folder given too (exit 2, says why)', async () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const { root } = folderWith(['acme-notes']);
+    untrustedItPolicy({ ConnectorsDir: root, AsUrl: 'not a url' });
+    for (const args of [['--as-it', root], ['--fingerprints', root]]) {
+      _resetPolicyCacheForTests();
+      const r = await run(args);
+      expect(r.code, args.join(' ')).toBe(2);
+      expect(r.text).toMatch(/^The IT policy cannot be read: /);
+      expect(r.text).not.toContain('acme-notes=');
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'check-fp-policy-'));
+    roots.push(dir);
+    writeFileSync(join(dir, 'policy.json'), '{ not json');
+    _setSystemPolicyLocationsForTests({ file: join(dir, 'policy.json') });
+    _setPolicyFileTrustForTests(() => null, { anyPlatform: true });
+    _resetPolicyCacheForTests();
+    expect((await run(['--fingerprints', root])).code).toBe(2);
+  });
+
   it('--fingerprints with a folder given: exit 2, no value printed', async () => {
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const { root } = folderWith(['acme-notes']);
