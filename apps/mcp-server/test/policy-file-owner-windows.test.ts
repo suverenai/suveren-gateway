@@ -4,13 +4,15 @@
  * GitHub's Windows runner user is an administrator, so the test sets the owner itself with icacls and takes the right to
  * write away from its own user with a deny entry (an administrator can write anything that is not denied).
  */
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import * as mcpServer from '../src/lib/policy';
 import * as controlPlane from '../../control-plane/src/lib/policy';
+import { runCheckManifestCli } from '../bin/check-manifest-cli';
+import { _checkParentsForTests, _setOwnerCheckForTests } from '../src/lib/company-connectors';
 // @ts-expect-error plain-ESM reader with its own type file
 import * as cli from '../../../bundle/lib/policy.mjs';
 
@@ -22,6 +24,9 @@ const PS_TIMEOUT = 120_000;
 const dirs: string[] = [];
 afterEach(() => {
   vi.restoreAllMocks();
+  for (const [, m] of readers) m.judgePolicyFileByAccessList(false);
+  mcpServer._setSystemPolicyLocationsForTests(null);
+  mcpServer._resetPolicyCacheForTests();
   for (const d of dirs.splice(0)) {
     spawnSync('icacls', [d, '/reset', '/t', '/c', '/q']);
     rmSync(d, { recursive: true, force: true });
@@ -59,6 +64,28 @@ function policyFile(owner: string, closed: boolean): { dir: string; file: string
   return { dir, file };
 }
 
+/**
+ * A policy file locked the way it-settings-guide.md says: its folder's inherited rights removed, SYSTEM and Administrators full
+ * control, Users read and run; both owned by Administrators. This administrator can still write it (nothing is denied).
+ * `extra` adds one more grant on the file (an icacls grant such as `*S-1-5-32-545:(M)`).
+ */
+function lockedAsGuideSays(extra?: string): { dir: string; file: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'policy-acl-win-'));
+  dirs.push(dir);
+  const sub = join(dir, 'Suveren');
+  mkdirSync(sub);
+  const connectors = join(dir, 'connectors');
+  mkdirSync(connectors);
+  const file = join(sub, 'gateway-policy.json');
+  writeFileSync(file, JSON.stringify({ Team: 't1', ConnectorsDir: connectors }));
+  for (const p of [sub, file]) {
+    icacls(p, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', `${ADMINISTRATORS}:(OI)(CI)F`, '*S-1-5-32-545:(OI)(CI)RX');
+    icacls(p, '/setowner', ADMINISTRATORS);
+  }
+  if (extra) icacls(file, '/grant', extra);
+  return { dir, file };
+}
+
 describe.each(readers)('%s: the real Windows owner check', (_name, m) => {
   it.skipIf(!WINDOWS)('a file and folder owned by Administrators that this user cannot change are IT\'s', () => {
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
@@ -86,5 +113,55 @@ describe.each(readers)('%s: the real Windows owner check', (_name, m) => {
     const { file } = policyFile(ADMINISTRATORS, false);
     const read = m._readSystemPolicyFileForTests(file);
     expect(read.untrustedReason).toMatch(/can change the file|can create files/);
+  }, PS_TIMEOUT);
+
+  it.skipIf(!WINDOWS)('check-manifest --as-it (judged by the access list): a file locked as the guide says is IT\'s, though this administrator can write it', () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const { file } = lockedAsGuideSays();
+    expect(m._readSystemPolicyFileForTests(file).untrustedReason).toMatch(/can change the file/); // the gateway's judgement as this administrator
+    m.judgePolicyFileByAccessList(true);
+    expect(m._readSystemPolicyFileForTests(file).untrustedReason).toBeUndefined();
+  }, PS_TIMEOUT);
+
+  it.skipIf(!WINDOWS)('check-manifest --as-it: a file that Users may change, or that this user owns, is still not IT\'s', () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    m.judgePolicyFileByAccessList(true);
+    expect(m._readSystemPolicyFileForTests(lockedAsGuideSays('*S-1-5-32-545:(M)').file).untrustedReason).toMatch(/the user running the gateway can change the file/);
+    const own = policyFile(mySid(), true);
+    expect(m._readSystemPolicyFileForTests(own.file).untrustedReason).toMatch(/not owned by Administrators or SYSTEM/);
+  }, PS_TIMEOUT);
+});
+
+describe('check-manifest --as-it on Windows with IT\'s policy file (the real check, run by an administrator)', () => {
+  // The connectors folder is a temp folder: who owns it is not what this is about (company-connectors.test.ts is). The POLICY
+  // file's check is the real one.
+  beforeEach(() => { _checkParentsForTests(false); _setOwnerCheckForTests((paths) => new Map(paths.map((p) => [p, true] as const))); });
+  afterEach(() => { _setOwnerCheckForTests(null); _checkParentsForTests(true); });
+  async function run(args: string[]): Promise<{ code: number; text: string }> {
+    const lines: string[] = [];
+    const code = await runCheckManifestCli(args, { out: (l) => lines.push(l) });
+    return { code, text: lines.join('\n') };
+  }
+
+  it.skipIf(!WINDOWS)('finds the ConnectorsDir in a file locked as the guide says; plain check-manifest as this administrator does not', async () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const { file } = lockedAsGuideSays();
+    mcpServer._setSystemPolicyLocationsForTests({ file });
+    const asIt = await run(['--as-it']);
+    expect(asIt.text).not.toContain('no IT policy names a ConnectorsDir');
+    expect(asIt.text).toContain('Nothing to check: no connector folders were found.');
+    mcpServer._resetPolicyCacheForTests();
+    const plain = await run([]);
+    expect(plain.text).toContain('No folder given, and no IT policy names a ConnectorsDir.');
+    expect(plain.code).toBe(2);
+  }, PS_TIMEOUT);
+
+  it.skipIf(!WINDOWS)('refuses a file Users may change, also with --as-it', async () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const { file } = lockedAsGuideSays('*S-1-5-32-545:(M)');
+    mcpServer._setSystemPolicyLocationsForTests({ file });
+    const asIt = await run(['--as-it']);
+    expect(asIt.text).toContain('No folder given, and no IT policy names a ConnectorsDir.');
+    expect(asIt.code).toBe(2);
   }, PS_TIMEOUT);
 });

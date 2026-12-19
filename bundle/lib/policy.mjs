@@ -558,11 +558,66 @@ export function policyFileOwnerIsTrusted(sddl) {
   return owner !== undefined && owner !== '' && POLICY_FILE_OWNERS.has(owner.toUpperCase());
 }
 
+/** The access bits that change a file or folder: write or append data (add a file or a subfolder), write extended attributes,
+ *  delete a child, write attributes, delete, change the rights, take ownership; and the generic or maximum rights that include
+ *  them. */
+const WRITE_BITS = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x10000 | 0x40000 | 0x80000 | 0x02000000 | 0x10000000 | 0x40000000;
+/** SDDL access-right letters as their bits (a letter stands for the same bit on a file, whatever the letter's own name says). */
+const SDDL_RIGHTS = {
+  GA: 0x10000000, GR: 0x80000000, GW: 0x40000000, GX: 0x20000000, RC: 0x20000, SD: 0x10000, WD: 0x40000, WO: 0x80000,
+  CC: 0x1, DC: 0x2, LC: 0x4, SW: 0x8, RP: 0x10, WP: 0x20, DT: 0x40, LO: 0x80, CR: 0x100,
+  FA: 0x1f01ff, FR: 0x120089, FW: 0x120116, FX: 0x1200a0, KA: 0xf003f, KR: 0x20019, KW: 0x20006, KX: 0x20019,
+};
+
+function sddlRightsMask(rights) {
+  if (/^0x[0-9a-f]+$/i.test(rights)) return Number.parseInt(rights.slice(2), 16);
+  if (rights === '' || rights.length % 2 !== 0) return 0xffffffff;
+  let mask = 0;
+  for (let k = 0; k < rights.length; k += 2) {
+    const bit = SDDL_RIGHTS[rights.slice(k, k + 2).toUpperCase()];
+    if (bit === undefined) return 0xffffffff;
+    mask |= bit;
+  }
+  return mask;
+}
+
+/**
+ * Whether the access list in an SDDL string (`O:BAG:SYD:PAI(A;;FA;;;SY)(A;;0x1200a9;;;BU)`) lets anyone but Administrators,
+ * SYSTEM or TrustedInstaller change the file or folder: an allow entry with a write bit (WRITE_BITS) for any other account or
+ * group, Users and Everyone included. It reads the list instead of trying to write, so it gives the same answer whoever asks;
+ * `check-manifest --as-it` uses it, because an administrator can write the file. Deny entries are not counted (the answer can
+ * only be stricter than the system's) and entries only for objects created inside (IO) do not apply here. A list it cannot
+ * read (none at all, a NULL list, a conditional entry, an unknown right) counts as "can change": it fails closed.
+ */
+export function sddlLetsOthersWrite(sddl) {
+  const m = /^O:(?:S-1-[0-9-]+|[A-Z]{2})(?:G:(?:S-1-[0-9-]+|[A-Z]{2}))?D:((?:P|AI|AR)*)((?:\([^()]*\))*)(?:S:.*)?$/i.exec(sddl.trim());
+  if (!m) return true;
+  for (const ace of m[2].slice(1, -1).split(')(').filter(Boolean)) {
+    const [type, flags, rights, , , sid, ...rest] = ace.split(';');
+    if (sid === undefined || rest.length > 0) return true;
+    if (/^(D|OD)$/i.test(type)) continue;
+    if ((flags.match(/../g) ?? []).some((f) => f.toUpperCase() === 'IO')) continue;
+    if (POLICY_FILE_OWNERS.has(sid.toUpperCase())) continue;
+    if (sddlRightsMask(rights) & WRITE_BITS) return true;
+  }
+  return false;
+}
+
+let judgeByAccessList = false;
+/**
+ * `check-manifest --as-it` only, never the gateway: judge the Windows policy file by its access list (sddlLetsOthersWrite)
+ * instead of by real write attempts. IT runs that command as an administrator, who can write the file, so the attempts would
+ * refuse every policy file. The owner checks, the link check and the read-check-read stay the same. macOS and Linux are not
+ * affected: root is judged by owner and mode there already.
+ */
+export function judgePolicyFileByAccessList(on) { if (judgeByAccessList !== on) { judgeByAccessList = on; cached = null; } }
+
 /**
  * Windows only. Why the policy file under ProgramData cannot count as IT's, or null when it can. A standard user can create
  * files in ProgramData, so the file counts only if it AND its folder are owned by Administrators, SYSTEM or TrustedInstaller
  * (the owner read from the security descriptor by PowerShell, as company-connectors.ts does), and this user cannot change
- * either: real attempts to open the file for writing and to create a file in its folder. Throws when the owner cannot be read
+ * either: real attempts to open the file for writing and to create a file in its folder (with judgePolicyFileByAccessList on,
+ * the access lists of both instead, see sddlLetsOthersWrite). Throws when the owner cannot be read
  * (the caller then treats the file as unprotected). Not verified on a managed Windows laptop.
  */
 function windowsPolicyFileUntrustedReason(path) {
@@ -582,6 +637,11 @@ function windowsPolicyFileUntrustedReason(path) {
   }
   if (!policyFileOwnerIsTrusted(lines[0])) return 'the file is not owned by Administrators or SYSTEM, so a person using this computer could have made it';
   if (!policyFileOwnerIsTrusted(lines[1])) return `its folder ${dir} is not owned by Administrators or SYSTEM`;
+  if (judgeByAccessList) {
+    if (sddlLetsOthersWrite(lines[0])) return 'the user running the gateway can change the file';
+    if (sddlLetsOthersWrite(lines[1])) return `the user running the gateway can create files in ${dir}`;
+    return null;
+  }
   if (canOpenForWriteSync(path)) return 'the user running the gateway can change the file';
   if (canCreateInSync(dir, '\\')) return `the user running the gateway can create files in ${dir}`;
   return null;
