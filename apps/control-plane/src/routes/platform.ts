@@ -223,7 +223,8 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
   };
 
   router.post('/platform/enable', sameOrigin, withSession, (req, res) => withPassword(req, res, async (password) => {
-    const r = await vault.enablePlatformUnlock(password);
+    // Only a WRONG password counts on the shared limiter: once it is verified, a touch that does not happen (cancelled, timed out) is forgiven.
+    const r = await vault.enablePlatformUnlock(password, () => passwordLimiter.succeed());
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, backend: r.backend, policy: r.policy });
   }));

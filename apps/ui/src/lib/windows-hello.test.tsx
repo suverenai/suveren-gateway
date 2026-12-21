@@ -14,6 +14,11 @@ import { spClient } from './sp-client';
 import { fakeClient } from './device-test-kit';
 import { UnlockDriver } from './unlock-driver';
 import { GivePasswordFooter } from '../components/device/GivePasswordFooter';
+import { TouchNotOnYet } from '../components/device/TouchNotOnYet';
+
+vi.mock('../components/TopNav', () => ({ TopNav: () => null }));
+vi.mock('../components/UpdateBanner', () => ({ UpdateBanner: () => null }));
+vi.mock('../components/SimulationBanner', () => ({ SimulationBanner: () => null }));
 
 const noop = () => {};
 const realFetch = globalThis.fetch;
@@ -108,5 +113,18 @@ describe('Windows Hello in place of the typed password', () => {
       expect(b.withPlatform).toBe(true);
       expect(b).not.toHaveProperty('password');
     }
+  });
+});
+
+describe('the set-up screen when the touch did not turn it on (DEC-92)', () => {
+  const screenText = () => renderToStaticMarkup(<TouchNotOnYet password="p" reason={{ code: 'cancelled' }} onContinue={noop} />).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  it('says Touch ID on a Mac and Windows Hello on a Windows gateway, with the platform\'s own refusal words', () => {
+    expect(screenText()).toContain('Touch ID is not on yet. Try again or turn it on later in Settings.');
+    expect(screenText()).toContain(textForCode('cancelled', { screen: 'unlock' }));
+    setHelperPlatform('windows');
+    const t = screenText();
+    expect(t).toContain('Windows Hello is not on yet. Try again or turn it on later in Settings.');
+    expect(t).toContain('Cancelled. Use Windows Hello again, or type your password.');
+    expect(t).not.toContain('Touch ID');
   });
 });
