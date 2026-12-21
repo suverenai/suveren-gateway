@@ -117,14 +117,19 @@ describe('Windows Hello in place of the typed password', () => {
 });
 
 describe('the set-up screen when the touch did not turn it on (DEC-92)', () => {
-  const screenText = () => renderToStaticMarkup(<TouchNotOnYet password="p" reason={{ code: 'cancelled' }} onContinue={noop} />).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  it('says Touch ID on a Mac and Windows Hello on a Windows gateway, with the platform\'s own refusal words', () => {
-    expect(screenText()).toContain('Touch ID is not on yet. Try again or turn it on later in Settings.');
-    expect(screenText()).toContain(textForCode('cancelled', { screen: 'unlock' }));
+  const screenText = (code: string, extra: { retryAfterSeconds?: number } = {}) => renderToStaticMarkup(<TouchNotOnYet password="p" reason={{ code, ...extra }} onContinue={noop} />).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  it('says Touch ID on a Mac and Windows Hello on a Windows gateway, in the sentence, the reasons and the no-retry line', () => {
+    expect(screenText('cancelled')).toContain('Touch ID is not on yet. Try again or turn it on later in Settings.');
+    expect(screenText('cancelled')).toContain('You cancelled the touch.');
+    expect(screenText('helper_unavailable')).toContain('Touch ID is not on yet. Turn it on later in Settings.');
+    expect(screenText('helper_unavailable')).toContain('Touch ID is not available right now.');
+    expect(screenText('helper_failed')).toContain('Touch ID could not be turned on right now.');
     setHelperPlatform('windows');
-    const t = screenText();
-    expect(t).toContain('Windows Hello is not on yet. Try again or turn it on later in Settings.');
-    expect(t).toContain('Cancelled. Use Windows Hello again, or type your password.');
-    expect(t).not.toContain('Touch ID');
+    expect(screenText('cancelled')).toContain('Windows Hello is not on yet. Try again or turn it on later in Settings.');
+    expect(screenText('cancelled')).toContain('You cancelled the touch.');
+    expect(screenText('helper_unavailable')).toContain('Windows Hello is not on yet. Turn it on later in Settings.');
+    expect(screenText('no_biometry')).toContain('Windows Hello is not available right now.');
+    expect(screenText('wrap_mismatch')).toContain('Windows Hello could not be turned on right now.');
+    for (const code of ['cancelled', 'helper_unavailable', 'helper_failed']) expect(screenText(code), code).not.toContain('Touch ID');
   });
 });

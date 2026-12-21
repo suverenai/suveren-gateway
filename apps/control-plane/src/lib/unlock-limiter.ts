@@ -46,6 +46,19 @@ export class UnlockLimiter {
     return { allowed: true };
   }
 
+  /**
+   * The attempt `begin()` just counted never reached a password check (the request was refused first: a step already
+   * running, a re-key unfinished, ...): take that one attempt back. Earlier failures stand, so it can never be used to
+   * reset the count, and it opens no way to guess (nothing was compared).
+   */
+  forgive(): void {
+    if (this.failures === 0) return;
+    this.failures--;
+    this.blockedUntil = this.failures >= FREE_ATTEMPTS
+      ? this.lastFailureAt + Math.min(BASE_LOCKOUT_MS * 2 ** (this.failures - FREE_ATTEMPTS), MAX_LOCKOUT_MS)
+      : 0;
+  }
+
   /** The password was right. */
   succeed(): void {
     this.failures = 0;

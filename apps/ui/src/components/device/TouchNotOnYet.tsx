@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { T, DRAFT, textForCode } from '../../lib/device-texts';
+import { useEffect, useState } from 'react';
+import { T, DRAFT, touchScreenReason } from '../../lib/device-texts';
 import { deviceClient } from '../../lib/device-client';
 import { turnOnTouchUnlock, touchNeedsNotice, retryCanWork } from '../../lib/touch-unlock';
 import { DeviceScreen, Notice } from './DeviceScreen';
@@ -15,7 +15,15 @@ export interface TouchReason { code?: string; retryAfterSeconds?: number }
 export function TouchNotOnYet({ password, reason: first, onContinue }: { password: string; reason?: TouchReason; onContinue: () => void }) {
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState<TouchReason | undefined>(first);
-  const canRetry = retryCanWork(reason?.code);
+  // Too many tries names a wait: when it has passed, another try can work again.
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    setWaited(false);
+    if (reason?.code !== 'too_many_attempts' || !reason.retryAfterSeconds) return;
+    const id = window.setTimeout(() => setWaited(true), reason.retryAfterSeconds * 1000);
+    return () => window.clearTimeout(id);
+  }, [reason]);
+  const canRetry = retryCanWork(reason?.code) || waited;
   const retry = async () => {
     if (busy) return;
     setBusy(true);
@@ -28,10 +36,12 @@ export function TouchNotOnYet({ password, reason: first, onContinue }: { passwor
       {busy
         ? <Notice kind="info">{DRAFT.touchSetupWaiting}</Notice>
         : <>
-            <Notice kind="info"><span data-testid="touch-not-on-yet">{DRAFT.touchNotOnYet}
-              {canRetry && <>{' '}<button type="button" className="btn btn-secondary btn-sm" style={{ margin: '0 0.25rem' }} onClick={() => void retry()}>{DRAFT.tryAgain}</button>{' '}{DRAFT.touchOnLater}</>}
+            <Notice kind="info"><span data-testid="touch-not-on-yet">
+              {canRetry
+                ? <>{DRAFT.touchNotOnYet}{' '}<button type="button" className="btn btn-secondary btn-sm" style={{ margin: '0 0.25rem' }} onClick={() => void retry()}>{DRAFT.tryAgain}</button>{' '}{DRAFT.touchOnLater}</>
+                : DRAFT.touchNotOnYetLater}
             </span></Notice>
-            {reason?.code && <Notice kind="error">{textForCode(reason.code, { screen: 'unlock', retryAfterSeconds: reason.retryAfterSeconds })}</Notice>}
+            {reason?.code && !waited && <Notice kind="error">{touchScreenReason(reason.code, reason.retryAfterSeconds)}</Notice>}
           </>}
       <button type="button" className="btn btn-primary btn-full btn-lg" onClick={onContinue} disabled={busy}>{T.connectedContinue}</button>
     </DeviceScreen>

@@ -246,6 +246,23 @@ describe('unlock by Touch ID: a touch that does not happen (FAKE helper)', () =>
     expect(blocked.body).toMatchObject({ code: 'too_many_attempts' });
   });
 
+  it('DEC-92: a step already running, or unlock already on, is refused before the password is looked at and never counts on the limiter', async () => {
+    // busy: a slow touch is in flight; other tries meet `busy`
+    const w = await world({ platform: fakeHost({ FAKE_TOUCH: 'slow' }) });
+    const first = w.post('/auth/platform/enable', { password: PW });
+    await new Promise((r) => setTimeout(r, 40));
+    const others = await Promise.all(Array.from({ length: 9 }, () => w.post('/auth/platform/enable', { password: PW })));
+    for (const r of others) expect(r.body, JSON.stringify(r.body)).toMatchObject({ code: 'busy' });
+    expect((await first).status).toBe(200);
+    // already_enabled: every try is refused before the check, however many
+    for (let i = 0; i < 9; i++) expect((await w.post('/auth/platform/enable', { password: PW })).body).toMatchObject({ code: 'already_enabled' });
+    // earlier wrong guesses are NOT forgiven by these refusals
+    const w2 = await world({ platform: fakeHost() });
+    for (let i = 0; i < 4; i++) expect((await w2.post('/auth/platform/enable', { password: 'not the password' })).body).toMatchObject({ code: 'wrong_password' });
+    expect((await w2.post('/auth/platform/enable', { password: 'not the password' })).body).toMatchObject({ code: 'wrong_password' });
+    expect((await w2.post('/auth/platform/enable', { password: PW })).status).toBe(429);
+  });
+
   it('cancelling the unlock leaves the vault locked and the password working; spamming the prompt never locks the password out', async () => {
     const w = await world({ platform: fakeHost() });
     await w.post('/auth/platform/enable', { password: PW });

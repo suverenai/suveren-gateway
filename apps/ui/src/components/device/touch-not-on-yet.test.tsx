@@ -5,10 +5,10 @@
  * words are the owner-approved sentence; the reasons are the words Settings uses (textForCode).
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, cleanup, waitFor, fireEvent, act } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { AuthContext, type AuthContextValue } from '../../contexts/AuthContext';
-import { T, DRAFT, textForCode } from '../../lib/device-texts';
+import { T, DRAFT, textForCode, touchScreenReason } from '../../lib/device-texts';
 
 vi.hoisted(() => {
   const m = new Map<string, string>();
@@ -74,7 +74,7 @@ describe('the first-start page: the touch did not turn Touch ID on', () => {
     await fillAndSet();
     const msg = await screen.findByTestId('touch-not-on-yet');
     expect(msg.textContent).toBe(`${DRAFT.touchNotOnYet} ${DRAFT.tryAgain} ${DRAFT.touchOnLater}`);
-    expect(screen.getByText(textForCode('cancelled', { screen: 'unlock' }))).toBeTruthy();
+    expect(screen.getByText('You cancelled the touch.')).toBeTruthy();
     expect(screen.queryByTestId('device-setup')).toBeNull();
     expect(client.enablePlatform).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: DRAFT.tryAgain }));
@@ -109,7 +109,7 @@ describe('the first-start page: the touch did not turn Touch ID on', () => {
     }
   });
 
-  it('a retry whose capabilities call fails stays on the screen with the reason, and offers no Try again for a ended session', async () => {
+  it('a retry whose capabilities call fails stays on the screen with the reason, and offers no Try again for an ended session', async () => {
     client.platformCapabilities.mockResolvedValueOnce(caps()).mockResolvedValueOnce(fail('unauthorized'));
     client.enablePlatform.mockResolvedValue(fail('cancelled'));
     at(<StartPage />, '/start');
@@ -141,6 +141,42 @@ describe('the reasons', () => {
     render(<MemoryRouter><TouchNotOnYet password={PW} reason={{ code: 'too_many_attempts', retryAfterSeconds: 120 }} onContinue={() => {}} /></MemoryRouter>);
     expect(screen.getByText(textForCode('too_many_attempts', { retryAfterSeconds: 120 }))).toBeTruthy();
     expect(screen.queryByRole('button', { name: DRAFT.tryAgain })).toBeNull();
+    expect(screen.getByTestId('touch-not-on-yet').textContent).toBe('Touch ID is not on yet. Turn it on later in Settings.');
     expect(screen.getByRole('button', { name: T.connectedContinue })).toBeTruthy();
+  });
+
+  it('too many tries: Try again is offered again once the wait has passed', () => {
+    vi.useFakeTimers();
+    try {
+      render(<MemoryRouter><TouchNotOnYet password={PW} reason={{ code: 'too_many_attempts', retryAfterSeconds: 30 }} onContinue={() => {}} /></MemoryRouter>);
+      expect(screen.queryByRole('button', { name: DRAFT.tryAgain })).toBeNull();
+      act(() => { vi.advanceTimersByTime(29_000); });
+      expect(screen.queryByRole('button', { name: DRAFT.tryAgain })).toBeNull();
+      act(() => { vi.advanceTimersByTime(2_000); });
+      expect(screen.getByRole('button', { name: DRAFT.tryAgain })).toBeTruthy();
+      expect(screen.getByTestId('touch-not-on-yet').textContent).toBe(`${DRAFT.touchNotOnYet} ${DRAFT.tryAgain} ${DRAFT.touchOnLater}`);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('the approved reason texts, each in its box', () => {
+    const cases: Array<[string, string]> = [
+      ['cancelled', 'You cancelled the touch.'],
+      ['helper_unavailable', 'Touch ID is not available right now.'],
+      ['no_biometry', 'Touch ID is not available right now.'],
+      ['helper_failed', 'Touch ID could not be turned on right now.'],
+      ['wrap_mismatch', 'Touch ID could not be turned on right now.'],
+    ];
+    for (const [code, text] of cases) {
+      expect(touchScreenReason(code), code).toBe(text);
+      render(<MemoryRouter><TouchNotOnYet password={PW} reason={{ code }} onContinue={() => {}} /></MemoryRouter>);
+      expect(screen.getByText(text), code).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  it('any other code keeps the unlock screen\'s text for it', () => {
+    for (const code of ['interaction_required', 'not_recognised', 'biometry_locked', 'busy', 'rekey_pending', 'vault_changed', 'unauthorized', 'something_new']) {
+      expect(touchScreenReason(code), code).toBe(textForCode(code, { screen: 'unlock' }));
+    }
   });
 });
