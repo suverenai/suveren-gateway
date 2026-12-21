@@ -34,7 +34,7 @@ export function touchNeedsNotice(result: TouchUnlockResult): boolean {
 }
 
 /** Codes after which another try cannot work (the limiter, no helper, a session that ended): only Continue is offered. */
-const NO_RETRY = new Set(['too_many_attempts', 'rate_limited', 'helper_unavailable', 'no_helper', 'no_biometry', 'key_invalid',
+const NO_RETRY = new Set(['too_many_attempts', 'rate_limited', 'helper_unavailable', 'no_helper', 'no_biometry', 'key_invalid', 'check_invalid', 'hello_not_deterministic',
   'unauthorized', 'session_idle', 'session_expired', 'session_missing', 'session_invalid', 'locked', 'no_password', 'origin_refused', 'not_local']);
 export function retryCanWork(code: string | undefined): boolean {
   return !code || !NO_RETRY.has(code);
