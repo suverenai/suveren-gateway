@@ -577,10 +577,10 @@ describe('the start command', () => {
 
 describe('what the AI is told', () => {
   it('the fact and who fixes it, never the reason, and only plain ids', async () => {
-    const { root } = company('acme-notes', { npmPackage: '@acme/x', npmVersion: '1.0.0' });
+    const { root } = company('acme-pkg', { npmPackage: '@acme/x', npmVersion: '1.0.0' });
     mkdirSync(join(root, 'Not A Plain Id!'));
     const notice = unavailableCompanyConnectorsNotice(await check(root))!;
-    expect(notice).toBe("acme-notes is not available. The company's IT has to fix it; nothing the person can do here helps.");
+    expect(notice).toBe("acme-pkg is switched off by the company's IT. Tell the person that IT has to fix it. Neither the person nor you can change this.");
     expect(notice).not.toContain('npm');
     expect(notice).not.toContain('Plain');
   });
@@ -589,7 +589,7 @@ describe('what the AI is told', () => {
     expect(unavailableCompanyConnectorsNotice(null, [])).toBeNull();
     // IT's policy file was not trusted and named the connectors folder: the AI gets the one fact, no reason, no path.
     const fact = unavailableCompanyConnectorsNotice(null, ['ConnectorsDir'])!;
-    expect(fact).toBe("The company's own connectors are not available. The company's IT has to fix that; nothing the person can do here helps.");
+    expect(fact).toBe("The company's own connectors are switched off by the company's IT. Tell the person that IT has to fix it.");
     expect(unavailableCompanyConnectorsNotice(null, ['ConnectorFingerprints'])).toBeNull();
   });
 });

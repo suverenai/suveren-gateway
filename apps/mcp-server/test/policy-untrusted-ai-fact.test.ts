@@ -10,7 +10,7 @@ import { listAuthorizationsHandler } from '../src/tools/authorizations';
 import { _resetPolicyCacheForTests, _setPolicyFileTrustForTests, _setSystemPolicyLocationsForTests } from '../src/lib/policy';
 import type { SharedState } from '../src/lib/shared-state';
 
-const FACT = "The company's own connectors are not available. The company's IT has to fix that; nothing the person can do here helps.";
+const FACT = "The company's own connectors are switched off by the company's IT. Tell the person that IT has to fix it.";
 
 afterEach(() => { _resetPolicyCacheForTests(); _setPolicyFileTrustForTests(null); _setSystemPolicyLocationsForTests(null); vi.restoreAllMocks(); });
 
