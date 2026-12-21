@@ -64,5 +64,11 @@ export const SHIPPED_ABOVE = (path: string): string =>
  */
 export const AI_SWITCHED_OFF_BY_IT = (name: string): string =>
   `${name} is switched off by the company's IT: its program does not match what IT approved. Tell the person that IT has to fix it. Neither the person nor you can change this.`;
+/** A connector refused for any other reason (the id is known and of the plain form). */
+export const AI_SWITCHED_OFF_ANY = (id: string): string =>
+  `${id} is switched off by the company's IT. Tell the person that IT has to fix it. Neither the person nor you can change this.`;
+/** The whole folder, or IT's settings, cannot be used: no single connector is named, no path and no reason. */
+export const AI_ALL_SWITCHED_OFF =
+  "The company's own connectors are switched off by the company's IT. Tell the person that IT has to fix it.";
 export const AI_NOT_RUNNING = (name: string): string =>
   `${name} is not running right now. Tell the person. If it stays off, IT has to look at it.`;

@@ -7,7 +7,8 @@
  *   detail for matching mandates — bounds, consumption, intent, capability map.
  */
 
-import { unavailableCompanyConnectorsNotice, companyConnectorsServing, refusedConnectorText } from '../lib/company-connectors';
+import { unavailableCompanyConnectorsNotice, companyConnectorsServing, refusedConnectorText, companyFoldersSwitchedOff } from '../lib/company-connectors';
+import { AI_ALL_SWITCHED_OFF } from '../lib/connector-fingerprint-texts';
 import type { SharedState, EnrichedAuthorization } from '../lib/shared-state';
 import { lockedNoticeNow } from '../lib/locked-notice-now';
 import type { IntegrationManager } from '../lib/integration-manager';
@@ -184,7 +185,7 @@ async function connectorsSection(
       const serves = (a: string) => profileMatches(a, domain) || a.toLowerCase() === d;
       const company = companyConnectorsServing(serves, integrationManager);
       if (company.ids.size > 0) {
-        const hidden = hiddenShippedIds(manifests, company.ids, serves);
+        const hidden = hiddenShippedIds(manifests, company.ids, serves, integrationManager);
         manifests = manifests.filter(m => company.ids.has(m.id) || !hidden.has(m.id));
       }
       const refused = refusedConnectorText(domain);
@@ -202,12 +203,23 @@ async function connectorsSection(
 }
 
 /**
- * The shipped connectors a loaded company connector hides from an area's answer. ONE place for the rule. Today: every shipped
- * connector with a tool in an area the company connector serves. (Open decision for the owner: hide it only when it is not
- * set up for the person.)
+ * The shipped connectors a loaded company connector hides from an area's answer. ONE place for the rule (owner, 2026-12-21):
+ * a shipped connector is hidden only when a loaded company connector serves the area AND the shipped one is not set up for
+ * the person: not switched on (registered) and not running. A mandate alone does not keep it listed: a mandate is bound to a profile, not to a connector, so it cannot say which
+ * connector the person uses (and it would keep the shipped one listed beside the company's own, which is the finding).
  */
-function hiddenShippedIds(manifests: GuideManifest[], companyIds: Set<string>, serves: (area: string) => boolean): Set<string> {
-  return new Set(manifests.filter(m => !companyIds.has(m.id) && manifestAreas(m).some(serves)).map(m => m.id));
+function hiddenShippedIds(
+  manifests: GuideManifest[],
+  companyIds: Set<string>,
+  serves: (area: string) => boolean,
+  im: IntegrationManager | undefined,
+): Set<string> {
+  const setUp = (id: string) => (im?.isRunning?.(id) ?? false) || (im?.isRegistered?.(id) ?? false);
+  return new Set(
+    manifests
+      .filter(m => !companyIds.has(m.id) && manifestAreas(m).some(serves) && !setUp(m.id))
+      .map(m => m.id),
+  );
 }
 
 /** The short answer's part after the mandates. Empty only if guidance itself fails. */
@@ -279,6 +291,21 @@ export function listAuthorizationsHandler(
 }
 
 function listAuthorizations(
+  state: SharedState,
+  integrationManager?: IntegrationManager,
+  contextDir?: string,
+) {
+  const answer = listAuthorizationsInner(state, integrationManager, contextDir);
+  return async (args?: { domain?: string }) => {
+    const result = await answer(args);
+    // Every answer for an area also says when the company's own connectors cannot be used at all (the overview says it itself).
+    if (!args?.domain || !state.spClient.isUnlocked() || !companyFoldersSwitchedOff()) return result;
+    const [first, ...rest] = result.content;
+    return { ...result, content: [{ ...first, text: `${first.text}\n\n${AI_ALL_SWITCHED_OFF}` }, ...rest] };
+  };
+}
+
+function listAuthorizationsInner(
   state: SharedState,
   integrationManager?: IntegrationManager,
   contextDir?: string,

@@ -690,8 +690,8 @@ export async function loadCompanyConnectorsFrom(dir: string, opts: {
   return result;
 }
 
-/** Loaded company connectors whose last start was refused because the program no longer matches what matched at load. */
-const programChangedSinceStart = new Set<string>();
+/** Loaded company connectors whose last start was refused, and whether because the program no longer matches what matched at load. */
+const startRefused = new Map<string, 'program' | 'other'>();
 
 /**
  * Right before a company connector starts: the full check again, as the gateway's own user. The folder was fine when the
@@ -701,24 +701,25 @@ const programChangedSinceStart = new Set<string>();
 export async function companyStartRefusal(id: string): Promise<string | null> {
   const known = loadedCompany.get(id);
   if (!known) return null;
+  const refuse = (why: string, kind: 'program' | 'other' = 'other'): string => { startRefused.set(id, kind); return why; };
   try {
     const root = await rootFolderReason(known.root);
-    if (root) return `${id} was not started: ${root}`;
+    if (root) return refuse(`${id} was not started: ${root}`);
     const folder = await folderWritableReason(known.folder);
-    if (folder) return `${id} was not started: ${folder}`;
+    if (folder) return refuse(`${id} was not started: ${folder}`);
     if (sha(join(known.folder, 'manifest.json')) !== known.manifestSha) {
-      return `${id} was not started: its manifest.json changed since the gateway started. Restart the gateway after IT has checked it`;
+      return refuse(`${id} was not started: its manifest.json changed since the gateway started. Restart the gateway after IT has checked it`);
     }
     const nm = await nodeModulesOnPathReason(known.root);
-    if (nm) return `${id} was not started: ${nm}`;
+    if (nm) return refuse(`${id} was not started: ${nm}`);
     // The program: the folder as it is now must give the fingerprint that matched IT's recorded value at load.
     const now = await fingerprintFolder(known.folder);
-    if (!now.ok) return `${id} was not started: ${T.FINGERPRINT_CANNOT_BE_MADE(now.reason)}`;
-    if (now.fingerprint !== known.fingerprint) { programChangedSinceStart.add(id); return T.PROGRAM_CHANGED_SINCE_START(id); }
+    if (!now.ok) return refuse(`${id} was not started: ${T.FINGERPRINT_CANNOT_BE_MADE(now.reason)}`);
+    if (now.fingerprint !== known.fingerprint) return refuse(T.PROGRAM_CHANGED_SINCE_START(id), 'program');
   } catch (e) {
-    return `${id} was not started: its folder cannot be checked (${(e as Error).message})`;
+    return refuse(`${id} was not started: its folder cannot be checked (${(e as Error).message})`);
   }
-  programChangedSinceStart.delete(id);
+  startRefused.delete(id);
   return null;
 }
 
@@ -746,6 +747,9 @@ export async function loadCompanyConnectors(): Promise<CompanyLoadResult | null>
   return result;
 }
 
+/** The form of a connector id (a folder's name) that may be named to the AI. */
+const PLAIN_ID = /^[a-z][a-z0-9-]{1,39}$/;
+
 /**
  * What the AI is told when a company connector was not loaded: the fact and who fixes it, never the technical reason
  * (that is for IT, on the connectors page). Only ids of the plain form are named, so no text from a manifest or a folder
@@ -755,19 +759,24 @@ export function unavailableCompanyConnectorsNotice(
   result: CompanyLoadResult | null = lastResult,
   policyFileIgnoredKeys: readonly string[] | undefined = readPolicy().policyFileIgnoredKeys,
 ): string | null {
-  // IT's policy file was not trusted and named the connectors folder, so no company connector was even looked for. The
-  // AI gets this one fact, never the reason or the path (those are for IT, on the connectors page).
-  if (!result && policyFileIgnoredKeys?.includes('ConnectorsDir')) return "The company's own connectors are not available. The company's IT has to fix that; nothing the person can do here helps.";
+  // The whole folder or IT's settings cannot be used (IT's policy file was not trusted and named the connectors folder, so no
+  // company connector was even looked for; or the folder is refused as a whole): no connector is named, never a path or a reason.
+  if (companyFoldersSwitchedOff(result, policyFileIgnoredKeys)) return T.AI_ALL_SWITCHED_OFF;
   if (!result) return null;
-  const ids = result.refused.map((r) => r.id).filter((id) => /^[a-z][a-z0-9-]{1,39}$/.test(id));
-  if (result.folderReason) return "The company's own connectors are not available. The company's IT has to fix that; nothing the person can do here helps.";
-  if (ids.length === 0) return null;
-  return `${ids.join(', ')} ${ids.length === 1 ? 'is' : 'are'} not available. The company's IT has to fix ${ids.length === 1 ? 'it' : 'them'}; nothing the person can do here helps.`;
+  const lines = result.refused.map((r) => r.id).filter((id) => PLAIN_ID.test(id)).map((id) => companyConnectorUnavailableText(id, undefined, result)!);
+  return lines.length === 0 ? null : lines.join('\n');
+}
+
+/** True when no company connector can be used at all: IT's policy file is untrusted, or the connectors folder is refused as a whole. */
+export function companyFoldersSwitchedOff(
+  result: CompanyLoadResult | null = lastResult,
+  policyFileIgnoredKeys: readonly string[] | undefined = readPolicy().policyFileIgnoredKeys,
+): boolean {
+  if (!result) return !!policyFileIgnoredKeys?.includes('ConnectorsDir');
+  return !!result.folderReason;
 }
 
 // ─── What the AI is told about a company connector that cannot be used ───────
-
-const PLAIN_ID = /^[a-z][a-z0-9-]{1,39}$/;
 
 /** A connector's display name for the AI: one line, no control characters, at most 60 characters. */
 function displayNameForAi(name: string | undefined, id: string): string {
@@ -792,13 +801,15 @@ export interface RunningFacts {
 export function companyConnectorUnavailableText(id: string, im?: RunningFacts, result: CompanyLoadResult | null = lastResult): string | null {
   // A refused connector's manifest is unapproved: nothing from it reaches the AI, not its name and not its areas. It is
   // named by its id (the folder's name), and only when that is of the plain form.
-  const refused = result?.refused.find((r) => r.id === id && r.kind === 'program-differs');
-  if (refused) return PLAIN_ID.test(id) ? T.AI_SWITCHED_OFF_BY_IT(id) : null;
+  const refused = result?.refused.find((r) => r.id === id);
+  if (refused) return !PLAIN_ID.test(id) ? null : refused.kind === 'program-differs' ? T.AI_SWITCHED_OFF_BY_IT(id) : T.AI_SWITCHED_OFF_ANY(id);
   const known = loadedCompany.get(id);
   if (!known) return null;
   if (im?.isRunning?.(id)) return null;
   const name = displayNameForAi(getManifestName(id), id);
-  if (programChangedSinceStart.has(id)) return T.AI_SWITCHED_OFF_BY_IT(name);
+  const why = startRefused.get(id);
+  if (why === 'program') return T.AI_SWITCHED_OFF_BY_IT(name);
+  if (why === 'other') return T.AI_SWITCHED_OFF_ANY(id);
   if (im?.modeBlock?.(id)) return null;
   if (im?.isRegistered?.(id) !== true) return null;
   return T.AI_NOT_RUNNING(name);
@@ -896,4 +907,4 @@ export function companyHomeFor(id: string): string | undefined {
 }
 
 /** For tests: forget the last load. */
-export function _resetCompanyConnectorsForTests(): void { lastResult = null; loadedCompany.clear(); programChangedSinceStart.clear(); }
+export function _resetCompanyConnectorsForTests(): void { lastResult = null; loadedCompany.clear(); startRefused.clear(); }
