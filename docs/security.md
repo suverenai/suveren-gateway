@@ -11,9 +11,9 @@ Tool call arrives
 1. Mandate verification (local)
    - Ed25519 signature valid against Authority Server public key?
    - TTL not expired?
-   - All required domains attested?
+   - All required domains covered by a mandate?
    - bounds_hash matches computed hash of stored bounds?
-   - context_hash matches computed hash of stored scope?
+   - scope_hash matches computed hash of stored scope?
   |
   v
 2. Bounds checking (local)
@@ -42,8 +42,8 @@ If any layer rejects, the tool call is blocked. The gateway is **fail-closed**: 
 | Ed25519 signature | Gatekeeper (local) | Forged or tampered mandates |
 | TTL expiry | Gatekeeper (local) | Use of expired authorizations |
 | Domain coverage | Gatekeeper (local) | Execution without required domain owner approval |
-| Bounds hash | Gatekeeper (local) | Modification of bounds after attestation |
-| Scope hash | Gatekeeper (local) | Modification of scope after attestation |
+| Bounds hash | Gatekeeper (local) | Modification of bounds after the mandate was granted |
+| Scope hash | Gatekeeper (local) | Modification of scope after the mandate was granted |
 | Per-tx limits | Authority Server (ticket) | Individual transactions exceeding authorized ceiling |
 | Cumulative limits | Authority Server (ticket) | Total spend exceeding daily/monthly bounds |
 | Revocation | Authority Server (ticket) | Continued use of revoked authorization |
@@ -59,7 +59,7 @@ The Authority Server receives and stores:
 - **Scope hash** — SHA-256 of canonical scope (hash only, never content)
 - **Gate content hashes** — SHA-256 of problem/objective/tradeoffs (hashes only)
 - **Mandate** — signed blob with all hashes
-- **Execution tickets** — amount, action, cumulative state per tool call
+- **Tickets** — one per action, signed before it runs: amount, action, running totals
 
 ### What the Authority Server never sees
 
@@ -194,7 +194,7 @@ The system is designed to fail closed — if any component is unavailable, execu
 | Failure | Result |
 |---------|--------|
 | Authority Server unreachable | Tool calls blocked (no ticket) |
-| Authority Server rejects ticket | Tool call blocked |
+| Authority Server refuses to issue the ticket | Tool call blocked |
 | Mandate expired | Tool hidden from agent, calls rejected |
 | Mandate revoked | Tool calls blocked (Authority Server returns REVOKED) |
 | Wrong vault key | Gate content unreadable, stored gates empty |
