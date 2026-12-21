@@ -55,3 +55,6 @@ export declare function writeAttemptRefused(err: unknown): boolean;
 export declare function _setPolicyFileTrustForTests(check: ((path: string) => string | null) | null, opts?: { anyPlatform?: boolean }): void;
 export declare function sddlLetsOthersWrite(sddl: string): boolean;
 export declare function judgePolicyFileByAccessList(on: boolean): void;
+export declare function policyLocationOf(err: unknown): string;
+export declare class PolicyUnreadableError extends Error { location: string; constructor(cause: unknown); }
+export declare function policyUnreadableLine(err: PolicyUnreadableError): string;
