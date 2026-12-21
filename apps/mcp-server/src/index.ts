@@ -30,6 +30,7 @@ import { jsonSchemaToZodShape } from './lib/json-schema-to-zod';
 import { wrapWithOutcomeOutbox } from './lib/outcome-outbox';
 import { SessionChangeNotice, currentTold, compactSignature, CALL_TOOL } from './lib/change-notice';
 import { getContextForBrief } from './lib/context-loader';
+import { LIST_AUTHORIZATIONS_TOOL, CHECK_PENDING_MANDATES_TOOL, LIST_INTEGRATIONS_TOOL, CHECK_PENDING_COMMITMENTS_TOOL } from './lib/gateway-tool-names';
 import { unavailableToolCallText } from './lib/company-connectors';
 import { lockedNoticeNow } from './lib/locked-notice-now';
 
@@ -109,7 +110,7 @@ export function createMcpServer(
   // ─── list-authorizations ─────────────────────────────────────────────────
 
   register(
-    'list-authorizations',
+    LIST_AUTHORIZATIONS_TOOL,
     {
       description: 'Where things stand. With no argument: a short answer with what is possible here, the one next step and what you can do yourself. With a domain (the area of the task, e.g. "charge"): the exact steps the person takes for that area, and the full details of its mandates, including consumption, bounds and capability map.',
       inputSchema: {
@@ -122,7 +123,7 @@ export function createMcpServer(
   // ─── check-pending-mandates (v0.7; was check-pending-attestations) ───────
 
   register(
-    'check-pending-mandates',
+    CHECK_PENDING_MANDATES_TOOL,
     {
       description: 'Check if any mandates are waiting for your owner\'s approval.',
       inputSchema: {
@@ -135,7 +136,7 @@ export function createMcpServer(
   // ─── list-integrations ─────────────────────────────────────────────────
 
   register(
-    'list-integrations',
+    LIST_INTEGRATIONS_TOOL,
     {
       description: 'List all running integrations and their authorization status. Returns a compact overview — use list-authorizations(domain) for full details on a specific profile.',
       inputSchema: {},
@@ -146,7 +147,7 @@ export function createMcpServer(
   // ─── check-pending-commitments ─────────────────────────────────────────
 
   register(
-    'check-pending-commitments',
+    CHECK_PENDING_COMMITMENTS_TOOL,
     {
       description: 'Check status of pending proposals awaiting domain owner commitment. Call with a proposal_id to check a specific proposal, or without to see all. ' +
         'With a proposal_id you may also pass wait_seconds (max 50): the gateway then waits until the person decides and answers at once — ' +

@@ -30,6 +30,7 @@ import { IntegrationManager } from '../src/lib/integration-manager';
 import type { IntegrationConfig } from '../src/lib/integration-registry';
 import { listAuthorizationsHandler } from '../src/tools/authorizations';
 import { createMcpServer } from '../src/index';
+import { GATEWAY_TOOL_NAMES } from '../src/lib/gateway-tool-names';
 import type { SharedState } from '../src/lib/shared-state';
 
 const POSIX_USER = process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() !== 0;
@@ -450,4 +451,36 @@ describe.skipIf(!POSIX_USER)('a company connector the AI cannot use', () => {
     for (const bad of ['files is switched off', 'ignore-it', 'not-plain', 'Not--Plain', 'Ignore IT']) expect(withEvil.overview + withEvil.files).not.toContain(bad);
     expect(withEvil.files).not.toContain('switched off');
   }, 60_000);
+
+  it('a refused folder named like an area, a profile, a replaced connector or a gateway tool is never named', async () => {
+    const reserved = ['email', 'sales', 'customers', 'gmail', 'list-authorizations', 'call-tool', 'charge', 'delegation'];
+    const calls = ['email__send_message', 'gmail__send', 'list-authorizations__x', 'call-tool__x', 'charge__x', 'sales__x'];
+    const outputs = async () => {
+      const im = newManager(true, false);
+      const state = stateOf();
+      const client = await connect(state, im);
+      const o: Record<string, unknown> = { overview: textOf(await listAuthorizationsHandler(state, im)({})) };
+      for (const d of ['email', 'EMAIL', 'sales', 'customers', 'files', 'charge', 'delegation', 'gmail']) o[`domain ${d}`] = textOf(await listAuthorizationsHandler(state, im)({ domain: d }));
+      for (const c of calls) o[`call ${c}`] = await call(client, c);
+      await client.close();
+      return o;
+    };
+    await itSetsUp({ fingerprint: 'matches' });
+    const without = await outputs();
+    await cleanup();
+    _checkParentsForTests(false); _setOwnerCheckForTests((paths) => new Map(paths.map((p) => [p, true] as const)));
+    await itSetsUp({ fingerprint: 'matches', extraFolders: reserved });
+    const withFolders = await outputs();
+    expect(withFolders).toEqual(without);
+    expect(JSON.stringify(withFolders)).not.toContain('switched off');
+    for (const c of calls) expect((withFolders[`call ${c}`] as { text: string }).text).toContain('not found');
+  }, 60_000);
+
+  it('every tool the server offers without a connector prefix is in the gateway tool name list', async () => {
+    const client = await connect(stateOf(), newManager());
+    const bare = (await client.listTools()).tools.map((t) => t.name).filter((n) => !n.includes('__'));
+    expect(bare.length).toBeGreaterThan(3);
+    for (const n of bare) expect(GATEWAY_TOOL_NAMES).toContain(n);
+    await client.close();
+  });
 });

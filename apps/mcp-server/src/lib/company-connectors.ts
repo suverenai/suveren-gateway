@@ -42,6 +42,7 @@ import * as T from './connector-fingerprint-texts';
 import { BUILTIN_IDS } from './builtins/ids';
 import { bundledPaths } from './bundle-paths';
 import { manifestAreas, type GuideManifest } from './guidance';
+import { GATEWAY_TOOL_NAMES } from './gateway-tool-names';
 
 export interface CompanyRefusal {
   /** The connector's id (its folder's name when the manifest could not be read). */
@@ -758,17 +759,33 @@ export function unnamedRefusalCount(result: CompanyLoadResult | null = lastResul
 }
 
 /**
+ * Names a refused folder may never carry in AI text (lowercase), built from what this gateway has loaded: the gateway's own
+ * tool names, built-in tool groups, every connector id (shipped and loaded company) and every id a manifest replaces, every
+ * area and profile name (the shipped profiles and each loaded manifest's areas, per-tool overrides included).
+ */
+function reservedNames(): Set<string> {
+  const short = (p: string) => p.replace(/@.*$/, '').split('/').pop() ?? p;
+  const names = new Set<string>([...GATEWAY_TOOL_NAMES, ...BUILTIN_IDS, ...loadedCompany.keys(), ...shippedProfileIds().map(short)]);
+  for (const m of getAllManifests()) {
+    names.add(m.id);
+    for (const r of m.replaces ?? []) names.add(r.id);
+    for (const a of manifestAreas(m as unknown as GuideManifest)) names.add(short(a));
+  }
+  return new Set([...names].map((n) => n.toLowerCase()));
+}
+
+/**
  * The refused connectors the AI may be told about, by the FOLDER's name. A refusal's `id` can come from the unapproved
  * manifest, so it is never used here. A folder is left out (not named at all) when its name is not of the plain form, or is
- * the id of a connector this gateway has (a shipped one, a built-in tool group, or a loaded company connector): a refusal
+ * a name this gateway uses (reservedNames): a refusal
  * must never speak for a connector that exists.
  */
 function refusedByFolderName(result: CompanyLoadResult | null): Map<string, CompanyRefusal> {
   const out = new Map<string, CompanyRefusal>();
-  const taken = new Set<string>([...BUILTIN_IDS, ...getAllManifests().map((m) => m.id), ...loadedCompany.keys()]);
+  const taken = reservedNames();
   for (const r of result?.refused ?? []) {
     const name = basename(r.folder);
-    if (PLAIN_ID.test(name) && !taken.has(name) && !out.has(name)) out.set(name, r);
+    if (PLAIN_ID.test(name) && !taken.has(name.toLowerCase()) && !out.has(name)) out.set(name, r);
   }
   return out;
 }
