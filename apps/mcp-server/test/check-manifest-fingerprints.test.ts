@@ -45,6 +45,10 @@ function folderWith(ids: string[]): { root: string; folders: string[] } {
   });
   return { root, folders };
 }
+// The owner-approved last line when --as-it / --fingerprints stop on IT's policy file. Written out, not imported, so a change shows.
+const STOPPED = "Stopped: IT's policy file is not safe. Fix it, then run this command again.";
+const lastLine = (text: string): string => text.split('\n').pop() ?? '';
+
 async function run(args: string[]): Promise<{ code: number; text: string }> {
   const lines: string[] = [];
   const code = await runCheckManifestCli(args, { manifestsDir: MANIFESTS, out: (l) => lines.push(l) });
@@ -135,6 +139,8 @@ describe('IT\'s commands stop when IT\'s policy file does not count as IT\'s', (
     expect(r.code).toBe(2);
     expect(r.text).not.toMatch(/^ok /m);
     expect(r.text).not.toContain('would load');
+    expect(lastLine(r.text)).toBe(STOPPED);
+    expect(r.text.split(STOPPED).length).toBe(2); // once
     expect(stderr.mock.calls.map((c) => String(c[0])).join('')).toContain("does not count as IT's: a user who is not an administrator can change the file or its folder.");
   });
 
@@ -142,7 +148,9 @@ describe('IT\'s commands stop when IT\'s policy file does not count as IT\'s', (
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const { root } = folderWith(['acme-notes']);
     untrustedItPolicy({ ConnectorsDir: root });
-    expect((await run(['--as-it'])).code).toBe(2);
+    const r = await run(['--as-it']);
+    expect(r.code).toBe(2);
+    expect(lastLine(r.text)).toBe(STOPPED);
   });
 
   it('a policy that cannot be read stops --as-it and --fingerprints with a folder given too (exit 2, says why)', async () => {
@@ -155,6 +163,8 @@ describe('IT\'s commands stop when IT\'s policy file does not count as IT\'s', (
       expect(r.code, args.join(' ')).toBe(2);
       expect(r.text).toMatch(/^The IT policy cannot be read: /);
       expect(r.text).not.toContain('acme-notes=');
+      expect(lastLine(r.text), args.join(' ')).toBe(STOPPED);
+      expect(r.text.split('\n').length).toBe(2); // the "cannot be read" line, then the Stopped line
     }
     const dir = mkdtempSync(join(tmpdir(), 'check-fp-policy-'));
     roots.push(dir);
@@ -162,7 +172,9 @@ describe('IT\'s commands stop when IT\'s policy file does not count as IT\'s', (
     _setSystemPolicyLocationsForTests({ file: join(dir, 'policy.json') });
     _setPolicyFileTrustForTests(() => null, { anyPlatform: true });
     _resetPolicyCacheForTests();
-    expect((await run(['--fingerprints', root])).code).toBe(2);
+    const notJson = await run(['--fingerprints', root]);
+    expect(notJson.code).toBe(2);
+    expect(lastLine(notJson.text)).toBe(STOPPED);
   });
 
   it('--fingerprints with a folder given: exit 2, no value printed', async () => {
@@ -172,6 +184,7 @@ describe('IT\'s commands stop when IT\'s policy file does not count as IT\'s', (
     const r = await run(['--fingerprints', root]);
     expect(r.code).toBe(2);
     expect(r.text).not.toContain('acme-notes=');
+    expect(lastLine(r.text)).toBe(STOPPED);
   });
 
   it('plain check-manifest and --manifest-only are unchanged: they go on and compare nothing', async () => {
@@ -181,9 +194,11 @@ describe('IT\'s commands stop when IT\'s policy file does not count as IT\'s', (
     const plain = await run([root]);
     expect(plain.code).toBe(1); // it ran: this temp folder is this user's, so the folder check refuses it, as before
     expect(plain.text).toMatch(/^REFUSED /m);
+    expect(plain.text).not.toContain(STOPPED);
     const manifestOnly = await run(['--manifest-only', root]);
     expect(manifestOnly.code).toBe(0);
     expect(manifestOnly.text).toContain("no ConnectorFingerprints in IT's policy to compare with");
+    expect(manifestOnly.text).not.toContain(STOPPED);
   });
 
   it('a file that counts as IT\'s is unchanged: --as-it and --fingerprints with a folder run as before', async () => {
@@ -192,6 +207,7 @@ describe('IT\'s commands stop when IT\'s policy file does not count as IT\'s', (
     const asIt = await run(['--as-it', root]);
     expect(asIt.code).toBe(0);
     expect(asIt.text).toContain("matches IT's policy");
+    expect(asIt.text).not.toContain(STOPPED);
     expect((await run(['--fingerprints', root])).text).toBe(`acme-notes=${await fp(folders[0])}`);
   });
 });

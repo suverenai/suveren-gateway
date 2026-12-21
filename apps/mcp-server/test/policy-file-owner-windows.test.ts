@@ -151,6 +151,9 @@ describe('check-manifest --as-it on Windows with IT\'s policy file (the real che
   // file's check is the real one.
   beforeEach(() => { _checkParentsForTests(false); _setOwnerCheckForTests((paths) => new Map(paths.map((p) => [p, true] as const))); });
   afterEach(() => { _setOwnerCheckForTests(null); _checkParentsForTests(true); });
+  // The owner-approved last line when --as-it / --fingerprints stop on IT's policy file.
+  const STOPPED = "Stopped: IT's policy file is not safe. Fix it, then run this command again.";
+  const lastLine = (text: string): string => text.split('\n').pop() ?? '';
   async function run(args: string[]): Promise<{ code: number; text: string }> {
     const lines: string[] = [];
     const code = await runCheckManifestCli(args, { out: (l) => lines.push(l) });
@@ -164,6 +167,7 @@ describe('check-manifest --as-it on Windows with IT\'s policy file (the real che
     const asIt = await run(['--as-it']);
     expect(asIt.text, sddlsOf(file)).not.toContain('no IT policy names a ConnectorsDir');
     expect(asIt.text).toContain('Nothing to check: no connector folders were found.');
+    expect(asIt.text).not.toContain(STOPPED);
     mcpServer._resetPolicyCacheForTests();
     const plain = await run([]);
     expect(plain.text).toContain('No folder given, and no IT policy names a ConnectorsDir.');
@@ -176,6 +180,7 @@ describe('check-manifest --as-it on Windows with IT\'s policy file (the real che
     mcpServer._setSystemPolicyLocationsForTests({ file });
     const asIt = await run(['--as-it']);
     expect(asIt.code).toBe(2);
+    expect(lastLine(asIt.text)).toBe(STOPPED);
     // With a folder given it stops too, never "ok" against a policy whose connector keys were dropped.
     const folder = mkdtempSync(join(tmpdir(), 'as-it-folder-'));
     try {
@@ -183,8 +188,11 @@ describe('check-manifest --as-it on Windows with IT\'s policy file (the real che
       const withFolder = await run(['--as-it', folder]);
       expect(withFolder.code).toBe(2);
       expect(withFolder.text).not.toContain('Nothing to check');
+      expect(lastLine(withFolder.text)).toBe(STOPPED);
       mcpServer._resetPolicyCacheForTests();
-      expect((await run(['--fingerprints', folder])).code).toBe(2);
+      const fingerprints = await run(['--fingerprints', folder]);
+      expect(fingerprints.code).toBe(2);
+      expect(lastLine(fingerprints.text)).toBe(STOPPED);
     } finally { rmSync(folder, { recursive: true, force: true }); }
   }, PS_TIMEOUT);
 });
