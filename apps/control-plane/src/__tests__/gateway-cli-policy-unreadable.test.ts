@@ -1,5 +1,5 @@
 /**
- * IT's settings file cannot be read (or holds an invalid value): the shipped CLI (`bundle/bin/suveren-gateway.js`, spawned as a
+ * IT's settings cannot be read (or holds an invalid value): the shipped CLI (`bundle/bin/suveren-gateway.js`, spawned as a
  * child process, not re-implemented) says so in IT's words and does not send the person to `config set`, which cannot change
  * IT's file. The person's own saved settings keep the old message. `check-manifest --as-it` / `--fingerprints` are not stopped
  * by the wrapper: the command runs and ends with its own stop line (exit 2).
@@ -9,7 +9,7 @@
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -26,7 +26,7 @@ describe('policyLocationOf: the registry key or file the error is about', async 
     const err = new Error('Invalid policy Port ("x") from the registry policy (HKLM\\SOFTWARE\\Policies\\Suveren\\Gateway): not a port.');
     expect(policyLocationOf(err)).toBe('HKLM\\SOFTWARE\\Policies\\Suveren\\Gateway');
     const line = policyUnreadableLine(new PolicyUnreadableError(err));
-    expect(line).toBe("Your IT's settings file cannot be read: Invalid policy Port (\"x\") from the registry policy (HKLM\\SOFTWARE\\Policies\\Suveren\\Gateway): not a port. Only IT can fix it: HKLM\\SOFTWARE\\Policies\\Suveren\\Gateway. Until then the gateway does not start.");
+    expect(line).toBe("Your IT's settings cannot be read: Invalid policy Port (\"x\"): not a port. Only IT can fix them: HKLM\\SOFTWARE\\Policies\\Suveren\\Gateway. Until then the gateway does not start.");
   });
 });
 
@@ -58,7 +58,7 @@ function run(cli: string, args: string[], env: Record<string, string>): { status
 }
 
 const CONFIG_ADVICE = 'Fix it with `suveren-gateway config set';
-const IT_LINE = /^Your IT's settings file cannot be read: (.+)\. Only IT can fix it: (.+)\. Until then the gateway does not start\.$/m;
+const IT_LINE = /^Your IT's settings cannot be read: (.+)\. Only IT can fix them: (.+)\. Until then the gateway does not start\.$/m;
 
 describe('IT policy file unreadable: every normal command', () => {
   for (const command of ['status', 'start', 'stop', 'logs']) {
@@ -68,7 +68,10 @@ describe('IT policy file unreadable: every normal command', () => {
       expect(r.status).toBe(1);
       const m = IT_LINE.exec(r.stderr);
       expect(m, r.stderr).not.toBeNull();
-      expect(m![1]).toContain('Could not parse policy file');
+      expect(m![1]).toContain('in JSON');
+      expect(m![1]).not.toContain(file);
+      expect(m![1]).not.toContain('Could not parse');
+      expect(m![1]).not.toContain('stops here');
       expect(m![2]).toBe(file);
       expect(r.stderr).not.toContain(CONFIG_ADVICE);
       expect(r.stderr).not.toContain('config help');
@@ -87,6 +90,26 @@ describe('IT policy file unreadable: every normal command', () => {
     expect(r.stderr).not.toContain(CONFIG_ADVICE);
   });
 
+  it('a file that says only null: IT\'s words, the place, exit 1', () => {
+    const file = policyFile('null');
+    const r = run(CLI, ['status'], { SUVEREN_POLICY_FILE: file });
+    expect(r.status).toBe(1);
+    expect(IT_LINE.exec(r.stderr)?.[2], r.stderr).toBe(file);
+    expect(r.stderr).not.toContain(CONFIG_ADVICE);
+  });
+
+  it.skipIf(process.platform === 'win32' || (process.getuid?.() ?? 1) === 0)('a file this user may not read (EACCES): the cause without the path, the place named', () => {
+    const file = policyFile('{}');
+    chmodSync(file, 0o000);
+    const r = run(CLI, ['status'], { SUVEREN_POLICY_FILE: file });
+    expect(r.status).toBe(1);
+    const m = IT_LINE.exec(r.stderr);
+    expect(m, r.stderr).not.toBeNull();
+    expect(m![1]).toContain('EACCES');
+    expect(m![1]).not.toContain(file);
+    expect(m![2]).toBe(file);
+  });
+
   it('the file as the policy switch names it, also when it is a folder (cannot be read)', () => {
     const dir = tmp();
     const r = run(CLI, ['status'], { SUVEREN_POLICY_FILE: dir });
@@ -100,8 +123,8 @@ describe('IT policy file unreadable: every normal command', () => {
     const file = policyFile('{ this is not json');
     const r = run(join(BUNDLE, 'server.js'), [], { SUVEREN_POLICY_FILE: file });
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain("[suveren-gateway] Your IT's settings file cannot be read: Could not parse policy file");
-    expect(r.stderr).toContain(`Only IT can fix it: ${file}. Until then the gateway does not start.`);
+    expect(r.stderr).toContain("[suveren-gateway] Your IT's settings cannot be read: ");
+    expect(r.stderr).toContain(`Only IT can fix them: ${file}. Until then the gateway does not start.`);
     expect(r.stderr).not.toContain(CONFIG_ADVICE);
   });
 
@@ -134,6 +157,7 @@ describe('a password in an echoed policy value is not shown', () => {
       expect(r.stdout + r.stderr).not.toContain('S3CRET');
       expect(r.stdout + r.stderr).not.toContain('user:');
       expect(r.stderr).toContain('Invalid policy Proxy ("http://***@pro xy")');
+      expect(/Your IT's settings cannot be read: ([^\n]+?)\. Only IT/.exec(r.stderr)?.[1]).not.toContain('from the policy file');
     });
   }
 });
@@ -146,7 +170,7 @@ describe("the person's own saved settings: the old message is unchanged", () => 
     expect(r.status).toBe(1);
     expect(r.stderr).toContain(`Could not parse ${own}`);
     expect(r.stderr).toContain(CONFIG_ADVICE);
-    expect(r.stderr).not.toContain("Your IT's settings file");
+    expect(r.stderr).not.toContain("Your IT's settings cannot be read");
   });
 
   it('an invalid port in the environment still says Fix it with config set', () => {
@@ -154,7 +178,7 @@ describe("the person's own saved settings: the old message is unchanged", () => 
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('Invalid SUVEREN_CP_PORT');
     expect(r.stderr).toContain(CONFIG_ADVICE);
-    expect(r.stderr).not.toContain("Your IT's settings file");
+    expect(r.stderr).not.toContain("Your IT's settings cannot be read");
   });
 });
 
@@ -185,7 +209,7 @@ describe('check-manifest --as-it / --fingerprints reach the command when IT\'s p
         expect(r.stdout).toContain('The IT policy cannot be read:');
         expect(r.stdout.trimEnd().split('\n').pop()).toBe("Stopped: IT's policy file is not safe. Fix it, then run this command again.");
         expect(r.stderr).not.toContain(CONFIG_ADVICE);
-        expect(r.stderr).not.toContain("Your IT's settings file");
+        expect(r.stderr).not.toContain("Your IT's settings cannot be read");
       });
     }
   }

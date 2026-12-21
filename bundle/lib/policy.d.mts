@@ -59,3 +59,4 @@ export declare function policyLocationOf(err: unknown): string;
 export declare class PolicyUnreadableError extends Error { location: string; constructor(cause: unknown); }
 export declare function policyUnreadableLine(err: PolicyUnreadableError): string;
 export declare function redactUserinfo(text: string): string;
+export declare function shortPolicyReason(message: string, location: string): string;

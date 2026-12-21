@@ -945,10 +945,26 @@ export class PolicyUnreadableError extends Error {
   }
 }
 
+/** The actual cause in an error from reading IT's policy: without the place (it is named after "Only IT can fix them") and without
+ *  the repeated "The gateway stops here ..." sentence. Falls back to the whole reason minus the place when nothing would be left. */
+export function shortPolicyReason(message, location) {
+  const esc = location.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const stops = /,? so IT's settings cannot be checked\. The gateway stops here rather than run without them\.?$/;
+  let r = message.replace(/\s+$/, '');
+  const parse = `Could not parse policy file ${location}: `;
+  if (r.startsWith(parse)) r = r.slice(parse.length);
+  r = r.replace(new RegExp(`^Could not (?:check|read) the (?:policy file|registry policy) \\(${esc}\\) \\((.*)\\)(?=${stops.source})`, 's'), '$1');
+  r = r.replace(stops, '');
+  r = r.replace(new RegExp(` from the (?:policy file|registry policy) \\(${esc}\\)`), '');
+  r = r.split(` '${location}'`).join('');
+  r = r.replace(/[.\s]+$/, '');
+  if (r) return r;
+  return message.split(location).join('').replace(/\s+/g, ' ').replace(/[.\s]+$/, '').trim() || message;
+}
+
 /** The one line every normal command prints when IT's settings cannot be read (owner-approved wording). */
 export function policyUnreadableLine(err) {
-  const reason = err.message.replace(/[.\s]+$/, '');
-  return `Your IT's settings file cannot be read: ${reason}. Only IT can fix it: ${err.location}. Until then the gateway does not start.`;
+  return `Your IT's settings cannot be read: ${shortPolicyReason(err.message, err.location)}. Only IT can fix them: ${err.location}. Until then the gateway does not start.`;
 }
 
 /**
