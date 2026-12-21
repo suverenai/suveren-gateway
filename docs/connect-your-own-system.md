@@ -264,10 +264,10 @@ What each part does:
     `executionMapping` maps an argument of the tool to a value the scope checks (`"type": "contact_type"` means: the
     argument `type` is the contact type). `summary` is the sentence the approval card shows; `{name}` takes the
     argument `name`. `actionLabel` is the words for the finished action.
-  - <!-- DRAFT -->**`preview`** (on a tool that changes a record that exists): without it, the approval card shows only
-    the values the AI passes, and a false value looks like a fact; with it, the gateway first reads the record from your
-    system and shows its real values on the card. `tool` is a read tool of the same connector, `args` maps its argument to
-    the change tool's argument (`"id": "id"`), and `fields` names the values the card shows first.
+  - **`preview`**: Without a preview the card shows the AI's values. With one, the gateway reads the real record when the
+    card opens on the gateway page and shows it next to them. The phone app does not show it yet. `tool` is a read tool of
+    the same connector, `args` maps its argument to the change tool's argument (`"id": "id"`), and `fields` names the
+    values the card shows first.
 
 ### 4. Check it
 
@@ -319,9 +319,9 @@ manifest reads the list of reads.
 
 ## Better approval cards (optional)
 
-Without more, the approval card shows the values the AI passes. A `summary` (as above) turns them into a sentence. The
-shipped manifests (`content/integrations/crm.json` is a good one) also use `preview` to show the record a change would
-touch, and `display` to name and order the fields. These are optional.
+Without more, the approval card shows the values the AI passes. A `summary` (as above) turns them into a sentence, and
+`display` names and orders the fields. For a tool that changes a record that already exists, add a `preview` (gateway
+page only, see above): it is what shows the approver the real values.
 
 ## Messages from `check-manifest`, and what to do
 
