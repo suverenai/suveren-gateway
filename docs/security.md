@@ -8,62 +8,62 @@ Every gated tool call passes through multiple verification layers before executi
 Tool call arrives
   |
   v
-1. Attestation verification (local)
-   - Ed25519 signature valid against SP public key?
+1. Mandate verification (local)
+   - Ed25519 signature valid against Authority Server public key?
    - TTL not expired?
-   - All required domains attested?
+   - All required domains covered by a mandate?
    - bounds_hash matches computed hash of stored bounds?
-   - context_hash matches computed hash of stored context?
+   - scope_hash matches computed hash of stored scope?
   |
   v
 2. Bounds checking (local)
    - Numeric constraints: amount <= amount_max
-   - Enum constraints: currency, action_type match context values
+   - Enum constraints: currency, action_type match scope values
   |
   v
-3. SP receipt (remote, pre-flight)
+3. Authority Server ticket (remote, pre-flight)
    - Per-transaction: amount <= bounds.amount_max
    - Daily cumulative: total <= bounds.amount_daily_max
    - Monthly cumulative: total <= bounds.amount_monthly_max
    - Transaction count: count <= bounds.transaction_count_daily_max
    - Group limits (optional): bounds <= org policy
-   - Revocation check: attestation not revoked
+   - Revocation check: mandate not revoked
   |
   v
 4. Tool execution (downstream MCP server)
 ```
 
-If any layer rejects, the tool call is blocked. The gateway is **fail-closed**: if the SP is unreachable, tool calls are blocked.
+If any layer rejects, the tool call is blocked. The gateway is **fail-closed**: if the Authority Server is unreachable, tool calls are blocked.
 
 ## What Is Verified
 
 | Check | Where | What it prevents |
 |-------|-------|-----------------|
-| Ed25519 signature | Gatekeeper (local) | Forged or tampered attestations |
+| Ed25519 signature | Gatekeeper (local) | Forged or tampered mandates |
 | TTL expiry | Gatekeeper (local) | Use of expired authorizations |
 | Domain coverage | Gatekeeper (local) | Execution without required domain owner approval |
-| Bounds hash | Gatekeeper (local) | Modification of bounds after attestation |
-| Context hash | Gatekeeper (local) | Modification of context after attestation |
-| Per-tx limits | SP (receipt) | Individual transactions exceeding authorized ceiling |
-| Cumulative limits | SP (receipt) | Total spend exceeding daily/monthly bounds |
-| Revocation | SP (receipt) | Continued use of revoked authorization |
-| Group limits | SP (receipt, optional) | Authorization bounds exceeding org policy |
+| Bounds hash | Gatekeeper (local) | Modification of bounds after the mandate was granted |
+| Scope hash | Gatekeeper (local) | Modification of scope after the mandate was granted |
+| Per-tx limits | Authority Server (ticket) | Individual transactions exceeding authorized ceiling |
+| Cumulative limits | Authority Server (ticket) | Total spend exceeding daily/monthly bounds |
+| Revocation | Authority Server (ticket) | Continued use of revoked authorization |
+| Group limits | Authority Server (ticket, optional) | Authorization bounds exceeding org policy |
 
 ## Privacy Model
 
-### What the SP sees
+### What the Authority Server sees
 
-The SP receives and stores:
+The Authority Server receives and stores:
 - **Bounds** — numeric limits and structural identifiers (`amount_max: 100`, `profile`, `path`)
 - **Bounds hash** — SHA-256 of canonical bounds
-- **Context hash** — SHA-256 of canonical context (hash only, never content)
+- **Scope hash** — SHA-256 of canonical scope (hash only, never content)
 - **Gate content hashes** — SHA-256 of problem/objective/tradeoffs (hashes only)
-- **Attestation** — signed blob with all hashes
-- **Execution receipts** — amount, action, cumulative state per tool call
+- **Mandate** — signed blob with all hashes
+- **Tickets** — one per action, signed before it runs: amount, action, running totals
 
-### What the SP never sees
+### What the Authority Server never sees
 
-- **Context content** — `currency: USD`, `action_type: charge`, `target_env: staging.acme.internal`
+- **Scope content** — `currency: USD`, `action_type: charge`, `target_env: staging.acme.internal`
 - **Gate content plaintext** — the human's problem statement, objective, tradeoff assessment
 - **Tool call details** — what specific tool was called, what arguments were passed (beyond amount/action)
 - **Agent conversation** — what the agent discussed with the human before the call
@@ -73,7 +73,7 @@ The SP receives and stores:
 Stored on disk at `~/.suveren/` (or `$SUVEREN_DATA_DIR`), encrypted with vault key when available:
 
 - Gate content plaintext (problem, objective, tradeoffs)
-- Context content (currency, action_type, target_env, etc.)
+- Scope content (currency, action_type, target_env, etc.)
 - Execution log (tool call history for cumulative tracking)
 - Service credentials (Mollie access token, etc.)
 
@@ -89,7 +89,7 @@ Either way the vault key exists in memory only while the gateway is unlocked.
 
 | File | Contents | Encryption |
 |------|----------|------------|
-| `gates.json` / `gates.enc.json` | Gate content + context | AES-256-GCM (with vault key) |
+| `gates.json` / `gates.enc.json` | Gate content + scope | AES-256-GCM (with vault key) |
 | `execution-log.json` / `.enc.json` | Execution history | AES-256-GCM (with vault key) |
 | `vault.enc.json` | Service credentials (API keys) | AES-256-GCM (vault key: wrapped under the unlock password, or PBKDF2 from the API key on older gateways) |
 | `integrations.json` | Integration configs (no secrets) | Plaintext |
@@ -193,10 +193,10 @@ The system is designed to fail closed — if any component is unavailable, execu
 
 | Failure | Result |
 |---------|--------|
-| SP unreachable | Tool calls blocked (no receipt) |
-| SP rejects receipt | Tool call blocked |
-| Attestation expired | Tool hidden from agent, calls rejected |
-| Attestation revoked | Tool calls blocked (SP returns REVOKED) |
+| Authority Server unreachable | Tool calls blocked (no ticket) |
+| Authority Server refuses to issue the ticket | Tool call blocked |
+| Mandate expired | Tool hidden from agent, calls rejected |
+| Mandate revoked | Tool calls blocked (Authority Server returns REVOKED) |
 | Wrong vault key | Gate content unreadable, stored gates empty |
 | No authorization | Gated tools disabled in MCP tool list |
 
