@@ -28,6 +28,9 @@ export interface CheckManifestOptions {
   out?: (line: string) => void;
 }
 
+/** The last line IT reads when --as-it / --fingerprints stop on IT's policy file (exit 2). Owner-approved wording. */
+export const STOPPED_UNSAFE_POLICY = "Stopped: IT's policy file is not safe. Fix it, then run this command again.";
+
 const HELP = `Usage: suveren-gateway check-manifest [--as-it | --manifest-only | --fingerprints] [<file|folder>]
 
 Runs the checks the gateway runs at start on a company connector, and says what it would refuse. A connector that would
@@ -84,8 +87,8 @@ export async function runCheckManifestCli(args: string[], opts: CheckManifestOpt
     // A policy that cannot be read at all stops them too (a person who can change the file can also make it unreadable).
     if (asIt || printFingerprints) {
       let untrusted: boolean;
-      try { untrusted = readPolicy().policyFileUntrusted !== undefined; } catch (e) { out(`The IT policy cannot be read: ${(e as Error).message}`); return 2; }
-      if (untrusted) return 2;
+      try { untrusted = readPolicy().policyFileUntrusted !== undefined; } catch (e) { out(`The IT policy cannot be read: ${(e as Error).message}`); out(STOPPED_UNSAFE_POLICY); return 2; }
+      if (untrusted) { out(STOPPED_UNSAFE_POLICY); return 2; }
     }
     return await checkManifest(positional, asIt, manifestOnly, printFingerprints, opts, out);
   }
