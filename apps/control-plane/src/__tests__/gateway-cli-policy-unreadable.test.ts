@@ -112,6 +112,30 @@ describe('IT policy file unreadable: every normal command', () => {
     expect(c.status).toBe(0);
     expect(c.stderr).not.toMatch(IT_LINE);
   });
+
+  for (const args of [['config', 'get'], ['config', 'get', 'port'], ['config', 'get', 'proxy']]) {
+    it(`${args.join(' ')}: IT's words and exit 1, no stack trace`, () => {
+      const file = policyFile('{ this is not json');
+      const r = run(CLI, args, { SUVEREN_POLICY_FILE: file });
+      expect(r.status).toBe(1);
+      expect(IT_LINE.exec(r.stderr)?.[2], r.stderr).toBe(file);
+      expect(r.stderr).not.toMatch(/\n\s+at .*\(|node:internal|file:\/\/\/.*:\d+:\d+\n/);
+      expect(r.stderr).not.toContain(CONFIG_ADVICE);
+    });
+  }
+});
+
+describe('a password in an echoed policy value is not shown', () => {
+  const secretPolicy = () => policyFile(JSON.stringify({ Proxy: 'http://user:S3CRET@pro xy' }));
+  for (const [what, cli, args] of [['status', CLI, ['status']], ['config get', CLI, ['config', 'get']], ['server.js (the line also goes to gateway.log)', join(BUNDLE, 'server.js'), []]] as const) {
+    it(`${what}: the user and password become ***`, () => {
+      const r = run(cli, [...args], { SUVEREN_POLICY_FILE: secretPolicy() });
+      expect(r.status).toBe(1);
+      expect(r.stdout + r.stderr).not.toContain('S3CRET');
+      expect(r.stdout + r.stderr).not.toContain('user:');
+      expect(r.stderr).toContain('Invalid policy Proxy ("http://***@pro xy")');
+    });
+  }
 });
 
 describe("the person's own saved settings: the old message is unchanged", () => {

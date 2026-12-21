@@ -1933,7 +1933,17 @@ async function main() {
     case 'open':    await openUi(); break;
     case 'logs':    await logs(argv.slice(1)); break;
     case 'service': await service(argv.slice(1)); break;
-    case 'config':  await config(argv.slice(1)); break;
+    case 'config':
+      try { await config(argv.slice(1)); }
+      catch (err) {
+        // `config get` reads IT's policy: where it cannot be read, say so in IT's words (no stack trace), as every other command does.
+        let policyError = null;
+        try { readPolicy(); } catch (e) { policyError = e; }
+        if (!policyError) throw err;
+        console.error(policyUnreadableLine(new PolicyUnreadableError(policyError)));
+        process.exitCode = 1;
+      }
+      break;
     case 'simulation': await simulation(argv.slice(1)); break;
     case 'reset-data': await resetData(argv.slice(1)); break;
     case 'verify-report': await verifyReport(argv.slice(1)); break;

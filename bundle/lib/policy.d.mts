@@ -58,3 +58,4 @@ export declare function judgePolicyFileByAccessList(on: boolean): void;
 export declare function policyLocationOf(err: unknown): string;
 export declare class PolicyUnreadableError extends Error { location: string; constructor(cause: unknown); }
 export declare function policyUnreadableLine(err: PolicyUnreadableError): string;
+export declare function redactUserinfo(text: string): string;

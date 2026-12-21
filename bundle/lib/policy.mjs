@@ -855,8 +855,18 @@ function readSystemSources() {
   return [
     readRegistryKey(`HKLM\\${baseKey}`),
     { ...readRegistryKey(`HKCU\\${baseKey}`), userScope: true },
-    readSystemPolicyFile(systemPolicyFilePath()),
+    readSystemPolicyFile(systemPolicyFileToRead()),
   ];
+}
+
+/** The system policy file's path. Where the Windows folder cannot be found the path cannot be built: the place that could not be read
+ *  is then the file's fixed spot under ProgramData, not the registry key read just before. */
+function systemPolicyFileToRead() {
+  try { return systemPolicyFilePath(); }
+  catch (err) {
+    lastReadPlace = '<system drive>\\ProgramData\\Suveren\\gateway-policy.json';
+    throw err;
+  }
 }
 
 function testSwitchesSet() {
@@ -921,7 +931,9 @@ let lastReadPlace = null;
  *  A bad VALUE names its source in the error text; a read that failed is the place the reader was at. */
 export function policyLocationOf(err) {
   const named = /\bfrom the (?:policy file|registry policy) \((.+?)\): /.exec(err instanceof Error ? err.message : String(err));
-  return named ? named[1] : (lastReadPlace ?? policyFilePath());
+  if (named) return named[1];
+  if (lastReadPlace) return lastReadPlace;
+  try { return policyFilePath(); } catch { return 'IT\'s settings'; }
 }
 
 /** Thrown by resolveInstallSettings when IT's policy cannot be read or has an invalid value: not the person's to fix. */
@@ -952,7 +964,7 @@ export function policyUnreadableLine(err) {
  * set` input (see config.mjs's resolveAsUrl doc comment on failing closed
  * and audibly rather than silently falling back).
  */
-export function readPolicy() {
+function readPolicyUnredacted() {
   if (cached) return cached;
 
   // IT's policy first. The test switches count only where IT has none
@@ -1107,6 +1119,21 @@ export function readPolicy() {
   const policyFileIgnoredKeys = ignoredByUntrustedFile.includes('ConnectorsDir') || (ignoredByUntrustedFile.length > 0 && merged.ConnectorsDir !== undefined) ? ignoredByUntrustedFile : [];
   cached = { policy, locked, ...(policyFileUntrusted ? { policyFileUntrusted } : {}), ...(policyFileUntrusted && policyFileIgnoredKeys.length > 0 ? { policyFileIgnoredKeys, ...(policyFileUntrustedPath ? { policyFileUntrustedPath } : {}) } : {}) };
   return cached;
+}
+
+/** A policy value is echoed in errors; a web address in it may carry a password (`http://user:secret@host`). The part before the
+ *  `@` becomes `***`, in every message that leaves readPolicy (screen, gateway.log). */
+export function redactUserinfo(text) {
+  return String(text).replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s"@]*@/gi, '$1***@');
+}
+
+export function readPolicy() {
+  try {
+    return readPolicyUnredacted();
+  } catch (err) {
+    if (err instanceof Error) err.message = redactUserinfo(err.message);
+    throw err;
+  }
 }
 
 /** Convenience: is this one key locked by policy? */
