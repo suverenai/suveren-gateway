@@ -205,6 +205,11 @@ const DRAFT_BASE = liveTexts({
   // Set-up: the touch did not turn it on (cancelled, missed, timed out). Shown as "<NotOnYet> [Try again] <OnLater>"; approved by the owner 2026-12-21 (option A).
   touchNotOnYet: 'Touch ID is not on yet.', // approved 2026-12-21
   touchOnLater: 'or turn it on later in Settings.', // approved 2026-12-21
+  // The same screen with no Try again (a retry cannot work), and its reasons: the screen's own words, not the unlock screen's.
+  touchNotOnYetLater: 'Touch ID is not on yet. Turn it on later in Settings.', // approved 2026-12-21
+  touchScreenCancelled: 'You cancelled the touch.', // approved 2026-12-21
+  touchScreenNotAvailable: 'Touch ID is not available right now.', // approved 2026-12-21
+  touchScreenCouldNot: 'Touch ID could not be turned on right now.', // approved 2026-12-21
   // Turn on Touch ID for approvals on a computer set up without it (a root-signed `set`): master code + email link, then two touches.
   addCheckTitle: 'Turn on Touch ID for approvals', // DRAFT
   addCheckWhy: 'This computer was set up without Touch ID, so it cannot give mandates or confirm changes. Turn it on with your master code and an email link.', // DRAFT
@@ -271,6 +276,9 @@ const DRAFT_BASE = liveTexts({
 const DRAFT_WINDOWS = liveTexts({
   touchSetupWaiting: 'Windows asks you to confirm with Windows Hello up to four times. This happens only once.', // approved 2026-12-01
   touchNotOnYet: 'Windows Hello is not on yet.', // approved 2026-12-21 (same sentence, the platform's own name)
+  touchNotOnYetLater: 'Windows Hello is not on yet. Turn it on later in Settings.', // approved 2026-12-21
+  touchScreenNotAvailable: 'Windows Hello is not available right now.', // approved 2026-12-21
+  touchScreenCouldNot: 'Windows Hello could not be turned on right now.', // approved 2026-12-21
   touchCardTitle: 'Unlock with Windows Hello', // approved 2026-12-01
   touchCardBody: 'Open this gateway and give mandates with Windows Hello instead of typing the unlock password. The password still works.', // approved 2026-12-01
   touchCardOn: 'Windows Hello is on for this gateway.', // approved 2026-12-01
@@ -513,6 +521,22 @@ export function textForCode(code: string | undefined, ctx: TextContext = {}): st
       if (code && Object.prototype.hasOwnProperty.call(DRAFT_CODES, code)) return DRAFT_CODES[code];
       // No text: no button, no message (item "no_biometry, helper_unavailable", "already_unlocked")
       return T.generic;
+  }
+}
+
+/**
+ * The reason on the "not on yet" screen of the set-up (TouchNotOnYet): its own words for the codes turning it on meets,
+ * else the unlock screen's text for the code (what Settings shows too). `touchScreenReasonOwn` says which codes have their own.
+ */
+export const TOUCH_SCREEN_OWN_CODES: readonly string[] = ['cancelled', 'helper_unavailable', 'no_biometry', 'helper_failed', 'wrap_mismatch'];
+export function touchScreenReason(code: string, retryAfterSeconds?: number): string {
+  switch (code) {
+    case 'cancelled': return DRAFT.touchScreenCancelled;
+    case 'helper_unavailable':
+    case 'no_biometry': return DRAFT.touchScreenNotAvailable;
+    case 'helper_failed':
+    case 'wrap_mismatch': return DRAFT.touchScreenCouldNot;
+    default: return textForCode(code, { screen: 'unlock', retryAfterSeconds });
   }
 }
 

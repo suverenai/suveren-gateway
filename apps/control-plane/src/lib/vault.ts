@@ -110,6 +110,14 @@ export class PlatformUnlockError extends Error {
   }
 }
 
+/**
+ * A refusal thrown BEFORE the unlock password is compared (enablePlatformUnlock, top): the caller's rate limit does not count
+ * it. Only this class is forgiven, never a PlatformUnlockError that merely carries the same code from later on.
+ */
+export class PreCheckRefusal extends PlatformUnlockError {
+  constructor(code: string) { super(code); this.name = 'PreCheckRefusal'; }
+}
+
 const PLATFORM_AAD_PREFIX = 'suveren-vault-key-platform-wrap-v1|';
 const platformAad = (accountId: string): string => PLATFORM_AAD_PREFIX + accountId;
 const B64U = /^[A-Za-z0-9_-]+$/;
@@ -675,14 +683,14 @@ export class Vault {
   async enablePlatformUnlock(password: string, onPasswordVerified?: () => void): Promise<{ backend: string; policy: string }> {
     const service = this.platform;
     const gate = this.platformGate;
-    if (!service || !gate) throw new PlatformUnlockError('no_helper');
+    if (!service || !gate) throw new PreCheckRefusal('no_helper');
     const key = this.vaultKey;
-    if (!key) throw new PlatformUnlockError('locked');
+    if (!key) throw new PreCheckRefusal('locked');
     const pw = this.readPasswordHeader();
-    if (!pw) throw new PlatformUnlockError('no_password');
-    if (this.pendingOldKey || pw.pending) throw new PlatformUnlockError('rekey_pending');
-    if (this.platformBusy) throw new PlatformUnlockError('busy');
-    if (this.hasPlatformUnlock()) throw new PlatformUnlockError('already_enabled');
+    if (!pw) throw new PreCheckRefusal('no_password');
+    if (this.pendingOldKey || pw.pending) throw new PreCheckRefusal('rekey_pending');
+    if (this.platformBusy) throw new PreCheckRefusal('busy');
+    if (this.hasPlatformUnlock()) throw new PreCheckRefusal('already_enabled');
     this.platformBusy = true;
     const epoch = this.keyEpoch;
     const aad = platformAad(pw.accountId);
