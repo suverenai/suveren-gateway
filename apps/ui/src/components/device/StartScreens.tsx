@@ -8,7 +8,7 @@ import { carriedClaim, hasOpener, takeOpener } from '../../lib/start-claim';
 import { useAuth } from '../../contexts/AuthContext';
 import { DeviceScreen, Notice } from './DeviceScreen';
 import { PasswordScreen } from './PasswordScreen';
-import { TouchNotOnYet } from './TouchNotOnYet';
+import { TouchNotOnYet, type TouchReason } from './TouchNotOnYet';
 import { UnlockSkeleton } from './UnlockScreen';
 import { ConnectWaiting } from './ConnectWaiting';
 import { TestServerNote } from './TestServerNote';
@@ -20,7 +20,7 @@ export const ACCOUNT_KEY_PARAM = 'account-key';
 type Step =
   | { step: 'connect'; busy: boolean; error?: string }
   | { step: 'waiting' }
-  | { step: 'touch'; password: string }
+  | { step: 'touch'; password: string; reason: TouchReason }
   | { step: 'password'; account: ConnectAccount; busy: boolean; error?: string; success?: string };
 
 /**
@@ -122,14 +122,14 @@ export function StartPage() {
     await refreshAccess();
     // DEC-92: Touch ID on where this computer has it, in the same step. Never blocks.
     setSt({ ...st, busy: true, success: DRAFT.touchSetupWaiting });
-    const outcome = await turnOnTouchUnlock(deviceClient, password);
+    const touch = await turnOnTouchUnlock(deviceClient, password);
     // Did not turn on where this computer has it: say so and offer another try; the password is kept only on that screen.
-    if (touchNeedsNotice(outcome)) { setSt({ step: 'touch', password }); return; }
+    if (touchNeedsNotice(touch)) { setSt({ step: 'touch', password, reason: { code: touch.code, retryAfterSeconds: touch.retryAfterSeconds } }); return; }
     navigate('/device-setup', { replace: true });
   };
 
   if (st.step === 'touch') {
-    return <TouchNotOnYet password={st.password} onContinue={() => { navigate('/device-setup', { replace: true }); }} />;
+    return <TouchNotOnYet password={st.password} reason={st.reason} onContinue={() => { navigate('/device-setup', { replace: true }); }} />;
   }
 
   if (st.step === 'password') {

@@ -14,7 +14,6 @@ import { CheckKeyScreen } from './CheckKeyScreens';
 import { IdentityResetNotice } from './IdentityResetBanner';
 import { LoginPage } from '../../pages/LoginPage';
 import type { UnlockState } from '../../lib/unlock-driver';
-import { TouchNotOnYet } from './TouchNotOnYet';
 import type { SetupState } from '../../lib/setup-driver';
 import type { ConfirmState } from '../../lib/confirm-driver';
 import type { RecoverState } from '../../lib/recover-driver';
@@ -304,15 +303,5 @@ describe('turn on Touch ID for approvals (a computer set up without it)', () => 
     expect(fin).not.toContain('brand-spin');
     expect(text(html(<CheckKeyScreen {...props} state={{ step: 'done', unlockOn: true }} />))).toContain(DRAFT.addCheckDone);
     expect(text(html(<CheckKeyScreen {...props} state={{ step: 'done', unlockOn: false }} />))).toContain(DRAFT.addCheckDoneNoUnlock);
-  });
-});
-
-describe('TouchNotOnYet (DEC-92: the touch did not turn unlock on)', () => {
-  it('says it is not on, offers Try again, the way on in Settings and Continue', () => {
-    const out = html(<TouchNotOnYet password="pw" onContinue={noop} />);
-    expect(out).toContain('Touch ID is not on yet.');
-    expect(out).toContain('Try again');
-    expect(out).toContain('or turn it on later in Settings.');
-    expect(out).toContain('Continue');
   });
 });

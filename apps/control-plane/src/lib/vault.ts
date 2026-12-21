@@ -672,7 +672,7 @@ export class Vault {
    * that does not open is never stored. Refused while a re-key is unfinished, and when the
    * vault key, the account or the header changed during the touch.
    */
-  async enablePlatformUnlock(password: string): Promise<{ backend: string; policy: string }> {
+  async enablePlatformUnlock(password: string, onPasswordVerified?: () => void): Promise<{ backend: string; policy: string }> {
     const service = this.platform;
     const gate = this.platformGate;
     if (!service || !gate) throw new PlatformUnlockError('no_helper');
@@ -691,6 +691,8 @@ export class Vault {
       // Turning it on needs the unlock password AND, where this computer has a check key, a fresh check whose
       // prompt says what it is for. Asked here, where the write happens, not in the route.
       if (!(await this.verifyPassword(password))) throw new PlatformUnlockError('wrong_password');
+      // The password is right: the caller's rate limit stops counting this try. A touch that does not happen after this is not a guess.
+      onPasswordVerified?.();
       if (gate.hasCheckKey()) {
         try { await gate.check('enable'); } catch (err) { throw helperFailure(err); }
       }

@@ -229,6 +229,23 @@ describe('unlock by Touch ID: a touch that does not happen (FAKE helper)', () =>
     expect(w.gw.vault.hasPlatformUnlock()).toBe(false);
   });
 
+  it('DEC-92: missed touches with the right password never count against the unlock password; wrong passwords still do', async () => {
+    const w = await world({ platform: fakeHost({ FAKE_TOUCH: 'cancel' }) });
+    for (let i = 0; i < 8; i++) {
+      const r = await w.post('/auth/platform/enable', { password: PW });
+      expect(r.status, JSON.stringify(r.body)).toBe(409);
+      expect(r.body).toMatchObject({ code: 'cancelled' });
+    }
+    // the unlock password itself is not locked: a wrong one is answered as wrong, not as too many tries
+    const wrong = await w.post('/auth/platform/enable', { password: 'not the password at all' });
+    expect(wrong.body).toMatchObject({ code: 'wrong_password' });
+    // wrong passwords still count: five in a row lock it (the first wrong one above was the first of them)
+    for (let i = 0; i < 4; i++) await w.post('/auth/platform/enable', { password: 'not the password at all' });
+    const blocked = await w.post('/auth/platform/enable', { password: PW });
+    expect(blocked.status).toBe(429);
+    expect(blocked.body).toMatchObject({ code: 'too_many_attempts' });
+  });
+
   it('cancelling the unlock leaves the vault locked and the password working; spamming the prompt never locks the password out', async () => {
     const w = await world({ platform: fakeHost() });
     await w.post('/auth/platform/enable', { password: PW });
