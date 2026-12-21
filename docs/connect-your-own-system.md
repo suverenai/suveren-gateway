@@ -202,6 +202,16 @@ other value and says which versions it reads.
       },
       "update_contact": {
         "summary": "Change contact {name,id}",
+        "preview": {
+          "tool": "get_contact",
+          "args": {
+            "id": "id"
+          },
+          "fields": [
+            "name",
+            "type"
+          ]
+        },
         "executionMapping": {
           "contact_type": "contact_type"
         },
@@ -212,6 +222,16 @@ other value and says which versions it reads.
       },
       "delete_contact": {
         "summary": "Delete contact {id}",
+        "preview": {
+          "tool": "get_contact",
+          "args": {
+            "id": "id"
+          },
+          "fields": [
+            "name",
+            "type"
+          ]
+        },
         "executionMapping": {
           "contact_type": "contact_type"
         },
@@ -244,6 +264,10 @@ What each part does:
     `executionMapping` maps an argument of the tool to a value the scope checks (`"type": "contact_type"` means: the
     argument `type` is the contact type). `summary` is the sentence the approval card shows; `{name}` takes the
     argument `name`. `actionLabel` is the words for the finished action.
+  - <!-- DRAFT -->**`preview`** (on a tool that changes a record that exists): without it, the approval card shows only
+    the values the AI passes, and a false value looks like a fact; with it, the gateway first reads the record from your
+    system and shows its real values on the card. `tool` is a read tool of the same connector, `args` maps its argument to
+    the change tool's argument (`"id": "id"`), and `fields` names the values the card shows first.
 
 ### 4. Check it
 
