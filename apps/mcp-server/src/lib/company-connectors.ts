@@ -743,12 +743,35 @@ export async function loadCompanyConnectors(): Promise<CompanyLoadResult | null>
     console.error(`[CompanyConnectors] Folder refused (${dir}): ${result.folderReason}`);
   }
   for (const r of result.refused) console.error(`[CompanyConnectors] Refusing ${r.id} (${r.folder}): ${r.reason}`);
+  const unnamed = unnamedRefusalCount(result);
+  if (unnamed > 0) console.error(`[CompanyConnectors] ${unnamed} refused folder(s) are not named to the AI (the folder's name is not a plain connector id, or is the id of a connector that exists)`);
   console.error(`[CompanyConnectors] Loaded ${result.loaded.length} company connector(s) from ${dir}${result.loaded.length ? `: ${result.loaded.join(', ')}` : ''}`);
   return result;
 }
 
-/** The form of a connector id (a folder's name) that may be named to the AI. */
-const PLAIN_ID = /^[a-z][a-z0-9-]{1,39}$/;
+/** The form of a connector id (a folder's name) that may be named to the AI: single dashes between letters and digits, 2 to 40 characters. */
+const PLAIN_ID = /^(?=.{2,40}$)[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+
+/** Counted, not named: refused folders whose name may not be named to the AI (see refusedByFolderName). */
+export function unnamedRefusalCount(result: CompanyLoadResult | null = lastResult): number {
+  return (result?.refused.length ?? 0) - refusedByFolderName(result).size;
+}
+
+/**
+ * The refused connectors the AI may be told about, by the FOLDER's name. A refusal's `id` can come from the unapproved
+ * manifest, so it is never used here. A folder is left out (not named at all) when its name is not of the plain form, or is
+ * the id of a connector this gateway has (a shipped one, a built-in tool group, or a loaded company connector): a refusal
+ * must never speak for a connector that exists.
+ */
+function refusedByFolderName(result: CompanyLoadResult | null): Map<string, CompanyRefusal> {
+  const out = new Map<string, CompanyRefusal>();
+  const taken = new Set<string>([...BUILTIN_IDS, ...getAllManifests().map((m) => m.id), ...loadedCompany.keys()]);
+  for (const r of result?.refused ?? []) {
+    const name = basename(r.folder);
+    if (PLAIN_ID.test(name) && !taken.has(name) && !out.has(name)) out.set(name, r);
+  }
+  return out;
+}
 
 /**
  * What the AI is told when a company connector was not loaded: the fact and who fixes it, never the technical reason
@@ -763,7 +786,7 @@ export function unavailableCompanyConnectorsNotice(
   // company connector was even looked for; or the folder is refused as a whole): no connector is named, never a path or a reason.
   if (companyFoldersSwitchedOff(result, policyFileIgnoredKeys)) return T.AI_ALL_SWITCHED_OFF;
   if (!result) return null;
-  const lines = result.refused.map((r) => r.id).filter((id) => PLAIN_ID.test(id)).map((id) => companyConnectorUnavailableText(id, undefined, result)!);
+  const lines = [...refusedByFolderName(result).keys()].map((id) => companyConnectorUnavailableText(id, undefined, result)!);
   return lines.length === 0 ? null : lines.join('\n');
 }
 
@@ -801,10 +824,11 @@ export interface RunningFacts {
 export function companyConnectorUnavailableText(id: string, im?: RunningFacts, result: CompanyLoadResult | null = lastResult): string | null {
   // A refused connector's manifest is unapproved: nothing from it reaches the AI, not its name and not its areas. It is
   // named by its id (the folder's name), and only when that is of the plain form.
-  const refused = result?.refused.find((r) => r.id === id);
-  if (refused) return !PLAIN_ID.test(id) ? null : refused.kind === 'program-differs' ? T.AI_SWITCHED_OFF_BY_IT(id) : T.AI_SWITCHED_OFF_ANY(id);
   const known = loadedCompany.get(id);
-  if (!known) return null;
+  if (!known) {
+    const refused = refusedByFolderName(result).get(id);
+    return !refused ? null : refused.kind === 'program-differs' ? T.AI_SWITCHED_OFF_BY_IT(id) : T.AI_SWITCHED_OFF_ANY(id);
+  }
   if (im?.isRunning?.(id)) return null;
   const name = displayNameForAi(getManifestName(id), id);
   const why = startRefused.get(id);
@@ -824,7 +848,7 @@ export function companyConnectorOfTool(toolName: string, result: CompanyLoadResu
   const at = toolName.indexOf('__');
   if (at < 1) return null;
   const id = toolName.slice(0, at);
-  return loadedCompany.has(id) || result?.refused.some((r) => r.id === id) ? id : null;
+  return loadedCompany.has(id) || refusedByFolderName(result).has(id) ? id : null;
 }
 
 /** The text a call to a tool of an unavailable company connector gets, or null (then the call is answered as before). */
@@ -857,8 +881,8 @@ export function companyConnectorsServing(
 /** What the AI is told when it asks for a refused connector by its own id (the folder's name); null for any other domain. */
 export function refusedConnectorText(domain: string, result: CompanyLoadResult | null = lastResult): string | null {
   const d = domain.toLowerCase();
-  const r = result?.refused.find((x) => x.id.toLowerCase() === d);
-  return r ? companyConnectorUnavailableText(r.id, undefined, result) : null;
+  for (const id of refusedByFolderName(result).keys()) if (id.toLowerCase() === d) return companyConnectorUnavailableText(id, undefined, result);
+  return null;
 }
 
 /** Source folders the environment may name when the MCP server is started on its own. Under IT policy each must pass the trust check. */

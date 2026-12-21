@@ -577,10 +577,10 @@ describe('the start command', () => {
 
 describe('what the AI is told', () => {
   it('the fact and who fixes it, never the reason, and only plain ids', async () => {
-    const { root } = company('acme-notes', { npmPackage: '@acme/x', npmVersion: '1.0.0' });
+    const { root } = company('acme-pkg', { npmPackage: '@acme/x', npmVersion: '1.0.0' });
     mkdirSync(join(root, 'Not A Plain Id!'));
     const notice = unavailableCompanyConnectorsNotice(await check(root))!;
-    expect(notice).toBe("acme-notes is switched off by the company's IT. Tell the person that IT has to fix it. Neither the person nor you can change this.");
+    expect(notice).toBe("acme-pkg is switched off by the company's IT. Tell the person that IT has to fix it. Neither the person nor you can change this.");
     expect(notice).not.toContain('npm');
     expect(notice).not.toContain('Plain');
   });
