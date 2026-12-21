@@ -36,7 +36,7 @@ Who owns it:
   Then allow users to read it, not to change it (SYSTEM and Administrators: full control; Users: read):
 
   ```
-  icacls "C:\ProgramData\Suveren" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX
+  icacls "C:\ProgramData\Suveren" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"
   ```
 
 If your Windows policy blocks `reg.exe` for users, the gateway reads the key with Windows PowerShell instead.

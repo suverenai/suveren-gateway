@@ -17,7 +17,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { loadProfiles } from '../src/lib/profile-loader';
 import { declaredManifestVersion, getAllManifests, loadManifests } from '../src/lib/manifest-loader';
 import { checkCompanyConnector, isWritableReason, loadCompanyConnectorsFrom, rootFolderReason, trustNote, type CompanyLoadResult } from '../src/lib/company-connectors';
-import { readPolicy, type ConnectorFingerprintsPolicy } from '../src/lib/policy';
+import { judgePolicyFileByAccessList, readPolicy, type ConnectorFingerprintsPolicy } from '../src/lib/policy';
 import { fingerprintFolder, policyValueFor } from '../src/lib/program-fingerprint';
 import * as T from '../src/lib/connector-fingerprint-texts';
 
@@ -27,6 +27,9 @@ export interface CheckManifestOptions {
   manifestsDir?: string;
   out?: (line: string) => void;
 }
+
+/** The last line IT reads when --as-it / --fingerprints stop on IT's policy file (exit 2). Owner-approved wording. */
+export const STOPPED_UNSAFE_POLICY = "Stopped: IT's policy file is not safe. Fix it, then run this command again.";
 
 const HELP = `Usage: suveren-gateway check-manifest [--as-it | --manifest-only | --fingerprints] [<file|folder>]
 
@@ -46,7 +49,8 @@ The folder checks (the system owns the folder, every folder above it and every f
 cannot change any of it) are made as the user running this command. Run it as the user the gateway runs as: a folder
 that user can change is REFUSED, as the gateway would refuse it. Who owns the folder is the same for everyone and is
 always checked. With --as-it a folder you can write to but the gateway's user cannot is only printed as a note, so the
-result then says nothing about whether the gateway's user can write.
+result then says nothing about whether the gateway's user can write. --as-it also checks that only administrators can change
+IT's policy file. If anyone else can, it says so and stops.
 
 Where this computer's IT policy names a ConnectorsDir or ConnectorFingerprints, the program fingerprint of each connector is
 compared with IT's recorded value, and a connector with no value or a different one is REFUSED, as the gateway would refuse it.
@@ -74,7 +78,24 @@ export async function runCheckManifestCli(args: string[], opts: CheckManifestOpt
   const printFingerprints = args.includes('--fingerprints');
   const positional = args.filter((a) => !a.startsWith('-'));
   if (positional.length > 1 || args.length !== positional.length + (asIt ? 1 : 0) + (manifestOnly ? 1 : 0) + (printFingerprints ? 1 : 0) || (printFingerprints && (asIt || manifestOnly))) { out(HELP); return 2; }
+  // IT runs --as-it and --fingerprints as an administrator, who can write IT's policy file: on Windows the file is then judged by
+  // its access list, not by write attempts (see judgePolicyFileByAccessList). Only for this run: the policy is read again afterwards.
+  judgePolicyFileByAccessList(asIt || printFingerprints);
+  try {
+    // IT's two commands stop (exit 2) when IT's policy file does not count as IT's, also with a folder given: the policy reader has
+    // said why on stderr (the WARNING). Never "ok" against a policy whose ConnectorsDir and ConnectorFingerprints were dropped.
+    // A policy that cannot be read at all stops them too (a person who can change the file can also make it unreadable).
+    if (asIt || printFingerprints) {
+      let untrusted: boolean;
+      try { untrusted = readPolicy().policyFileUntrusted !== undefined; } catch (e) { out(`The IT policy cannot be read: ${(e as Error).message}`); out(STOPPED_UNSAFE_POLICY); return 2; }
+      if (untrusted) { out(STOPPED_UNSAFE_POLICY); return 2; }
+    }
+    return await checkManifest(positional, asIt, manifestOnly, printFingerprints, opts, out);
+  }
+  finally { judgePolicyFileByAccessList(false); }
+}
 
+async function checkManifest(positional: string[], asIt: boolean, manifestOnly: boolean, printFingerprints: boolean, opts: CheckManifestOptions, out: (l: string) => void): Promise<number> {
   let target = positional[0];
   if (!target) {
     try { target = readPolicy().policy.connectorsDir ?? ''; } catch (e) { out(`The IT policy cannot be read: ${(e as Error).message}`); return 2; }

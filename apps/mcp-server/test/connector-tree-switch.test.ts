@@ -35,6 +35,11 @@ function preInstall(pkg: string, version: string) {
   writeFileSync(join(dir, 'index.js'), '// old tree file\n');
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: pkg, version, bin: { [pkg.split('/').pop()!]: 'index.js' }, main: 'index.js' }));
   writeFileSync(join(bin, pkg.split('/').pop()!), '#!/usr/bin/env node\n');
+  // npm's record of what it installed, as every npm install writes it.
+  const recordPath = join(integrations, 'node_modules', '.package-lock.json');
+  const record = existsSync(recordPath) ? JSON.parse(readFileSync(recordPath, 'utf8')) as { packages: Record<string, unknown> } : { packages: {} };
+  record.packages[`node_modules/${pkg}`] = lockEntry(version);
+  writeFileSync(recordPath, JSON.stringify(record));
 }
 const cfg = (id: string, pkg: string) => ({ id, name: id, command: process.execPath, args: [SERVER_FIXTURE], envKeys: {}, profile: null, npmPackage: pkg, enabled: true });
 const lockEntry = (version: string) => ({ version, integrity: 'sha512-fixture' });
@@ -48,10 +53,10 @@ beforeAll(async () => {
   process.env.PATH = `${FAKE_NPM_DIR}${delimiter}${saved.PATH ?? ''}`;
   process.env.SUVEREN_INTEGRATIONS_DIR = integrations;
   process.env.SUVEREN_CONNECTOR_LOCK_DIR = locks;
-  // The shipped lock: alpha 2.0.0, beta 1.0.0, gamma 1.0.0.
+  // The lock the connectors in use were installed from: alpha 1.0.0, beta 1.0.0.
   writeFileSync(join(locks, 'package.json'), '{}');
   writeFileSync(join(locks, 'package-lock.json'), JSON.stringify({ packages: {
-    '': {}, 'node_modules/@example/alpha-mcp': lockEntry('2.0.0'), 'node_modules/@example/beta-mcp': lockEntry('1.0.0'), 'node_modules/@example/gamma-mcp': lockEntry('1.0.0') } }));
+    '': {}, 'node_modules/@example/alpha-mcp': lockEntry('1.0.0'), 'node_modules/@example/beta-mcp': lockEntry('1.0.0') } }));
   // Connectors in use today (an older install, no pointer file): alpha 1.0.0, beta 1.0.0.
   preInstall('@example/alpha-mcp', '1.0.0'); preInstall('@example/beta-mcp', '1.0.0');
   writeManifests({ alpha: manifest('alpha', '@example/alpha-mcp', '1.0.0'), beta: manifest('beta', '@example/beta-mcp', '1.0.0'), gamma: manifest('gamma', '@example/gamma-mcp', '1.0.0') });
@@ -74,7 +79,10 @@ describe('an install switches to a new tree under running connectors', () => {
     const betaBefore = (im as unknown as { running: Map<string, { transport: unknown }> }).running.get('beta')!.transport;
     const alphaBefore = (im as unknown as { running: Map<string, { transport: unknown }> }).running.get('alpha')!.transport;
 
-    // alpha's pin moves to 2.0.0 (what the shipped lock holds); starting gamma (not installed) installs a new tree.
+    // A gateway update: the shipped lock now holds alpha 2.0.0, beta 1.0.0, gamma 1.0.0, and alpha's pin moves to 2.0.0;
+    // starting gamma (not installed) installs a new tree.
+    writeFileSync(join(locks, 'package-lock.json'), JSON.stringify({ packages: {
+      '': {}, 'node_modules/@example/alpha-mcp': lockEntry('2.0.0'), 'node_modules/@example/beta-mcp': lockEntry('1.0.0'), 'node_modules/@example/gamma-mcp': lockEntry('1.0.0') } }));
     writeManifests({ alpha: manifest('alpha', '@example/alpha-mcp', '2.0.0'), beta: manifest('beta', '@example/beta-mcp', '1.0.0'), gamma: manifest('gamma', '@example/gamma-mcp', '1.0.0') });
     mods.loadManifests(manifests);
     await im.startIntegration(cfg('gamma', '@example/gamma-mcp'));

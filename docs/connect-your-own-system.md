@@ -202,6 +202,16 @@ other value and says which versions it reads.
       },
       "update_contact": {
         "summary": "Change contact {name,id}",
+        "preview": {
+          "tool": "get_contact",
+          "args": {
+            "id": "id"
+          },
+          "fields": [
+            "name",
+            "type"
+          ]
+        },
         "executionMapping": {
           "contact_type": "contact_type"
         },
@@ -212,6 +222,16 @@ other value and says which versions it reads.
       },
       "delete_contact": {
         "summary": "Delete contact {id}",
+        "preview": {
+          "tool": "get_contact",
+          "args": {
+            "id": "id"
+          },
+          "fields": [
+            "name",
+            "type"
+          ]
+        },
         "executionMapping": {
           "contact_type": "contact_type"
         },
@@ -244,6 +264,10 @@ What each part does:
     `executionMapping` maps an argument of the tool to a value the scope checks (`"type": "contact_type"` means: the
     argument `type` is the contact type). `summary` is the sentence the approval card shows; `{name}` takes the
     argument `name`. `actionLabel` is the words for the finished action.
+  - **`preview`**: Without a preview the card shows the AI's values. With one, the gateway reads the real record when the
+    card opens on the gateway page and shows it next to them. The phone app does not show it yet. `tool` is a read tool of
+    the same connector, `args` maps its argument to the change tool's argument (`"id": "id"`), and `fields` names the
+    values the card shows first.
 
 ### 4. Check it
 
@@ -295,9 +319,9 @@ manifest reads the list of reads.
 
 ## Better approval cards (optional)
 
-Without more, the approval card shows the values the AI passes. A `summary` (as above) turns them into a sentence. The
-shipped manifests (`content/integrations/crm.json` is a good one) also use `preview` to show the record a change would
-touch, and `display` to name and order the fields. These are optional.
+Without more, the approval card shows the values the AI passes. A `summary` (as above) turns them into a sentence, and
+`display` names and orders the fields. For a tool that changes a record that already exists, add a `preview` (gateway
+page only, see above): it is what shows the approver the real values.
 
 ## Messages from `check-manifest`, and what to do
 
@@ -374,14 +398,22 @@ Put the line it prints into the policy as `ConnectorFingerprints`, next to `Conn
 change to a connector's files. A connector with no entry, or whose files differ, is refused. Updating from gateway 0.56.0:
 record the fingerprints first, then update. Details: [connector-fingerprints.md](connector-fingerprints.md).
 
+On Windows, record with a copy of the gateway that you unpack without installing it. As administrator:
+
+```
+msiexec /a suveren-gateway-0.57.0-windows-unsigned.msi /qn TARGETDIR=C:\SuverenIT057
+"C:\SuverenIT057\LocalApp\Programs\Suveren\suveren-gateway.cmd" check-manifest --fingerprints "C:\Program Files\Suveren\connectors"
+```
+
+Do not install the gateway in your own administrator account for this. On a computer where someone already uses the gateway, that can stop theirs.
+
 **4. Before a rollout and before every gateway update.** Run `suveren-gateway check-manifest <folder>` with the gateway
 version you are about to roll out, as the user the gateway runs as: a folder that user can change is refused here exactly as
 the gateway refuses it (exit 1, "refused"), and so is a folder the system does not own. If you run it as an administrator
 who may change the folder, add `--as-it`: then "the gateway's user can change it" is only printed as a note, and the
 result says nothing about that. With `--as-it` you can leave the folder out: the command then checks the `ConnectorsDir` your
-policy names, for example `sudo suveren-gateway check-manifest --as-it`. Do not write `.`: that is the current folder. A newer gateway can add a check that an older manifest fails, or stop reading an old manifest version. The connector is then
-refused with a reason on the **Connectors** page, and the AI is told only that it is not available and that IT has to fix
-it.
+policy names, for example `sudo suveren-gateway check-manifest --as-it`. Do not write `.`: that is the current folder. `--as-it` also checks that only administrators can change IT's policy file. If anyone else can, it says so and stops. A newer gateway can add a check that an older manifest fails, or stop reading an old manifest version. The connector is then
+refused with a reason on the **Connectors** page. The AI no longer sees its tools.
 
 **5. What the person sees.** A loaded connector says "Added by your company". A refused one is listed under "Not loaded"
 with the reason. A change of the folder takes effect at the gateway's next start.
@@ -401,10 +433,10 @@ it (see 4).
   version.
 - A connector marked as a read that really changes something runs without a ticket.
 - What your program sends to the AI is limited:
-  - descriptions: cut at 4,096 characters;
+  - descriptions: cut at 8,192 characters;
   - answers: cut at 256 KB of text. A tool that carries files declares its own limit in the manifest (`maxResultBytes`); an answer over that limit is not shown at all;
-  - at most 200 tools; a connector with more is refused;
-  - a tool name over 64 characters (counting your connector id; letters, digits, `_`, `-`; no `__` inside the name) or a schema over 32 KB: that tool is not offered;
+  - at most 300 tools; a connector with more is refused;
+  - a tool name over 64 characters (counting your connector id; letters, digits, `_`, `-`; no `__` inside the name) or a schema over 64 KB: that tool is not offered;
   - the gateway does not run your schema's regular expressions (`pattern`).
 - A company connector's program runs as the person using the computer, the same as the connectors Suveren ships. It can
   read the gateway's data folder. The gateway holds the credential of each system in its own encrypted store and gives a

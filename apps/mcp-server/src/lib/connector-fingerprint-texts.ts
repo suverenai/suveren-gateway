@@ -1,9 +1,8 @@
 /**
  * Every line a person (IT, or the owner reading the connectors page) can read about program fingerprints and the
  * shipped-file check; nothing else in the code builds these sentences. The owner's decided wording (text round 0.57,
- * 2026-12-18), except the lines marked DRAFT, which the owner still decides.
- * (One more DRAFT line sits in policy.ts and its mirrors, which cannot import from here: the "is ignored. Only
- * machine-wide policy ..." line. The parse errors of parseConnectorFingerprints there are decided.)
+ * 2026-12-18). The "is ignored. Only ..." line in policy.ts and its mirrors, which cannot import from here, is
+ * decided too (N-10 option A, per system), as are the parse errors of parseConnectorFingerprints there.
  */
 
 /** The limit. Used in the module header of company-connectors.ts and the IT guide. */
