@@ -7,7 +7,7 @@
  *   detail for matching mandates — bounds, consumption, intent, capability map.
  */
 
-import { unavailableCompanyConnectorsNotice } from '../lib/company-connectors';
+import { unavailableCompanyConnectorsNotice, companyConnectorsServing } from '../lib/company-connectors';
 import type { SharedState, EnrichedAuthorization } from '../lib/shared-state';
 import { lockedNoticeNow } from '../lib/locked-notice-now';
 import type { IntegrationManager } from '../lib/integration-manager';
@@ -175,10 +175,22 @@ async function connectorsSection(
       const d = domain.toLowerCase();
       manifests = manifests.filter(m => m.id.toLowerCase() === d || manifestAreas(m).some(a => profileMatches(a, domain) || a.toLowerCase() === d));
     }
-    if (manifests.length === 0) return '';
+    // The company's own connectors that serve this area come first, with their state. Where the company has one for an
+    // area, the shipped connectors of that area are left out: the company does not use them there.
+    const refusedLines: string[] = [];
+    if (domain) {
+      const d = domain.toLowerCase();
+      const serves = (a: string) => profileMatches(a, domain) || a.toLowerCase() === d;
+      const company = companyConnectorsServing(serves, integrationManager);
+      if (company.ids.size > 0) {
+        manifests = manifests.filter(m => company.ids.has(m.id) || !manifestAreas(m).some(serves));
+        for (const u of company.unavailable) if (!u.loaded) refusedLines.push(u.text);
+      }
+    }
+    if (manifests.length === 0 && refusedLines.length === 0) return '';
     const input = await overviewInput(state, integrationManager, authorizations, { onlyManifests: manifests });
     // The documents another connector holds can be attached here too: an area's answer names them all.
-    return await withSignWay(signWay => connectorOverview({ ...input, detail: !!domain, sourceManifests: everyManifest, signWay }));
+    return await withSignWay(signWay => connectorOverview({ ...input, detail: !!domain, sourceManifests: everyManifest, signWay, refusedLines }));
   } catch (err) {
     // A guidance failure must never hide the mandates themselves.
     console.error('[Suveren MCP] connector overview failed:', err);

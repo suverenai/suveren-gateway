@@ -10,7 +10,8 @@
 
 import type { IntegrationManager } from './integration-manager';
 import type { SharedState } from './shared-state';
-import { getAllManifests } from './manifest-loader';
+import { getAllManifests, isCompanyManifest } from './manifest-loader';
+import { companyConnectorUnavailableText } from './company-connectors';
 import { isSimulationMode } from './simulation-mode';
 import { controlPlaneMandate } from './cp-mandate';
 import { controlPlaneGiveWay, deviceKeysEnabled } from './device-decisions';
@@ -158,6 +159,8 @@ export async function overviewInput(
     return {
       running: im?.isRunning?.(id) ?? false,
       blocked: im?.modeBlock?.(id),
+      ...(isCompanyManifest(id) ? { company: true } : {}),
+      ...(isCompanyManifest(id) ? (() => { const u = companyConnectorUnavailableText(id, im); return u ? { unavailable: u } : {}; })() : {}),
       hasCredentials: !!creds,
       registered: im?.isRegistered?.(id),
       // Only said when the manifest names the token field; the same field the card reads.

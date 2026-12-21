@@ -2369,6 +2369,12 @@ export function registerCompanyManifest(manifest: IntegrationManifest): void {
   companyManifestIds.add(manifest.id);
 }
 
+/** For tests: forget the company's manifests (the bundled ones stay). */
+export function _unregisterCompanyManifestsForTests(): void {
+  for (const id of companyManifestIds) manifests.delete(id);
+  companyManifestIds.clear();
+}
+
 /** Whether this connector's manifest came from the company's own folder. */
 export function isCompanyManifest(id: string): boolean {
   return companyManifestIds.has(id);

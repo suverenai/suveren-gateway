@@ -57,3 +57,12 @@ export const SHIPPED_LINK = (path: string): string =>
   `"${path}" is a link. Node would load the connector's libraries from beside the link's target. Have IT check the connector files; reinstalling the gateway may not replace them`;
 export const SHIPPED_ABOVE = (path: string): string =>
   `"${path}" exists, and Node looks in it for libraries a connector does not bring. Remove it, or ask IT`;
+
+/**
+ * What the AI is told when a company connector cannot be used (owner-approved wording, 2026-12-21). The name is the
+ * connector's display name; the reason for a refusal is never given, only that it is IT's to fix.
+ */
+export const AI_SWITCHED_OFF_BY_IT = (name: string): string =>
+  `${name} is switched off by the company's IT: its program does not match what IT approved. Tell the person that IT has to fix it. Neither the person nor you can change this.`;
+export const AI_NOT_RUNNING = (name: string): string =>
+  `${name} is not running right now. Tell the person. If it stays off, IT has to look at it.`;

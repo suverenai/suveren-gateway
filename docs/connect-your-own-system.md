@@ -413,7 +413,7 @@ the gateway refuses it (exit 1, "refused"), and so is a folder the system does n
 who may change the folder, add `--as-it`: then "the gateway's user can change it" is only printed as a note, and the
 result says nothing about that. With `--as-it` you can leave the folder out: the command then checks the `ConnectorsDir` your
 policy names, for example `sudo suveren-gateway check-manifest --as-it`. Do not write `.`: that is the current folder. `--as-it` also checks that only administrators can change IT's policy file. If anyone else can, it says so and stops. A newer gateway can add a check that an older manifest fails, or stop reading an old manifest version. The connector is then
-refused with a reason on the **Connectors** page. The AI no longer sees its tools.
+refused with a reason on the **Connectors** page. The AI no longer sees its tools. If it calls a tool of a connector refused because its program differs from IT's recorded fingerprint, it is told that the connector is switched off by the company's IT and that IT has to fix it.
 
 **5. What the person sees.** A loaded connector says "Added by your company". A refused one is listed under "Not loaded"
 with the reason. A change of the folder takes effect at the gateway's next start.

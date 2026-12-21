@@ -81,6 +81,10 @@ export interface ConnectorFacts {
   registered?: boolean;
   /** The account sign-in is done. Absent = not known. */
   signedIn?: boolean;
+  /** The company's own connector (from IT's folder): named before the shipped ones. */
+  company?: boolean;
+  /** A company connector that cannot be used: the sentence the AI is told, instead of any setup steps. */
+  unavailable?: string;
 }
 
 // ─── Small helpers ──────────────────────────────────────────────────────────
@@ -375,6 +379,8 @@ export interface OverviewInput {
   setup: SetupMandateFacts;
   /** The team check per area (keyed by short area name), for areas with no mandate. */
   team?: Map<string, MissingMandateFacts>;
+  /** Company connectors that are not loaded at all (switched off by IT), as the sentence the AI is told; named first. */
+  refusedLines?: string[];
   /** The AI-callable name of a connector's tool ("files__save_file"). */
   toolName: (connectorId: string, tool: string) => string;
   /** One connector asked for by name: print its whole setup guide, the field list for proposing, not just the overview. */
@@ -444,6 +450,8 @@ interface ConnectorLine {
 /** One connector: is it running, set up, covered by a mandate; and the next step for each gap. */
 function connectorLine(m: GuideManifest, input: OverviewInput, sourcesByConsumer: Map<string, AttachSource[]>, all: AttachSource[]): ConnectorLine {
   const f = input.facts(m.id);
+  // A company connector IT switched off, or that is not running: the one sentence, never steps for the person.
+  if (f.unavailable) return { rank: -10, text: `- ${f.unavailable}` };
   const areas = manifestAreas(m);
   const lines: string[] = [];
   let rank = 3;
@@ -470,6 +478,8 @@ function connectorLine(m: GuideManifest, input: OverviewInput, sourcesByConsumer
     rank = 0;
   }
   lines.push(`- ${m.name}${m.description ? ` (${m.description})` : ''} — ${state}.`);
+  // The company's own connector is named before the shipped ones.
+  if (f.company) rank -= 10;
 
   for (const area of areas) {
     const have = covering(input.auths, area);
@@ -618,7 +628,7 @@ export function connectorOverview(input: OverviewInput): string {
   const head = [
     'Connectors, in the order to act (a connector must run before its mandate does anything):',
   ];
-  return [...head, ...lines.map(l => l.text)].join('\n');
+  return [...head, ...(input.refusedLines ?? []).map(t => `- ${t}`), ...lines.map(l => l.text)].join('\n');
 }
 
 /** The tool that calls any other tool by name, for an app that keeps the tool list it loaded when the chat started. */

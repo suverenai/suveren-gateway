@@ -30,6 +30,8 @@ import { jsonSchemaToZodShape } from './lib/json-schema-to-zod';
 import { wrapWithOutcomeOutbox } from './lib/outcome-outbox';
 import { SessionChangeNotice, currentTold, compactSignature, CALL_TOOL } from './lib/change-notice';
 import { getContextForBrief } from './lib/context-loader';
+import { unavailableToolCallText } from './lib/company-connectors';
+import { lockedNoticeNow } from './lib/locked-notice-now';
 
 // ─── JSON Schema → Zod conversion ──────────────────────────────────────────
 
@@ -171,6 +173,18 @@ export function createMcpServer(
 
   const refuse = withNotes(async (text: string) => ({ content: [{ type: 'text' as const, text }], isError: true }));
 
+  /**
+   * What a call to a tool that is not registered gets when the tool belongs to a company connector that cannot be used
+   * (switched off by IT's check, or not running): that connector's state, as an error, instead of "not found". While
+   * the gateway is locked the connector is down for that reason, so the locked text comes first. Null: not such a tool.
+   */
+  const unavailableCompanyCall = async (name: string): Promise<string | null> => {
+    const text = unavailableToolCallText(name, integrationManager);
+    if (!text) return null;
+    if (!state.spClient.isUnlocked()) return lockedNoticeNow(`use ${name}`, state.spClient.getLockReason() ?? 'restart', state.spClient.url);
+    return text;
+  };
+
   server.registerTool(
     CALL_TOOL,
     {
@@ -184,6 +198,8 @@ export function createMcpServer(
     (async (args: { tool: string; arguments?: Record<string, unknown> }, extra: unknown) => {
       const target = callable.get(args.tool);
       if (!target) {
+        const company = await unavailableCompanyCall(args.tool);
+        if (company) return refuse(company);
         return refuse(`Refused: there is no tool "${args.tool}" here. Nothing was done and no ticket was requested. Use a tool name exactly as the gateway names it; list-authorizations(domain) names the tools of an area.`);
       }
       if (!target.enabled) {
@@ -396,6 +412,20 @@ export function createMcpServer(
   refreshTools();
   // What the AI is offered as the chat starts; tools enabled later are new to it.
   changeNotice.startListing();
+
+  // A direct tools/call for a tool this session does not have: the SDK answers "Tool … not found". For a tool of a company
+  // connector that cannot be used, the AI gets that connector's state instead (still an error; nothing is callable).
+  const handlers = (server.server as unknown as { _requestHandlers?: Map<string, (request: { params?: { name?: unknown } }, extra: unknown) => Promise<unknown>> })._requestHandlers;
+  const sdkToolCall = handlers?.get('tools/call');
+  if (!handlers || !sdkToolCall) throw new Error('The MCP SDK no longer registers its tools/call handler where this server expects it.');
+  handlers.set('tools/call', async (request, extra) => {
+    const name = request.params?.name;
+    if (typeof name === 'string' && !callable.has(name)) {
+      const company = await unavailableCompanyCall(name);
+      if (company) return refuse(company);
+    }
+    return sdkToolCall(request, extra);
+  });
 
   return { server, gatekeeper: state.gatekeeper, refreshTools, registerProxiedTools };
 }

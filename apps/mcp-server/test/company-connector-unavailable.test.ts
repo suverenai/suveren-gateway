@@ -1,0 +1,299 @@
+/**
+ * What the AI is told when a company connector (IT's ConnectorsDir + ConnectorFingerprints) cannot be used.
+ *
+ * Real wiring, no mocks of the code under test: a real company folder that only IT could change, IT's policy read by the
+ * real policy reader, the real loader (`loadCompanyConnectors`), a real IntegrationManager that starts the connector's
+ * program as a child process, the real MCP server and a real MCP client over an in-memory transport.
+ *
+ *  - program differs from IT's recorded value: a call to its tool is an error with the approved sentence (never "Tool …
+ *    not found"), its tools are not listed, and list-authorizations(domain) names it first and leaves out the shipped
+ *    connector of that area;
+ *  - running: named first, state "running", the shipped connector of that area left out;
+ *  - crashed or restarting: the "not running" sentence, for a call and in list-authorizations;
+ *  - gateway locked: the locked text, unchanged;
+ *  - a refusal for any OTHER reason has no approved sentence yet: it stays as before (documented here).
+ */
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { loadProfiles, shippedProfileIds } from '../src/lib/profile-loader';
+import { loadManifests, getAllManifests, _unregisterCompanyManifestsForTests } from '../src/lib/manifest-loader';
+import { fingerprintFolder } from '../src/lib/program-fingerprint';
+import {
+  loadCompanyConnectors, companyStartRefusal, _setOwnerCheckForTests, _checkParentsForTests, _resetCompanyConnectorsForTests,
+} from '../src/lib/company-connectors';
+import { _resetPolicyCacheForTests, _setPolicyFileTrustForTests, _setSystemPolicyLocationsForTests } from '../src/lib/policy';
+import { IntegrationManager } from '../src/lib/integration-manager';
+import type { IntegrationConfig } from '../src/lib/integration-registry';
+import { listAuthorizationsHandler } from '../src/tools/authorizations';
+import { createMcpServer } from '../src/index';
+import type { SharedState } from '../src/lib/shared-state';
+
+const POSIX_USER = process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() !== 0;
+
+const SWITCHED_OFF = "Acme Notes is switched off by the company's IT: its program does not match what IT approved. Tell the person that IT has to fix it. Neither the person nor you can change this.";
+const NOT_RUNNING = 'Acme Notes is not running right now. Tell the person. If it stays off, IT has to look at it.';
+
+let filesProfile = '';
+let shippedName = '';
+beforeAll(() => {
+  loadProfiles(); loadManifests();
+  filesProfile = shippedProfileIds().filter((p) => /\/files@/.test(p)).pop() ?? '';
+  shippedName = getAllManifests().find((m) => m.id === 'files')?.name ?? '';
+  expect(shippedName).not.toBe('');
+});
+
+const roots: string[] = [];
+function setMode(p: string, dirMode: number, fileMode: number): void {
+  if (statSync(p).isDirectory()) { chmodSync(p, 0o755); for (const e of readdirSync(p)) setMode(join(p, e), dirMode, fileMode); chmodSync(p, dirMode); } else chmodSync(p, fileMode);
+}
+const lock = (root: string) => setMode(root, 0o555, 0o444);
+const unlock = (root: string) => setMode(root, 0o755, 0o644);
+
+// A real MCP server over stdio that needs no library (a company folder has no node_modules above it). The tool "crash"
+// ends the process, as a crashed connector does.
+const PROGRAM = `
+if (process.env.ACME_DOWN_FILE && require('node:fs').existsSync(process.env.ACME_DOWN_FILE)) process.exit(1);
+let buf = '';
+process.stdin.on('data', (d) => {
+  buf += d;
+  let i;
+  while ((i = buf.indexOf('\\n')) >= 0) {
+    const line = buf.slice(0, i); buf = buf.slice(i + 1);
+    if (!line.trim()) continue;
+    const m = JSON.parse(line);
+    const reply = (result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }) + '\\n');
+    if (m.method === 'initialize') reply({ protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'acme-notes', version: '1.0.0' } });
+    else if (m.method === 'tools/list') reply({ tools: [
+      { name: 'list_notes', description: 'List notes', inputSchema: { type: 'object', properties: {} } },
+      { name: 'save_note', description: 'Save a note', inputSchema: { type: 'object', properties: {} } },
+    ] });
+    else if (m.method === 'tools/call') { if (m.params.name === 'crash') process.exit(1); reply({ content: [{ type: 'text', text: 'ok' }] }); }
+  }
+});
+`;
+
+function manifest(): Record<string, unknown> {
+  return {
+    manifestVersion: '1', id: 'acme-notes', name: 'Acme Notes', version: '1.0.0', description: 'The notes of Acme', icon: 'file-text', profile: filesProfile,
+    mcp: { command: 'node', args: ['server.cjs'] }, credentials: { fields: [], envMapping: {} }, oauth: null, localOnly: true,
+    toolGating: { default: { executionMapping: {}, staticExecution: {} }, overrides: {
+      list_notes: { category: 'read', boundField: 'read_access', requiredValue: 'unlimited' },
+      save_note: { summary: 'Save a note', executionMapping: {}, staticExecution: { action_type: 'save' }, actionLabel: 'Note saved' },
+    } },
+  };
+}
+
+/** IT's side: the folder, locked; the policy file naming it (and recording `fingerprint`); the real loader. */
+async function itSetsUp(opts: { fingerprint: 'matches' | 'differs' | 'none' }): Promise<{ folder: string }> {
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'company-unavail-')));
+  roots.push(root);
+  const connectors = join(root, 'connectors');
+  const folder = join(connectors, 'acme-notes');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'server.cjs'), PROGRAM);
+  writeFileSync(join(folder, 'manifest.json'), JSON.stringify(manifest()));
+  const fp = await fingerprintFolder(folder);
+  if (!fp.ok) throw new Error(fp.reason);
+  const recorded = opts.fingerprint === 'matches' ? fp.fingerprint : `v1:sha256:${'0'.repeat(64)}`;
+  lock(connectors);
+  const policy = { ConnectorsDir: connectors, ...(opts.fingerprint === 'none' ? {} : { ConnectorFingerprints: `acme-notes=${recorded}` }) };
+  const policyPath = join(root, 'gateway-policy.json');
+  writeFileSync(policyPath, JSON.stringify(policy));
+  _setSystemPolicyLocationsForTests({ file: policyPath });
+  _setPolicyFileTrustForTests(() => null, { anyPlatform: true });
+  _resetPolicyCacheForTests();
+  await loadCompanyConnectors();
+  return { folder };
+}
+
+beforeEach(() => { _checkParentsForTests(false); _setOwnerCheckForTests((paths) => new Map(paths.map((p) => [p, true] as const))); });
+const managers: IntegrationManager[] = [];
+afterEach(async () => {
+  for (const m of managers.splice(0)) await m.shutdown();
+  _setOwnerCheckForTests(null); _checkParentsForTests(true); _resetCompanyConnectorsForTests();
+  _resetPolicyCacheForTests(); _setPolicyFileTrustForTests(null); _setSystemPolicyLocationsForTests(null);
+  for (const r of roots.splice(0)) { try { unlock(join(r, 'connectors')); } catch { /* gone */ } rmSync(r, { recursive: true, force: true }); }
+  vi.restoreAllMocks();
+  _unregisterCompanyManifestsForTests();
+});
+
+function configFor(folder: string): IntegrationConfig {
+  const m = manifest();
+  return {
+    id: 'acme-notes', name: 'Acme Notes', command: process.execPath, args: [join(folder, 'server.cjs')], envKeys: {},
+    profile: filesProfile, toolGating: m.toolGating as IntegrationConfig['toolGating'], enabled: true,
+  };
+}
+
+function newManager(registered = true): IntegrationManager {
+  const im = new IntegrationManager(new Map());
+  im.setRegisteredIds(() => (registered ? ['acme-notes', 'files'] : ['files']));
+  managers.push(im);
+  return im;
+}
+
+function stateOf(unlocked = true): SharedState {
+  return {
+    getEnrichedAuthorizations: () => [],
+    executionLog: { record: () => {}, sumByWindow: () => 0, getAll: () => [], size: 0 },
+    spClient: {
+      isUnlocked: () => unlocked, getLockReason: () => 'restart', url: 'http://localhost:4100', getAuthorizationSummary: async () => null,
+      getActiveTeamGroupId: async () => null, getMyMandateStatuses: async () => [],
+    },
+    denialLog: { record: () => {} },
+    outcomeOutbox: { take: () => [], drain: () => [], peek: () => [], getUndelivered: () => [], markDelivered: () => {} },
+    changeLedger: undefined,
+    cache: { getAllAuthorizations: () => [], getAuthorization: () => null, getPublicKey: async () => 'k', getPendingAttestations: async () => [], syncAuthorization: async () => null, cacheAuthorization: () => {} },
+  } as unknown as SharedState;
+}
+
+async function connect(state: SharedState, im: IntegrationManager) {
+  const { server, refreshTools, registerProxiedTools } = createMcpServer(state, im);
+  refreshTools();
+  // As bin/http.ts does when a connector's tools change.
+  im.setOnToolsChanged(() => { registerProxiedTools(); refreshTools(); });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(a);
+  const client = new Client({ name: 'c', version: '0' });
+  await client.connect(b);
+  return client;
+}
+
+const textOf = (r: unknown): string => ((r as { content: Array<{ text: string }> }).content[0].text);
+async function listFiles(state: SharedState, im: IntegrationManager): Promise<string> {
+  return textOf(await listAuthorizationsHandler(state, im)({ domain: 'files' }));
+}
+/** A call that the SDK answers as a protocol error (McpError): the message, or the tool error's text. */
+async function call(client: Client, name: string): Promise<{ isError: boolean; text: string }> {
+  try {
+    const r = await client.callTool({ name, arguments: {} });
+    return { isError: (r as { isError?: boolean }).isError === true, text: textOf(r) };
+  } catch (e) {
+    return { isError: true, text: `MCP error: ${(e as Error).message}` };
+  }
+}
+
+describe.skipIf(!POSIX_USER)('a company connector the AI cannot use', () => {
+  it('program differs from IT\'s record: the call is an error with the approved sentence, nothing is listed or callable', async () => {
+    await itSetsUp({ fingerprint: 'differs' });
+    const im = newManager();
+    const state = stateOf();
+    const client = await connect(state, im);
+
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names.some((n) => n.startsWith('acme-notes__'))).toBe(false);
+
+    const direct = await call(client, 'acme-notes__list_notes');
+    expect(direct).toEqual({ isError: true, text: SWITCHED_OFF });
+    const viaCallTool = await client.callTool({ name: 'call-tool', arguments: { tool: 'acme-notes__save_note', arguments: {} } });
+    expect((viaCallTool as { isError?: boolean }).isError).toBe(true);
+    expect(textOf(viaCallTool)).toContain(SWITCHED_OFF);
+
+    // A name of no connector at all is answered as before.
+    expect((await call(client, 'nobody__tool')).text).toContain('not found');
+
+    const listed = await listFiles(state, im);
+    expect(listed).toContain(`- ${SWITCHED_OFF}`);
+    expect(listed).not.toContain('No tools discovered');
+    // The shipped connector of the same area is left out: the company does not use it there.
+    expect(listed).not.toContain(`- ${shippedName}`);
+    await client.close();
+  });
+
+  it('the gateway locked: the locked text, unchanged', async () => {
+    await itSetsUp({ fingerprint: 'differs' });
+    const im = newManager();
+    const client = await connect(stateOf(false), im);
+    const r = await call(client, 'acme-notes__list_notes');
+    expect(r.isError).toBe(true);
+    expect(r.text).not.toContain('Acme Notes');
+    expect(r.text).toMatch(/locked/i);
+    await client.close();
+  });
+
+  it('running: named first with its state, and the shipped connector of that area left out', async () => {
+    const { folder } = await itSetsUp({ fingerprint: 'matches' });
+    const im = newManager();
+    await im.startIntegration(configFor(folder));
+    expect(im.isRunning('acme-notes')).toBe(true);
+    const state = stateOf();
+    const client = await connect(state, im);
+
+    expect((await client.listTools()).tools.map((t) => t.name)).toContain('acme-notes__list_notes');
+    const listed = await listFiles(state, im);
+    expect(listed).toContain('- Acme Notes (The notes of Acme) — running.');
+    expect(listed).not.toContain(`- ${shippedName}`);
+    expect(listed).not.toContain('is not running right now');
+    await client.close();
+  }, 30_000);
+
+  it('crashed: the "not running" sentence, for a call and in list-authorizations', async () => {
+    const { folder } = await itSetsUp({ fingerprint: 'matches' });
+    const im = newManager();
+    const down = join(folder, '..', '..', 'down');
+    await im.startIntegration({ ...configFor(folder), env: { ACME_DOWN_FILE: down } });
+    const state = stateOf();
+    const client = await connect(state, im);
+    expect((await call(client, 'acme-notes__list_notes')).text).not.toContain('not running');
+
+    // The program dies for real (the operating system ends the process) and cannot start again.
+    writeFileSync(down, 'down');
+    const entry = (im as unknown as { running: Map<string, { transport: { pid: number | null } }> }).running.get('acme-notes')!;
+    process.kill(entry.transport.pid!, 'SIGKILL');
+    for (let i = 0; i < 100 && im.isRunning('acme-notes'); i++) await new Promise((r) => setTimeout(r, 25));
+    expect(im.isRunning('acme-notes')).toBe(false);
+
+    const direct = await call(client, 'acme-notes__list_notes');
+    expect(direct).toEqual({ isError: true, text: NOT_RUNNING });
+    const listed = await listFiles(state, im);
+    expect(listed).toContain(`- ${NOT_RUNNING}`);
+    expect(listed).not.toContain('No tools discovered');
+    expect(listed).not.toContain(`- ${shippedName}`);
+    await client.close();
+  }, 30_000);
+
+  it('not switched on by the person (not registered): no sentence of ours, the setup steps stay', async () => {
+    await itSetsUp({ fingerprint: 'matches' });
+    const im = newManager(false);
+    const state = stateOf();
+    const client = await connect(state, im);
+    expect((await call(client, 'acme-notes__list_notes')).text).toContain('not found');
+    const listed = await listFiles(state, im);
+    expect(listed).not.toContain(NOT_RUNNING);
+    expect(listed).toContain('- Acme Notes (The notes of Acme) — ');
+    await client.close();
+  });
+
+  it('refused for another reason (no fingerprint recorded): no approved sentence yet, so it stays as before', async () => {
+    await itSetsUp({ fingerprint: 'none' });
+    const im = newManager();
+    const state = stateOf();
+    const client = await connect(state, im);
+    const r = await call(client, 'acme-notes__list_notes');
+    expect(r.text).toContain('not found');
+    expect(r.text).not.toContain('switched off');
+    expect(await listFiles(state, im)).not.toContain('switched off by the company');
+    await client.close();
+  });
+
+  it('a start refused because the program changed since the gateway started: "switched off by IT"', async () => {
+    const { folder } = await itSetsUp({ fingerprint: 'matches' });
+    const im = newManager();
+    await im.startIntegration(configFor(folder));
+    // Someone changes the program after the gateway loaded it (only possible here because the test unlocks the folder).
+    unlock(join(folder, '..'));
+    writeFileSync(join(folder, 'server.cjs'), `${PROGRAM}\n// changed\n`);
+    lock(join(folder, '..'));
+    await im.stopIntegration('acme-notes');
+    expect(await companyStartRefusal('acme-notes')).toContain('its program changed since the gateway started');
+    const state = stateOf();
+    const client = await connect(state, im);
+    expect(await call(client, 'acme-notes__list_notes')).toEqual({ isError: true, text: SWITCHED_OFF });
+    await client.close();
+  }, 30_000);
+});
