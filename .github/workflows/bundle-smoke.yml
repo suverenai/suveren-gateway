@@ -526,7 +526,7 @@ jobs:
             rc=0; timeout 60 node bundle/dist/server.js > denied.txt 2>&1 || rc=$?
             cat denied.txt
             [ "$rc" = 1 ] || { echo "::error::denied policy key: server.js exit $rc, expected 1 (it must stop)"; exit 1; }
-            grep -q 'Could not read the registry policy' denied.txt || { echo "::error::denied policy key: stopped, but not because the key was unreadable"; exit 1; }
+            grep -qF "Your IT's settings cannot be read:" denied.txt && grep -qF 'Only IT can fix them: HKCU\SOFTWARE\Policies\Suveren\Gateway.' denied.txt || { echo "::error::denied policy key: stopped, but not with IT's line naming the unreadable key"; exit 1; }
             remove_hkcu_policy
             enable_regtools
             reg query 'HKLM\SOFTWARE' >/dev/null || { echo "::error::could not switch registry tools back on"; exit 1; }

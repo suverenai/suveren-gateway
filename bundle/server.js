@@ -15,7 +15,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'no
 import { resolveCaFile, resolveProxyUrl, resolveSimulation, resolveDeviceKeysWithReason, saveFreshDeviceKeys, resolveAsUrlWithSource } from './lib/config.mjs';
 import { keepUsedAuthorityServer, keptAuthorityServerLine } from './lib/as-url-migration.mjs';
 import { asInUseLine } from './lib/as-in-use-words.mjs';
-import { readPolicy, isPolicyLocked } from './lib/policy.mjs';
+import { readPolicy, isPolicyLocked, PolicyUnreadableError, policyUnreadableLine } from './lib/policy.mjs';
 import { applyProxyEnv } from './lib/apply-proxy-env.mjs';
 import { unsupportedNodeReason } from './lib/node-version.mjs';
 import { applyPendingReset } from './lib/reset-pending.mjs';
@@ -78,8 +78,13 @@ let INSTALL;
 try {
   INSTALL = resolveInstallSettings();
 } catch (err) {
-  console.error(`[suveren-gateway] ${err instanceof Error ? err.message : String(err)}`);
-  console.error('[suveren-gateway] Fix it with `suveren-gateway config set …` (see `suveren-gateway config help`).');
+  if (err instanceof PolicyUnreadableError) {
+    // IT's file: the person cannot change it, so no `config set` advice.
+    console.error(`[suveren-gateway] ${policyUnreadableLine(err)}`);
+  } else {
+    console.error(`[suveren-gateway] ${err instanceof Error ? err.message : String(err)}`);
+    console.error('[suveren-gateway] Fix it with `suveren-gateway config set …` (see `suveren-gateway config help`).');
+  }
   process.exit(1);
 }
 const DATA_DIR = INSTALL.dataDir;

@@ -42,5 +42,5 @@ export interface ResolvedInstallSettings {
   errors: string[];
 }
 
-export declare function resolveInstallSettings(opts?: { tolerant?: boolean }): ResolvedInstallSettings;
+export declare function resolveInstallSettings(opts?: { tolerant?: boolean; ignoreUnreadablePolicy?: boolean }): ResolvedInstallSettings;
 export declare function describeSource(source: InstallSettingSource, field: 'cpPort' | 'mcpPort' | 'dataDir'): string;
