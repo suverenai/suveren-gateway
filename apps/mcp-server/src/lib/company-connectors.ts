@@ -52,8 +52,6 @@ export interface CompanyRefusal {
   reason: string;
   /** Set only for the one reason the AI is told about: the program's fingerprint differs from IT's recorded value. */
   kind?: 'program-differs';
-  /** The areas (short profile names) the manifest serves, when it could be read. */
-  areas?: string[];
 }
 
 export interface CompanyLoadResult {
@@ -674,7 +672,7 @@ export async function loadCompanyConnectorsFrom(dir: string, opts: {
       if (opts.enforceFingerprint && status !== 'matches') {
         const reason = status === 'differs' ? T.FINGERPRINT_DIFFERS() : T.NO_FINGERPRINT_RECORDED(r.manifest.id);
         result.refused.push({
-          id: r.manifest.id, name: r.manifest.name, folder, reason, areas: manifestAreas(r.manifest as unknown as GuideManifest),
+          id: r.manifest.id, name: r.manifest.name, folder, reason,
           ...(status === 'differs' ? { kind: 'program-differs' as const } : {}),
         });
         continue;
@@ -769,6 +767,8 @@ export function unavailableCompanyConnectorsNotice(
 
 // ─── What the AI is told about a company connector that cannot be used ───────
 
+const PLAIN_ID = /^[a-z][a-z0-9-]{1,39}$/;
+
 /** A connector's display name for the AI: one line, no control characters, at most 60 characters. */
 function displayNameForAi(name: string | undefined, id: string): string {
   const clean = (name ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -790,8 +790,10 @@ export interface RunningFacts {
  *  - loaded, switched on by the person (registered), and not running now (crashed, restarting, stopped): "not running".
  */
 export function companyConnectorUnavailableText(id: string, im?: RunningFacts, result: CompanyLoadResult | null = lastResult): string | null {
+  // A refused connector's manifest is unapproved: nothing from it reaches the AI, not its name and not its areas. It is
+  // named by its id (the folder's name), and only when that is of the plain form.
   const refused = result?.refused.find((r) => r.id === id && r.kind === 'program-differs');
-  if (refused) return T.AI_SWITCHED_OFF_BY_IT(displayNameForAi(refused.name, id));
+  if (refused) return PLAIN_ID.test(id) ? T.AI_SWITCHED_OFF_BY_IT(id) : null;
   const known = loadedCompany.get(id);
   if (!known) return null;
   if (im?.isRunning?.(id)) return null;
@@ -820,7 +822,10 @@ export function unavailableToolCallText(toolName: string, im?: RunningFacts): st
   return id ? companyConnectorUnavailableText(id, im) : null;
 }
 
-/** Every company connector that serves `area` (short profile name), with the AI-visible text of those that cannot be used. */
+/**
+ * Every LOADED company connector that serves an area (its manifest passed IT's check), with the AI-visible text of those that
+ * cannot be used. A refused connector is never here: its manifest decides nothing (see refusedConnectorText).
+ */
 export function companyConnectorsServing(
   matches: (area: string) => boolean,
   im?: RunningFacts,
@@ -835,13 +840,14 @@ export function companyConnectorsServing(
     const text = companyConnectorUnavailableText(m.id, im, result);
     if (text) unavailable.push({ id: m.id, text, loaded: true });
   }
-  for (const r of result?.refused ?? []) {
-    if (!(r.areas ?? []).some(matches)) continue;
-    ids.add(r.id);
-    const text = companyConnectorUnavailableText(r.id, im, result);
-    if (text) unavailable.push({ id: r.id, text, loaded: false });
-  }
   return { ids, unavailable };
+}
+
+/** What the AI is told when it asks for a refused connector by its own id (the folder's name); null for any other domain. */
+export function refusedConnectorText(domain: string, result: CompanyLoadResult | null = lastResult): string | null {
+  const d = domain.toLowerCase();
+  const r = result?.refused.find((x) => x.id.toLowerCase() === d);
+  return r ? companyConnectorUnavailableText(r.id, undefined, result) : null;
 }
 
 /** Source folders the environment may name when the MCP server is started on its own. Under IT policy each must pass the trust check. */

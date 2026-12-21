@@ -7,7 +7,7 @@
  *   detail for matching mandates — bounds, consumption, intent, capability map.
  */
 
-import { unavailableCompanyConnectorsNotice, companyConnectorsServing } from '../lib/company-connectors';
+import { unavailableCompanyConnectorsNotice, companyConnectorsServing, refusedConnectorText } from '../lib/company-connectors';
 import type { SharedState, EnrichedAuthorization } from '../lib/shared-state';
 import { lockedNoticeNow } from '../lib/locked-notice-now';
 import type { IntegrationManager } from '../lib/integration-manager';
@@ -175,17 +175,20 @@ async function connectorsSection(
       const d = domain.toLowerCase();
       manifests = manifests.filter(m => m.id.toLowerCase() === d || manifestAreas(m).some(a => profileMatches(a, domain) || a.toLowerCase() === d));
     }
-    // The company's own connectors that serve this area come first, with their state. Where the company has one for an
-    // area, the shipped connectors of that area are left out: the company does not use them there.
+    // The company's own (loaded) connectors that serve this area come first, with their state. Which shipped connectors
+    // they hide is decided in ONE place: hiddenShippedIds. A refused connector hides nothing and is named only when asked
+    // for by its own id.
     const refusedLines: string[] = [];
     if (domain) {
       const d = domain.toLowerCase();
       const serves = (a: string) => profileMatches(a, domain) || a.toLowerCase() === d;
       const company = companyConnectorsServing(serves, integrationManager);
       if (company.ids.size > 0) {
-        manifests = manifests.filter(m => company.ids.has(m.id) || !manifestAreas(m).some(serves));
-        for (const u of company.unavailable) if (!u.loaded) refusedLines.push(u.text);
+        const hidden = hiddenShippedIds(manifests, company.ids, serves);
+        manifests = manifests.filter(m => company.ids.has(m.id) || !hidden.has(m.id));
       }
+      const refused = refusedConnectorText(domain);
+      if (refused) refusedLines.push(refused);
     }
     if (manifests.length === 0 && refusedLines.length === 0) return '';
     const input = await overviewInput(state, integrationManager, authorizations, { onlyManifests: manifests });
@@ -196,6 +199,15 @@ async function connectorsSection(
     console.error('[Suveren MCP] connector overview failed:', err);
     return '';
   }
+}
+
+/**
+ * The shipped connectors a loaded company connector hides from an area's answer. ONE place for the rule. Today: every shipped
+ * connector with a tool in an area the company connector serves. (Open decision for the owner: hide it only when it is not
+ * set up for the person.)
+ */
+function hiddenShippedIds(manifests: GuideManifest[], companyIds: Set<string>, serves: (area: string) => boolean): Set<string> {
+  return new Set(manifests.filter(m => !companyIds.has(m.id) && manifestAreas(m).some(serves)).map(m => m.id));
 }
 
 /** The short answer's part after the mandates. Empty only if guidance itself fails. */

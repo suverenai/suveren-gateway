@@ -415,6 +415,8 @@ export function createMcpServer(
 
   // A direct tools/call for a tool this session does not have: the SDK answers "Tool … not found". For a tool of a company
   // connector that cannot be used, the AI gets that connector's state instead (still an error; nothing is callable).
+  // RELIANCE ON AN SDK INTERNAL: this reads the SDK's private `_requestHandlers` Map. package.json pins @modelcontextprotocol/sdk to
+  // an exact version for that reason; check this wrapper (and test/company-connector-unavailable.test.ts) before changing the pin.
   const handlers = (server.server as unknown as { _requestHandlers?: Map<string, (request: { params?: { name?: unknown } }, extra: unknown) => Promise<unknown>> })._requestHandlers;
   const sdkToolCall = handlers?.get('tools/call');
   if (!handlers || !sdkToolCall) throw new Error('The MCP SDK no longer registers its tools/call handler where this server expects it.');
