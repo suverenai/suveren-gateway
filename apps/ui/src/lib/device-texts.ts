@@ -202,7 +202,9 @@ const DRAFT_BASE = liveTexts({
   setupResumeButton: 'Get a new master code', // approved 2026-12-13
   setupOtherWays: 'Other ways to set up this computer', // approved 2026-12-13 (owner: option C)
 
-  touchSetupSkipped: 'Touch ID was not turned on. You can turn it on later under Settings.', // DRAFT
+  // Set-up: the touch did not turn it on (cancelled, missed, timed out). Shown as "<NotOnYet> [Try again] <OnLater>"; approved by the owner 2026-12-21 (option A).
+  touchNotOnYet: 'Touch ID is not on yet.', // approved 2026-12-21
+  touchOnLater: 'or turn it on later in Settings.', // approved 2026-12-21
   // Turn on Touch ID for approvals on a computer set up without it (a root-signed `set`): master code + email link, then two touches.
   addCheckTitle: 'Turn on Touch ID for approvals', // DRAFT
   addCheckWhy: 'This computer was set up without Touch ID, so it cannot give mandates or confirm changes. Turn it on with your master code and an email link.', // DRAFT
@@ -268,7 +270,7 @@ const DRAFT_BASE = liveTexts({
 
 const DRAFT_WINDOWS = liveTexts({
   touchSetupWaiting: 'Windows asks you to confirm with Windows Hello up to four times. This happens only once.', // approved 2026-12-01
-  touchSetupSkipped: 'Windows Hello was not turned on. You can turn it on later under Settings.', // approved 2026-12-01
+  touchNotOnYet: 'Windows Hello is not on yet.', // approved 2026-12-21 (same sentence, the platform's own name)
   touchCardTitle: 'Unlock with Windows Hello', // approved 2026-12-01
   touchCardBody: 'Open this gateway and give mandates with Windows Hello instead of typing the unlock password. The password still works.', // approved 2026-12-01
   touchCardOn: 'Windows Hello is on for this gateway.', // approved 2026-12-01

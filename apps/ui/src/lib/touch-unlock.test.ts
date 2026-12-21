@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { turnOnTouchUnlock } from './touch-unlock';
+import { turnOnTouchUnlock, touchNeedsNotice } from './touch-unlock';
 
 const ok = <T,>(data: T) => ({ ok: true as const, status: 200, data });
 const fail = (code: string) => ({ ok: false as const, status: 409, code });
@@ -32,5 +32,20 @@ describe('turnOnTouchUnlock (DEC-92: Touch ID on at set-up)', () => {
   it('a cancelled touch does not block the set-up: skipped, the password stays the way in', async () => {
     const c = { platformCapabilities: async () => ok({ available: true, unlockEnabled: false, checkKey: false }), enablePlatform: async () => fail('cancelled') };
     expect(await turnOnTouchUnlock(c as never, 'p')).toBe('skipped');
+  });
+});
+
+describe('touchNeedsNotice (set-up holds the person on the screen only when turning it on failed where it exists)', () => {
+  it('only skipped shows the message and the retry', () => {
+    expect(touchNeedsNotice('skipped')).toBe(true);
+    for (const o of ['on', 'already-on', 'unavailable'] as const) expect(touchNeedsNotice(o)).toBe(false);
+  });
+  it('a retry after a failed touch can succeed with the same password', async () => {
+    let n = 0;
+    const enablePlatform = vi.fn(async () => (++n === 1 ? fail('cancelled') : ok({})));
+    const c = { platformCapabilities: async () => ok({ available: true, unlockEnabled: false, checkKey: false }), enablePlatform };
+    expect(touchNeedsNotice(await turnOnTouchUnlock(c as never, 'pw'))).toBe(true);
+    expect(touchNeedsNotice(await turnOnTouchUnlock(c as never, 'pw'))).toBe(false);
+    expect(enablePlatform.mock.calls).toEqual([['pw'], ['pw']]);
   });
 });

@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { T, DRAFT, textForCode } from '../../lib/device-texts';
-import { turnOnTouchUnlock } from '../../lib/touch-unlock';
+import { turnOnTouchUnlock, touchNeedsNotice } from '../../lib/touch-unlock';
 import { MIN_PASSWORD_LENGTH, checkNewPassword } from '../../lib/password-form';
 import { deviceClient } from '../../lib/device-client';
 import { spClient } from '../../lib/sp-client';
 import { useAuth } from '../../contexts/AuthContext';
 import { DeviceScreen, Notice } from './DeviceScreen';
+import { TouchNotOnYet } from './TouchNotOnYet';
 
 export interface PasswordScreenProps {
   busy: boolean;
@@ -51,6 +52,8 @@ export function SetPasswordPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [success, setSuccess] = useState<string | undefined>();
+  /** Set only while the "not on yet" screen shows; dropped when the person continues. */
+  const [touchPassword, setTouchPassword] = useState<string | undefined>();
 
   const submit = async (password: string, again: string) => {
     const local = checkNewPassword(password, again);
@@ -71,11 +74,15 @@ export function SetPasswordPage() {
     if (!(r.status === 202 || r.data.rekeyPending)) {
       setSuccess(DRAFT.touchSetupWaiting);
       setBusy(true);
-      await turnOnTouchUnlock(deviceClient, password);
+      const outcome = await turnOnTouchUnlock(deviceClient, password);
       setBusy(false);
+      if (touchNeedsNotice(outcome)) { setTouchPassword(password); return; }
     }
     navigate('/device-setup', { replace: true });
   };
 
+  if (touchPassword !== undefined) {
+    return <TouchNotOnYet password={touchPassword} onContinue={() => { setTouchPassword(undefined); navigate('/device-setup', { replace: true }); }} />;
+  }
   return <PasswordScreen busy={busy} error={error} success={success} onSubmit={submit} />;
 }

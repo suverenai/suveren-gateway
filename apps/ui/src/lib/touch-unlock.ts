@@ -15,3 +15,11 @@ export async function turnOnTouchUnlock(client: Pick<DeviceClient, 'platformCapa
   const r = await client.enablePlatform(password);
   return r.ok ? 'on' : 'skipped';
 }
+
+/**
+ * After the set-up step: only 'skipped' (this computer has it, turning it on did not succeed) holds the person on the
+ * screen with the message and a retry. 'unavailable' stays silent; 'on' and 'already-on' carry on.
+ */
+export function touchNeedsNotice(outcome: TouchUnlockOutcome): boolean {
+  return outcome === 'skipped';
+}
