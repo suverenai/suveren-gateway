@@ -165,6 +165,11 @@ describe('the reasons', () => {
       ['no_biometry', 'Touch ID is not available right now.'],
       ['helper_failed', 'Touch ID could not be turned on right now.'],
       ['wrap_mismatch', 'Touch ID could not be turned on right now.'],
+      ['key_invalid', 'Touch ID could not be turned on right now.'],
+      ['check_invalid', 'Touch ID could not be turned on right now.'],
+      ['not_recognised', 'Touch ID did not recognise you.'],
+      ['biometry_locked', 'Touch ID is locked. Unlock your Mac with its password first.'],
+      ['hello_not_deterministic', 'Windows Hello does not work for the gateway on this computer.'],
     ];
     for (const [code, text] of cases) {
       expect(touchScreenReason(code), code).toBe(text);
@@ -174,8 +179,16 @@ describe('the reasons', () => {
     }
   });
 
+  it('Try again follows the reason: offered for a miss and for a locked sensor, hidden where a retry cannot work', () => {
+    for (const [code, offered] of [['not_recognised', true], ['biometry_locked', true], ['interaction_required', true], ['key_invalid', false], ['check_invalid', false], ['hello_not_deterministic', false]] as const) {
+      render(<MemoryRouter><TouchNotOnYet password={PW} reason={{ code }} onContinue={() => {}} /></MemoryRouter>);
+      expect(screen.queryByRole('button', { name: DRAFT.tryAgain }) !== null, code).toBe(offered);
+      cleanup();
+    }
+  });
+
   it('any other code keeps the unlock screen\'s text for it', () => {
-    for (const code of ['interaction_required', 'not_recognised', 'biometry_locked', 'busy', 'rekey_pending', 'vault_changed', 'unauthorized', 'something_new']) {
+    for (const code of ['interaction_required', 'busy', 'rekey_pending', 'vault_changed', 'unauthorized', 'something_new']) {
       expect(touchScreenReason(code), code).toBe(textForCode(code, { screen: 'unlock' }));
     }
   });
