@@ -526,6 +526,7 @@ export function readRegistryKeySure(path) {
  *  present. Unreadable THROWS: counting an unreadable key as "no policy"
  *  would switch IT's lock off. */
 function readRegistryKey(path) {
+  lastReadPlace = path;
   const source = `the registry policy (${path})`;
   if (process.platform !== 'win32') return { values: {}, source, present: false };
   try {
@@ -743,6 +744,7 @@ function fileIdentity(path) {
  * (`_setPolicyFileTrustForTests`), except on Windows.
  */
 function readSystemPolicyFile(path) {
+  lastReadPlace = path;
   if (!(process.platform === 'win32' || policyFileCheckAnyPlatform || !systemLocationsForTests?.file)) return readPolicyFileAt(path);
   if (process.platform !== 'win32') return readCheckedPosixPolicyFile(path);
   // The owner check starts PowerShell, which costs a second or more on a warm computer and up to 40 seconds the first time on a cold
@@ -817,6 +819,7 @@ export const _readSystemPolicyFileForTests = readSystemPolicyFile;
  *  account may not enter). Only "no such file" (ENOENT) is the normal "no
  *  policy set" case — `existsSync` would say "no file" on any error. */
 function readPolicyFileAt(path) {
+  lastReadPlace = path;
   const source = `the policy file (${path})`;
   try {
     statSync(path);
@@ -909,6 +912,32 @@ function mergeBySource(entries) {
 export const _mergeBySourceForTests = mergeBySource;
 
 let cached = null;
+
+// Where the last read of IT's policy looked (a registry key or a file). A read that throws stops the reading, so after a throw this
+// is the place that could not be read. Only for the words of the stop message (see policyLocationOf).
+let lastReadPlace = null;
+
+/** The registry key or file an error from readPolicy() is about, for the stop message ("Only IT can fix it: <place>").
+ *  A bad VALUE names its source in the error text; a read that failed is the place the reader was at. */
+export function policyLocationOf(err) {
+  const named = /\bfrom the (?:policy file|registry policy) \((.+?)\): /.exec(err instanceof Error ? err.message : String(err));
+  return named ? named[1] : (lastReadPlace ?? policyFilePath());
+}
+
+/** Thrown by resolveInstallSettings when IT's policy cannot be read or has an invalid value: not the person's to fix. */
+export class PolicyUnreadableError extends Error {
+  constructor(cause) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.name = 'PolicyUnreadableError';
+    this.location = policyLocationOf(cause);
+  }
+}
+
+/** The one line every normal command prints when IT's settings cannot be read (owner-approved wording). */
+export function policyUnreadableLine(err) {
+  const reason = err.message.replace(/[.\s]+$/, '');
+  return `Your IT's settings file cannot be read: ${reason}. Only IT can fix it: ${err.location}. Until then the gateway does not start.`;
+}
 
 /**
  * Read + validate the effective policy. Memoized for the life of the

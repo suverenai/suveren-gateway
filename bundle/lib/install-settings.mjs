@@ -35,7 +35,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { readPolicy, readRegistryKeySure, windowsRegExe } from './policy.mjs';
+import { readPolicy, readRegistryKeySure, windowsRegExe, PolicyUnreadableError } from './policy.mjs';
 
 export const DEFAULT_CP_PORT = 3400;
 export const DEFAULT_MCP_PORT = 3430;
@@ -236,7 +236,7 @@ export function writeInstallSettings(patch) {
  * is reported in `errors` instead — used ONLY by `config`/`help`, so a bad
  * saved value can still be inspected and fixed with the CLI.
  */
-export function resolveInstallSettings({ tolerant = false } = {}) {
+export function resolveInstallSettings({ tolerant = false, ignoreUnreadablePolicy = false } = {}) {
   const errors = [];
   const fail = (msg) => {
     if (!tolerant) throw new Error(msg);
@@ -247,8 +247,11 @@ export function resolveInstallSettings({ tolerant = false } = {}) {
   try {
     policy = readPolicy().policy;
   } catch (err) {
-    if (!tolerant) throw err;
-    errors.push(err instanceof Error ? err.message : String(err));
+    // IT's file, not the person's: strict callers get an error that says so (the CLI words it for IT). `ignoreUnreadablePolicy` is for
+    // the one command that reports the policy itself (`check-manifest --as-it`): it needs no ports, and says why it stopped.
+    if (ignoreUnreadablePolicy) policy = {};
+    else if (!tolerant) throw new PolicyUnreadableError(err);
+    else errors.push(err instanceof Error ? err.message : String(err));
   }
 
   let saved = {};

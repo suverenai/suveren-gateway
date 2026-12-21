@@ -26,7 +26,7 @@ import { asHostOf, asHostText } from '../lib/as-host-words.mjs';
 import { createInterface } from 'node:readline/promises';
 import { readPairing as readAsPairing, recordTlsPin, formatFingerprint, normalizeFingerprint } from '../lib/as-pairing.mjs';
 import { unsupportedNodeReason } from '../lib/node-version.mjs';
-import { readPolicy, isPolicyLocked, judgePolicyFileByAccessList } from '../lib/policy.mjs';
+import { readPolicy, isPolicyLocked, judgePolicyFileByAccessList, PolicyUnreadableError, policyUnreadableLine } from '../lib/policy.mjs';
 import { claimFragment, openerFragment } from '../lib/claim-fragment.mjs';
 import { openLogForAppend } from '../lib/log-file.mjs';
 import { keepSettingsAfterMove, SETTINGS_FILE } from '../lib/reset-pending.mjs';
@@ -54,13 +54,20 @@ const TOLERANT = ['config', 'help', '--help', '-h'].includes(COMMAND);
 // `check-manifest --as-it` and `--fingerprints` are IT's, run as an administrator who can write IT's policy file: the policy
 // read below judges that file as the command itself does (apps/mcp-server/bin/check-manifest-cli.ts), or it would warn that
 // IT's own file does not count. Nothing else in this process uses the policy before that command ends.
-if (COMMAND === 'check-manifest' && process.argv.slice(3).some((a) => a === '--as-it' || a === '--fingerprints')) judgePolicyFileByAccessList(true);
+const IT_CHECK = COMMAND === 'check-manifest' && process.argv.slice(3).some((a) => a === '--as-it' || a === '--fingerprints');
+if (IT_CHECK) judgePolicyFileByAccessList(true);
 let INSTALL;
 try {
-  INSTALL = resolveInstallSettings({ tolerant: TOLERANT });
+  // An unreadable IT policy does not stop IT's own check here: the command reads the policy itself and ends with its stop line (exit 2).
+  INSTALL = resolveInstallSettings({ tolerant: TOLERANT, ignoreUnreadablePolicy: IT_CHECK });
 } catch (err) {
-  console.error(err instanceof Error ? err.message : String(err));
-  console.error('Fix it with `suveren-gateway config set …` — see `suveren-gateway config help`.');
+  if (err instanceof PolicyUnreadableError) {
+    // IT's file: the person cannot change it, so no `config set` advice.
+    console.error(policyUnreadableLine(err));
+  } else {
+    console.error(err instanceof Error ? err.message : String(err));
+    console.error('Fix it with `suveren-gateway config set …` — see `suveren-gateway config help`.');
+  }
   process.exit(1);
 }
 for (const warning of INSTALL.errors) console.error(`Warning: ${warning}`);

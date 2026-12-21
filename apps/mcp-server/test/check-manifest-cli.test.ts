@@ -5,7 +5,8 @@ import { describe, it, expect, afterEach, beforeAll, beforeEach } from 'vitest';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { runCheckManifestCli } from '../bin/check-manifest-cli';
+import { runCheckManifestCli, STOPPED_UNSAFE_POLICY } from '../bin/check-manifest-cli';
+import { _resetPolicyCacheForTests } from '../src/lib/policy';
 import { loadProfiles, shippedProfileIds } from '../src/lib/profile-loader';
 import { _checkParentsForTests, _setOwnerCheckForTests } from '../src/lib/company-connectors';
 
@@ -157,4 +158,28 @@ describe('check-manifest', () => {
     expect(r.code).toBe(0);
     expect(r.text).toContain('Usage: suveren-gateway check-manifest');
   });
+});
+
+describe('IT\'s policy cannot be read: --as-it and --fingerprints end with the stop line (exit 2)', () => {
+  const KEYS = ['SUVEREN_POLICY_FILE'] as const;
+  const saved: Record<string, string | undefined> = {};
+  beforeEach(() => { for (const k of KEYS) saved[k] = process.env[k]; });
+  afterEach(() => { for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } _resetPolicyCacheForTests(); });
+
+  for (const [what, text] of [['not valid JSON', '{ nope'], ['an invalid value', JSON.stringify({ AsUrl: 'not a url' })]] as const) {
+    for (const flag of ['--as-it', '--fingerprints']) {
+      it(`${flag}, policy file with ${what}`, async () => {
+        const root = realpathSync(mkdtempSync(join(tmpdir(), 'check-manifest-policy-')));
+        roots.push(root);
+        const file = join(root, 'gateway-policy.json');
+        writeFileSync(file, text);
+        process.env.SUVEREN_POLICY_FILE = file;
+        _resetPolicyCacheForTests();
+        const r = await run([flag, root]);
+        expect(r.code).toBe(2);
+        expect(r.text).toContain('The IT policy cannot be read:');
+        expect(r.text.split('\n').pop()).toBe(STOPPED_UNSAFE_POLICY);
+      });
+    }
+  }
 });
