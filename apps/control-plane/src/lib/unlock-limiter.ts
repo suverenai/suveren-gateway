@@ -15,12 +15,16 @@ export const MAX_LOCKOUT_MS = 15 * 60_000;
 /** A quiet period this long, with no failure, forgets earlier failures. */
 export const DECAY_MS = 30 * 60_000;
 
-export type AttemptResult = { allowed: true } | { allowed: false; retryAfterSeconds: number };
+export type AttemptResult =
+  | { allowed: true; forgive: () => void }
+  | { allowed: false; retryAfterSeconds: number };
 
 export class UnlockLimiter {
   private failures = 0;
   private blockedUntil = 0;
   private lastFailureAt = 0;
+  /** Counts every begin() and succeed(): a forgiven attempt can tell whether anything else happened since. */
+  private epoch = 0;
   private readonly now: () => number;
 
   constructor(opts: { now?: () => number } = {}) {
@@ -31,6 +35,7 @@ export class UnlockLimiter {
   begin(): AttemptResult {
     const t = this.now();
     if (t < this.blockedUntil) return { allowed: false, retryAfterSeconds: Math.ceil((this.blockedUntil - t) / 1000) };
+    const before = { failures: this.failures, blockedUntil: this.blockedUntil, lastFailureAt: this.lastFailureAt };
     // Failures fade after a quiet period, so a stray wrong password last week
     // does not count against the person today (and a local process that provokes
     // failures can only ever cost the wait, never lock the owner out for good).
@@ -43,16 +48,25 @@ export class UnlockLimiter {
       const wait = Math.min(BASE_LOCKOUT_MS * 2 ** (this.failures - FREE_ATTEMPTS), MAX_LOCKOUT_MS);
       this.blockedUntil = t + wait;
     }
-    return { allowed: true };
+    const mine = ++this.epoch;
+    let done = false;
+    return { allowed: true, forgive: () => { if (!done) { done = true; this.undo(mine, before); } } };
   }
 
   /**
-   * The attempt `begin()` just counted never reached a password check (the request was refused first: a step already
-   * running, a re-key unfinished, ...): take that one attempt back. Earlier failures stand, so it can never be used to
-   * reset the count, and it opens no way to guess (nothing was compared).
+   * This attempt never reached a password check (the request was refused first: a step already running, a re-key
+   * unfinished, ...): leave the limiter as if it had never happened. Nothing else began or succeeded since: the state
+   * from before it is put back exactly (count, wait, and the clock that makes old failures fade). Something did: only
+   * this one attempt is taken back, so failures counted by other requests are never lowered.
    */
-  forgive(): void {
-    if (this.failures === 0) return;
+  private undo(mine: number, before: { failures: number; blockedUntil: number; lastFailureAt: number }): void {
+    if (this.epoch === mine) {
+      this.failures = before.failures;
+      this.blockedUntil = before.blockedUntil;
+      this.lastFailureAt = before.lastFailureAt;
+      return;
+    }
+    if (this.failures === 0) return;   // a success since forgot everything
     this.failures--;
     this.blockedUntil = this.failures >= FREE_ATTEMPTS
       ? this.lastFailureAt + Math.min(BASE_LOCKOUT_MS * 2 ** (this.failures - FREE_ATTEMPTS), MAX_LOCKOUT_MS)
@@ -61,6 +75,7 @@ export class UnlockLimiter {
 
   /** The password was right. */
   succeed(): void {
+    this.epoch++;
     this.failures = 0;
     this.blockedUntil = 0;
   }

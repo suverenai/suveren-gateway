@@ -21,7 +21,7 @@ import { bootGateway, call, sessionHeaders, sessionOf, tmpDir, FAST, PW, type Re
 import { PlatformHelper, locateHelper, sha256File, unlockKeyService, type HelperSpec, type Located } from '../../lib/platform-helper';
 import { PlatformChecks, CheckKeyStore } from '../../lib/platform-checks';
 import { ChangeConfirmations, CONFIRMATION_HEADER, canonicalJson } from '../../lib/change-confirmation';
-import { Vault } from '../../lib/vault';
+import { Vault, PlatformUnlockError, PreCheckRefusal } from '../../lib/vault';
 import { DeviceChainStore } from '../../lib/device-chain-store';
 import { PLATFORM_UNLOCK_OPENS_PAGE_SESSION } from '../platform';
 import { unwrapKey, wrapKey, newKey } from '../../../../../packages/unlock-helper/test/fake-helper.mjs';
@@ -261,6 +261,26 @@ describe('unlock by Touch ID: a touch that does not happen (FAKE helper)', () =>
     for (let i = 0; i < 4; i++) expect((await w2.post('/auth/platform/enable', { password: 'not the password' })).body).toMatchObject({ code: 'wrong_password' });
     expect((await w2.post('/auth/platform/enable', { password: 'not the password' })).body).toMatchObject({ code: 'wrong_password' });
     expect((await w2.post('/auth/platform/enable', { password: PW })).status).toBe(429);
+  });
+
+  it('DEC-92: forgiveness follows where the refusal was thrown, not its code', async () => {
+    const wrongs = async (w: World, n: number) => { for (let i = 0; i < n; i++) await w.post('/auth/platform/enable', { password: 'not the password' }); };
+    // a refusal before the password check: not counted
+    const a = await world({ platform: fakeHost() });
+    await wrongs(a, 3);
+    const early = vi.spyOn(a.gw.vault, 'enablePlatformUnlock').mockRejectedValue(new PreCheckRefusal('busy'));
+    for (let i = 0; i < 6; i++) expect((await a.post('/auth/platform/enable', { password: PW })).body).toMatchObject({ code: 'busy' });
+    early.mockRestore();
+    expect((await a.post('/auth/platform/enable', { password: 'not the password' })).body).toMatchObject({ code: 'wrong_password' });
+    expect((await a.post('/auth/platform/enable', { password: 'not the password' })).body).toMatchObject({ code: 'wrong_password' });   // the 5th wrong guess is still answered
+    expect((await a.post('/auth/platform/enable', { password: PW })).status).toBe(429);
+    // the same code thrown from later on (after the password check, or by a future gate): counted
+    const b = await world({ platform: fakeHost() });
+    await wrongs(b, 3);
+    vi.spyOn(b.gw.vault, 'enablePlatformUnlock').mockRejectedValue(new PlatformUnlockError('busy'));
+    expect((await b.post('/auth/platform/enable', { password: PW })).body).toMatchObject({ code: 'busy' });   // the 4th attempt
+    expect((await b.post('/auth/platform/enable', { password: PW })).body).toMatchObject({ code: 'busy' });   // the 5th
+    expect((await b.post('/auth/platform/enable', { password: PW })).status).toBe(429);
   });
 
   it('cancelling the unlock leaves the vault locked and the password working; spamming the prompt never locks the password out', async () => {

@@ -22,7 +22,7 @@
 
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import type { Vault } from '../lib/vault';
-import { PlatformUnlockError } from '../lib/vault';
+import { PlatformUnlockError, PreCheckRefusal } from '../lib/vault';
 import { sessionCookieHeader, checkOriginAndHost, parseCookie, SESSION_COOKIE } from '../lib/page-session';
 import type { UnlockLimiter } from '../lib/unlock-limiter';
 import { type ChangeConfirmations, canonicalJson } from '../lib/change-confirmation';
@@ -92,9 +92,6 @@ const HELPER_CODE: Record<string, string> = {
 
 /** Why there is no usable helper here (lib/platform-helper.ts HelperUnavailable): the password path is the answer. */
 const UNAVAILABLE = new Set(['unsupported_platform', 'unsupported_arch', 'helper_not_installed', 'helper_modified', 'caller_refused']);
-
-/** What `vault.enablePlatformUnlock` refuses with before it compares the password (vault.ts, top of the method). */
-const BEFORE_PASSWORD_CHECK = new Set(['no_helper', 'locked', 'no_password', 'rekey_pending', 'busy', 'already_enabled']);
 
 function fail(res: Response, status: number, code: string, extra: Record<string, unknown> = {}): void {
   res.setHeader('Cache-Control', 'no-store');
@@ -208,7 +205,7 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
     res.json({ ok: true, ...s, unlockEnabled: vault.hasPlatformUnlock(), checkKey: checkStore.hasTouch(), checkWith: checkStore.kind(), newCheckWith: await checks.kindForNew(), passwordChoice: await checks.passwordChoice(), presenceForPassword: checks.presenceForPassword() });
   });
 
-  const withPassword = async (req: Request, res: Response, go: (password: string) => Promise<void>): Promise<void> => {
+  const withPassword = async (req: Request, res: Response, go: (password: string, forgive: () => void) => Promise<void>): Promise<void> => {
     const password = (req.body as { password?: unknown } | undefined)?.password;
     if (typeof password !== 'string' || !password || password.length > 256) { fail(res, 400, 'bad_request'); return; }
     const attempt = passwordLimiter.begin();
@@ -218,21 +215,21 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
       return;
     }
     try {
-      await go(password);
+      await go(password, attempt.forgive);
       passwordLimiter.succeed();
     } catch (err) {
       refusal(res, err);
     }
   };
 
-  router.post('/platform/enable', sameOrigin, withSession, (req, res) => withPassword(req, res, async (password) => {
+  router.post('/platform/enable', sameOrigin, withSession, (req, res) => withPassword(req, res, async (password, forgive) => {
     // Only a WRONG password counts on the shared limiter: once it is verified, a touch that does not happen (cancelled, timed out) is forgiven.
     let r;
     try {
       r = await vault.enablePlatformUnlock(password, () => passwordLimiter.succeed());
     } catch (err) {
       // Refused before the password was looked at (nothing to guess from these answers): not an attempt.
-      if (err instanceof PlatformUnlockError && BEFORE_PASSWORD_CHECK.has(err.code)) passwordLimiter.forgive();
+      if (err instanceof PreCheckRefusal) forgive();
       throw err;
     }
     res.setHeader('Cache-Control', 'no-store');
