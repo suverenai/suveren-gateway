@@ -110,7 +110,7 @@ limits, tickets and approvals. The guide for the person who writes one is
 - **Program fingerprints.** IT records one fingerprint per connector in `ConnectorFingerprints`; see
   [connector-fingerprints.md](connector-fingerprints.md).
 - **A refusal is visible.** The connectors page lists what was not loaded and why; a loaded connector says "Added by
-  your company". The AI is told only that the connector is not available and that IT has to fix it.
+  your company". The AI no longer sees its tools.
 - **Where it can be tested before a rollout.** `suveren-gateway check-manifest <file|folder>` runs the same checks and
   exits 1 when something would be refused, the folder checks included (run it as the user the gateway runs as;
   `--as-it` treats "this user can change it" as a note for an administrator, `--manifest-only` leaves the folder checks out). `--as-it` also checks that only administrators can change IT's policy file. If anyone else can, it says so and stops. Run it again with each new gateway version before you roll that version out:
