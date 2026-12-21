@@ -91,6 +91,16 @@ describe('UnlockLimiter', () => {
     expect(l.begin().allowed).toBe(false);                    // 3 standing + these two = the limit: forgiving twice took back one only
   });
 
+  it('a success since makes a forgive a no-op even when failures were counted after it', () => {
+    const l = new UnlockLimiter({ now: () => 0 });
+    const a = go(l);                                          // A begins
+    go(l);                                                    // B begins ...
+    l.succeed();                                              // ... and B's password was right: everything so far is forgotten
+    for (let i = 0; i < FREE_ATTEMPTS; i++) l.begin();        // five wrong guesses after it: locked
+    a();                                                      // A is forgiven late: it must not lift that lock
+    expect(l.begin().allowed).toBe(false);
+  });
+
   it('after a success since, a forgive changes nothing', () => {
     const l = new UnlockLimiter({ now: () => 0 });
     const a = go(l);

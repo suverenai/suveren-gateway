@@ -25,6 +25,8 @@ export class UnlockLimiter {
   private lastFailureAt = 0;
   /** Counts every begin() and succeed(): a forgiven attempt can tell whether anything else happened since. */
   private epoch = 0;
+  /** The epoch of the last succeed(): an attempt that began before it must not touch what was counted after it. */
+  private successEpoch = 0;
   private readonly now: () => number;
 
   constructor(opts: { now?: () => number } = {}) {
@@ -66,7 +68,8 @@ export class UnlockLimiter {
       this.lastFailureAt = before.lastFailureAt;
       return;
     }
-    if (this.failures === 0) return;   // a success since forgot everything
+    if (this.successEpoch > mine) return;   // a success since forgot everything this attempt belonged to
+    if (this.failures === 0) return;
     this.failures--;
     this.blockedUntil = this.failures >= FREE_ATTEMPTS
       ? this.lastFailureAt + Math.min(BASE_LOCKOUT_MS * 2 ** (this.failures - FREE_ATTEMPTS), MAX_LOCKOUT_MS)
@@ -75,7 +78,7 @@ export class UnlockLimiter {
 
   /** The password was right. */
   succeed(): void {
-    this.epoch++;
+    this.successEpoch = ++this.epoch;
     this.failures = 0;
     this.blockedUntil = 0;
   }
