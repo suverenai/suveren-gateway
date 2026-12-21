@@ -57,7 +57,7 @@ describe('the result after the set-up step and on "Try again"', () => {
     expect(await turnOnTouchUnlock(c as never, 'p', { retry: true })).toEqual({ outcome: 'skipped', code: 'helper_unavailable' });
   });
   it('another try is offered only where it can work', () => {
-    for (const code of ['cancelled', 'interaction_required', 'not_recognised', 'busy', 'rekey_pending', 'gateway_unreachable', 'something_new', undefined]) expect(retryCanWork(code), String(code)).toBe(true);
-    for (const code of ['too_many_attempts', 'helper_unavailable', 'unauthorized', 'locked', 'no_password', 'key_invalid']) expect(retryCanWork(code), code).toBe(false);
+    for (const code of ['cancelled', 'interaction_required', 'not_recognised', 'biometry_locked', 'busy', 'rekey_pending', 'gateway_unreachable', 'something_new', undefined]) expect(retryCanWork(code), String(code)).toBe(true);
+    for (const code of ['too_many_attempts', 'helper_unavailable', 'unauthorized', 'locked', 'no_password', 'key_invalid', 'check_invalid', 'hello_not_deterministic']) expect(retryCanWork(code), code).toBe(false);
   });
 });

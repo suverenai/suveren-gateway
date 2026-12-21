@@ -210,6 +210,9 @@ const DRAFT_BASE = liveTexts({
   touchScreenCancelled: 'You cancelled the touch.', // approved 2026-12-21
   touchScreenNotAvailable: 'Touch ID is not available right now.', // approved 2026-12-21
   touchScreenCouldNot: 'Touch ID could not be turned on right now.', // approved 2026-12-21
+  touchScreenNotRecognised: 'Touch ID did not recognise you.', // approved 2026-12-22
+  touchScreenLocked: 'Touch ID is locked. Unlock your Mac with its password first.', // approved 2026-12-22
+  touchScreenNotWorking: 'Windows Hello does not work for the gateway on this computer.', // approved 2026-12-22 (only a Windows gateway sends hello_not_deterministic)
   // Turn on Touch ID for approvals on a computer set up without it (a root-signed `set`): master code + email link, then two touches.
   addCheckTitle: 'Turn on Touch ID for approvals', // DRAFT
   addCheckWhy: 'This computer was set up without Touch ID, so it cannot give mandates or confirm changes. Turn it on with your master code and an email link.', // DRAFT
@@ -279,6 +282,8 @@ const DRAFT_WINDOWS = liveTexts({
   touchNotOnYetLater: 'Windows Hello is not on yet. Turn it on later in Settings.', // approved 2026-12-21
   touchScreenNotAvailable: 'Windows Hello is not available right now.', // approved 2026-12-21
   touchScreenCouldNot: 'Windows Hello could not be turned on right now.', // approved 2026-12-21
+  touchScreenNotRecognised: 'Windows Hello did not recognise you.', // approved 2026-12-22
+  touchScreenLocked: 'Windows Hello is locked after too many tries.', // approved 2026-12-22
   touchCardTitle: 'Unlock with Windows Hello', // approved 2026-12-01
   touchCardBody: 'Open this gateway and give mandates with Windows Hello instead of typing the unlock password. The password still works.', // approved 2026-12-01
   touchCardOn: 'Windows Hello is on for this gateway.', // approved 2026-12-01
@@ -528,14 +533,19 @@ export function textForCode(code: string | undefined, ctx: TextContext = {}): st
  * The reason on the "not on yet" screen of the set-up (TouchNotOnYet): its own words for the codes turning it on meets,
  * else the unlock screen's text for the code (what Settings shows too). `touchScreenReasonOwn` says which codes have their own.
  */
-export const TOUCH_SCREEN_OWN_CODES: readonly string[] = ['cancelled', 'helper_unavailable', 'no_biometry', 'helper_failed', 'wrap_mismatch'];
+export const TOUCH_SCREEN_OWN_CODES: readonly string[] = ['cancelled', 'helper_unavailable', 'no_biometry', 'helper_failed', 'wrap_mismatch', 'not_recognised', 'biometry_locked', 'key_invalid', 'check_invalid', 'hello_not_deterministic'];
 export function touchScreenReason(code: string, retryAfterSeconds?: number): string {
   switch (code) {
     case 'cancelled': return DRAFT.touchScreenCancelled;
     case 'helper_unavailable':
     case 'no_biometry': return DRAFT.touchScreenNotAvailable;
     case 'helper_failed':
-    case 'wrap_mismatch': return DRAFT.touchScreenCouldNot;
+    case 'wrap_mismatch':
+    case 'key_invalid':
+    case 'check_invalid': return DRAFT.touchScreenCouldNot;
+    case 'not_recognised': return DRAFT.touchScreenNotRecognised;
+    case 'biometry_locked': return DRAFT.touchScreenLocked;
+    case 'hello_not_deterministic': return DRAFT.touchScreenNotWorking;
     default: return textForCode(code, { screen: 'unlock', retryAfterSeconds });
   }
 }

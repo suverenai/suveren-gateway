@@ -526,6 +526,7 @@ export function readRegistryKeySure(path) {
  *  present. Unreadable THROWS: counting an unreadable key as "no policy"
  *  would switch IT's lock off. */
 function readRegistryKey(path) {
+  lastReadPlace = path;
   const source = `the registry policy (${path})`;
   if (process.platform !== 'win32') return { values: {}, source, present: false };
   try {
@@ -743,6 +744,7 @@ function fileIdentity(path) {
  * (`_setPolicyFileTrustForTests`), except on Windows.
  */
 function readSystemPolicyFile(path) {
+  lastReadPlace = path;
   if (!(process.platform === 'win32' || policyFileCheckAnyPlatform || !systemLocationsForTests?.file)) return readPolicyFileAt(path);
   if (process.platform !== 'win32') return readCheckedPosixPolicyFile(path);
   // The owner check starts PowerShell, which costs a second or more on a warm computer and up to 40 seconds the first time on a cold
@@ -817,6 +819,7 @@ export const _readSystemPolicyFileForTests = readSystemPolicyFile;
  *  account may not enter). Only "no such file" (ENOENT) is the normal "no
  *  policy set" case — `existsSync` would say "no file" on any error. */
 function readPolicyFileAt(path) {
+  lastReadPlace = path;
   const source = `the policy file (${path})`;
   try {
     statSync(path);
@@ -852,8 +855,18 @@ function readSystemSources() {
   return [
     readRegistryKey(`HKLM\\${baseKey}`),
     { ...readRegistryKey(`HKCU\\${baseKey}`), userScope: true },
-    readSystemPolicyFile(systemPolicyFilePath()),
+    readSystemPolicyFile(systemPolicyFileToRead()),
   ];
+}
+
+/** The system policy file's path. Where the Windows folder cannot be found the path cannot be built: the place that could not be read
+ *  is then the file's fixed spot under ProgramData, not the registry key read just before. */
+function systemPolicyFileToRead() {
+  try { return systemPolicyFilePath(); }
+  catch (err) {
+    lastReadPlace = '<system drive>\\ProgramData\\Suveren\\gateway-policy.json';
+    throw err;
+  }
 }
 
 function testSwitchesSet() {
@@ -910,6 +923,50 @@ export const _mergeBySourceForTests = mergeBySource;
 
 let cached = null;
 
+// Where the last read of IT's policy looked (a registry key or a file). A read that throws stops the reading, so after a throw this
+// is the place that could not be read. Only for the words of the stop message (see policyLocationOf).
+let lastReadPlace = null;
+
+/** The registry key or file an error from readPolicy() is about, for the stop message ("Only IT can fix it: <place>").
+ *  A bad VALUE names its source in the error text; a read that failed is the place the reader was at. */
+export function policyLocationOf(err) {
+  const named = /\bfrom the (?:policy file|registry policy) \((.+?)\): /.exec(err instanceof Error ? err.message : String(err));
+  if (named) return named[1];
+  if (lastReadPlace) return lastReadPlace;
+  try { return policyFilePath(); } catch { return 'IT\'s settings'; }
+}
+
+/** Thrown by resolveInstallSettings when IT's policy cannot be read or has an invalid value: not the person's to fix. */
+export class PolicyUnreadableError extends Error {
+  constructor(cause) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.name = 'PolicyUnreadableError';
+    this.location = policyLocationOf(cause);
+  }
+}
+
+/** The actual cause in an error from reading IT's policy: without the place (it is named after "Only IT can fix them") and without
+ *  the repeated "The gateway stops here ..." sentence. Falls back to the whole reason minus the place when nothing would be left. */
+export function shortPolicyReason(message, location) {
+  const esc = location.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const stops = /,? so IT's settings cannot be checked\. The gateway stops here rather than run without them\.?$/;
+  let r = message.replace(/\s+$/, '');
+  const parse = `Could not parse policy file ${location}: `;
+  if (r.startsWith(parse)) r = r.slice(parse.length);
+  r = r.replace(new RegExp(`^Could not (?:check|read) the (?:policy file|registry policy) \\(${esc}\\) \\((.*)\\)(?=${stops.source})`, 's'), '$1');
+  r = r.replace(stops, '');
+  r = r.replace(new RegExp(` from the (?:policy file|registry policy) \\(${esc}\\)`), '');
+  r = r.split(` '${location}'`).join('');
+  r = r.replace(/[.\s]+$/, '');
+  if (r) return r;
+  return message.split(location).join('').replace(/\s+/g, ' ').replace(/[.\s]+$/, '').trim() || message;
+}
+
+/** The one line every normal command prints when IT's settings cannot be read (owner-approved wording). */
+export function policyUnreadableLine(err) {
+  return `Your IT's settings cannot be read: ${shortPolicyReason(err.message, err.location)}. Only IT can fix them: ${err.location}. Until then the gateway does not start.`;
+}
+
 /**
  * Read + validate the effective policy. Memoized for the life of the
  * process (registry reads spawn a child process — doing that on every
@@ -923,7 +980,7 @@ let cached = null;
  * set` input (see config.mjs's resolveAsUrl doc comment on failing closed
  * and audibly rather than silently falling back).
  */
-export function readPolicy() {
+function readPolicyUnredacted() {
   if (cached) return cached;
 
   // IT's policy first. The test switches count only where IT has none
@@ -1078,6 +1135,21 @@ export function readPolicy() {
   const policyFileIgnoredKeys = ignoredByUntrustedFile.includes('ConnectorsDir') || (ignoredByUntrustedFile.length > 0 && merged.ConnectorsDir !== undefined) ? ignoredByUntrustedFile : [];
   cached = { policy, locked, ...(policyFileUntrusted ? { policyFileUntrusted } : {}), ...(policyFileUntrusted && policyFileIgnoredKeys.length > 0 ? { policyFileIgnoredKeys, ...(policyFileUntrustedPath ? { policyFileUntrustedPath } : {}) } : {}) };
   return cached;
+}
+
+/** A policy value is echoed in errors; a web address in it may carry a password (`http://user:secret@host`). The part before the
+ *  `@` becomes `***`, in every message that leaves readPolicy (screen, gateway.log). */
+export function redactUserinfo(text) {
+  return String(text).replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s"@]*@/gi, '$1***@');
+}
+
+export function readPolicy() {
+  try {
+    return readPolicyUnredacted();
+  } catch (err) {
+    if (err instanceof Error) err.message = redactUserinfo(err.message);
+    throw err;
+  }
 }
 
 /** Convenience: is this one key locked by policy? */

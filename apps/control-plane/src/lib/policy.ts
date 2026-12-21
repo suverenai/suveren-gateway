@@ -971,7 +971,7 @@ let cached: ResolvedPolicy | null = null;
  * set` input (see as-config.ts's resolveAsUrl doc comment on failing closed
  * and audibly rather than silently falling back).
  */
-export function readPolicy(): ResolvedPolicy {
+function readPolicyUnredacted(): ResolvedPolicy {
   if (cached) return cached;
 
   // IT's policy first. The test switches count only where IT has none
@@ -1107,6 +1107,21 @@ export function readPolicy(): ResolvedPolicy {
   const policyFileIgnoredKeys = ignoredByUntrustedFile.includes('ConnectorsDir') || (ignoredByUntrustedFile.length > 0 && merged.ConnectorsDir !== undefined) ? ignoredByUntrustedFile : [];
   cached = { policy, locked, ...(policyFileUntrusted ? { policyFileUntrusted } : {}), ...(policyFileUntrusted && policyFileIgnoredKeys.length > 0 ? { policyFileIgnoredKeys, ...(policyFileUntrustedPath ? { policyFileUntrustedPath } : {}) } : {}) };
   return cached;
+}
+
+/** A policy value is echoed in errors; a web address in it may carry a password (`http://user:secret@host`). The part before the
+ *  `@` becomes `***`, in every message that leaves readPolicy (screen, gateway.log). */
+export function redactUserinfo(text: string): string {
+  return String(text).replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s"@]*@/gi, '$1***@');
+}
+
+export function readPolicy(): ResolvedPolicy {
+  try {
+    return readPolicyUnredacted();
+  } catch (err) {
+    if (err instanceof Error) err.message = redactUserinfo(err.message);
+    throw err;
+  }
 }
 
 /** Convenience: is this one key locked by policy? */
