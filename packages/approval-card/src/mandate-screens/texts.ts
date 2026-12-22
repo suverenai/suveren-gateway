@@ -272,7 +272,7 @@ const S13_BASE = liveTexts({
   joinExistingIntro: (member: string): string => `${member} is already in your team. To let them approve for your AI, compare identity codes with them first. You do this once.`,
   joinExistingDone: (member: string): string => `${member} is on the member list now and can approve for your AI.`,
   listMemberTitle: (admin: string): string => `Compare identity codes with ${admin}`,
-  listMemberIntro: (team: string, admin: string): string => `${admin}, the admin of ${team}, started the team's member list. To be on it, compare identity codes with them first. You do this once.`,
+  listMemberIntro: (team: string, admin: string): string => `${admin.charAt(0).toUpperCase()}${admin.slice(1)}, the admin of ${team}, started the team's member list. To be on it, compare identity codes with them first. You do this once.`,
   listMemberDone: (team: string): string => `You are on the member list of ${team}.`,
   colleaguesTitle: 'Members', // 331
   confirmedBy: (name: string): string => `confirmed by ${name}`, // 330

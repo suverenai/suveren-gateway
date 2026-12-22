@@ -440,12 +440,22 @@ export class TeamJoin {
       created_at: this.now(), nonce: dk.b64uEncode(randomBytes(16)),
     });
     try { dk.validateMemberList(list); } catch { return refuse('list_invalid'); }
-    const { sig, check } = await this.signWithCheck(s, list, undefined, undefined, auth);
+    // The helper describes version 1 (the admin alone) from the entry of the member the caller names: the admin's own.
+    const { sig, check } = await this.signWithCheck(s, list, s.stored.rootDid, undefined, auth);
     const body = { list, sigs: [{ key_id: s.stored.keyId, sig, check }] };
     let r = await this.call(s, 'POST', `/api/teams/${encodeURIComponent(teamId)}/members`, body);
     if (r.status === 409 && asErrorCode(r.body) === 'CHAIN_HEAD_MOVED') r = await this.call(s, 'POST', `/api/teams/${encodeURIComponent(teamId)}/members`, body);
     if (r.status !== 201 && r.status !== 200) return refuse(asErrorCode(r.body) ?? 'list_refused', r.status === 409 ? 409 : 422);
+    await this.verifyAgain();
     return { version: 1 };
+  }
+
+  /**
+   * The list just changed: verify it again now, so the screens read the new head and not a refusal or an older head kept for up to
+   * 30 s / 5 min. A failure here changes nothing that was signed; the next question verifies again.
+   */
+  private async verifyAgain(): Promise<void> {
+    try { await (this.d.grants as { teamTrustStatus?: (refresh: boolean) => Promise<unknown> }).teamTrustStatus?.(true); } catch { /* the next question verifies */ }
   }
 
   /** The admin's own name as the Authority Server holds it for this team (a label on the list, never an identity). */
@@ -487,6 +497,7 @@ export class TeamJoin {
     if (r.status === 409 && asErrorCode(r.body) === 'CHAIN_HEAD_MOVED') r = await this.call(s, 'POST', `/api/teams/${encodeURIComponent(teamId)}/members`, body);
     if (r.status !== 201 && r.status !== 200) return refuse(asErrorCode(r.body) ?? 'list_refused', r.status === 409 ? 409 : 422);
     this.adminGate.forget(this.adminKey(teamId, userId, q.memberDid));
+    await this.verifyAgain();
     return { version: list.version };
   }
 }

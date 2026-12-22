@@ -86,14 +86,15 @@ export function GroupsPage() {
         const isAdminFromSP = (raw as { isAdmin?: boolean }).isAdmin ?? false;
         const members = rawMembers.map(m => {
           const userId = (m.userId as string) || (m.id as string) || '';
-          const role = (m.role as string) || (isAdminFromSP && userId === g.createdBy ? 'admin' : 'member');
+          // The admin is the one who created the team, whoever is looking (a member's page names its admin too).
+          const role = userId === g.createdBy ? 'admin' : (m.role as string) || (isAdminFromSP && userId === g.createdBy ? 'admin' : 'member');
           return {
             id: userId,
             name: (m.name as string) || userId.slice(0, 8) || 'Member',
             email: (m.email as string) || '',
             domains: (m.domains as string[]) || [],
             role,
-            isAdmin: role === 'admin' || (isAdminFromSP && userId === g.createdBy),
+            isAdmin: role === 'admin' || userId === g.createdBy,
           };
         });
         setGroupDetail({ id: g.id, name: g.name, members });
