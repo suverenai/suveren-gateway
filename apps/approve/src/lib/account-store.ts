@@ -10,6 +10,8 @@ import type { Kv } from './kv';
 const K_ACCOUNT = 'account';
 const K_BUILD = 'app.last_build';
 const K_GRANT_PINS = 'grant_pins';
+const K_CHAIN_PINS = 'chain_pins';
+const K_TEAM_PINS = 'team_pins';
 
 export interface HeadRef { seq: number; hash: string }
 
@@ -29,6 +31,9 @@ export interface StoredAccount {
   /** Epoch seconds. */
   paired_at: number;
 }
+
+/** The highest verified `(version, hash)` of a team's member list, the admin it was signed by, and this phone's own anchor line. */
+export interface TeamPins { version: number; hash: string; admin_did: string; anchor?: { version: number; hash: string } }
 
 export class HeadRefusedError extends Error {
   constructor(readonly reason: 'rollback' | 'fork') {
@@ -83,6 +88,56 @@ export class AccountStore {
     await this.kv.delete(K_ACCOUNT);
     // The pins belong to this pairing: forgetting the account starts them fresh (see grant-check.ts, "Pinned version").
     await this.kv.delete(K_GRANT_PINS);
+    await this.kv.delete(K_CHAIN_PINS);
+    await this.kv.delete(K_TEAM_PINS);
+  }
+
+  // ─── what a colleague's request needs this phone to remember (team approval, slice S3) ─────────────────────────────
+  // Same rule as the account's own head: it only moves forward, a lower one is a rollback, the same number with another hash a fork.
+
+  /** The head of ANOTHER person's chain this phone verified last (a colleague's), or null. A read error throws: the check then fails closed. */
+  async chainPin(did: string): Promise<HeadRef | null> {
+    const v = await this.kv.get<Record<string, unknown>>(K_CHAIN_PINS);
+    const h = v && typeof v === 'object' ? (v[did] as Record<string, unknown> | undefined) : undefined;
+    return h && isInt(h.seq) && isHash(h.hash) ? { seq: h.seq as number, hash: h.hash as string } : null;
+  }
+
+  /** Remember a verified head of another person's chain; refuses a rollback or a fork (`HeadRefusedError`). */
+  noteChainPin(did: string, next: HeadRef): Promise<void> {
+    const run = async (): Promise<void> => {
+      const cur = await this.chainPin(did);
+      if (cur) {
+        if (next.seq < cur.seq) throw new HeadRefusedError('rollback');
+        if (next.seq === cur.seq) { if (next.hash !== cur.hash) throw new HeadRefusedError('fork'); return; }
+      }
+      const v = await this.kv.get<Record<string, unknown>>(K_CHAIN_PINS);
+      await this.kv.set(K_CHAIN_PINS, { ...(v && typeof v === 'object' ? v : {}), [did]: { seq: next.seq, hash: next.hash } });
+    };
+    const next2 = this.pinQueue.then(run, run);
+    this.pinQueue = next2.catch(() => undefined);
+    return next2;
+  }
+
+  /** What this phone accepted of a team's signed list and of its own anchor line (null: none yet). A read error throws. */
+  async teamPin(teamId: string): Promise<TeamPins | null> {
+    const v = await this.kv.get<Record<string, unknown>>(K_TEAM_PINS);
+    const t = v && typeof v === 'object' ? (v[teamId] as Record<string, unknown> | undefined) : undefined;
+    if (!t || !isInt(t.version) || !isHash(t.hash) || typeof t.admin_did !== 'string') return null;
+    const a = t.anchor as Record<string, unknown> | undefined;
+    return { version: t.version as number, hash: t.hash as string, admin_did: t.admin_did, ...(a && isInt(a.version) && isHash(a.hash) ? { anchor: { version: a.version as number, hash: a.hash as string } } : {}) };
+  }
+
+  /** Remember a verified list version (and the anchor line's head when this phone is a member); only forward. The caller has already refused a rollback or a fork. */
+  noteTeamPin(teamId: string, next: TeamPins): Promise<void> {
+    const run = async (): Promise<void> => {
+      const cur = await this.teamPin(teamId);
+      if (cur && (next.version < cur.version || (next.version === cur.version && next.hash !== cur.hash))) throw new HeadRefusedError(next.version < cur.version ? 'rollback' : 'fork');
+      const v = await this.kv.get<Record<string, unknown>>(K_TEAM_PINS);
+      await this.kv.set(K_TEAM_PINS, { ...(v && typeof v === 'object' ? v : {}), [teamId]: next });
+    };
+    const n = this.pinQueue.then(run, run);
+    this.pinQueue = n.catch(() => undefined);
+    return n;
   }
 
   /** Serialises the read-modify-write of the pins, so two concurrent checks of one mandate can never lower a pin. */

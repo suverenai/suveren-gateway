@@ -151,6 +151,7 @@ export const P = liveTexts({
   listOpen: 'Open', // DRAFT
   listBack: 'Back to the list', // DRAFT
   cardChecking: 'Checking this request...', // DRAFT
+  cardFromColleague: (name: string) => `From ${name}, on your team. This phone checked who ${name} is and that you may decide this.`, // DRAFT new (team approval S3, option A)
   cardBlockedTitle: 'You cannot decide this request here', // DRAFT
   cardBlockedNothing: 'Nothing was decided.', // DRAFT
   decideAskTouch: 'Your break ended the session. Touch to go on with your decision.', // DRAFT (the check comes before the decision, DEC-47)
@@ -316,7 +317,16 @@ const BLOCKED: Record<string, string> = liveTexts({
   mandate_ended: 'The mandate behind this request was ended. Nothing can be approved under it.', // DRAFT
   profile_unavailable: 'The rules that this mandate refers to could not be found. Try again later.', // DRAFT
   profile_mismatch: 'The rules that suveren.ai gave for this mandate are not the ones it was made under. Do not approve it. Tell whoever runs your account.', // DRAFT
-  owner_not_you: 'This mandate belongs to someone else. You cannot decide it on this phone yet. Use your computer.', // DRAFT
+  not_an_approver: 'This request is not yours to decide: the mandate behind it does not name you as someone who approves. Nothing was decided.', // DRAFT new, replaces owner_not_you (S3, option A)
+  owner_chain_unavailable: 'This phone could not look up the person who made this request. Nothing was decided. Try again in a little while.', // DRAFT new (S3, option A)
+  owner_chain_invalid: 'This phone could not confirm who made this request. Do not approve it. Tell whoever runs your account.', // DRAFT new (S3, option A)
+  owner_chain_changed: 'The devices of the person who made this request are not what this phone saw before. Do not approve it. Tell whoever runs your account.', // DRAFT new (S3, option A)
+  team_unavailable: 'This phone could not check your team\'s list of members. Nothing was decided. Try again, or ask your team\'s administrator whether the list has been started.', // DRAFT new (S3, option A)
+  team_list_invalid: 'Your team\'s list of members did not check out on this phone. Do not approve this request. Tell your team\'s administrator.', // DRAFT new (S3, option A)
+  team_list_changed: 'Your team\'s list of members is not what this phone saw before. Do not approve this request. Tell your team\'s administrator.', // DRAFT new (S3, option A)
+  team_anchor_missing: 'You have not yet confirmed your team\'s administrator on one of your devices, so this phone cannot check your team. Do that on your computer first. Nothing was decided.', // DRAFT new (S3, option A)
+  you_not_in_team: 'You are not on your team\'s list of members, so this phone will not let you decide this. Nothing was decided. Ask your team\'s administrator.', // DRAFT new (S3, option A)
+  owner_not_in_team: 'The person who made this request is not on your team\'s list of members. Do not approve it. Tell your team\'s administrator.', // DRAFT new (S3, option A)
   mandate_not_granted: 'You did not confirm this mandate on one of your devices, so nothing can be approved under it. Do not approve it. Tell whoever runs your account.', // DRAFT (no owner grant verifies)
   action_type_missing: 'This request does not say what kind of action it is, so it cannot be checked here. Decide it on your computer.', // DRAFT
   action_type_unknown: 'This request names a kind of action that its rules do not know. Do not approve it. Tell whoever runs your account.', // DRAFT

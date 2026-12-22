@@ -42,7 +42,8 @@ export interface WorldOptions {
   noContext?: boolean;
   actionType?: string | null;
   profile?: unknown;
-  mandate?: Record<string, unknown>;
+  /** Members of the mandate payload beyond the defaults; a function gets the phone's account (a colleague's mandate names this phone as approver). */
+  mandate?: Record<string, unknown> | ((account: { root_did: string }) => Record<string, unknown>);
   /** Plain `toolArgs` the (hostile) server serves BESIDE the sealed content. */
   servedToolArgs?: Record<string, unknown>;
   ownerDid?: string;
@@ -50,7 +51,7 @@ export interface WorldOptions {
   pendingDomains?: string[];
   /** The owner's grant: `none` serves no grant; `over` changes members AFTER the members were rebuilt (a grant of another mandate). */
   /** `chainDids`: approvers besides the owner (the owner is always in it). */
-  grant?: { chainDids?: string[]; none?: true; op?: 'grant' | 'change'; over?: Record<string, unknown>; revoke?: true; noCheck?: true; authorizationId?: string; signWith?: 'other' };
+  grant?: { chainDids?: string[]; none?: true; op?: 'grant' | 'change'; over?: Record<string, unknown>; revoke?: true; noCheck?: true; authorizationId?: string; signWith?: 'other'; /** Where the mandate lives: a team's id for a team mandate (default: the person's own). */ groupId?: string };
 }
 
 const { grantMembersOf } = createGrantMembers(buildMandateProjection);
@@ -62,7 +63,7 @@ const { grantMembersOf } = createGrantMembers(buildMandateProjection);
 export async function signGrant(rt: TestRuntime, payload: MandatePayload, o: NonNullable<WorldOptions['grant']> = {}, version = 1) {
   const account = (await rt.accounts.read())!;
   const open = rt.session.current()!;
-  const members = grantMembersOf(payload, { authorizationId: o.authorizationId ?? AUTHZ, groupId: 'personal-user-1', replaces: null, chainDids: [...new Set([account.root_did, ...(o.chainDids ?? [])])].sort() });
+  const members = grantMembersOf(payload, { authorizationId: o.authorizationId ?? AUTHZ, groupId: o.groupId ?? 'personal-user-1', replaces: null, chainDids: [...new Set([account.root_did, ...(o.chainDids ?? [])])].sort() });
   const op = o.revoke ? 'revoke' : (o.op ?? 'grant');
   const grant = buildGrant({
     op, owner_did: account.root_did, key_id: account.key_id, chain_seq: open.chain.head.seq, chain_head: open.chain.head.hash,
@@ -107,7 +108,7 @@ export async function cardWorld(o: WorldOptions = {}) {
     mandate_id: MANDATE_ID, version: '0.8', profile_id: PROFILE_ID, profile_hash: computeProfileHash(profile as never), bounds_hash: 'sha256:' + 'a'.repeat(64),
     scope_hash: 'sha256:' + 'b'.repeat(64), execution_context_hash: 'sha256:' + 'c'.repeat(64), issuer: didKeyOf(hexDecode(as.keyHex)),
     mandate_owners: [{ did: o.ownerDid ?? account.root_did }], gate_content_hashes: {}, commitment_mode: 'review',
-    issued_at: as.now() - 3600, expires_at: as.now() + 86400, ...(o.mandate ?? {}),
+    issued_at: as.now() - 3600, expires_at: as.now() + 86400, ...(typeof o.mandate === 'function' ? o.mandate(account) : o.mandate ?? {}),
   };
   as.mandates.set(AUTHZ, { blobs: [await as.mandateBlob(payload)] });
   if (!o.grant?.none) as.grants.set(MANDATE_ID, [await signGrant(rt, payload as unknown as MandatePayload, o.grant ?? {})]);

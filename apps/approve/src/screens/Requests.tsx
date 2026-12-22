@@ -197,6 +197,9 @@ export function RequestCard({ proposal, userId, check, decide, onDecided, onBusy
               </Notice>
             </div>
           )}
+          {check !== null && check.ok && check.ready.colleague && (
+            <Notice kind="info"><span data-testid="card-colleague">{P.cardFromColleague(check.ready.colleague.name)}</span></Notice>
+          )}
           {check !== null && check.ok && giveOnly && giveWait === 'preparing' && (
             <Notice kind="info"><span data-testid="give-getting-ready" role="status">{P.mandateGettingReady}</span></Notice>
           )}

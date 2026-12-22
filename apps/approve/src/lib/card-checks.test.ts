@@ -129,8 +129,8 @@ describe('the checks before a decision is offered (plan 8; step 12)', () => {
     expect(await reason(gone)).toBe('profile_unavailable');
   });
 
-  it('a mandate of another owner is not decided on this phone (it needs the owner\'s chain)', async () => {
-    expect(await reason(await cardWorld({ ownerDid: 'did:key:z6Mkcolleague' }))).toBe('owner_not_you');
+  it('a mandate of another owner that does not name this person as an approver is not theirs to decide (colleague-card.test.ts has the rest)', async () => {
+    expect(await reason(await cardWorld({ ownerDid: 'did:key:z6Mkcolleague' }))).toBe('not_an_approver');
   });
 
   it('the owner\'s grant (plan 4.4): without one that verifies for exactly this mandate, nothing is offered', async () => {

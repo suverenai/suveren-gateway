@@ -11,7 +11,7 @@ import {
   b64uDecode, b64uEncode, buildDeviceRecord, buildEntry, comparisonCode, concat, deriveRootKey, ecdsaRawToDer, ed25519PublicKey,
   encodeCoseEc2, encodePairingQr, entryHash, entrySignedBytes, generateRecoveryCode, hashBytes, jcs, keyIdOf, objectHash, pairingCommitment,
   randomBytes, sha256, signEd25519, signEntry, signedBytes, utf8, verifyChain, verifyCheck, verifyDecision, verifyEd25519, verifySignin, b64uBytes,
-  verifyGrant, grantHash,
+  verifyGrant, grantHash, memberListHash,
   type ChainEntry, type ChainState, type Decision, type DeviceRecord, type PairingMessage, type PairingQr, type RootKey, type WebauthnProof,
 } from '@hap/core/device-keys';
 import { GRANT_FIXED_MEMBERS } from '@hap/core/mandate-grant';
@@ -94,6 +94,12 @@ export class FakeAs implements Transport {
   /** Decisions the server accepted. */
   decisions: Array<{ id: string; route: string; body: Json; decision: Decision }> = [];
   private seenNonces = new Set<string>();
+
+  // ─── team approval (slice S3): other people's chains and a team's signed lists, carried like the real routes ───────────
+  /** Other people's chains by root DID (`GET /api/devices/chain?did=`): the colleague's, the admin's. */
+  chainsOf = new Map<string, ChainEntry[]>();
+  /** Teams by id: the signed lists (`{ list, sigs }`), this person's own anchor, the leaves, and whether this person is a member or only a requester. */
+  teams = new Map<string, { lists: Json[]; anchor: Json | null; leaves: Json[]; role: 'member' | 'requester'; adminDid: string | null }>();
 
   // ─── stage D3: a computer's change requests, carried like the real server (suveren-as change-confirmations.ts) ───
   /** Change requests by id: what the gateway sent and the phone's answer. */
@@ -277,6 +283,24 @@ export class FakeAs implements Transport {
     if (route === 'DELETE /api/devices/session') {
       if (opts.bearer) this.sessions.delete(opts.bearer);
       return { status: 200, body: { ended: true } };
+    }
+    if (route === 'GET /api/devices/chain' && url.searchParams.get('did') && url.searchParams.get('did') !== this.rootDid) {
+      if (!this.bearerKey(opts.bearer)) return refusal(401, 'DEVICE_SESSION_REQUIRED');
+      const entries = this.chainsOf.get(url.searchParams.get('did') as string);
+      if (!entries) return refusal(404, 'NO_CHAIN');
+      return { status: 200, body: { root_did: url.searchParams.get('did'), entries, head: { seq: entries.length - 1, hash: await entryHash(entries[entries.length - 1]) } } };
+    }
+    const tm = p.match(/^\/api\/teams\/([^/]+)\/(trust|anchor)$/);
+    if (tm && method === 'GET') {
+      if (!this.bearerKey(opts.bearer)) return refusal(401, 'DEVICE_SESSION_REQUIRED');
+      const team = this.teams.get(decodeURIComponent(tm[1]));
+      if (!team) return refusal(404, 'NOT_FOUND');
+      if (tm[2] === 'anchor') return { status: 200, body: { anchor: team.anchor } };
+      const sorted = [...team.lists].sort((a, b) => a.list.version - b.list.version);
+      const head = sorted.length ? { version: sorted[sorted.length - 1].list.version, hash: await memberListHash(sorted[sorted.length - 1].list) } : null;
+      if (team.role === 'requester') return { status: 200, body: { team_id: tm[1], admin_did: team.adminDid, head } };
+      const from = Number(url.searchParams.get('from') ?? '1');
+      return { status: 200, body: { team_id: tm[1], admin_did: team.adminDid, head, lists: sorted.filter((l) => l.list.version >= from), truncated: false, next_from: null, max_versions: 256, leaves: team.leaves, leaves_truncated: false, leaves_next_after: null } };
     }
     if (route === 'GET /api/devices/chain') {
       if (!this.bearerKey(opts.bearer)) return refusal(401, 'DEVICE_SESSION_REQUIRED');
