@@ -127,8 +127,10 @@ function rig(opts: { me: Person; chains: Person[]; store: TeamTrustStore }) {
         const after = Number(url.searchParams.get('leaves_after') ?? 0);
         const win = sorted.filter(l => l.list.version >= from).slice(0, served.window);
         const truncated = win.length > 0 && win[win.length - 1].list.version < headList.list.version;
-        const page = served.leaves.slice(after, after + served.leafPage);
-        const more = after + served.leafPage < served.leaves.length;
+        // The real server (lib/device-keys/team-trust.ts leavesFrom): only the leaves that name a version at or above `from`.
+        const mine = served.leaves.filter(l => (l.leave as { list_version: number }).list_version >= from);
+        const page = mine.slice(after, after + served.leafPage);
+        const more = after + served.leafPage < mine.length;
         return { status: 200, body: {
           team_id: TEAM, admin_did: headList?.list.admin_did ?? null, head: headList ? { version: headList.list.version } : null,
           lists: win, truncated, next_from: truncated ? win[win.length - 1].list.version + 1 : null,
@@ -166,9 +168,11 @@ describe('a member\'s gateway verifies the team\'s list with hap-core', () => {
     expect(store.pin(TEAM)).toMatchObject({ version: 2 });
     expect(store.colleagues().sort()).toEqual([t.A.did, t.M.did].sort());
     expect(store.warning()).toBeNull();
-    // a later run reads from the pin, not from the start
+    // a later run still reads from the FIRST version, not from the pin: the leaves of earlier versions are served only from there
+    r.served.calls.length = 0;
     await refreshTeamTrust(r.env);
-    expect(r.served.calls.some(c => /\/trust\?from=2$/.test(c))).toBe(true);
+    expect(r.served.calls.some(c => /\/trust\?from=1$/.test(c))).toBe(true);
+    expect(r.served.calls.some(c => /\/trust\?from=2$/.test(c))).toBe(false);
   });
 
   it('a gateway without a verified list honours no colleague, and without an anchor there is no list', async () => {
@@ -296,6 +300,41 @@ describe('a member\'s gateway verifies the team\'s list with hap-core', () => {
     expect(out.ok).toBe(false);
     expect(['team_list_history_gap', 'team_list_missing']).toContain((out as { code: string }).code);
     expect(honouredTeam(store, r.clock.now)).toBeNull();
+  });
+
+  it('a member who left at version 2 stays gone when the admin copied them into version 3 and this gateway is already pinned at 3', async () => {
+    const t = await team();
+    const N = await person('Nora');
+    const O = await person('Otto');
+    const v2 = await listOf({ version: 2, prev: t.v1.list, members: [t.A, t.M, N], admin: t.A });
+    const v3 = await listOf({ version: 3, prev: v2.list, members: [t.A, t.M, N, O], admin: t.A });   // adds Otto, still names Nora
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M, N, O], store });
+    r.served.anchor = t.anchor;
+    r.served.lists = [t.v1, v2, v3];
+    expect((await refreshTeamTrust(r.env)).ok).toBe(true);                 // pinned at 3, Nora still honoured: nobody has left yet
+    expect(store.colleagues()).toContain(N.did);
+    r.served.leaves = [await leaveOf(N, 2)];                               // Nora's leave names version 2 (below the pin)
+    r.clock.now += TEAM_TRUST_REFRESH_SECONDS + 1;
+    expect((await refreshTeamTrust(r.env)).ok).toBe(true);
+    expect(store.colleagues().sort(), 'the leave of version 2 is read although the pin is at 3').toEqual([t.A.did, t.M.did, O.did].sort());
+    expect(r.served.calls.some(c => c.includes('from=1'))).toBe(true);
+  });
+
+  it('the same for the admin\'s own gateway (its pin is at 3, the leave names 2)', async () => {
+    const t = await team();
+    const N = await person('Nora');
+    const v2 = await listOf({ version: 2, prev: t.v1.list, members: [t.A, N], admin: t.A });
+    const v3 = await listOf({ version: 3, prev: v2.list, members: [t.A, N, t.M], admin: t.A });
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.A, chains: [t.A, t.M, N], store });
+    r.served.lists = [t.v1, v2, v3];
+    expect((await refreshTeamTrust(r.env)).ok).toBe(true);
+    expect(store.colleagues()).toContain(N.did);
+    r.served.leaves = [await leaveOf(N, 2)];
+    r.clock.now += TEAM_TRUST_REFRESH_SECONDS + 1;
+    expect((await refreshTeamTrust(r.env)).ok).toBe(true);
+    expect(store.colleagues().sort()).toEqual([t.A.did, t.M.did].sort());
   });
 
   it('a member who left (their own signed leave) is no colleague; leaves are read page by page', async () => {

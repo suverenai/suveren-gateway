@@ -164,7 +164,11 @@ async function verifyAsMember(env: TeamTrustEnv, dk: DeviceKeys, teamId: string)
   const anchor = { anchor: anchorEnv.anchor, sig: anchorEnv.sig, check: anchorEnv.check ?? undefined };
 
   let pin = toPin(env.store.pin(teamId));
-  let from = pin?.version ?? 1;
+  // ALWAYS from version 1, whatever the pin: the Authority Server serves only the leaves that name a version at or above `from`, and a
+  // member's signed leave names the version at which they left. Read from the pin up, a leave of an earlier version is never served, and
+  // a later list that still names the leaver (the admin copied them forward) would honour them again. The pin still refuses a rollback
+  // or a fork (hap-core `pin`, below).
+  let from = 1;
   let retried = false;
   for (let round = 0; round < MAX_WINDOWS; round++) {
     const page = await fetchWindow(env, teamId, from);
@@ -234,7 +238,7 @@ async function appliedLeaves(env: TeamTrustEnv, dk: DeviceKeys, teamId: string, 
  */
 async function verifyAsAdmin(env: TeamTrustEnv, dk: DeviceKeys, teamId: string): Promise<Verified> {
   let pin = toPin(env.store.pin(teamId));
-  let from = pin?.version ?? 1;
+  let from = 1;   // from the first version, never from the pin: see verifyAsMember (the leaves of earlier versions must be served)
   for (let round = 0; round < MAX_WINDOWS; round++) {
     const page = await fetchWindow(env, teamId, from);
     const seen: { list: MemberList; hash: string; env: { list: unknown; sigs: unknown } }[] = [];
@@ -244,6 +248,8 @@ async function verifyAsAdmin(env: TeamTrustEnv, dk: DeviceKeys, teamId: string):
       const hash = await dk.memberListHash(list);
       const last = seen.find(x => x.list.version === list.version);
       if (last) { if (last.hash !== hash) throw new TeamTrustFailure('team_list_fork'); continue; }
+      // The list at the pinned version must be the pinned one (read from version 1, the first-window check below no longer sees it).
+      if (pin && list.version === pin.version && hash !== pin.hash) throw new TeamTrustFailure('team_list_fork');
       seen.push({ list, hash, env: e });
     }
     seen.sort((x, y) => x.list.version - y.list.version);

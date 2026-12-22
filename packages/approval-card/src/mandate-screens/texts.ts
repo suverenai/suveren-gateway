@@ -267,6 +267,7 @@ const S13_BASE = liveTexts({
   listStartDone: 'The member list is started. Add your colleagues below, one by one.',
   listErrExists: 'The team already has a member list. Nothing changed.',
   listErrAsTooOld: 'The server that holds your team is too old for this step. Nothing changed. Ask whoever runs it to update it.', // DRAFT
+  listErrRemoveFirst: 'Someone who left your team is still on the member list. Remove them first, then add this person. Nothing changed.', // DRAFT
   listErrNotAdmin: 'Only the admin of the team can do this. Nothing changed.',
   listExistingTitle: 'Colleagues not on the list yet',
   joinExistingTitle: (member: string): string => `Add ${member} to the member list`,

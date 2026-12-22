@@ -485,6 +485,12 @@ export class TeamJoin {
     const prev = await this.headList(s, teamId);
     if (prev.list.admin_did !== s.stored.rootDid) return refuse('not_admin', 403);
     if (prev.list.members.some(m => m.did === q.memberDid)) return refuse('already_member', 409);
+    // A person who left (their own signed leave) or was removed is still named by the list until the admin signs it without them.
+    // A new version must not copy them forward: the next version would name them again, and a gateway that already holds an
+    // later version would honour them. The Authority Server's list route only ADDS (USE_REMOVE), so the removal is signed first.
+    const offers = await this.call(s, 'GET', `/api/teams/${encodeURIComponent(teamId)}/offers`);
+    if (offers.status !== 200 || !isObj(offers.body)) return refuse('as_answer_invalid', 502);
+    if (leaversStillListed(offers.body, prev.list).length > 0) return refuse('remove_first', 409);
     const name = Array.from(q.memberName.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim()).slice(0, dk.TEAM_MAX_NAME).join('') || userId;
     let added: TeamMember;
     try { added = await dk.buildTeamMember(q.memberDid, name); } catch { return refuse('list_invalid'); }
@@ -504,6 +510,12 @@ export class TeamJoin {
     await this.verifyAgain();
     return { version: list.version };
   }
+}
+
+/** The DIDs the Authority Server's offers say left or were removed that the verified head list still names (the next version must not copy them). */
+export function leaversStillListed(offers: unknown, head: Pick<MemberList, 'members'>): string[] {
+  const remove = isObj(offers) && Array.isArray(offers.remove) ? offers.remove : [];
+  return remove.filter((x: unknown): x is { did: string } => isObj(x) && typeof x.did === 'string').map(x => x.did).filter(d => head.members.some(m => m.did === d));
 }
 
 /** The refusals of the shared grant code become this file's, so the route answers one shape. */
