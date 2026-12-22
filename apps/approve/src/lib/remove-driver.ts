@@ -47,6 +47,17 @@ export interface RemoveDeps {
   accounts: AccountStore;
   session: DeviceSession;
   now: () => number;
+  /**
+   * Is this person the admin of a team (their devices sign the team's member list)? `null`: cannot be known. When given, a removal that
+   * would leave an admin with fewer than two devices that can confirm changes is refused (P1: one device alone is the team's root with
+   * no recovery). Not given: no such check (an app build without teams).
+   */
+  isTeamAdmin?: (bearer: string) => Promise<boolean | null>;
+}
+
+/** How many devices that can confirm changes (an active device with a check key) stay once `target` is gone. */
+export function grantingAfter(state: ChainState, target: string): number {
+  return activeDevices(state).filter((d) => d.key_id !== target && d.check !== null).length;
 }
 
 /** Would the chain still hold a device that can confirm changes once `target` is gone? (3.2 rule, NO_GRANTING_DEVICE) */
@@ -85,6 +96,16 @@ export class RemoveDriver extends Driver<RemoveState> {
     if (!leavesGrantingDevice(s.chain, targetKeyId)) {
       this.set({ step: 'refused', target, self, error: errorText(self ? 'last_granting_self' : 'last_granting') });
       return;
+    }
+    // P1: an admin keeps TWO devices that can confirm changes while they are a team's admin. Not known: refused (nothing is guessed).
+    const granting = activeDevices(s.chain).find((d) => d.key_id === targetKeyId)?.check != null;
+    if (this.d.isTeamAdmin && granting && grantingAfter(s.chain, targetKeyId) < 2) {
+      const bearer = this.d.session.bearer();
+      const admin = bearer ? await this.d.isTeamAdmin(bearer).catch(() => null) : null;
+      if (admin !== false) {
+        this.set({ step: 'refused', target, self, error: errorText(admin === true ? 'admin_two_devices' : 'generic') });
+        return;
+      }
     }
     this.set({ step: 'confirm', target, after: rows.filter((r) => r.keyId !== targetKeyId), self });
   }

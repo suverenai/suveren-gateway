@@ -119,6 +119,11 @@ export class AsApi {
     return this.go<Record<string, never>>('POST', `/api/devices/pairings/${encodeURIComponent(pairingId)}/passkey`, { body: passkey });
   }
 
+  /** The accounts's workspaces (is this person the admin of a team?). Read only. */
+  groups(bearer: string) {
+    return this.go<{ groups: Array<{ id: string; isPersonal?: boolean; isAdmin?: boolean }> }>('GET', '/api/groups', { bearer });
+  }
+
   // ─── proposals (exist; a phone session may read and decide them) ───────────────
 
   listPending(domain: string, bearer: string) {
