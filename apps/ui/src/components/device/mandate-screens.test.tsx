@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { MandateDiff } from '@hap/core/mandate-change';
 import {
-  S13, GiveApprovers, giveBlocked, approverLines, limitRows, limitValueText, durationText, endDateText, giveErrorText, HeldBackList, EndMandate, ChangeMandate, JoinCompare, ColleagueList, joinErrorText, teamDiff, heldReason, groupCode, isExtendOnly,
+  S13, GiveApprovers, giveBlocked, approverLines, limitRows, limitValueText, durationText, endDateText, giveErrorText, HeldBackList, EndMandate, ChangeMandate, JoinCompare, ColleagueList, joinErrorText, TeamChangesPanel, teamDiff, heldReason, groupCode, isExtendOnly,
   type HeldBackMandate, type TeamTerms, type JoinState,
 } from '@suveren/approval-card/mandate-screens';
 import { endIsDeviceSigned } from '../../lib/end-mandate';
@@ -432,5 +432,29 @@ describe('on hold is never also Active (one source for the list and the cards)',
     const { isHeldShown } = await import('./HeldBackHost');
     for (const r of ['alarm', 'rules_changed', 'touch_missing', 'unknown', 'waiting_confirm'] as const) expect(isHeldShown(r)).toBe(true);
     expect(isHeldShown('not_received')).toBe(false); expect(isHeldShown('ended')).toBe(false);
+  });
+});
+
+describe('removing someone from the team (team approval S2)', () => {
+  const admin = { role: 'admin' as const, version: 3, yourCode: '1', remove: [], replace: [], resign: false, handover: null, candidates: [{ did: 'did:key:zBen', name: 'Ben Colleague' }, { did: 'did:key:zCora', name: 'Cora Colleague' }] };
+  const props = (over: Partial<Parameters<typeof TeamChangesPanel>[0]> = {}) => ({
+    changes: admin, busy: false, typed: {}, chosen: '', wrong: {}, result: null,
+    actions: { remove: noop, replaceType: noop, replaceCheck: noop, replace: noop, resign: noop, handoverChoose: noop, handoverOffer: noop, handoverBuild: noop, handoverSign: noop, handoverWithdraw: noop, removeChoose: noop },
+    ...over,
+  });
+  it('the admin may pick any listed colleague to remove; the button waits for a choice and names the person', () => {
+    const a = renderToStaticMarkup(<TeamChangesPanel {...props()} />);
+    expect(a).toContain(S13.changesRemoveTitle); expect(a).toContain(S13.changesRemoveIntro); expect(a).toContain('Ben Colleague'); expect(a).toContain('Cora Colleague');
+    expect(a).toMatch(/data-testid="changes-remove-member-button"[^>]*disabled/);
+    const b = renderToStaticMarkup(<TeamChangesPanel {...props({ removeChosen: 'did:key:zBen' })} />);
+    expect(b).toContain(S13.changesRemoveButton('Ben Colleague'));
+    expect(b).not.toMatch(/data-testid="changes-remove-member-button"[^>]*disabled/);
+  });
+  it('a team of one has nobody to remove', () => {
+    expect(renderToStaticMarkup(<TeamChangesPanel {...props({ changes: { ...admin, candidates: [] } })} />)).not.toContain(S13.changesRemoveTitle);
+  });
+  it('the refusals of a leave and of a removal have their own words', () => {
+    expect(joinErrorText('admin_cannot_leave')).toBe(S13.leaveErrAdmin);
+    expect(joinErrorText('not_a_member')).toBe(S13.changesErrNotMember);
   });
 });

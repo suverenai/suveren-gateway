@@ -219,13 +219,14 @@ export class TeamJoin {
 
   private memberKey(teamId: string, adminDid: string): string { return `m:${teamId}:${adminDid}`; }
 
-  private async ownAnchorOf(s: Session, teamId: string): Promise<{ anchor: TeamAnchor; hash: string } | null> {
+  /** `admitted`: the list version this anchor already admitted the person in (a spent anchor: a person removed and added again signs a new one), or null. */
+  private async ownAnchorOf(s: Session, teamId: string): Promise<{ anchor: TeamAnchor; hash: string; admitted: number | null } | null> {
     const r = await this.call(s, 'GET', `/api/teams/${encodeURIComponent(teamId)}/anchor`);
     if (r.status !== 200 || !isObj(r.body)) return refuse('as_answer_invalid', 502);
     const a = r.body.anchor;
     if (a === null || a === undefined) return null;
     if (!isObj(a) || !isObj(a.anchor) || typeof a.hash !== 'string') return refuse('as_answer_invalid', 502);
-    return { anchor: a.anchor as unknown as TeamAnchor, hash: a.hash };
+    return { anchor: a.anchor as unknown as TeamAnchor, hash: a.hash, admitted: Number.isSafeInteger(a.admitted_in_version) ? (a.admitted_in_version as number) : null };
   }
 
   /** Step 1 of the member's column: the member's own code and where this side stands. */
@@ -240,7 +241,7 @@ export class TeamJoin {
       yourCode: await dk.identityCode(s.stored.rootDid),
       triesLeft: this.memberGate.triesLeft(key),
       compared: this.memberGate.matched(key),
-      anchored: !!mine && mine.anchor.admin_did === adminDid,
+      anchored: !!mine && mine.anchor.admin_did === adminDid && mine.admitted === null,
       list: await this.listStateOf(s, teamId),
     };
   }
@@ -280,7 +281,7 @@ export class TeamJoin {
     const head = await this.ownAnchorOf(s, teamId);
     // A new identity (another root DID) starts a new line: version 1, prev null (the Authority Server and hap-core refuse a prev of another member DID).
     const prev = head && head.anchor.member_did === s.stored.rootDid ? head : null;
-    if (prev && prev.anchor.admin_did === adminDid) return { stored: true };   // already said; nothing new to sign
+    if (prev && prev.anchor.admin_did === adminDid && prev.admitted === null) return { stored: true };   // already said and not used yet; nothing new to sign (a spent anchor: removed and added again, sign the next one)
     const anchor = dk.buildAnchor({
       member_did: s.stored.rootDid, team_id: teamId, admin_did: adminDid,
       version: prev ? prev.anchor.version + 1 : 1, prev: prev ? prev.hash : null,
@@ -343,6 +344,8 @@ export class TeamJoin {
     const a = r.body.anchor;
     if (a === null || a === undefined) return 'none';
     if (!isObj(a)) return 'invalid';
+    // An anchor that already admitted this person is spent (the Authority Server admits once): a person removed and added again signs a new one.
+    if (Number.isSafeInteger(a.admitted_in_version)) return 'none';
     let chain: ChainState;
     try { chain = await this.d.grants.verifiedChainOf(memberDid, s); } catch (e) {
       if (e instanceof GrantRefusal && e.code === 'chain_unknown') return 'invalid';
@@ -468,7 +471,7 @@ export class TeamJoin {
    * The list just changed: verify it again now, so the screens read the new head and not a refusal or an older head kept for up to
    * 30 s / 5 min. A failure here changes nothing that was signed; the next question verifies again.
    */
-  private async verifyAgain(): Promise<void> {
+  async verifyAgain(): Promise<void> {
     try { await (this.d.grants as { teamTrustStatus?: (refresh: boolean) => Promise<unknown> }).teamTrustStatus?.(true); } catch { /* the next question verifies */ }
   }
 
