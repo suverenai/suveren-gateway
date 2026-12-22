@@ -591,7 +591,13 @@ function Requests({ rt, view = 'requests', onEnded, openRequest, onOpened, given
   const readCard = async (id: string, byPerson: boolean) => {
     const r = await rt.reader.get(id, byPerson);
     if (!r.ok) { if (r.code === 'session_ended') onEnded(); else setError(P.listFailed); return; }
-    setCards((c) => ({ ...c, [id]: { proposal: r.data, check: null } }));
+    // A card already checked and read again with the same fingerprint stays as it was while the new check runs (the arguments are drawn only
+    // after a passed check, so a blank in between would pull the card away from a person who is working on it). The decision checks again.
+    setCards((c) => {
+      const before = c[id];
+      const keep = before && before.check && before.check.ok && before.proposal.contentHash === r.data.contentHash ? before.check : null;
+      return { ...c, [id]: { proposal: r.data, check: keep } };
+    });
     const check = await checkCard(rt.checks, r.data);
     if (!check.ok && check.reason === 'session_ended') { onEnded(); return; }
     setCards((c) => (c[id] ? { ...c, [id]: { proposal: c[id].proposal, check } } : c));

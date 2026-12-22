@@ -15,13 +15,20 @@
  *   4. (in card-checks.ts) BOTH this person and the owner are on that verified list.
  *
  * The phone fetches fresh at every check, so a removal the admin signed is seen at the next card (there is no grace window here: the
- * gateway's 5 and 15 minutes do not apply). The pin (the highest version and hash accepted) lives in IndexedDB beside the grant pins; the
- * Authority Server cannot lower it. Every failure is a reason with its own sentence (texts.ts); nothing is guessed, nothing is cached as
+ * gateway's 5 and 15 minutes do not apply). The lists are always read from version 1 and the leaves of this person and of the owner
+ * from the start of the history, whatever the pin says (a leave below the pin is not lost); a leave that cannot be judged because the
+ * history is longer than one window is a refusal (`team_list_changed`).
+ *
+ * TRUST ON FIRST USE: the pins (the highest list version and hash accepted, the owner's chain head, this person's anchor line) live in
+ * IndexedDB beside the grant pins and only move up. Until a pin exists nothing can tell a hostile server's older list, older anchor or
+ * truncated owner chain from the newest one: the FIRST check of a team on this phone trusts what the server serves (as grant-check.ts does
+ * for the first grant). The pins are lost when the app's data is cleared, the account forgotten or the browser evicts the storage; the
+ * next check is then a first check again. The card says so (`firstCheck`). The Authority Server cannot lower a pin that exists. Every failure is a reason with its own sentence (texts.ts); nothing is guessed, nothing is cached as
  * a fallback.
  *
  * Known limits (refused on the safe side): a hand-over of the admin role away from this person is not followed (`team_list_changed`);
- * a history of more than 256 versions between the first list of the anchored admin and the pin cannot be walked; at most 64 leavers'
- * chains are fetched per check (a leave whose chain is not fetched is skipped by hap-core and reported).
+ * a history of more than 256 list versions cannot be walked from version 1 (`team_list_changed`). Only the leaves of this person and of
+ * the owner are read: nobody else's removal changes what this phone decides, and theirs cannot fill a cap.
  */
 import {
   verifyChain, verifyTeamTrust, verifyMemberList, verifyLeave, validateAnchor, validateMemberList, memberListHash, anchorHash, checkTeamPin,
@@ -44,6 +51,9 @@ export class TeamFailure extends Error {
   }
 }
 
+/** A person whose own leave decides this check (this person, the owner) with their verified chain. */
+export interface Watched { did: string; chain: ChainState }
+
 export interface TeamDeps {
   api: AsApi;
   accounts: AccountStore;
@@ -55,6 +65,8 @@ export interface TeamDeps {
 }
 
 export interface VerifiedTeam {
+  /** No pin of this team existed before this check: the server's word was taken as it came (trust on first use). */
+  firstCheck: boolean;
   teamId: string;
   adminDid: string;
   version: number;
@@ -65,7 +77,6 @@ export interface VerifiedTeam {
 const MAX_WINDOWS = 32;
 const MAX_LEAF_PAGES = 10;
 const MAX_ADMINS = 16;
-const MAX_LEAF_CHAINS = 64;
 const DID = /^did:key:z[1-9A-HJ-NP-Za-km-z]{20,128}$/;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const codeOf = (e: unknown): string => { const c = (e as { code?: unknown } | null)?.code; return typeof c === 'string' ? c : ''; };
@@ -167,20 +178,19 @@ async function adminChainsOf(d: TeamDeps, lists: Page['lists'], anchored: string
   return out;
 }
 
-async function leavesWithChains(d: TeamDeps, page: Page): Promise<{ env: { leave: unknown; sig: unknown }; chain: ChainState }[]> {
-  const chains = new Map<string, ChainState | null>();
-  const out: { env: { leave: unknown; sig: unknown }; chain: ChainState }[] = [];
+/** The leaves of the WATCHED people only (this person and the owner), each with that person's verified chain. */
+function leavesWithChains(page: Pick<Page, 'leaves'>, watch: Watched[]): { env: { leave: unknown; sig: unknown }; chain: ChainState; memberDid: string }[] {
+  const out: { env: { leave: unknown; sig: unknown }; chain: ChainState; memberDid: string }[] = [];
   for (const l of page.leaves) {
-    let chain = chains.get(l.memberDid);
-    if (chain === undefined) {
-      if (l.memberDid === d.ownDid) chain = d.own;
-      else if (chains.size >= MAX_LEAF_CHAINS) chain = null;
-      else { try { chain = await chainOfPerson(d, l.memberDid); } catch (e) { if (e instanceof TeamFailure && e.reason === 'session_ended') throw e; chain = null; } }
-      chains.set(l.memberDid, chain);
-    }
-    if (chain) out.push({ env: { leave: l.leave, sig: l.sig }, chain });
+    const w = watch.find((x) => x.did === l.memberDid);
+    if (w) out.push({ env: { leave: l.leave, sig: l.sig }, chain: w.chain, memberDid: l.memberDid });
   }
-  return out.slice(0, 1000);
+  return out;
+}
+
+/** Add a window's leaves to what was read before (the same signed leave is kept once). */
+function addLeaves(into: Map<string, Page['leaves'][number]>, page: Page): void {
+  for (const l of page.leaves) into.set(JSON.stringify([l.leave, l.sig]), l);
 }
 
 const toPin = (p: { version: number; hash: string } | null | undefined): TeamPin | null => (p ? { version: p.version, hash: p.hash } : null);
@@ -201,7 +211,7 @@ function reasonOf(e: unknown): TeamFailure {
 }
 
 /** A member's check: the anchor, the admin's chain, the lists from the pin up, the leaves. */
-async function verifyAsMember(d: TeamDeps, teamId: string, pins: { version: number; hash: string; anchor?: { version: number; hash: string } } | null): Promise<Verified> {
+async function verifyAsMember(d: TeamDeps, teamId: string, pins: { version: number; hash: string; anchor?: { version: number; hash: string } } | null, watch: Watched[]): Promise<Verified> {
   const a = await d.api.teamAnchor(teamId, d.bearer);
   if (!a.ok) throw readFailure(d, a, 'team_unavailable');
   const env = isObj(a.data) && isObj(a.data.anchor) ? a.data.anchor : null;
@@ -212,25 +222,27 @@ async function verifyAsMember(d: TeamDeps, teamId: string, pins: { version: numb
   if (anchorAdmin === null) throw new TeamFailure('team_anchor_missing');
 
   let pin = toPin(pins);
-  let from = pin?.version ?? 1;
-  let retried = false;
+  // Always from version 1: the server hands over only the leaves of versions from `from` up, and a leave below the pin must not be lost.
+  let from = 1;
+  const allLeaves = new Map<string, Page['leaves'][number]>();
   for (let round = 0; round < MAX_WINDOWS; round++) {
     const page = await fetchWindow(d, teamId, from);
+    addLeaves(allLeaves, page);
     if (page.lists.length === 0) throw new TeamFailure('team_unavailable');
     if (page.truncated && pin && page.lastVersion < pin.version) throw new TeamFailure('team_list_changed');
     const adminChains = await adminChainsOf(d, page.lists, anchorAdmin);
     let trust: TeamTrust;
+    const leaves = leavesWithChains({ leaves: [...allLeaves.values()] }, watch);
     try {
       trust = await verifyTeamTrust({
         team_id: teamId, anchor, anchorChain: d.own, anchorPin: toPin(pins?.anchor),
-        versions: page.lists, adminChains, pin, leaves: await leavesWithChains(d, page),
+        versions: page.lists, adminChains, pin, leaves,
       });
     } catch (e) {
-      // From the pin up is the cheap read. When the first list of the anchored admin lies below it, read the whole history once.
-      const code = codeOf(e);
-      if (from > 1 && !retried && (code === 'NO_TRUST' || code === 'HISTORY_GAP' || code === 'BAD_VERSION')) { retried = true; from = 1; continue; }
       throw reasonOf(e);
     }
+    // A leave of this person or the owner that hap-core could not place in the history it was given is never ignored.
+    if (trust.skipped_leaves.some((k) => k.code === 'HISTORY_GAP')) throw new TeamFailure('team_list_changed');
     if (page.truncated) {
       if (trust.version <= from) throw new TeamFailure('team_list_changed');
       pin = trust.pin;
@@ -245,19 +257,24 @@ async function verifyAsMember(d: TeamDeps, teamId: string, pins: { version: numb
 }
 
 /** DIDs whose own verified `leave` applies at `best` (the rule of hap-core's `verifyTeamTrust`, for the admin's walk). */
-async function appliedLeaves(d: TeamDeps, teamId: string, page: Page, lists: MemberList[], best: MemberList): Promise<Set<string>> {
+function appliedLeaves(teamId: string, leavesIn: { env: { leave: unknown; sig: unknown }; chain: ChainState }[], lists: MemberList[], best: MemberList): Promise<Set<string>> {
+  return appliedLeavesOf(teamId, leavesIn, lists, best);
+}
+async function appliedLeavesOf(teamId: string, leavesIn: { env: { leave: unknown; sig: unknown }; chain: ChainState }[], lists: MemberList[], best: MemberList): Promise<Set<string>> {
   const left = new Set<string>();
-  for (const l of await leavesWithChains(d, page)) {
+  for (const l of leavesIn) {
     try {
       const x = await verifyLeave(l.env, { chain: l.chain, expect: { team_id: teamId } });
       if (x.list_version > best.version || x.member_did === best.admin_did) continue;
       let continuous = true;
       for (let v = x.list_version; v <= best.version && continuous; v++) {
         const at = lists.find((m) => m.version === v);
-        if (!at || !at.members.some((m) => m.did === x.member_did)) continuous = false;
+        // A version of the history this walk does not hold: the leave cannot be judged, and it is never ignored.
+        if (!at) throw new TeamFailure('team_list_changed');
+        if (!at.members.some((m) => m.did === x.member_did)) continuous = false;
       }
       if (continuous) left.add(x.member_did);
-    } catch { /* judged alone: a leave that does not verify or apply is skipped */ }
+    } catch (e) { if (e instanceof TeamFailure) throw e; /* judged alone: a leave that does not verify or apply is skipped */ }
   }
   return left;
 }
@@ -266,11 +283,13 @@ async function appliedLeaves(d: TeamDeps, teamId: string, page: Page, lists: Mem
  * The admin's check. The admin has no anchor: every version in the walk must name this person as admin and verify against this person's
  * own chain (the pin stands in for the re-sign rule). The members' own leaves are applied too (a leaver is honoured nowhere).
  */
-async function verifyAsAdmin(d: TeamDeps, teamId: string, pins: { version: number; hash: string } | null): Promise<Verified> {
+async function verifyAsAdmin(d: TeamDeps, teamId: string, pins: { version: number; hash: string } | null, watch: Watched[]): Promise<Verified> {
   let pin = toPin(pins);
-  let from = pin?.version ?? 1;
+  let from = 1;
+  const allLeaves = new Map<string, Page['leaves'][number]>();
   for (let round = 0; round < MAX_WINDOWS; round++) {
     const page = await fetchWindow(d, teamId, from);
+    addLeaves(allLeaves, page);
     const seen: { list: MemberList; hash: string; env: { list: unknown; sigs: unknown } }[] = [];
     for (const e of page.lists) {
       let list: MemberList;
@@ -321,7 +340,7 @@ async function verifyAsAdmin(d: TeamDeps, teamId: string, pins: { version: numbe
     let rejected: Verified['rejected'] = null;
     if (accepted < lastOk) rejected = { version: seen[accepted + 1].list.version, code: 'NOT_ACTIVE' };
     else if (lastOk + 1 < seen.length) rejected = { version: seen[lastOk + 1].list.version, code: codeOf(walkError) || 'INVALID' };
-    const left = await appliedLeaves(d, teamId, page, seen.slice(0, accepted + 1).map((x) => x.list), best.list);
+    const left = await appliedLeaves(teamId, leavesWithChains({ leaves: [...allLeaves.values()] }, watch), seen.slice(0, accepted + 1).map((x) => x.list), best.list);
     return { adminDid: best.list.admin_did, version: best.list.version, hash: best.hash, members: best.list.members.filter((m) => !left.has(m.did)).map((m) => ({ did: m.did, name: m.name })), rejected };
   }
   throw new TeamFailure('team_list_changed');
@@ -331,7 +350,9 @@ async function verifyAsAdmin(d: TeamDeps, teamId: string, pins: { version: numbe
  * The team's verified member list, as this person sees it now. Throws a {@link TeamFailure}. A newer version the server served that does
  * not verify (a removed signer, a foreign admin, a broken signature) is `team_list_changed`: nothing is honoured while it stands.
  */
-export async function verifyTeam(d: TeamDeps, teamId: string): Promise<VerifiedTeam> {
+export async function verifyTeam(d: TeamDeps, teamId: string, owner: Watched): Promise<VerifiedTeam> {
+  // The two people whose own leave decides this check; their chains are already verified.
+  const watch: Watched[] = [{ did: d.ownDid, chain: d.own }, owner];
   let pins: Awaited<ReturnType<AccountStore['teamPin']>>;
   try { pins = await d.accounts.teamPin(teamId); } catch { throw new TeamFailure('reads_failed'); }
   // The head and the admin only (a `from` above any version): which side this person is on.
@@ -346,7 +367,7 @@ export async function verifyTeam(d: TeamDeps, teamId: string): Promise<VerifiedT
   const asAdmin = pins ? pins.admin_did === d.ownDid : head.data.admin_did === d.ownDid;
   let v: Verified;
   try {
-    v = asAdmin ? await verifyAsAdmin(d, teamId, pins) : await verifyAsMember(d, teamId, pins);
+    v = asAdmin ? await verifyAsAdmin(d, teamId, pins, watch) : await verifyAsMember(d, teamId, pins, watch);
   } catch (e) { throw reasonOf(e); }
   // A pin that would go down is a rollback or a fork whatever the walk said.
   try {
@@ -356,5 +377,5 @@ export async function verifyTeam(d: TeamDeps, teamId: string): Promise<VerifiedT
     // a pin that could not be written does not fail the check
   }
   if (v.rejected) throw new TeamFailure('team_list_changed');
-  return { teamId, adminDid: v.adminDid, version: v.version, hash: v.hash, members: v.members };
+  return { firstCheck: pins === null, teamId, adminDid: v.adminDid, version: v.version, hash: v.hash, members: v.members };
 }

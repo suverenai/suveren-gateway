@@ -110,7 +110,7 @@ export class PhoneDecider {
     }
     const now = again.ready;
     if (now.contentHash !== ready.contentHash || now.facts.actionType !== ready.facts.actionType || now.facts.mandateId !== ready.facts.mandateId
-      || now.route.kind !== ready.route.kind) throw new DecideError('content_changed');
+      || now.route.kind !== ready.route.kind || now.ownerDid !== ready.ownerDid || now.teamId !== ready.teamId) throw new DecideError('content_changed');
     ready = now;
 
     // 2. the decision, named against the head this phone verified at sign-in, signed with the device key

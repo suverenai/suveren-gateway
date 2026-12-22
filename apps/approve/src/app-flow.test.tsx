@@ -84,7 +84,10 @@ describe('F2: a card the person is working on is never pulled away by a give for
   it('typing an Ask-for-changes note on the ordinary request: a give for a new AI mandate waits its turn', async () => {
     const w = await appWorld();
     render(<Host w={w} />);
+    // The arguments are opened only after the checks passed (S3 review), so the buttons first show while the content is still being opened.
     await waitFor(() => expect(tid('btn-change-needed')).not.toBeNull(), OPT);
+    await act(async () => { await sleep(500); });
+    await waitFor(() => { expect(tid('proposal-decrypting')).toBeNull(); expect(tid('btn-change-needed')).not.toBeNull(); }, OPT);
     fireEvent.click(screen.getByTestId('btn-change-needed'));
     const note = (await screen.findByTestId('change-note')) as HTMLTextAreaElement;
     fireEvent.change(note, { target: { value: 'Please make it smaller' } });

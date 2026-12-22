@@ -19,6 +19,8 @@ test('approve a colleague\'s request: the checks pass, the card says whose it is
   await expect(from).toBeVisible({ timeout: 20_000 });
   await expect(from).toContainText('Ben Owner');
   await expect(page.getByTestId('card-blocked')).toHaveCount(0);
+  await expect(page.getByTestId('card-first-check')).toBeVisible();
+  await expect(page.getByText('anna@example.com').first()).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/colleague-1-card.png` });
   await page.getByRole('button', { name: /^approve/i }).first().click();
   await expect.poll(() => page.evaluate(() => (window as never as { __colleague: { decisions(): unknown[] } }).__colleague.decisions().length), { timeout: 15_000 }).toBe(1);
@@ -33,11 +35,11 @@ test('the admin\'s own phone approves a member\'s request too (the admin has no 
 });
 
 for (const [c, text] of [
-  ['not_an_approver', /not yours to decide/],
-  ['you_not_in_team', /not on your team's list/],
+  ['not_an_approver', /not one of the people who may approve/],
+  ['you_not_in_team', /list does not include you/],
   ['owner_not_in_team', /who made this request is not on your team's list/],
-  ['team_unavailable', /could not check your team's list/],
-  ['team_anchor_missing', /not yet confirmed your team's administrator/],
+  ['team_unavailable', /list of members is not available/],
+  ['team_anchor_missing', /not yet confirmed who runs your team/],
 ] as const) {
   test(`refused, no buttons, and the reason in words: ${c}`, async ({ page }) => {
     await open(page, c);
@@ -45,6 +47,9 @@ for (const [c, text] of [
     await expect(blocked).toBeVisible({ timeout: 20_000 });
     await expect(blocked).toContainText(text);
     await expect(page.getByRole('button', { name: /^approve/i })).toHaveCount(0);
+    // the refused request shows no arguments at all
+    await expect(page.getByText('anna@example.com')).toHaveCount(0);
+    await expect(page.getByText('Hello Anna')).toHaveCount(0);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/colleague-refused-${c}.png` });
   });
 }

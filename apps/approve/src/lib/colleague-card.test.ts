@@ -24,7 +24,7 @@ describe('a colleague\'s request is offered once the phone has verified the owne
       expect(c.ok, c.ok ? '' : c.reason).toBe(true);
       if (!c.ok) return;
       expect(c.ready.route).toEqual({ kind: 'approver' });
-      expect(c.ready.colleague).toEqual({ name: w.names.owner });
+      expect(c.ready.colleague).toEqual({ name: w.names.owner, firstCheck: true });
       // the real signed decision, counted by the (fake) server as the real one counts a gateway-page decision
       const done = await w.rt.decider.decide(w.as.byId.get(PROPOSAL_ID) as never, c.ready, 'approve');
       expect(done).toBeTruthy();
@@ -231,6 +231,72 @@ describe('refusals: the team\'s signed member list', () => {
     const other = await world({ admin: 'owner' });
     team(w).lists = [...team(w).lists.slice(0, 1), team(other).lists[1]];
     expect(await reason(w)).toBe('team_list_changed');
+  });
+});
+
+function leaveOf(w: ColleagueWorld, who: 'owner' | 'me', version: number) {
+  const p = who === 'owner' ? w.owner : w.me;
+  const leave = buildLeave({
+    member_did: p.did, team_id: TEAM_ID, list_version: version, key_id: p.keyId,
+    chain_seq: p.chain.head.seq, chain_head: p.chain.head.hash, created_at: w.as.now(), nonce: b64uEncode(randomBytes(16)),
+  });
+  return p.sign(leave, false).then(async (s) => ({ hash: await objectHash(leave), member_did: p.did, list_version: version, leave, sig: s.sig }));
+}
+
+describe('a leave below the pin is never lost (S3 review, finding 1)', () => {
+  it.each([['third', 'owner', 'owner_not_in_team'], ['third', 'me', 'you_not_in_team'], ['me', 'owner', 'owner_not_in_team']] as const)(
+    'admin %s: %s leaves at version 2, the admin adds someone at 3, the phone is pinned at 3: still refused', async (admin, who, expected) => {
+      const w = await world({ admin, v3: true });
+      expect(await reason(w)).toBe('ok');
+      expect((await w.rt.accounts.teamPin(TEAM_ID))?.version).toBe(3);
+      team(w).leaves = [await leaveOf(w, who, 2)];
+      expect(await reason(w)).toBe(expected);
+    });
+
+  it('the server\'s window of leaves is cut at the read version, as the real route cuts it: the phone reads from version 1 and still sees the leave', async () => {
+    const w = await world({ admin: 'third', v3: true });
+    expect(await reason(w)).toBe('ok');
+    team(w).leaves = [await leaveOf(w, 'owner', 2)];
+    w.as.calls.length = 0;
+    await reason(w);
+    const reads = w.as.calls.filter((c) => c.path.includes('/trust?')).map((c) => c.path);
+    expect(reads.some((p) => /from=1(&|$)/.test(p))).toBe(true);
+    expect(reads.every((p) => !/from=([2-9]|\d\d)(&|$)/.test(p) || p.includes('from=2147483647'))).toBe(true);
+  });
+});
+
+describe('the first check of a team and the checks at the tap (S3 review, findings 2 and 5)', () => {
+  it('the first check says so; once a pin exists it does not', async () => {
+    const w = await world();
+    const a = await check(w);
+    expect(a.ok && a.ready.colleague?.firstCheck).toBe(true);
+    const b = await check(w);
+    expect(b.ok && b.ready.colleague?.firstCheck).toBe(false);
+  });
+
+  it('the decision stops if the owner or the team the card was shown for differs at the tap', async () => {
+    const w = await world();
+    const c = await check(w);
+    if (!c.ok) throw new Error(c.reason);
+    const row = w.as.byId.get(PROPOSAL_ID) as never;
+    await expect(w.rt.decider.decide(row, { ...c.ready, ownerDid: 'did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK' }, 'approve')).rejects.toMatchObject({ code: 'content_changed' });
+    await expect(w.rt.decider.decide(row, { ...c.ready, teamId: 'another-team' }, 'approve')).rejects.toMatchObject({ code: 'content_changed' });
+    expect(w.as.decisions).toHaveLength(0);
+  });
+});
+
+describe('the approver route on the person\'s own mandate (S3 review, finding 7)', () => {
+  it('a request that waits for this person as approver on THEIR OWN mandate, which does not name them, is refused', async () => {
+    const { cardWorld } = await import('./card-world');
+    const w = await cardWorld({ pendingApprovers: ['user-1'] });
+    const c = await checkCard(w.rt.checks, w.as.byId.get(PROPOSAL_ID) as never);
+    expect(c.ok ? 'ok' : c.reason).toBe('not_an_approver');
+  });
+
+  it('the one who filed the request is never its approver on the phone', async () => {
+    const w = await world();
+    (w.as.byId.get(PROPOSAL_ID) as { createdBy?: string }).createdBy = 'user-1';
+    expect(await reason(w)).toBe('not_an_approver');
   });
 });
 
