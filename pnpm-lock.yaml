@@ -36,6 +36,9 @@ importers:
       '@suveren/pairing':
         specifier: workspace:*
         version: link:../../packages/pairing
+      '@suveren/team-trust-walk':
+        specifier: workspace:*
+        version: link:../../packages/team-trust-walk
       jsqr:
         specifier: ^1.4.0
         version: 1.4.0
