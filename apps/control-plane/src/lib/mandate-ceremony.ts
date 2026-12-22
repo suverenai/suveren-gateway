@@ -177,7 +177,7 @@ export interface MandatePlan {
 
 export class MandateRefused extends Error {
   /** Why, in a form a caller can act on without reading the sentence. */
-  constructor(message: string, readonly code?: 'profile_not_enabled' | 'not_a_grantor' | 'not_your_mandate' | 'mandate_not_active' | 'no_change' | 'changed_since_proposal' | 'scope_at_least_one' | 'grant_refused' | 'delivery_failed', readonly detail?: Record<string, unknown>) { super(message); }
+  constructor(message: string, readonly code?: 'profile_not_enabled' | 'not_a_grantor' | 'not_your_mandate' | 'mandate_not_active' | 'no_change' | 'changed_since_proposal' | 'scope_at_least_one' | 'grant_refused' | 'delivery_failed' | 'approval_not_ready', readonly detail?: Record<string, unknown>) { super(message); }
 }
 
 /**
@@ -269,7 +269,7 @@ async function activeTeamOf<G extends { id: string }>(deps: CeremonyDeps, groups
 }
 
 /** The workspace, the profile and the person's right to give it — everything before limits and scope. */
-async function resolveWorkspaceAndRight(req: Pick<MandateRequest, 'team' | 'profile' | 'workspaceOf'>, deps: CeremonyDeps) {
+export async function resolveWorkspaceAndRight(req: Pick<MandateRequest, 'team' | 'profile' | 'workspaceOf'>, deps: CeremonyDeps) {
   const user = deps.user;
   if (!user) refuse('The gateway is not signed in.');
 

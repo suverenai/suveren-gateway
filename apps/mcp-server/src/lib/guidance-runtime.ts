@@ -14,6 +14,7 @@ import { getAllManifests, isCompanyManifest } from './manifest-loader';
 import { companyConnectorUnavailableText } from './company-connectors';
 import { isSimulationMode } from './simulation-mode';
 import { controlPlaneMandate } from './cp-mandate';
+import type { ApprovalFacts } from './approval-guidance';
 import { controlPlaneGiveWay, deviceKeysEnabled } from './device-decisions';
 import { profileMatches, areaName } from './tool-proxy';
 import { getProfile, listProfiles, allowedCommitmentModes } from '@hap/core';
@@ -93,6 +94,28 @@ export function newestProfileOf(area: string): { profile: ProfileFieldsLike; mod
 const TEAM_CHECK_MS = 8000;
 
 /**
+ * Who has to approve above what, and can they now, for each of `areas` (only an area asked for by name; a team can have such a rule
+ * only where it enabled the area). Best effort like the team check: anything unclear is left out.
+ */
+async function approvalChecks(state: SharedState | undefined, areas: string[]): Promise<Map<string, ApprovalFacts>> {
+  const out = new Map<string, ApprovalFacts>();
+  if (areas.length === 0 || typeof state?.spClient?.getActiveTeamGroupId !== 'function') return out;
+  let teamId: string | null = null;
+  try { teamId = await state.spClient.getActiveTeamGroupId(); } catch { return out; }
+  if (!teamId) return out;
+  await Promise.all(areas.map(async area => {
+    try {
+      const r = await Promise.race([
+        controlPlaneMandate(true, { profile: area, team: teamId, approvalFacts: true }),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), TEAM_CHECK_MS).unref?.()),
+      ]);
+      if (r.ok && r.approval) out.set(area.replace(/@.*$/, '').split('/').pop()!.toLowerCase(), r.approval);
+    } catch { /* unknown: say nothing */ }
+  }));
+  return out;
+}
+
+/**
  * For each area with no mandate: may the person give it in their team? Only a team can say no,
  * and only for a connector that already runs (an unset one has an earlier step). Best effort:
  * anything unclear is left out, and the sign page still says it.
@@ -149,7 +172,7 @@ export async function overviewInput(
   state: SharedState | undefined,
   im: IntegrationManager | undefined,
   auths: GuideAuth[],
-  opts: { onlyManifests?: GuideManifest[]; checkTeam?: boolean; teamAreas?: string[] } = {},
+  opts: { onlyManifests?: GuideManifest[]; checkTeam?: boolean; teamAreas?: string[]; approvalFor?: boolean } = {},
 ): Promise<OverviewInput> {
   const manifests = opts.onlyManifests ?? guideManifests(im);
   const setup = setupMandateFacts(im, auths);
@@ -180,6 +203,10 @@ export async function overviewInput(
     }
     team = (await teamChecks(state, [...missing])).checks;
   }
+  // An area asked for by name: the team's approval rule for it (who, above what, whether they can now).
+  // An area the team has not opened to this person (the check above refused it) has no rule to tell: it is left out.
+  const blocked = (a: string) => !!team?.get(a.replace(/@.*$/, '').split('/').pop()!)?.teamCode;
+  const approval = opts.approvalFor ? await approvalChecks(state, [...new Set(manifests.filter(m => facts(m.id).running).flatMap(m => manifestAreas(m)))].filter(a => !blocked(a))) : undefined;
   // An area that has run under a mandate before, and has none now, ended: only the local execution log can say.
   let history: Array<{ profileId: string }> = [];
   try { history = state?.executionLog?.getAll?.() ?? []; } catch { /* unknown: say nothing */ }
@@ -192,6 +219,6 @@ export async function overviewInput(
     const newest = mine.filter(r => profileMatches(r.profileId, area)).sort((a, b) => b.createdAt - a.createdAt)[0];
     return newest?.status === 'revoked' || newest?.status === 'expired' ? newest.status : undefined;
   };
-  return { manifests, facts, auths, areaName, setup, team, toolName: toolNameOf, simulation: isSimulationMode(), hadMandate, endedMandate, profileOf: newestProfileOf,
+  return { manifests, facts, auths, areaName, setup, team, ...(approval && approval.size > 0 ? { approval } : {}), toolName: toolNameOf, simulation: isSimulationMode(), hadMandate, endedMandate, profileOf: newestProfileOf,
     mandateProfileOf: (id) => getProfile(id) as never };
 }

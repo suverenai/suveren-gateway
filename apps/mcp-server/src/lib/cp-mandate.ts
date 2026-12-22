@@ -5,6 +5,7 @@
  * page's steps; this process only relays the request.
  */
 import { internalSecret } from './internal-secret';
+import { approvalNotReadyText, type ApprovalFacts } from './approval-guidance';
 const CP_PORT = process.env.SUVEREN_CP_PORT ?? '3402';
 const CP_BASE = process.env.SUVEREN_CP_INTERNAL_URL ?? `http://127.0.0.1:${CP_PORT}`;
 
@@ -19,6 +20,10 @@ export interface MandateResult {
   groupName?: string;
   mode?: string;
   ttlSeconds?: number;
+  /** Who has to approve above what, and whether they can now: with `approvalFacts` (ok) or with the refusal `approval_not_ready`. Null: nobody has to. */
+  approval?: ApprovalFacts | null;
+  /** With `approval_not_ready`: the limits the proposal puts above what one person may give alone. */
+  exceeds?: string[];
   /** A change's differences, computed from the signed old mandate. */
   diff?: unknown;
   /** The new mandate is live but the old one could not be revoked. */
@@ -30,6 +35,11 @@ export interface MandateResult {
 
 /** What an approved call carries: the proposal, its signed ticket and the approved arguments (the control plane checks them). */
 export interface CommittedClaim { proposalId: string; tool: string; ticket: Record<string, unknown>; args: Record<string, unknown> }
+
+/** The words for a refused check: the facts and the one next step when approval is what is missing, else the control plane's own sentence. */
+export function refusalText(r: MandateResult): string | undefined {
+  return r.code === 'approval_not_ready' && r.approval ? approvalNotReadyText(r.approval, r.exceeds) : r.message;
+}
 
 export async function controlPlaneMandate(dryRun: boolean, request: Record<string, unknown>, committed?: CommittedClaim): Promise<MandateResult> {
   const secret = internalSecret();
@@ -47,6 +57,8 @@ export async function controlPlaneMandate(dryRun: boolean, request: Record<strin
       ok: false,
       message: typeof body.message === 'string' ? body.message : `control plane answered ${res.status}`,
       ...(typeof body.code === 'string' ? { code: body.code } : {}),
+      ...(body.approval && typeof body.approval === 'object' ? { approval: body.approval as ApprovalFacts } : {}),
+      ...(Array.isArray(body.exceeds) ? { exceeds: body.exceeds.filter((x): x is string => typeof x === 'string') } : {}),
     };
   } catch (err) {
     return { ok: false, message: `the control plane could not be reached (${err instanceof Error ? err.message : String(err)}).` };

@@ -17,6 +17,7 @@
 import { attachmentSourcesFieldDeclared, attachmentSourcesValue, isAttachmentSourceAllowed, type AttachmentPolicyProfileLike } from './attachment-policy';
 import { isDocumentSourcesField, atLeastOneGroups, boundGovernsActions } from '@hap/core/scope-rules';
 import { classifyEnumSwitches } from './read-gate';
+import { approvalLine, type ApprovalFacts } from './approval-guidance';
 
 // ─── Inputs (narrow views, so tests and callers need no full types) ─────────
 
@@ -379,6 +380,8 @@ export interface OverviewInput {
   setup: SetupMandateFacts;
   /** The team check per area (keyed by short area name), for areas with no mandate. */
   team?: Map<string, MissingMandateFacts>;
+  /** Who has to approve above what, per area (short name), when an area is asked for by name and its team has such a rule. */
+  approval?: Map<string, ApprovalFacts>;
   /** Company connectors that are not loaded at all (switched off by IT), as the sentence the AI is told; named first. */
   refusedLines?: string[];
   /** The AI-callable name of a connector's tool ("files__save_file"). */
@@ -495,6 +498,8 @@ function connectorLine(m: GuideManifest, input: OverviewInput, sourcesByConsumer
         : input.hadMandate?.(area) ? ' An earlier one has ended (revoked or expired).' : '';
       lines.push(`    mandate for ${input.areaName(area)}: none.${before} ${howToGetMandate(area, pickerCard(m, area, input.areaName), input, all)}`);
     }
+    const approval = input.approval?.get(shortOf(area));
+    if (approval) lines.push(approvalLine(approval));
   }
 
   // What this connector's documents can be attached to, and what the mandate still lacks.

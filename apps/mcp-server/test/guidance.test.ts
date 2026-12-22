@@ -742,6 +742,36 @@ describe('through the gateway\'s own entry points', () => {
     }
   });
 
+  it('2. in a team with an approval rule: the area\'s answer carries who approves above what and whether they can now, from the control plane', async () => {
+    process.env.SUVEREN_INTERNAL_SECRET = 'secret';
+    const calls: Array<{ dryRun: boolean; request: Record<string, unknown> }> = [];
+    const approval = {
+      team: 'Sales Vienna', area: 'Files', approvals: 1, ready: false,
+      limits: [{ field: 'size_max', label: 'File size', value: 50, unit: 'count' }],
+      colleagues: [{ name: 'Ben', ready: false, why: 'no_device' }],
+    };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String((init as RequestInit).body));
+      calls.push(body);
+      return new Response(JSON.stringify(body.request.approvalFacts ? { ok: true, groupName: 'Sales Vienna', profileId: 'files@0.1', approval } : { ok: true, groupName: 'Sales Vienna', profileId: 'files@0.1' }), { status: 200 });
+    });
+    try {
+      const st = state([]);
+      (st.spClient as unknown as { getActiveTeamGroupId: () => Promise<string> }).getActiveTeamGroupId = async () => 'g_team';
+      const text = (await listAuthorizationsHandler(st, im({ running: ['files'] }))({ domain: 'files' })).content[0].text;
+      expect(text).toContain('team approval: in "Sales Vienna", an action above File size 50 waits for 1 colleague to approve (Ben), but that cannot be given yet: Ben has not set up device keys yet.');
+      expect(text).toContain('the one next step: Ben sets up device keys on a computer or the phone.');
+      expect(calls.some(c => c.request.approvalFacts === true && c.request.team === 'g_team' && c.dryRun === true)).toBe(true);
+      // without an area asked for by name (the whole gateway), the rule is not asked for at all
+      calls.length = 0;
+      await listAuthorizationsHandler(st, im({ running: ['files'] }))({});
+      expect(calls.some(c => c.request.approvalFacts === true)).toBe(false);
+    } finally {
+      fetchSpy.mockRestore();
+      delete process.env.SUVEREN_INTERNAL_SECRET;
+    }
+  });
+
   it('2. a control plane that cannot be reached leaves the team line out and the rest intact', async () => {
     process.env.SUVEREN_INTERNAL_SECRET = 'secret';
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('down'));

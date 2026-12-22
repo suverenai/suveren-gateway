@@ -41,7 +41,7 @@ import { notifyControlPlane } from '../lib/cp-notify';
 import { controlPlaneProposalGive } from '../lib/cp-mandate';
 import { resolveWhoLabel } from '../lib/who-label';
 import { resolveProposalToolArgs, decryptRejectionNote, computeProposalContentHash, ProposalContentError } from '../lib/proposal-content';
-import { checkDeviceDecisions, controlPlaneDevice } from '../lib/device-decisions';
+import { checkDeviceDecisions, controlPlaneDevice, signedMandateFacts } from '../lib/device-decisions';
 import { makeGrantGate } from '../lib/mandate-grants';
 import { limitText, resultLimitFor, CONNECTOR_RESULT_MAX_BYTES } from '../lib/connector-limits';
 import { getManifest } from '../lib/manifest-loader';
@@ -904,6 +904,16 @@ export async function getProposalWaiting(
   return match;
 }
 
+/** How many different approvers the mandate this proposal runs under needs (its signed `above_cap_approvals`); undefined when not known here. */
+function signedApprovalsNeeded(state: SharedState, p: { authorizationId: string }): number | undefined {
+  try {
+    const auth = state.cache?.getAllAuthorizations?.().find(a => a.authorizationId === p.authorizationId);
+    return signedMandateFacts(auth?.attestations)?.aboveCapApprovals;
+  } catch {
+    return undefined;
+  }
+}
+
 export function checkPendingCommitmentsHandler(
   state: SharedState,
   integrationManager?: IntegrationManager,
@@ -1077,12 +1087,18 @@ export function checkPendingCommitmentsHandler(
         const done = (match.pendingApprovers?.length ?? 0) > 0
           ? Object.keys(match.approvedBy ?? {})
           : Object.keys(match.committedBy);
+        // Several colleagues must approve (the mandate's signed `above_cap_approvals`): say how many are needed and how many more,
+        // not a list that reads as if every name had to approve. Only when the mandate is known here; otherwise the list as before.
+        const needed = (match.pendingApprovers?.length ?? 0) > 0 ? signedApprovalsNeeded(state, match) : undefined;
+        const stillWaiting = needed !== undefined && needed > 1
+          ? `Needs ${needed} different colleagues to approve; ${done.length} so far, ${Math.max(0, needed - done.length)} more from any of: [${waitingOn.join(', ')}] (the person who asked never counts)`
+          : `Still waiting on: [${waitingOn.join(', ')}]`;
         return {
           content: [{
             type: 'text' as const,
             text: `Proposal ${match.id} is PENDING — awaiting approval, nothing has run.\n` +
               `Approved by: [${done.join(', ') || 'nobody yet'}]\n` +
-              `Still waiting on: [${waitingOn.join(', ')}]\n` +
+              `${stillWaiting}\n` +
               `Wait for the human to approve; do not re-submit the tool call.`,
           }],
         };

@@ -72,6 +72,8 @@ export class StubMandates {
   readonly users = new Map<string, { did: string; reconfirm?: boolean; chain?: boolean }>();
   /** Test only: answer `eligible_approvers` with exactly this (a lying Authority Server). */
   eligibleOverride: unknown = undefined;
+  /** The team's members as `GET /api/groups/g_team` lists them (for the names a colleague is shown by). */
+  members: Array<{ id: string; name?: string; email?: string }> = [];
   /** Accounts (besides the owner) that may read the owner's grants: team members and approvers (`grantsVisibleTo`). */
   readonly viewers = new Set<string>();
   identity = { verified: false, always: false };
@@ -99,6 +101,7 @@ export class StubMandates {
 
     // ── what the ceremony reads
     if (method === 'GET' && path === '/api/groups') return ok(200, { groups: [{ id: 'g_personal', name: 'Anna', isPersonal: true }, { id: 'g_team', name: 'Sales Vienna', isPersonal: false }] });
+    if (method === 'GET' && path === '/api/groups/g_team') return ok(200, { group: { id: 'g_team', name: 'Sales Vienna', isPersonal: false }, members: this.members });
     if (method === 'GET' && path === '/api/profiles') return ok(200, { profiles: [{ id: this.profile.id }] });
     if (method === 'GET' && path.startsWith('/api/profiles/')) return decodeURIComponent(path.slice(14)) === this.profile.id ? ok(200, this.profile) : refuse(404, 'NOT_FOUND');
     if (method === 'GET' && /^\/api\/groups\/[^/]+\/profile-config\/[^/]+$/.test(path)) {
