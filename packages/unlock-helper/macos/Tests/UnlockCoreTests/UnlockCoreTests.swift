@@ -328,7 +328,7 @@ func sha256hex(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: 
                                     "handover": NSNull(), "key_id": "k", "chain_seq": 0, "chain_head": "h", "created_at": 1, "nonce": "n"]
             return try! JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])
         }
-        #expect((try? ReasonText.forObject(v1([anna]))) == "Start the member list of your team")
+        #expect((try? ReasonText.forObject(v1([anna]))) == "start the member list of your team")
         #expect((try? ReasonText.forObject(v1([anna, maria]), focus: m)) == nil)
     }
 

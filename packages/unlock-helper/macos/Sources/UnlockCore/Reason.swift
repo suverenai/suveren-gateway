@@ -63,7 +63,7 @@ public enum ReasonText {
     public static let resignList = "sign the team list again"
     public static func handOver(_ name: String) -> String { "hand the team over to \(quoted(name))" }
     /// DRAFT (team approval S1, owner chooses the words): version 1 of a member list, the admin alone. Names no member: nobody is added.
-    public static let startList = "Start the member list of your team"
+    public static let startList = "start the member list of your team"
     public static func addMember(_ name: String, _ code: String) -> String { "add \(quoted(name)) to the team, code \(code)" }
     public static func grantMandate(_ profile: String) -> String { "grant the mandate for \(quoted(profile))" }
     public static func changeMandate(_ profile: String) -> String { "change the mandate for \(quoted(profile))" }

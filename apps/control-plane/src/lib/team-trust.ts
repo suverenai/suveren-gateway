@@ -30,7 +30,7 @@ export const TEAM_TRUST_RETRY_SECONDS = 30;
 const MAX_WINDOWS = 32;
 const MAX_LEAF_PAGES = 10;
 const MAX_ADMINS = 16;
-/** Distinct member chains fetched to check leaves in one run; a leave whose chain is not fetched is skipped (and reported by hap-core). */
+/** Distinct still-listed leavers whose chains are fetched in one run. More than this cannot be judged and the list is refused (never skipped: a skipped leave keeps the leaver honoured). */
 const MAX_LEAF_CHAINS = 64;
 const DID = /^did:key:z[1-9A-HJ-NP-Za-km-z]{20,128}$/;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -129,21 +129,40 @@ async function adminChainsOf(env: TeamTrustEnv, lists: Page['lists'], anchored: 
   return out;
 }
 
-/** The leaves of a window, each with the verified chain of its member. A leave whose chain cannot be had is left out. */
-async function leavesWithChains(env: TeamTrustEnv, page: Page): Promise<{ env: { leave: unknown; sig: unknown }; chain: ChainState }[]> {
-  const chains = new Map<string, ChainState | null>();
-  const out: { env: { leave: unknown; sig: unknown }; chain: ChainState }[] = [];
-  for (const l of page.leaves) {
-    let chain = chains.get(l.memberDid);
-    if (chain === undefined) {
-      if (l.memberDid === env.ownDid) chain = env.own;
-      else if (chains.size >= MAX_LEAF_CHAINS) chain = null;
-      else { try { chain = await env.chain(l.memberDid); } catch { chain = null; } }
-      chains.set(l.memberDid, chain);
-    }
-    if (chain) out.push({ env: { leave: l.leave, sig: l.sig }, chain });
+/**
+ * The DIDs whose own signed `leave` applies at `best`, judged ONCE over every window read (a leave names the version at which the member
+ * left; hap-core judges only the leaves of the window it is given and skips older ones). A leave applies when its version is not above
+ * `best` and the member is named by every list from that version up to `best` (a person removed and added again is a new member).
+ *
+ * Only leavers the head list still names matter, so only their chains are fetched. A leave that CANNOT be judged because of this
+ * module's limits (the leaver's chain is not available, more leavers than {@link MAX_LEAF_CHAINS}, a version missing from the lists
+ * read) refuses the whole list instead of being skipped: a skipped leave keeps the leaver honoured. A leave that does not verify
+ * (a forged or foreign one) is no leave and is ignored.
+ */
+async function appliedLeaves(env: TeamTrustEnv, dk: DeviceKeys, teamId: string, leaves: Page['leaves'], lists: Map<number, MemberList>, best: MemberList): Promise<Set<string>> {
+  const named = new Set(best.members.map(m => m.did));
+  const wanted = leaves.filter(l => named.has(l.memberDid) && l.memberDid !== best.admin_did);
+  const who = [...new Set(wanted.map(l => l.memberDid))];
+  if (who.length > MAX_LEAF_CHAINS) throw new TeamTrustFailure('team_list_invalid');
+  const chains = new Map<string, ChainState>();
+  for (const did of who) {
+    if (did === env.ownDid) { chains.set(did, env.own); continue; }
+    try { chains.set(did, await env.chain(did)); } catch { throw new TeamTrustFailure('team_list_unreachable'); }
   }
-  return out.slice(0, 1000);
+  const left = new Set<string>();
+  for (const l of wanted) {
+    let x;
+    try { x = await dk.verifyLeave({ leave: l.leave, sig: l.sig }, { chain: chains.get(l.memberDid)!, expect: { team_id: teamId } }); } catch { continue; }
+    if (x.list_version > best.version) continue;
+    let continuous = true;
+    for (let v = x.list_version; v <= best.version && continuous; v++) {
+      const at = lists.get(v);
+      if (!at) throw new TeamTrustFailure('team_list_history_gap');
+      if (!at.members.some(m => m.did === x.member_did)) continuous = false;
+    }
+    if (continuous) left.add(x.member_did);
+  }
+  return left;
 }
 
 // ─── verify ───────────────────────────────────────────────────────────────
@@ -163,67 +182,55 @@ async function verifyAsMember(env: TeamTrustEnv, dk: DeviceKeys, teamId: string)
   const anchorAdmin = typeof anchorEnv.anchor.admin_did === 'string' ? anchorEnv.anchor.admin_did : null;
   const anchor = { anchor: anchorEnv.anchor, sig: anchorEnv.sig, check: anchorEnv.check ?? undefined };
 
-  let pin = toPin(env.store.pin(teamId));
+  const storePin = toPin(env.store.pin(teamId));
   // ALWAYS from version 1, whatever the pin: the Authority Server serves only the leaves that name a version at or above `from`, and a
   // member's signed leave names the version at which they left. Read from the pin up, a leave of an earlier version is never served, and
-  // a later list that still names the leaver (the admin copied them forward) would honour them again. The pin still refuses a rollback
-  // or a fork (hap-core `pin`, below).
+  // a later list that still names the leaver (the admin copied them forward) would honour them again. A long history is read window by
+  // window; the pin is applied to the FINAL head only (a window that ends below the pin is not a rollback), and the leaves of every window
+  // are judged once at the end ({@link appliedLeaves}), also those that name a version before a hand-over.
+  let walkPin: TeamPin | null = null;
   let from = 1;
-  let retried = false;
+  const allLeaves: Page['leaves'] = [];
+  const allLists = new Map<number, MemberList>();
   for (let round = 0; round < MAX_WINDOWS; round++) {
     const page = await fetchWindow(env, teamId, from);
     if (page.lists.length === 0) throw new TeamTrustFailure('team_list_missing');
-    // A window of the full history that stops below the pin cannot be linked to it: never read as a rollback.
-    if (page.truncated && pin && page.lastVersion < pin.version) throw new TeamTrustFailure('team_list_history_gap');
-    const adminChains = await adminChainsOf(env, page.lists, anchorAdmin);
-    let trust: TeamTrust;
-    try {
-      trust = await dk.verifyTeamTrust({
-        team_id: teamId, anchor, anchorChain: env.own, anchorPin: toPin(env.store.anchorPin(teamId)),
-        versions: page.lists, adminChains, pin, leaves: await leavesWithChains(env, page),
-      });
-    } catch (e) {
-      // From the pin up is the cheap read. When the first list of the anchored admin lies below it, read the whole history once.
-      const code = isDeviceKeysError(e) ? e.code : '';
-      if (from > 1 && !retried && (code === 'NO_TRUST' || code === 'HISTORY_GAP' || code === 'BAD_VERSION')) { retried = true; from = 1; continue; }
-      throw e;
+    for (const e of page.lists) {
+      let list: MemberList;
+      try { list = dk.validateMemberList(e.list); } catch { continue; }   // hap-core refuses it below if it matters
+      if (storePin && list.version === storePin.version && (await dk.memberListHash(list)) !== storePin.hash) throw new TeamTrustFailure('team_list_fork');
+      allLists.set(list.version, list);
     }
+    allLeaves.push(...page.leaves);
+    const adminChains = await adminChainsOf(env, page.lists, anchorAdmin);
+    // One window holds the whole history: the real pin goes to hap-core. Several: each window continues from the one before it.
+    const pinArg = page.truncated || round > 0 ? walkPin : storePin;
+    const trust: TeamTrust = await dk.verifyTeamTrust({
+      team_id: teamId, anchor, anchorChain: env.own, anchorPin: toPin(env.store.anchorPin(teamId)),
+      versions: page.lists, adminChains, pin: pinArg, leaves: [],
+    });
     if (page.truncated) {
       // Not the last window: the next one starts at what was accepted here. Without progress the history cannot be walked.
       if (trust.version <= from) throw new TeamTrustFailure('team_list_history_gap');
-      pin = trust.pin;
+      walkPin = trust.pin;
       from = trust.version;
       continue;
     }
+    if (storePin) dk.checkTeamPin(trust.version, trust.hash, storePin);   // rollback or fork against the pin, on the final head only
     const a2 = dk.validateAnchor(anchor.anchor);
+    const head = allLists.get(trust.version);
+    if (!head) throw new TeamTrustFailure('team_list_invalid');
+    const left = await appliedLeaves(env, dk, teamId, allLeaves, allLists, head);
+    if (left.has(env.ownDid)) throw new TeamTrustFailure('team_not_a_member');
     return {
       adminDid: trust.admin_did, version: trust.version, hash: trust.hash,
-      members: trust.members.map(m => ({ did: m.did, name: m.name })),
+      members: trust.members.filter(m => !left.has(m.did)).map(m => ({ did: m.did, name: m.name })),
       rejected: trust.rejected,
-      head: ((): MemberList | undefined => { const e = page.lists.find(l => isObj(l.list) && l.list.version === trust.version); try { return e ? dk.validateMemberList(e.list) : undefined; } catch { return undefined; } })(),
+      head,
       anchorPin: { version: a2.version, hash: await dk.anchorHash(a2) },
     };
   }
   throw new TeamTrustFailure('team_list_history_gap');
-}
-
-/** DIDs whose own verified `leave` applies at `best` (admin-path counterpart of the leave rule in hap-core's verifyTeamTrust). */
-async function appliedLeaves(env: TeamTrustEnv, dk: DeviceKeys, teamId: string, page: Page, lists: MemberList[], best: MemberList): Promise<Set<string>> {
-  const left = new Set<string>();
-  for (const l of await leavesWithChains(env, page)) {
-    try {
-      const x = await dk.verifyLeave(l.env, { chain: l.chain, expect: { team_id: teamId } });
-      if (x.list_version > best.version || x.member_did === best.admin_did) continue;
-      let continuous = true;
-      for (let v = x.list_version; v <= best.version && continuous; v++) {
-        const at = lists.find(m => m.version === v);
-        if (!at) { continuous = false; break; }
-        if (!at.members.some(m => m.did === x.member_did)) continuous = false;
-      }
-      if (continuous) left.add(x.member_did);
-    } catch { /* judged alone: a leave that does not verify or apply is skipped */ }
-  }
-  return left;
 }
 
 /**
@@ -237,8 +244,11 @@ async function appliedLeaves(env: TeamTrustEnv, dk: DeviceKeys, teamId: string, 
  * cannot be walked (`team_list_history_gap`), and a `from` the Authority Server does not honour ends in gap, missing or rollback.
  */
 async function verifyAsAdmin(env: TeamTrustEnv, dk: DeviceKeys, teamId: string): Promise<Verified> {
-  let pin = toPin(env.store.pin(teamId));
+  const storePin = toPin(env.store.pin(teamId));
+  let pin = storePin;   // the walk's own pin: the real one, then what the window before accepted
   let from = 1;   // from the first version, never from the pin: see verifyAsMember (the leaves of earlier versions must be served)
+  const allLeaves: Page['leaves'] = [];
+  const allLists = new Map<number, MemberList>();
   for (let round = 0; round < MAX_WINDOWS; round++) {
     const page = await fetchWindow(env, teamId, from);
     const seen: { list: MemberList; hash: string; env: { list: unknown; sigs: unknown } }[] = [];
@@ -249,7 +259,7 @@ async function verifyAsAdmin(env: TeamTrustEnv, dk: DeviceKeys, teamId: string):
       const last = seen.find(x => x.list.version === list.version);
       if (last) { if (last.hash !== hash) throw new TeamTrustFailure('team_list_fork'); continue; }
       // The list at the pinned version must be the pinned one (read from version 1, the first-window check below no longer sees it).
-      if (pin && list.version === pin.version && hash !== pin.hash) throw new TeamTrustFailure('team_list_fork');
+      if (storePin && list.version === storePin.version && hash !== storePin.hash) throw new TeamTrustFailure('team_list_fork');
       seen.push({ list, hash, env: e });
     }
     seen.sort((x, y) => x.list.version - y.list.version);
@@ -263,13 +273,21 @@ async function verifyAsAdmin(env: TeamTrustEnv, dk: DeviceKeys, teamId: string):
     let walkError: unknown = null;
     for (let i = 0; i < seen.length; i++) {
       const { list, env: e } = seen[i];
+      // The history of an EARLIER admin, before this person took the team over (a hand-over to this person): it is not signed by this
+      // person's chain, so it is carried by the hash links alone and vouched for by the hand-over list that names this person (checked
+      // when that list is reached below, with the old admin's chain). Without such a list, nothing of it is accepted.
+      if (list.admin_did !== env.ownDid && lastOk === -1) {
+        if (i > 0 && list.prev !== seen[i - 1].hash) { walkError = new TeamTrustFailure('team_list_rejected', list.version); break; }
+        walkError = new TeamTrustFailure('team_list_rejected', list.version);
+        continue;
+      }
       if (list.admin_did !== env.ownDid) {
         // Another admin: only a valid hand-over FROM this person (both signatures, linked to the list this person signed) is followed.
         if (i > 0 && lastOk === i - 1 && list.handover?.admin_did === env.ownDid && list.prev === seen[i - 1].hash && strict[i - 1]) {
           try {
             const next = await env.chain(list.admin_did);
             await dk.verifyMemberList(e, { chain: next, oldAdminChain: env.own, prev: seen[i - 1].list, pin, linked: false });
-            dk.checkTeamPin(list.version, seen[i].hash, pin);
+            dk.checkTeamPin(list.version, seen[i].hash, storePin);
             return { adminDid: list.admin_did, version: list.version, hash: seen[i].hash, members: [], rejected: null, handedOver: { version: list.version, hash: seen[i].hash, adminDid: list.admin_did } };
           } catch (err) { walkError = isDeviceKeysError(err) && (err.code === 'ROLLBACK' || err.code === 'FORK') ? err : new TeamTrustFailure('team_list_rejected', list.version); break; }
         }
@@ -277,7 +295,12 @@ async function verifyAsAdmin(env: TeamTrustEnv, dk: DeviceKeys, teamId: string):
         break;
       }
       if (i > 0 && seen[i - 1].list.version !== list.version - 1) { walkError = new TeamTrustFailure('team_list_history_gap'); break; }
-      const step = i > 0 ? { prev: seen[i - 1].list } : from === 1 ? { prev: null } : { first: true as const };
+      const step: Record<string, unknown> = i > 0 ? { prev: seen[i - 1].list } : from === 1 ? { prev: null } : { first: true as const };
+      // The first list of this person after an earlier admin's: a hand-over from that admin, verified with that admin's chain.
+      if (i > 0 && lastOk === -1) {
+        if (!list.handover || list.handover.admin_did !== seen[i - 1].list.admin_did || list.prev !== seen[i - 1].hash) { walkError = new TeamTrustFailure('team_list_rejected', list.version); break; }
+        try { step.oldAdminChain = await env.chain(list.handover.admin_did); } catch { walkError = new TeamTrustFailure('team_admin_chain_invalid'); break; }
+      }
       try {
         await dk.verifyMemberList(e, { chain: env.own, ...step, pin, linked: false });
         strict[i] = true;
@@ -293,7 +316,8 @@ async function verifyAsAdmin(env: TeamTrustEnv, dk: DeviceKeys, teamId: string):
     while (accepted >= 0 && !strict[accepted] && !(pin && seen[accepted].list.version === pin.version && seen[accepted].hash === pin.hash)) accepted--;
     if (accepted < 0) throw walkError ?? new TeamTrustFailure('team_list_rejected', seen[lastOk].list.version);
     const best = seen[accepted];
-    dk.checkTeamPin(best.list.version, best.hash, pin);
+    for (const x of seen.slice(0, accepted + 1)) allLists.set(x.list.version, x.list);
+    allLeaves.push(...page.leaves);
 
     if (page.truncated) {
       if (best.list.version <= from) throw new TeamTrustFailure('team_list_history_gap');
@@ -301,10 +325,11 @@ async function verifyAsAdmin(env: TeamTrustEnv, dk: DeviceKeys, teamId: string):
       from = best.list.version;
       continue;
     }
+    dk.checkTeamPin(best.list.version, best.hash, storePin);   // rollback or fork against the pin, on the final head only
     let rejected: Verified['rejected'] = null;
     if (accepted < lastOk) rejected = { version: seen[accepted + 1].list.version, code: 'NOT_ACTIVE' };
     else if (lastOk + 1 < seen.length) rejected = { version: seen[lastOk + 1].list.version, code: isDeviceKeysError(walkError) ? walkError.code : walkError instanceof TeamTrustFailure ? walkError.code : 'INVALID' };
-    const left = await appliedLeaves(env, dk, teamId, page, seen.slice(0, accepted + 1).map(x => x.list), best.list);
+    const left = await appliedLeaves(env, dk, teamId, allLeaves, allLists, best.list);
     return { adminDid: best.list.admin_did, version: best.list.version, hash: best.hash, members: best.list.members.filter(m => !left.has(m.did)).map(m => ({ did: m.did, name: m.name })), rejected, head: best.list };
   }
   throw new TeamTrustFailure('team_list_history_gap');

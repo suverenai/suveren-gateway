@@ -101,7 +101,7 @@ export function reasonFor(bytes, focus, previous) {
     if (previous !== undefined) return finish(memberListChange(bytes, o, previous, focus));
     if (o.version !== 1 || o.prev !== null) throw err('bad_request', 'a member list after version 1 needs `previous`.');
     if (!Array.isArray(o.members) || o.members.length !== 1 || o.members[0]?.did !== o.admin_did) throw err('bad_request', 'version 1 lists the admin alone.');
-    text = 'Start the member list of your team';
+    text = 'start the member list of your team';
   } else if (o.typ === 'suveren-mandate-grant' && GRANT_FIXED.every(k => k in o) && typeof o.profile_id === 'string' && o.profile_id && (o.op === 'grant' || o.op === 'change')) {
     text = `${o.op === 'grant' ? 'grant' : 'change'} the mandate for ${quoted(o.profile_id)}`;
   } else throw err('bad_request', 'object is of a kind this helper has no prompt text for.');

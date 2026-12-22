@@ -24,7 +24,7 @@ const POLL_MS = 5000;
  * The admin of a team with no member list: starts it (version 1, the admin alone, one touch or the unlock password). Nothing is
  * assumed here: the gateway answers whether it worked, and the host asks the view again.
  */
-function ListStartCard({ teamId, api, onStarted }: { teamId: string; api: AdminJoinApi; onStarted: () => void }) {
+function ListStartCard({ teamId, api, onStarted, yourName }: { teamId: string; api: AdminJoinApi; onStarted: () => void; yourName: string }) {
   const [state, setState] = useState<{ phase: 'idle' } | { phase: 'touch' } | { phase: 'error'; text: string }>({ phase: 'idle' });
   const modes = useCheckModes();
   const byPassword = modes?.checkWith === 'password';
@@ -35,7 +35,7 @@ function ListStartCard({ teamId, api, onStarted }: { teamId: string; api: AdminJ
     const password = byPassword ? (hello.hello ? WITH_HELLO : pw.take()) : undefined;
     if (byPassword && !password) { setState({ phase: 'error', text: PW.required }); return; }
     setState({ phase: 'touch' });
-    const r = await (api.start as (teamId: string, password?: CheckSecret) => ReturnType<AdminJoinApi['start']>)(teamId, password);
+    const r = await (api.start as (teamId: string, password?: CheckSecret, name?: string) => ReturnType<AdminJoinApi['start']>)(teamId, password, yourName);
     if (r.ok) { setState({ phase: 'idle' }); onStarted(); return; }
     setState({ phase: 'error', text: teamRefusalText(r, c => joinErrorText(c)) });
     if (r.code === 'list_exists') onStarted();
@@ -44,6 +44,7 @@ function ListStartCard({ teamId, api, onStarted }: { teamId: string; api: AdminJ
     <div className="card" data-testid="list-start" style={{ maxWidth: 520 }}>
       <h3 className="card-title">{S13.listStartTitle}</h3>
       <p>{S13.listStartIntro}</p>
+      <p data-testid="list-start-name">{S13.listStartAs(yourName)} {S13.joinNameNotChecked(yourName)}</p>
       {byPassword && (
         <>
           {!hello.hello && <PasswordField id="list-start-password" value={pw.value} onChange={pw.set} hint={PW.teamHint} disabled={busy} />}
@@ -194,7 +195,7 @@ function AdminRequestRow({ teamId, teamName, yourCode, request, api, onChanged, 
  * gateway has verified it against the member's own devices).
  */
 export function JoinRequestsHost({ teamId, teamName, api = spClient.adminJoin, onAdded }: { teamId: string; teamName: string; api?: AdminJoinApi; onAdded?: () => void }) {
-  const [view, setView] = useState<{ yourCode: string; requests: JoinRequestView[]; list: { version: number } | null; existing: JoinRequestView[] } | null>(null);
+  const [view, setView] = useState<{ yourCode: string; requests: JoinRequestView[]; list: { version: number } | null; yourName: string; existing: JoinRequestView[] } | null>(null);
   const [started, setStarted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A person who was added leaves the list of requests (the gateway answers what is pending); the result stays on screen.
@@ -203,7 +204,7 @@ export function JoinRequestsHost({ teamId, teamName, api = spClient.adminJoin, o
     const r = await api.view(teamId);
     if (!r.ok) { setError(joinErrorText(r.code)); return; }
     setError(null);
-    setView({ yourCode: r.yourCode, requests: r.requests, list: r.list ?? null, existing: r.existing ?? [] });
+    setView({ yourCode: r.yourCode, requests: r.requests, list: r.list ?? null, yourName: r.yourName ?? '', existing: r.existing ?? [] });
   }, [api, teamId]);
   useEffect(() => { void load(); }, [load]);
   const waiting = [...(view?.requests ?? []), ...(view?.existing ?? [])].some(q => q.hasDid && q.compared && q.anchor !== 'ok');
@@ -216,7 +217,7 @@ export function JoinRequestsHost({ teamId, teamName, api = spClient.adminJoin, o
   if (!view) return null;
   return (
     <section className="ob-part" data-testid="join-requests" style={{ maxWidth: 520 }}>
-      {view.list === null && <ListStartCard teamId={teamId} api={api} onStarted={() => { setStarted(true); void load(); }} />}
+      {view.list === null && <ListStartCard teamId={teamId} api={api} yourName={view.yourName} onStarted={() => { setStarted(true); void load(); }} />}
       {started && view.list !== null && <p role="status" data-testid="list-start-result" className="msg-success">{S13.listStartDone}</p>}
       <h3 className="card-title">{S13.joinRequestsTitle}</h3>
       {added.map(n => <p key={n} role="status" data-testid="join-result" className="msg-success">{S13.joinAdminDone(n)}</p>)}

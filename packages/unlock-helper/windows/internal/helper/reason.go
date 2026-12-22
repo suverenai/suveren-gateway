@@ -44,7 +44,7 @@ func reasonReplaceLogin(n string) string { return "replace the login of " + quot
 func reasonRemoveLogin(n string) string  { return "remove the login of " + quoted(n) }
 func reasonHandOver(n string) string     { return "hand the team over to " + quoted(n) }
 // DRAFT (team approval S1, owner chooses the words): version 1 of a member list, the admin alone.
-const reasonStartList = "Start the member list of your team"
+const reasonStartList = "start the member list of your team"
 func reasonAddMember(n, c string) string { return "add " + quoted(n) + " to the team, code " + c }
 func reasonGrant(p string) string        { return "grant the mandate for " + quoted(p) }
 func reasonChange(p string) string       { return "change the mandate for " + quoted(p) }

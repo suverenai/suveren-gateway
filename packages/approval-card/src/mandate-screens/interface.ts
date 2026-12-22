@@ -88,9 +88,9 @@ export interface JoinRequestView {
 }
 
 export interface AdminJoinApi {
-  view(teamId: string): Promise<JoinResult<{ yourCode: string; requests: JoinRequestView[]; list: { version: number } | null; existing: JoinRequestView[] }>>;
+  view(teamId: string): Promise<JoinResult<{ yourCode: string; requests: JoinRequestView[]; list: { version: number } | null; yourName: string; existing: JoinRequestView[] }>>;
   /** The touch: signs member list version 1 (the admin alone). Only for a team with no list. */
-  start(teamId: string): Promise<JoinResult<{ version: number }>>;
+  start(teamId: string, password?: undefined, name?: string): Promise<JoinResult<{ version: number }>>;
   check(teamId: string, userId: string, code: string): Promise<JoinResult<JoinCheck>>;
   /** The touch: signs member list version n+1. Only after a match and with the member's anchor verified. */
   add(teamId: string, userId: string): Promise<JoinResult<{ version: number }>>;

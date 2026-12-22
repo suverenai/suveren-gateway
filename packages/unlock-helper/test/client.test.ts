@@ -125,7 +125,7 @@ describe('check key', () => {
       const c = await start();
       const k = await c.createCheckKey('user-presence');
       const o = list([members[0]]);
-      expect((await c.signCheck({ keyBlob: k.keyBlob, digest: sha256Hash(o), object: o })).reason).toBe('Start the member list of your team');
+      expect((await c.signCheck({ keyBlob: k.keyBlob, digest: sha256Hash(o), object: o })).reason).toBe('start the member list of your team');
       // a version 1 with anybody besides the admin is not "starting the list"
       const two = list(members);
       await expect(c.signCheck({ keyBlob: k.keyBlob, digest: sha256Hash(two), object: two, focus: DID_M })).rejects.toMatchObject({ code: 'bad_request' });

@@ -35,7 +35,7 @@ const S13_WINDOWS = liveTexts({
   changesHandoverSignOld: 'Hand over with Windows Hello', // approved 2026-12-01
   changesHandoverBuild: 'Take over with Windows Hello', // approved 2026-12-01
   listStartButton: 'Sign the team list with Windows Hello', // approved 2026-12-22
-  listStartTouchNote: 'Windows Hello asks you to confirm. Its window says: Start the member list of your team.', // DRAFT: must repeat the helper's prompt word for word (reason.go reasonStartList)
+  listStartTouchNote: 'Windows Hello asks you to confirm. Its window says: start the member list of your team.', // DRAFT: the Windows helper shows its reason as it is (reason.go reasonStartList); change together
 });
 
 const S13_BASE = liveTexts({
@@ -261,9 +261,11 @@ const S13_BASE = liveTexts({
   listStartTitle: 'Let colleagues approve for your AI', // approved 2026-12-22
   listStartIntro: 'Your team has no member list yet, so a colleague cannot approve for your AI. You sign the list first, with only yourself on it. Then you add each colleague after you compare identity codes with them.',
   listStartButton: 'Sign the team list with Touch ID', // approved 2026-12-22
-  // DRAFT: must repeat the helper's prompt word for word (Reason.swift startList, check-object-rules.ts); change them together.
-  listStartTouchNote: 'Your device asks for your touch. Its window says: Start the member list of your team.',
+  // DRAFT: macOS puts "<program> is trying to" before the helper's reason (Reason.swift startList, check-object-rules.ts); change them together.
+  listStartTouchNote: 'Your device asks for your touch. Its window says it is trying to start the member list of your team.',
   listStartPasswordNote: 'Type your unlock password to start the member list of your team.',
+  listStartAs: (name: string): string => `The list names you ${name}.`, // DRAFT: the name the list will carry for you, shown before you sign
+  listErrNameChanged: 'Your name changed since you looked. Look at it again. Nothing changed.', // DRAFT
   listStartDone: 'The member list is started. Add your colleagues below, one by one.',
   listErrExists: 'The team already has a member list. Nothing changed.',
   listErrAsTooOld: 'The server that holds your team is too old for this step. Nothing changed. Ask whoever runs it to update it.', // DRAFT

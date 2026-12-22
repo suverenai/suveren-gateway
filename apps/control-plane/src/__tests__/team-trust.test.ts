@@ -337,6 +337,90 @@ describe('a member\'s gateway verifies the team\'s list with hap-core', () => {
     expect(store.colleagues().sort()).toEqual([t.A.did, t.M.did].sort());
   });
 
+  it('a history of 260 versions (two windows) is read whole: the pin at 260 is no rollback, and a leave of version 2 in the first window still applies', async () => {
+    const t = await team();
+    const N = await person('Nora');
+    const v2 = await listOf({ version: 2, prev: t.v1.list, members: [t.A, t.M, N], admin: t.A });
+    const lists = [t.v1, v2];
+    for (let v = 3; v <= 260; v++) lists.push(await listOf({ version: v, prev: lists[lists.length - 1].list, members: [t.A, t.M, N], admin: t.A }));
+    for (const me of ['member', 'admin'] as const) {
+      const store = new TeamTrustStore(await vault());
+      const r = rig({ me: me === 'member' ? t.M : t.A, chains: [t.A, t.M, N], store });
+      r.served.anchor = t.anchor;
+      r.served.lists = lists;
+      r.served.leaves = [await leaveOf(N, 2)];
+      const first = await refreshTeamTrust(r.env);
+      expect(first, `${me}: first read`).toMatchObject({ ok: true });
+      expect(store.pin(TEAM)).toMatchObject({ version: 260 });
+      expect(store.colleagues().sort(), `${me}: Nora left in window 1`).toEqual([t.A.did, t.M.did].sort());
+      r.clock.now += TEAM_TRUST_REFRESH_SECONDS + 1;
+      const again = await refreshTeamTrust(r.env);   // pinned at 260 now: windows end below the pin, which is not a rollback
+      expect(again, `${me}: read again with the pin at 260`).toMatchObject({ ok: true });
+      expect(store.colleagues().sort()).toEqual([t.A.did, t.M.did].sort());
+    }
+  });
+
+  it('a leave of a version before a hand-over still applies on the member path (the member is anchored to the NEW admin)', async () => {
+    const t = await team();
+    const B = await person('Bea');
+    const N = await person('Nora');
+    const v2 = await listOf({ version: 2, prev: t.v1.list, members: [t.A, B, t.M, N], admin: t.A });
+    const v3 = await listOf({ version: 3, prev: v2.list, members: [t.A, B, t.M, N], admin: B, handover: t.A });
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, B, t.M, N], store });
+    r.served.anchor = await anchorOf(t.M, B);
+    r.served.lists = [t.v1, v2, v3];
+    r.served.leaves = [await leaveOf(N, 2)];
+    const out = await refreshTeamTrust(r.env);
+    expect(out, JSON.stringify(out)).toMatchObject({ ok: true });
+    expect(store.colleagues().sort()).toEqual([t.A.did, B.did, t.M.did].sort());
+  });
+
+  it('after a hand-over the NEW admin\'s own gateway verifies too, first as the member it was, then as the admin it is', async () => {
+    const t = await team();
+    const B = await person('Bea');
+    const N = await person('Nora');
+    const v2 = await listOf({ version: 2, prev: t.v1.list, members: [t.A, B, N], admin: t.A });
+    const v3 = await listOf({ version: 3, prev: v2.list, members: [t.A, B, N], admin: B, handover: t.A });
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: B, chains: [t.A, B, N], store });
+    r.served.anchor = await anchorOf(B, t.A);                 // Bea trusted Anna when she joined
+    r.served.lists = [t.v1, v2, v3];
+    r.served.leaves = [await leaveOf(N, 2)];
+    expect(await refreshTeamTrust(r.env), 'as the member she was').toMatchObject({ ok: true });
+    expect(store.pinnedAdmin(TEAM)).toBe(B.did);
+    r.clock.now += TEAM_TRUST_REFRESH_SECONDS + 1;
+    const again = await refreshTeamTrust(r.env);               // now the admin path: lists of the old admin come before hers
+    expect(again, JSON.stringify(again)).toMatchObject({ ok: true });
+    expect(store.warning()).toBeNull();
+    expect(store.colleagues().sort()).toEqual([t.A.did, B.did].sort());
+  });
+
+  it('a leave that cannot be judged (the leaver\'s chain is not available) refuses the list; it is not skipped', async () => {
+    const t = await team();
+    const N = await person('Nora');
+    const v2 = await listOf({ version: 2, prev: t.v1.list, members: [t.A, t.M, N], admin: t.A });
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M], store });      // no chain for Nora
+    r.served.anchor = t.anchor;
+    r.served.lists = [t.v1, v2];
+    r.served.leaves = [await leaveOf(N, 2)];
+    expect(await refreshTeamTrust(r.env)).toEqual({ ok: false, code: 'team_list_unreachable' });
+    expect(honouredTeam(store, r.clock.now)).toBeNull();
+  });
+
+  it('leavers the head list no longer names cost nothing: more than 64 of them are no limit', async () => {
+    const t = await team();
+    const gone = [];
+    for (let i = 0; i < 66; i++) gone.push(await person(`Gone ${i}`));
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M], store });      // no chains for the leavers: none is needed
+    r.served.anchor = t.anchor;
+    r.served.lists = [t.v1, t.v2];
+    r.served.leaves = await Promise.all(gone.map(g => leaveOf(g, 2)));
+    expect(await refreshTeamTrust(r.env)).toMatchObject({ ok: true });
+  });
+
   it('a member who left (their own signed leave) is no colleague; leaves are read page by page', async () => {
     const t = await team();
     const N = await person('Nora');

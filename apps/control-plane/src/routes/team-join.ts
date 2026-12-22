@@ -49,7 +49,7 @@ export function createTeamJoinRouter(join: TeamJoin): Router {
     try { res.json({ ok: true, ...(await join.adminView(req.params.teamId)) }); } catch (e) { answer(res, e); }
   });
   router.post('/admin/:teamId/start', async (req, res) => {
-    try { res.json({ ok: true, ...(await join.adminCreateList(req.params.teamId, checkAuthFrom(req.body))) }); } catch (e) { answer(res, e); }
+    try { res.json({ ok: true, ...(await join.adminCreateList(req.params.teamId, checkAuthFrom(req.body), (req.body as { name?: unknown } | undefined)?.name)) }); } catch (e) { answer(res, e); }
   });
   router.post('/admin/:teamId/:userId/check', async (req, res) => {
     try { res.json({ ok: true, ...(await join.adminCheck(req.params.teamId, req.params.userId, body(req).code)) }); } catch (e) { answer(res, e); }

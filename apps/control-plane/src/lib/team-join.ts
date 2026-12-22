@@ -137,6 +137,8 @@ export interface AdminView {
   requests: AdminRequest[];
   /** The newest list this gateway verified, or null: the team has no list yet (the admin starts it). */
   list: { version: number } | null;
+  /** The name version 1 would carry for the admin (the account's name at the Authority Server, a label, never an identity): shown before it is signed. */
+  yourName: string;
   /** Active members the list does not name yet (an existing team moving onto the list): the same steps as a request, no request behind them. */
   existing: AdminRequest[];
 }
@@ -317,7 +319,7 @@ export class TeamJoin {
   }
 
   /** Active members the Authority Server says the head list does not name. Admin only (it answers 403 to anyone else). */
-  private async unlistedOf(s: Session, teamId: string): Promise<Array<{ userId: string; memberDid: string | null; memberName: string }>> {
+  async unlistedOf(s: Session, teamId: string): Promise<Array<{ userId: string; memberDid: string | null; memberName: string }>> {
     const r = await this.call(s, 'GET', `/api/teams/${encodeURIComponent(teamId)}/unlisted`);
     if (r.status === 403) return refuse('not_admin', 403);
     // No such route: an Authority Server from before this step (or device keys off there). Not "the team is unknown".
@@ -374,8 +376,13 @@ export class TeamJoin {
     // The list this gateway verified. Without one nobody can be added yet: the admin starts it first, so no unlisted member is shown.
     const head = await this.verifiedHead(s, teamId);
     const existing: AdminRequest[] = [];
-    if (head) for (const q of await this.unlistedOf(s, teamId)) existing.push(await rowOf(q));
-    return { yourCode: await dk.identityCode(s.stored.rootDid), requests, list: head ? { version: head.list.version } : null, existing };
+    if (head) {
+      // An Authority Server without /unlisted has no "existing members" to offer; the join requests above still work.
+      let unlisted: Awaited<ReturnType<TeamJoin['unlistedOf']>> = [];
+      try { unlisted = await this.unlistedOf(s, teamId); } catch (e) { if (!(e instanceof JoinRefusal && e.code === 'as_too_old')) throw e; }
+      for (const q of unlisted) existing.push(await rowOf(q));
+    }
+    return { yourCode: await dk.identityCode(s.stored.rootDid), requests, list: head ? { version: head.list.version } : null, yourName: await this.ownNameOf(s, teamId), existing };
   }
 
   /** The verified head list, or null when the team has none. An unverifiable list is a refusal (nothing is shown or signed on a guess). */
@@ -426,7 +433,7 @@ export class TeamJoin {
    * with a touch; nobody else is on it. Refused when the team already has a list, and when this person is not the team's admin.
    * Existing members and new people are added afterwards, one by one, each after a code comparison.
    */
-  async adminCreateList(teamIdIn: unknown, auth?: CheckAuth): Promise<{ version: number }> {
+  async adminCreateList(teamIdIn: unknown, auth?: CheckAuth, shownName?: unknown): Promise<{ version: number }> {
     const teamId = this.teamId(teamIdIn);
     const dk = await deviceKeys();
     const s = await this.session();
@@ -437,7 +444,10 @@ export class TeamJoin {
     if (this.d.trust.pinned?.(teamId)) return refuse('list_exists', 409);
     if (await this.verifiedHead(s, teamId)) return refuse('list_exists', 409);
     let me: TeamMember;
-    try { me = await dk.buildTeamMember(s.stored.rootDid, await this.ownNameOf(s, teamId)); } catch { return refuse('list_invalid'); }
+    const name = await this.ownNameOf(s, teamId);
+    // What the person was shown is what is signed: a name that changed since the screen was drawn starts again.
+    if (shownName !== undefined && shownName !== name) return refuse('name_changed', 409);
+    try { me = await dk.buildTeamMember(s.stored.rootDid, name); } catch { return refuse('list_invalid'); }
     const list = dk.buildMemberList({
       team_id: teamId, version: 1, prev: null, admin_did: s.stored.rootDid, members: [me], handover: null,
       key_id: s.stored.keyId, chain_seq: s.own.head.seq, chain_head: s.own.head.hash,

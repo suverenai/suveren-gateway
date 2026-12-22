@@ -281,9 +281,20 @@ describe('the first member list and existing members (S1 of team approval)', () 
     expect(calls.some(c => c.startsWith('POST'))).toBe(false);
   });
 
-  it('on an Authority Server without /unlisted the existing members cannot be read: its own refusal, not "team unknown"', async () => {
+  it('on an Authority Server without /unlisted the admin view still works (no existing members offered); adding an existing member says the server is too old', async () => {
     const { join } = rigWith(ADMIN, { head: { list: { version: 1, members: [{ did: ADMIN }] } }, unlisted: [], adminAnswer: 404 });
-    await expect(join.adminView('t1')).rejects.toMatchObject({ code: 'as_too_old', status: 409 });
+    const v = await join.adminView('t1');
+    expect(v.list).toEqual({ version: 1 });
+    expect(v.existing).toEqual([]);
+    await expect(join.adminCheck('t1', 'u9', '1')).rejects.toMatchObject({ code: 'as_too_old', status: 409 });
+  });
+
+  it('the name version 1 carries is shown first, and a name that changed since is refused (name_changed) before anything is signed', async () => {
+    const { join, calls } = rigWith(ADMIN, { head: null, unlisted: [] });
+    const v = await join.adminView('t1');
+    expect(typeof v.yourName).toBe('string');
+    await expect(join.adminCreateList('t1', undefined, 'Someone Else')).rejects.toMatchObject({ code: 'name_changed', status: 409 });
+    expect(calls.some(c => c.startsWith('POST'))).toBe(false);
   });
 
   it('a member sees where the list stands for them, from the list THIS gateway verified', async () => {
