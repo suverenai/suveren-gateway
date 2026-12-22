@@ -1108,7 +1108,9 @@ export function checkPendingCommitmentsHandler(
           const approved = done.length;
           const more = needed !== undefined && needed > 1
             ? `Needs ${needed} different colleagues to approve; ${approved} so far, ${Math.max(0, needed - approved)} more from any of ${waitingOn.length} colleague${waitingOn.length === 1 ? '' : 's'} (the person who asked never counts)`
-            : `Still waiting on ${waitingOn.length} colleague${waitingOn.length === 1 ? '' : 's'}`;
+            : needed === 1
+              ? `Needs 1 approval from any of ${waitingOn.length} colleague${waitingOn.length === 1 ? '' : 's'} (the person who asked never counts)`
+              : `Still waiting on ${waitingOn.length} colleague${waitingOn.length === 1 ? '' : 's'}`;
           return {
             content: [{
               type: 'text' as const,

@@ -14,7 +14,7 @@ import { getAllManifests, isCompanyManifest } from './manifest-loader';
 import { companyConnectorUnavailableText } from './company-connectors';
 import { isSimulationMode } from './simulation-mode';
 import { controlPlaneMandate } from './cp-mandate';
-import { localiseApproval, type ApprovalFacts } from './approval-guidance';
+import { localiseApproval, safeLabel, type ApprovalFacts } from './approval-guidance';
 import { controlPlaneGiveWay, deviceKeysEnabled } from './device-decisions';
 import { profileMatches, areaName } from './tool-proxy';
 import { getProfile, listProfiles, allowedCommitmentModes } from '@hap/core';
@@ -147,7 +147,7 @@ async function teamChecks(
 
 /** The refusal names the team in quotes: `... in "Sales Vienna". Ask ...`. */
 function teamNameFrom(message: string | undefined): string | undefined {
-  return message?.match(/"([^"]+)"/)?.[1];
+  return safeLabel(message?.match(/"([^"]+)"/)?.[1]);
 }
 
 /**

@@ -25,6 +25,8 @@ export interface MandateResult {
   approval?: WireApproval | null;
   /** With `approval_not_ready`: the limits the proposal puts above what one person may give alone. */
   exceeds?: string[];
+  /** With `exceeds`: those among them the proposal left out altogether. */
+  omitted?: string[];
   /** A change's differences, computed from the signed old mandate. */
   diff?: unknown;
   /** The new mandate is live but the old one could not be revoked. */
@@ -42,7 +44,7 @@ export function refusalText(r: MandateResult): string | undefined {
   if ((r.code === 'approval_not_ready' || r.code === 'team_limit_exceeded') && r.approval) {
     // Labels come from this gateway's own copy of the profile; a profile it does not know: the control plane's own sentence.
     const f = localiseApproval(r.approval, id => { try { return getProfile(id) as never; } catch { return undefined; } });
-    if (f) return r.code === 'team_limit_exceeded' ? teamLimitText(f, r.exceeds ?? []) : approvalNotReadyText(f, r.exceeds);
+    if (f) return r.code === 'team_limit_exceeded' ? teamLimitText(f, r.exceeds ?? [], r.omitted ?? []) : approvalNotReadyText(f, r.exceeds);
   }
   return r.message;
 }
@@ -64,6 +66,7 @@ export async function controlPlaneMandate(dryRun: boolean, request: Record<strin
       message: typeof body.message === 'string' ? body.message : `control plane answered ${res.status}`,
       ...(typeof body.code === 'string' ? { code: body.code } : {}),
       ...(body.approval && typeof body.approval === 'object' ? { approval: body.approval as WireApproval } : {}),
+      ...(Array.isArray(body.omitted) ? { omitted: body.omitted.filter((x): x is string => typeof x === 'string') } : {}),
       ...(Array.isArray(body.exceeds) ? { exceeds: body.exceeds.filter((x): x is string => typeof x === 'string') } : {}),
     };
   } catch (err) {

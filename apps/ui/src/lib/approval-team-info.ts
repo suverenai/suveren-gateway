@@ -38,8 +38,8 @@ export interface ApprovalTeamInfo {
 
 /**
  * The count the owner SIGNED (`above_cap_approvals`), for the words "Needs N approvals" only: DISPLAY ONLY, nothing is decided or refused
- * on it. The Authority Server decides a proposal on the newest signed mandate of its authorization, so without a `mandateId` that is the
- * one read; with one (the proposal names the mandate it was filed under) only that mandate counts. An integer of at least 1, else
+ * on it. The Authority Server decides a proposal on the newest signed mandate of its authorization (its proposal object names no mandate), so
+ * the page reads the newest one too: the same rule, not a guess. `mandateId` is for a caller that knows which mandate counts (tests). An integer of at least 1, else
  * undefined (the team's setting is shown then, as before). This page cannot check a mandate's signature or its owner's grant; the
  * gateway's own decision check (mcp-server device-decisions.ts) is what counts approvals.
  */
@@ -79,7 +79,7 @@ export function useApprovalTeamInfo(proposal: Proposal): ApprovalTeamInfo {
       spClient.getAttestations(proposal.authorizationId).catch(() => null),
     ]).then(([config, groupData, users, signed]) => {
       if (!live) return;
-      setSignedApprovals(signedApprovalsFrom(signed?.attestations as Array<{ blob?: unknown }> | undefined, (proposal as { mandateId?: string }).mandateId));
+      setSignedApprovals(signedApprovalsFrom(signed?.attestations as Array<{ blob?: unknown }> | undefined));
       setProfileConfig(config);
       setNameMap(buildMemberNameMap(users, groupData?.members ?? []));
     }).finally(() => { if (live) setLoading(false); });
