@@ -181,6 +181,8 @@ export async function verifyTeam(d: TeamDeps, teamId: string, owner: Watched): P
     dk, teamId, ownDid: d.ownDid, own: d.own,
     // the anchored admin's chain must verify (its failure refuses); another admin's only leaves its versions unverified
     adminChain: (did) => chainOfPerson(d, did),
+    // this person's and the owner's leave are judged first and outside the budget of the shared walk: leaverChain answers null for everyone else
+    judgeFirst: watch.map((w) => w.did),
     // only this person's and the owner's leaves are judged: nobody else's changes what this phone decides
     leaverChain: async (did) => watch.find((w) => w.did === did)?.chain ?? null,
   };

@@ -298,6 +298,23 @@ describe('a team with more than 256 list versions (all windows are read)', { tim
   });
 });
 
+describe('many other leavers (the shared walk\'s budget)', { timeout: 120_000 }, () => {
+  it('260 other members left (their leaves cannot be confirmed here), then the owner\'s leave comes last: the owner is still refused', async () => {
+    const w = await world({ admin: 'third', others: 260 });
+    expect(w.crowdDids).toHaveLength(260);
+    const junk = w.crowdDids.map((did) => ({ hash: 'x', member_did: did, list_version: 2, leave: { typ: 'not-a-leave', did }, sig: 'AAAA' }));
+    team(w).leaves = [...junk, await leaveOf(w, 'owner', 2)];
+    expect(await reason(w)).toBe('owner_not_in_team');
+  });
+
+  it('...and this person\'s own leave after 260 others', async () => {
+    const w = await world({ admin: 'third', others: 260 });
+    const junk = w.crowdDids.map((did) => ({ hash: 'x', member_did: did, list_version: 2, leave: { typ: 'not-a-leave', did }, sig: 'AAAA' }));
+    team(w).leaves = [...junk, await leaveOf(w, 'me', 2)];
+    expect(await reason(w)).toBe('you_not_in_team');
+  });
+});
+
 describe('a hand-over of the admin role', () => {
   it('a leave BEFORE the hand-over still applies: the owner leaves at v2, the hand-over at v3 copies the owner, a phone anchored to the new admin refuses', async () => {
     const w = await world({ admin: 'third', handover: { to: 'extra', anchor: 'new' } });

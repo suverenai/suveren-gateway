@@ -13,7 +13,7 @@ import {
   b64uEncode, buildAnchor, buildMemberList, buildTeamMember, objectHash, randomBytes, signedBytes, memberListHash,
   type ChainState,
 } from '@hap/core/device-keys';
-import type { MandatePayload } from '@hap/core';
+import { encodeDidKey, type MandatePayload } from '@hap/core';
 import { FakeAs, registerPhone, testRuntime, type TestRuntime } from './test-kit';
 import { cardWorld, signGrant, AUTHZ, PROFILE, PROPOSAL_ID, type WorldOptions } from './card-world';
 
@@ -62,6 +62,8 @@ export interface ColleagueOptions extends Omit<WorldOptions, 'ownerDid' | 'manda
   v2?: boolean;
   /** List members of version 2 without these. */
   leave?: { owner?: true; me?: true };
+  /** Other members of version 2 on (fake people with real DIDs, no chain): for a team with many leavers. */
+  others?: number;
   /** More list versions: the total number of versions (each adds the same members; at least 2). */
   versions?: number;
   /** A hand-over of the admin role at the next version (copying the members): to a new person or to this person. `anchor`: which admin this person's anchor names. */
@@ -115,6 +117,7 @@ export async function colleagueWorld(o: ColleagueOptions = {}) {
   // the signed member lists, the admin alone first (TEST FIXTURE for slice S1's "version 1 by button")
   const lists: Array<{ list: unknown; sigs: unknown }> = [];
   let newAdmin: Person | null = null;
+  const crowdDids: string[] = [];
   const make = async (version: number, prev: string | null, members: Array<{ did: string; name: string }>) => {
     const list = buildMemberList({
       team_id: TEAM_ID, version, prev, admin_did: admin.did,
@@ -128,11 +131,14 @@ export async function colleagueWorld(o: ColleagueOptions = {}) {
   };
   const h1 = await make(1, null, [{ did: admin.did, name: names.admin }]);
   if (o.v2 !== false) {
+    const crowd = await Promise.all(Array.from({ length: o.others ?? 0 }, async () => ({ did: encodeDidKey(randomBytes(32)), name: 'Someone' })));
     const everyone = [
       { did: admin.did, name: names.admin },
       ...(admin.did !== owner.did && !o.leave?.owner ? [{ did: owner.did, name: names.owner }] : []),
       ...(admin.did !== me.did && !o.leave?.me ? [{ did: me.did, name: names.me }] : []),
+      ...crowd,
     ];
+    crowdDids.push(...crowd.map((c) => c.did));
     let h = await make(2, h1, everyone);
     let version = 2;
     if (o.v3) h = await make(++version, h, [...everyone, { did: (await newPerson('Extra Person')).did, name: 'Extra Person' }]);
@@ -166,6 +172,6 @@ export async function colleagueWorld(o: ColleagueOptions = {}) {
   }
   as.teams.set(TEAM_ID, { lists: lists as never, anchor: anchor as never, leaves: [], role: 'member', adminDid: (newAdmin ?? admin).did });
   void account; void PROPOSAL_ID; void AUTHZ;
-  return { ...world, owner, me, admin, third, names, lists };
+  return { ...world, owner, me, admin, third, names, lists, crowdDids };
 }
 export type ColleagueWorld = Awaited<ReturnType<typeof colleagueWorld>>;
