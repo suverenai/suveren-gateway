@@ -88,7 +88,7 @@ export interface JoinRequestView {
 }
 
 export interface AdminJoinApi {
-  view(teamId: string): Promise<JoinResult<{ yourCode: string; requests: JoinRequestView[]; list: { version: number } | null; yourName: string; existing: JoinRequestView[] }>>;
+  view(teamId: string): Promise<JoinResult<{ yourCode: string; requests: JoinRequestView[]; list: { version: number } | null; signingDevices: number; yourName: string; existing: JoinRequestView[] }>>;
   /** The touch: signs member list version 1 (the admin alone). Only for a team with no list. */
   start(teamId: string, password?: undefined, name?: string): Promise<JoinResult<{ version: number }>>;
   check(teamId: string, userId: string, code: string): Promise<JoinResult<JoinCheck>>;

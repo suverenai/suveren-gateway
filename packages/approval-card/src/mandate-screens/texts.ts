@@ -264,6 +264,12 @@ const S13_BASE = liveTexts({
   // DRAFT: macOS puts "<program> is trying to" before the helper's reason (Reason.swift startList, check-object-rules.ts); change them together.
   listStartTouchNote: 'Your device asks for your touch. Its window says it is trying to start the member list of your team.',
   listStartPasswordNote: 'Type your unlock password to start the member list of your team.',
+  // P1 (all DRAFT, 2 or 3 wordings for the owner): the admin needs a second device that can sign before the member list is started.
+  listNeedDevice: "Before you start the member list, add a second device: your phone, or another computer. If you have only one and lose it, nobody can sign for your team any more.", // option A
+  // option B: "One more step first: add your phone or a second computer under Devices. With a single device, losing it would lock your team."
+  // option C: "Your team's list is signed by your devices. Add a second one first (your phone or another computer), so that losing one does not lock your team."
+  listNeedDeviceButton: 'Add a device', // DRAFT (options: "Open Devices", "Add my phone")
+  listErrSecondDevice: 'Add a second device first. Nothing changed.', // DRAFT
   listStartAs: (name: string): string => `The list names you ${name}.`, // DRAFT: the name the list will carry for you, shown before you sign
   listErrNameChanged: 'Your name changed since you looked. Look at it again. Nothing changed.', // DRAFT
   listStartDone: 'The member list is started. Add your colleagues below, one by one.',

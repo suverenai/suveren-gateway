@@ -137,6 +137,8 @@ export interface AdminView {
   requests: AdminRequest[];
   /** The newest list this gateway verified, or null: the team has no list yet (the admin starts it). */
   list: { version: number } | null;
+  /** How many devices of this person's chain can sign a list (an active device with a check key): version 1 needs two (P1: one device alone is the team's root with no recovery). */
+  signingDevices: number;
   /** The name version 1 would carry for the admin (the account's name at the Authority Server, a label, never an identity): shown before it is signed. */
   yourName: string;
   /** Active members the list does not name yet (an existing team moving onto the list): the same steps as a request, no request behind them. */
@@ -385,7 +387,7 @@ export class TeamJoin {
       try { unlisted = await this.unlistedOf(s, teamId); } catch (e) { if (!(e instanceof JoinRefusal && e.code === 'as_too_old')) throw e; }
       for (const q of unlisted) existing.push(await rowOf(q));
     }
-    return { yourCode: await dk.identityCode(s.stored.rootDid), requests, list: head ? { version: head.list.version } : null, yourName: await this.ownNameOf(s, teamId), existing };
+    return { yourCode: await dk.identityCode(s.stored.rootDid), requests, list: head ? { version: head.list.version } : null, signingDevices: dk.grantingDevices(s.own).length, yourName: await this.ownNameOf(s, teamId), existing };
   }
 
   /** The verified head list, or null when the team has none. An unverifiable list is a refusal (nothing is shown or signed on a guess). */
@@ -446,6 +448,9 @@ export class TeamJoin {
     // A list this gateway ever accepted is never started again, whatever the Authority Server now says (it could be hiding it).
     if (this.d.trust.pinned?.(teamId)) return refuse('list_exists', 409);
     if (await this.verifiedHead(s, teamId)) return refuse('list_exists', 409);
+    // Version 1 makes this person's devices the root of the team's trust, and there is no recovery from a lost one yet: two devices that can
+    // sign (a computer and a phone, or two computers), so that losing one is no loss of the team. The person adds the second first.
+    if (dk.grantingDevices(s.own).length < 2) return refuse('second_device_needed', 409);
     let me: TeamMember;
     const name = await this.ownNameOf(s, teamId);
     // What the person was shown is what is signed: a name that changed since the screen was drawn starts again.

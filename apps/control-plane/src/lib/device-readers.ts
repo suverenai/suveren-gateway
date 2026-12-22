@@ -121,6 +121,9 @@ export class DeviceReaders {
       throw e;
     }
     if (got.status === 404) return { kind: 'none' };
+    // A chain the Authority Server keeps for HISTORY only (a former admin's, `retired: true`) has no readers any more: never wrap content for it.
+    // (The team-list walk and the owner checks read such chains through their own routes and keep using them: do not filter there.)
+    if (isObj(got.body) && got.body.retired === true) return { kind: 'none' };
     if (got.status !== 200 || !isObj(got.body) || !Array.isArray(got.body.entries)) return { kind: 'bad', code: 'as_answer_invalid' };
     let state: ChainState;
     try {

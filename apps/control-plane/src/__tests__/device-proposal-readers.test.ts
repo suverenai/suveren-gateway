@@ -106,6 +106,8 @@ const headOf = async (p: Person) => ({ seq: p.entries.length - 1, hash: await en
 
 class FakeAs {
   chains = new Map<string, unknown[]>();
+  /** Chains the server keeps for history only: served with `retired: true` (a former admin's). */
+  retired = new Set<string>();
   /** What `GET /api/proposals?...` returns, and what was posted. */
   proposals: Array<Record<string, unknown>> = [];
   posted: Array<{ path: string; body: { device_keys: Record<string, { ct: string; enc: string }> } }> = [];
@@ -122,7 +124,7 @@ class FakeAs {
         const entries = this.chains.get(did);
         if (!entries) return { status: 404, body: null };
         const last = entries[entries.length - 1] as ChainEntry;
-        return { status: 200, body: { entries, head: { seq: last.seq, hash: await entryHash(last) } } };
+        return { status: 200, body: { entries, head: { seq: last.seq, hash: await entryHash(last) }, ...(this.retired.has(did) ? { retired: true } : {}) } };
       }
       if (method === 'GET' && path.startsWith('/api/proposals?')) return { status: 200, body: { proposals: path.includes(this.listedUnder) ? this.proposals : [] } };
       if (method === 'POST' && /^\/api\/proposals\/[^/]+\/wraps$/.test(path)) {
@@ -545,6 +547,22 @@ describe('device keys step 8: review fixes', () => {
     expect(r.content.keys).toEqual({});
     expect(g.alarms).toEqual([{ did: appr.root.did, code: 'chain_missing' }]);
     await expect(hapDecrypt({ ciphertext: r.content.ciphertext, encrypted_keys: { [appr.root.did]: r.content.encrypted_keys[me.root.did] }, readers: [appr.root.did], unreadable: [] }, appr.root.did, attacker.privateKey)).rejects.toThrow();
+  });
+
+  it('a RETIRED chain (a former admin\'s, kept for history) gets no wrap: it is read as no chain, and a person seen with a chain is an alarm, never a legacy reader', async () => {
+    const as = new FakeAs();
+    const me = await newPerson();
+    const former = await newPerson();
+    as.serve(me); as.serve(former);
+    const g = await boot(me, me.devs[0], as);
+    const before = await encryptProposalContent(ARGS, [], deps(g), { ownerDid: me.root.did, deciders: [former.root.did] });   // an ordinary chain: wrapped, and pinned
+    expect(before.unreadableReaders).toEqual([]);
+    expect(before.content.readers).toContain(former.root.did);
+    as.retired.add(former.root.did);
+    const r = await encryptProposalContent(ARGS, [], deps(g), { ownerDid: me.root.did, deciders: [former.root.did] });
+    expect(r.unreadableReaders).toEqual([{ did: former.root.did, code: 'chain_missing' }]);
+    expect(r.content.keys).toEqual({});
+    expect(r.content.readers).toEqual([me.root.did]);
   });
 
   it('H1b: on a chain gateway a legacy answer that does not name the DID is not believed', async () => {

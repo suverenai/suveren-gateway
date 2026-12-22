@@ -299,12 +299,28 @@ describe('the shared team walk', () => {
     expect(plain.left.has(owner.did), 'even without naming the owner first').toBe(true);
     const named = await verifyAsMember({ ...env, judgeFirst: [owner.did, t.M.did], leaverChain: async (did) => (did === owner.did ? await owner.state() : null) }, hist, t.A.did, null);
     expect(named.left.has(owner.did)).toBe(true);
-    // with chains for everybody the budget is 64 obtained chains: the named owner is judged first, outside it
+    // with chains for everybody all 71 are judged
     const all = await envFor(t.M, [t.A, owner, ...others]);
     const full = await verifyAsMember({ ...all, judgeFirst: [owner.did] }, hist, t.A.did, null);
     expect(full.left.has(owner.did)).toBe(true);
-    expect(full.left.size).toBeLessThanOrEqual(LIMITS.leaversJudged + 1);
-    expect(full.left.size).toBeGreaterThan(1);
+    expect(full.left.size, 'every leaver is judged: the budget covers every member a list can name').toBe(71);
+    expect(LIMITS.leaversJudged).toBeGreaterThanOrEqual(500);
+  });
+
+  it('start at the LATEST change of admin to the anchored admin: a member re-anchored to an admin who was admin earlier is not asked for a hand-over that never was', async () => {
+    const t = await team();
+    const B = await Person.make('Bea');
+    const v3 = await listOf({ version: 3, prev: t.v2.list, members: [t.A, t.M, B], admin: B, handover: t.A });          // Anna hands over to Bea
+    const v4 = await listOf({ version: 4, prev: v3.list, members: [t.A, t.M, B], admin: t.A });                          // Anna is admin again (signed by her alone)
+    const hist3 = await readHistory(dk, TEAM, paging([t.v1, t.v2, v3], []));
+    const hist4 = await readHistory(dk, TEAM, paging([t.v1, t.v2, v3, v4], []));
+    const env = await envFor(t.M, [t.A, B]);
+    // anchored to Bea: accepted at v3 (pinned), as before
+    const atV3 = await verifyAsMember(env, hist3, B.did, null);
+    expect(atV3.version).toBe(3);
+    // anchored again to Anna after she took the team back: the walk starts at her LATEST run (v4), the pin (v3) is below it
+    const atV4 = await verifyAsMember(env, hist4, t.A.did, await pinOf(v3));
+    expect(atV4).toMatchObject({ version: 4, adminDid: t.A.did, rejected: null });
   });
 
   it('a pin above what the server serves is a rollback, a different list at the pinned version is a fork', async () => {
