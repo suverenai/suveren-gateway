@@ -18,7 +18,8 @@ profiles['delegation@0.6'] = JSON.parse(readFileSync(join(dir, 'delegation', '0.
 export default defineConfig({
   root,
   plugins: [react()],
-  define: { __PROFILES__: JSON.stringify(profiles) },
+  // The colleague page (colleague.tsx) loads the real app, which names an Authority Server at build time; nothing is ever sent to it (an in-memory one answers).
+  define: { __PROFILES__: JSON.stringify(profiles), 'import.meta.env.VITE_AS_URL': JSON.stringify('https://as.test'), 'import.meta.env.VITE_BUILD_COMMIT': JSON.stringify('fixture') },
   publicDir: join(root, 'public'),
   server: { port: 5198, open: false },
   build: { outDir: 'fixture/dist', emptyOutDir: true, rollupOptions: { input: join(root, 'fixture', 'index.html') } },

@@ -11,9 +11,15 @@
  *   4. mandate       the signed mandate of the request's authorization verifies under the Authority Server key this phone PINNED,
  *                    is not revoked or expired, and is the mandate the request names (profile)
  *   5. profile       the profile bytes the server gives hash to the mandate's `profile_hash`
- *   6. owner         the mandate's owner is this person's own identity (a colleague's mandate needs the owner's chain: stage B)
- *   6a. grant        the owner's device granted exactly this mandate (plan 4.4): a grant that verifies against this phone's own
- *                    verified chain, every member rebuilt from the signed mandate with hap-core (grant-check.ts); a verified revoke ends it
+ *   6. owner         the mandate's owner is this person's own identity, OR a colleague's (team approval, slice S3): then this person
+ *                    must be a named approver of the mandate and the request must wait for them (`not_an_approver`), and the owner's own
+ *                    device chain is fetched and verified from the genesis on against this phone's pin (team-check.ts `chainOfPerson`)
+ *   6a. grant        the owner's device granted exactly this mandate (plan 4.4): a grant that verifies against the owner's verified chain
+ *                    (this phone's own, or the colleague's from 6), every member rebuilt from the signed mandate with hap-core
+ *                    (grant-check.ts); a verified revoke ends it
+ *   6b. team         a colleague's mandate only: the team named in the owner's signed grant has a signed member list this phone verifies
+ *                    itself (team-check.ts `verifyTeam`: this person's anchor or admin chain, every version, the leaves, the pin), and BOTH
+ *                    this person and the owner are on it (`you_not_in_team`, `owner_not_in_team`)
  *   7. action type   the request carries its action type, and the profile's registry (when it has one) contains it
  *   8. execution     the execution context rebuilt from the decrypted arguments with the mapping in the sealed context (numeric strings of
  *                    declared numeric fields parsed as the gateway parses them), reduced to the fields a bound reads, equals what the
@@ -26,7 +32,8 @@
  *   - L2: the newest mandate is chosen by `issued_at` among those that verify, as the AS does; an older still-valid one is not asked about.
  *   - L3: a bound-read field produced by the manifest's STATIC execution (not by an argument) cannot be rebuilt: the sealed context
  *     carries the mapping only. Such a request shows `context_mismatch` and no buttons until the context carries those fields.
- *   - a colleague's mandate (needs the owner's chain): `owner_not_you`.
+ *   - a colleague's mandate: the phone fetches the team list fresh at every check; the gateway's 5-minute refresh and 15-minute grace do not
+ *     apply here. A person who is the ADMIN of the team and whose list was handed over to another admin is refused (`team_list_changed`).
  *
  * Nothing here is stored. Content, context and arguments live in the returned object, which the screen drops with the card.
  */
@@ -42,14 +49,18 @@ import type { DeviceSession } from './session';
 import { openContent, openContext, NoWrapError, ContentMismatchError, type CardContext, type ContentWire } from './content';
 import { verifyMandateBlob, profileHashOf, wireFilter, type MandatePayloadView } from './mandate-check';
 import { checkGrantPinned, grantRowsOf } from './grant-check';
+import { chainOfPerson, verifyTeam, TeamFailure } from './team-check';
 import type { MandatePayload } from '@hap/core/browser';
 
 export type CardReason =
   | 'not_pending' | 'content_not_here' | 'content_unreadable' | 'content_mismatch'
   | 'context_missing' | 'context_unreadable' | 'context_mismatch'
   | 'crypto_unavailable' | 'mandate_unavailable' | 'mandate_invalid' | 'mandate_signature' | 'mandate_expired' | 'mandate_ended'
-  | 'profile_unavailable' | 'profile_mismatch' | 'owner_not_you' | 'mandate_not_granted' | 'action_type_missing' | 'action_type_unknown'
-  | 'session_ended' | 'reads_failed' | 'proposal_invalid';
+  | 'profile_unavailable' | 'profile_mismatch' | 'not_an_approver' | 'mandate_not_granted' | 'action_type_missing' | 'action_type_unknown'
+  | 'session_ended' | 'reads_failed' | 'proposal_invalid'
+  // a colleague's request (team approval, slice S3)
+  | 'owner_chain_unavailable' | 'owner_chain_invalid' | 'owner_chain_changed'
+  | 'team_unavailable' | 'team_list_invalid' | 'team_list_changed' | 'team_anchor_missing' | 'you_not_in_team' | 'owner_not_in_team';
 
 /** Which of the Authority Server's routes carries this decision. */
 export type DecisionRoute =
@@ -68,6 +79,11 @@ export interface ReadyCard {
   /** What the card shows the arguments with (labels, order, money), from the gateway's own sealed context. */
   display: ToolDisplay;
   route: DecisionRoute;
+  /**
+   * Set when the request is a colleague's: the name the team's signed member list gives the owner (the admin typed it at the join, this
+   * phone verified the list). The card says so; it never shows anything the AI wrote about the person.
+   */
+  colleague?: { name: string };
 }
 
 export type CardCheck = { ok: true; ready: ReadyCard } | { ok: false; reason: CardReason };
@@ -198,21 +214,46 @@ export async function checkCard(d: CheckDeps, proposal: Proposal): Promise<CardC
   if (!profile.ok) return no(profile.status === 404 ? 'profile_unavailable' : 'reads_failed');
   if ((await profileHashOf(profile.data)) !== payload.profile_hash) return no('profile_mismatch');
 
-  // 6. the owner is this person (the decider set: the owner; a colleague's mandate needs the owner's chain, stage B)
-  if (payload.mandate_owners[0].did !== account.root_did) return no('owner_not_you');
+  // 6. the owner is this person, or a colleague whose chain, grant and team membership this phone verifies itself
+  const ownerDid = payload.mandate_owners[0].did;
+  const mine = ownerDid === account.root_did;
+  let ownerChain = open.chain;
+  if (!mine) {
+    // A colleague's request is this person's to decide only as a named approver whom the request waits for.
+    if (route.kind !== 'approver' || !(payload.above_cap_approvers ?? []).includes(account.root_did)) return no('not_an_approver');
+    try { ownerChain = await chainOfPerson({ api: d.api, accounts: d.accounts, session: d.session, bearer }, ownerDid); } catch (e) {
+      if (e instanceof TeamFailure) return no(e.reason);
+      throw e;
+    }
+  }
 
-  // 6a. the owner's grant of exactly this mandate, against this phone's own verified chain
+  // 6a. the owner's grant of exactly this mandate, against the owner's own verified chain
   const grants = await grantsRead;
   if (!grants.ok) return no(readFailure(grants, d.session));
   const rows = grantRowsOf(grants.data);
   if (!rows || !full) return no('reads_failed');
   let granted: Awaited<ReturnType<typeof checkGrantPinned>>;
   try {
-    granted = await checkGrantPinned(d.accounts, { payload: full, authorizationId: proposal.authorizationId, chain: open.chain, rows });
+    granted = await checkGrantPinned(d.accounts, { payload: full, authorizationId: proposal.authorizationId, chain: ownerChain, rows });
   } catch {
     return no('mandate_not_granted');
   }
   if (!granted.ok) return no(granted.code === 'mandate_revoked' ? 'mandate_ended' : 'mandate_not_granted');
+
+  // 6b. a colleague's mandate: both of us are on the team's verified member list (the team is the one the owner's signed grant names)
+  let colleague: { name: string } | undefined;
+  if (!mine) {
+    try {
+      const team = await verifyTeam({ api: d.api, accounts: d.accounts, session: d.session, bearer, own: open.chain, ownDid: account.root_did }, granted.groupId);
+      if (!team.members.some((m) => m.did === account.root_did)) return no('you_not_in_team');
+      const owner = team.members.find((m) => m.did === ownerDid);
+      if (!owner) return no('owner_not_in_team');
+      colleague = { name: owner.name };
+    } catch (e) {
+      if (e instanceof TeamFailure) return no(e.reason);
+      throw e;
+    }
+  }
 
   // 7. the action type
   const actionType = head.head.actionType;
@@ -238,6 +279,6 @@ export async function checkCard(d: CheckDeps, proposal: Proposal): Promise<CardC
 
   return {
     ok: true,
-    ready: { facts: { mandateId: payload.mandate_id, actionType }, contentHash: head.head.contentHash, args, executionContext: rebuilt, display: toolDisplayOf(context.display, context.execution_mapping, args), route },
+    ready: { facts: { mandateId: payload.mandate_id, actionType }, contentHash: head.head.contentHash, args, executionContext: rebuilt, display: toolDisplayOf(context.display, context.execution_mapping, args), route, ...(colleague ? { colleague } : {}) },
   };
 }

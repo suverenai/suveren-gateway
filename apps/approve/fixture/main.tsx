@@ -103,6 +103,7 @@ const noop = () => undefined;
 const wrap = { maxWidth: params.get('max') ? Number(params.get('max')) : 640, margin: '0 auto', ...(params.get('h') ? { height: Number(params.get('h')), display: 'flex', flexDirection: 'column' as const } : {}) };
 
 async function boot() {
+  if (params.get('page') === 'colleague') { await (await import('./colleague')).bootColleague(); return; }
   if (params.get('page')) { await (await import('./pages')).bootPages(); return; }
   if (card === 'phone' || card === 'phone-list' || card === 'phone-panel' || card === 'phone-top' || card === 'action-phone') await import('../src/approve.css');
   const listItem = {
