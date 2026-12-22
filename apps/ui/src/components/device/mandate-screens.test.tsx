@@ -372,7 +372,7 @@ describe('screen 1: give a mandate (review step, chain accounts)', () => {
     expect(giveErrorText({ code: 'cap_exceeded' })).toBe(S13.giveErrCap);
     expect(giveErrorText({ code: 'approvers_unavailable' })).toBe(S13.giveErrApprovers);
     // The gateway's own member-list refusals (mandate-grants.ts) have their own words, never the generic "did not accept".
-    expect(giveErrorText({ code: 'approver_not_in_team_list' })).toBe('An approver is not confirmed in your team yet. Nothing changed. Ask your admin to confirm them.');
+    expect(giveErrorText({ code: 'approver_not_in_team_list' })).toBe(S13.giveErrApproverNotInList);
     expect(giveErrorText({ code: 'team_list_unavailable' })).toBe("Your team's member list could not be checked. Nothing changed. Try again in a moment.");
     // A team with no list at all is not "try again": it says the admin starts the list (team approval S1).
     expect(giveErrorText({ code: 'team_list_missing' })).toBe(S13.giveErrTeamListMissing);
