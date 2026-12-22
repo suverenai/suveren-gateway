@@ -62,6 +62,10 @@ export interface ColleagueOptions extends Omit<WorldOptions, 'ownerDid' | 'manda
   v2?: boolean;
   /** List members of version 2 without these. */
   leave?: { owner?: true; me?: true };
+  /** More list versions: the total number of versions (each adds the same members; at least 2). */
+  versions?: number;
+  /** A hand-over of the admin role at the next version (copying the members): to a new person or to this person. `anchor`: which admin this person's anchor names. */
+  handover?: { to: 'extra' | 'me'; anchor: 'old' | 'new' };
   /** Version 3: the admin adds one more person while the colleague stays listed (the history a pin sits on top of). */
   v3?: boolean;
   /** This person's own anchor ("I trust this admin"): default made; `false`: none. Ignored when this person is the admin. */
@@ -110,6 +114,7 @@ export async function colleagueWorld(o: ColleagueOptions = {}) {
 
   // the signed member lists, the admin alone first (TEST FIXTURE for slice S1's "version 1 by button")
   const lists: Array<{ list: unknown; sigs: unknown }> = [];
+  let newAdmin: Person | null = null;
   const make = async (version: number, prev: string | null, members: Array<{ did: string; name: string }>) => {
     const list = buildMemberList({
       team_id: TEAM_ID, version, prev, admin_did: admin.did,
@@ -128,21 +133,38 @@ export async function colleagueWorld(o: ColleagueOptions = {}) {
       ...(admin.did !== owner.did && !o.leave?.owner ? [{ did: owner.did, name: names.owner }] : []),
       ...(admin.did !== me.did && !o.leave?.me ? [{ did: me.did, name: names.me }] : []),
     ];
-    const h2 = await make(2, h1, everyone);
-    if (o.v3) await make(3, h2, [...everyone, { did: (await newPerson('Extra Person')).did, name: 'Extra Person' }]);
+    let h = await make(2, h1, everyone);
+    let version = 2;
+    if (o.v3) h = await make(++version, h, [...everyone, { did: (await newPerson('Extra Person')).did, name: 'Extra Person' }]);
+    for (; version < (o.versions ?? 0);) h = await make(++version, h, everyone);
+    if (o.handover) {
+      const nw = o.handover.to === 'me' ? me : await newPerson('New Admin');
+      newAdmin = nw;
+      if (nw !== me) { as.chainsOf.set(nw.did, nw.as.entries); }
+      as.chainsOf.set(admin.did, admin.as.entries);
+      const members = await Promise.all([...everyone, ...(everyone.some((m) => m.did === nw.did) ? [] : [{ did: nw.did, name: nw.name }])].map((m) => buildTeamMember(m.did, m.name)));
+      const list = buildMemberList({
+        team_id: TEAM_ID, version: ++version, prev: h, admin_did: nw.did,
+        members: members.sort((a, b) => (a.did < b.did ? -1 : a.did > b.did ? 1 : 0)),
+        handover: { admin_did: admin.did, key_id: admin.keyId, chain_seq: admin.chain.head.seq, chain_head: admin.chain.head.hash },
+        key_id: nw.keyId, chain_seq: nw.chain.head.seq, chain_head: nw.chain.head.hash, created_at: as.now() - 1000 + version, nonce: b64uEncode(randomBytes(16)),
+      });
+      lists.push({ list, sigs: [await nw.sign(list), await admin.sign(list)] });
+    }
   }
 
   // this person's anchor (a member's own "I trust this admin for this team"); the admin has none
   let anchor: unknown = null;
-  if (admin.did !== me.did && o.anchor !== false) {
+  const anchored = o.handover?.anchor === 'new' && newAdmin ? newAdmin : admin;
+  if (anchored.did !== me.did && o.anchor !== false) {
     const a = buildAnchor({
-      member_did: me.did, team_id: TEAM_ID, admin_did: admin.did, version: 1, prev: null, key_id: me.keyId,
+      member_did: me.did, team_id: TEAM_ID, admin_did: anchored.did, version: 1, prev: null, key_id: me.keyId,
       chain_seq: me.chain.head.seq, chain_head: me.chain.head.hash, created_at: as.now() - 900, nonce: b64uEncode(randomBytes(16)),
     });
     const s = await me.sign(a);
     anchor = { anchor: a, sig: s.sig, check: s.check, version: 1, hash: await objectHash(a), stored_at: as.now() };
   }
-  as.teams.set(TEAM_ID, { lists: lists as never, anchor: anchor as never, leaves: [], role: 'member', adminDid: admin.did });
+  as.teams.set(TEAM_ID, { lists: lists as never, anchor: anchor as never, leaves: [], role: 'member', adminDid: (newAdmin ?? admin).did });
   void account; void PROPOSAL_ID; void AUTHZ;
   return { ...world, owner, me, admin, third, names, lists };
 }

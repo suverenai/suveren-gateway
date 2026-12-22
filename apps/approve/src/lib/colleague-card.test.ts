@@ -164,10 +164,10 @@ describe('refusals: the team\'s signed member list', () => {
     expect(await reason(w)).toBe('team_list_changed');
   });
 
-  it('a member whose only verifying version is the admin-alone one reads a forged newer version as "not on the list"', async () => {
+  it('a member: a forged newer version is a newer list the server served that does not verify: "changed", not "not on the list"', async () => {
     const w = await world();
     list(w, 2).sigs[0].sig = b64uEncode(randomBytes(64));
-    expect(await reason(w)).toBe('you_not_in_team');
+    expect(await reason(w)).toBe('team_list_changed');
   });
 
   it('a list another admin signed for the same team, not the one this person trusts, is not followed', async () => {
@@ -262,6 +262,94 @@ describe('a leave below the pin is never lost (S3 review, finding 1)', () => {
     const reads = w.as.calls.filter((c) => c.path.includes('/trust?')).map((c) => c.path);
     expect(reads.some((p) => /from=1(&|$)/.test(p))).toBe(true);
     expect(reads.every((p) => !/from=([2-9]|\d\d)(&|$)/.test(p) || p.includes('from=2147483647'))).toBe(true);
+  });
+});
+
+describe('a team with more than 256 list versions (all windows are read)', () => {
+  it('260 versions: the phone pages through both windows, accepts the head, and pins it', async () => {
+    const w = await world({ admin: 'third', versions: 260 });
+    expect(team(w).lists).toHaveLength(260);
+    expect(await reason(w)).toBe('ok');
+    expect((await w.rt.accounts.teamPin(TEAM_ID))?.version).toBe(260);
+    expect(w.as.calls.filter((c) => c.path.includes('/trust?from=')).some((c) => c.path.includes('from=257'))).toBe(true);
+    // pinned at 260, checked again: still ok (the pin is applied to the final head only)
+    expect(await reason(w)).toBe('ok');
+  });
+
+  it('260 versions: a leave at version 2 (first window) is found and applies at the head in the second window', async () => {
+    const w = await world({ admin: 'third', versions: 260 });
+    expect(await reason(w)).toBe('ok');
+    team(w).leaves = [await leaveOf(w, 'owner', 2)];
+    expect(await reason(w)).toBe('owner_not_in_team');
+  });
+
+  it('260 versions: a head below the pin is still a rollback; a list withheld in the second window is not an accepted older head', async () => {
+    const w = await world({ admin: 'third', versions: 260 });
+    expect(await reason(w)).toBe('ok');
+    team(w).lists = team(w).lists.slice(0, 258);
+    expect(await reason(w)).toBe('team_list_changed');
+  });
+
+  it('260 versions: a forged signature on the last list is not honoured', async () => {
+    const w = await world({ admin: 'third', versions: 260 });
+    list(w, 260).sigs[0].sig = b64uEncode(randomBytes(64));
+    expect(await reason(w)).toBe('team_list_changed');
+  });
+});
+
+describe('a hand-over of the admin role', () => {
+  it('a leave BEFORE the hand-over still applies: the owner leaves at v2, the hand-over at v3 copies the owner, a phone anchored to the new admin refuses', async () => {
+    const w = await world({ admin: 'third', handover: { to: 'extra', anchor: 'new' } });
+    expect(await reason(w)).toBe('ok');
+    team(w).leaves = [await leaveOf(w, 'owner', 2)];
+    expect(await reason(w)).toBe('owner_not_in_team');
+  });
+
+  it('...and with the leave at the hand-over version itself, and this person\'s own leave before it', async () => {
+    const w = await world({ admin: 'third', handover: { to: 'extra', anchor: 'new' } });
+    team(w).leaves = [await leaveOf(w, 'me', 2)];
+    expect(await reason(w)).toBe('you_not_in_team');
+  });
+
+  it('a leave of someone who was removed before the hand-over, and is not listed after it, changes nothing', async () => {
+    const w = await world({ admin: 'third', handover: { to: 'extra', anchor: 'new' } });
+    const gone = await leaveOf(w, 'owner', 1);
+    team(w).leaves = [gone];
+    // version 1 (the admin alone) never listed the owner: the leave names a version the owner was not in, so it does not apply
+    expect(await reason(w)).toBe('ok');
+  });
+
+  it('a phone anchored to the OLD admin follows the hand-over the old admin co-signed', async () => {
+    const w = await world({ admin: 'third', handover: { to: 'extra', anchor: 'old' } });
+    const c = await check(w);
+    expect(c.ok, c.ok ? '' : c.reason).toBe(true);
+    expect((await w.rt.accounts.teamPin(TEAM_ID))?.version).toBe(3);
+    team(w).leaves = [await leaveOf(w, 'owner', 2)];
+    expect(await reason(w)).toBe('owner_not_in_team');
+  });
+
+  it('the new admin\'s own phone (anchored to the old admin as a member) follows the hand-over to itself', async () => {
+    const w = await world({ admin: 'third', handover: { to: 'me', anchor: 'old' } });
+    const c = await check(w);
+    expect(c.ok, c.ok ? '' : c.reason).toBe(true);
+    // asked again with a pin that says admin = me: the same path, the same answer
+    expect(await reason(w)).toBe('ok');
+  });
+
+  it('the OLD admin\'s own phone refuses after the hand-over: they must anchor the new admin themselves', async () => {
+    const w = await world({ admin: 'me', handover: { to: 'extra', anchor: 'old' } });
+    expect(await reason(w)).toBe('team_anchor_missing');
+  });
+
+  it('...and once the old admin has anchored the new admin (their own act, on a computer), their phone checks as a member again', async () => {
+    const w = await world({ admin: 'me', handover: { to: 'extra', anchor: 'new' } });
+    expect(await reason(w)).toBe('ok');
+  });
+
+  it('a hand-over list without the old admin\'s co-signature is refused', async () => {
+    const w = await world({ admin: 'third', handover: { to: 'extra', anchor: 'new' } });
+    list(w, 3).sigs = [list(w, 3).sigs[0]];
+    expect(await reason(w)).toBe('team_list_invalid');
   });
 });
 

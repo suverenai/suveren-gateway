@@ -299,8 +299,13 @@ export class FakeAs implements Transport {
       const sorted = [...team.lists].sort((a, b) => a.list.version - b.list.version);
       const head = sorted.length ? { version: sorted[sorted.length - 1].list.version, hash: await memberListHash(sorted[sorted.length - 1].list) } : null;
       if (team.role === 'requester') return { status: 200, body: { team_id: tm[1], admin_did: team.adminDid, head } };
+      // like the real route: contiguous from `from`, at most 256 versions, the leaves of the versions in that window
       const from = Number(url.searchParams.get('from') ?? '1');
-      return { status: 200, body: { team_id: tm[1], admin_did: team.adminDid, head, lists: sorted.filter((l) => l.list.version >= from), truncated: false, next_from: null, max_versions: 256, leaves: team.leaves.filter((l) => (l.list_version ?? 0) >= from), leaves_truncated: false, leaves_next_after: null } };
+      const all = sorted.filter((l) => l.list.version >= from);
+      const lists = all.slice(0, 256);
+      const truncated = all.length > lists.length;
+      const last = lists.length ? lists[lists.length - 1].list.version : 0;
+      return { status: 200, body: { team_id: tm[1], admin_did: team.adminDid, head, lists, truncated, next_from: truncated ? last + 1 : null, max_versions: 256, leaves: team.leaves.filter((l) => (l.list_version ?? 0) >= from && (!truncated || l.list_version <= last)), leaves_truncated: false, leaves_next_after: null } };
     }
     if (route === 'GET /api/devices/chain') {
       if (!this.bearerKey(opts.bearer)) return refusal(401, 'DEVICE_SESSION_REQUIRED');
