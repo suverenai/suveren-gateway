@@ -15,7 +15,7 @@ import {
 } from '@hap/core/device-keys';
 import type { MandatePayload } from '@hap/core';
 import { FakeAs, registerPhone, testRuntime, type TestRuntime } from './test-kit';
-import { cardWorld, signGrant, AUTHZ, PROPOSAL_ID, type WorldOptions } from './card-world';
+import { cardWorld, signGrant, AUTHZ, PROFILE, PROPOSAL_ID, type WorldOptions } from './card-world';
 
 export const TEAM_ID = 'team-0001';
 
@@ -84,7 +84,7 @@ export async function colleagueWorld(o: ColleagueOptions = {}) {
     pendingDomains: o.pendingDomains ?? [],
     mandate: (account) => ({
       commitment_mode: 'review_above_cap',
-      above_cap_caps: { amount_max: 10 },
+      above_cap_caps: { [Object.keys((PROFILE as unknown as { boundsSchema: { fields: object } }).boundsSchema.fields)[0]]: 10 },
       above_cap_approvers: (o.approvers ?? ['me']).map((a) => (a === 'me' ? account.root_did : a)).sort(),
       above_cap_approvals: 1,
     }),
