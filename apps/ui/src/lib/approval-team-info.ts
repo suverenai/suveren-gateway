@@ -37,20 +37,24 @@ export interface ApprovalTeamInfo {
 }
 
 /**
- * The count the owner SIGNED (`above_cap_approvals` in the newest mandate of this authorization that carries one), which is what
- * decides the proposal at the Authority Server under v0.8. Undefined when no mandate says it (0.7, or not readable): the caller
- * then shows the team's setting, as before. Display only: nothing is decided here.
+ * The count the owner SIGNED (`above_cap_approvals`), for the words "Needs N approvals" only: DISPLAY ONLY, nothing is decided or refused
+ * on it. The Authority Server decides a proposal on the newest signed mandate of its authorization, so without a `mandateId` that is the
+ * one read; with one (the proposal names the mandate it was filed under) only that mandate counts. An integer of at least 1, else
+ * undefined (the team's setting is shown then, as before). This page cannot check a mandate's signature or its owner's grant; the
+ * gateway's own decision check (mcp-server device-decisions.ts) is what counts approvals.
  */
-export function signedApprovalsFrom(attestations: ReadonlyArray<{ blob?: unknown }> | null | undefined): number | undefined {
+export function signedApprovalsFrom(attestations: ReadonlyArray<{ blob?: unknown }> | null | undefined, mandateId?: string): number | undefined {
   let best: { at: number; n: number } | undefined;
   for (const a of attestations ?? []) {
     if (typeof a?.blob !== 'string') continue;
     try {
       const b64 = a.blob.replace(/-/g, '+').replace(/_/g, '/');
-      const p = JSON.parse(atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4))).payload as { above_cap_approvals?: unknown; issued_at?: unknown } | undefined;
-      if (typeof p?.above_cap_approvals !== 'number') continue;
-      const at = typeof p.issued_at === 'number' ? p.issued_at : 0;
-      if (!best || at >= best.at) best = { at, n: p.above_cap_approvals };
+      const p = JSON.parse(atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4))).payload as { above_cap_approvals?: unknown; issued_at?: unknown; mandate_id?: unknown } | undefined;
+      if (mandateId !== undefined && p?.mandate_id !== mandateId) continue;
+      const n = p?.above_cap_approvals;
+      if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) continue;
+      const at = typeof p?.issued_at === 'number' ? p.issued_at : 0;
+      if (!best || at >= best.at) best = { at, n };
     } catch { /* not a mandate blob: names nothing */ }
   }
   return best?.n;
@@ -75,7 +79,7 @@ export function useApprovalTeamInfo(proposal: Proposal): ApprovalTeamInfo {
       spClient.getAttestations(proposal.authorizationId).catch(() => null),
     ]).then(([config, groupData, users, signed]) => {
       if (!live) return;
-      setSignedApprovals(signedApprovalsFrom(signed?.attestations as Array<{ blob?: unknown }> | undefined));
+      setSignedApprovals(signedApprovalsFrom(signed?.attestations as Array<{ blob?: unknown }> | undefined, (proposal as { mandateId?: string }).mandateId));
       setProfileConfig(config);
       setNameMap(buildMemberNameMap(users, groupData?.members ?? []));
     }).finally(() => { if (live) setLoading(false); });

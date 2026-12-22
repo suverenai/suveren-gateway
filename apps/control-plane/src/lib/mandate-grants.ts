@@ -938,6 +938,11 @@ export class MandateGrants {
     return honouredTeam(this.d.teamTrust, this.now())?.members.find(m => m.did === did)?.name;
   }
 
+  /** Does this gateway hold a verified, honoured member list for the team right now (no fetch)? False: none, stale beyond the grace, or blocked. */
+  listVerified(): boolean {
+    try { return honouredTeam(this.d.teamTrust, this.now()) !== null; } catch { return false; }
+  }
+
   /** {@link ownerKnown} after the list was brought up to date when it is older than 5 minutes (what the MCP server asks). */
   async ownerKnownFresh(did: string): Promise<boolean> {
     if (typeof did !== 'string' || !DID.test(did)) return false;

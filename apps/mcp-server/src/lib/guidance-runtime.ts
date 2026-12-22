@@ -14,7 +14,7 @@ import { getAllManifests, isCompanyManifest } from './manifest-loader';
 import { companyConnectorUnavailableText } from './company-connectors';
 import { isSimulationMode } from './simulation-mode';
 import { controlPlaneMandate } from './cp-mandate';
-import type { ApprovalFacts } from './approval-guidance';
+import { localiseApproval, type ApprovalFacts } from './approval-guidance';
 import { controlPlaneGiveWay, deviceKeysEnabled } from './device-decisions';
 import { profileMatches, areaName } from './tool-proxy';
 import { getProfile, listProfiles, allowedCommitmentModes } from '@hap/core';
@@ -109,7 +109,11 @@ async function approvalChecks(state: SharedState | undefined, areas: string[]): 
         controlPlaneMandate(true, { profile: area, team: teamId, approvalFacts: true }),
         new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), TEAM_CHECK_MS).unref?.()),
       ]);
-      if (r.ok && r.approval) out.set(area.replace(/@.*$/, '').split('/').pop()!.toLowerCase(), r.approval);
+      if (r.ok && r.approval) {
+        // Labels from this gateway's own copy of the profile; one it does not know says nothing.
+        const f = localiseApproval(r.approval, id => { try { return getProfile(id) as never; } catch { return undefined; } });
+        if (f) out.set(area.replace(/@.*$/, '').split('/').pop()!.toLowerCase(), f);
+      }
     } catch { /* unknown: say nothing */ }
   }));
   return out;

@@ -904,11 +904,24 @@ export async function getProposalWaiting(
   return match;
 }
 
-/** How many different approvers the mandate this proposal runs under needs (its signed `above_cap_approvals`); undefined when not known here. */
-function signedApprovalsNeeded(state: SharedState, p: { authorizationId: string }): number | undefined {
+/**
+ * How many different approvers the mandate this proposal runs under needs: its signed `above_cap_approvals`, an integer of at least 1,
+ * from the mandate THIS gateway submitted the proposal under (its own submission record, never "the newest") and only from a mandate that
+ * stands on its owner's grant (the same gate the decision check uses). The blobs come from the attestation cache; their signature is not
+ * checked again here, so this number is used for the words only: nothing runs or is refused on it (the decision check itself counts).
+ * Undefined when any of that is not known.
+ */
+async function signedApprovalsNeeded(state: SharedState, p: { id: string; authorizationId: string }): Promise<number | undefined> {
   try {
     const auth = state.cache?.getAllAuthorizations?.().find(a => a.authorizationId === p.authorizationId);
-    return signedMandateFacts(auth?.attestations)?.aboveCapApprovals;
+    const mandateId = state.proposalSubmissions?.get?.(p.id)?.mandateId;
+    if (!auth || !mandateId) return undefined;
+    let blobs: ReadonlyArray<{ blob: string }> = auth.attestations;
+    const g = await makeGrantGate({ sp: state.spClient, cp: controlPlaneDevice })({ authorizationId: p.authorizationId, attestations: auth.attestations });
+    if (!g.ok) return undefined;
+    if (!g.skipped) blobs = auth.attestations.filter(a => g.granted.some(x => x.blob === a.blob));
+    const n = signedMandateFacts(blobs, mandateId)?.aboveCapApprovals;
+    return typeof n === 'number' && Number.isInteger(n) && n >= 1 ? n : undefined;
   } catch {
     return undefined;
   }
@@ -1087,18 +1100,31 @@ export function checkPendingCommitmentsHandler(
         const done = (match.pendingApprovers?.length ?? 0) > 0
           ? Object.keys(match.approvedBy ?? {})
           : Object.keys(match.committedBy);
-        // Several colleagues must approve (the mandate's signed `above_cap_approvals`): say how many are needed and how many more,
-        // not a list that reads as if every name had to approve. Only when the mandate is known here; otherwise the list as before.
-        const needed = (match.pendingApprovers?.length ?? 0) > 0 ? signedApprovalsNeeded(state, match) : undefined;
-        const stillWaiting = needed !== undefined && needed > 1
-          ? `Needs ${needed} different colleagues to approve; ${done.length} so far, ${Math.max(0, needed - done.length)} more from any of: [${waitingOn.join(', ')}] (the person who asked never counts)`
-          : `Still waiting on: [${waitingOn.join(', ')}]`;
+        // Above-cap proposals list their approvers by account id, which the AI never gets: counts only. Several colleagues must
+        // approve (the mandate's signed `above_cap_approvals`): say how many are needed and how many more, not a list that reads as
+        // "all of them". Only when the mandate is known here.
+        if ((match.pendingApprovers?.length ?? 0) > 0) {
+          const needed = await signedApprovalsNeeded(state, match);
+          const approved = done.length;
+          const more = needed !== undefined && needed > 1
+            ? `Needs ${needed} different colleagues to approve; ${approved} so far, ${Math.max(0, needed - approved)} more from any of ${waitingOn.length} colleague${waitingOn.length === 1 ? '' : 's'} (the person who asked never counts)`
+            : `Still waiting on ${waitingOn.length} colleague${waitingOn.length === 1 ? '' : 's'}`;
+          return {
+            content: [{
+              type: 'text' as const,
+              text: `Proposal ${match.id} is PENDING — awaiting approval, nothing has run.\n` +
+                `Approved by: ${approved === 0 ? 'nobody yet' : `${approved} colleague${approved === 1 ? '' : 's'}`}\n` +
+                `${more}\n` +
+                `Wait for the human to approve; do not re-submit the tool call.`,
+            }],
+          };
+        }
         return {
           content: [{
             type: 'text' as const,
             text: `Proposal ${match.id} is PENDING — awaiting approval, nothing has run.\n` +
               `Approved by: [${done.join(', ') || 'nobody yet'}]\n` +
-              `${stillWaiting}\n` +
+              `Still waiting on: [${waitingOn.join(', ')}]\n` +
               `Wait for the human to approve; do not re-submit the tool call.`,
           }],
         };

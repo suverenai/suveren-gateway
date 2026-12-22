@@ -74,6 +74,8 @@ export class StubMandates {
   eligibleOverride: unknown = undefined;
   /** Test only: an Authority Server without device keys sends no `eligible_approvers` at all. */
   omitEligible = false;
+  /** The team's name as `GET /api/groups` gives it. */
+  teamName = 'Sales Vienna';
   /** The team's members as `GET /api/groups/g_team` lists them (for the names a colleague is shown by). */
   members: Array<{ id: string; name?: string; email?: string }> = [];
   /** Accounts (besides the owner) that may read the owner's grants: team members and approvers (`grantsVisibleTo`). */
@@ -102,7 +104,7 @@ export class StubMandates {
     let m: RegExpExecArray | null;
 
     // ── what the ceremony reads
-    if (method === 'GET' && path === '/api/groups') return ok(200, { groups: [{ id: 'g_personal', name: 'Anna', isPersonal: true }, { id: 'g_team', name: 'Sales Vienna', isPersonal: false }] });
+    if (method === 'GET' && path === '/api/groups') return ok(200, { groups: [{ id: 'g_personal', name: 'Anna', isPersonal: true }, { id: 'g_team', name: this.teamName, isPersonal: false }] });
     if (method === 'GET' && path === '/api/groups/g_team') return ok(200, { group: { id: 'g_team', name: 'Sales Vienna', isPersonal: false }, members: this.members });
     if (method === 'GET' && path === '/api/profiles') return ok(200, { profiles: [{ id: this.profile.id }] });
     if (method === 'GET' && path.startsWith('/api/profiles/')) return decodeURIComponent(path.slice(14)) === this.profile.id ? ok(200, this.profile) : refuse(404, 'NOT_FOUND');

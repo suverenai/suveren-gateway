@@ -746,9 +746,9 @@ describe('through the gateway\'s own entry points', () => {
     process.env.SUVEREN_INTERNAL_SECRET = 'secret';
     const calls: Array<{ dryRun: boolean; request: Record<string, unknown> }> = [];
     const approval = {
-      team: 'Sales Vienna', area: 'Files', approvals: 1, ready: false,
-      limits: [{ field: 'size_max', label: 'File size', value: 50, unit: 'count' }],
-      colleagues: [{ name: 'Ben', ready: false, why: 'no_device' }],
+      team: 'Sales Vienna', profileId: FILES_PROFILE.id, approvals: 1, ready: false,
+      limits: [{ field: 'save_daily_max', value: 50 }], hardLimits: [],
+      colleagues: [{ ready: false, why: 'no_device' }],
     };
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
       const body = JSON.parse(String((init as RequestInit).body));
@@ -759,8 +759,8 @@ describe('through the gateway\'s own entry points', () => {
       const st = state([]);
       (st.spClient as unknown as { getActiveTeamGroupId: () => Promise<string> }).getActiveTeamGroupId = async () => 'g_team';
       const text = (await listAuthorizationsHandler(st, im({ running: ['files'] }))({ domain: 'files' })).content[0].text;
-      expect(text).toContain('team approval: in "Sales Vienna", an action above File size 50 waits for 1 colleague to approve (Ben), but that cannot be given yet: Ben has not set up device keys yet.');
-      expect(text).toContain('the one next step: Ben sets up device keys on a computer or the phone.');
+      expect(text).toContain('team approval: in "Sales Vienna", an action above Daily save limit 50 waits for 1 colleague to approve (a colleague), but that cannot be given yet: a colleague has not set up device keys yet.');
+      expect(text).toContain('the one next step: a colleague sets up device keys on a computer or the phone.');
       expect(calls.some(c => c.request.approvalFacts === true && c.request.team === 'g_team' && c.dryRun === true)).toBe(true);
       // without an area asked for by name (the whole gateway), the rule is not asked for at all
       calls.length = 0;

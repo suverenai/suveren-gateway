@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { BuiltinDeps } from '../src/lib/builtins/index';
 import { loadProfiles } from '../src/lib/profile-loader';
+import { listProfiles, getProfile } from '@hap/core';
 
 const cp = vi.hoisted(() => ({ answer: vi.fn() }));
 vi.mock('../src/lib/cp-mandate', async (orig) => ({ ...(await orig<typeof import('../src/lib/cp-mandate')>()), controlPlaneMandate: cp.answer }));
@@ -19,10 +20,11 @@ vi.mock('../src/lib/mandate-change', async (orig) => ({
 import { setupBuiltin } from '../src/lib/builtins/setup';
 
 loadProfiles();
+const SALES_ID = getProfile(listProfiles().filter(k => /\/sales@/.test(k) || /^sales@/.test(k)).sort().pop()!)!.id;
 const FACTS = {
-  team: 'Sales Vienna', area: 'Sales', approvals: 2, ready: false,
-  limits: [{ field: 'value_max', label: 'Value per quote', value: 500, unit: 'currency:EUR' }],
-  colleagues: [{ name: 'Ben', ready: true }, { name: 'Clara', ready: false, why: 'not_listed' }],
+  team: 'Sales Vienna', profileId: SALES_ID, approvals: 2, ready: false,
+  limits: [{ field: 'value_max', value: 500, unit: 'AS-SUPPLIED-UNIT' }, { field: 'not_in_my_profile', value: 1 }], hardLimits: [],
+  colleagues: [{ name: 'Ben', ready: true }, { ready: false, why: 'not_listed' }],
 };
 const REFUSED = { ok: false, code: 'approval_not_ready', message: 'plain', approval: FACTS };
 const tools = () => setupBuiltin({ state: { denialLog: { record: () => undefined } } } as unknown as BuiltinDeps).tools;
@@ -35,8 +37,10 @@ describe('create_mandate', () => {
     cp.answer.mockResolvedValue(REFUSED);
     const t = await tools().find(x => x.name === 'create_mandate')!.validate!(ARGS as never);
     expect(t).toContain('Not proposed:');
-    expect(t).toContain('Clara is not on the team\'s member list');
-    expect(t).toContain('Tell the person the one next step: A team admin puts Clara on the team\'s member list.');
+    expect(t).toContain('a colleague is not on the team\'s member list');
+    expect(t).toContain('Tell the person the one next step: A team admin puts a colleague on the team\'s member list.');
+    // labels come from this gateway\'s own profile, never from what the Authority Server sent
+    expect(t).not.toMatch(/AS-SUPPLIED|not_in_my_profile/);
   });
 
   it('another refusal keeps the control plane\'s sentence; an answer that is fine is not refused', async () => {
@@ -47,12 +51,21 @@ describe('create_mandate', () => {
   });
 });
 
+describe('team_limit_exceeded', () => {
+  it('a limit nobody can lift: refused with no next step for a colleague, in this gateway\'s own labels', async () => {
+    cp.answer.mockResolvedValue({ ok: false, code: 'team_limit_exceeded', message: 'plain', exceeds: ['value_max'], approval: { ...FACTS, limits: [], hardLimits: [{ field: 'value_max', value: 500 }], ready: true, colleagues: [] } });
+    const t = await tools().find(x => x.name === 'create_mandate')!.validate!(ARGS as never);
+    expect(t).toContain('No colleague can approve above it.');
+    expect(t).not.toMatch(/next step/);
+  });
+});
+
 describe('change_mandate', () => {
   it('is refused the same way, before the proposal', async () => {
-    cp.answer.mockResolvedValue({ ...REFUSED, exceeds: ['Value per quote'] });
+    cp.answer.mockResolvedValue({ ...REFUSED, exceeds: ['value_max'] });
     const r = await tools().find(x => x.name === 'change_mandate')!.prepare!({ mandate_id: 'authz_1', limits: { value_max: 900 } } as never) as { refusal?: string; code?: string };
     expect(r.code).toBe('approval_not_ready');
-    expect(r.refusal).toContain('The limit you proposed for Value per quote is above Value per quote 500 EUR');
-    expect(r.refusal).toContain('You may propose a limit up to Value per quote 500 EUR instead.');
+    expect(r.refusal).toMatch(/The limit you proposed for .+ is above .+ 500( EUR)?, and above that a colleague has to approve/);
+    expect(r.refusal).toContain('You may propose a limit up to');
   });
 });
