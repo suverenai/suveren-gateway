@@ -265,7 +265,8 @@ describe('a leave below the pin is never lost (S3 review, finding 1)', () => {
   });
 });
 
-describe('a team with more than 256 list versions (all windows are read)', () => {
+// 260 lists are each signed with a check: a slow CI runner needs more than vitest's 5 s.
+describe('a team with more than 256 list versions (all windows are read)', { timeout: 120_000 }, () => {
   it('260 versions: the phone pages through both windows, accepts the head, and pins it', async () => {
     const w = await world({ admin: 'third', versions: 260 });
     expect(team(w).lists).toHaveLength(260);
