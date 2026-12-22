@@ -51,8 +51,10 @@ export const LIMITS = {
   leavesPerMember: 16,
   /** Distinct leavers kept while reading (more are dropped: nobody can fill the budget of others). */
   leaversKept: 4096,
-  /** Leavers whose chain is asked for and whose leaves are judged in one run. */
+  /** Leavers (beyond the ones the host named in `judgeFirst`) whose chain was obtained and whose leaves are judged in one run. */
   leaversJudged: 64,
+  /** Chains asked for in one run beyond `judgeFirst`, whether obtained or not (a host that answers null must not be asked without end). */
+  leaverChainAsks: 256,
 } as const;
 
 export interface LeafEntry { leave: unknown; sig: unknown; memberDid: string }
@@ -140,6 +142,11 @@ export interface WalkEnv {
   adminChain(did: string): Promise<ChainState>;
   /** A member's verified chain, to judge their leave. null (or a throw): the leave cannot be confirmed and is ignored. */
   leaverChain(did: string): Promise<ChainState | null>;
+  /**
+   * The people whose own leave decides what the host does (this person, the owner of a mandate, its approvers). They are judged FIRST
+   * and outside the budget of {@link LIMITS.leaversJudged}: a needed leave is never skipped because other people left before.
+   */
+  judgeFirst?: string[];
 }
 
 export interface Verified {
@@ -248,15 +255,19 @@ async function conclude(env: WalkEnv, history: History, accepted: number, pin: T
     if (mine) mine.push(l); else byMember.set(l.memberDid, [l]);
   }
   const left = new Set<string>();
-  let judged = 0;
-  for (const [did, mine] of byMember) {
-    if (judged >= LIMITS.leaversJudged) break;   // the surplus is ignored: a leave that is not judged is not a leave
-    judged++;
+  const priority = new Set(env.judgeFirst ?? []);
+  const order = [...byMember.keys()].sort((x, y) => Number(priority.has(y)) - Number(priority.has(x)));
+  let judged = 0;   // members of the budget whose chain was obtained
+  let asked = 0;    // chains asked for beyond the named ones
+  for (const did of order) {
+    const first = priority.has(did);
+    if (!first && (judged >= LIMITS.leaversJudged || asked >= LIMITS.leaverChainAsks)) continue;   // the surplus is ignored: a leave that is not judged is not a leave
     let chain: ChainState | null = null;
     if (did === env.ownDid) chain = env.own;
-    else { try { chain = await env.leaverChain(did); } catch { chain = null; } }
+    else { if (!first) asked++; try { chain = await env.leaverChain(did); } catch { chain = null; } }
     if (!chain) continue;                         // the leave cannot be confirmed: ignored, the person stays as the lists name them
-    for (const l of mine.slice(0, LIMITS.leavesPerMember)) {
+    if (!first) judged++;                         // only a member whose chain was obtained counts against the budget
+    for (const l of byMember.get(did)!.slice(0, LIMITS.leavesPerMember)) {
       let x;
       try { x = await env.dk.verifyLeave({ leave: l.leave, sig: l.sig }, { chain, expect: { team_id: env.teamId } }); } catch { continue; /* not a leave */ }
       if (x.member_did !== did || x.list_version > best.list.version) continue;

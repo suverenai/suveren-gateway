@@ -286,6 +286,27 @@ describe('the shared team walk', () => {
     expect(out.left.has(t.M.did)).toBe(true);
   });
 
+  it('70 OTHER leavers do not use up the budget: the leave of the owner (and of this person) is still judged', async () => {
+    const t = await team();
+    const owner = await Person.make('Olga');
+    const others = await Promise.all(Array.from({ length: 70 }, (_, i) => Person.make(`Other ${i}`)));
+    const v2 = await listOf({ version: 2, prev: t.v1.list, members: [t.A, t.M, owner, ...others], admin: t.A });
+    const leaves = [...(await Promise.all(others.map((o) => leaveOf(o, 2)))), await leaveOf(owner, 2)];   // the owner's leave is the LAST one
+    const hist = await readHistory(dk, TEAM, paging([t.v1, v2], leaves));
+    // the phone only has chains for this person and the owner; every other leaver's chain is null
+    const env = await envFor(t.M, [t.A, owner]);
+    const plain = await verifyAsMember({ ...env, leaverChain: async (did) => (did === owner.did ? await owner.state() : null) }, hist, t.A.did, null);
+    expect(plain.left.has(owner.did), 'even without naming the owner first').toBe(true);
+    const named = await verifyAsMember({ ...env, judgeFirst: [owner.did, t.M.did], leaverChain: async (did) => (did === owner.did ? await owner.state() : null) }, hist, t.A.did, null);
+    expect(named.left.has(owner.did)).toBe(true);
+    // with chains for everybody the budget is 64 obtained chains: the named owner is judged first, outside it
+    const all = await envFor(t.M, [t.A, owner, ...others]);
+    const full = await verifyAsMember({ ...all, judgeFirst: [owner.did] }, hist, t.A.did, null);
+    expect(full.left.has(owner.did)).toBe(true);
+    expect(full.left.size).toBeLessThanOrEqual(LIMITS.leaversJudged + 1);
+    expect(full.left.size).toBeGreaterThan(1);
+  });
+
   it('a pin above what the server serves is a rollback, a different list at the pinned version is a fork', async () => {
     const t = await team();
     const hist = await readHistory(dk, TEAM, paging([t.v1, t.v2], []));
