@@ -49,6 +49,8 @@ export class TeamTrustUnavailable extends Error {
 export interface TeamTrustPort {
   /** The newest verified list and its hash; null when this person has no team or no list; throws {@link TeamTrustUnavailable} when trust is refused, blocked, or stale beyond the grace window. */
   head(teamId: string, session: Session): Promise<{ list: MemberList; hash: string } | null>;
+  /** Has this gateway ever accepted a list for the team (a pin)? Read from the local slot only, never from the Authority Server; unreadable counts as yes. */
+  pinned?(teamId: string): boolean;
 }
 
 export const { grantFieldKeys, grantMembersOf } = createGrantMembers(buildMandateProjection);
@@ -844,6 +846,7 @@ export class MandateGrants {
   /** The port the join screens take as `teamTrust`. */
   teamTrustPort(): TeamTrustPort {
     return {
+      pinned: (teamId) => { try { return this.d.teamTrust.pin(teamId) !== null; } catch { return true; } },
       head: async (teamId, session) => {
         const store = this.d.teamTrust;
         const v = await ensureTeamTrust(this.teamEnv(session));

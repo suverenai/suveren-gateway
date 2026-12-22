@@ -257,6 +257,29 @@ describe('a member\'s gateway verifies the team\'s list with hap-core', () => {
     expect(honouredTeam(store, r.clock.now)).toBeNull();
   });
 
+  it('an Authority Server that says "no list" after this gateway PINNED one is a rollback, blocking: nothing honoured, and the team is never "without a list"', async () => {
+    const t = await team();
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M], store });
+    r.served.anchor = t.anchor;
+    r.served.lists = [t.v1, t.v2];
+    expect((await refreshTeamTrust(r.env)).ok).toBe(true);
+    expect(store.pin(TEAM)).not.toBeNull();
+    r.served.lists = [];   // the server now answers: no list at all
+    r.clock.now += TEAM_TRUST_REFRESH_SECONDS + 1;
+    expect(await refreshTeamTrust(r.env)).toEqual({ ok: false, code: 'team_list_rollback' });
+    expect(store.warning()?.code).toBe('team_list_rollback');
+    expect(honouredTeam(store, r.clock.now)).toBeNull();
+  });
+
+  it('the same answer for a team never pinned stays "no list" (a team that has none yet)', async () => {
+    const t = await team();
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.A, chains: [t.A], store });
+    r.served.lists = [];
+    expect(await refreshTeamTrust(r.env)).toEqual({ ok: false, code: 'team_list_missing' });
+  });
+
   it('a new computer of a member that has a pin but cannot see the versions between it and the served list: history gap, refused', async () => {
     const t = await team();
     const store = new TeamTrustStore(await vault());

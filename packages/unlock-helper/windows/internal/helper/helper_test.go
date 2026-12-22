@@ -203,7 +203,7 @@ func TestMemberListChange(t *testing.T) {
 	v1, _ := json.Marshal(map[string]any{"typ": "suveren-team-members", "v": 1, "team_id": "t1", "version": 1, "prev": nil, "admin_did": a,
 		"members": []map[string]any{anna}, "handover": nil, "key_id": "k", "chain_seq": 0, "chain_head": "h", "created_at": 1, "nonce": "n"})
 	fa := a
-	if got, err := ReasonForObject(v1, &fa, nil); err != nil || got != `add "Anna Muster" to the team, code 7314 2208 5561 0942 3375 0001` {
+	if got, err := ReasonForObject(v1, &fa, nil); err != nil || got != `Start the member list of your team` {
 		t.Errorf("version 1: %q %v", got, err)
 	}
 }

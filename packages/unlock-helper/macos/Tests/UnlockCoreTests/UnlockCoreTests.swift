@@ -321,6 +321,17 @@ func sha256hex(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: 
         #expect(try ReasonText.forObject(list(3, hash, a, [anna, maria, newo]), previous: before) == "add \"Maria Huber\" to the team, code 1111 2222 3333 4444 5555 6666")
     }
 
+    @Test func versionOneIsStartingTheList() {
+        // DRAFT words; the admin alone, no member named
+        func v1(_ members: [[String: Any]]) -> Data {
+            let o: [String: Any] = ["typ": "suveren-team-members", "v": 1, "team_id": "t1", "version": 1, "prev": NSNull(), "admin_did": a, "members": members,
+                                    "handover": NSNull(), "key_id": "k", "chain_seq": 0, "chain_head": "h", "created_at": 1, "nonce": "n"]
+            return try! JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])
+        }
+        #expect((try? ReasonText.forObject(v1([anna]))) == "Start the member list of your team")
+        #expect((try? ReasonText.forObject(v1([anna, maria]), focus: m)) == nil)
+    }
+
     @Test func refusesWhatItCannotDescribe() {
         func refused(_ o: Data, _ p: Data) -> Bool { (try? ReasonText.forObject(o, previous: p)) == nil }
         #expect(refused(list(3, "sha256:" + String(repeating: "1", count: 64), a, [anna]), before))   // not the list it follows

@@ -126,6 +126,7 @@ export function joinErrorText(code: string, member?: string): string {
     case 'trust_unavailable': return S13.changesErrTrust;
     case 'no_replacement': case 'new_identity_missing': return S13.changesErrNoReplacement;
     case 'list_exists': return S13.listErrExists;
+    case 'as_too_old': return S13.listErrAsTooOld;
     case 'not_admin': return S13.listErrNotAdmin;
     case 'not_compared': return S13.changesErrNotCompared;
     case 'anchor_required': case 'ANCHOR_REQUIRED': return S13.changesErrAnchor;

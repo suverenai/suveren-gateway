@@ -121,12 +121,14 @@ describe('check key', () => {
       const o = anchor(DID_A);
       expect((await c.signCheck({ keyBlob: k.keyBlob, digest: sha256Hash(o), object: o })).reason).toBe('trust the admin of the team you asked to join');
     });
-    it('a member list prompt names the focused member and the identity code from the object', async () => {
+    it('version 1 of a member list (the admin alone) is described as starting the list and names nobody (DRAFT words)', async () => {
       const c = await start();
       const k = await c.createCheckKey('user-presence');
-      const o = list(members);
-      const r = await c.signCheck({ keyBlob: k.keyBlob, digest: sha256Hash(o), object: o, focus: DID_M });
-      expect(r.reason).toBe('add "Maria Huber" to the team, code 4721 8830 1169 2284 0937 1250');
+      const o = list([members[0]]);
+      expect((await c.signCheck({ keyBlob: k.keyBlob, digest: sha256Hash(o), object: o })).reason).toBe('Start the member list of your team');
+      // a version 1 with anybody besides the admin is not "starting the list"
+      const two = list(members);
+      await expect(c.signCheck({ keyBlob: k.keyBlob, digest: sha256Hash(two), object: two, focus: DID_M })).rejects.toMatchObject({ code: 'bad_request' });
     });
     it('a member list after version 1 without previous is refused before any touch', async () => {
       const c = await start({ FAKE_TOUCH: 'never' });

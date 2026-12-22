@@ -320,7 +320,8 @@ export class TeamJoin {
   private async unlistedOf(s: Session, teamId: string): Promise<Array<{ userId: string; memberDid: string | null; memberName: string }>> {
     const r = await this.call(s, 'GET', `/api/teams/${encodeURIComponent(teamId)}/unlisted`);
     if (r.status === 403) return refuse('not_admin', 403);
-    if (r.status === 404) return refuse('team_unknown', 404);
+    // No such route: an Authority Server from before this step (or device keys off there). Not "the team is unknown".
+    if (r.status === 404) return refuse('as_too_old', 409);
     if (r.status !== 200 || !isObj(r.body) || !Array.isArray(r.body.members)) return refuse('as_answer_invalid', 502);
     const out: Array<{ userId: string; memberDid: string | null; memberName: string }> = [];
     for (const q of r.body.members) {
@@ -382,7 +383,7 @@ export class TeamJoin {
     try { return await this.d.trust.head(teamId, s); } catch (e) {
       if (e instanceof TeamTrustUnavailable) {
         // The Authority Server holds no list: the team has none yet (the admin starts it). Any other code is "cannot say".
-        if (e.code === 'team_list_missing') return null;
+        if (e.code === 'team_list_missing' && !this.d.trust.pinned?.(teamId)) return null;
         return refuse('trust_unavailable', 422, { reason: e.code });
       }
       throw e;
@@ -429,8 +430,11 @@ export class TeamJoin {
     const teamId = this.teamId(teamIdIn);
     const dk = await deviceKeys();
     const s = await this.session();
-    // Only the admin may see who is unlisted: the Authority Server answers 403 to anyone else (not_admin).
-    await this.unlistedOf(s, teamId);
+    // Only the admin may read the join requests: the Authority Server answers 403 to anyone else (not_admin). (Not /unlisted: an
+    // older Authority Server has no such route and starting the list needs nothing new.)
+    await this.requestsOf(s, teamId);
+    // A list this gateway ever accepted is never started again, whatever the Authority Server now says (it could be hiding it).
+    if (this.d.trust.pinned?.(teamId)) return refuse('list_exists', 409);
     if (await this.verifiedHead(s, teamId)) return refuse('list_exists', 409);
     let me: TeamMember;
     try { me = await dk.buildTeamMember(s.stored.rootDid, await this.ownNameOf(s, teamId)); } catch { return refuse('list_invalid'); }
@@ -440,8 +444,8 @@ export class TeamJoin {
       created_at: this.now(), nonce: dk.b64uEncode(randomBytes(16)),
     });
     try { dk.validateMemberList(list); } catch { return refuse('list_invalid'); }
-    // The helper describes version 1 (the admin alone) from the entry of the member the caller names: the admin's own.
-    const { sig, check } = await this.signWithCheck(s, list, s.stored.rootDid, undefined, auth);
+    // The helper describes version 1 (the admin alone) itself and names nobody.
+    const { sig, check } = await this.signWithCheck(s, list, undefined, undefined, auth);
     const body = { list, sigs: [{ key_id: s.stored.keyId, sig, check }] };
     let r = await this.call(s, 'POST', `/api/teams/${encodeURIComponent(teamId)}/members`, body);
     if (r.status === 409 && asErrorCode(r.body) === 'CHAIN_HEAD_MOVED') r = await this.call(s, 'POST', `/api/teams/${encodeURIComponent(teamId)}/members`, body);

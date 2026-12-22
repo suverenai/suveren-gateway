@@ -43,6 +43,8 @@ func reasonReset(l string) string        { return "replace every device with " +
 func reasonReplaceLogin(n string) string { return "replace the login of " + quoted(n) }
 func reasonRemoveLogin(n string) string  { return "remove the login of " + quoted(n) }
 func reasonHandOver(n string) string     { return "hand the team over to " + quoted(n) }
+// DRAFT (team approval S1, owner chooses the words): version 1 of a member list, the admin alone.
+const reasonStartList = "Start the member list of your team"
 func reasonAddMember(n, c string) string { return "add " + quoted(n) + " to the team, code " + c }
 func reasonGrant(p string) string        { return "grant the mandate for " + quoted(p) }
 func reasonChange(p string) string       { return "change the mandate for " + quoted(p) }
@@ -199,24 +201,19 @@ func ReasonForObject(b []byte, focus *string, previous []byte) (string, error) {
 			return "", Err("bad_request", "a member list after version 1 needs `previous`.")
 		}
 		arr, ok := o["members"].([]any)
-		if !ok || focus == nil {
-			return "", Err("bad_request", "a member list needs a focus that names one of its members.")
+		if !ok || len(arr) != 1 {
+			return "", Err("bad_request", "version 1 lists the admin alone.")
 		}
-		for _, e := range arr {
-			m, ok := e.(map[string]any)
-			if !ok {
-				return "", Err("bad_request", "a member list needs a focus that names one of its members.")
-			}
-			if did, _ := asString(m["did"]); did == *focus {
-				name, nok := asString(m["name"])
-				code, cok := asString(m["code"])
-				if !nok || name == "" || !cok || !isCode(code) {
-					break
-				}
-				return reasonAddMember(name, code), nil
-			}
+		m, ok := arr[0].(map[string]any)
+		if !ok {
+			return "", Err("bad_request", "version 1 lists the admin alone.")
 		}
-		return "", Err("bad_request", "a member list needs a focus that names one of its members.")
+		did, _ := asString(m["did"])
+		admin, _ := asString(o["admin_did"])
+		if did == "" || did != admin {
+			return "", Err("bad_request", "version 1 lists the admin alone.")
+		}
+		return reasonStartList, nil
 	}
 	if typ == "suveren-mandate-grant" && keysSuperset(o, grantFixedMembers) {
 		if profile, ok := asString(o["profile_id"]); ok && profile != "" {

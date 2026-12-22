@@ -382,7 +382,10 @@ export async function refreshTeamTrust(env: TeamTrustEnv): Promise<RefreshResult
     }
     return { ok: true, team: team2 };
   } catch (e) {
-    const code = codeOfFailure(e);
+    let code = codeOfFailure(e);
+    // A team this gateway already PINNED a list for can never be "without a list" again: that answer is the Authority Server
+    // taking the list back (a rollback), never a team that has none. Blocking, and the admin is never offered a second version 1.
+    if (code === 'team_list_missing' && teamId) { try { if (store.pin(teamId)) code = 'team_list_rollback'; } catch { code = 'team_list_rollback'; } }
     if (teamId) { try { store.warn(teamId, code, now, e instanceof TeamTrustFailure ? e.version : undefined); } catch { /* the slot cannot be written (locked): nothing is honoured anyway */ } }
     return { ok: false, code };
   }

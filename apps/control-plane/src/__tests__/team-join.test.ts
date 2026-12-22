@@ -209,14 +209,14 @@ describe('the routes', () => {
 describe('the first member list and existing members (S1 of team approval)', () => {
   const OTHER = 'did:key:z6MkOtherOtherOtherOtherOtherOtherOther33333';
   /** `head`: the verified head list this gateway holds, or null; `unlisted`: what the Authority Server says is not on it. */
-  function rigWith(own: string, o: { head: { list: { version: number; members: Array<{ did: string }> } } | null; unlisted: unknown[]; adminAnswer?: number }) {
+  function rigWith(own: string, o: { head: { list: { version: number; members: Array<{ did: string }> } } | null; unlisted: unknown[]; adminAnswer?: number; pinned?: boolean }) {
     const calls: string[] = [];
     const grants = {
       approvalSession: async () => ({ credential: 'Bearer x', stored: { rootDid: own, keyId: 'k1' }, own: { devices: {}, head: { seq: 0, hash: 'h' } } }),
       asCall: async (_s: unknown, method: string, path: string) => {
         calls.push(`${method} ${path}`);
         if (path === '/api/teams/t1/unlisted') return o.adminAnswer ? { status: o.adminAnswer, body: {} } : { status: 200, body: { head: null, admin_did: own, members: o.unlisted } };
-        if (path === '/api/groups/t1/requests') return { status: 200, body: { requests: [] } };
+        if (path === '/api/groups/t1/requests') return o.adminAnswer === 403 ? { status: 403, body: {} } : { status: 200, body: { requests: [] } };
         if (path === '/api/teams/t1/trust') return { status: 200, body: { team_id: 't1', admin_did: ADMIN, head: null } };
         if (path === '/api/teams/t1/anchor' && method === 'GET') return { status: 200, body: { anchor: null } };
         if (path.startsWith('/api/teams/t1/anchors/')) return { status: 200, body: { member_did: MEMBER, anchor: null } };
@@ -224,7 +224,7 @@ describe('the first member list and existing members (S1 of team approval)', () 
       },
       verifiedChainOf: async () => { throw new Error('not reached'); },
     } as unknown as MandateGrants;
-    const join = new TeamJoin({ vault: {} as Vault, store: { exists: () => true } as unknown as DeviceChainStore, grants, trust: { head: async () => o.head as never } });
+    const join = new TeamJoin({ vault: {} as Vault, store: { exists: () => true } as unknown as DeviceChainStore, grants, trust: { head: async () => o.head as never, ...(o.pinned ? { pinned: () => true } : {}) } });
     return { join, calls };
   }
 
@@ -264,6 +264,17 @@ describe('the first member list and existing members (S1 of team approval)', () 
     const { join, calls } = rigWith(ADMIN, { head: { list: { version: 2, members: [{ did: ADMIN }] } }, unlisted: [] });
     await expect(join.adminCreateList('t1')).rejects.toMatchObject({ code: 'list_exists', status: 409 });
     expect(calls.some(c => c.startsWith('POST'))).toBe(false);
+  });
+
+  it('a list this gateway PINNED is never started again, whatever the Authority Server now says (it answers "no list"): refused, nothing signed', async () => {
+    const { join, calls } = rigWith(ADMIN, { head: null, unlisted: [], pinned: true });
+    await expect(join.adminCreateList('t1')).rejects.toMatchObject({ code: 'list_exists', status: 409 });
+    expect(calls.some(c => c.startsWith('POST'))).toBe(false);
+  });
+
+  it('on an Authority Server without /unlisted the existing members cannot be read: its own refusal, not "team unknown"', async () => {
+    const { join } = rigWith(ADMIN, { head: { list: { version: 1, members: [{ did: ADMIN }] } }, unlisted: [], adminAnswer: 404 });
+    await expect(join.adminView('t1')).rejects.toMatchObject({ code: 'as_too_old', status: 409 });
   });
 
   it('a member sees where the list stands for them, from the list THIS gateway verified', async () => {
