@@ -267,7 +267,6 @@ const S13_BASE = liveTexts({
   listErrExists: 'The team already has a member list. Nothing changed.',
   listErrNotAdmin: 'Only the admin of the team can do this. Nothing changed.',
   listExistingTitle: 'Colleagues not on the list yet',
-  listExistingNone: 'Everyone in your team is on the list.',
   joinExistingTitle: (member: string): string => `Add ${member} to the member list`,
   joinExistingIntro: (member: string): string => `${member} is already in your team. To let them approve for your AI, compare identity codes with them first. You do this once.`,
   joinExistingDone: (member: string): string => `${member} is on the member list now and can approve for your AI.`,
