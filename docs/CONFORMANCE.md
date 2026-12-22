@@ -2,14 +2,14 @@
 
 **Implementation:** Suveren — Suveren Gateway (Gatekeeper + Executor; open source) and Suveren Authority Server (Authority Server; open source, each company runs its own), built on `@humanagencyp/hap-core` (open source).
 **Specification:** Human Agency Protocol, `content/<version>/` at [humanagencyprotocol/hap-protocol](https://github.com/humanagencyprotocol/hap-protocol). **v0.8 was published on 2026-11-02** (`content/0.8/`, commit `ec81c52`).
-**Report date:** 2026-12-21. It describes:
+**Report date:** 2026-12-22. It describes:
 
-- **Gateway 0.56.0** (released, tag `v0.56.0`) and the **0.57.0 release candidate** (branch `release/0.57.0`, on main at `49809f17` plus the release changes; unreleased). Since 0.56.0: approving on the gateway page needs a fresh device check for that one proposal (below, *Device keys*, *Decisions*); a fingerprint of each company connector's program, recorded in IT's policy, and a file list of the shipped connectors built into the bundle, both checked before a connector starts; the policy file names company connectors only when it is protected as IT's, and the page says so when it is not; limits on what a connector sends to the AI (below, *Known limits*); a check of an email attachment's age; the new command `suveren-gateway verify-install` (read-only); a sign-in error page; IT's own check (`check-manifest --as-it`) also judges IT's policy file and stops when it is not protected; an update reinstalls a shipped connector when the files it needs changed; and documentation. Only the approval check touches a protocol code path cited below. Gateway line numbers are those on main at the time of the report.
+- **Gateway 0.57.0** (released, tag `v0.57.0`) and the **0.57.1 release candidate** (branch `release/0.57.1`, on main at `ba41b4a5` plus the release changes; unreleased). Since 0.57.0: when Touch ID or Windows Hello does not turn on while the person sets up the computer, the page says so, with the reason, and offers to try again; turning it on counts toward the limit on password attempts only when the password is wrong, so a cancelled touch or a request refused before the password is compared no longer counts; when IT's policy file cannot be read, the gateway says that only IT can fix it, and a password in a web address in it is not shown; the AI is told when a company connector is switched off by IT or is not running, and a shipped connector is left out of the AI's guidance only when a company connector serves its area and the shipped one is not set up; and documentation. None of these touches a protocol code path cited below. Gateway line numbers are those on main at the time of the report.
 - **Authority Server 0.5.1** (released, tag `v0.5.1`). Since v0.4.0: profiles come only from the configured sources, and the profile upload route is removed; a cumulative bound counts every action type it governs; the Compose kit turns plain API key retirement on and lets a company set it and signed team configuration in its `.env` file; switching an area off for a team ends that team's mandates in the area. It pins hap-core 0.18.0 and has no code that branches on `BOUND_EXCEEDED` for a scope value.
 - **hap-core 0.18.0**, the version both products pin.
 - **The test suite** ([suveren-e2e](https://github.com/suverenai/suveren-e2e)) at `a90ad40`.
 
-The previous report was dated 2026-12-16 (Gateway 0.56.0). **Maintainer:** Suveren. **Update rule:** this file changes in the same change as any implementation change that affects a normative requirement.
+The previous report was dated 2026-12-21 (Gateway 0.57.0). **Maintainer:** Suveren. **Update rule:** this file changes in the same change as any implementation change that affects a normative requirement.
 
 This is *one implementation's* statement of where it stands against the specification, in the specification's terms (`governance.md` → *Reference Conformance* → *Implementation reports*). It replaces the status registers that lived in the specification's `review.md` until 2026-09-03: a specification must be checkable by readers who cannot see the implementation, and the Authority Server here was not open source then, so status written into the spec was an unverifiable claim.
 
@@ -80,7 +80,7 @@ The suites that read the published files fail in CI when the vector directory is
 
 "Under v0.8" means for a mandate granted at version 0.8; mandates granted at 0.7 keep v0.7's rules until they are granted again.
 
-| # | v0.8 requirement | Core library (0.18.0) | Gateway (0.57.0 candidate) | Authority Server (0.5.1) |
+| # | v0.8 requirement | Core library (0.18.0) | Gateway (0.57.1 candidate) | Authority Server (0.5.1) |
 |---|---|---|---|---|
 | 1 | Only what a bound reads travels; no scope values, no `_` keys | `wireExecutionContext`, `checkExecutionValues` | Met on both paths (`apps/mcp-server/src/lib/tool-proxy.ts:350`, used at lines 2152, 2344, 2654) | **Partly**: under v0.8 a `_` key is refused (`test/v08-wire.test.ts`; `as:src/app/api/as/ticket/route.ts:1305-1311`); keys no bound reads are still accepted, signed and stored (`route.ts:1607`, `:1643`; code only). Under v0.7 both are accepted |
 | 2 | One execution per ticket, durable record before the call, replay is a recovery signal | — (Gatekeeper behaviour) | Met | — |
