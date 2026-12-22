@@ -445,7 +445,21 @@ export async function checkDeviceDecisions(i: DeviceCheckInput): Promise<DeviceC
     return refuse('decision_missing_owner', `the Mandate Owner has no verified device decision for this proposal: ${why(facts.ownerDid)}.`);
   }
   if (requiredApprovers > 0) {
-    const approversGood = facts.deciders.filter(d => d !== facts.ownerDid && goodBy.has(d)).length;
+    // Pilot point P4: a verified decision counts only while its signer is on the member list THIS gateway has verified now
+    // (the control plane brings it up to date when older than 5 minutes and honours it for 15 minutes at most). A colleague who was
+    // removed after the mandate was given keeps a valid chain and stays named in the mandate; the Authority Server's word is not
+    // what stops them here. No verified list: nobody counts, the proposal stays pending (fail closed).
+    const signedApprovers = facts.deciders.filter(d => d !== facts.ownerDid && goodBy.has(d));
+    let approversGood = 0;
+    let notListed = 0;
+    for (const d of signedApprovers) {
+      let listed: boolean;
+      try { listed = await i.cp.ownerConfirmed(d); } catch { return refuse('device_state_unavailable', 'the control plane did not say whether an approver is on this gateway\'s verified team member list.'); }
+      if (listed) approversGood++; else notListed++;
+    }
+    if (approversGood < requiredApprovers && notListed > 0 && approversGood + notListed >= requiredApprovers) {
+      return refuse('approver_not_on_team_list', `${notListed} approver(s) with a verified device decision are not on the team member list this gateway has verified now (removed, or the list could not be checked in the last 15 minutes), so ${approversGood} of ${requiredApprovers} required above-cap approvals count.`);
+    }
     if (approversGood < requiredApprovers) {
       // A broken chain of a signed approver is named as that, not as "missing".
       for (const d of facts.deciders) {

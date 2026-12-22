@@ -924,6 +924,7 @@ describe('who may decide comes from the GRANTED mandate (above-cap, from the own
   async function decisionWorld(ctx: Record<string, unknown>, hideFlag = true) {
     const a = await person('Approver A');
     const w = await world({ approvers: [a], extra: { commitment_mode: 'review' } });
+    w.confirmed.add(a.did);   // P4: the colleague is on the member list this gateway has verified now
     const proposal = { id: 'p1', tool: 'pay__send', authorizationId: AUTHZ, pendingApprovers: hideFlag ? [] : [a.did], approvedBy: {} };
     const hash = `sha256:${'a'.repeat(64)}`;
     const decide = async (who: Person, kind: 'commit' = 'commit') => {

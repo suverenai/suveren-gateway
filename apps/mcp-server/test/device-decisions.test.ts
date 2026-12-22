@@ -162,6 +162,8 @@ interface World {
   decisionFor: (who: Person, dev: { keyId: string; priv: Uint8Array }, over?: Partial<dk.Decision>) => Promise<{ decision: dk.Decision; sig: string }>;
   own: { state: 'none' | 'present' | 'unreadable' };
   cpHits: string[];
+  /** The DIDs on the member list this gateway has verified now (the control plane's `ownerKnown`). Remove one: that colleague no longer counts. `null`: no verified list (the control plane answers `unavailable`). */
+  listed: { dids: Set<string> | null };
 }
 
 class FakeAs {
@@ -259,6 +261,7 @@ async function world(o: {
   const own: World['own'] = { state: 'present' };
   store.create({ v: 1, rootDid: owner.did, keyId: owner.dev.keyId, head: o.pinnedOwnHead ?? ownHead, asUrl: as.url, label: 'Owner computer', setUpAt: now() });
   const cpHits: string[] = [];
+  const listed: World['listed'] = { dids: new Set((o.deciders ?? []).map(d => d.did)) };
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => { cpHits.push(`${req.method} ${req.path}`); next(); });
@@ -269,7 +272,7 @@ async function world(o: {
   const grantStore = new MandateGrantStore(vault as never);
   const pinStore = new DevicePinStore(vault as never, store);
   app.use('/internal', createInternalDeviceRouter(() => 'sekret', store, pinStore, {
-    store: grantStore, grants: { receipt: async (r: { mandateId: string; version: number }) => { receipts.push(r); return { sent: true }; }, ownerKnown: (d: string) => d === owner.did, verifyHeld: async () => ({}), pinChain: pinChainStub(as.chains, pinStore, owner.did) } as never,
+    store: grantStore, grants: { receipt: async (r: { mandateId: string; version: number }) => { receipts.push(r); return { sent: true }; }, ownerKnownFresh: async (d: string) => { if (d === owner.did) return true; if (!listed.dids) throw new Error('locked'); return listed.dids.has(d); }, verifyHeld: async () => ({}), pinChain: pinChainStub(as.chains, pinStore, owner.did) } as never,
   }));
   const cp: Server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   toClose.push(() => new Promise<void>(r => cp.close(() => r())));
@@ -336,7 +339,7 @@ async function world(o: {
   const setDecisions = (ds: Array<{ decision: dk.Decision; sig: string }>) => {
     as.proposals.set(proposal.id, { ...as.proposals.get(proposal.id)!, deviceDecisions: ds.map(d => ({ proposalId: proposal.id, userId: 'x', keyId: d.decision.key_id, deviceLabel: 'x', decision: d.decision, sig: d.sig, asChainSeq: 0, storedAt: 0 })) });
   };
-  const w: World = { as, cpUrl, dir, owner, state, callTool, proposal, sp, own, cpHits, decisionFor, run: (p) => executeCommitted(p ?? proposal, state, im) };
+  const w: World = { as, cpUrl, dir, owner, state, callTool, proposal, sp, own, cpHits, decisionFor, listed, run: (p) => executeCommitted(p ?? proposal, state, im) };
   (w as World & { setDecisions: typeof setDecisions }).setDecisions = setDecisions;
   return w;
 }
@@ -727,6 +730,28 @@ describe('above-cap proposals: the signed approvers, as many as the mandate says
     expect(r.isError, r.text).toBeUndefined();
     expect(w.callTool).toHaveBeenCalledOnce();
     expect(ticketCalls(w)).toBe(1);
+  });
+
+  it('P4: a colleague removed from the member list after the mandate was given no longer counts, however valid their decision and chain', async () => {
+    const a = await person('A');
+    const b = await person('B');
+    const w = await world({ deciders: [a, b], mandateExtra: { commitment_mode: 'review_above_cap' }, proposalExtra: { pendingApprovers: ['u-a', 'u-b'] } });
+    setDecisions(w, [await w.decisionFor(a, a.dev), await w.decisionFor(b, b.dev)]);
+    w.listed.dids!.delete(b.did); // the admin removed B: the list this gateway verified now no longer has them
+    const text = await expectRefused(w, /approver_not_on_team_list|not on the team member list/);
+    expect(text).toMatch(/1 of 2/);
+    w.listed.dids!.add(b.did);
+    const r = await w.run();
+    expect(r.isError, r.text).toBeUndefined();
+    expect(w.callTool).toHaveBeenCalledOnce();
+  });
+
+  it('P4: no verified member list at all (control plane cannot say): nothing counts, fail closed', async () => {
+    const a = await person('A');
+    const w = await world({ deciders: [a], mandateExtra: { commitment_mode: 'review_above_cap' }, proposalExtra: { pendingApprovers: ['u-a'] } });
+    setDecisions(w, [await w.decisionFor(a, a.dev)]);
+    w.listed.dids = null;
+    await expectRefused(w, /verified team member list/);
   });
 
   it('a `review` mandate needs the owner even when approvers decided', async () => {
