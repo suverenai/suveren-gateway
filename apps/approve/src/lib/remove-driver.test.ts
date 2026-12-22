@@ -26,35 +26,6 @@ async function world(macCheck = true) {
   return { as, rt, office, home, me, root };
 }
 
-const adminDriver = (rt: TestRuntime, admin: boolean | null) => new RemoveDriver({ keys: rt.keys, check: rt.check, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now, isTeamAdmin: async () => admin });
-
-describe('P1: the admin of a team keeps two devices that can confirm changes', () => {
-  it('removing one of the two that can confirm is refused for a team admin, before any touch, nothing signed', async () => {
-    const { as, rt, office } = await world();           // the phone and the Office Mac can confirm; the Home Mac cannot
-    const d = adminDriver(rt, true);
-    const touches = pk(rt).proved.length;
-    await d.start(office.keyId);
-    expect(d.get()).toMatchObject({ step: 'refused', error: errorText('admin_two_devices') });
-    expect(pk(rt).proved.length).toBe(touches);
-    expect(as.entries).toHaveLength(3);
-  });
-  it('a device that cannot confirm changes may go (the two stay); and a person who is no team admin may remove either', async () => {
-    const { rt, home, office } = await world();
-    const a = adminDriver(rt, true);
-    await a.start(home.keyId);
-    expect(a.get().step).toBe('confirm');
-    const b = adminDriver(rt, false);
-    await b.start(office.keyId);
-    expect(b.get().step).toBe('confirm');
-  });
-  it('whether the person is a team admin cannot be known: the removal is refused, nothing is guessed', async () => {
-    const { rt, office } = await world();
-    const d = adminDriver(rt, null);
-    await d.start(office.keyId);
-    expect(d.get()).toMatchObject({ step: 'refused', error: errorText('generic') });
-  });
-});
-
 describe('this phone removes a device (stage D3, mockup C1–C5)', () => {
   it('another device: the confirm screen shows the list after the change BEFORE the touch; then one touch, a remove signed and checked by the phone', async () => {
     const { as, rt, home, me } = await world();

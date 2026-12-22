@@ -892,7 +892,7 @@ function Devices({ rt, persistent, updated, onAdd, onEnded, onRemovedSelf, start
   const [notices, setNotices] = useState<string[]>([]);
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-  const remover = useMemo(() => new RemoveDriver({ keys: rt.keys, check: rt.check, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now, isTeamAdmin: async (bearer) => { const g = await rt.api.groups(bearer); return g.ok ? g.data.groups.some((x) => !x.isPersonal && x.isAdmin === true) : null; } }), [rt]);
+  const remover = useMemo(() => new RemoveDriver({ keys: rt.keys, check: rt.check, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now }), [rt]);
   const removing = useDriver(remover);
   const rotator = useMemo(() => new RotateDriver({ keys: rt.keys, check: rt.check, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now }), [rt]);
   const rotating = useDriver(rotator);

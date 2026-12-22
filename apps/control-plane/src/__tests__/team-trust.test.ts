@@ -425,6 +425,19 @@ describe('a member\'s gateway verifies the team\'s list with hap-core', () => {
     expect(store.colleagues().sort()).toEqual([t.A.did, t.M.did].sort());
   }, 120_000);
 
+  it('a colleague added a moment ago: the retry pause of an earlier refusal holds ensureTeamTrust back, a forced verification honours the list at once', async () => {
+    const t = await team();
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M], store });
+    r.served.anchor = t.anchor;
+    r.served.lists = [t.v1];                                   // M is not on the list yet
+    expect(await refreshTeamTrust(r.env)).toMatchObject({ ok: false, code: 'team_not_a_member' });
+    r.served.lists = [t.v1, t.v2];                             // the admin adds M
+    expect(await ensureTeamTrust(r.env), 'inside the retry pause nothing is fetched').toBeNull();
+    expect(await refreshTeamTrust(r.env), 'the forced verification (what an approval now does)').toMatchObject({ ok: true });
+    expect(store.colleagues().sort()).toEqual([t.A.did, t.M.did].sort());
+  });
+
   it('leavers the head list no longer names cost nothing: more than 64 of them are no limit', async () => {
     const t = await team();
     const gone = [];

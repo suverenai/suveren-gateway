@@ -409,11 +409,6 @@ const ERRORS: Record<string, string> = liveTexts({
   // Removing a device (stage D3)
   last_granting_self: 'This phone is the only one of your devices that can confirm changes. Add a device that can, then remove this phone. Nothing changed.', // DRAFT new (mockup C3)
   last_granting: 'Then none of your devices could confirm changes. Add a device that can first. Nothing changed.', // DRAFT new
-  // P1 (DRAFT, owner chooses): the admin of a team keeps two devices that can confirm changes.
-  admin_two_devices: 'You are the admin of a team. Your team needs two of your devices that can confirm changes, so that losing one does not lock it. Add another device first. Nothing changed.', // option A
-  // option B: "This device is one of the two that sign for your team. Add another device first, then remove this one. Nothing changed."
-  // option C: "Your team's list depends on your devices. Keep two that can confirm changes. Add one first. Nothing changed."
-
   no_granting_device: 'Then none of your devices could confirm changes. Add a device that can first. Nothing changed.', // DRAFT new (the AS code NO_GRANTING_DEVICE)
   bad_target: 'This device is no longer in your list. Nothing changed.', // DRAFT new (BAD_TARGET)
   recovery_code_invalid: 'This is not a master code. Check each character and try again.', // DRAFT new
