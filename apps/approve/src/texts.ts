@@ -151,7 +151,7 @@ export const P = liveTexts({
   listOpen: 'Open', // DRAFT
   listBack: 'Back to the list', // DRAFT
   cardChecking: 'Checking this request...', // DRAFT
-  cardFirstCheck: 'First time this phone checks your team: it could only check what the server showed it now.', // DRAFT new (S3 review, option A)
+  cardFirstCheck: 'This phone has not checked your team before. It trusts what the server shows now.',
   cardFromColleague: (name: string) => `From ${name}. Checked on this phone: ${name} is on your team and you may decide this.`,
   cardBlockedTitle: 'You cannot decide this request here', // DRAFT
   cardBlockedNothing: 'Nothing was decided.', // DRAFT
