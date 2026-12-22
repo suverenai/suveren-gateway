@@ -83,7 +83,20 @@ export interface ReadyCard {
    * Set when the request is a colleague's: the name the team's signed member list gives the owner (the admin typed it at the join, this
    * phone verified the list). The card says so; it never shows anything the AI wrote about the person.
    */
-  colleague?: { name: string };
+  colleague?: { name: string; /** No pin of this team existed on this phone before this check: the server's word was taken as it came. */ firstCheck: boolean };
+  /** The owner of the mandate and, for a colleague's request, the team: a decision names the same ones the card was shown. */
+  ownerDid: string;
+  teamId?: string;
+}
+
+/**
+ * Refusals after which the card shows NO arguments: the request cannot be attributed to a person this phone verified (who made it, whether
+ * the mandate is theirs, whether the rules are the ones it was made under). Harmless states (already decided, session ended, a server that
+ * could not be reached) keep the arguments. While the checks run nothing is drawn either (RequestCard).
+ */
+const HIDE = new Set<CardReason>(['not_an_approver', 'mandate_signature', 'mandate_invalid', 'mandate_not_granted', 'profile_mismatch', 'owner_not_in_team', 'you_not_in_team']);
+export function hidesArguments(reason: CardReason): boolean {
+  return HIDE.has(reason) || reason.startsWith('owner_chain_') || reason.startsWith('team_');
 }
 
 export type CardCheck = { ok: true; ready: ReadyCard } | { ok: false; reason: CardReason };
@@ -218,9 +231,11 @@ export async function checkCard(d: CheckDeps, proposal: Proposal): Promise<CardC
   const ownerDid = payload.mandate_owners[0].did;
   const mine = ownerDid === account.root_did;
   let ownerChain = open.chain;
+  // On the approver route this person must be a named approver of the mandate, whoever owns it, and is never the one who filed the request.
+  if (route.kind === 'approver' && (!(payload.above_cap_approvers ?? []).includes(account.root_did) || proposal.createdBy === open.user.id)) return no('not_an_approver');
   if (!mine) {
     // A colleague's request is this person's to decide only as a named approver whom the request waits for.
-    if (route.kind !== 'approver' || !(payload.above_cap_approvers ?? []).includes(account.root_did)) return no('not_an_approver');
+    if (route.kind !== 'approver') return no('not_an_approver');
     try { ownerChain = await chainOfPerson({ api: d.api, accounts: d.accounts, session: d.session, bearer }, ownerDid); } catch (e) {
       if (e instanceof TeamFailure) return no(e.reason);
       throw e;
@@ -241,14 +256,16 @@ export async function checkCard(d: CheckDeps, proposal: Proposal): Promise<CardC
   if (!granted.ok) return no(granted.code === 'mandate_revoked' ? 'mandate_ended' : 'mandate_not_granted');
 
   // 6b. a colleague's mandate: both of us are on the team's verified member list (the team is the one the owner's signed grant names)
-  let colleague: { name: string } | undefined;
+  let colleague: { name: string; firstCheck: boolean } | undefined;
+  let teamId: string | undefined;
   if (!mine) {
     try {
-      const team = await verifyTeam({ api: d.api, accounts: d.accounts, session: d.session, bearer, own: open.chain, ownDid: account.root_did }, granted.groupId);
+      const team = await verifyTeam({ api: d.api, accounts: d.accounts, session: d.session, bearer, own: open.chain, ownDid: account.root_did }, granted.groupId, { did: ownerDid, chain: ownerChain });
       if (!team.members.some((m) => m.did === account.root_did)) return no('you_not_in_team');
       const owner = team.members.find((m) => m.did === ownerDid);
       if (!owner) return no('owner_not_in_team');
-      colleague = { name: owner.name };
+      colleague = { name: owner.name, firstCheck: team.firstCheck };
+      teamId = team.teamId;
     } catch (e) {
       if (e instanceof TeamFailure) return no(e.reason);
       throw e;
@@ -279,6 +296,6 @@ export async function checkCard(d: CheckDeps, proposal: Proposal): Promise<CardC
 
   return {
     ok: true,
-    ready: { facts: { mandateId: payload.mandate_id, actionType }, contentHash: head.head.contentHash, args, executionContext: rebuilt, display: toolDisplayOf(context.display, context.execution_mapping, args), route, ...(colleague ? { colleague } : {}) },
+    ready: { facts: { mandateId: payload.mandate_id, actionType }, contentHash: head.head.contentHash, args, executionContext: rebuilt, display: toolDisplayOf(context.display, context.execution_mapping, args), route, ownerDid, ...(colleague ? { colleague } : {}), ...(teamId ? { teamId } : {}) },
   };
 }

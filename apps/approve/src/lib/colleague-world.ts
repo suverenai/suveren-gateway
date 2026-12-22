@@ -62,6 +62,8 @@ export interface ColleagueOptions extends Omit<WorldOptions, 'ownerDid' | 'manda
   v2?: boolean;
   /** List members of version 2 without these. */
   leave?: { owner?: true; me?: true };
+  /** Version 3: the admin adds one more person while the colleague stays listed (the history a pin sits on top of). */
+  v3?: boolean;
   /** This person's own anchor ("I trust this admin"): default made; `false`: none. Ignored when this person is the admin. */
   anchor?: boolean;
   /** The mandate names these approvers instead of this person (DIDs, or 'me'). Default: this person alone. */
@@ -126,7 +128,8 @@ export async function colleagueWorld(o: ColleagueOptions = {}) {
       ...(admin.did !== owner.did && !o.leave?.owner ? [{ did: owner.did, name: names.owner }] : []),
       ...(admin.did !== me.did && !o.leave?.me ? [{ did: me.did, name: names.me }] : []),
     ];
-    await make(2, h1, everyone);
+    const h2 = await make(2, h1, everyone);
+    if (o.v3) await make(3, h2, [...everyone, { did: (await newPerson('Extra Person')).did, name: 'Extra Person' }]);
   }
 
   // this person's anchor (a member's own "I trust this admin for this team"); the admin has none

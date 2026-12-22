@@ -300,7 +300,7 @@ export class FakeAs implements Transport {
       const head = sorted.length ? { version: sorted[sorted.length - 1].list.version, hash: await memberListHash(sorted[sorted.length - 1].list) } : null;
       if (team.role === 'requester') return { status: 200, body: { team_id: tm[1], admin_did: team.adminDid, head } };
       const from = Number(url.searchParams.get('from') ?? '1');
-      return { status: 200, body: { team_id: tm[1], admin_did: team.adminDid, head, lists: sorted.filter((l) => l.list.version >= from), truncated: false, next_from: null, max_versions: 256, leaves: team.leaves, leaves_truncated: false, leaves_next_after: null } };
+      return { status: 200, body: { team_id: tm[1], admin_did: team.adminDid, head, lists: sorted.filter((l) => l.list.version >= from), truncated: false, next_from: null, max_versions: 256, leaves: team.leaves.filter((l) => (l.list_version ?? 0) >= from), leaves_truncated: false, leaves_next_after: null } };
     }
     if (route === 'GET /api/devices/chain') {
       if (!this.bearerKey(opts.bearer)) return refusal(401, 'DEVICE_SESSION_REQUIRED');
