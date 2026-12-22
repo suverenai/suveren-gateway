@@ -20,8 +20,8 @@ const READY: ApprovalFacts = {
   colleagues: [{ name: 'Ben', ready: true }, { name: 'Clara', ready: true }],
   ready: true,
 };
-const NO_DEVICE: ApprovalFacts = { ...READY, ready: false, colleagues: [{ name: 'Ben', ready: true }, { name: 'Clara', ready: false, why: 'no_device' }] };
-const NOT_LISTED: ApprovalFacts = { ...READY, ready: false, colleagues: [{ name: 'Ben', ready: false, why: 'not_listed' }, { name: 'Clara', ready: false, why: 'not_listed' }] };
+const NO_DEVICE: ApprovalFacts = { ...READY, ready: false, colleagues: [{ name: 'Ben', ready: true }, { ready: false, why: 'no_device' }] };
+const NOT_LISTED: ApprovalFacts = { ...READY, ready: false, colleagues: [{ ready: false, why: 'not_listed' }, { ready: false, why: 'not_listed' }] };
 const TOO_FEW: ApprovalFacts = { ...READY, ready: false, colleagues: [{ name: 'Ben', ready: true }] };
 
 describe('the rule, as facts (list-authorizations for an area)', () => {
@@ -33,21 +33,40 @@ describe('the rule, as facts (list-authorizations for an area)', () => {
     expect(t).not.toMatch(/cannot be given/);
   });
 
-  it('not ready: what is missing per person, do not propose above the limit, and exactly ONE next step', () => {
+  it('a colleague who is not ready: what is missing, NO mandate for the area until then (not "propose up to the limit"), exactly ONE next step', () => {
     const t = approvalLine(NO_DEVICE);
-    expect(t).toContain('cannot be given yet: Clara has not set up device keys yet');
-    expect(t).toContain('Do not propose a limit above Per payment 500 EUR for Payments');
+    expect(t).toContain('cannot be given yet: a colleague has not set up device keys yet');
+    expect(t).toContain('No mandate for Payments can be given in this team until then, so do not propose one.');
+    expect(t).not.toMatch(/propose up to/);
     expect(t.match(/next step:/g)).toHaveLength(1);
-    expect(t).toContain('Clara sets up device keys on a computer or the phone.');
+    expect(t).toContain('a colleague sets up device keys on a computer or the phone.');
+  });
+
+  it('too few colleagues (all ready): propose up to the limit, and the one step is the admin\'s', () => {
+    const t = approvalLine(TOO_FEW);
+    expect(t).toContain('Do not propose a limit above Per payment 500 EUR for Payments; propose up to it');
+    expect(t).not.toMatch(/No mandate for/);
   });
 
   it('the one next step follows what the person can act on first: a colleague\'s device, then the admin\'s list, then the admin\'s settings', () => {
-    expect(approvalNextStep(NO_DEVICE)).toBe('Clara sets up device keys on a computer or the phone.');
-    expect(approvalNextStep(NOT_LISTED)).toBe('A team admin puts Ben and Clara on the team\'s member list.');
+    expect(approvalNextStep(NO_DEVICE)).toBe('a colleague sets up device keys on a computer or the phone.');
+    expect(approvalNextStep(NOT_LISTED)).toBe('A team admin puts 2 colleagues on the team\'s member list.');
     expect(approvalNextStep(TOO_FEW)).toBe('A team admin adds another approver, or lowers the number of approvals, under **Team → Manage this team in your Authority Server**.');
-    // a device and a list both missing: the device first (only the colleague can do it)
-    const both: ApprovalFacts = { ...READY, ready: false, colleagues: [{ name: 'Ben', ready: false, why: 'not_listed' }, { name: 'Clara', ready: false, why: 'no_device' }] };
-    expect(approvalNextStep(both)).toBe('Clara sets up device keys on a computer or the phone.');
+    const both: ApprovalFacts = { ...READY, ready: false, colleagues: [{ ready: false, why: 'not_listed' }, { ready: false, why: 'no_device' }] };
+    expect(approvalNextStep(both)).toMatch(/^a colleague sets up device keys/);
+  });
+
+  it('colleagues with a verified name are named; those without are counted ("Ben and 1 other colleague")', () => {
+    const f: ApprovalFacts = { ...READY, ready: true, colleagues: [{ name: 'Ben', ready: true }, { ready: true }] };
+    expect(approvalLine(f)).toContain('(Ben and 1 other colleague)');
+  });
+
+  it('a team that names approvers but no limit: a colleague not ready blocks the area; no limit is mentioned', () => {
+    const f: ApprovalFacts = { ...NOT_LISTED, limits: [], approvals: 1 };
+    const t = approvalLine(f);
+    expect(t).toContain('in "Sales Vienna", the team names approvers (2 colleagues), but that cannot be given yet: 2 colleagues are not on the team\'s member list.');
+    expect(t).toContain('No mandate for Payments can be given in this team until then');
+    expect(approvalNotReadyText(f)).toContain('the team names approvers, and no mandate for Payments can be given there until that works.');
   });
 
   it('too few colleagues for the count says so in numbers', () => {
@@ -80,7 +99,7 @@ describe('the refusal of a proposal that could not be given', () => {
   it('a colleague who is not ready blocks every mandate of the area, whatever the limits', () => {
     const t = approvalNotReadyText(NOT_LISTED);
     expect(t).toContain('no mandate for Payments can be given there until that works');
-    expect(t).toContain('Ben is not on the team\'s member list; Clara is not on the team\'s member list');
+    expect(t).toContain('2 colleagues are not on the team\'s member list');
     expect(t).not.toContain('You may propose a limit up to');
   });
 
@@ -88,7 +107,7 @@ describe('the refusal of a proposal that could not be given', () => {
     const base: MandateResult = { ok: false, message: 'plain sentence', code: 'not_a_grantor' };
     expect(refusalText(base)).toBe('plain sentence');
     expect(refusalText({ ...base, code: 'approval_not_ready' })).toBe('plain sentence');   // no facts: the sentence
-    expect(refusalText({ ...base, code: 'approval_not_ready', approval: NO_DEVICE })).toContain('Clara has not set up device keys yet');
+    expect(refusalText({ ...base, code: 'approval_not_ready', approval: NO_DEVICE })).toContain('a colleague has not set up device keys yet');
   });
 
   it('carries no signature, key, DID or identity code', () => {

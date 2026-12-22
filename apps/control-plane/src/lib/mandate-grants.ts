@@ -929,6 +929,15 @@ export class MandateGrants {
     return honouredTeam(this.d.teamTrust, this.now())?.members.some(m => m.did === did) === true;
   }
 
+  /**
+   * The name the team's admin SIGNED in the verified member list for this DID, read as {@link ownerKnown} reads it (no fetch). Never a
+   * name from the Authority Server's own member records: only what this gateway verified. Undefined: no verified name.
+   */
+  verifiedName(did: string): string | undefined {
+    if (typeof did !== 'string' || !DID.test(did)) return undefined;
+    return honouredTeam(this.d.teamTrust, this.now())?.members.find(m => m.did === did)?.name;
+  }
+
   /** {@link ownerKnown} after the list was brought up to date when it is older than 5 minutes (what the MCP server asks). */
   async ownerKnownFresh(did: string): Promise<boolean> {
     if (typeof did !== 'string' || !DID.test(did)) return false;

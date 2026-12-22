@@ -72,6 +72,8 @@ export class StubMandates {
   readonly users = new Map<string, { did: string; reconfirm?: boolean; chain?: boolean }>();
   /** Test only: answer `eligible_approvers` with exactly this (a lying Authority Server). */
   eligibleOverride: unknown = undefined;
+  /** Test only: an Authority Server without device keys sends no `eligible_approvers` at all. */
+  omitEligible = false;
   /** The team's members as `GET /api/groups/g_team` lists them (for the names a colleague is shown by). */
   members: Array<{ id: string; name?: string; email?: string }> = [];
   /** Accounts (besides the owner) that may read the owner's grants: team members and approvers (`grantsVisibleTo`). */
@@ -109,7 +111,7 @@ export class StubMandates {
       // device keys on: who may approve, with the DID (null without a chain), ascending DID order (null last) — PR #141's `eligible_approvers`
       const eligible = this.team.approvers.filter(u => !this.users.get(u)?.reconfirm).map(u => ({ user_id: u, did: this.users.get(u)?.chain === false ? null : (this.users.get(u)?.did ?? null) }))
         .sort((a, b) => (a.did === null || b.did === null) ? (a.did === null ? 1 : 0) - (b.did === null ? 1 : 0) : a.did < b.did ? -1 : a.did > b.did ? 1 : 0);
-      return ok(200, { config: { approvers: this.team.approvers, grantors: [...this.team.approvers, 'u1'], approvals: this.team.approvals, caps: this.team.caps }, eligible_approvers: this.eligibleOverride !== undefined ? this.eligibleOverride : eligible });
+      return ok(200, { config: { approvers: this.team.approvers, grantors: [...this.team.approvers, 'u1'], approvals: this.team.approvals, caps: this.team.caps }, ...(this.omitEligible ? {} : { eligible_approvers: this.eligibleOverride !== undefined ? this.eligibleOverride : eligible }) });
     }
     if (method === 'GET' && /\/approvers\/pubkeys$/.test(path)) {
       const eligible = (this.team?.approvers ?? []).filter(u => !this.users.get(u)?.reconfirm);
