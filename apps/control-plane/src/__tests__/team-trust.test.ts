@@ -358,7 +358,7 @@ describe('a member\'s gateway verifies the team\'s list with hap-core', () => {
       expect(again, `${me}: read again with the pin at 260`).toMatchObject({ ok: true });
       expect(store.colleagues().sort()).toEqual([t.A.did, t.M.did].sort());
     }
-  });
+  }, 180_000);   // 260 signed lists, read four times: slow on a shared runner
 
   it('a leave of a version before a hand-over still applies on the member path (the member is anchored to the NEW admin)', async () => {
     const t = await team();
