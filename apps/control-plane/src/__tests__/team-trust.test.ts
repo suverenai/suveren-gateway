@@ -346,7 +346,7 @@ describe('a member\'s gateway verifies the team\'s list with hap-core', () => {
     for (const me of ['member', 'admin'] as const) {
       const store = new TeamTrustStore(await vault());
       const r = rig({ me: me === 'member' ? t.M : t.A, chains: [t.A, t.M, N], store });
-      r.served.anchor = t.anchor;
+      r.served.anchor = me === 'member' ? t.anchor : null;   // the admin has no anchor of her own
       r.served.lists = lists;
       r.served.leaves = [await leaveOf(N, 2)];
       const first = await refreshTeamTrust(r.env);
@@ -396,7 +396,7 @@ describe('a member\'s gateway verifies the team\'s list with hap-core', () => {
     expect(store.colleagues().sort()).toEqual([t.A.did, B.did].sort());
   });
 
-  it('a leave that cannot be judged (the leaver\'s chain is not available) refuses the list; it is not skipped', async () => {
+  it('a leave that cannot be confirmed (the leaver\'s chain is not available) is ignored: the list still verifies and the leaver is judged by the list alone', async () => {
     const t = await team();
     const N = await person('Nora');
     const v2 = await listOf({ version: 2, prev: t.v1.list, members: [t.A, t.M, N], admin: t.A });
@@ -405,8 +405,9 @@ describe('a member\'s gateway verifies the team\'s list with hap-core', () => {
     r.served.anchor = t.anchor;
     r.served.lists = [t.v1, v2];
     r.served.leaves = [await leaveOf(N, 2)];
-    expect(await refreshTeamTrust(r.env)).toEqual({ ok: false, code: 'team_list_unreachable' });
-    expect(honouredTeam(store, r.clock.now)).toBeNull();
+    expect(await refreshTeamTrust(r.env)).toMatchObject({ ok: true });
+    expect(store.colleagues()).toContain(N.did);
+    expect(store.warning()).toBeNull();
   });
 
   it('leavers the head list no longer names cost nothing: more than 64 of them are no limit', async () => {
