@@ -127,6 +127,7 @@ export function joinErrorText(code: string, member?: string): string {
     case 'no_replacement': case 'new_identity_missing': return S13.changesErrNoReplacement;
     case 'list_exists': return S13.listErrExists;
     case 'as_too_old': return S13.listErrAsTooOld;
+    case 'second_device_needed': return S13.listErrSecondDevice;
     case 'name_changed': return S13.listErrNameChanged;
     case 'remove_first': return S13.listErrRemoveFirst;
     case 'not_admin': return S13.listErrNotAdmin;

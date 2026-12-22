@@ -100,7 +100,7 @@ interface Verified { adminDid: string; version: number; hash: string; members: {
 /** What the shared walk needs from this gateway: its own chain and the verified chains of other people (the pins of the chains advance as they are read). */
 function walkEnv(env: TeamTrustEnv, dk: DeviceKeys, teamId: string): WalkEnv {
   return {
-    dk, teamId, ownDid: env.ownDid, own: env.own,
+    dk, teamId, ownDid: env.ownDid, own: env.own, judgeFirst: [env.ownDid],
     adminChain: (did) => env.chain(did),
     leaverChain: async (did) => { try { return await env.chain(did); } catch { return null; } },
   };
