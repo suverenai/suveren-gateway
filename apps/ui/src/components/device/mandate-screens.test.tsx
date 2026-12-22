@@ -196,6 +196,15 @@ describe('screen 2: identity codes at the join (DEC-73, typed codes)', () => {
     for (const x of [S13.joinAdminTitle('Dana Berg', 'Muster GmbH'), S13.joinAdminIntro('Dana Berg'), S13.joinNameNotChecked('Dana Berg'), S13.joinYourCode, '7314 2208 5561 0942 3375 0001', S13.joinAdminRead('Dana Berg'), S13.joinAdminType('Dana Berg'), S13.joinCheck]) expect(s).toContain(x);
     expect(s).not.toContain(S13.joinAddButton('Dana Berg'));
   });
+  it('an existing member being put on the list gets the words for that, not "asked to join"', () => {
+    const a = text(view('admin', { phase: 'compare' }, { existing: true } as never));
+    expect(a).toContain(S13.joinExistingTitle('Dana Berg')); expect(a).toContain(S13.joinExistingIntro('Dana Berg'));
+    expect(a).not.toContain(S13.joinAdminIntro('Dana Berg'));
+    const m = text(view('member', { phase: 'compare' }, { existing: true } as never));
+    expect(m).toContain(S13.listMemberIntro('Muster GmbH', 'Anna Muster')); expect(m).not.toContain(S13.joinMemberIntro('Muster GmbH', 'Anna Muster'));
+    expect(text(view('admin', { phase: 'done' }, { existing: true } as never))).toBe(S13.joinExistingDone('Dana Berg'));
+    expect(text(view('member', { phase: 'done' }, { existing: true } as never))).toBe(S13.listMemberDone('Muster GmbH'));
+  });
   it('member screen: own code first, the admin\'s code is typed, the touch is not offered yet', () => {
     const s = text(view('member', { phase: 'compare' }));
     for (const x of [S13.joinMemberTitle('Anna Muster'), S13.joinMemberIntro('Muster GmbH', 'Anna Muster'), S13.joinMemberRead('Muster GmbH', 'Anna Muster'), S13.joinMemberType('Anna Muster'), S13.joinCheck]) expect(s).toContain(x);
@@ -365,6 +374,9 @@ describe('screen 1: give a mandate (review step, chain accounts)', () => {
     // The gateway's own member-list refusals (mandate-grants.ts) have their own words, never the generic "did not accept".
     expect(giveErrorText({ code: 'approver_not_in_team_list' })).toBe('An approver is not confirmed in your team yet. Nothing changed. Ask your admin to confirm them.');
     expect(giveErrorText({ code: 'team_list_unavailable' })).toBe("Your team's member list could not be checked. Nothing changed. Try again in a moment.");
+    // A team with no list at all is not "try again": it says the admin starts the list (team approval S1).
+    expect(giveErrorText({ code: 'team_list_missing' })).toBe(S13.giveErrTeamListMissing);
+    expect(S13.giveErrTeamListMissing).toContain('no member list');
     expect(giveErrorText({ code: 'as_unreachable' })).toBe(S13.endOffline);
     expect(giveErrorText({ code: 'approver_has_no_chain' })).toBe(S13.giveErrNoChain);
     // the approvers are named when the page knows them

@@ -68,6 +68,7 @@ export function giveErrorText(e: GiveError): string {
     case 'changed_since_prepare': case 'prepare_required': return S13.giveErrChanged;
     case 'delivery_failed': return S13.giveErrNotDelivered;
     case 'approver_not_in_team_list': return S13.giveErrApproverNotInList;
+    case 'team_list_missing': return S13.giveErrTeamListMissing;
     case 'team_list_unavailable': return S13.giveErrTeamListUnavailable;
     default: return S13.giveErrNotAccepted;
   }

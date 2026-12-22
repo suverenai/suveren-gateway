@@ -504,7 +504,7 @@ export class MandateGrants {
       const plan = await this.planGrant(i, s, dk, true);
       let blocked: PreparedGrant['blocked'] = null;
       if (plan.notListed.length > 0) {
-        blocked = { code: plan.listCode, message: plan.listCode === 'team_list_unavailable' ? 'Your team\'s member list could not be checked.' : 'An approver is not in your team\'s member list.', approvers: plan.notListed.map(a => ({ userId: a.userId, did: a.did, identityCode: a.identityCode })) };
+        blocked = { code: plan.listCode, message: plan.listCode === 'team_list_unavailable' ? 'Your team\'s member list could not be checked.' : plan.listCode === 'team_list_missing' ? 'Your team has no member list yet.' : 'An approver is not in your team\'s member list.', approvers: plan.notListed.map(a => ({ userId: a.userId, did: a.did, identityCode: a.identityCode })) };
       } else {
         let checkKey;
         try { checkKey = d.checkStore?.read(); } catch { checkKey = undefined; }
@@ -569,11 +569,13 @@ export class MandateGrants {
     const verified = team.identities.some(a => a.did !== s.stored.rootDid) ? await this.honouredTeam(s) : null;
     const listed = new Map<string, string>((verified?.members ?? []).map(m => [m.did, m.name] as [string, string]));
     const notListed = team.identities.filter(a => a.did !== s.stored.rootDid && !listed.has(a.did));
-    const listCode = verified ? 'approver_not_in_team_list' : 'team_list_unavailable';
+    // A team the admin has not started a list for is its own refusal (the person needs to hear "no list yet", not "try again").
+    const noList = !verified && this.teamTrustWarning()?.code === 'team_list_missing';
+    const listCode = verified ? 'approver_not_in_team_list' : noList ? 'team_list_missing' : 'team_list_unavailable';
     if (notListed.length > 0 && !dry) {
       throw new GrantRefusal(
         listCode,
-        verified ? 'An approver is not in your team\'s member list.' : 'Your team\'s member list could not be checked.',
+        verified ? 'An approver is not in your team\'s member list.' : noList ? 'Your team has no member list yet.' : 'Your team\'s member list could not be checked.',
         { approvers: notListed.map(a => ({ userId: a.userId, did: a.did, identityCode: a.identityCode })), ...(verified ? {} : { warning: this.teamTrustWarning() }) },
       );
     }

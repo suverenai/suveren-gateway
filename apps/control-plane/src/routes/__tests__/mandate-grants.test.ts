@@ -299,7 +299,7 @@ describe('teams: approvers, caps and the count go into the mandate before the ow
     // no verified list: no colleague is named (the stand-in Authority Server serves none)
     const first = await w.sign({ team: 'g_team' });
     expect(first.status).toBe(422);
-    expect(first.body).toMatchObject({ code: 'grant_refused', grantCode: 'team_list_unavailable' });
+    expect(first.body).toMatchObject({ code: 'grant_refused', grantCode: 'team_list_missing' });
     expect((first.body.approvers as Array<{ did: string; identityCode: string }>).map(a => a.did).sort()).toEqual([...t.dids].sort());
     expect(w.touches).not.toHaveBeenCalled();
     expect(w.mandates.posts).toEqual([]);
@@ -1015,7 +1015,7 @@ describe('prepare: what a give would grant, before the touch', () => {
     expect((r.body as any).team.approvals).toBe(2);
     expect(((r.body as any).team.approvers as Array<{ did: string; confirmed: boolean; identityCode: string }>).map(a => [a.did, a.confirmed]).sort()).toEqual([[ap.did, false], [ap2.did, false]].sort());
     expect((r.body as any).team.caps).toEqual([expect.objectContaining({ field: 'value_max', value: 500 })]);
-    expect(r.body).toMatchObject({ blocked: { code: 'team_list_unavailable' } });
+    expect(r.body).toMatchObject({ blocked: { code: 'team_list_missing' } });
     expect((r.body as any).blocked.approvers).toHaveLength(2);
     // a verified list with both: shown as listed, with the names the admin signed, nothing blocks
     listTeam(w, [ap, ap2]);

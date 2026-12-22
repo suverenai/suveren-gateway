@@ -34,6 +34,8 @@ const S13_WINDOWS = liveTexts({
   changesHandoverIntro: 'Choose who becomes the admin. You and they both confirm on your own devices. Your members do not need to do anything.', // approved 2026-12-01
   changesHandoverSignOld: 'Hand over with Windows Hello', // approved 2026-12-01
   changesHandoverBuild: 'Take over with Windows Hello', // approved 2026-12-01
+  listStartButton: 'Start the list with Windows Hello', // DRAFT (team approval S1)
+  listStartTouchNote: 'Windows Hello asks you to confirm that you start the member list of your team.', // DRAFT (team approval S1)
 });
 
 const S13_BASE = liveTexts({
@@ -79,6 +81,8 @@ const S13_BASE = liveTexts({
   giveErrChanged: 'What would be granted changed since you looked. Look at it again.', // DRAFT
   giveErrNotAccepted: 'suveren.ai did not accept the mandate. Try again.', // 223
   giveErrApproverNotInList: 'An approver is not confirmed in your team yet. Nothing changed. Ask your admin to confirm them.', // approved 2026-12-01
+  /** DRAFT (team approval S1): the team has no member list at all (not "could not be checked"): the admin starts it. */
+  giveErrTeamListMissing: "Your team has no member list yet, so a colleague cannot approve for your AI. Nothing changed. Your admin starts the list on the Team page.",
   giveErrTeamListUnavailable: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // approved 2026-12-01
   giveErrNotDelivered: 'The mandate could not reach the gateway, so it was ended again. Give it again.', // 224
   giveAnyDevice: 'You can do this on any of your devices. The mandate then holds for all of them.', // 225
@@ -252,6 +256,24 @@ const S13_BASE = liveTexts({
   joinRequestsTitle: 'Requests to join', // DRAFT
   joinRequestsNone: 'No one is asking to join.', // DRAFT
   joinOpen: 'Compare identity codes', // DRAFT: the button on a request
+  // Team approval S1 (all DRAFT, wording is the maintainer's): the admin starts the team's member list; people already in the team
+  // are added to it one by one after the same identity-code comparison as a new member.
+  listStartTitle: "Start your team's member list",
+  listStartIntro: 'Your team has no member list yet, so a colleague cannot approve for your AI. You sign the list first, with only yourself on it. Then you add each colleague after you compare identity codes with them.',
+  listStartButton: 'Start the list with Touch ID',
+  listStartTouchNote: 'Your device asks for your touch. It says you start the member list of your team.',
+  listStartPasswordNote: 'Type your unlock password to start the member list of your team.',
+  listStartDone: 'The member list is started. Add your colleagues below, one by one.',
+  listErrExists: 'The team already has a member list. Nothing changed.',
+  listErrNotAdmin: 'Only the admin of the team can do this. Nothing changed.',
+  listExistingTitle: 'Colleagues not on the list yet',
+  listExistingNone: 'Everyone in your team is on the list.',
+  joinExistingTitle: (member: string): string => `Add ${member} to the member list`,
+  joinExistingIntro: (member: string): string => `${member} is already in your team. To let them approve for your AI, compare identity codes with them first. You do this once.`,
+  joinExistingDone: (member: string): string => `${member} is on the member list now and can approve for your AI.`,
+  listMemberTitle: (admin: string): string => `Compare identity codes with ${admin}`,
+  listMemberIntro: (team: string, admin: string): string => `${admin}, the admin of ${team}, started the team's member list. To be on it, compare identity codes with them first. You do this once.`,
+  listMemberDone: (team: string): string => `You are on the member list of ${team}.`,
   colleaguesTitle: 'Members', // 331
   confirmedBy: (name: string): string => `confirmed by ${name}`, // 330
   confirmedByYou: 'confirmed by you', // 333

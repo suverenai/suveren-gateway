@@ -112,6 +112,12 @@ export interface MemberView {
   compared: boolean;
   /** This person's anchor for the team is stored at the Authority Server: they are waiting for the admin. */
   anchored: boolean;
+  /**
+   * Where the team's member list stands for this person, as THIS gateway verified it: `none` (no list yet, or it cannot be verified
+   * yet), `listed` (the verified list names this person), `unlisted` (a verified list exists and does not name this person: an
+   * existing member the admin has not added yet).
+   */
+  list: 'none' | 'listed' | 'unlisted';
 }
 
 export interface AdminRequest {
@@ -129,6 +135,10 @@ export interface AdminRequest {
 export interface AdminView {
   yourCode: string;
   requests: AdminRequest[];
+  /** The newest list this gateway verified, or null: the team has no list yet (the admin starts it). */
+  list: { version: number } | null;
+  /** Active members the list does not name yet (an existing team moving onto the list): the same steps as a request, no request behind them. */
+  existing: AdminRequest[];
 }
 
 export class TeamJoin {
@@ -229,7 +239,22 @@ export class TeamJoin {
       triesLeft: this.memberGate.triesLeft(key),
       compared: this.memberGate.matched(key),
       anchored: !!mine && mine.anchor.admin_did === adminDid,
+      list: await this.listStateOf(s, teamId),
     };
+  }
+
+  /** What this gateway's own verification says about the list and this person. Never the Authority Server's word. */
+  private async listStateOf(s: Session, teamId: string): Promise<'none' | 'listed' | 'unlisted'> {
+    let head;
+    try { head = await this.d.trust.head(teamId, s); } catch (e) {
+      if (e instanceof TeamTrustUnavailable) {
+        // A list exists but this person cannot verify it yet: no anchor of their own (never compared the admin) or not named on it.
+        return e.code === 'team_anchor_missing' || e.code === 'team_not_a_member' ? 'unlisted' : 'none';
+      }
+      throw e;
+    }
+    if (!head) return 'none';
+    return head.list.members.some(m => m.did === s.stored.rootDid) ? 'listed' : 'unlisted';
   }
 
   /** Step 2: the typed code against `identityCode(admin_did)` of the DID the Authority Server names. */
@@ -291,6 +316,21 @@ export class TeamJoin {
     return out;
   }
 
+  /** Active members the Authority Server says the head list does not name. Admin only (it answers 403 to anyone else). */
+  private async unlistedOf(s: Session, teamId: string): Promise<Array<{ userId: string; memberDid: string | null; memberName: string }>> {
+    const r = await this.call(s, 'GET', `/api/teams/${encodeURIComponent(teamId)}/unlisted`);
+    if (r.status === 403) return refuse('not_admin', 403);
+    if (r.status === 404) return refuse('team_unknown', 404);
+    if (r.status !== 200 || !isObj(r.body) || !Array.isArray(r.body.members)) return refuse('as_answer_invalid', 502);
+    const out: Array<{ userId: string; memberDid: string | null; memberName: string }> = [];
+    for (const q of r.body.members) {
+      if (!isObj(q) || typeof q.user_id !== 'string') continue;
+      const did = typeof q.did === 'string' && q.did.startsWith('did:key:') ? q.did : null;
+      out.push({ userId: q.user_id, memberDid: did, memberName: typeof q.name === 'string' && q.name ? q.name : q.user_id });
+    }
+    return out;
+  }
+
   /** The member's anchor as the Authority Server carries it, verified here against the member's own chain. */
   async anchorState(s: Session, teamId: string, userId: string, memberDid: string): Promise<'none' | 'ok' | 'invalid'> {
     const dk = await deviceKeys();
@@ -319,24 +359,47 @@ export class TeamJoin {
     const teamId = this.teamId(teamIdIn);
     const dk = await deviceKeys();
     const s = await this.session();
-    const requests: AdminRequest[] = [];
-    for (const q of await this.requestsOf(s, teamId)) {
-      if (!q.memberDid) { requests.push({ userId: q.userId, memberName: q.memberName, hasDid: false, triesLeft: 0, compared: false, anchor: 'none' }); continue; }
+    const rowOf = async (q: { userId: string; memberDid: string | null; memberName: string }): Promise<AdminRequest> => {
+      if (!q.memberDid) return { userId: q.userId, memberName: q.memberName, hasDid: false, triesLeft: 0, compared: false, anchor: 'none' };
       const key = this.adminKey(teamId, q.userId, q.memberDid);
-      requests.push({
+      return {
         userId: q.userId, memberName: q.memberName, hasDid: true,
         triesLeft: this.adminGate.triesLeft(key), compared: this.adminGate.matched(key),
         anchor: await this.anchorState(s, teamId, q.userId, q.memberDid),
-      });
-    }
-    return { yourCode: await dk.identityCode(s.stored.rootDid), requests };
+      };
+    };
+    const requests: AdminRequest[] = [];
+    for (const q of await this.requestsOf(s, teamId)) requests.push(await rowOf(q));
+    // The list this gateway verified. Without one nobody can be added yet: the admin starts it first, so no unlisted member is shown.
+    const head = await this.verifiedHead(s, teamId);
+    const existing: AdminRequest[] = [];
+    if (head) for (const q of await this.unlistedOf(s, teamId)) existing.push(await rowOf(q));
+    return { yourCode: await dk.identityCode(s.stored.rootDid), requests, list: head ? { version: head.list.version } : null, existing };
   }
 
-  private async requestFor(s: Session, teamId: string, userId: string): Promise<{ memberDid: string; memberName: string }> {
+  /** The verified head list, or null when the team has none. An unverifiable list is a refusal (nothing is shown or signed on a guess). */
+  private async verifiedHead(s: Session, teamId: string): Promise<{ list: MemberList; hash: string } | null> {
+    try { return await this.d.trust.head(teamId, s); } catch (e) {
+      if (e instanceof TeamTrustUnavailable) {
+        // The Authority Server holds no list: the team has none yet (the admin starts it). Any other code is "cannot say".
+        if (e.code === 'team_list_missing') return null;
+        return refuse('trust_unavailable', 422, { reason: e.code });
+      }
+      throw e;
+    }
+  }
+
+  /** A person to add: someone who asked to join, or an active member the list does not name yet. `request` is false for the second. */
+  private async requestFor(s: Session, teamId: string, userId: string): Promise<{ memberDid: string; memberName: string; request: boolean }> {
     const q = (await this.requestsOf(s, teamId)).find(x => x.userId === userId);
-    if (!q) return refuse('no_join_request', 404);
+    if (!q) {
+      const e = (await this.unlistedOf(s, teamId)).find(x => x.userId === userId);
+      if (!e) return refuse('no_join_request', 404);
+      if (!e.memberDid) return refuse('member_has_no_chain', 409);
+      return { memberDid: e.memberDid, memberName: e.memberName, request: false };
+    }
     if (!q.memberDid) return refuse('member_has_no_chain', 409);
-    return { memberDid: q.memberDid, memberName: q.memberName };
+    return { memberDid: q.memberDid, memberName: q.memberName, request: true };
   }
 
   /** Step 2: the typed code against `identityCode(member_did)` of the DID in the request. */
@@ -352,13 +415,48 @@ export class TeamJoin {
 
   /** The newest verified list, from step 3's port (the pinned head; no other verifier exists). */
   async headList(s: Session, teamId: string): Promise<{ list: MemberList; hash: string }> {
-    let head;
-    try { head = await this.d.trust.head(teamId, s); } catch (e) {
-      if (e instanceof TeamTrustUnavailable) return refuse('trust_unavailable', 422, { reason: e.code });
-      throw e;
-    }
+    const head = await this.verifiedHead(s, teamId);
     if (!head) return refuse('no_member_list', 409);
     return head;
+  }
+
+  /**
+   * Version 1 of the team's member list: the admin alone (hap-core: version 1 lists the admin only, no prev). The admin's own act
+   * with a touch; nobody else is on it. Refused when the team already has a list, and when this person is not the team's admin.
+   * Existing members and new people are added afterwards, one by one, each after a code comparison.
+   */
+  async adminCreateList(teamIdIn: unknown, auth?: CheckAuth): Promise<{ version: number }> {
+    const teamId = this.teamId(teamIdIn);
+    const dk = await deviceKeys();
+    const s = await this.session();
+    // Only the admin may see who is unlisted: the Authority Server answers 403 to anyone else (not_admin).
+    await this.unlistedOf(s, teamId);
+    if (await this.verifiedHead(s, teamId)) return refuse('list_exists', 409);
+    let me: TeamMember;
+    try { me = await dk.buildTeamMember(s.stored.rootDid, await this.ownNameOf(s, teamId)); } catch { return refuse('list_invalid'); }
+    const list = dk.buildMemberList({
+      team_id: teamId, version: 1, prev: null, admin_did: s.stored.rootDid, members: [me], handover: null,
+      key_id: s.stored.keyId, chain_seq: s.own.head.seq, chain_head: s.own.head.hash,
+      created_at: this.now(), nonce: dk.b64uEncode(randomBytes(16)),
+    });
+    try { dk.validateMemberList(list); } catch { return refuse('list_invalid'); }
+    const { sig, check } = await this.signWithCheck(s, list, undefined, undefined, auth);
+    const body = { list, sigs: [{ key_id: s.stored.keyId, sig, check }] };
+    let r = await this.call(s, 'POST', `/api/teams/${encodeURIComponent(teamId)}/members`, body);
+    if (r.status === 409 && asErrorCode(r.body) === 'CHAIN_HEAD_MOVED') r = await this.call(s, 'POST', `/api/teams/${encodeURIComponent(teamId)}/members`, body);
+    if (r.status !== 201 && r.status !== 200) return refuse(asErrorCode(r.body) ?? 'list_refused', r.status === 409 ? 409 : 422);
+    return { version: 1 };
+  }
+
+  /** The admin's own name as the Authority Server holds it for this team (a label on the list, never an identity). */
+  private async ownNameOf(s: Session, teamId: string): Promise<string> {
+    const dk = await deviceKeys();
+    const r = await this.call(s, 'GET', `/api/groups/${encodeURIComponent(teamId)}`);
+    const me = r.status === 200 && isObj(r.body) && Array.isArray(r.body.members)
+      ? r.body.members.find((m: unknown) => isObj(m) && typeof m.userId === 'string' && m.userId === (isObj(r.body) && isObj(r.body.group) ? r.body.group.createdBy : undefined))
+      : undefined;
+    const raw = isObj(me) && typeof me.name === 'string' ? me.name : '';
+    return Array.from(raw.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim()).slice(0, dk.TEAM_MAX_NAME).join('') || 'Admin';
   }
 
   /** Step 5: the touch signs list version n+1. Refused until the code matched and the member's anchor verifies. */
@@ -384,7 +482,7 @@ export class TeamJoin {
     });
     try { dk.validateMemberList(list); } catch { return refuse('list_invalid'); }
     const { sig, check } = await this.signWithCheck(s, list, q.memberDid, prev.list, auth);
-    const body = { list, sigs: [{ key_id: s.stored.keyId, sig, check }], request_user_id: userId };
+    const body = { list, sigs: [{ key_id: s.stored.keyId, sig, check }], ...(q.request ? { request_user_id: userId } : {}) };
     let r = await this.call(s, 'POST', `/api/teams/${encodeURIComponent(teamId)}/members`, body);
     if (r.status === 409 && asErrorCode(r.body) === 'CHAIN_HEAD_MOVED') r = await this.call(s, 'POST', `/api/teams/${encodeURIComponent(teamId)}/members`, body);
     if (r.status !== 201 && r.status !== 200) return refuse(asErrorCode(r.body) ?? 'list_refused', r.status === 409 ? 409 : 422);

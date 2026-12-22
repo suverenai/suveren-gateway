@@ -1131,8 +1131,9 @@ class SPClient {
   };
 
   /** The admin's column of the join. */
-  readonly adminJoin: AdminJoinApi & { add(teamId: string, userId: string, password?: CheckSecret): ReturnType<AdminJoinApi['add']> } = {
+  readonly adminJoin: AdminJoinApi & { add(teamId: string, userId: string, password?: CheckSecret): ReturnType<AdminJoinApi['add']>; start(teamId: string, password?: CheckSecret): ReturnType<AdminJoinApi['start']> } = {
     view: (teamId) => this.joinCall('GET', `/admin/${encodeURIComponent(teamId)}`),
+    start: (teamId: string, password?: CheckSecret) => this.joinCall('POST', `/admin/${encodeURIComponent(teamId)}/start`, passwordBody(password)),
     check: (teamId, userId, code) => this.joinCall('POST', `/admin/${encodeURIComponent(teamId)}/${encodeURIComponent(userId)}/check`, { code }),
     add: (teamId: string, userId: string, password?: CheckSecret) => this.joinCall('POST', `/admin/${encodeURIComponent(teamId)}/${encodeURIComponent(userId)}/add`, passwordBody(password)),
   };
