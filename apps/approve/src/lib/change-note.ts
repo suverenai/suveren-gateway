@@ -32,15 +32,15 @@ export function noteReaders(chain: ChainState): Array<{ keyId: string; readPub: 
 /**
  * After "Ask for changes" was sent: the approved line when the person whose AI asked is somebody else. This phone seals the note only for
  * the deciding person's own computers, so that person cannot read it yet. `name` is the one the team's signed member list gives the
- * owner (the request is a colleague's); with no name the line cannot be written, and the usual stamp stands. Never a guess at the name.
+ * owner (the request is a colleague's); with no name the approved line without a name stands. Never a guess at the name.
  */
 export function noteNotReadableResult(
   proposal: { createdBy?: string },
   selfUserId: string,
   colleagueName: string | undefined,
 ): { detail: string; noteUnreadable: true } | undefined {
-  if (proposal.createdBy === selfUserId || !colleagueName) return undefined;
-  return { detail: P.noteNotReadable(colleagueName), noteUnreadable: true };
+  if (proposal.createdBy === selfUserId || (!colleagueName && !proposal.createdBy)) return undefined;
+  return { detail: colleagueName ? P.noteNotReadable(colleagueName) : P.noteNotReadableNoName, noteUnreadable: true };
 }
 
 /** Seal `text` for `readers`. Throws when there is no reader: a note nobody can open is never sent. */

@@ -121,7 +121,7 @@ describe('the stamp after "Ask for changes"', () => {
     expect(stamp({})).toBe('Sent back to the AI Recorded');
   });
   it('the proposer cannot read: the approved line stands in place of the word, with the name', () => {
-    const line = 'Sent back to Anna. Anna cannot read your note yet, so tell them yourself what to change.';
+    const line = 'Sent back to Anna. They cannot read your note yet, so tell them yourself what to change.';
     expect(stamp({ detail: line, noteUnreadable: true })).toBe(line);
   });
 });

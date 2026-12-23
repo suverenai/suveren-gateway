@@ -153,7 +153,8 @@ export const P = liveTexts({
   cardChecking: 'Checking this request...', // DRAFT
   cardFirstCheck: 'This phone has not checked your team before. It trusts what the server shows now.',
   // Ask for changes went through, but this phone seals the note only for the decider's own computers: {name} (whose AI asked) cannot read it.
-  noteNotReadable: (name: string): string => `Sent back to ${name}. ${name} cannot read your note yet, so tell them yourself what to change.`, // approved 2026-12-23 (owner's sentence; she/her replaced by the name and "them": pronouns are not known)
+  noteNotReadable: (name: string): string => `Sent back to ${name}. They cannot read your note yet, so tell them yourself what to change.`, // approved 2026-12-23
+  noteNotReadableNoName: 'Sent back. The person who asked cannot read your note yet, so tell them yourself what to change.', // approved 2026-12-23
   cardFromColleague: (name: string) => `From ${name}. Checked on this phone: ${name} is on your team and you may decide this.`,
   cardBlockedTitle: 'You cannot decide this request here', // DRAFT
   cardBlockedNothing: 'Nothing was decided.', // DRAFT

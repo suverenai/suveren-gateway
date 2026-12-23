@@ -51,9 +51,11 @@ export function unreadableNoteLine(
   const names = new Set<string>();
   for (const id of unreadableFor ?? []) {
     if (!id || id === o.selfUserId || approversOnly.has(id)) continue;
-    names.add(o.nameOf(id));
+    // A name the gateway could not give (it hands the id back) is never shown: the line without a name stands.
+    const name = o.nameOf(id);
+    names.add(!name || name === id ? '' : name);
   }
-  return names.size === 0 ? undefined : [...names].map((n) => S8.noteNotReadable(n)).join(' ');
+  return names.size === 0 ? undefined : [...names].map((n) => (n ? S8.noteNotReadable(n) : S8.noteNotReadableNoName)).join(' ');
 }
 
 /** The id a response's `receipt` object carries, when it has one. */

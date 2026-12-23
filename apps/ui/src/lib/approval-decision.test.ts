@@ -25,7 +25,8 @@ import type { Proposal } from './sp-client';
 
 const proposal = { id: 'p1', authorizationId: 'a1', createdBy: 'anna', pendingApprovers: ['me'], pendingDomains: ['owner'] } as unknown as Proposal;
 const nameOf = (id: string) => ({ anna: 'Anna', me: 'Me' }[id] ?? id);
-const LINE = 'Sent back to Anna. Anna cannot read your note yet, so tell them yourself what to change.';
+const NONAME = 'Sent back. The person who asked cannot read your note yet, so tell them yourself what to change.';
+const LINE = 'Sent back to Anna. They cannot read your note yet, so tell them yourself what to change.';
 
 beforeEach(() => { calls.reject = []; calls.resolve = []; unreadable = []; });
 
@@ -44,6 +45,10 @@ describe.each([
     unreadable = ['anna'];
     expect(await run(nameOf)).toEqual({ detail: LINE, noteUnreadable: true });
     expect(sent()).toBe(1);
+  });
+  it('proposer unreadable and no name known (the map hands the id back): the line without a name, never the id', async () => {
+    unreadable = ['anna'];
+    expect(await run((id) => id)).toEqual({ detail: NONAME, noteUnreadable: true });
   });
   it('same person (Personal): the own id in the unreadable list is not named, the old text stands', async () => {
     unreadable = ['me'];

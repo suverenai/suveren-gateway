@@ -49,10 +49,10 @@ describe('the line after "Ask for changes" when the AI is somebody else\'s (appr
   });
   it('proposer is a colleague: the approved line with the name from the signed member list, no pronoun', () => {
     const r = noteNotReadableResult({ createdBy: 'anna' }, 'me', 'Anna Example');
-    expect(r).toEqual({ detail: 'Sent back to Anna Example. Anna Example cannot read your note yet, so tell them yourself what to change.', noteUnreadable: true });
+    expect(r).toEqual({ detail: 'Sent back to Anna Example. They cannot read your note yet, so tell them yourself what to change.', noteUnreadable: true });
     expect(r!.detail).not.toMatch(/\b(she|he|her|his|hers)\b/i);
   });
-  it('no verified name: no line is made up', () => {
-    expect(noteNotReadableResult({ createdBy: 'anna' }, 'me', undefined)).toBeUndefined();
+  it('no verified name: the approved line without a name, none is made up', () => {
+    expect(noteNotReadableResult({ createdBy: 'anna' }, 'me', undefined)).toEqual({ detail: 'Sent back. The person who asked cannot read your note yet, so tell them yourself what to change.', noteUnreadable: true });
   });
 });

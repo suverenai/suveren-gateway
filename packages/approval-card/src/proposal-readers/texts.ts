@@ -21,8 +21,10 @@ export const S8 = {
   readerNoDevice: (name: string): string => `${name} has no device that can open this request yet.`,
   /** DRAFT: a computer or phone added after the request was made, before it got its key. */
   notYetOpenable: 'This device has not received the key to this request yet. Another of your devices will pass it on.',
-  /** Ask for changes went through, but the note could not be sealed for {name} (the person whose AI asked, or the mandate owner). No pronoun: the person's own are not known. */
-  noteNotReadable: (name: string): string => `Sent back to ${name}. ${name} cannot read your note yet, so tell them yourself what to change.`, // approved 2026-12-23 (owner's sentence; he/she replaced by the name and "them" because pronouns are not known)
+  /** Ask for changes went through, but the note could not be sealed for {name} (the person whose AI asked, or the mandate owner). No pronoun for a person: theirs are not known. */
+  noteNotReadable: (name: string): string => `Sent back to ${name}. They cannot read your note yet, so tell them yourself what to change.`, // approved 2026-12-23
+  /** The same, when no verified name is available. */
+  noteNotReadableNoName: 'Sent back. The person who asked cannot read your note yet, so tell them yourself what to change.', // approved 2026-12-23
   /** DRAFT: `context_unreadable`, `context_invalid`: the card is drawn with the arguments only. */
   contextMissing: 'The extra details for this card could not be opened. The request itself is shown in full.',
 } as const;

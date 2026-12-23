@@ -399,7 +399,7 @@ test('gateway card: ask for changes when the proposer cannot read the note shows
   await page.locator('[data-testid=change-note]').fill('Use the reply address instead.');
   await page.locator('[data-testid=btn-send-back]').click();
   const stamp = page.locator('[data-testid=decision-stamp]');
-  await expect(stamp).toContainText('Sent back to Anna Example. Anna Example cannot read your note yet, so tell them yourself what to change.');
+  await expect(stamp).toContainText('Sent back to Anna Example. They cannot read your note yet, so tell them yourself what to change.');
   if (SHOTS) await page.waitForTimeout(900); // the stamp fades in
   if (SHOTS) { mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: join(SHOTS, 'note-unreadable-gateway-390.png'), fullPage: true }); }
 });

@@ -130,7 +130,7 @@ describe('a refused decision on a proposal that was already decided (review 0.51
 describe('a note the person whose AI asked cannot read (approved 2026-12-23)', () => {
   const names: Record<string, string> = { anna: 'Anna', me: 'Me', boss: 'Ben' };
   const nameOf = (id: string) => names[id] ?? id;
-  const LINE = (n: string) => `Sent back to ${n}. ${n} cannot read your note yet, so tell them yourself what to change.`;
+  const LINE = (n: string) => `Sent back to ${n}. They cannot read your note yet, so tell them yourself what to change.`;
 
   it('proposer readable: nothing is unreadable, no line, the usual "sent" stamp stands', () => {
     expect(unreadableNoteLine([], { selfUserId: 'me', createdBy: 'anna', nameOf })).toBeUndefined();
@@ -145,6 +145,9 @@ describe('a note the person whose AI asked cannot read (approved 2026-12-23)', (
   });
   it('the mandate owner (a v0.8 DID label) is named the same way', () => {
     expect(unreadableNoteLine(['did:key:ben'], { selfUserId: 'me', createdBy: 'anna', nameOf: (id) => (id === 'did:key:ben' ? 'Ben' : id) })).toBe(LINE('Ben'));
+  });
+  it('no name known (the map hands the id back): the line without a name, never the id', () => {
+    expect(unreadableNoteLine(['anna'], { selfUserId: 'me', createdBy: 'anna', nameOf: (id) => id })).toBe('Sent back. The person who asked cannot read your note yet, so tell them yourself what to change.');
   });
   it('same person (Personal): the own id is never named, so the old text stays', () => {
     expect(unreadableNoteLine(['me'], { selfUserId: 'me', createdBy: 'me', nameOf })).toBeUndefined();
