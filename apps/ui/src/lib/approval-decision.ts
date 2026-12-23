@@ -49,7 +49,7 @@ export function friendlyApprovalError(err: unknown): string {
   const msg = err instanceof Error ? err.message : 'Approval failed';
   if (msg.includes('APPROVER_IS_PROPOSER')) return "You can't approve your own action. Ask another approver.";
   if (msg.includes('APPROVAL_IMPOSSIBLE')) {
-    return 'This action cannot be approved — there is no one else eligible to approve it. Ask a team admin to add another approver.';
+    return "Nobody who is still in the team can approve this. The team admin adds an approver in the team's settings."; // approved (owner, 2026-12-23)
   }
   return msg;
 }

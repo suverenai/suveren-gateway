@@ -224,6 +224,9 @@ export class TeamListChanges {
   private async post(s: Session, path: string, body: unknown, ok: number[] = [200, 201]): Promise<any> {
     const r = await this.join.call(s, 'POST', path, body);
     if (!ok.includes(r.status)) return refuse(asErrorCode(r.body) ?? 'list_refused', r.status === 409 ? 409 : 422);
+    // The list may have changed (a removal, a replacement, a hand-over): read it again now, so the next change builds on the new head and not on
+    // the one kept for up to 5 minutes (a second removal or an add right after a removal was refused with LIST_HEAD_MOVED).
+    await this.join.verifyAgain();
     return r.body;
   }
 

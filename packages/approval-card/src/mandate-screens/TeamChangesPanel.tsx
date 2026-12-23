@@ -21,6 +21,8 @@ export interface TeamChangesActions {
   handoverBuild(): void;
   handoverSign(): void;
   handoverWithdraw(): void;
+  /** Team approval S2: the admin picks a colleague to remove. */
+  removeChoose?(did: string): void;
 }
 
 export interface TeamChangesPanelProps {
@@ -30,6 +32,8 @@ export interface TeamChangesPanelProps {
   /** Typed new-identity codes by user id, and the handover choice. */
   typed: Record<string, string>;
   chosen: string;
+  /** The colleague the admin picked to remove (team approval S2). */
+  removeChosen?: string;
   /** The sentence of the last answer, if any, and whether it was a success. */
   result: { text: string; ok: boolean } | null;
   /** Per person: the wrong-code sentence, when the last check did not match. */
@@ -111,6 +115,20 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
         </div>
       ))}
       {c.replace.map(o => <ReplaceRow key={o.userId} o={o} p={p} />)}
+      {c.candidates.length > 0 && (
+        <div className="card" data-testid="changes-remove-member">
+          <h4 className="card-title">{S13.changesRemoveTitle}</h4>
+          <p>{S13.changesRemoveIntro}</p>
+          <label className="form-label" htmlFor="changes-remove-choose">{S13.changesRemoveChoose}</label>
+          <select id="changes-remove-choose" data-testid="changes-remove-choose" className="form-input" value={p.removeChosen ?? ''} disabled={p.busy} onChange={e => a.removeChoose?.(e.target.value)}>
+            <option value="" />
+            {c.candidates.map(m => <option key={m.did} value={m.did}>{m.name}</option>)}
+          </select>
+          <button type="button" data-testid="changes-remove-member-button" className="btn btn-primary btn-full" disabled={p.busy || !p.removeChosen} onClick={() => a.remove(p.removeChosen!)}>
+            {p.busy ? S13.giveBusy : S13.changesRemoveButton(c.candidates.find(m => m.did === p.removeChosen)?.name ?? '')}
+          </button>
+        </div>
+      )}
       {c.resign && (
         <div className="card" data-testid="changes-resign">
           <p>{S13.changesResignIntro}</p>

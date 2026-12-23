@@ -8,6 +8,7 @@ import { TeamChangesHost } from '../components/device/TeamChangesHost';
 import { useDeviceChain } from '../lib/use-device-chain';
 import { ObTypeLine, ObFold, useFoldAccordion } from '@suveren/approval-card/components/ObjectCard';
 import { TEAM_INVITE, teamInviteCodeOf } from '../lib/team-invite';
+import { joinErrorText } from '@suveren/approval-card/mandate-screens';
 import { TEAM_ONLY_NO_TEAM, groupsView, hasPersonalWorkspace, offerLeave } from '../lib/team-only';
 import { EarlierRulesNotice } from '../components/EarlierRulesNotice';
 import { GROW_TEXT } from '../lib/grow-texts';
@@ -121,7 +122,14 @@ export function GroupsPage() {
     setLoading(true);
     setError('');
     try {
-      await spClient.leaveTeam(activeTeam.id);
+      // A team with a signed member list is left with the person's own signed leave; one without keeps the Authority Server's own leave.
+      let signed = false;
+      if (deviceChain) {
+        const r = await spClient.signedLeave(activeTeam.id);
+        if (r.ok) signed = true;
+        else if (r.code !== 'no_list') { setError(joinErrorText(r.code)); return; }
+      }
+      if (!signed) await spClient.leaveTeam(activeTeam.id);
       await refreshGroups();
       setSuccessMsg('You have left the team.');
       setGroupDetail(null);
@@ -237,6 +245,7 @@ export function GroupsPage() {
                   </label>
                   <input
                     id="leave-confirm-input"
+                    data-testid="leave-confirm-input"
                     className="form-input"
                     type="text"
                     value={confirmText}
@@ -246,7 +255,7 @@ export function GroupsPage() {
                   />
                 </div>
                 <div className="ob-btns is-inline is-tight">
-                  <button className="ob-btn" onClick={handleLeave} disabled={!confirmReady}>
+                  <button className="ob-btn" data-testid="leave-team-button" onClick={handleLeave} disabled={!confirmReady}>
                     {loading ? 'Leaving...' : 'Leave team'}
                   </button>
                 </div>
