@@ -47,6 +47,24 @@ describe('missingRecipients (G4)', () => {
     expect(missingRecipients(proposal)).toEqual(['owner', 'carol']);
   });
 
+  it('v0.8 envelope: readers wrapped by DID are not "missing" because the roster holds account ids', () => {
+    const proposal = {
+      content: { v: 1 as const, alg: 'x', ciphertext: 'ct', keys: { 'did:key:anna': { ct: 'a', enc: 'b' }, 'did:key:ben': { ct: 'a', enc: 'b' } }, readers: ['did:key:anna', 'did:key:ben'], unreadable: [], hash: 'sha256:x' },
+      createdBy: 'anna-id',
+      pendingApprovers: ['ben-id'],
+    };
+    expect(missingRecipients(proposal)).toEqual([]);
+  });
+
+  it('v0.8 envelope: names exactly the signed readers the gateway could not wrap', () => {
+    const proposal = {
+      content: { v: 1 as const, alg: 'x', ciphertext: 'ct', keys: { 'did:key:anna': { ct: 'a', enc: 'b' } }, readers: ['did:key:anna'], unreadable: ['did:key:ben'], hash: 'sha256:x' },
+      createdBy: 'anna-id',
+      pendingApprovers: ['ben-id'],
+    };
+    expect(missingRecipients(proposal)).toEqual(['did:key:ben']);
+  });
+
   it('dedupes when createdBy also appears in pendingApprovers', () => {
     const proposal = {
       content: { v: 1 as const, alg: 'x', ciphertext: 'ct', keys: {}, hash: 'sha256:x' },

@@ -399,6 +399,9 @@ export interface ProposalContentWire {
   ciphertext: string;
   keys: Record<string, { ct: string; enc: string }>;
   hash: string;
+  /** v0.8 envelope only: the readers (DIDs) the wraps are for, and the signed readers the gateway could NOT wrap for. */
+  readers?: string[];
+  unreadable?: string[];
 }
 
 /** PE1 — a sealed change-needed note (same shape, no `v`/`alg`/`hash` — see encrypt-proposal-note.ts). */

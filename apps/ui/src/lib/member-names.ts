@@ -10,6 +10,8 @@
 
 export interface MemberLike {
   id: string;
+  /** The person's DID, when the directory has one: a v0.8 proposal names its readers by DID. */
+  did?: string;
   name?: string;
   email?: string;
 }
@@ -31,6 +33,7 @@ export function buildMemberNameMap(
   for (const u of users) {
     const label = u.name && u.email ? `${u.name} (${u.email})` : (u.name || u.email || u.id);
     map.set(u.id, label);
+    if (u.did) map.set(u.did, label);
   }
   for (const m of groupMembers) {
     const id = m.userId ?? m.id;

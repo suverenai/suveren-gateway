@@ -7,6 +7,11 @@ describe('buildMemberNameMap', () => {
     expect(map.get('u1')).toBe('Maria (a@x.com)');
   });
 
+  it('also names a person by DID (v0.8 proposals name readers by DID)', () => {
+    const m = buildMemberNameMap([{ id: 'u1', did: 'did:key:a', name: 'Anna', email: 'a@x.test' }]);
+    expect(m.get('did:key:a')).toBe('Anna (a@x.test)');
+  });
+
   it('falls back to just name, then just email, then the id', () => {
     expect(buildMemberNameMap([{ id: 'u1', name: 'Maria' }]).get('u1')).toBe('Maria');
     expect(buildMemberNameMap([{ id: 'u1', email: 'a@x.com' }]).get('u1')).toBe('a@x.com');
