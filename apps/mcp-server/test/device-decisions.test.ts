@@ -243,13 +243,15 @@ async function world(o: {
   pinnedOwnHead?: { seq: number; hash: string };
   /** The Authority Server carries no grant for the mandate (it signed a mandate its owner's device never granted). */
   noGrant?: boolean;
+  /** The Authority Server's ticket carries no id (a malformed answer). */
+  ticketWithoutId?: boolean;
 } = {}): Promise<World> {
   const dir = mkdtempSync(join(tmpdir(), 'hap-devdec-'));
   const owner = await person('Owner computer', { check: true });
-  const as = await new FakeAs(body => makeSignedReceipt(kp, {
+  const as = await new FakeAs(body => { const t = makeSignedReceipt(kp, {
     id: `ticket-${randomUUID()}`, action: TOOL_NAME, actionType: 'send', executionContext: {}, authorizationId: AUTHZ,
     profileId: 'test-deploy@1', proposalId: body.proposalId, mandateId: MANDATE_ID, version: '0.8', ...(body.proposalContentHash ? { proposalContentHash: body.proposalContentHash } : {}), ...echoTicketRequest(body),
-  })).listen();
+  }); if (o.ticketWithoutId) delete (t as { id?: string }).id; return t; }).listen();
   toClose.push(() => as.close());
 
   // the control plane's REAL router for chain state and pins, over an in-memory vault
@@ -776,6 +778,26 @@ describe('above-cap proposals: the signed approvers, as many as the mandate says
     const said = (asked.content[0] as { text: string }).text;
     expect(said).toMatch(/did not run it/);
     expect(said).toMatch(/new attempt needs a new request/);
+    expect(said).not.toMatch(/EXECUTED|and executed/);
+    expect(said).toContain("Tell the person: the approver is no longer on the team's member list.");
+    expect(text).toContain("Tell the person: the approver is no longer on the team's member list.");
+    // the page's outcome (the journal's latest entry for it) says not_run
+    expect(w.state.executionJournal.findByProposal(w.proposal.id)).toMatchObject({ state: 'failed', outcome: 'not_run' });
+    expect(w.callTool).not.toHaveBeenCalled();
+  });
+
+  it('L1: a ticket with no id that the last guard discards still closes the proposal as not run (a later check never says executed)', async () => {
+    const a = await person('A');
+    const b = await person('B');
+    const w = await world({ deciders: [a, b], mandateExtra: { commitment_mode: 'review_above_cap' }, proposalExtra: { pendingApprovers: ['u-a', 'u-b'] }, ticketWithoutId: true });
+    setDecisions(w, [await w.decisionFor(a, a.dev), await w.decisionFor(b, b.dev)]);
+    w.listed.dids!.delete(b.did);
+    const r = await w.run();
+    expect(r.isError, r.text).toBe(true);
+    expect(r.text).toMatch(/not on the team member list/);
+    w.as.proposals.set(w.proposal.id, { ...w.as.proposals.get(w.proposal.id)!, status: 'executed' });
+    const said = ((await checkPendingCommitmentsHandler(w.state)({ proposal_id: w.proposal.id })).content[0] as { text: string }).text;
+    expect(said).toMatch(/did not run it/);
     expect(said).not.toMatch(/EXECUTED|and executed/);
     expect(w.callTool).not.toHaveBeenCalled();
   });

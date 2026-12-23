@@ -120,7 +120,13 @@ export function exceedsSignedCaps(facts: Pick<SignedMandateFacts, 'aboveCapCaps'
  * gateway alone: the Authority Server may well see the call as within its cap and would issue, and COUNT, a ticket for an action
  * that then goes to approval and is counted again when it runs. Such a call must not ask for a ticket.
  */
-export function readSignedCaps(facts: Pick<SignedMandateFacts, 'aboveCapCaps' | 'deciders'>, executionContext: Record<string, unknown> | undefined, profile: AgentProfile | undefined): { above: boolean; asCanSee: boolean } {
+export function readSignedCaps(
+  facts: Pick<SignedMandateFacts, 'aboveCapCaps' | 'deciders'>,
+  executionContext: Record<string, unknown> | undefined,
+  profile: AgentProfile | undefined,
+  /** What the Authority Server also reads: the mandate's own bounds and the action type. Without them nothing is shared. */
+  as?: { bounds?: Record<string, unknown>; actionType?: string },
+): { above: boolean; asCanSee: boolean } {
   if (!facts.aboveCapCaps) return { above: false, asCanSee: true };
   if (!profile || !executionContext) return { above: facts.deciders.length > 0, asCanSee: false };
   // hap-core's capsExceeded skips a cap whose name the local profile has no per-transaction bound for; a cap that cannot be read is not a cap
@@ -129,7 +135,21 @@ export function readSignedCaps(facts: Pick<SignedMandateFacts, 'aboveCapCaps' | 
     const bt = profile.boundsSchema?.fields?.[name]?.boundType;
     if (!bt || bt.kind !== 'per_transaction' || typeof (facts.aboveCapCaps as Record<string, unknown>)[name] !== 'number') return { above: true, asCanSee: false };
   }
-  try { return { above: capsExceeded(executionContext, { above_cap_caps: facts.aboveCapCaps }, profile).length > 0, asCanSee: true }; } catch { return { above: true, asCanSee: false }; }
+  // The Authority Server reads a per-transaction cap the same way ONLY where all of this holds, else it may see the call as within its cap
+  // and count a ticket for an action that goes to approval (hap-core treats a missing value as above the cap for any version, the
+  // Authority Server only for v0.8; it skips a cap whose field the mandate and the team set no limit for, and a bound the action type is
+  // not governed by; it reads a value that is not a number as no value): the value is a number the call carries, the mandate sets a
+  // bound of that name, and the bound governs this action type.
+  let shared = !!as?.bounds;
+  if (shared) {
+    for (const name of Object.keys(facts.aboveCapCaps)) {
+      const def = profile.boundsSchema?.fields?.[name] as { boundType?: { of?: string }; appliesTo?: unknown } | undefined;
+      const v = executionContext[def?.boundType?.of ?? ''];
+      const applies = def?.appliesTo === undefined || (Array.isArray(def.appliesTo) && !!as?.actionType && def.appliesTo.includes(as.actionType));
+      if (typeof v !== 'number' || !Number.isFinite(v) || !(name in (as!.bounds as object)) || !applies) { shared = false; break; }
+    }
+  }
+  try { return { above: capsExceeded(executionContext, { above_cap_caps: facts.aboveCapCaps }, profile).length > 0, asCanSee: shared }; } catch { return { above: true, asCanSee: false }; }
 }
 
 /** Grant-gate refusals that last: the mandate was revoked, or an older grant version was served. A within-cap call does not ask for a ticket on the cached mandate then. */
@@ -150,6 +170,9 @@ export async function directCallAboveCap(i: {
   executionContext: Record<string, unknown>;
   profile?: AgentProfile;
   grantGate: GrantGate;
+  /** The mandate's own bounds and the action type, which the Authority Server also reads (see readSignedCaps). */
+  bounds?: Record<string, unknown>;
+  actionType?: string;
   env?: NodeJS.ProcessEnv;
 }): Promise<{ ok: true; aboveCap: boolean; approvers?: string[]; asCanSee?: boolean } | { ok: false; code: string; text: string }> {
   if (!deviceKeysEnabled(i.env)) return { ok: true, aboveCap: false };
@@ -162,7 +185,7 @@ export async function directCallAboveCap(i: {
   const read = g.ok ? i.attestations.filter(a => g.granted.some(x => x.blob === a.blob)) : i.attestations;
   const facts = signedMandateFacts(read, i.mandateId);
   if (!facts) return { ok: false, code: 'mandate_unavailable', text: 'the signed mandate this call runs under is not available, so whether it is above its cap cannot be checked.' };
-  const r = readSignedCaps(facts, i.executionContext, i.profile);
+  const r = readSignedCaps(facts, i.executionContext, i.profile, { bounds: i.bounds, actionType: i.actionType });
   return { ok: true, aboveCap: r.above, ...(r.above ? { approvers: facts.deciders, asCanSee: r.asCanSee } : {}) };
 }
 

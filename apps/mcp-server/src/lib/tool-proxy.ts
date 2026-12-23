@@ -2361,6 +2361,7 @@ function createGatedToolHandlerInner(
           const above = await directCallAboveCap({
             authorizationId: authzId, attestations: auth.attestations, mandateId: auth.mandateId, executionContext: wireExecCtx,
             profile: getProfile(auth.profileId) as never, grantGate: directPathGate(state),
+            bounds: (auth.bounds ?? auth.frame) as Record<string, unknown> | undefined, actionType,
           });
           if (!above.ok) {
             return { content: [{ type: 'text', text: `Blocked: whether this call is above the cap of its mandate could not be settled here (${above.code}): ${above.text} Nothing ran.` }], isError: true };

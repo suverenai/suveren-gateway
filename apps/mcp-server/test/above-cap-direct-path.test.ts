@@ -168,15 +168,29 @@ describe('the direct path: above the signed cap, an Authority Server that would 
 });
 
 describe('readSignedCaps: which readings the Authority Server shares', () => {
-  const profile = { boundsSchema: { fields: { amount_max: { boundType: { kind: 'per_transaction' } }, send_daily_max: { boundType: { kind: 'cumulative_count' } } } } } as never;
+  const profile = { boundsSchema: { fields: { amount_max: { boundType: { kind: 'per_transaction', of: 'amount' } }, send_daily_max: { boundType: { kind: 'cumulative_count' } } } } } as never;
   const facts = (caps: Record<string, number>) => ({ aboveCapCaps: caps, deciders: ['did:key:zB'] });
-  it('a per-transaction cap, readable: shared (the Authority Server refuses it itself, counting nothing)', () => {
-    expect(readSignedCaps(facts({ amount_max: 10 }), { amount: 20 }, profile)).toEqual({ above: true, asCanSee: true });
+  const as = { bounds: { amount_max: 100 }, actionType: 'charge' };
+  it('a per-transaction cap, readable: shared only where the Authority Server reads it the same way', () => {
+    expect(readSignedCaps(facts({ amount_max: 10 }), { amount: 20 }, profile, as)).toEqual({ above: true, asCanSee: true });
+  });
+  it('M3: readings the Authority Server may make differently are NOT shared (so no ticket is asked for and none is counted)', () => {
+    // no value on the call: hap-core says above the cap for any version, the Authority Server only for v0.8
+    expect(readSignedCaps(facts({ amount_max: 10 }), {}, profile, as)).toEqual({ above: true, asCanSee: false });
+    // a value that is not a number
+    expect(readSignedCaps(facts({ amount_max: 10 }), { amount: '20' }, profile, as)).toEqual({ above: true, asCanSee: false });
+    // the mandate sets no bound of that name: the Authority Server skips the cap
+    expect(readSignedCaps(facts({ amount_max: 10 }), { amount: 20 }, profile, { bounds: { other: 1 }, actionType: 'charge' })).toEqual({ above: true, asCanSee: false });
+    // a bound that does not govern this action type
+    const scoped = { boundsSchema: { fields: { amount_max: { appliesTo: ['refund'], boundType: { kind: 'per_transaction', of: 'amount' } } } } } as never;
+    expect(readSignedCaps(facts({ amount_max: 10 }), { amount: 20 }, scoped, as)).toEqual({ above: true, asCanSee: false });
+    // nothing known about the Authority Server's reading
+    expect(readSignedCaps(facts({ amount_max: 10 }), { amount: 20 }, profile)).toEqual({ above: true, asCanSee: false });
   });
   it('a cumulative cap, an unknown cap or no profile: above the cap by this gateway\'s stricter reading, not shared', () => {
     expect(readSignedCaps(facts({ send_daily_max: 5 }), { amount: 1 }, profile)).toEqual({ above: true, asCanSee: false });
     expect(readSignedCaps(facts({ nope: 5 }), { amount: 1 }, profile)).toEqual({ above: true, asCanSee: false });
-    expect(readSignedCaps(facts({ amount_max: 10 }), { amount: 1 }, undefined)).toEqual({ above: true, asCanSee: false });
+    expect(readSignedCaps(facts({ amount_max: 10 }), { amount: 1 }, undefined, as)).toEqual({ above: true, asCanSee: false });
   });
   it('no signed caps: not above, nothing to share', () => {
     expect(readSignedCaps({ aboveCapCaps: undefined, deciders: [] }, {}, profile)).toEqual({ above: false, asCanSee: true });

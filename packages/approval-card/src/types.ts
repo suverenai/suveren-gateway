@@ -155,7 +155,7 @@ export type PreviewResponse = (
 /** `GET /proposal-status/:id/outcome` — the local execution journal's latest entry. */
 export interface OutcomeResponse {
   state: 'none' | 'intent' | 'done' | 'failed';
-  outcome?: 'refused' | 'changed';
+  outcome?: 'refused' | 'changed' | 'not_run';
   detail?: string;
   at?: number;
 }

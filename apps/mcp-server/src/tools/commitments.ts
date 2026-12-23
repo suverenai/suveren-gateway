@@ -56,6 +56,9 @@ import { getManifest } from '../lib/manifest-loader';
  * chaining on `state.executionResults` keeps every existing test fixture
  * (partial `SharedState` mocks) working unchanged.
  */
+/** Said to the AI when this gateway's last guard refused to run an approved action (the one cause of `not_run`: the approver is not on the verified team list). */
+const NOT_RUN_TELL = "Tell the person: the approver is no longer on the team's member list."; // approved 2026-12-23
+
 function recordExecutionOutcome(
   state: SharedState,
   proposalId: string,
@@ -501,12 +504,16 @@ export async function executeCommitted(
   // row is begun under the ticket id and completed as failed with this text (as the ticket-verify failure below does). A later check
   // then says approved, nothing ran, a new request is needed; never "already executed".
   if (lastGuard) {
-    if (receiptId) {
-      const guardRow = state.executionJournal.begin({ ticketId: receiptId, requestKey: proposal.id, proposalId: proposal.id, tool: proposal.tool, argsHash: hashToolArgs(toolArgs) });
-      if (guardRow.ok) state.executionJournal.complete(receiptId, 'failed', 'not_run', lastGuard.text);
-    }
+    // Closed under the ticket's id; a ticket without one is closed under a key of the proposal's, so a later check never hears "executed".
+    const guardTicket = receiptId ?? `not_run:${proposal.id}`;
+    const guardRow = state.executionJournal.begin({ ticketId: guardTicket, requestKey: proposal.id, proposalId: proposal.id, tool: proposal.tool, argsHash: hashToolArgs(toolArgs) });
+    if (guardRow.ok) state.executionJournal.complete(guardTicket, 'failed', 'not_run', lastGuard.text);
+    const told = `${NOT_RUN_TELL} The action was not executed. A new request is needed.`;
+    recordExecutionOutcome(state, proposal.id, guardTicket, false, told);
+    logExecutionOutcome(proposal.id, false, 'approver not on the verified team list');
+    void notifyControlPlane('execution-failed');
     return {
-      text: `Proposal ${proposal.id}: blocked — ${lastGuard.text} The action was not executed. A new request is needed.`,
+      text: `Proposal ${proposal.id}: blocked — ${lastGuard.text} The action was not executed. A new request is needed. ${NOT_RUN_TELL}`, // approved 2026-12-23
       isError: true,
     };
   }
@@ -891,7 +898,7 @@ function localOutcomeOfExecuted(proposal: SPProposal, state: SharedState): { tex
         // this gateway's own last guard refused to use a ticket the Authority Server issued: nothing ran, and it is closed
         : entry.outcome === 'not_run'
         ? `Proposal ${proposal.id} was approved, but this gateway did not run it — nothing ran in ${integration}. ` +
-          `A new attempt needs a new request and approval.${reasonSuffix}`
+          `A new attempt needs a new request and approval. ${NOT_RUN_TELL}` // approved 2026-12-23
         : entry.outcome === 'refused'
         ? `Proposal ${proposal.id} was approved, but ${integration} answered with an error. Whether the action ran is unknown. ` +
           `Before asking again, check with a read in ${integration} whether it happened. A new attempt needs a new request and a new approval.${reasonSuffix}`
