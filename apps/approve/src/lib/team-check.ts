@@ -197,7 +197,9 @@ export async function verifyTeam(d: TeamDeps, teamId: string, owner: Watched): P
       }
       if (anchor.admin_did === null) throw new TeamFailure('team_anchor_missing');
       const history = await readHistory(dk, teamId, (from) => fetchWindow(d, teamId, from));
-      w = await verifyAsMember(walkEnv, history, anchor.admin_did, pin);
+      // A NEWER anchor than the one the pinned list was accepted under: this person decided again, and the walk may start at the anchored
+      // admin's latest run above the pin. Otherwise it starts at that admin's first run (a former admin never takes the team back alone).
+      w = await verifyAsMember(walkEnv, history, anchor.admin_did, pin, { anchorNewer: !!pins?.anchor && anchor.version > pins.anchor.version });
       anchorPin = { version: anchor.version, hash: await anchorHash(anchor) };
     } else if (head.data.admin_did === d.ownDid) {
       const history = await readHistory(dk, teamId, (from) => fetchWindow(d, teamId, from));
