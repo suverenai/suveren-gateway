@@ -197,7 +197,7 @@ describe('what the Authority Server sent is relabelled from this gateway\'s own 
     expect(approvalNextStep(own)).toBe('The person sets up device keys on this computer.');
     const odd: ApprovalFacts = { ...READY, ready: false, colleagues: [{ ready: false, why: 'chain_problem' }, { ready: false, why: 'unresolved' }] };
     expect(approvalLine(odd)).toContain('could not be verified');
-    expect(approvalLine(odd)).toContain('named an approver it cannot account for');
+    expect(approvalLine(odd)).toContain('named an approver this gateway cannot verify');
     expect(approvalNextStep(odd)).toContain('checks the team\'s approvers and limits');
   });
 
@@ -257,7 +257,7 @@ describe('a proposal waiting for several colleagues (check-pending-commitments)'
 
   it('two needed: how many are needed, how many so far, how many more — counts, never the account ids', async () => {
     const t = await ask(2);
-    expect(t).toContain('Needs 2 different colleagues to approve; 1 so far, 1 more from any of 2 colleagues (the person who asked never counts)');
+    expect(t).toContain('1 of 2 approvals done. One more colleague must approve; any of 2 colleagues can. The person who asked cannot.');
     expect(t).toContain('Approved by: 1 colleague');
     expect(t).not.toMatch(/u_[bcd]/);
     expect(t).toMatch(/do not re-submit/i);
@@ -265,17 +265,17 @@ describe('a proposal waiting for several colleagues (check-pending-commitments)'
 
   it('only the mandate the proposal was submitted under counts, not another or the newest', async () => {
     const t = await ask(2, { extra: [{ blob: blob(5, 'mandate-other') }] });
-    expect(t).toContain('Needs 2 different');
+    expect(t).toContain('1 of 2 approvals done');
     expect(await ask(2, { submittedUnder: 'mandate-other' })).toContain('Still waiting on 2 colleagues');
     expect(await ask(2, { submittedUnder: null })).toContain('Still waiting on 2 colleagues');
   });
 
-  it('one needed, a count that is not an integer of at least 1, or the mandate not known here: counts only, no "Needs"', async () => {
-    for (const n of [1, 0, 1.5, undefined]) {   // 1: said as "1 approval from any of N"; the rest: not known
+  it('one needed, a count that is not an integer of at least 1, or the mandate not known here: counts only, no counts of approvals done', async () => {
+    for (const n of [1, 0, 1.5, undefined]) {   // 1: said as "1 approval is needed; any of N can give it"; the rest: not known
       const t = await ask(n as number | undefined);
-      if (n === 1) expect(t).toContain('Needs 1 approval from any of 2 colleagues');
+      if (n === 1) expect(t).toContain('1 approval is needed; any of 2 colleagues can give it. The person who asked cannot.');
       else expect(t).toContain('Still waiting on 2 colleagues');
-      expect(t).not.toContain('Needs 2');
+      expect(t).not.toContain('approvals done');
       expect(t).not.toMatch(/u_[bcd]/);
     }
   });

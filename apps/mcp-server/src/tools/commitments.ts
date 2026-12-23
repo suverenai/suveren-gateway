@@ -1106,11 +1106,14 @@ export function checkPendingCommitmentsHandler(
         if ((match.pendingApprovers?.length ?? 0) > 0) {
           const needed = await signedApprovalsNeeded(state, match);
           const approved = done.length;
+          const w = `${waitingOn.length} colleague${waitingOn.length === 1 ? '' : 's'}`;
+          const rest = Math.max(0, (needed ?? 0) - approved);
+          // Approved 2026-12-23 (owner, option B): the counts and who cannot, no account ids.
           const more = needed !== undefined && needed > 1
-            ? `Needs ${needed} different colleagues to approve; ${approved} so far, ${Math.max(0, needed - approved)} more from any of ${waitingOn.length} colleague${waitingOn.length === 1 ? '' : 's'} (the person who asked never counts)`
+            ? `${approved} of ${needed} approvals done. ${rest === 1 ? 'One more colleague' : `${rest} more colleagues`} must approve; any of ${w} can. The person who asked cannot.`
             : needed === 1
-              ? `Needs 1 approval from any of ${waitingOn.length} colleague${waitingOn.length === 1 ? '' : 's'} (the person who asked never counts)`
-              : `Still waiting on ${waitingOn.length} colleague${waitingOn.length === 1 ? '' : 's'}`;
+              ? `1 approval is needed; any of ${w} can give it. The person who asked cannot.`
+              : `Still waiting on ${w}`;
           return {
             content: [{
               type: 'text' as const,

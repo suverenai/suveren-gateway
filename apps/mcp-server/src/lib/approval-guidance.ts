@@ -8,7 +8,7 @@
  * The facts come from the control plane (control-plane lib/approval-facts.ts); this file only words them. No profile, field or
  * person is named here: labels, limits and names are the team's and the profile's own.
  *
- * DRAFT (all wordings below): to be signed off by the owner. The options are in temp/team-approval-guide-proposal.md.
+ * All wordings below are approved by the owner (2026-12-23).
  */
 
 // ─── What the control plane sends (the wire) ────────────────────────────────
@@ -145,7 +145,7 @@ function problems(f: ApprovalFacts): string {
   if (chain.length > 0) parts.push(`the device keys of ${who(chain)} could not be verified`);
   if (notListed.length > 0) parts.push(`${who(notListed)} ${notListed.length === 1 ? 'is' : 'are'} not on the team's member list`);
   if (unavailable.length > 0) parts.push(`the team's member list could not be checked, so ${who(unavailable)} cannot take part yet`);
-  if (unresolved.length > 0) parts.push('the Authority Server named an approver it cannot account for');
+  if (unresolved.length > 0) parts.push('the Authority Server named an approver this gateway cannot verify');
   if (f.limitsUnreadable) parts.push('a team limit could not be read');
   if (f.limits.length > 0 && f.colleagues.length < f.approvals) parts.push(`the team names ${people(f.colleagues.length)} to approve but needs ${f.approvals}`);
   return parts.join('; ');

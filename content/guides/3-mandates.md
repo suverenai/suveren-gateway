@@ -21,8 +21,7 @@ Apply this to whatever systems are connected: the header above lists each system
 - **Limits come from the interview:** amounts, discounts, daily counts, allowed recipients. Do not invent them; ask.
 - **Intent:** write why, goal and watch-outs in the person's words, in the language the team uses. It is signed with the mandate and the working AI follows it.
 - **Teams:** in a team, the person must be an approver for the profile. `create_mandate` refuses at once if not; tell the person who can fix it (a team admin).
-<!-- DRAFT: wording not signed off yet; options in temp/team-approval-guide-proposal.md -->
-- **Colleague approval:** in a team, who approves above a limit, how many, and above what is the team's setting, never yours: `list-authorizations(domain)` shows it and whether they can approve now. Never name or promise an approver. If a colleague cannot take part yet, no mandate for that area can be given until the one step it names; if the team names too few colleagues, propose up to the limit. `create_mandate` refuses what cannot be given, at once.
+- **Colleague approval:** the team sets who approves above a limit and how many; never name or promise an approver. Ask `list-authorizations(domain)` first: it says whether they can approve now, what you may propose and the one next step. `create_mandate` refuses what cannot be given.
 - **Workspace:** a mandate always goes to the person's current workspace — Personal, or their one team. There is no `team` argument; you cannot choose a different one.
 - **Reporting:** never propose a `reporting` mandate for the working AI during a run (see **risks**).
 
