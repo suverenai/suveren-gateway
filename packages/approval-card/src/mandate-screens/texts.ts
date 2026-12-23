@@ -301,7 +301,7 @@ const S13_BASE = liveTexts({
   changesGoneIntro: (name: string): string => `${name} is no longer in the team. Your members still trust them until you sign a new list.`,
   changesRemoveButton: (name: string): string => `Remove ${name} with Touch ID`,
   changesRemoveDone: (name: string): string => `${name} is removed. Your members no longer trust them.`,
-  // Team approval S2: the admin removes someone who is still in the team, and a member leaves by themselves. ALL DRAFT (options in the pull request).
+  // Team approval S2: the admin removes someone who is still in the team, and a member leaves by themselves. All approved (owner, 2026-12-23).
   changesRemoveTitle: 'Remove a colleague', // approved (owner, 2026-12-23)
   changesRemoveIntro: 'From now on they cannot approve actions for this team. Their own mandates in the team stop. This needs your confirmation.', // approved (owner, 2026-12-23)
   changesRemoveChoose: 'Colleague', // approved (owner, 2026-12-23)
