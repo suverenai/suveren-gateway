@@ -264,6 +264,7 @@ const S13_BASE = liveTexts({
   // macOS puts "<program> is trying to" before the helper's reason (Reason.swift startList, check-object-rules.ts); change them together.
   listStartTouchNote: 'Your device asks for your touch. Its window says it is trying to start the member list of your team.',
   listStartPasswordNote: 'Type your unlock password to start the member list of your team.',
+  listStartPasswordButton: 'Sign the team list with your unlock password', // approved 2026-12-23 (password computers)
   // P1 (approved 2026-12-23, option A): the admin needs a second device that can sign before the member list is started.
   listNeedDevice: "Before you start the member list, add a second device: your phone, or another computer. If you have only one and lose it, nobody can sign for your team any more.", // approved 2026-12-23
   // The member list EXISTS and only one device of the admin can sign (approved 2026-12-23).

@@ -170,11 +170,11 @@ func TestMemberListChange(t *testing.T) {
 	before := list(2, "sha256:"+strings.Repeat("0", 64), a, []map[string]any{anna, maria}, nil)
 	hash := digestOf(before)
 	ok := map[string][]byte{
-		`remove "Maria Huber" from the team, code 4721 8830 1169 2284`:       list(3, hash, a, []map[string]any{anna}, nil),
+		`remove "Maria Huber" from your team (code 4721 8830 1169 2284)`:       list(3, hash, a, []map[string]any{anna}, nil),
 		`new identity for "Maria Huber", code 1111 2222 3333 4444 5555 6666`: list(3, hash, a, []map[string]any{anna, newo}, nil),
 		"sign the team list again":                                           list(3, hash, a, []map[string]any{anna, maria}, nil),
 		`hand the team over to "Maria Huber"`:                                list(3, hash, m, []map[string]any{anna, maria}, map[string]any{"admin_did": a, "key_id": "ka", "chain_seq": 1, "chain_head": "x"}),
-		`add "Maria Huber" to the team, code 1111 2222 3333 4444 5555 6666`:  list(3, hash, a, []map[string]any{anna, maria, newo}, nil),
+		`add "Maria Huber" to your team (code 1111 2222 3333 4444 5555 6666)`:  list(3, hash, a, []map[string]any{anna, maria, newo}, nil),
 	}
 	for want, obj := range ok {
 		got, err := ReasonForObject(obj, nil, before)

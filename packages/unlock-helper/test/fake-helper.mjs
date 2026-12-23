@@ -96,7 +96,7 @@ export function reasonFor(bytes, focus, previous) {
     if (!plain(o.area) || !plain(o.action)) throw err('bad_request', 'approval names are not plain.');
     text = `approve one ${quoted(o.action)} action in ${quoted(o.area)}`;
   } else if (o.typ === 'suveren-team-anchor' && Object.keys(o).sort().join(',') === ANCHOR_MEMBERS) {
-    text = o.admin_did === null ? 'stop trusting the admin of a team' : 'trust the admin of the team you asked to join';
+    text = o.admin_did === null ? 'stop trusting the admin of a team' : "confirm your team's admin";
   } else if (o.typ === 'suveren-team-members' && Object.keys(o).sort().join(',') === LIST_MEMBERS) {
     if (previous !== undefined) return finish(memberListChange(bytes, o, previous, focus));
     if (o.version !== 1 || o.prev !== null) throw err('bad_request', 'a member list after version 1 needs `previous`.');
@@ -144,10 +144,10 @@ function memberListChange(bytes, o, previous, focus) {
   if (hasHandover) throw err('bad_request', 'a list with the same admin carries no hand-over.');
   if (typeof focus === 'string' && added.length && !added.some(m => m.did === focus)) throw err('bad_request', 'focus is not the added member.');
   if (added.length === 0 && removed.length === 0) return 'sign the team list again';
-  if (added.length === 1 && removed.length === 0) return `add ${quoted(added[0].name)} to the team, code ${added[0].code}`;
+  if (added.length === 1 && removed.length === 0) return `add ${quoted(added[0].name)} to your team (code ${added[0].code})`;
   if (added.length === 0 && removed.length === 1) {
     if (removed[0].did === p.admin_did) throw err('bad_request', 'the admin cannot be removed.');
-    return `remove ${quoted(removed[0].name)} from the team, code ${removed[0].code.split(' ').slice(0, 4).join(' ')}`;
+    return `remove ${quoted(removed[0].name)} from your team (code ${removed[0].code.split(' ').slice(0, 4).join(' ')})`;
   }
   if (added.length === 1 && removed.length === 1) {
     if (removed[0].did === p.admin_did) throw err('bad_request', 'the admin cannot be replaced.');

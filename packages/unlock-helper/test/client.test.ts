@@ -119,7 +119,7 @@ describe('check key', () => {
       const c = await start();
       const k = await c.createCheckKey('user-presence');
       const o = anchor(DID_A);
-      expect((await c.signCheck({ keyBlob: k.keyBlob, digest: sha256Hash(o), object: o })).reason).toBe('trust the admin of the team you asked to join');
+      expect((await c.signCheck({ keyBlob: k.keyBlob, digest: sha256Hash(o), object: o })).reason).toBe("confirm your team's admin");
     });
     it('version 1 of a member list (the admin alone) is described as starting the list and names nobody (approved words)', async () => {
       const c = await start();
@@ -170,7 +170,7 @@ describe('check key', () => {
       return c.signCheck({ keyBlob: k.keyBlob, digest: sha256Hash(o), object: o, ...(previous ? { previous } : {}), ...extra });
     };
     it('removes one member', async () => {
-      expect((await sign(next(A, [ANNA, BOB]), prevList)).reason).toBe('remove "Maria Huber" from the team, code 4721 8830 1169 2284');
+      expect((await sign(next(A, [ANNA, BOB]), prevList)).reason).toBe('remove "Maria Huber" from your team (code 4721 8830 1169 2284)');
     });
     it('replaces one member by another, with the new one\'s code', async () => {
       expect((await sign(next(A, [ANNA, NEWO, BOB]), prevList)).reason).toBe('new identity for "Maria Huber", code 1111 2222 3333 4444 5555 6666');
@@ -183,7 +183,7 @@ describe('check key', () => {
       expect((await sign(next(M, [ANNA, MARIA, BOB], h), prevList)).reason).toBe('hand the team over to "Maria Huber"');
     });
     it('still adds one (with previous, the added member is found by the helper, no focus needed)', async () => {
-      expect((await sign(next(A, [ANNA, MARIA, BOB, NEWO]), prevList)).reason).toBe('add "Maria Huber" to the team, code 1111 2222 3333 4444 5555 6666');
+      expect((await sign(next(A, [ANNA, MARIA, BOB, NEWO]), prevList)).reason).toBe('add "Maria Huber" to your team (code 1111 2222 3333 4444 5555 6666)');
     });
     const refused = async (o: Buffer, previous: Buffer) => {
       const c = await start({ FAKE_TOUCH: 'never' });

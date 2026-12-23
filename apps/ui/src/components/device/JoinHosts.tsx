@@ -65,7 +65,7 @@ function ListStartCard({ teamId, api, onStarted, yourName, signingDevices }: { t
       )}
       {state.phase === 'error' && <p role="alert" data-testid="list-start-error" className="msg-error">{state.text}</p>}
       <button type="button" data-testid="list-start-sign" className="btn btn-primary btn-full" onClick={() => void start()} disabled={busy}>
-        {busy ? (byPassword ? S13.joinBusyPassword : S13.giveBusy) : S13.listStartButton}
+        {busy ? (byPassword ? S13.joinBusyPassword : S13.giveBusy) : (byPassword ? S13.listStartPasswordButton : S13.listStartButton)}
       </button>
       <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>{byPassword ? S13.listStartPasswordNote : S13.listStartTouchNote}</p>
     </div>

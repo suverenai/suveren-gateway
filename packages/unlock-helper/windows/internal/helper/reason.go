@@ -32,7 +32,7 @@ const (
 	reasonClearCheck    = "remove the check key of a device"
 	reasonRotateRoot    = "replace the recovery code"
 	reasonCancelReset   = "cancel the request for a new identity"
-	reasonTrustAdmin    = "trust the admin of the team you asked to join"
+	reasonTrustAdmin    = "confirm your team's admin"
 	reasonClearAnchor   = "stop trusting the admin of a team"
 	reasonResignList    = "sign the team list again"
 )
@@ -45,14 +45,14 @@ func reasonRemoveLogin(n string) string  { return "remove the login of " + quote
 func reasonHandOver(n string) string     { return "hand the team over to " + quoted(n) }
 // Approved 2026-12-23 (team approval S1): version 1 of a member list, the admin alone.
 const reasonStartList = "start the member list of your team"
-func reasonAddMember(n, c string) string { return "add " + quoted(n) + " to the team, code " + c }
+func reasonAddMember(n, c string) string { return "add " + quoted(n) + " to your team (code " + c + ")" }
 func reasonGrant(p string) string        { return "grant the mandate for " + quoted(p) }
 func reasonChange(p string) string       { return "change the mandate for " + quoted(p) }
 func reasonReplaceMember(n, c string) string {
 	return "new identity for " + quoted(n) + ", code " + c
 }
 func reasonRemoveMember(n, c string) string {
-	return "remove " + quoted(n) + " from the team, code " + firstGroups(c)
+	return "remove " + quoted(n) + " from your team (code " + firstGroups(c) + ")"
 }
 
 func firstGroups(code string) string {

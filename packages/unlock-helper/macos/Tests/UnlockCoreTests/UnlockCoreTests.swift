@@ -313,12 +313,12 @@ func sha256hex(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: 
     var hash: String { "sha256:" + sha256hex(before) }
 
     @Test func sayswhatIsSigned() throws {
-        #expect(try ReasonText.forObject(list(3, hash, a, [anna]), previous: before) == "remove \"Maria Huber\" from the team, code 4721 8830 1169 2284")
+        #expect(try ReasonText.forObject(list(3, hash, a, [anna]), previous: before) == "remove \"Maria Huber\" from your team (code 4721 8830 1169 2284)")
         #expect(try ReasonText.forObject(list(3, hash, a, [anna, newo]), previous: before) == "new identity for \"Maria Huber\", code 1111 2222 3333 4444 5555 6666")
         #expect(try ReasonText.forObject(list(3, hash, a, [anna, maria]), previous: before) == "sign the team list again")
         let h: [String: Any] = ["admin_did": a, "key_id": "ka", "chain_seq": 1, "chain_head": "x"]
         #expect(try ReasonText.forObject(list(3, hash, m, [anna, maria], handover: h), previous: before) == "hand the team over to \"Maria Huber\"")
-        #expect(try ReasonText.forObject(list(3, hash, a, [anna, maria, newo]), previous: before) == "add \"Maria Huber\" to the team, code 1111 2222 3333 4444 5555 6666")
+        #expect(try ReasonText.forObject(list(3, hash, a, [anna, maria, newo]), previous: before) == "add \"Maria Huber\" to your team (code 1111 2222 3333 4444 5555 6666)")
     }
 
     @Test func versionOneIsStartingTheList() {
