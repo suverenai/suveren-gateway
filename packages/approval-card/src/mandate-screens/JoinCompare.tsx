@@ -33,6 +33,8 @@ export interface JoinFacts {
   yourCode: string;
   /** Admin only: the member's anchor as the gateway verified it. `none` keeps the Add button off. */
   anchor?: 'none' | 'ok' | 'invalid';
+  /** The person is already in the team and is being put on the member list (no request to join behind it): other title, intro and result. */
+  existing?: boolean;
 }
 
 export interface JoinCompareProps {
@@ -54,7 +56,7 @@ export interface JoinCompareProps {
 export function JoinCompare({ role, facts, state, typed, onType, onCheck, onSign, byPassword }: JoinCompareProps) {
   const admin = role === 'admin';
   const other = admin ? facts.memberName : facts.adminName;
-  if (state.phase === 'done') return <p role="status" data-testid="join-result" className="msg-success">{admin ? S13.joinAdminDone(facts.memberName) : S13.joinMemberDone(facts.teamName, facts.adminName)}</p>;
+  if (state.phase === 'done') return <p role="status" data-testid="join-result" className="msg-success">{admin ? (facts.existing ? S13.joinExistingDone(facts.memberName) : S13.joinAdminDone(facts.memberName)) : (facts.existing ? S13.listMemberDone(facts.teamName) : S13.joinMemberDone(facts.teamName, facts.adminName))}</p>;
   if (state.phase === 'waiting') return <p role="status" data-testid="join-result">{S13.joinWaiting(facts.adminName)}</p>;
   if (state.phase === 'locked') {
     return (
@@ -70,8 +72,8 @@ export function JoinCompare({ role, facts, state, typed, onType, onCheck, onSign
   const canAdd = !admin || anchor === 'ok';
   return (
     <div className="card" data-testid="join-compare" style={{ maxWidth: 520 }}>
-      <h3 className="card-title">{admin ? S13.joinAdminTitle(facts.memberName, facts.teamName) : S13.joinMemberTitle(facts.adminName)}</h3>
-      <p>{admin ? S13.joinAdminIntro(facts.memberName) : S13.joinMemberIntro(facts.teamName, facts.adminName)}</p>
+      <h3 className="card-title">{admin ? (facts.existing ? S13.joinExistingTitle(facts.memberName) : S13.joinAdminTitle(facts.memberName, facts.teamName)) : (facts.existing ? S13.listMemberTitle(facts.adminName) : S13.joinMemberTitle(facts.adminName))}</h3>
+      <p>{admin ? (facts.existing ? S13.joinExistingIntro(facts.memberName) : S13.joinAdminIntro(facts.memberName)) : (facts.existing ? S13.listMemberIntro(facts.teamName, facts.adminName) : S13.joinMemberIntro(facts.teamName, facts.adminName))}</p>
       {admin && <p style={{ color: 'var(--text-secondary)' }}>{S13.joinNameNotChecked(facts.memberName)}</p>}
       <CodeBlock label={S13.joinYourCode} code={facts.yourCode} testid="join-code-own" />
       <p>{admin ? S13.joinAdminRead(facts.memberName) : S13.joinMemberRead(facts.teamName, facts.adminName)}</p>
@@ -123,8 +125,16 @@ export function joinErrorText(code: string, member?: string): string {
     case 'locked': case 'not_signed_in': return S13.joinErrLocked;
     case 'trust_unavailable': return S13.changesErrTrust;
     case 'no_replacement': case 'new_identity_missing': return S13.changesErrNoReplacement;
+    case 'list_exists': return S13.listErrExists;
+    case 'as_too_old': return S13.listErrAsTooOld;
+    case 'second_device_needed': return S13.listErrSecondDevice;
+    case 'name_changed': return S13.listErrNameChanged;
+    case 'remove_first': return S13.listErrRemoveFirst;
+    case 'not_admin': return S13.listErrNotAdmin;
     case 'not_compared': return S13.changesErrNotCompared;
     case 'anchor_required': case 'ANCHOR_REQUIRED': return S13.changesErrAnchor;
+    case 'not_a_member': return S13.changesErrNotMember;
+    case 'admin_cannot_leave': return S13.leaveErrAdmin;
     case 'handover_mismatch': case 'handover_invalid': return S13.changesErrMismatch;
     default: return S13.joinErrOther;
   }

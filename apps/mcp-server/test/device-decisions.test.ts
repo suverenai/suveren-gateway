@@ -13,6 +13,7 @@
  * proposal executed there.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { resetTeamListBackoff } from '../src/lib/device-decisions';
 import express from 'express';
 import { createServer, type Server, type IncomingMessage } from 'node:http';
 import { randomBytes, randomUUID, generateKeyPairSync, sign as cryptoSign, type KeyObject } from 'node:crypto';
@@ -21,7 +22,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as dk from '@hap/core/device-keys';
 import { ExecutionJournal, hashToolArgs } from '../src/lib/execution-journal';
-import { executeCommitted, installCommittedExecutor } from '../src/tools/commitments';
+import { executeCommitted, installCommittedExecutor, checkPendingCommitmentsHandler } from '../src/tools/commitments';
 import { CommittedExecutor } from '../src/lib/committed-executor';
 import { computeProposalContentHash } from '../src/lib/proposal-content';
 import { SPClient, type SPProposal } from '../src/lib/sp-client';
@@ -162,6 +163,8 @@ interface World {
   decisionFor: (who: Person, dev: { keyId: string; priv: Uint8Array }, over?: Partial<dk.Decision>) => Promise<{ decision: dk.Decision; sig: string }>;
   own: { state: 'none' | 'present' | 'unreadable' };
   cpHits: string[];
+  /** The DIDs on the member list this gateway has verified now (the control plane's `ownerKnown`). Remove one: that colleague no longer counts. `null`: no verified list (the control plane answers `unavailable`). */
+  listed: { dids: Set<string> | null; locked: boolean };
 }
 
 class FakeAs {
@@ -172,6 +175,8 @@ class FakeAs {
   grants = new Map<string, GrantRow[]>();
   tickets = 0;
   failDecisionsRead = false;
+  /** The Authority Server answers the ticket request with this refusal instead of issuing (server first: it decides before the gateway's last guard). */
+  refuseTicket: { status: number; body: unknown } | null = null;
   private server!: Server;
   url = '';
   constructor(private readonly issue: (body: Record<string, unknown>) => Record<string, unknown>) {}
@@ -213,6 +218,7 @@ class FakeAs {
     }
     if (req.method === 'POST' && url.pathname === '/api/as/ticket') {
       this.tickets++;
+      if (this.refuseTicket) return json(this.refuseTicket.status, this.refuseTicket.body);
       return json(200, { approved: true, ticket: this.issue(JSON.parse(raw) as Record<string, unknown>) });
     }
     return json(404, { error: 'not found' });
@@ -237,13 +243,15 @@ async function world(o: {
   pinnedOwnHead?: { seq: number; hash: string };
   /** The Authority Server carries no grant for the mandate (it signed a mandate its owner's device never granted). */
   noGrant?: boolean;
+  /** The Authority Server's ticket carries no id (a malformed answer). */
+  ticketWithoutId?: boolean;
 } = {}): Promise<World> {
   const dir = mkdtempSync(join(tmpdir(), 'hap-devdec-'));
   const owner = await person('Owner computer', { check: true });
-  const as = await new FakeAs(body => makeSignedReceipt(kp, {
+  const as = await new FakeAs(body => { const t = makeSignedReceipt(kp, {
     id: `ticket-${randomUUID()}`, action: TOOL_NAME, actionType: 'send', executionContext: {}, authorizationId: AUTHZ,
     profileId: 'test-deploy@1', proposalId: body.proposalId, mandateId: MANDATE_ID, version: '0.8', ...(body.proposalContentHash ? { proposalContentHash: body.proposalContentHash } : {}), ...echoTicketRequest(body),
-  })).listen();
+  }); if (o.ticketWithoutId) delete (t as { id?: string }).id; return t; }).listen();
   toClose.push(() => as.close());
 
   // the control plane's REAL router for chain state and pins, over an in-memory vault
@@ -259,6 +267,7 @@ async function world(o: {
   const own: World['own'] = { state: 'present' };
   store.create({ v: 1, rootDid: owner.did, keyId: owner.dev.keyId, head: o.pinnedOwnHead ?? ownHead, asUrl: as.url, label: 'Owner computer', setUpAt: now() });
   const cpHits: string[] = [];
+  const listed: World['listed'] = { dids: new Set((o.deciders ?? []).map(d => d.did)), locked: false };
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => { cpHits.push(`${req.method} ${req.path}`); next(); });
@@ -269,7 +278,7 @@ async function world(o: {
   const grantStore = new MandateGrantStore(vault as never);
   const pinStore = new DevicePinStore(vault as never, store);
   app.use('/internal', createInternalDeviceRouter(() => 'sekret', store, pinStore, {
-    store: grantStore, grants: { receipt: async (r: { mandateId: string; version: number }) => { receipts.push(r); return { sent: true }; }, ownerKnown: (d: string) => d === owner.did, verifyHeld: async () => ({}), pinChain: pinChainStub(as.chains, pinStore, owner.did) } as never,
+    store: grantStore, grants: { receipt: async (r: { mandateId: string; version: number }) => { receipts.push(r); return { sent: true }; }, ownerStandingFresh: async (d: string) => { if (d === owner.did) return { known: true, verified: true }; if (listed.locked) throw new Error('locked'); if (!listed.dids) return { known: false, verified: false }; return { known: listed.dids.has(d), verified: true }; }, verifyHeld: async () => ({}), pinChain: pinChainStub(as.chains, pinStore, owner.did) } as never,
   }));
   const cp: Server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   toClose.push(() => new Promise<void>(r => cp.close(() => r())));
@@ -336,7 +345,7 @@ async function world(o: {
   const setDecisions = (ds: Array<{ decision: dk.Decision; sig: string }>) => {
     as.proposals.set(proposal.id, { ...as.proposals.get(proposal.id)!, deviceDecisions: ds.map(d => ({ proposalId: proposal.id, userId: 'x', keyId: d.decision.key_id, deviceLabel: 'x', decision: d.decision, sig: d.sig, asChainSeq: 0, storedAt: 0 })) });
   };
-  const w: World = { as, cpUrl, dir, owner, state, callTool, proposal, sp, own, cpHits, decisionFor, run: (p) => executeCommitted(p ?? proposal, state, im) };
+  const w: World = { as, cpUrl, dir, owner, state, callTool, proposal, sp, own, cpHits, decisionFor, listed, run: (p) => executeCommitted(p ?? proposal, state, im) };
   (w as World & { setDecisions: typeof setDecisions }).setDecisions = setDecisions;
   return w;
 }
@@ -344,7 +353,7 @@ async function world(o: {
 const setDecisions = (w: World, ds: Array<{ decision: dk.Decision; sig: string }>) => (w as World & { setDecisions: (d: typeof ds) => void }).setDecisions(ds);
 const ticketCalls = (w: World) => w.as.requests.filter(r => r.method === 'POST' && r.path === '/api/as/ticket').length;
 
-beforeEach(() => { process.env.SUVEREN_DEVICE_KEYS = 'on'; });
+beforeEach(() => { process.env.SUVEREN_DEVICE_KEYS = 'on'; resetTeamListBackoff(); });
 afterEach(async () => {
   for (const c of toClose.splice(0).reverse()) await c();
   delete process.env.SUVEREN_DEVICE_KEYS;
@@ -371,6 +380,23 @@ async function expectRefused(w: World, reason: RegExp): Promise<string> {
   expect(r.text).toMatch(reason);
   expect(r.text).toMatch(/not executed/);
   expect(ticketCalls(w)).toBe(0);
+  expect(w.callTool).not.toHaveBeenCalled();
+  return r.text;
+}
+
+/**
+ * "Server first" (owner's decision 2026-12-23): a decision from someone who is not on the verified team list does not stop the ticket
+ * request; the Authority Server answers first. Where it would issue a ticket anyway (this fake is lax), the gateway's own check is the
+ * last guard: its reason is named, and nothing runs.
+ */
+async function expectRefusedByLastGuard(w: World, reason: RegExp): Promise<string> {
+  const before = ticketCalls(w);
+  const r = await w.run();
+  expect(r.isError, r.text).toBe(true);
+  expect(r.text).toMatch(/blocked/);
+  expect(r.text).toMatch(reason);
+  expect(r.text).toMatch(/not executed/);
+  expect(ticketCalls(w), 'the Authority Server was asked first').toBe(before + 1);
   expect(w.callTool).not.toHaveBeenCalled();
   return r.text;
 }
@@ -727,6 +753,113 @@ describe('above-cap proposals: the signed approvers, as many as the mandate says
     expect(r.isError, r.text).toBeUndefined();
     expect(w.callTool).toHaveBeenCalledOnce();
     expect(ticketCalls(w)).toBe(1);
+  });
+
+  it('P4: decision on file, THEN the colleague is removed from the member list, THEN the run: it does not count, however valid the decision and chain', async () => {
+    const a = await person('A');
+    const b = await person('B');
+    const w = await world({ deciders: [a, b], mandateExtra: { commitment_mode: 'review_above_cap' }, proposalExtra: { pendingApprovers: ['u-a', 'u-b'] } });
+    setDecisions(w, [await w.decisionFor(a, a.dev), await w.decisionFor(b, b.dev)]);
+    w.listed.dids!.delete(b.did); // the admin removed B: the list this gateway verified now no longer has them
+    // the Authority Server is asked first (here it would issue a ticket anyway): the gateway's own check is the last guard, nothing runs
+    const text = await expectRefusedByLastGuard(w, /approver is no longer on the team's member list/);
+    // the guard's own sentence is not in the answer to the AI; it stays in the journal
+    expect(w.state.executionJournal.findByProposal(w.proposal.id)?.detail).toMatch(/not on the team member list this gateway has verified now.*1 of 2/);
+    expect(text).toBe(`Proposal ${w.proposal.id}: blocked. The action was not executed. A new request is needed. Tell the person: the approver is no longer on the team's member list.`);
+    // The Authority Server marked the proposal executed when it issued the ticket and never reopens it: this gateway closes its own record
+    // for good, so putting the colleague back on the list does not run it (a ticket that was never used is not a licence), and a later
+    // check says approved, nothing ran, a new request is needed; never "already executed".
+    w.as.proposals.set(w.proposal.id, { ...w.as.proposals.get(w.proposal.id)!, status: 'executed' });
+    resetTeamListBackoff();
+    w.listed.dids!.add(b.did);
+    const again = await w.run({ ...w.proposal, status: 'committed' });
+    expect(again.isError, again.text).toBe(true);
+    expect(w.callTool).not.toHaveBeenCalled();
+    const asked = await checkPendingCommitmentsHandler(w.state)({ proposal_id: w.proposal.id });
+    const said = (asked.content[0] as { text: string }).text;
+    expect(said).toMatch(/did not run it/);
+    expect(said).toMatch(/new attempt needs a new request/);
+    expect(said).not.toMatch(/EXECUTED|and executed/);
+    expect(said).toContain("Tell the person: the approver is no longer on the team's member list.");
+    expect(text).toContain("Tell the person: the approver is no longer on the team's member list.");
+    // the page's outcome (the journal's latest entry for it) says not_run
+    expect(w.state.executionJournal.findByProposal(w.proposal.id)).toMatchObject({ state: 'failed', outcome: 'not_run' });
+    expect(w.callTool).not.toHaveBeenCalled();
+  });
+
+  it('L1: a ticket with no id that the last guard discards still closes the proposal as not run (a later check never says executed)', async () => {
+    const a = await person('A');
+    const b = await person('B');
+    const w = await world({ deciders: [a, b], mandateExtra: { commitment_mode: 'review_above_cap' }, proposalExtra: { pendingApprovers: ['u-a', 'u-b'] }, ticketWithoutId: true });
+    setDecisions(w, [await w.decisionFor(a, a.dev), await w.decisionFor(b, b.dev)]);
+    w.listed.dids!.delete(b.did);
+    const r = await w.run();
+    expect(r.isError, r.text).toBe(true);
+    expect(r.text).toMatch(/approver is no longer on the team's member list/);
+    w.as.proposals.set(w.proposal.id, { ...w.as.proposals.get(w.proposal.id)!, status: 'executed' });
+    const said = ((await checkPendingCommitmentsHandler(w.state)({ proposal_id: w.proposal.id })).content[0] as { text: string }).text;
+    expect(said).toMatch(/did not run it/);
+    expect(said).not.toMatch(/EXECUTED|and executed/);
+    expect(w.callTool).not.toHaveBeenCalled();
+  });
+
+  it('server first: the colleague was removed and the Authority Server refuses and closes the proposal: its sentence and the one next step reach the AI, nothing runs', async () => {
+    const a = await person('A');
+    const b = await person('B');
+    const w = await world({ deciders: [a, b], mandateExtra: { commitment_mode: 'review_above_cap' }, proposalExtra: { pendingApprovers: ['u-a', 'u-b'] } });
+    setDecisions(w, [await w.decisionFor(a, a.dev), await w.decisionFor(b, b.dev)]);
+    w.listed.dids!.delete(b.did);
+    const message = 'An approval on this action came from someone who is no longer in the team, so it no longer counts. Nothing ran.';
+    w.as.refuseTicket = { status: 409, body: { approved: false, errors: [{ code: 'APPROVAL_REQUIRED', message, field: 'approvers' }] } };
+    const r = await w.run();
+    expect(r.isError, r.text).toBe(true);
+    expect(ticketCalls(w)).toBe(1);
+    expect(r.text).toContain('the Authority Server refused its ticket');
+    expect(r.text).toContain('no longer in the team');
+    expect(r.text).toContain('Tell the person that an approver left the team; they decide who approves it now.');
+    expect(r.text).not.toMatch(/higher limit/);
+    expect(w.callTool).not.toHaveBeenCalled();
+  });
+
+  it('server first: only the team-list refusal waits for the Authority Server; any other refusal of the check still stops before the request', async () => {
+    const a = await person('A');
+    const w = await world({ deciders: [a], mandateExtra: { commitment_mode: 'review_above_cap' }, proposalExtra: { pendingApprovers: ['u-a'] } });
+    setDecisions(w, [await w.decisionFor(a, a.dev)]);
+    w.listed.dids = null; // no verified list at all: team_list_not_verified, not approver_not_on_team_list
+    await expectRefused(w, /no team member list it has verified now/);
+  });
+
+  it('P4: no team list this gateway has verified now (none, refused, older than 15 minutes): its own reason, not "not on the list"', async () => {
+    const a = await person('A');
+    const w = await world({ deciders: [a], mandateExtra: { commitment_mode: 'review_above_cap' }, proposalExtra: { pendingApprovers: ['u-a'] } });
+    setDecisions(w, [await w.decisionFor(a, a.dev)]);
+    w.listed.dids = null;
+    const text = await expectRefused(w, /no team member list it has verified now/);
+    expect(text).not.toMatch(/not on the team member list/);
+    // and a control plane that cannot answer at all (locked) is a third thing
+    resetTeamListBackoff();
+    w.listed.locked = true;
+    await expectRefused(w, /did not say whether an approver is on/);
+  });
+
+  it('P4: a proposal refused for its team list is not asked about again for a minute (the poll loop must not re-verify every few seconds)', async () => {
+    const a = await person('A');
+    const w = await world({ deciders: [a], mandateExtra: { commitment_mode: 'review_above_cap' }, proposalExtra: { pendingApprovers: ['u-a'] } });
+    setDecisions(w, [await w.decisionFor(a, a.dev)]);
+    w.listed.dids = new Set();
+    await expectRefusedByLastGuard(w, /approver is no longer on the team's member list/);
+    const asks = () => w.cpHits.filter(h => h.endsWith('/owner-known')).length;
+    expect(asks()).toBe(1);
+    for (let k = 0; k < 3; k++) { const r = await w.run(); expect(r.isError).toBe(true); expect(r.text).toMatch(/approver is no longer on the team's member list/); }
+    expect(asks(), 'no further question to the control plane within the minute').toBe(1);
+    expect(w.callTool).not.toHaveBeenCalled();
+  });
+
+  it('P4: the same DID named twice in the signed approvers counts once', async () => {
+    const a = await person('A');
+    const w = await world({ deciders: [a, a], mandateExtra: { commitment_mode: 'review_above_cap', above_cap_approvals: 2 }, proposalExtra: { pendingApprovers: ['u-a'] } });
+    setDecisions(w, [await w.decisionFor(a, a.dev)]);
+    await expectRefused(w, /1 of 2 required above-cap approvers/);
   });
 
   it('a `review` mandate needs the owner even when approvers decided', async () => {

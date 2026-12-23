@@ -106,6 +106,8 @@ const headOf = async (p: Person) => ({ seq: p.entries.length - 1, hash: await en
 
 class FakeAs {
   chains = new Map<string, unknown[]>();
+  /** Chains the server keeps for history only: served with `retired: true` (a former admin's). */
+  retired = new Set<string>();
   /** What `GET /api/proposals?...` returns, and what was posted. */
   proposals: Array<Record<string, unknown>> = [];
   posted: Array<{ path: string; body: { device_keys: Record<string, { ct: string; enc: string }> } }> = [];
@@ -122,7 +124,7 @@ class FakeAs {
         const entries = this.chains.get(did);
         if (!entries) return { status: 404, body: null };
         const last = entries[entries.length - 1] as ChainEntry;
-        return { status: 200, body: { entries, head: { seq: last.seq, hash: await entryHash(last) } } };
+        return { status: 200, body: { entries, head: { seq: last.seq, hash: await entryHash(last) }, ...(this.retired.has(did) ? { retired: true } : {}) } };
       }
       if (method === 'GET' && path.startsWith('/api/proposals?')) return { status: 200, body: { proposals: path.includes(this.listedUnder) ? this.proposals : [] } };
       if (method === 'POST' && /^\/api\/proposals\/[^/]+\/wraps$/.test(path)) {
@@ -547,6 +549,22 @@ describe('device keys step 8: review fixes', () => {
     await expect(hapDecrypt({ ciphertext: r.content.ciphertext, encrypted_keys: { [appr.root.did]: r.content.encrypted_keys[me.root.did] }, readers: [appr.root.did], unreadable: [] }, appr.root.did, attacker.privateKey)).rejects.toThrow();
   });
 
+  it('a RETIRED chain (a former admin\'s, kept for history) gets no wrap: it is read as no chain, and a person seen with a chain is an alarm, never a legacy reader', async () => {
+    const as = new FakeAs();
+    const me = await newPerson();
+    const former = await newPerson();
+    as.serve(me); as.serve(former);
+    const g = await boot(me, me.devs[0], as);
+    const before = await encryptProposalContent(ARGS, [], deps(g), { ownerDid: me.root.did, deciders: [former.root.did] });   // an ordinary chain: wrapped, and pinned
+    expect(before.unreadableReaders).toEqual([]);
+    expect(before.content.readers).toContain(former.root.did);
+    as.retired.add(former.root.did);
+    const r = await encryptProposalContent(ARGS, [], deps(g), { ownerDid: me.root.did, deciders: [former.root.did] });
+    expect(r.unreadableReaders).toEqual([{ did: former.root.did, code: 'chain_missing' }]);
+    expect(r.content.keys).toEqual({});
+    expect(r.content.readers).toEqual([me.root.did]);
+  });
+
   it('H1b: on a chain gateway a legacy answer that does not name the DID is not believed', async () => {
     const as = new FakeAs();
     const me = await newPerson();
@@ -662,6 +680,47 @@ describe('notes (Ask for changes) on a gateway with a device chain', () => {
     const { noteEncrypted, unreadableFor } = await encryptProposalNote(NOTE, [label], deps(g));
     expect(unreadableFor).toEqual([label]);
     expect(await decryptProposalContent(noteEncrypted, 'u-me', me.devs[0].read.privateKey, me.root.did, label)).toBe(NOTE);
+  });
+
+  it('DID labels of a v0.8 envelope (content.keys) become account ids: a colleague on an account key opens it by account id, the own DID adds no second wrap', async () => {
+    const as = new FakeAs();
+    const me = await newPerson();
+    as.serve(me);
+    const colKey = await generateKeyPair();
+    const colDid = 'did:key:z6MkColleagueDid';
+    legacy.push({ userId: 'u-col', did: colDid, pub: colKey.publicKey });
+    legacy.push({ userId: 'u-me', did: me.root.did, pub: (await generateKeyPair()).publicKey });
+    const g = await boot(me, me.devs[0], as);
+
+    // What the card sends for a v0.8 row: the DID labels of content.keys, the own DID among them.
+    const { noteEncrypted, unreadableFor } = await encryptProposalNote(NOTE, [colDid, me.root.did], { ...deps(g), selfUserId: 'u-me' });
+    expect(unreadableFor).toEqual([]);
+    expect(Object.keys(noteEncrypted.keys).sort()).toEqual([me.devs[0].record.key_id, 'u-col'].sort());
+    expect(await decryptProposalContent(noteEncrypted, 'u-col', colKey.privateKey)).toBe(NOTE);
+    expect(await decryptProposalContent(noteEncrypted, 'u-me', me.devs[0].read.privateKey, me.root.did, me.devs[0].record.key_id)).toBe(NOTE);
+  });
+
+  it('a DID with no account key (a person on device keys) is unreadable, said so, and nothing is sealed to it', async () => {
+    const as = new FakeAs();
+    const me = await newPerson();
+    const owner = await newPerson();        // chain only: the Authority Server holds no account key for it
+    as.serve(me); as.serve(owner);
+    const g = await boot(me, me.devs[0], as);
+    const { noteEncrypted, unreadableFor } = await encryptProposalNote(NOTE, [owner.root.did], deps(g));
+    expect(unreadableFor).toEqual([owner.root.did]);
+    expect(Object.keys(noteEncrypted.keys)).toEqual([me.devs[0].record.key_id]);
+  });
+
+  it('a lookup by DID that answers without naming that DID is not believed (nothing is sealed to its key)', async () => {
+    const as = new FakeAs();
+    const me = await newPerson();
+    as.serve(me);
+    const other = await generateKeyPair();
+    legacy.push({ userId: 'u-x', did: 'did:key:z6MkAsked', pub: other.publicKey, omitDid: true });
+    const g = await boot(me, me.devs[0], as);
+    const { noteEncrypted, unreadableFor } = await encryptProposalNote(NOTE, ['did:key:z6MkAsked'], deps(g));
+    expect(unreadableFor).toEqual(['did:key:z6MkAsked']);
+    expect(Object.keys(noteEncrypted.keys)).toEqual([me.devs[0].record.key_id]);
   });
 
   it('without a device chain it is the legacy path, unchanged: wraps by account id from the legacy keys', async () => {

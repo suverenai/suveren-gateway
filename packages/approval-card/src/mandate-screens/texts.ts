@@ -26,7 +26,7 @@ const S13_WINDOWS = liveTexts({
   joinAddButton: (member: string): string => `Add ${member} with Windows Hello`, // approved 2026-12-01
   joinAdminTouchNote: (member: string): string => `Windows Hello asks you to confirm that you add ${member}. Check the code first.`, // approved 2026-12-01
   joinMemberTrust: (admin: string): string => `Trust ${admin} with Windows Hello`, // approved 2026-12-01
-  joinMemberTouchNote: 'Windows Hello asks you to confirm that you trust the admin of the team you asked to join. Check the code first.', // approved 2026-12-01
+  joinMemberTouchNote: 'Windows Hello asks you to confirm. Its window says: confirm your team\'s admin. Check the code first.', // approved 2026-12-23
   joinErrTouch: 'Windows Hello did not work this time. Nothing changed. Try again, or use your unlock password.', // approved 2026-12-01
   changesRemoveButton: (name: string): string => `Remove ${name} with Windows Hello`, // approved 2026-12-01
   changesNewIdentityButton: (name: string): string => `Confirm ${name}'s new identity with Windows Hello`, // approved 2026-12-01
@@ -34,6 +34,8 @@ const S13_WINDOWS = liveTexts({
   changesHandoverIntro: 'Choose who becomes the admin. You and they both confirm on your own devices. Your members do not need to do anything.', // approved 2026-12-01
   changesHandoverSignOld: 'Hand over with Windows Hello', // approved 2026-12-01
   changesHandoverBuild: 'Take over with Windows Hello', // approved 2026-12-01
+  listStartButton: 'Sign the team list with Windows Hello', // approved 2026-12-22
+  listStartTouchNote: 'Windows Hello asks you to confirm. Its window says: start the member list of your team.', // approved 2026-12-23: the Windows helper shows its reason as it is (reason.go reasonStartList); change together
 });
 
 const S13_BASE = liveTexts({
@@ -78,7 +80,9 @@ const S13_BASE = liveTexts({
   giveErrTouch: 'Touch ID did not work this time. Nothing changed. Try again.', // 222
   giveErrChanged: 'What would be granted changed since you looked. Look at it again.', // DRAFT
   giveErrNotAccepted: 'suveren.ai did not accept the mandate. Try again.', // 223
-  giveErrApproverNotInList: 'An approver is not confirmed in your team yet. Nothing changed. Ask your admin to confirm them.', // approved 2026-12-01
+  giveErrApproverNotInList: 'One of the approvers is not on the member list. Nothing changed. Ask your admin to add them (Team page) or to choose other approvers.', // approved (owner, 2026-12-23)
+  /** The team has no member list at all (not "could not be checked"): the admin starts it. */
+  giveErrTeamListMissing: 'No colleague can approve yet: your team has no member list. Nothing changed. Ask your admin to start it on the Team page.', // approved 2026-12-22
   giveErrTeamListUnavailable: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // approved 2026-12-01
   giveErrNotDelivered: 'The mandate could not reach the gateway, so it was ended again. Give it again.', // 224
   giveAnyDevice: 'You can do this on any of your devices. The mandate then holds for all of them.', // 225
@@ -226,8 +230,8 @@ const S13_BASE = liveTexts({
   /** DRAFT: the button after the right code; the touch follows. */
   joinMemberTrust: (admin: string): string => `Trust ${admin} with Touch ID`,
   /** DRAFT: names what the system window will say. */
-  joinMemberPasswordNote: 'Type your unlock password to trust the admin of the team you asked to join. Check the code first.', // approved 2026-11-30 (password computers)
-  joinMemberTouchNote: 'Your device asks for your touch. It says you trust the admin of the team you asked to join.',
+  joinMemberPasswordNote: 'Type your unlock password to confirm your team\'s admin. Check the code first.', // approved 2026-12-23 (password computers)
+  joinMemberTouchNote: 'Your device asks for your touch. Its window says it is trying to confirm your team\'s admin. Check the code first.', // approved 2026-12-23
   joinMemberMatched: (admin: string): string => `The identity code is ${admin}'s.`, // DRAFT
   joinWaiting: (admin: string): string => `Waiting for ${admin} to confirm.`, // 327
   joinAdminDone: (member: string): string => `${member} has joined. Your members now trust them because you confirmed them.`, // 317
@@ -252,6 +256,35 @@ const S13_BASE = liveTexts({
   joinRequestsTitle: 'Requests to join', // DRAFT
   joinRequestsNone: 'No one is asking to join.', // DRAFT
   joinOpen: 'Compare identity codes', // DRAFT: the button on a request
+  // Team approval S1 (all approved 2026-12-23): the admin starts the team's member list; people already in the team
+  // are added to it one by one after the same identity-code comparison as a new member.
+  listStartTitle: 'Let colleagues approve for your AI', // approved 2026-12-22
+  listStartIntro: 'Your team has no member list yet, so no colleague can approve for your AI. Sign it first, with only you on it. Then add each colleague after you compare identity codes.',
+  listStartButton: 'Sign the team list with Touch ID', // approved 2026-12-22
+  // macOS puts "<program> is trying to" before the helper's reason (Reason.swift startList, check-object-rules.ts); change them together.
+  listStartTouchNote: 'Your device asks for your touch. Its window says it is trying to start the member list of your team.',
+  listStartPasswordNote: 'Type your unlock password to start the member list of your team.',
+  listStartPasswordButton: 'Sign the team list with your unlock password', // approved 2026-12-23 (password computers)
+  // P1 (approved 2026-12-23, option A): the admin needs a second device that can sign before the member list is started.
+  listNeedDevice: "Before you start the member list, add a second device: your phone, or another computer. If you have only one and lose it, nobody can sign for your team any more.", // approved 2026-12-23
+  // The member list EXISTS and only one device of the admin can sign (approved 2026-12-23).
+  listOneDevice: 'Only one of your devices can sign for your team. If you lose it, nobody can sign for your team any more. Add a second device.', // approved 2026-12-23
+  listNeedDeviceButton: 'Add a device', // approved 2026-12-23
+  listErrSecondDevice: 'Add a second device first. Nothing changed.', // approved 2026-12-23
+  listStartAs: (name: string): string => `The list will name you ${name}.`, // approved 2026-12-23: the name the list will carry for you, shown before you sign
+  listErrNameChanged: 'Your name changed since you looked. Look at it again. Nothing changed.', // approved 2026-12-23
+  listStartDone: 'The member list is started. Add your colleagues below, one by one.',
+  listErrExists: 'The team already has a member list. Nothing changed.',
+  listErrAsTooOld: 'The server that holds your team is too old for this step. Nothing changed. Ask whoever runs it to update it.', // approved 2026-12-23
+  listErrRemoveFirst: 'Someone who left your team is still on the member list. Remove them first, then add this person. Nothing changed.', // approved 2026-12-23
+  listErrNotAdmin: 'Only the admin of the team can do this. Nothing changed.',
+  listExistingTitle: 'Colleagues not on the list yet',
+  joinExistingTitle: (member: string): string => `Add ${member} to the member list`,
+  joinExistingIntro: (member: string): string => `${member} is already in your team. To let them approve for your AI, compare identity codes with them first. You do this once.`,
+  joinExistingDone: (member: string): string => `${member} is on the member list now and can approve for your AI.`,
+  listMemberTitle: (admin: string): string => `Compare identity codes with ${admin}`,
+  listMemberIntro: (team: string, admin: string): string => `${admin.charAt(0).toUpperCase()}${admin.slice(1)}, the admin of ${team}, started the team's member list. To be on it, compare identity codes with them first. You do this once.`,
+  listMemberDone: (team: string): string => `You are on the member list of ${team}.`,
   colleaguesTitle: 'Members', // 331
   confirmedBy: (name: string): string => `confirmed by ${name}`, // 330
   confirmedByYou: 'confirmed by you', // 333
@@ -269,6 +302,12 @@ const S13_BASE = liveTexts({
   changesGoneIntro: (name: string): string => `${name} is no longer in the team. Your members still trust them until you sign a new list.`,
   changesRemoveButton: (name: string): string => `Remove ${name} with Touch ID`,
   changesRemoveDone: (name: string): string => `${name} is removed. Your members no longer trust them.`,
+  // Team approval S2: the admin removes someone who is still in the team, and a member leaves by themselves. All approved (owner, 2026-12-23).
+  changesRemoveTitle: 'Remove a colleague', // approved (owner, 2026-12-23)
+  changesRemoveIntro: 'From now on they cannot approve actions for this team. Their own mandates in the team stop. This needs your confirmation.', // approved (owner, 2026-12-23)
+  changesRemoveChoose: 'Colleague', // approved (owner, 2026-12-23)
+  leaveErrAdmin: 'The team needs an admin. Hand it over to a colleague, then you can leave.', // approved (owner, 2026-12-23)
+  changesErrNotMember: 'They are already off the list. Nothing changed.', // approved (owner, 2026-12-23)
   // a new identity of a member (admin): a new join
   changesNewIdentityIntro: (name: string): string => `${name} took a new identity. Compare identity codes with them again, as when they joined. Until you do, they are not trusted.`,
   /** DRAFT: which identity is replaced by which (the ends of the two identities), so the admin sees WHAT is confirmed. */

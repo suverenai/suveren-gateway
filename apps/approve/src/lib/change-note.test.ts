@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { generateKeyPair } from '../../../control-plane/src/lib/e2e-crypto';
 import { decryptProposalContent } from '../../../control-plane/src/lib/content-crypto';
-import { noteReaders, sealChangeNote } from './change-note';
+import { noteNotReadableResult, noteReaders, sealChangeNote } from './change-note';
 import { b64uEncode } from '@hap/core/device-keys';
 import type { ChainState } from '@hap/core/device-keys';
 
@@ -39,5 +39,20 @@ describe('a change note sealed on the phone', () => {
   it('with no gateway to read it, nothing is sealed', async () => {
     expect(noteReaders(chainWith([{ id: 'p', kind: 'approve-app', pub: new Uint8Array(32) }]))).toEqual([]);
     await expect(sealChangeNote('x', [])).rejects.toThrow('no_note_reader');
+  });
+});
+
+describe('the line after "Ask for changes" when the AI is somebody else\'s (approved 2026-12-23)', () => {
+  it('proposer readable (own AI, same person): nothing added, the old "sent" stamp stands', () => {
+    expect(noteNotReadableResult({ createdBy: 'me' }, 'me', undefined)).toBeUndefined();
+    expect(noteNotReadableResult({ createdBy: 'me' }, 'me', 'Ben')).toBeUndefined();
+  });
+  it('proposer is a colleague: the approved line with the name from the signed member list, no pronoun', () => {
+    const r = noteNotReadableResult({ createdBy: 'anna' }, 'me', 'Anna Example');
+    expect(r).toEqual({ detail: 'Sent back to Anna Example. They cannot read your note yet, so tell them yourself what to change.', noteUnreadable: true });
+    expect(r!.detail).not.toMatch(/\b(she|he|her|his|hers)\b/i);
+  });
+  it('no verified name: the approved line without a name, none is made up', () => {
+    expect(noteNotReadableResult({ createdBy: 'anna' }, 'me', undefined)).toEqual({ detail: 'Sent back. The person who asked cannot read your note yet, so tell them yourself what to change.', noteUnreadable: true });
   });
 });

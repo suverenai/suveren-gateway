@@ -9,6 +9,7 @@ import { ResultFoot, StampNext, UnknownTop, RESULT_TEXT } from './ApprovalResult
 import { DeviceRows, deviceDetail } from './DeviceRows';
 import { giveSummaryLine } from '../mandate-screens/give-view';
 import { SP } from '../lib/pairing-texts';
+import { DecisionStamp } from './DecisionParts';
 
 const noop = () => {};
 const text = (s: string) => s.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -111,5 +112,16 @@ describe('the summary line under a mandate\'s title', () => {
   it('a hidden limit, profile and path stay out; nothing at all gives no line', () => {
     expect(giveSummaryLine({ limits: { offer_value: 2000, per_day: 10, profile: 'x' }, scope: { path: '/x' }, boundsSchema: schema, hidden: new Set(['per_day']) })).toBe('Value of one offer: €2,000');
     expect(giveSummaryLine({})).toBe('');
+  });
+});
+
+describe('the stamp after "Ask for changes"', () => {
+  const stamp = (result: Parameters<typeof DecisionStamp>[0]['result']) => text(renderToStaticMarkup(<DecisionStamp kind="change" isMandate={false} result={result} />));
+  it('the proposer can read: the usual "sent" stamp', () => {
+    expect(stamp({})).toBe('Sent back to the AI Recorded');
+  });
+  it('the proposer cannot read: the approved line stands in place of the word, with the name', () => {
+    const line = 'Sent back to Anna. They cannot read your note yet, so tell them yourself what to change.';
+    expect(stamp({ detail: line, noteUnreadable: true })).toBe(line);
   });
 });

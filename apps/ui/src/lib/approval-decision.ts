@@ -8,7 +8,7 @@ import { spClient, type Proposal } from './sp-client';
 import { resolveDomainFor } from './my-queue';
 import { rejectOutcomeArgs } from '@suveren/approval-card/lib/reject-outcome';
 import { contentHashForDecision, noteRecipients } from '@suveren/approval-card/lib/use-proposal-content';
-import { ticketIdOf, type DecisionKind, type DecisionResult } from '@suveren/approval-card/lib/approval-flow';
+import { ticketIdOf, unreadableNoteLine, type DecisionKind, type DecisionResult } from '@suveren/approval-card/lib/approval-flow';
 
 interface Args {
   kind: DecisionKind;
@@ -18,11 +18,28 @@ interface Args {
   checkProof?: string;
 }
 
+import type { NoteNames } from './approval-team-info';
+
+/** Names for the people a note could not be sealed for; a caller with none gets the line without a name. */
+type NoteCtx = NoteNames | undefined;
+
+/** After the note went through: the approved line when the person whose AI asked (or the owner) cannot read it; otherwise nothing, the usual stamp stands. */
+function noteResult(proposal: Proposal, unreadableFor: string[], userId: string, names: NoteCtx): DecisionResult {
+  const formsOf = names?.formsOf ?? ((l: string | undefined) => (l ? [l] : []));
+  const detail = unreadableNoteLine(unreadableFor, {
+    self: [userId, ...formsOf(userId)],
+    proposer: formsOf(proposal.createdBy),
+    owner: names?.ownerDid ? [names.ownerDid, ...formsOf(names.ownerDid)] : [],
+    nameOf: names?.plainNameOf ?? ((l) => l),
+  });
+  return detail ? { detail, noteUnreadable: true } : {};
+}
+
 /** Review-mode ("Send with Review"): the proposal waits in a workspace queue. */
 export async function decideInQueue(
   proposal: Proposal,
   { kind, note, shownHash, checkProof }: Args,
-  ctx: { activeDomain: string | null | undefined; userId: string },
+  ctx: { activeDomain: string | null | undefined; userId: string; names?: NoteNames },
 ): Promise<DecisionResult> {
   // Resolve under the proposal's own queue — a personal one stays 'owner' in team context.
   const domain = resolveDomainFor(proposal, ctx.activeDomain);
@@ -38,9 +55,9 @@ export async function decideInQueue(
   }
   // G5 — the note is sealed on THIS (deciding) gateway for exactly who can
   // already read the proposal, plus this device's own signed-in user.
-  const { noteEncrypted } = await spClient.encryptProposalNote(note ?? '', noteRecipients(proposal, ctx.userId));
+  const { noteEncrypted, unreadableFor } = await spClient.encryptProposalNote(note ?? '', noteRecipients(proposal, ctx.userId));
   await spClient.resolveProposal(proposal.id, 'reject', domain, { outcome: 'change_needed', noteEncrypted, contentHash, shownHash });
-  return {};
+  return noteResult(proposal, unreadableFor, ctx.userId, ctx.names);
 }
 
 /** TR5 — the AS's own refusal text already explains both cases; this only
@@ -49,7 +66,7 @@ export function friendlyApprovalError(err: unknown): string {
   const msg = err instanceof Error ? err.message : 'Approval failed';
   if (msg.includes('APPROVER_IS_PROPOSER')) return "You can't approve your own action. Ask another approver.";
   if (msg.includes('APPROVAL_IMPOSSIBLE')) {
-    return 'This action cannot be approved — there is no one else eligible to approve it. Ask a team admin to add another approver.';
+    return "Nobody who is still in the team can approve this. The team admin adds an approver in the team's settings."; // approved (owner, 2026-12-23)
   }
   return msg;
 }
@@ -58,7 +75,7 @@ export function friendlyApprovalError(err: unknown): string {
 export async function decideAsApprover(
   proposal: Proposal,
   { kind, note, shownHash, checkProof }: Args,
-  ctx: { userId: string },
+  ctx: { userId: string; names?: NoteNames },
 ): Promise<DecisionResult> {
   try {
     const contentHash = await contentHashForDecision(proposal);
@@ -90,9 +107,9 @@ export async function decideAsApprover(
       await spClient.rejectProposal(proposal.id, rejectOutcomeArgs(), contentHash, shownHash);
       return {};
     }
-    const { noteEncrypted } = await spClient.encryptProposalNote(note ?? '', noteRecipients(proposal, ctx.userId));
+    const { noteEncrypted, unreadableFor } = await spClient.encryptProposalNote(note ?? '', noteRecipients(proposal, ctx.userId));
     await spClient.rejectProposal(proposal.id, { outcome: 'change_needed', noteEncrypted }, contentHash, shownHash);
-    return {};
+    return noteResult(proposal, unreadableFor, ctx.userId, ctx.names);
   } catch (err) {
     const { code, status } = (err ?? {}) as { code?: unknown; status?: unknown };
     throw Object.assign(new Error(friendlyApprovalError(err)), { ...(code !== undefined ? { code } : {}), ...(status !== undefined ? { status } : {}) });

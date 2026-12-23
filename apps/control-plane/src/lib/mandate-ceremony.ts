@@ -17,6 +17,7 @@
  * authority gate, commitment modes, bounds against the profile, TTL). The checks
  * here are for a clear refusal up front, never the only line.
  */
+import { allowlisted, safeId } from './safe-text';
 import {
   allowedCommitmentModes,
   computeBoundsHash,
@@ -177,7 +178,7 @@ export interface MandatePlan {
 
 export class MandateRefused extends Error {
   /** Why, in a form a caller can act on without reading the sentence. */
-  constructor(message: string, readonly code?: 'profile_not_enabled' | 'not_a_grantor' | 'not_your_mandate' | 'mandate_not_active' | 'no_change' | 'changed_since_proposal' | 'scope_at_least_one' | 'grant_refused' | 'delivery_failed', readonly detail?: Record<string, unknown>) { super(message); }
+  constructor(message: string, readonly code?: 'profile_not_enabled' | 'not_a_grantor' | 'not_your_mandate' | 'mandate_not_active' | 'no_change' | 'changed_since_proposal' | 'scope_at_least_one' | 'grant_refused' | 'delivery_failed' | 'approval_not_ready' | 'team_limit_exceeded', readonly detail?: Record<string, unknown>) { super(message); }
 }
 
 /**
@@ -188,6 +189,8 @@ export class RetryLater extends MandateRefused {}
 
 const INTENT_MAX = 2000; // the mandate screen's limit
 
+/** AI-bound text from outside (a team's or profile's name): the allowlist of lib/safe-text.ts. */
+const T = (v: unknown): string => allowlisted(v) ?? 'the team';
 const shortOf = (id: string): string => id.replace(/@.*$/, '').split('/').pop() ?? id;
 const versionOf = (id: string): string => id.split('@')[1] ?? '';
 
@@ -254,7 +257,7 @@ async function delegationWorkspace<G extends { id: string; name: string; isPerso
   const found = groups.filter(g => ids.has(g.id));
   if (found.length === 0) return personal;
   if (found.length === 1) return found[0];
-  const names = found.map(g => (g.isPersonal ? 'the personal workspace' : `"${g.name}"`)).join(', ');
+  const names = found.map(g => (g.isPersonal ? 'the personal workspace' : `"${T(g.name)}"`)).join(', ');
   refuse(`Setup mandates exist in several workspaces (${names}): say which in \`team\` — a team's name, or "personal".`);
 }
 
@@ -269,7 +272,7 @@ async function activeTeamOf<G extends { id: string }>(deps: CeremonyDeps, groups
 }
 
 /** The workspace, the profile and the person's right to give it — everything before limits and scope. */
-async function resolveWorkspaceAndRight(req: Pick<MandateRequest, 'team' | 'profile' | 'workspaceOf'>, deps: CeremonyDeps) {
+export async function resolveWorkspaceAndRight(req: Pick<MandateRequest, 'team' | 'profile' | 'workspaceOf'>, deps: CeremonyDeps) {
   const user = deps.user;
   if (!user) refuse('The gateway is not signed in.');
 
@@ -298,7 +301,7 @@ async function resolveWorkspaceAndRight(req: Pick<MandateRequest, 'team' | 'prof
   const isPersonal = !!group.isPersonal;
 
   const profile = await resolveProfile(deps.as, req.profile);
-  const name = profile.name ?? shortOf(profile.id);
+  const name = allowlisted(profile.name) ?? safeId(shortOf(profile.id)) ?? 'this area';
 
   // Rights — the Authority Server's team authority gate, up front.
   let approvers: string[] = [];
@@ -316,8 +319,8 @@ async function resolveWorkspaceAndRight(req: Pick<MandateRequest, 'team' | 'prof
     // The AS carries a team's settings over from an older version of the same
     // profile; an empty answer here means nothing could be carried (none
     // configured, or the new version adds a limit that needs a value).
-    if (grantors !== 'all' && grantors.length === 0) refuse(`${name} ${versionOf(profile.id)} is not enabled in "${group.name}". Ask an admin of "${group.name}" to enable ${name} ${versionOf(profile.id)} and name who may give its mandates.`, 'profile_not_enabled');
-    if (grantors !== 'all' && !grantors.includes(user.id)) refuse(`Only ${name}'s approvers in "${group.name}" can give this mandate, and the signed-in person is not one of them.`, 'not_a_grantor');
+    if (grantors !== 'all' && grantors.length === 0) refuse(`${name} ${safeId(versionOf(profile.id))} is not enabled in "${T(group.name)}". Ask an admin of "${T(group.name)}" to enable ${name} ${safeId(versionOf(profile.id))} and name who may give its mandates.`, 'profile_not_enabled');
+    if (grantors !== 'all' && !grantors.includes(user.id)) refuse(`Only ${name}'s approvers in "${T(group.name)}" can give this mandate, and the signed-in person is not one of them.`, 'not_a_grantor');
   }
   return { user, group, isPersonal, profile, name, approvers, teamCaps, teamApprovals, teamEligible };
 }
@@ -375,25 +378,25 @@ export async function planMandate(req: MandateRequest, deps: CeremonyDeps): Prom
     const def = profile.boundsSchema?.fields[field] as { enforcedBy?: string } | undefined;
     if (def?.enforcedBy !== 'gatekeeper' || bounds[field as keyof typeof bounds] !== undefined) continue;
     const value = typeof cap === 'object' && cap !== null ? (cap as { value?: unknown }).value : cap;
-    errors.push(`"${group.name}" requires limit "${field}" on this mandate: set it in \`limits\`, at most ${String(value)}.`);
+    errors.push(`"${T(group.name)}" requires limit "${field}" on this mandate: set it in \`limits\`, at most ${typeof value === 'number' ? value : (allowlisted(value) ?? 'the team\'s cap')}.`);
   }
   const context = scalarRecord('scope', req.scope);
   errors.push(...validateScopeParams(context as never, profile).errors);
-  if (errors.length) refuse(`The mandate does not fit profile ${profile.id}: ${errors.join(' ')}`);
+  if (errors.length) refuse(`The mandate does not fit profile ${safeId(profile.id)}: ${errors.join(' ')}`);
   // The profile's `scopeSchema.atLeastOne`: while the limits allow a listed action,
   // an empty group would mean "no limit" (scope-rules.ts). Never reaches the AS.
   const unmet = unmetForMandate(profile, context, bounds);
   if (unmet.length) refuse(atLeastOneBuildRefusal(profile, unmet[0]), 'scope_at_least_one');
 
   if (!isCommitmentModeAllowed(profile, req.mode)) {
-    refuse(`Profile ${profile.id} allows mode ${allowedCommitmentModes(profile).join(' or ') || 'none'}, not "${req.mode}".`);
+    refuse(`Profile ${safeId(profile.id)} allows mode ${allowedCommitmentModes(profile).join(' or ') || 'none'}, not "${req.mode}".`);
   }
 
   const ttlSeconds = req.ttlSeconds !== undefined
     ? req.ttlSeconds
     : req.durationHours === undefined ? profile.ttl.default : Math.round(req.durationHours * 3600);
   if (!(ttlSeconds > 0)) refuse('`duration_hours` must be positive.');
-  if (ttlSeconds > profile.ttl.max) refuse(`At most ${profile.ttl.max / 3600} hours for profile ${profile.id}.`);
+  if (ttlSeconds > profile.ttl.max) refuse(`At most ${profile.ttl.max / 3600} hours for profile ${safeId(profile.id)}.`);
 
   const intent = typeof req.intent === 'string' ? req.intent.trim() : '';
   if (!intent) refuse('`intent` is required — the why, goal and watch-outs, in the person\'s words.');
@@ -1246,7 +1249,7 @@ export async function planMandateChange(req: MandateChangeRequest, deps: Ceremon
   const oldProfile = old.profileId === newest.id ? newest : await resolveProfile(deps.as, old.profileId);
 
   const bad = [...unknownFields('limits', changes.limits, newest.boundsSchema), ...unknownFields('scope', changes.scope, newest.scopeSchema)];
-  if (bad.length) refuse(`${bad.join(', ')} ${bad.length === 1 ? 'is' : 'are'} not part of ${shortOf(newest.id)} ${versionOf(newest.id)}.`);
+  if (bad.length) refuse(`${bad.join(', ')} ${bad.length === 1 ? 'is' : 'are'} not part of ${safeId(shortOf(newest.id))} ${safeId(versionOf(newest.id))}.`);
 
   const limits = { ...carryValues(old.bounds, newest.boundsSchema), ...scalarRecord('limits', changes.limits) } as Record<string, string | number>;
   const scope = { ...carryValues(old.context, newest.scopeSchema), ...scalarRecord('scope', changes.scope) } as Record<string, string | number>;
@@ -1255,7 +1258,7 @@ export async function planMandateChange(req: MandateChangeRequest, deps: Ceremon
   // the person must say what it should be, so it reaches the card as a value they gave.
   const missing = [...newRequiredFields(limits, newest.boundsSchema), ...newRequiredFields(scope, newest.scopeSchema)];
   if (missing.length) {
-    refuse(`${shortOf(newest.id)} ${versionOf(newest.id)} needs a value this mandate does not have yet: ${missing.join(', ')}. Ask the person, and include it in the change.`);
+    refuse(`${safeId(shortOf(newest.id))} ${safeId(versionOf(newest.id))} needs a value this mandate does not have yet: ${missing.join(', ')}. Ask the person, and include it in the change.`);
   }
 
   // The end date stays unless a new one is proposed.

@@ -19,7 +19,7 @@ export interface JournalEntryView {
   argsHash: string;
   /** `requested` (v0.8): the ticket was asked for, nothing has started yet. */
   state: 'requested' | 'intent' | 'done' | 'failed';
-  outcome?: 'refused' | 'changed';
+  outcome?: 'refused' | 'changed' | 'not_run';
   detail?: string;
   startedAt: number;
   finishedAt?: number;

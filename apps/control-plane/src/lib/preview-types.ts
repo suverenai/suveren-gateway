@@ -116,7 +116,7 @@ export type PreviewResponse =
 /** GET /proposal-status/:id/outcome's response. */
 export interface ProposalOutcome {
   state: 'none' | 'intent' | 'done' | 'failed';
-  outcome?: 'refused' | 'changed';
+  outcome?: 'refused' | 'changed' | 'not_run';
   detail?: string;
   at?: number;
 }

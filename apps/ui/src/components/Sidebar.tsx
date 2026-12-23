@@ -211,6 +211,13 @@ export function Sidebar() {
     setToastMsg(null);
   }, [location.pathname]);
 
+  // ... and by itself after a few seconds: it sits over the page's own text (the Team page's start card) and nothing else removes it.
+  useEffect(() => {
+    if (!toastMsg) return;
+    const id = setTimeout(() => setToastMsg(null), 4000);
+    return () => clearTimeout(id);
+  }, [toastMsg]);
+
   return (
     <div className="sidebar">
       {(['top', 'core', 'setup'] as const).map(group => {

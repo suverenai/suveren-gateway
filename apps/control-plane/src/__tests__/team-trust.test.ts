@@ -19,7 +19,7 @@ import {
 } from '@hap/core/device-keys';
 import { Vault } from '../lib/vault';
 import { TeamTrustStore, TeamTrustRefused, type VerifiedTeam } from '../lib/team-trust-store';
-import { refreshTeamTrust, honouredTeam, ensureTeamTrust, TEAM_TRUST_GRACE_SECONDS, TEAM_TRUST_REFRESH_SECONDS, type TeamTrustEnv } from '../lib/team-trust';
+import { refreshTeamTrust, honouredTeam, teamTrustFresh, ensureTeamTrust, TEAM_TRUST_GRACE_SECONDS, TEAM_TRUST_REFRESH_SECONDS, type TeamTrustEnv } from '../lib/team-trust';
 
 const FAST = { scrypt: { N: 1024, r: 8, p: 1 } };
 const TEAM = 'team_one';
@@ -127,8 +127,10 @@ function rig(opts: { me: Person; chains: Person[]; store: TeamTrustStore }) {
         const after = Number(url.searchParams.get('leaves_after') ?? 0);
         const win = sorted.filter(l => l.list.version >= from).slice(0, served.window);
         const truncated = win.length > 0 && win[win.length - 1].list.version < headList.list.version;
-        const page = served.leaves.slice(after, after + served.leafPage);
-        const more = after + served.leafPage < served.leaves.length;
+        // The real server (lib/device-keys/team-trust.ts leavesFrom): only the leaves that name a version at or above `from`.
+        const mine = served.leaves.filter(l => (l.leave as { list_version: number }).list_version >= from);
+        const page = mine.slice(after, after + served.leafPage);
+        const more = after + served.leafPage < mine.length;
         return { status: 200, body: {
           team_id: TEAM, admin_did: headList?.list.admin_did ?? null, head: headList ? { version: headList.list.version } : null,
           lists: win, truncated, next_from: truncated ? win[win.length - 1].list.version + 1 : null,
@@ -166,9 +168,25 @@ describe('a member\'s gateway verifies the team\'s list with hap-core', () => {
     expect(store.pin(TEAM)).toMatchObject({ version: 2 });
     expect(store.colleagues().sort()).toEqual([t.A.did, t.M.did].sort());
     expect(store.warning()).toBeNull();
-    // a later run reads from the pin, not from the start
+    // a later run still reads from the FIRST version, not from the pin: the leaves of earlier versions are served only from there
+    r.served.calls.length = 0;
     await refreshTeamTrust(r.env);
-    expect(r.served.calls.some(c => /\/trust\?from=2$/.test(c))).toBe(true);
+    expect(r.served.calls.some(c => /\/trust\?from=1$/.test(c))).toBe(true);
+    expect(r.served.calls.some(c => /\/trust\?from=2$/.test(c))).toBe(false);
+  });
+
+  it('a verification stamped in the future (the clock was set back) is stale: nothing is honoured and it is never "fresh"', async () => {
+    const t = await team();
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M], store });
+    r.served.lists = [t.v1, t.v2];
+    r.served.anchor = t.anchor;
+    await refreshTeamTrust(r.env);
+    const at = r.clock.now;
+    expect(honouredTeam(store, at)).not.toBeNull();
+    expect(teamTrustFresh(store, at)).toBe(true);
+    expect(honouredTeam(store, at - 60)).toBeNull();
+    expect(teamTrustFresh(store, at - 60)).toBe(false);
   });
 
   it('a gateway without a verified list honours no colleague, and without an anchor there is no list', async () => {
@@ -257,6 +275,29 @@ describe('a member\'s gateway verifies the team\'s list with hap-core', () => {
     expect(honouredTeam(store, r.clock.now)).toBeNull();
   });
 
+  it('an Authority Server that says "no list" after this gateway PINNED one is a rollback, blocking: nothing honoured, and the team is never "without a list"', async () => {
+    const t = await team();
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M], store });
+    r.served.anchor = t.anchor;
+    r.served.lists = [t.v1, t.v2];
+    expect((await refreshTeamTrust(r.env)).ok).toBe(true);
+    expect(store.pin(TEAM)).not.toBeNull();
+    r.served.lists = [];   // the server now answers: no list at all
+    r.clock.now += TEAM_TRUST_REFRESH_SECONDS + 1;
+    expect(await refreshTeamTrust(r.env)).toEqual({ ok: false, code: 'team_list_rollback' });
+    expect(store.warning()?.code).toBe('team_list_rollback');
+    expect(honouredTeam(store, r.clock.now)).toBeNull();
+  });
+
+  it('the same answer for a team never pinned stays "no list" (a team that has none yet)', async () => {
+    const t = await team();
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.A, chains: [t.A], store });
+    r.served.lists = [];
+    expect(await refreshTeamTrust(r.env)).toEqual({ ok: false, code: 'team_list_missing' });
+  });
+
   it('a new computer of a member that has a pin but cannot see the versions between it and the served list: history gap, refused', async () => {
     const t = await team();
     const store = new TeamTrustStore(await vault());
@@ -273,6 +314,154 @@ describe('a member\'s gateway verifies the team\'s list with hap-core', () => {
     expect(out.ok).toBe(false);
     expect(['team_list_history_gap', 'team_list_missing']).toContain((out as { code: string }).code);
     expect(honouredTeam(store, r.clock.now)).toBeNull();
+  });
+
+  it('a member who left at version 2 stays gone when the admin copied them into version 3 and this gateway is already pinned at 3', async () => {
+    const t = await team();
+    const N = await person('Nora');
+    const O = await person('Otto');
+    const v2 = await listOf({ version: 2, prev: t.v1.list, members: [t.A, t.M, N], admin: t.A });
+    const v3 = await listOf({ version: 3, prev: v2.list, members: [t.A, t.M, N, O], admin: t.A });   // adds Otto, still names Nora
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M, N, O], store });
+    r.served.anchor = t.anchor;
+    r.served.lists = [t.v1, v2, v3];
+    expect((await refreshTeamTrust(r.env)).ok).toBe(true);                 // pinned at 3, Nora still honoured: nobody has left yet
+    expect(store.colleagues()).toContain(N.did);
+    r.served.leaves = [await leaveOf(N, 2)];                               // Nora's leave names version 2 (below the pin)
+    r.clock.now += TEAM_TRUST_REFRESH_SECONDS + 1;
+    expect((await refreshTeamTrust(r.env)).ok).toBe(true);
+    expect(store.colleagues().sort(), 'the leave of version 2 is read although the pin is at 3').toEqual([t.A.did, t.M.did, O.did].sort());
+    expect(r.served.calls.some(c => c.includes('from=1'))).toBe(true);
+  });
+
+  it('the same for the admin\'s own gateway (its pin is at 3, the leave names 2)', async () => {
+    const t = await team();
+    const N = await person('Nora');
+    const v2 = await listOf({ version: 2, prev: t.v1.list, members: [t.A, N], admin: t.A });
+    const v3 = await listOf({ version: 3, prev: v2.list, members: [t.A, N, t.M], admin: t.A });
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.A, chains: [t.A, t.M, N], store });
+    r.served.lists = [t.v1, v2, v3];
+    expect((await refreshTeamTrust(r.env)).ok).toBe(true);
+    expect(store.colleagues()).toContain(N.did);
+    r.served.leaves = [await leaveOf(N, 2)];
+    r.clock.now += TEAM_TRUST_REFRESH_SECONDS + 1;
+    expect((await refreshTeamTrust(r.env)).ok).toBe(true);
+    expect(store.colleagues().sort()).toEqual([t.A.did, t.M.did].sort());
+  });
+
+  it('a history of 260 versions (two windows) is read whole: the pin at 260 is no rollback, and a leave of version 2 in the first window still applies', async () => {
+    const t = await team();
+    const N = await person('Nora');
+    const v2 = await listOf({ version: 2, prev: t.v1.list, members: [t.A, t.M, N], admin: t.A });
+    const lists = [t.v1, v2];
+    for (let v = 3; v <= 260; v++) lists.push(await listOf({ version: v, prev: lists[lists.length - 1].list, members: [t.A, t.M, N], admin: t.A }));
+    for (const me of ['member', 'admin'] as const) {
+      const store = new TeamTrustStore(await vault());
+      const r = rig({ me: me === 'member' ? t.M : t.A, chains: [t.A, t.M, N], store });
+      r.served.anchor = me === 'member' ? t.anchor : null;   // the admin has no anchor of her own
+      r.served.lists = lists;
+      r.served.leaves = [await leaveOf(N, 2)];
+      const first = await refreshTeamTrust(r.env);
+      expect(first, `${me}: first read`).toMatchObject({ ok: true });
+      expect(store.pin(TEAM)).toMatchObject({ version: 260 });
+      expect(store.colleagues().sort(), `${me}: Nora left in window 1`).toEqual([t.A.did, t.M.did].sort());
+      r.clock.now += TEAM_TRUST_REFRESH_SECONDS + 1;
+      const again = await refreshTeamTrust(r.env);   // pinned at 260 now: windows end below the pin, which is not a rollback
+      expect(again, `${me}: read again with the pin at 260`).toMatchObject({ ok: true });
+      expect(store.colleagues().sort()).toEqual([t.A.did, t.M.did].sort());
+    }
+  }, 180_000);   // 260 signed lists, read four times: slow on a shared runner
+
+  it('a leave of a version before a hand-over still applies on the member path (the member is anchored to the NEW admin)', async () => {
+    const t = await team();
+    const B = await person('Bea');
+    const N = await person('Nora');
+    const v2 = await listOf({ version: 2, prev: t.v1.list, members: [t.A, B, t.M, N], admin: t.A });
+    const v3 = await listOf({ version: 3, prev: v2.list, members: [t.A, B, t.M, N], admin: B, handover: t.A });
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, B, t.M, N], store });
+    r.served.anchor = await anchorOf(t.M, B);
+    r.served.lists = [t.v1, v2, v3];
+    r.served.leaves = [await leaveOf(N, 2)];
+    const out = await refreshTeamTrust(r.env);
+    expect(out, JSON.stringify(out)).toMatchObject({ ok: true });
+    expect(store.colleagues().sort()).toEqual([t.A.did, B.did, t.M.did].sort());
+  });
+
+  it('after a hand-over the NEW admin\'s own gateway verifies too, first as the member it was, then as the admin it is', async () => {
+    const t = await team();
+    const B = await person('Bea');
+    const N = await person('Nora');
+    const v2 = await listOf({ version: 2, prev: t.v1.list, members: [t.A, B, N], admin: t.A });
+    const v3 = await listOf({ version: 3, prev: v2.list, members: [t.A, B, N], admin: B, handover: t.A });
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: B, chains: [t.A, B, N], store });
+    r.served.anchor = await anchorOf(B, t.A);                 // Bea trusted Anna when she joined
+    r.served.lists = [t.v1, v2, v3];
+    r.served.leaves = [await leaveOf(N, 2)];
+    expect(await refreshTeamTrust(r.env), 'as the member she was').toMatchObject({ ok: true });
+    expect(store.pinnedAdmin(TEAM)).toBe(B.did);
+    r.clock.now += TEAM_TRUST_REFRESH_SECONDS + 1;
+    const again = await refreshTeamTrust(r.env);               // now the admin path: lists of the old admin come before hers
+    expect(again, JSON.stringify(again)).toMatchObject({ ok: true });
+    expect(store.warning()).toBeNull();
+    expect(store.colleagues().sort()).toEqual([t.A.did, B.did].sort());
+  });
+
+  it('a leave that cannot be confirmed (the leaver\'s chain is not available) is ignored: the list still verifies and the leaver is judged by the list alone', async () => {
+    const t = await team();
+    const N = await person('Nora');
+    const v2 = await listOf({ version: 2, prev: t.v1.list, members: [t.A, t.M, N], admin: t.A });
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M], store });      // no chain for Nora
+    r.served.anchor = t.anchor;
+    r.served.lists = [t.v1, v2];
+    r.served.leaves = [await leaveOf(N, 2)];
+    expect(await refreshTeamTrust(r.env)).toMatchObject({ ok: true });
+    expect(store.colleagues()).toContain(N.did);
+    expect(store.warning()).toBeNull();
+  });
+
+  it('66 leavers, then the OWNER\'s leave: nobody\'s leave is ignored behind the others\' (every named member is judged)', async () => {
+    const t = await team();
+    const O = await person('Olga');
+    const gone: Person[] = [];
+    for (let i = 0; i < 66; i++) gone.push(await person(`Gone ${i}`));
+    const v2 = await listOf({ version: 2, prev: t.v1.list, members: [t.A, t.M, O, ...gone], admin: t.A });
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M, O, ...gone], store });
+    r.served.anchor = t.anchor;
+    r.served.lists = [t.v1, v2];
+    r.served.leaves = [...(await Promise.all(gone.map(g => leaveOf(g, 2)))), await leaveOf(O, 2)];   // the owner's leave comes last
+    expect(await refreshTeamTrust(r.env)).toMatchObject({ ok: true });
+    expect(store.colleagues().sort()).toEqual([t.A.did, t.M.did].sort());
+  }, 120_000);
+
+  it('a colleague added a moment ago: the retry pause of an earlier refusal holds ensureTeamTrust back, a forced verification honours the list at once', async () => {
+    const t = await team();
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M], store });
+    r.served.anchor = t.anchor;
+    r.served.lists = [t.v1];                                   // M is not on the list yet
+    expect(await refreshTeamTrust(r.env)).toMatchObject({ ok: false, code: 'team_not_a_member' });
+    r.served.lists = [t.v1, t.v2];                             // the admin adds M
+    expect(await ensureTeamTrust(r.env), 'inside the retry pause nothing is fetched').toBeNull();
+    expect(await refreshTeamTrust(r.env), 'the forced verification (what an approval now does)').toMatchObject({ ok: true });
+    expect(store.colleagues().sort()).toEqual([t.A.did, t.M.did].sort());
+  });
+
+  it('leavers the head list no longer names cost nothing: more than 64 of them are no limit', async () => {
+    const t = await team();
+    const gone = [];
+    for (let i = 0; i < 66; i++) gone.push(await person(`Gone ${i}`));
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M], store });      // no chains for the leavers: none is needed
+    r.served.anchor = t.anchor;
+    r.served.lists = [t.v1, t.v2];
+    r.served.leaves = await Promise.all(gone.map(g => leaveOf(g, 2)));
+    expect(await refreshTeamTrust(r.env)).toMatchObject({ ok: true });
   });
 
   it('a member who left (their own signed leave) is no colleague; leaves are read page by page', async () => {
@@ -509,5 +698,90 @@ describe('the teamTrust slot', () => {
     st.accept(TEAM, ver(4, 'b'));
     expect(st.warning()).toBeNull();
     expect(st.colleagues()).toEqual(['did:key:z6MkAdmin']);
+  });
+});
+
+// ─── team approval S2: a removed or departed colleague, and the honest windows ─────────────────────────
+
+describe('a removed or departed colleague (team approval S2): who is honoured when', () => {
+  /** A (admin), M (the gateway under test) and X (the colleague who leaves or is removed): v1 alone, v2 + M, v3 + X. */
+  async function three() {
+    const A = await person('Anna');
+    const M = await person('Max');
+    const X = await person('Xaver');
+    const v1 = await listOf({ version: 1, prev: null, members: [A], admin: A });
+    const v2 = await listOf({ version: 2, prev: v1.list, members: [A, M], admin: A });
+    const v3 = await listOf({ version: 3, prev: v2.list, members: [A, M, X], admin: A });
+    return { A, M, X, v1, v2, v3, anchor: await anchorOf(M, A) };
+  }
+  const who = (store: TeamTrustStore, now: number) => honouredTeam(store, now)?.members.map(m => m.did).sort();
+
+  it('the removal list takes the colleague off at this gateway\'s next fetch; until then it still honours them (up to the refresh time)', async () => {
+    const t = await three();
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M, t.X], store });
+    r.served.lists = [t.v1, t.v2, t.v3]; r.served.anchor = t.anchor;
+    await ensureTeamTrust(r.env);
+    expect(who(store, r.clock.now)).toEqual([t.A.did, t.M.did, t.X.did].sort());
+    // the admin signs version 4 without X (the Authority Server has it at once)
+    const v4 = await listOf({ version: 4, prev: t.v3.list, members: [t.A, t.M], admin: t.A });
+    r.served.lists = [t.v1, t.v2, t.v3, v4];
+    const callsBefore = r.served.calls.length;
+    r.clock.now = now0 + TEAM_TRUST_REFRESH_SECONDS - 1;
+    await ensureTeamTrust(r.env);
+    expect(r.served.calls.length, 'younger than the refresh time: nothing is asked').toBe(callsBefore);
+    expect(who(store, r.clock.now), 'THE WINDOW: the removed colleague is still honoured here').toContain(t.X.did);
+    r.clock.now = now0 + TEAM_TRUST_REFRESH_SECONDS;
+    await ensureTeamTrust(r.env);
+    expect(who(store, r.clock.now), 'after the refresh time the removal is applied').toEqual([t.A.did, t.M.did].sort());
+  });
+
+  it('with the Authority Server out of reach the old list is honoured for the grace time and not a second longer', async () => {
+    const t = await three();
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M, t.X], store });
+    r.served.lists = [t.v1, t.v2, t.v3]; r.served.anchor = t.anchor;
+    await ensureTeamTrust(r.env);
+    r.served.unreachable = true;
+    r.clock.now = now0 + TEAM_TRUST_GRACE_SECONDS;
+    await ensureTeamTrust(r.env);
+    expect(who(store, r.clock.now), 'THE WINDOW: up to the grace time a removal this gateway cannot fetch is not known').toContain(t.X.did);
+    r.clock.now = now0 + TEAM_TRUST_GRACE_SECONDS + 1;
+    await ensureTeamTrust(r.env);
+    expect(who(store, r.clock.now), 'past the grace time nobody is honoured (fail closed)').toBeUndefined();
+  });
+
+  it('a colleague\'s own signed leave counts at once on the next fetch, before the admin has signed anything', async () => {
+    const t = await three();
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M, t.X], store });
+    r.served.lists = [t.v1, t.v2, t.v3]; r.served.anchor = t.anchor;
+    await ensureTeamTrust(r.env);
+    expect(who(store, r.clock.now)).toContain(t.X.did);
+    r.served.leaves = [await leaveOf(t.X, 3)];
+    r.clock.now = now0 + TEAM_TRUST_REFRESH_SECONDS;
+    await ensureTeamTrust(r.env);
+    expect(who(store, r.clock.now), 'the list still names X, the leave takes X off').toEqual([t.A.did, t.M.did].sort());
+  });
+
+  it('adding the colleague again needs a newer list; an old list that names them does not bring them back', async () => {
+    const t = await three();
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M, t.X], store });
+    const v4 = await listOf({ version: 4, prev: t.v3.list, members: [t.A, t.M], admin: t.A });
+    r.served.lists = [t.v1, t.v2, t.v3, v4]; r.served.anchor = t.anchor;
+    await ensureTeamTrust(r.env);
+    expect(who(store, r.clock.now)).toEqual([t.A.did, t.M.did].sort());
+    // a server that serves the older list again (version 3 as the head) is a rollback: blocking, nobody honoured
+    r.served.lists = [t.v1, t.v2, t.v3];
+    r.clock.now = now0 + TEAM_TRUST_REFRESH_SECONDS;
+    await ensureTeamTrust(r.env);
+    expect(who(store, r.clock.now)).toBeUndefined();
+    expect(store.warning()?.code).toBe('team_list_rollback');
+    // the admin's new version 5 names X again: honoured once this gateway verifies it
+    r.served.lists = [t.v1, t.v2, t.v3, v4, await listOf({ version: 5, prev: v4.list, members: [t.A, t.M, t.X], admin: t.A })];
+    r.clock.now = now0 + 2 * TEAM_TRUST_REFRESH_SECONDS;
+    await refreshTeamTrust(r.env);
+    expect(who(store, r.clock.now), 'a verified newer version names them again').toEqual([t.A.did, t.M.did, t.X.did].sort());
   });
 });

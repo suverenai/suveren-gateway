@@ -101,6 +101,10 @@ export async function openProposalArgs(
  */
 export function missingRecipients(proposal: Pick<Proposal, 'content' | 'createdBy' | 'pendingApprovers'>): string[] {
   if (!proposal.content) return [];
+  // A v0.8 envelope names its own unreadable readers (by DID). Do NOT compare the roster (account ids) with `content.keys`
+  // there: a reader with a device chain is wrapped under their DID and device key ids, never under an account id, so every
+  // such reader (the proposer, the approver reading it) would show as "cannot read".
+  if (Array.isArray(proposal.content.unreadable)) return [...new Set(proposal.content.unreadable)];
   const roster = new Set<string>([
     ...(proposal.createdBy ? [proposal.createdBy] : []),
     ...(proposal.pendingApprovers ?? []),

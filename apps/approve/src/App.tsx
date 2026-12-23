@@ -18,7 +18,7 @@ import { bindPhoneHost } from './lib/app-host';
 import { usePhoneMandateTitles } from './lib/page-host/approvals';
 import { checkCard, type CardCheck } from './lib/card-checks';
 import { DecideError, type DecisionExtras } from './lib/decide';
-import { noteReaders, sealChangeNote } from './lib/change-note';
+import { noteNotReadableResult, noteReaders, sealChangeNote } from './lib/change-note';
 import type { DecisionResult } from '@suveren/approval-card/lib/approval-flow';
 import type { DecideArgs } from '@suveren/approval-card/components/ApprovalCard';
 import { PhoneTop } from './screens/PhoneTop';
@@ -591,7 +591,13 @@ function Requests({ rt, view = 'requests', onEnded, openRequest, onOpened, given
   const readCard = async (id: string, byPerson: boolean) => {
     const r = await rt.reader.get(id, byPerson);
     if (!r.ok) { if (r.code === 'session_ended') onEnded(); else setError(P.listFailed); return; }
-    setCards((c) => ({ ...c, [id]: { proposal: r.data, check: null } }));
+    // A card already checked and read again with the same fingerprint stays as it was while the new check runs (the arguments are drawn only
+    // after a passed check, so a blank in between would pull the card away from a person who is working on it). The decision checks again.
+    setCards((c) => {
+      const before = c[id];
+      const keep = before && before.check && before.check.ok && before.proposal.contentHash === r.data.contentHash ? before.check : null;
+      return { ...c, [id]: { proposal: r.data, check: keep } };
+    });
     const check = await checkCard(rt.checks, r.data);
     if (!check.ok && check.reason === 'session_ended') { onEnded(); return; }
     setCards((c) => (c[id] ? { ...c, [id]: { proposal: c[id].proposal, check } } : c));
@@ -739,7 +745,10 @@ function Requests({ rt, view = 'requests', onEnded, openRequest, onOpened, given
       const chain = rt.session.current()?.chain;
       const readers = chain ? noteReaders(chain) : [];
       if (readers.length === 0 || !args.note) throw new DecideError('generic');
-      return rt.decider.decide(cur.proposal, cur.check.ready, 'reject', { shownHash: args.shownHash, outcome: 'change_needed', noteEncrypted: await sealChangeNote(args.note, readers) });
+      const sent = await rt.decider.decide(cur.proposal, cur.check.ready, 'reject', { shownHash: args.shownHash, outcome: 'change_needed', noteEncrypted: await sealChangeNote(args.note, readers) });
+      // The note is sealed for this person's own computers only: when the AI is a colleague's, that person cannot read it yet (said, not hidden).
+      const unread = noteNotReadableResult(cur.proposal, rt.session.current()?.user.id ?? '', cur.check.ready.colleague?.name);
+      return unread ? { ...sent, ...unread } : sent;
     }
     return rt.decider.decide(cur.proposal, cur.check.ready, args.kind, { shownHash: args.shownHash });
   }, [rt, cards]);

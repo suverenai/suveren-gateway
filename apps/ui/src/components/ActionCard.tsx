@@ -8,6 +8,7 @@ import { OutcomeBox } from './OutcomeBox';
 import { ApprovalCard } from '@suveren/approval-card/components/ApprovalCard';
 import { useAuth } from '../contexts/AuthContext';
 import { decideInQueue } from '../lib/approval-decision';
+import { useApprovalTeamInfo } from '../lib/approval-team-info';
 import type { DecisionKind, DecisionResult } from '@suveren/approval-card/lib/approval-flow';
 import type { ApprovalOutcome } from '@suveren/approval-card/lib/approval-outcome';
 import { TicketWhatWasDone } from './TicketWhatWasDone';
@@ -137,10 +138,12 @@ export function ReviewApprovalCard({ proposal, manifests, toolDisplay, proposalL
   nextProposal?: Proposal | null;
 }) {
   const { domain } = useAuth();
+  const { nameOf, noteNames } = useApprovalTeamInfo(proposal);
   return (
     <ApprovalCard
       proposal={proposal}
       currentUserId={currentUserId}
+      nameOf={nameOf}
       manifests={manifests}
       toolDisplay={toolDisplay}
       proposalLinks={proposalLinks}
@@ -151,7 +154,7 @@ export function ReviewApprovalCard({ proposal, manifests, toolDisplay, proposalL
       dismissLabel={dismissLabel}
       onDismissResult={onDismissResult}
       nextProposal={nextProposal}
-      decide={(args) => decideInQueue(proposal, args, { activeDomain: domain, userId: currentUserId })}
+      decide={(args) => decideInQueue(proposal, args, { activeDomain: domain, userId: currentUserId, names: noteNames })}
       onDecided={(kind, result) => onDecided?.(proposal.id, kind, result)}
     />
   );

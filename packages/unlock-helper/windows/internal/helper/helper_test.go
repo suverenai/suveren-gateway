@@ -170,11 +170,11 @@ func TestMemberListChange(t *testing.T) {
 	before := list(2, "sha256:"+strings.Repeat("0", 64), a, []map[string]any{anna, maria}, nil)
 	hash := digestOf(before)
 	ok := map[string][]byte{
-		`remove "Maria Huber" from the team, code 4721 8830 1169 2284`:       list(3, hash, a, []map[string]any{anna}, nil),
+		`remove "Maria Huber" from your team (code 4721 8830 1169 2284)`:       list(3, hash, a, []map[string]any{anna}, nil),
 		`new identity for "Maria Huber", code 1111 2222 3333 4444 5555 6666`: list(3, hash, a, []map[string]any{anna, newo}, nil),
 		"sign the team list again":                                           list(3, hash, a, []map[string]any{anna, maria}, nil),
 		`hand the team over to "Maria Huber"`:                                list(3, hash, m, []map[string]any{anna, maria}, map[string]any{"admin_did": a, "key_id": "ka", "chain_seq": 1, "chain_head": "x"}),
-		`add "Maria Huber" to the team, code 1111 2222 3333 4444 5555 6666`:  list(3, hash, a, []map[string]any{anna, maria, newo}, nil),
+		`add "Maria Huber" to your team (code 1111 2222 3333 4444 5555 6666)`:  list(3, hash, a, []map[string]any{anna, maria, newo}, nil),
 	}
 	for want, obj := range ok {
 		got, err := ReasonForObject(obj, nil, before)
@@ -203,7 +203,7 @@ func TestMemberListChange(t *testing.T) {
 	v1, _ := json.Marshal(map[string]any{"typ": "suveren-team-members", "v": 1, "team_id": "t1", "version": 1, "prev": nil, "admin_did": a,
 		"members": []map[string]any{anna}, "handover": nil, "key_id": "k", "chain_seq": 0, "chain_head": "h", "created_at": 1, "nonce": "n"})
 	fa := a
-	if got, err := ReasonForObject(v1, &fa, nil); err != nil || got != `add "Anna Muster" to the team, code 7314 2208 5561 0942 3375 0001` {
+	if got, err := ReasonForObject(v1, &fa, nil); err != nil || got != `start the member list of your team` {
 		t.Errorf("version 1: %q %v", got, err)
 	}
 }
