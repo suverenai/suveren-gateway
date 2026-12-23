@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { JoinCompare, joinErrorText, S13, type AdminJoinApi, type JoinCheck, type JoinRequestView, type JoinResult, type JoinState, type MemberJoinApi } from '@suveren/approval-card/mandate-screens';
 import { spClient } from '../../lib/sp-client';
 import { useCheckModes } from '../../lib/use-check-modes';
@@ -24,7 +25,7 @@ const POLL_MS = 5000;
  * The admin of a team with no member list: starts it (version 1, the admin alone, one touch or the unlock password). Nothing is
  * assumed here: the gateway answers whether it worked, and the host asks the view again.
  */
-function ListStartCard({ teamId, api, onStarted, yourName }: { teamId: string; api: AdminJoinApi; onStarted: () => void; yourName: string }) {
+function ListStartCard({ teamId, api, onStarted, yourName, signingDevices }: { teamId: string; api: AdminJoinApi; onStarted: () => void; yourName: string; signingDevices: number }) {
   const [state, setState] = useState<{ phase: 'idle' } | { phase: 'touch' } | { phase: 'error'; text: string }>({ phase: 'idle' });
   const modes = useCheckModes();
   const byPassword = modes?.checkWith === 'password';
@@ -40,6 +41,17 @@ function ListStartCard({ teamId, api, onStarted, yourName }: { teamId: string; a
     setState({ phase: 'error', text: teamRefusalText(r, c => joinErrorText(c)) });
     if (r.code === 'list_exists') onStarted();
   };
+  // One device alone is the team's root with no recovery: the one next step is a second device, not the button.
+  if (signingDevices < 2) {
+    return (
+      <div className="card" data-testid="list-need-device" style={{ maxWidth: 520 }}>
+        <h3 className="card-title">{S13.listStartTitle}</h3>
+        <p>{S13.listStartIntro}</p>
+        <p role="status" data-testid="list-need-device-text">{S13.listNeedDevice}</p>
+        <Link className="btn btn-primary btn-full" data-testid="list-need-device-open" to="/devices">{S13.listNeedDeviceButton}</Link>
+      </div>
+    );
+  }
   return (
     <div className="card" data-testid="list-start" style={{ maxWidth: 520 }}>
       <h3 className="card-title">{S13.listStartTitle}</h3>
@@ -195,7 +207,7 @@ function AdminRequestRow({ teamId, teamName, yourCode, request, api, onChanged, 
  * gateway has verified it against the member's own devices).
  */
 export function JoinRequestsHost({ teamId, teamName, api = spClient.adminJoin, onAdded }: { teamId: string; teamName: string; api?: AdminJoinApi; onAdded?: () => void }) {
-  const [view, setView] = useState<{ yourCode: string; requests: JoinRequestView[]; list: { version: number } | null; yourName: string; existing: JoinRequestView[] } | null>(null);
+  const [view, setView] = useState<{ yourCode: string; requests: JoinRequestView[]; list: { version: number } | null; signingDevices: number; yourName: string; existing: JoinRequestView[] } | null>(null);
   const [started, setStarted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A person who was added leaves the list of requests (the gateway answers what is pending); the result stays on screen.
@@ -204,7 +216,7 @@ export function JoinRequestsHost({ teamId, teamName, api = spClient.adminJoin, o
     const r = await api.view(teamId);
     if (!r.ok) { setError(joinErrorText(r.code)); return; }
     setError(null);
-    setView({ yourCode: r.yourCode, requests: r.requests, list: r.list ?? null, yourName: r.yourName ?? '', existing: r.existing ?? [] });
+    setView({ yourCode: r.yourCode, requests: r.requests, list: r.list ?? null, signingDevices: r.signingDevices ?? 0, yourName: r.yourName ?? '', existing: r.existing ?? [] });
   }, [api, teamId]);
   useEffect(() => { void load(); }, [load]);
   const waiting = [...(view?.requests ?? []), ...(view?.existing ?? [])].some(q => q.hasDid && q.compared && q.anchor !== 'ok');
@@ -217,7 +229,12 @@ export function JoinRequestsHost({ teamId, teamName, api = spClient.adminJoin, o
   if (!view) return null;
   return (
     <section className="ob-part" data-testid="join-requests" style={{ maxWidth: 520 }}>
-      {view.list === null && <ListStartCard teamId={teamId} api={api} yourName={view.yourName} onStarted={() => { setStarted(true); void load(); }} />}
+      {view.list === null && <ListStartCard teamId={teamId} api={api} yourName={view.yourName} signingDevices={view.signingDevices} onStarted={() => { setStarted(true); void load(); }} />}
+      {view.list !== null && view.signingDevices < 2 && (
+        // The list exists but only one device of this admin can sign: the next time one is lost the team has no recovery. A notice, never a
+        // block: a lost or stolen device must always be removable.
+        <p role="status" data-testid="list-one-device" className="msg-error">{S13.listNeedDevice}</p>
+      )}
       {started && view.list !== null && <p role="status" data-testid="list-start-result" className="msg-success">{S13.listStartDone}</p>}
       <h3 className="card-title">{S13.joinRequestsTitle}</h3>
       {added.map(n => <p key={n} role="status" data-testid="join-result" className="msg-success">{S13.joinAdminDone(n)}</p>)}

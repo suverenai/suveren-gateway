@@ -209,10 +209,10 @@ describe('the routes', () => {
 describe('the first member list and existing members (S1 of team approval)', () => {
   const OTHER = 'did:key:z6MkOtherOtherOtherOtherOtherOtherOther33333';
   /** `head`: the verified head list this gateway holds, or null; `unlisted`: what the Authority Server says is not on it. */
-  function rigWith(own: string, o: { head: { list: { version: number; members: Array<{ did: string }> } } | null; unlisted: unknown[]; adminAnswer?: number; pinned?: boolean; leavers?: Array<{ did: string; name: string; reason: string }> }) {
+  function rigWith(own: string, o: { head: { list: { version: number; members: Array<{ did: string }> } } | null; unlisted: unknown[]; adminAnswer?: number; pinned?: boolean; devices?: 1 | 2; leavers?: Array<{ did: string; name: string; reason: string }> }) {
     const calls: string[] = [];
     const grants = {
-      approvalSession: async () => ({ credential: 'Bearer x', stored: { rootDid: own, keyId: 'k1' }, own: { devices: {}, head: { seq: 0, hash: 'h' } } }),
+      approvalSession: async () => ({ credential: 'Bearer x', stored: { rootDid: own, keyId: 'k1' }, own: o.devices === 1 ? { devices: { k1: { key_id: 'k1', removed_seq: null, check: { type: 'platform', pub: 'a' } } }, head: { seq: 0, hash: 'h' } } : { devices: { k1: { key_id: 'k1', removed_seq: null, check: { type: 'platform', pub: 'a' } }, k2: { key_id: 'k2', removed_seq: null, check: { type: 'webauthn', pub: 'b' } } }, head: { seq: 0, hash: 'h' } } }),
       asCall: async (_s: unknown, method: string, path: string) => {
         calls.push(`${method} ${path}`);
         if (path === '/api/teams/t1/unlisted') return o.adminAnswer ? { status: o.adminAnswer, body: {} } : { status: 200, body: { head: null, admin_did: own, members: o.unlisted } };
@@ -287,6 +287,15 @@ describe('the first member list and existing members (S1 of team approval)', () 
     expect(v.list).toEqual({ version: 1 });
     expect(v.existing).toEqual([]);
     await expect(join.adminCheck('t1', 'u9', '1')).rejects.toMatchObject({ code: 'as_too_old', status: 409 });
+  });
+
+  it('P1: one signing device is not enough to start the list (second_device_needed), nothing is posted; the view says how many there are', async () => {
+    const one = rigWith(ADMIN, { head: null, unlisted: [], devices: 1 });
+    expect((await one.join.adminView('t1')).signingDevices).toBe(1);
+    await expect(one.join.adminCreateList('t1')).rejects.toMatchObject({ code: 'second_device_needed', status: 409 });
+    expect(one.calls.some(c => c.startsWith('POST'))).toBe(false);
+    const two = rigWith(ADMIN, { head: null, unlisted: [] });
+    expect((await two.join.adminView('t1')).signingDevices).toBe(2);
   });
 
   it('the name version 1 carries is shown first, and a name that changed since is refused (name_changed) before anything is signed', async () => {

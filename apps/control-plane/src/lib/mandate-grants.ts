@@ -941,6 +941,23 @@ export class MandateGrants {
     // A locked gateway cannot say (the MCP server keeps what it honoured); it is not the same as "no".
     if (!this.d.vault.isUnlocked()) throw new GrantRefusal('locked', 'The gateway is locked.');
     await this.honouredTeam();
+    return this.knownAfterRecheck(did);
+  }
+
+  /** When the last forced re-verification of the team's list was made (epoch seconds). */
+  private forcedAt = 0;
+
+  /**
+   * Is `did` known on what is held; if not, verify the team's list AGAIN now, once (at most every 10 seconds): a colleague who was added a
+   * moment ago, or who never opened the Team page, has a refusal recorded from before (the retry pause of 30 s) or no list yet, and must
+   * not be told "unknown" for that. A list that really is gone or rolled back fails the same verification again.
+   */
+  private async knownAfterRecheck(did: string, s?: Session): Promise<boolean> {
+    if (this.ownerKnown(did)) return true;
+    const now = this.now();
+    if (now - this.forcedAt < 10) return false;
+    this.forcedAt = now;
+    try { await refreshTeamTrust(this.teamEnv(s ?? await this.session())); } catch { /* the state below says what is held */ }
     return this.ownerKnown(did);
   }
 
@@ -977,7 +994,7 @@ export class MandateGrants {
     const grant = row.grant as MandateGrant;
     const ownerDid = String(grant.owner_did);
     if (ownerDid !== s.stored.rootDid) await this.honouredTeam(s);
-    if (!this.ownerKnown(ownerDid)) return refuse('owner_unknown', 'The owner of this mandate is not this person and is not in the verified member list of their team.');
+    if (!(await this.knownAfterRecheck(ownerDid, s))) return refuse('owner_unknown', 'The owner of this mandate is not this person and is not in the verified member list of their team.');
     let chain = s.own;
     if (ownerDid !== s.stored.rootDid) {
       chain = await this.chainOf(ownerDid, s.credential, this.d.pins.get(ownerDid));
