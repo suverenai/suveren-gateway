@@ -151,6 +151,8 @@ export const P = liveTexts({
   listOpen: 'Open', // DRAFT
   listBack: 'Back to the list', // DRAFT
   cardChecking: 'Checking this request...', // DRAFT
+  cardFirstCheck: 'This phone has not checked your team before. It trusts what the server shows now.',
+  cardFromColleague: (name: string) => `From ${name}. Checked on this phone: ${name} is on your team and you may decide this.`,
   cardBlockedTitle: 'You cannot decide this request here', // DRAFT
   cardBlockedNothing: 'Nothing was decided.', // DRAFT
   decideAskTouch: 'Your break ended the session. Touch to go on with your decision.', // DRAFT (the check comes before the decision, DEC-47)
@@ -323,7 +325,16 @@ const BLOCKED: Record<string, string> = liveTexts({
   mandate_ended: 'The mandate behind this request was ended. Nothing can be approved under it.', // DRAFT
   profile_unavailable: 'The rules that this mandate refers to could not be found. Try again later.', // DRAFT
   profile_mismatch: 'The rules that suveren.ai gave for this mandate are not the ones it was made under. Do not approve it. Tell whoever runs your account.', // DRAFT
-  owner_not_you: 'This mandate belongs to someone else. You cannot decide it on this phone yet. Use your computer.', // DRAFT
+  not_an_approver: 'You are not one of the people who may approve this request. Nothing was decided.',
+  owner_chain_unavailable: 'Cannot check who made this request right now. Nothing was decided. Try again soon.',
+  owner_chain_invalid: 'Who made this request could not be confirmed. Do not approve it. Tell whoever runs your account.',
+  owner_chain_changed: 'Something about this person\'s devices changed in a way that cannot be right. Do not approve it. Tell whoever runs your account.',
+  team_unavailable: 'Your team\'s list of members is not available. Nothing was decided. Ask your team\'s administrator.',
+  team_list_invalid: 'Your team\'s list of members could not be verified. Do not approve this request. Tell your team\'s administrator.',
+  team_list_changed: 'Your team\'s list of members changed in a way this phone does not accept. Do not approve this request. Tell your team\'s administrator.',
+  team_anchor_missing: 'Your computer has not yet confirmed who runs your team. Do that on your computer first. Nothing was decided.',
+  you_not_in_team: 'Your team\'s list does not include you. Nothing was decided. Ask your team\'s administrator.',
+  owner_not_in_team: 'The person who made this request is not on your team\'s list. Do not approve it. Tell your team\'s administrator.',
   mandate_not_granted: 'You did not confirm this mandate on one of your devices, so nothing can be approved under it. Do not approve it. Tell whoever runs your account.', // DRAFT (no owner grant verifies)
   action_type_missing: 'This request does not say what kind of action it is, so it cannot be checked here. Decide it on your computer.', // DRAFT
   action_type_unknown: 'This request names a kind of action that its rules do not know. Do not approve it. Tell whoever runs your account.', // DRAFT

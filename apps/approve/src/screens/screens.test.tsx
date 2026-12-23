@@ -219,7 +219,7 @@ describe('the phone screens (both widths use the same markup and the same tokens
 
     describe('the open request (stage D2)', () => {
       const proposal = { id: 'p1', tool: 'email__send_message', profileId: 'email@0.4', authorizationId: 'a1', createdAt: NOW - 600, expiresAt: NOW + 3600, status: 'pending', toolArgs: { to: 'anna@example.com' }, executionContext: {}, pendingDomains: ['owner'], committedBy: {}, rejectedBy: null, executionResult: null, path: 'x' } as never;
-      const readyCard: ReadyCard = { facts: { mandateId: 'm1', actionType: 'send' }, contentHash: 'sha256:' + '0'.repeat(64), args: {}, executionContext: {}, display: {}, route: { kind: 'domain', domain: 'owner' } };
+      const readyCard: ReadyCard = { facts: { mandateId: 'm1', actionType: 'send' }, contentHash: 'sha256:' + '0'.repeat(64), args: {}, executionContext: {}, display: {}, route: { kind: 'domain', domain: 'owner' }, ownerDid: 'did:key:z6Mkowner' };
       const open = (check: CardCheck | null) => html(<RequestDetail proposal={proposal} userId="u1" check={check} decide={async () => ({})} onBack={noop} />);
 
       it('with every check passed: the gateway page\'s own approve, ask-for-changes and reject buttons', () => {
@@ -247,6 +247,26 @@ describe('the phone screens (both widths use the same markup and the same tokens
         expect(text(m)).toContain(P.cardChecking);
       });
 
+      it('no arguments are drawn while the checks run, nor after a refusal that leaves the request without a verified author (S3 review)', () => {
+        const drawn = (m: string) => text(m).includes('Send message');
+        expect(drawn(open(null))).toBe(false);
+        expect(text(open(null))).toContain(P.cardChecking);
+        for (const reason of ['owner_chain_unavailable', 'owner_chain_invalid', 'owner_chain_changed', 'team_unavailable', 'team_list_invalid', 'team_list_changed', 'team_anchor_missing',
+          'owner_not_in_team', 'you_not_in_team', 'not_an_approver', 'mandate_signature', 'mandate_invalid', 'mandate_not_granted', 'profile_mismatch'] as const) {
+          const m = open({ ok: false, reason });
+          expect(drawn(m), reason).toBe(false);
+          expect(m, reason).not.toContain('anna@example.com');
+          expect(m, reason).toContain('data-testid="card-blocked"');
+          expect(text(m), reason).toContain(blockedText(reason));
+        }
+        // the harmless ones keep the request on screen, with the reason above it
+        for (const reason of ['not_pending', 'session_ended', 'reads_failed'] as const) {
+          const m = open({ ok: false, reason });
+          expect(drawn(m), reason).toBe(true);
+          expect(m).toContain('data-testid="card-blocked"');
+        }
+      });
+
       it('a check that failed: no buttons at all, the reason in words, nothing about a code', () => {
         const m = open({ ok: false, reason: 'content_mismatch' });
         expect(m).not.toContain('data-testid="btn-approve"');
@@ -260,7 +280,7 @@ describe('the phone screens (both widths use the same markup and the same tokens
 
     describe('the panel that opens by itself (DEC-86: the gateway\'s mechanism)', () => {
       const proposal = { id: 'p1', tool: 'email__send_message', profileId: 'email@0.4', authorizationId: 'a1', createdAt: NOW - 600, expiresAt: NOW + 3600, status: 'pending', toolArgs: {}, executionContext: {}, pendingDomains: ['owner'], committedBy: {}, rejectedBy: null, executionResult: null, path: 'x' } as never;
-      const readyCard: ReadyCard = { facts: { mandateId: 'm1', actionType: 'send' }, contentHash: 'sha256:' + '0'.repeat(64), args: {}, executionContext: {}, display: {}, route: { kind: 'domain', domain: 'owner' } };
+      const readyCard: ReadyCard = { facts: { mandateId: 'm1', actionType: 'send' }, contentHash: 'sha256:' + '0'.repeat(64), args: {}, executionContext: {}, display: {}, route: { kind: 'domain', domain: 'owner' }, ownerDid: 'did:key:z6Mkowner' };
       const panel = (over: Partial<Parameters<typeof RequestPanel>[0]> = {}) => html(
         <RequestPanel position={{ index: 1 }} total={2} prevId={null} nextId="p2" onMove={noop} onLater={noop} autoOpen onToggleAuto={noop}
           shown={{ proposal, card: { userId: 'u1', check: { ok: true, ready: readyCard }, decide: async () => ({}) } }} {...over} />,
