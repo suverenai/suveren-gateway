@@ -26,7 +26,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { signedMandateFacts, CpRefused } from '../src/lib/device-decisions';
-import { checkDeviceDecisions, controlPlaneDevice, resolveProposalFacts } from '../src/lib/device-decisions';
+import { checkDeviceDecisions, directCallAboveCap, controlPlaneDevice, resolveProposalFacts } from '../src/lib/device-decisions';
 import { createInternalDeviceRouter } from '../../control-plane/src/routes/internal-device';
 import { DeviceChainStore } from '../../control-plane/src/lib/device-chain-store';
 import { DevicePinStore } from '../../control-plane/src/lib/device-pin-store';
@@ -201,7 +201,7 @@ async function world(o: { as?: 'owner' | 'approver'; approvers?: Person[]; extra
     // the control plane's own check of a grant (tested in its suite); a recorder here
     verifyHeld: async () => ({}),
     // this person's own DID, or one they compared by identity code
-    ownerKnownFresh: async (did: string) => did === own.did || confirmed.has(did),   // the real one: this person or the VERIFIED team list (control-plane suite); `confirmed` stands in for the list here
+    ownerStandingFresh: async (did: string) => { const known = did === own.did || confirmed.has(did); return { known, verified: true }; },   // the real one: this person or the VERIFIED team list (control-plane suite); `confirmed` stands in for the list here
     receipt: async (r: { mandateId: string; version: number; grantHash: string }) => {
       if (grantStore.isReceipted(r.mandateId, r.version)) return { sent: false };
       const h = await headOf(own);
@@ -970,6 +970,39 @@ describe('who may decide comes from the GRANTED mandate (above-cap, from the own
     const stranger = await person('Stranger');
     await w.as.setChain(stranger);
     expect(await run([await decide(w.owner), await decide(stranger)])).toMatchObject({ ok: false, code: 'decision_missing_approvers' });
+  });
+});
+
+describe('a direct call: above the owner\'s signed cap it must go to approval, whatever the Authority Server would do (directCallAboveCap)', () => {
+  const PROFILE = { id: 'test-pay@1', boundsSchema: { fields: { value_max: { boundType: { kind: 'per_transaction', of: 'value' } } } } } as never;
+  async function setup() {
+    const a = await person('Approver A');
+    const w = await world({ approvers: [a], extra: { commitment_mode: 'review_above_cap' } });
+    const attestations = [{ domain: 'owner', blob: blob(w.payload), expiresAt: now() + 3600 }];
+    const ask = (ctx: Record<string, unknown>) => directCallAboveCap({ authorizationId: AUTHZ, attestations, mandateId: MANDATE_ID, executionContext: ctx, profile: PROFILE, grantGate: w.gate });
+    return { w, ask };
+  }
+  it('above the signed cap: above', async () => {
+    const { ask } = await setup();
+    expect(await ask({ value: 900 })).toEqual({ ok: true, aboveCap: true });
+  });
+  it('within the signed cap: not above', async () => {
+    const { ask } = await setup();
+    expect(await ask({ value: 100 })).toEqual({ ok: true, aboveCap: false });
+  });
+  it('an amount that is not there is above (the stricter reading)', async () => {
+    const { ask } = await setup();
+    expect(await ask({})).toEqual({ ok: true, aboveCap: true });
+  });
+  it('a mandate that does not stand on its owner\'s grant is read from the Authority Server\'s signed copy: it can only add approvals', async () => {
+    const { w, ask } = await setup();
+    w.as.grants.clear();
+    expect(await ask({ value: 900 })).toEqual({ ok: true, aboveCap: true });
+  });
+  it('switch off: nothing is decided here', async () => {
+    const { ask } = await setup();
+    process.env.SUVEREN_DEVICE_KEYS = 'off';
+    try { expect(await ask({ value: 900 })).toEqual({ ok: true, aboveCap: false }); } finally { process.env.SUVEREN_DEVICE_KEYS = 'on'; }
   });
 });
 

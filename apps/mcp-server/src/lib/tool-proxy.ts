@@ -15,6 +15,8 @@ import type { SharedState, EnrichedAuthorization } from './shared-state';
 import { lockedNoticeNow } from './locked-notice-now';
 import type { DenialReason, DenialKind } from './denial-log';
 import { SPReceiptError, SPProposalError, asRetryLaterMessage } from './sp-client';
+import { directCallAboveCap, controlPlaneDevice } from './device-decisions';
+import { makeGrantGate } from './mandate-grants';
 import { isCommitmentDowngrade, AsKeyMismatchError } from './attestation-cache';
 import { ArchiveWriteError } from './receipt-archive';
 import { appendVerificationFooter, shouldAttachFooter, stripOwnTrailingFooter, markLikeLine, markLikeLineRefusalText, messageTextProblem, trimMessageText, addedLinePreview } from './receipt-footer';
@@ -2342,6 +2344,14 @@ function createGatedToolHandlerInner(
           // AS echoes back (which only ever contains what it was sent) is
           // compared against the same filtered shape, not the full one.
           const wireExecCtx = wireExecutionContext(auth.profileId, execution);
+          // Device keys: THIS gateway decides whether the call is above the cap the owner signed, before any ticket is asked for. An
+          // Authority Server that would simply issue a ticket cannot make an above-cap action run without its approvers: the call goes the
+          // way a 409 sends it, to approval (the decisions are then checked again before it runs). Switch off or no chain: as before.
+          const above = await directCallAboveCap({
+            authorizationId: authzId, attestations: auth.attestations, mandateId: auth.mandateId, executionContext: wireExecCtx,
+            profile: getProfile(auth.profileId) as never, grantGate: makeGrantGate({ sp: state.spClient, cp: controlPlaneDevice }),
+          });
+          if (above.aboveCap) throw new SPReceiptError('approval required: above the cap of the signed mandate (decided on this gateway)', 409, { errors: [{ code: 'APPROVAL_REQUIRED', message: 'above the signed cap' }] });
           // v0.8 — One execution per ticket, rule 1: the `requested` row is
           // written BEFORE the ticket request leaves the machine, keyed on the
           // request (the idempotencyKey). A lost response leaves this row,
