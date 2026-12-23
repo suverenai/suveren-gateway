@@ -389,3 +389,17 @@ for (const width of [320, 375, 390]) {
     });
   }
 }
+
+// The gateway page: the note could not be sealed for the person whose AI asked, so the stamp says so (the line from approval-flow.ts).
+test('gateway card: ask for changes when the proposer cannot read the note shows the approved line', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto('/fixture/index.html?case=crm&card=gateway&unreadable=Anna%20Example');
+  await page.waitForSelector('[data-testid=mandate-facts]');
+  await page.locator('[data-testid=btn-change-needed]').click();
+  await page.locator('[data-testid=change-note]').fill('Use the reply address instead.');
+  await page.locator('[data-testid=btn-send-back]').click();
+  const stamp = page.locator('[data-testid=decision-stamp]');
+  await expect(stamp).toContainText('Sent back to Anna Example. Anna Example cannot read your note yet, so tell them yourself what to change.');
+  if (SHOTS) await page.waitForTimeout(900); // the stamp fades in
+  if (SHOTS) { mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: join(SHOTS, 'note-unreadable-gateway-390.png'), fullPage: true }); }
+});

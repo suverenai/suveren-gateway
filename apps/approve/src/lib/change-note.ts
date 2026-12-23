@@ -10,6 +10,7 @@
 import { CipherSuite, DhkemX25519HkdfSha256, HkdfSha256, Aes256Gcm } from '@hpke/core';
 import { activeDevices, b64uDecode, type ChainState } from '@hap/core/device-keys';
 import { own, toArrayBuffer } from './bytes';
+import { P } from '../texts';
 
 export interface SealedNote { ciphertext: string; keys: Record<string, { ct: string; enc: string }> }
 
@@ -26,6 +27,20 @@ export function noteReaders(chain: ChainState): Array<{ keyId: string; readPub: 
     } catch { /* a key that does not read is no reader */ }
   }
   return out;
+}
+
+/**
+ * After "Ask for changes" was sent: the approved line when the person whose AI asked is somebody else. This phone seals the note only for
+ * the deciding person's own computers, so that person cannot read it yet. `name` is the one the team's signed member list gives the
+ * owner (the request is a colleague's); with no name the line cannot be written, and the usual stamp stands. Never a guess at the name.
+ */
+export function noteNotReadableResult(
+  proposal: { createdBy?: string },
+  selfUserId: string,
+  colleagueName: string | undefined,
+): { detail: string; noteUnreadable: true } | undefined {
+  if (proposal.createdBy === selfUserId || !colleagueName) return undefined;
+  return { detail: P.noteNotReadable(colleagueName), noteUnreadable: true };
 }
 
 /** Seal `text` for `readers`. Throws when there is no reader: a note nobody can open is never sent. */

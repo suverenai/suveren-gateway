@@ -53,3 +53,19 @@ for (const [c, text] of [
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/colleague-refused-${c}.png` });
   });
 }
+
+// Ask for changes on a colleague's request: this phone seals the note only for the person's own computers, so the colleague cannot read it.
+// The card says so, with the name the team's signed list gives the colleague, and never guesses a pronoun.
+test('ask for changes on a colleague\'s request: the stamp says the colleague cannot read the note yet', async ({ page }) => {
+  await open(page, 'with_computer');
+  await expect(page.getByTestId('card-colleague')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('btn-change-needed').click();
+  await page.getByTestId('change-note').fill('Please use the reply address instead.');
+  await page.getByTestId('btn-send-back').click();
+  const stamp = page.getByTestId('decision-stamp');
+  await expect(stamp).toBeVisible({ timeout: 15_000 });
+  await expect(stamp).toContainText('Sent back to Ben Owner. Ben Owner cannot read your note yet, so tell them yourself what to change.');
+  await expect(stamp).not.toContainText(/\b(she|he|her|his|hers)\b/i);
+  if (SHOTS) await page.waitForTimeout(900); // the stamp fades in
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/note-unreadable-phone.png` });
+});

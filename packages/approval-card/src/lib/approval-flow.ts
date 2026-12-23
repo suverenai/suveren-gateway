@@ -3,6 +3,7 @@
  * fetching: the words of a decision, the ticket line, which card comes next.
  */
 import { shortTicketId } from './core-objects';
+import { S8 } from '../proposal-readers/texts';
 
 /** What the person chose on the card. */
 export type DecisionKind = 'approve' | 'reject' | 'change';
@@ -13,6 +14,8 @@ export interface DecisionResult {
   ticketId?: string;
   /** A plain extra line instead of the ticket (e.g. "1 more approval needed"). */
   detail?: string;
+  /** The detail is the line that the note could not be sealed for the person whose AI asked: it stands in place of the stamp's word. */
+  noteUnreadable?: boolean;
 }
 
 /** "Approving…" while the call is out (§17.5.1). */
@@ -32,6 +35,25 @@ export function stampLine(kind: DecisionKind, result: DecisionResult | undefined
   if (result?.detail) return result.detail;
   if (kind === 'approve' && result?.ticketId) return `Ticket ${shortTicketId(result.ticketId)}`;
   return 'Recorded';
+}
+
+/**
+ * "Ask for changes" went through, but the note was sealed without the person whose AI asked or the mandate owner (`unreadableFor`
+ * from the gateway's note encryption). Their names, as one line each; undefined when everyone who must read it can (the usual
+ * "Sent back to the AI" stands) or when the only unreadable one is the deciding person themself. Approvers who did not ask are
+ * not named: the note is not for them.
+ */
+export function unreadableNoteLine(
+  unreadableFor: readonly string[] | undefined,
+  o: { selfUserId: string; createdBy?: string; pendingApprovers?: readonly string[]; nameOf: (id: string) => string },
+): string | undefined {
+  const approversOnly = new Set((o.pendingApprovers ?? []).filter((id) => id !== o.createdBy));
+  const names = new Set<string>();
+  for (const id of unreadableFor ?? []) {
+    if (!id || id === o.selfUserId || approversOnly.has(id)) continue;
+    names.add(o.nameOf(id));
+  }
+  return names.size === 0 ? undefined : [...names].map((n) => S8.noteNotReadable(n)).join(' ');
 }
 
 /** The id a response's `receipt` object carries, when it has one. */

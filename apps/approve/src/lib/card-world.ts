@@ -4,9 +4,9 @@
  * gateway seals them (plan 5). Real keys, real signatures, real hashes; only the network is fake.
  */
 import { encryptProposalContent, computeProfileHash, buildMandateProjection, type AgentProfile, type MandatePayload } from '@hap/core';
-import { b64uEncode, buildGrant, concat, hexDecode, hkdfSha256, objectHash, randomBytes, signedBytes, utf8 } from '@hap/core/device-keys';
+import { b64uEncode, buildGrant, concat, hexDecode, hkdfSha256, rootKeyFromRecoveryCode, objectHash, randomBytes, signedBytes, utf8 } from '@hap/core/device-keys';
 import { createGrantMembers } from '@hap/core/mandate-grant';
-import { FakeAs, registerPhone, testRuntime, type TestRuntime } from './test-kit';
+import { FakeAs, PeerComputer, addWithRoot, registerPhone, testRuntime, type TestRuntime } from './test-kit';
 import { CONTEXT_INFO } from './content';
 import { didKeyOf } from './mandate-check';
 
@@ -46,6 +46,8 @@ export interface WorldOptions {
   mandate?: Record<string, unknown> | ((account: { root_did: string }) => Record<string, unknown>);
   /** Plain `toolArgs` the (hostile) server serves BESIDE the sealed content. */
   servedToolArgs?: Record<string, unknown>;
+  /** The person's own account also has a computer (a gateway device with a reading key): a note sent from this phone can be sealed for it. */
+  withComputer?: true;
   ownerDid?: string;
   pendingApprovers?: string[];
   pendingDomains?: string[];
@@ -96,6 +98,7 @@ export async function cardWorld(o: WorldOptions = {}) {
   const as = await FakeAs.create();
   const rt = testRuntime(as);
   const { recoveryCode } = await registerPhone(rt, as);
+  if (o.withComputer) await addWithRoot(as, await rootKeyFromRecoveryCode(recoveryCode), await PeerComputer.create('Office Mac'));
   const opened = await rt.session.open();
   if (!opened.ok) throw new Error('the session did not open');
   const account = (await rt.accounts.read())!;

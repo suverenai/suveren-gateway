@@ -16,6 +16,7 @@ import { bindPhoneHost, configurePhoneHost } from '../src/lib/app-host';
 /** What each case changes in the world; `ok` is the plain happy path. */
 const CASES: Record<string, ColleagueOptions> = {
   ok: {},
+  with_computer: { withComputer: true },
   admin_me: { admin: 'me' },
   not_an_approver: { approvers: ['did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK'] },
   you_not_in_team: { v2: false },

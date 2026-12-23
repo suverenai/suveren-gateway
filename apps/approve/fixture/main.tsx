@@ -11,6 +11,7 @@ import '../../ui/src/styles/design-system.css';
 import { configureApprovalHost, type ApprovalHost } from '../../../packages/approval-card/src/host';
 import { fixtureHost } from '../../../packages/approval-card/src/fixture/fixture-host';
 import { FIXTURE_TOOL_ARGS } from '../../../packages/approval-card/src/fixture/fixture-proposal';
+import { unreadableNoteLine } from '../../../packages/approval-card/src/lib/approval-flow';
 import { ApprovalCard } from '../../../packages/approval-card/src/components/ApprovalCard';
 import type { Proposal, PreviewResponse, RequestContextResponse } from '../../../packages/approval-card/src/types';
 import { MemoryRouter } from 'react-router-dom';
@@ -29,6 +30,14 @@ const c: ParityCase = CASES.find((x) => x.id === params.get('case')) ?? CASES[0]
 const card = (['phone', 'list', 'phone-list', 'phone-panel', 'phone-top', 'action-gateway', 'action-phone'] as const).find((x) => x === params.get('card')) ?? 'gateway';
 const profile = __PROFILES__[`${c.folder}@${c.version}`];
 const NOW = Math.floor(Date.now() / 1000);
+
+// ?unreadable=<Name>: the gateway's note could not be sealed for the person whose AI asked (the real line-maker, as approval-decision.ts calls it).
+const unreadableName = params.get('unreadable');
+const decideForFixture = async (a: { kind: string }) => {
+  if (a.kind !== 'change' || !unreadableName) return {};
+  const detail = unreadableNoteLine(['proposer-id'], { selfUserId: 'fixture-owner', createdBy: 'proposer-id', nameOf: () => unreadableName });
+  return detail ? { detail, noteUnreadable: true } : {};
+};
 
 const none: RequestContextResponse = { request: { status: 'none' }, history: { status: 'no_customer_link' } };
 const requestContext: RequestContextResponse = c.request ? {
@@ -137,7 +146,7 @@ async function boot() {
           <RequestPanel position={{ index: 1 }} total={2} prevId={null} nextId="x" onMove={noop} onLater={noop} autoOpen onToggleAuto={noop} shown={null} other={{ key: 'give:parity:1', node: <GiveCard state={{ step: 'review', item }} nowSeconds={NOW} onGive={noop} onLater={noop} onReject={async () => ({})} onAskChanges={async () => ({})} onCancelTouch={noop} onCheckAgain={noop} onDone={noop} dismissLabel="Next" /> }} />
         ) : card === 'phone'
           ? <GiveCard state={{ step: 'review', item }} nowSeconds={NOW} onGive={noop} onLater={noop} onReject={async () => ({})} onAskChanges={async () => ({})} onCancelTouch={noop} onCheckAgain={noop} onDone={noop} dismissLabel="Next" />
-          : <ApprovalCard proposal={proposal} currentUserId="fixture-owner" decide={async () => ({})} />}
+          : <ApprovalCard proposal={proposal} currentUserId="fixture-owner" decide={decideForFixture} />}
       </main>
     </StrictMode>,
   );

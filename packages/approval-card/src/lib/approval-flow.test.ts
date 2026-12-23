@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { approveRoute, workingWord, stampWord, stampLine, ticketIdOf, nextAfter, positionLabel, nextLabel, navKeyFor, isAlreadyDecidedRefusal, isUnclearFailure, serverHoldsKind } from './approval-flow';
+import { approveRoute, workingWord, stampWord, stampLine, ticketIdOf, nextAfter, positionLabel, nextLabel, navKeyFor, isAlreadyDecidedRefusal, isUnclearFailure, serverHoldsKind, unreadableNoteLine } from './approval-flow';
 
 describe('approval flow words (UI spec §17.5)', () => {
   it('names the call while it is out, and the stamp after', () => {
@@ -124,5 +124,33 @@ describe('a refused decision on a proposal that was already decided (review 0.51
     expect(serverHoldsKind('reject', { status: 'rejected' })).toBe(true);
     expect(serverHoldsKind('change', { status: 'rejected' })).toBe(true);
     expect(serverHoldsKind('reject', { status: 'committed' })).toBe(false);
+  });
+});
+
+describe('a note the person whose AI asked cannot read (approved 2026-12-23)', () => {
+  const names: Record<string, string> = { anna: 'Anna', me: 'Me', boss: 'Ben' };
+  const nameOf = (id: string) => names[id] ?? id;
+  const LINE = (n: string) => `Sent back to ${n}. ${n} cannot read your note yet, so tell them yourself what to change.`;
+
+  it('proposer readable: nothing is unreadable, no line, the usual "sent" stamp stands', () => {
+    expect(unreadableNoteLine([], { selfUserId: 'me', createdBy: 'anna', nameOf })).toBeUndefined();
+    expect(unreadableNoteLine(undefined, { selfUserId: 'me', createdBy: 'anna', nameOf })).toBeUndefined();
+    expect(stampLine('change', {})).toBe('Recorded');
+    expect(stampWord('change', false)).toBe('Sent back to the AI');
+  });
+  it('proposer unreadable: the approved line with the name, no pronoun', () => {
+    const line = unreadableNoteLine(['anna'], { selfUserId: 'me', createdBy: 'anna', nameOf });
+    expect(line).toBe(LINE('Anna'));
+    expect(line).not.toMatch(/\b(she|he|her|his|hers)\b/i);
+  });
+  it('the mandate owner (a v0.8 DID label) is named the same way', () => {
+    expect(unreadableNoteLine(['did:key:ben'], { selfUserId: 'me', createdBy: 'anna', nameOf: (id) => (id === 'did:key:ben' ? 'Ben' : id) })).toBe(LINE('Ben'));
+  });
+  it('same person (Personal): the own id is never named, so the old text stays', () => {
+    expect(unreadableNoteLine(['me'], { selfUserId: 'me', createdBy: 'me', nameOf })).toBeUndefined();
+  });
+  it('an approver who did not ask is not named; the proposer who is also listed as one is', () => {
+    expect(unreadableNoteLine(['boss'], { selfUserId: 'me', createdBy: 'anna', pendingApprovers: ['boss'], nameOf })).toBeUndefined();
+    expect(unreadableNoteLine(['anna'], { selfUserId: 'me', createdBy: 'anna', pendingApprovers: ['anna'], nameOf })).toBe(LINE('Anna'));
   });
 });

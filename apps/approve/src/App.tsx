@@ -18,7 +18,7 @@ import { bindPhoneHost } from './lib/app-host';
 import { usePhoneMandateTitles } from './lib/page-host/approvals';
 import { checkCard, type CardCheck } from './lib/card-checks';
 import { DecideError, type DecisionExtras } from './lib/decide';
-import { noteReaders, sealChangeNote } from './lib/change-note';
+import { noteNotReadableResult, noteReaders, sealChangeNote } from './lib/change-note';
 import type { DecisionResult } from '@suveren/approval-card/lib/approval-flow';
 import type { DecideArgs } from '@suveren/approval-card/components/ApprovalCard';
 import { PhoneTop } from './screens/PhoneTop';
@@ -745,7 +745,10 @@ function Requests({ rt, view = 'requests', onEnded, openRequest, onOpened, given
       const chain = rt.session.current()?.chain;
       const readers = chain ? noteReaders(chain) : [];
       if (readers.length === 0 || !args.note) throw new DecideError('generic');
-      return rt.decider.decide(cur.proposal, cur.check.ready, 'reject', { shownHash: args.shownHash, outcome: 'change_needed', noteEncrypted: await sealChangeNote(args.note, readers) });
+      const sent = await rt.decider.decide(cur.proposal, cur.check.ready, 'reject', { shownHash: args.shownHash, outcome: 'change_needed', noteEncrypted: await sealChangeNote(args.note, readers) });
+      // The note is sealed for this person's own computers only: when the AI is a colleague's, that person cannot read it yet (said, not hidden).
+      const unread = noteNotReadableResult(cur.proposal, rt.session.current()?.user.id ?? '', cur.check.ready.colleague?.name);
+      return unread ? { ...sent, ...unread } : sent;
     }
     return rt.decider.decide(cur.proposal, cur.check.ready, args.kind, { shownHash: args.shownHash });
   }, [rt, cards]);
