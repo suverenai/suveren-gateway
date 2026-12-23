@@ -22,7 +22,7 @@ import { announceApprovalDecided, APPROVAL_GONE_EVENT, DECIDED_ELSEWHERE, DECIDE
 import type { QueueEntry } from '../lib/approval-queue';
 import { resultDismissLabel, type ApprovalOutcome } from '@suveren/approval-card/lib/approval-outcome';
 import {
-  INITIAL_PANEL, RESULT_SHOW_MS, SLIDE_MS, afterDecision, neighbour, panelChrome, positionOf,
+  INITIAL_PANEL, RESULT_SHOW_MS, SLIDE_MS, afterDecision, neighbour, panelAfterNavigation, panelChrome, positionOf,
   reconcilePanel, resolveCurrent, stripAutoLabel, type PanelState,
 } from '../lib/approval-panel';
 
@@ -73,14 +73,15 @@ export function ApprovalPanelHost() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reqSeq]);
 
-  // Going somewhere else through the icon rail sends the panel away (the approval stays in the strip).
+  // Going somewhere else through the icon rail sends the panel away (the approval stays in the strip) — except to the
+  // Approvals page, where the card in front of the person stays (it had closed under a password being typed, 2026-12-23).
   const lastPath = useRef(pathname);
   useEffect(() => {
     if (lastPath.current !== pathname) {
       lastPath.current = pathname;
-      setPanel((p) => (p.open ? { ...p, open: false } : p));
+      setPanel((p) => panelAfterNavigation(p, { onApprovalsPage }));
     }
-  }, [pathname]);
+  }, [pathname, onApprovalsPage]);
 
   const chrome = panelChrome({ count: q.ids.length, open: panel.open, typing, onApprovalsPage, hold });
   const showId = resolveCurrent(q.ids, currentId);

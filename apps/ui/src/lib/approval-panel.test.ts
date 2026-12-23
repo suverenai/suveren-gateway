@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  INITIAL_PANEL, reconcilePanel, panelChrome, isFormInProgress, isTypingTarget, isWizardRoute,
+  INITIAL_PANEL, reconcilePanel, panelAfterNavigation, panelChrome, isFormInProgress, isTypingTarget, isWizardRoute,
   resolveCurrent, positionOf, neighbour, afterDecision, loadAutoOpen, saveAutoOpen, stripAutoLabel,
   type PanelInput, type PanelState, type SettingsClient,
 } from './approval-panel';
@@ -153,5 +153,19 @@ describe('the setting lives in the gateway', () => {
   });
   it('a failed write throws — the caller shows the error and keeps the old value', async () => {
     await expect(saveAutoOpen(fake({ openApprovalsAutomatically: true }, { failWrite: true }), false)).rejects.toThrow('refused');
+  });
+});
+
+describe('going to another page while the panel is open', () => {
+  const open: PanelState = { open: true, knownIds: ['a'], owed: false };
+  it('sends the panel away on any page but Approvals (the approval stays in the strip)', () => {
+    expect(panelAfterNavigation(open, { onApprovalsPage: false })).toEqual({ open: false, knownIds: ['a'], owed: false });
+  });
+  it('keeps the open card when the page is Approvals: it is the place for approvals, and a password may be half typed in it', () => {
+    expect(panelAfterNavigation(open, { onApprovalsPage: true })).toBe(open);
+  });
+  it('changes nothing when the panel was closed', () => {
+    const closed: PanelState = { open: false, knownIds: ['a'], owed: false };
+    expect(panelAfterNavigation(closed, { onApprovalsPage: false })).toBe(closed);
   });
 });
