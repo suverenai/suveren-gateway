@@ -114,7 +114,10 @@ async function memberCheck(env: TeamTrustEnv, dk: DeviceKeys, teamId: string, an
   } catch { throw new TeamTrustFailure('team_anchor_invalid'); }
   if (anchor.admin_did === null) throw new TeamTrustFailure('team_anchor_missing');
   const history = await readHistory(dk, teamId, (from) => fetchWindow(env, teamId, from));
-  const v = await verifyAsMember(walkEnv(env, dk, teamId), history, anchor.admin_did, toPin(env.store.pin(teamId)));
+  // Is this anchor NEWER than the one the pinned list was accepted under? Only then did this person decide again, and the walk may start at
+  // the anchored admin's latest run above the pin; otherwise it starts at that admin's first run (a former admin never takes the team back alone).
+  const priorAnchor = env.store.anchorPin(teamId);
+  const v = await verifyAsMember(walkEnv(env, dk, teamId), history, anchor.admin_did, toPin(env.store.pin(teamId)), { anchorNewer: priorAnchor !== null && anchor.version > priorAnchor.version });
   // This person's own signed leave applies: they are no member (and nobody's colleague) any more.
   if (v.left.has(env.ownDid) || !v.members.some(m => m.did === env.ownDid)) throw new TeamTrustFailure('team_not_a_member');   // the list must name this person
   return { adminDid: v.adminDid, version: v.version, hash: v.hash, members: v.members, rejected: v.rejected, head: v.head, anchorPin: { version: anchor.version, hash: await dk.anchorHash(anchor) } };

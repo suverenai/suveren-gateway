@@ -233,7 +233,7 @@ export function JoinRequestsHost({ teamId, teamName, api = spClient.adminJoin, o
       {view.list !== null && view.signingDevices < 2 && (
         // The list exists but only one device of this admin can sign: the next time one is lost the team has no recovery. A notice, never a
         // block: a lost or stolen device must always be removable.
-        <p role="status" data-testid="list-one-device" className="msg-error">{S13.listNeedDevice}</p>
+        <p role="status" data-testid="list-one-device" className="msg-error">{S13.listOneDevice}</p>
       )}
       {started && view.list !== null && <p role="status" data-testid="list-start-result" className="msg-success">{S13.listStartDone}</p>}
       <h3 className="card-title">{S13.joinRequestsTitle}</h3>

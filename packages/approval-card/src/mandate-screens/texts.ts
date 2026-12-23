@@ -268,6 +268,8 @@ const S13_BASE = liveTexts({
   listNeedDevice: "Before you start the member list, add a second device: your phone, or another computer. If you have only one and lose it, nobody can sign for your team any more.", // option A
   // option B: "One more step first: add your phone or a second computer under Devices. With a single device, losing it would lock your team."
   // option C: "Your team's list is signed by your devices. Add a second one first (your phone or another computer), so that losing one does not lock your team."
+  // DRAFT new: the member list EXISTS and only one device of the admin can sign. Options: (A) "Only one of your devices can sign for your team. If you lose it, nobody can sign for your team any more. Add a second device." (B) "Your team has a member list, but only one of your devices can sign for it. Lose that device and nobody can add or remove people. Add a second one now." (C) "One more device protects your team: with only one, losing it means nobody can sign for your team any more. Add your phone or another computer."
+  listOneDevice: 'Only one of your devices can sign for your team. If you lose it, nobody can sign for your team any more. Add a second device.', // option A
   listNeedDeviceButton: 'Add a device', // DRAFT (options: "Open Devices", "Add my phone")
   listErrSecondDevice: 'Add a second device first. Nothing changed.', // DRAFT
   listStartAs: (name: string): string => `The list names you ${name}.`, // DRAFT: the name the list will carry for you, shown before you sign

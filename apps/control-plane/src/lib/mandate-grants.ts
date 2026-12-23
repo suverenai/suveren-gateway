@@ -840,7 +840,7 @@ export class MandateGrants {
       return ensureTeamTrust(this.teamEnv(sess));
     })();
     this.teamInflight = run;
-    try { return await run; } finally { this.teamInflight = null; }
+    try { return await run; } finally { if (this.teamInflight === run) this.teamInflight = null; }
   }
 
   /** The port the join screens take as `teamTrust`. */
@@ -954,10 +954,26 @@ export class MandateGrants {
    */
   private async knownAfterRecheck(did: string, s?: Session): Promise<boolean> {
     if (this.ownerKnown(did)) return true;
+    // A verification already running is waited for, never overlapped by a second full run (a slow server would stack them): what it
+    // finds is read first, and only a person still unknown after it is asked about again below.
+    if (this.teamInflight) {
+      try { await this.teamInflight; } catch { /* the state below says what is held */ }
+      if (this.ownerKnown(did)) return true;
+    }
     const now = this.now();
     if (now - this.forcedAt < 10) return false;
+    if (this.teamInflight) {   // another caller started one while this one waited: its answer is the answer
+      try { await this.teamInflight; } catch { /* as above */ }
+      return this.ownerKnown(did);
+    }
     this.forcedAt = now;
-    try { await refreshTeamTrust(this.teamEnv(s ?? await this.session())); } catch { /* the state below says what is held */ }
+    const { teamTrust: store } = this.d;
+    const run = (async () => {
+      try { await refreshTeamTrust(this.teamEnv(s ?? await this.session())); } catch { /* the state below says what is held */ }
+      return honouredTeam(store, this.now());
+    })();
+    this.teamInflight = run;
+    try { await run; } finally { if (this.teamInflight === run) this.teamInflight = null; }
     return this.ownerKnown(did);
   }
 

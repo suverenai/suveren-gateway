@@ -194,6 +194,13 @@ export const P = liveTexts({
   removeListAfter: SP.admitListTitle, // shared (approval-card pairing-texts): "Your devices after this:"
   removeButton: 'Remove with your touch', // DRAFT new (DEC-85: "... with your touch")
   /** UI review (DEC-88): the destructive button names what it removes. Replaces removeButton on the screen. */
+  // DRAFT new: shown when, after this removal, ONE device that can confirm changes is left (read from this person's own verified chain). Options:
+  // (A) "After this, only one of your devices can confirm changes. If you are your team's admin and lose it, nobody can sign for your team any more."
+  // (B) "This leaves you one device that can confirm changes. If it is lost, you cannot add or remove people in your team."
+  // (C) "After this you have one device left that can confirm changes. Keep a second one if you can; without it a lost device cannot be replaced."
+  removeLastButOne: 'After this, only one of your devices can confirm changes. If you are your team\'s admin and lose it, nobody can sign for your team any more.', // DRAFT new, option A
+  // DRAFT new: the button on that screen. Options: (A) "Remove anyway with your touch" (B) "Remove it anyway" (C) "Yes, remove with your touch"
+  removeAnyway: (label: string, self: boolean): string => (self ? 'Remove this phone anyway, with your touch' : `Remove ${label} anyway, with your touch`), // DRAFT new, option A
   removeButtonNamed: (label: string, self: boolean): string => (self ? 'Remove this phone with your touch' : `Remove ${label} with your touch`), // DRAFT new
   touchWait: 'Waiting for your touch…', // DRAFT (maintainer 2026-11-20: the only line while the system's touch window comes)
   // A computer's change to a connector login, confirmed here (stage D3, mockup E1–E3; plan 7 phone path)

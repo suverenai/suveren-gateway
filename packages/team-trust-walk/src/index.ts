@@ -7,8 +7,8 @@
  *   1. {@link readHistory}: EVERY window of lists from version 1 to the head (the server serves 256 versions at a time), the versions
  *      contiguous from 1, ONE list per version (a second hash at any version, across windows, is a fork), and the leaves of all windows,
  *      deduplicated and bounded.
- *   2. {@link verifyAsMember}: this person's own anchor names the admin; the walk starts at the first list of that admin's LATEST run
- *      (the latest change of admin to them) and follows any hand-over the anchored admin co-signed. {@link verifyAsAdmin}: no anchor; this person's own chain is the root and EVERY list
+ *   2. {@link verifyAsMember}: this person's own anchor names the admin; the walk starts at the first list that admin signed (only with
+ *      `anchorNewer`, a newer anchor than the one the pin was accepted under, at the latest run of theirs above the pin) and follows any hand-over the anchored admin co-signed. {@link verifyAsAdmin}: no anchor; this person's own chain is the root and EVERY list
  *      from the first must be theirs; a later list of another admin is a hand-over away from them (`anchor_missing` with the hand-over).
  *   3. The walk (hap-core `verifyMemberList`, ONCE, with the real pin): each list against its predecessor with its own admin's chain. A
  *      list a later one hash-links to may have a signer removed since; the newest accepted one must be strictly valid or be the pin.
@@ -289,12 +289,19 @@ async function conclude(env: WalkEnv, history: History, accepted: number, pin: T
  * A member's check: this person's own (already verified) anchor names `anchorAdmin`; the walk starts at the first list that admin
  * signed and follows any hand-over the anchored admin co-signed.
  */
-export async function verifyAsMember(env: WalkEnv, history: History, anchorAdmin: string, pin: TeamPin | null): Promise<Verified> {
+export async function verifyAsMember(env: WalkEnv, history: History, anchorAdmin: string, pin: TeamPin | null, opts: { anchorNewer?: boolean } = {}): Promise<Verified> {
   const { seen } = history;
-  // The walk starts at the LATEST change of admin TO the anchored admin (the first list of their last run): a person anchored again to an
-  // admin who was admin earlier is vouched for from there by the anchor; the lists below it are carried by the hash links.
-  let start = -1;
-  for (let i = 0; i < seen.length; i++) if (seen[i].list.admin_did === anchorAdmin && (i === 0 || seen[i - 1].list.admin_did !== anchorAdmin)) start = i;
+  // The walk starts at the FIRST list of the anchored admin: a later change of admin back to them needs the hand-over of the admin before
+  // (a former admin does not take the team back alone). One exception, and only the host can grant it: `anchorNewer` says this person's
+  // anchor is NEWER than the one the pinned list was accepted under, so this person decided again, knowingly, to trust that admin from here
+  // on. Then the walk starts at the LATEST run of that admin that begins above the pin (the lists below are carried by the hash links).
+  const runs: number[] = [];
+  for (let i = 0; i < seen.length; i++) if (seen[i].list.admin_did === anchorAdmin && (i === 0 || seen[i - 1].list.admin_did !== anchorAdmin)) runs.push(i);
+  let start = runs.length ? runs[0] : -1;
+  if (opts.anchorNewer === true && pin) {
+    const above = runs.filter((i) => seen[i].list.version > pin.version);
+    if (above.length) start = above[above.length - 1];
+  }
   if (start < 0) throw new WalkFailure('unavailable');
   const chains = await adminChainsOf(env, seen, anchorAdmin);
   const { accepted, rejected } = await walk(env, seen, start, chains, pin, null);
