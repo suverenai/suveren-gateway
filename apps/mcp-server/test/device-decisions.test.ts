@@ -175,6 +175,8 @@ class FakeAs {
   grants = new Map<string, GrantRow[]>();
   tickets = 0;
   failDecisionsRead = false;
+  /** The Authority Server answers the ticket request with this refusal instead of issuing (server first: it decides before the gateway's last guard). */
+  refuseTicket: { status: number; body: unknown } | null = null;
   private server!: Server;
   url = '';
   constructor(private readonly issue: (body: Record<string, unknown>) => Record<string, unknown>) {}
@@ -216,6 +218,7 @@ class FakeAs {
     }
     if (req.method === 'POST' && url.pathname === '/api/as/ticket') {
       this.tickets++;
+      if (this.refuseTicket) return json(this.refuseTicket.status, this.refuseTicket.body);
       return json(200, { approved: true, ticket: this.issue(JSON.parse(raw) as Record<string, unknown>) });
     }
     return json(404, { error: 'not found' });
@@ -375,6 +378,23 @@ async function expectRefused(w: World, reason: RegExp): Promise<string> {
   expect(r.text).toMatch(reason);
   expect(r.text).toMatch(/not executed/);
   expect(ticketCalls(w)).toBe(0);
+  expect(w.callTool).not.toHaveBeenCalled();
+  return r.text;
+}
+
+/**
+ * "Server first" (owner's decision 2026-12-23): a decision from someone who is not on the verified team list does not stop the ticket
+ * request; the Authority Server answers first. Where it would issue a ticket anyway (this fake is lax), the gateway's own check is the
+ * last guard: its reason is named, and nothing runs.
+ */
+async function expectRefusedByLastGuard(w: World, reason: RegExp): Promise<string> {
+  const before = ticketCalls(w);
+  const r = await w.run();
+  expect(r.isError, r.text).toBe(true);
+  expect(r.text).toMatch(/blocked/);
+  expect(r.text).toMatch(reason);
+  expect(r.text).toMatch(/not executed/);
+  expect(ticketCalls(w), 'the Authority Server was asked first').toBe(before + 1);
   expect(w.callTool).not.toHaveBeenCalled();
   return r.text;
 }
@@ -739,13 +759,40 @@ describe('above-cap proposals: the signed approvers, as many as the mandate says
     const w = await world({ deciders: [a, b], mandateExtra: { commitment_mode: 'review_above_cap' }, proposalExtra: { pendingApprovers: ['u-a', 'u-b'] } });
     setDecisions(w, [await w.decisionFor(a, a.dev), await w.decisionFor(b, b.dev)]);
     w.listed.dids!.delete(b.did); // the admin removed B: the list this gateway verified now no longer has them
-    const text = await expectRefused(w, /not on the team member list this gateway has verified now/);
+    // the Authority Server is asked first (here it would issue a ticket anyway): the gateway's own check is the last guard, nothing runs
+    const text = await expectRefusedByLastGuard(w, /not on the team member list this gateway has verified now/);
     expect(text).toMatch(/1 of 2/);
     resetTeamListBackoff();
     w.listed.dids!.add(b.did);
     const r = await w.run();
     expect(r.isError, r.text).toBeUndefined();
     expect(w.callTool).toHaveBeenCalledOnce();
+  });
+
+  it('server first: the colleague was removed and the Authority Server refuses and closes the proposal: its sentence and the one next step reach the AI, nothing runs', async () => {
+    const a = await person('A');
+    const b = await person('B');
+    const w = await world({ deciders: [a, b], mandateExtra: { commitment_mode: 'review_above_cap' }, proposalExtra: { pendingApprovers: ['u-a', 'u-b'] } });
+    setDecisions(w, [await w.decisionFor(a, a.dev), await w.decisionFor(b, b.dev)]);
+    w.listed.dids!.delete(b.did);
+    const message = 'An approval on this action came from someone who is no longer in the team, so it no longer counts. Nothing ran.';
+    w.as.refuseTicket = { status: 409, body: { approved: false, errors: [{ code: 'APPROVAL_REQUIRED', message, field: 'approvers' }] } };
+    const r = await w.run();
+    expect(r.isError, r.text).toBe(true);
+    expect(ticketCalls(w)).toBe(1);
+    expect(r.text).toContain('the Authority Server refused its ticket');
+    expect(r.text).toContain('no longer in the team');
+    expect(r.text).toContain('Tell the person that an approver left the team; they decide who approves it now.');
+    expect(r.text).not.toMatch(/higher limit/);
+    expect(w.callTool).not.toHaveBeenCalled();
+  });
+
+  it('server first: only the team-list refusal waits for the Authority Server; any other refusal of the check still stops before the request', async () => {
+    const a = await person('A');
+    const w = await world({ deciders: [a], mandateExtra: { commitment_mode: 'review_above_cap' }, proposalExtra: { pendingApprovers: ['u-a'] } });
+    setDecisions(w, [await w.decisionFor(a, a.dev)]);
+    w.listed.dids = null; // no verified list at all: team_list_not_verified, not approver_not_on_team_list
+    await expectRefused(w, /no team member list it has verified now/);
   });
 
   it('P4: no team list this gateway has verified now (none, refused, older than 15 minutes): its own reason, not "not on the list"', async () => {
@@ -766,11 +813,12 @@ describe('above-cap proposals: the signed approvers, as many as the mandate says
     const w = await world({ deciders: [a], mandateExtra: { commitment_mode: 'review_above_cap' }, proposalExtra: { pendingApprovers: ['u-a'] } });
     setDecisions(w, [await w.decisionFor(a, a.dev)]);
     w.listed.dids = new Set();
-    await expectRefused(w, /not on the team member list/);
+    await expectRefusedByLastGuard(w, /not on the team member list/);
     const asks = () => w.cpHits.filter(h => h.endsWith('/owner-known')).length;
     expect(asks()).toBe(1);
     for (let k = 0; k < 3; k++) { const r = await w.run(); expect(r.isError).toBe(true); expect(r.text).toMatch(/not on the team member list/); }
     expect(asks(), 'no further question to the control plane within the minute').toBe(1);
+    expect(w.callTool).not.toHaveBeenCalled();
     resetTeamListBackoff();
     w.listed.dids!.add(a.did);
     const ok = await w.run();

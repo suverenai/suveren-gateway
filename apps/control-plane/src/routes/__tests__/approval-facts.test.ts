@@ -426,11 +426,21 @@ describe('what comes from the Authority Server is not taken as it is', () => {
   it('the member list cannot be checked: the cause says why (locked / stale), and it is not "not on the list"', async () => {
     const w = await world();
     await team(w);
-    expect(approvalOf(await facts(w))).toMatchObject({ listCause: 'stale' });
+    // this world's team has no member list yet: that is its own cause now (it used to be read as "stale", "out of date or was refused")
+    expect(approvalOf(await facts(w))).toMatchObject({ listCause: 'team_list_missing' });
     new TeamTrustStore(w.gw.vault).warn('g_team', 'team_list_unreachable', w.gw.clock.t);
     expect(approvalOf(await facts(w))).toMatchObject({ listCause: 'offline' });
     new TeamTrustStore(w.gw.vault).warn('g_team', 'team_list_rollback', w.gw.clock.t);
     expect(approvalOf(await facts(w))).toMatchObject({ listCause: 'blocked' });
+  });
+
+  it('a team with no member list yet, and a person who has not confirmed who runs the team, each have their own cause, not "stale"', async () => {
+    const w = await world();
+    await team(w);
+    new TeamTrustStore(w.gw.vault).warn('g_team', 'team_list_missing', w.gw.clock.t);
+    expect(approvalOf(await facts(w))).toMatchObject({ listCause: 'team_list_missing' });
+    new TeamTrustStore(w.gw.vault).warn('g_team', 'team_anchor_missing', w.gw.clock.t);
+    expect(approvalOf(await facts(w))).toMatchObject({ listCause: 'team_anchor_missing' });
   });
 });
 

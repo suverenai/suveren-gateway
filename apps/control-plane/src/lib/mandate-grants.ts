@@ -946,14 +946,17 @@ export class MandateGrants {
   /**
    * Why no verified member list is in force, for the words only (no fetch): `locked` (the gateway is locked), `offline` (the Authority
    * Server could not be reached), `blocked` (a check refused the list: rollback, fork, a chain that does not verify, "no member"),
+   * `team_list_missing` (the team has no member list yet), `team_anchor_missing` (this person has not confirmed who runs the team),
    * else `stale` (none verified yet, or the last one is too old).
    */
-  listCause(): 'locked' | 'offline' | 'blocked' | 'stale' {
+  listCause(): 'locked' | 'offline' | 'blocked' | 'team_list_missing' | 'team_anchor_missing' | 'stale' {
     try {
       if (!this.d.vault.isUnlocked()) return 'locked';
       const w = this.d.teamTrust.warning();
       if (w?.code === 'team_list_unreachable') return 'offline';
       if (w && BLOCKING_CODES.has(w.code)) return 'blocked';
+      // Not blocking, and not the same fault as "out of date": the admin has not started the list, or this person has not confirmed the admin.
+      if (w?.code === 'team_list_missing' || w?.code === 'team_anchor_missing') return w.code;
     } catch { return 'locked'; }
     return 'stale';
   }

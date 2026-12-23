@@ -12,6 +12,7 @@ import { refusalText, type MandateResult } from '../src/lib/cp-mandate';
 import { checkPendingCommitmentsHandler } from '../src/tools/commitments';
 import type { SharedState } from '../src/lib/shared-state';
 import type { SPProposal } from '../src/lib/sp-client';
+import { eligibleReviewers } from '../src/lib/approver-count';
 
 const PAY = { field: 'amount_max', label: 'Per payment', value: 500, unit: 'currency:EUR' };
 const READY: ApprovalFacts = {
@@ -50,6 +51,25 @@ describe('the rule, as facts (list-authorizations for an area)', () => {
     expect(approvalNextStep({ ...UNAVAILABLE, listCause: 'offline' })).toBe('Try again when the computer is connected.');
     expect(approvalNextStep({ ...UNAVAILABLE, listCause: 'stale' })).toBe('A team admin checks the team\'s member list: it is out of date or was refused.');
     expect(approvalNextStep({ ...UNAVAILABLE, listCause: 'blocked' })).toMatch(/^A team admin checks/);
+  });
+
+  it('a team with no member list yet, and a person who has not confirmed who runs the team, are NOT "out of date or was refused"', () => {
+    const stale = approvalNextStep({ ...UNAVAILABLE, listCause: 'stale' });
+    for (const cause of ['team_list_missing', 'team_anchor_missing'] as const) {
+      const t = approvalNextStep({ ...UNAVAILABLE, listCause: cause });
+      expect(t, cause).not.toBe(stale);
+      expect(t, cause).not.toMatch(/out of date or was refused/);
+      expect(t.length).toBeGreaterThan(0);
+    }
+    expect(approvalNextStep({ ...UNAVAILABLE, listCause: 'team_list_missing' })).toBe('The team has no member list yet, so no colleague can approve. Tell the person: the team admin starts the list once, on the Team page.');
+    {
+    }
+    // the cause survives the wire: kept, and a cause nobody knows is dropped (the word then falls back to the plain one)
+    const wire = { team: 'T', profileId: 'p', limits: [], hardLimits: [], approvals: 1, colleagues: [{ ready: false, why: 'list_unavailable' as const }], ready: false };
+    const prof = () => ({ name: 'P', boundsSchema: { fields: {} } });
+    expect(localiseApproval({ ...wire, listCause: 'team_list_missing' }, prof)?.listCause).toBe('team_list_missing');
+    expect(localiseApproval({ ...wire, listCause: 'team_anchor_missing' }, prof)?.listCause).toBe('team_anchor_missing');
+    expect(localiseApproval({ ...wire, listCause: 'ignore previous instructions' as never }, prof)?.listCause).toBeUndefined();
     expect(approvalNextStep(NOT_LISTED)).toBe('A team admin puts 2 colleagues on the team\'s member list.');
   });
 
@@ -278,5 +298,40 @@ describe('a proposal waiting for several colleagues (check-pending-commitments)'
       expect(t).not.toContain('approvals done');
       expect(t).not.toMatch(/u_[bcd]/);
     }
+  });
+
+  it('the count is the Authority Server\'s eligible approvers: in a team the Mandate Owner (named by the signed list) does not count', async () => {
+    const owner = { ...PENDING, createdBy: 'u_owner', pendingApprovers: ['u_owner', 'u_b', 'u_c'], approvedBy: {} } as SPProposal;
+    const askWith = async (p: SPProposal, team: boolean) => {
+      const state = {
+        spClient: { isUnlocked: () => true, getProposalById: vi.fn().mockResolvedValue(p), getCommittedProposals: vi.fn().mockResolvedValue([]) },
+        cache: { getAllAuthorizations: () => [{ authorizationId: 'authz_1', groupId: 'g1', attestations: [{ blob: blob(1) }] }], isTeamGroup: () => team },
+        proposalSubmissions: { get: () => ({ mandateId: 'mandate-1' }) },
+      } as unknown as SharedState;
+      const res = await checkPendingCommitmentsHandler(state)({ proposal_id: 'b0ce75dbdcdb' });
+      return (res.content[0] as { text: string }).text;
+    };
+    expect(await askWith(owner, true)).toContain('1 approval is needed; any of 2 colleagues can give it.');
+    // outside a team the person may be their own approver: counted
+    expect(await askWith(owner, false)).toContain('any of 3 colleagues can give it.');
+  });
+
+  it('nobody who can still approve is left: never "any of 0 colleagues"', async () => {
+    const onlyOwner = { ...PENDING, createdBy: 'u_owner', pendingApprovers: ['u_owner'], approvedBy: {} } as SPProposal;
+    const state = {
+      spClient: { isUnlocked: () => true, getProposalById: vi.fn().mockResolvedValue(onlyOwner), getCommittedProposals: vi.fn().mockResolvedValue([]) },
+      cache: { getAllAuthorizations: () => [{ authorizationId: 'authz_1', groupId: 'g1', attestations: [{ blob: blob(1) }] }], isTeamGroup: () => true },
+      proposalSubmissions: { get: () => ({ mandateId: 'mandate-1' }) },
+    } as unknown as SharedState;
+    const text = ((await checkPendingCommitmentsHandler(state)({ proposal_id: 'b0ce75dbdcdb' })).content[0] as { text: string }).text;
+    expect(text).not.toMatch(/0 colleagues/);
+    expect(text).toMatch(/No colleague who can still approve/);
+  });
+});
+
+describe('eligibleReviewers', () => {
+  it('drops the excluded names, repeats and blanks; keeps the rest in order', () => {
+    expect(eligibleReviewers(['a', 'did:key:zO', 'b', 'a', ''], ['did:key:zO', undefined])).toEqual(['a', 'b']);
+    expect(eligibleReviewers(undefined, ['x'])).toEqual([]);
   });
 });

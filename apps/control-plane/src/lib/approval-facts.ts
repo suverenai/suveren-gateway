@@ -60,7 +60,7 @@ export interface ApprovalFacts {
   /** The team's approvers other than the person. */
   colleagues: ApprovalColleague[];
   /** Why no member list is in force, when a colleague is `list_unavailable`. */
-  listCause?: 'locked' | 'offline' | 'blocked' | 'stale';
+  listCause?: 'locked' | 'offline' | 'blocked' | 'team_list_missing' | 'team_anchor_missing' | 'stale';
   /** A give in this team and area can be made now: every colleague is ready and, where a limit needs them, there are as many as approvals. */
   ready: boolean;
 }

@@ -15,7 +15,8 @@ import type { SharedState, EnrichedAuthorization } from './shared-state';
 import { lockedNoticeNow } from './locked-notice-now';
 import type { DenialReason, DenialKind } from './denial-log';
 import { SPReceiptError, SPProposalError, asRetryLaterMessage } from './sp-client';
-import { directCallAboveCap, controlPlaneDevice } from './device-decisions';
+import { directCallAboveCap, controlPlaneDevice, signedMandateFacts } from './device-decisions';
+import { eligibleReviewers } from './approver-count';
 import { makeGrantGate, type GrantGate } from './mandate-grants';
 import { isCommitmentDowngrade, AsKeyMismatchError } from './attestation-cache';
 import { ArchiveWriteError } from './receipt-archive';
@@ -2353,9 +2354,10 @@ function createGatedToolHandlerInner(
           // AS echoes back (which only ever contains what it was sent) is
           // compared against the same filtered shape, not the full one.
           const wireExecCtx = wireExecutionContext(auth.profileId, execution);
-          // Device keys: THIS gateway decides whether the call is above the cap the owner signed, before any ticket is asked for. An
-          // Authority Server that would simply issue a ticket cannot make an above-cap action run without its approvers: the call goes the
-          // way a 409 sends it, to approval (the decisions are then checked again before it runs). Switch off or no chain: as before.
+          // Device keys: THIS gateway reads whether the call is above the cap the owner signed. The Authority Server answers FIRST (owner's
+          // decision 2026-12-23, "server first"): its refusals and eligible approvers are what the person and the AI see. The reading below
+          // is the LAST guard: if the Authority Server issued a ticket anyway, the call still does not run, it goes to approval (the
+          // decisions are then checked again before it runs). Switch off or no chain: as before.
           const above = await directCallAboveCap({
             authorizationId: authzId, attestations: auth.attestations, mandateId: auth.mandateId, executionContext: wireExecCtx,
             profile: getProfile(auth.profileId) as never, grantGate: directPathGate(state),
@@ -2363,8 +2365,6 @@ function createGatedToolHandlerInner(
           if (!above.ok) {
             return { content: [{ type: 'text', text: `Blocked: whether this call is above the cap of its mandate could not be settled here (${above.code}): ${above.text} Nothing ran.` }], isError: true };
           }
-          // The signed approvers (DIDs) ride in the 409 body: the proposal names exactly the set the mandate signs.
-          if (above.aboveCap) throw new SPReceiptError('approval required: above the cap of the signed mandate (decided on this gateway)', 409, { errors: [{ code: 'APPROVAL_REQUIRED', message: 'above the signed cap', approvers: above.approvers ?? [] }] });
           // v0.8 — One execution per ticket, rule 1: the `requested` row is
           // written BEFORE the ticket request leaves the machine, keyed on the
           // request (the idempotencyKey). A lost response leaves this row,
@@ -2396,6 +2396,10 @@ function createGatedToolHandlerInner(
               ? { contentHash: binding.contentHash, contentBinding: binding.contentBinding }
               : {}),
           });
+          // The last guard (see above): above the signed cap, no ticket is a licence to run. The signed approvers (DIDs) ride in the
+          // 409 body: the proposal names exactly the set the mandate signs. The ticket is not used (`receiptId` stays unset, so the
+          // `requested` row closes as refused in the catch below).
+          if (above.aboveCap) throw new SPReceiptError('approval required: above the cap of the signed mandate (decided on this gateway)', 409, { errors: [{ code: 'APPROVAL_REQUIRED', message: 'above the signed cap', approvers: above.approvers ?? [] }] });
           receiptId = typeof receipt?.id === 'string' ? receipt.id : undefined;
 
           // Verify the ticket BEFORE trusting it for anything — signature
@@ -2712,10 +2716,28 @@ function createGatedToolHandlerInner(
                 actionType: declaredActionType,
                 mandateId: auth.mandateId,
               });
+              // The number comes from the Authority Server's own list of eligible approvers (the filed proposal), never from the owner:
+              // the signed list may name the owner by DID, and the account-id filter above cannot see that. In a team neither the owner
+              // nor the filer counts (the same rule check-pending-commitments counts by).
+              const ownerDid = signedMandateFacts(auth.attestations, auth.mandateId)?.ownerDid;
+              const reviewers = isTeam === true
+                ? eligibleReviewers(proposal.pendingApprovers ?? uniqueApprovers, [ownerId, ownerDid, proposal.createdBy])
+                : [...new Set(proposal.pendingApprovers ?? uniqueApprovers)];
+              if (reviewers.length === 0) {
+                // DRAFT-0.58 wording pending: nobody who can approve is on the list, so say it; never "0 reviewer(s)".
+                return {
+                  content: [{
+                    type: 'text',
+                    text: `Action exceeds team cap, but nobody who can approve it is on the list. Proposal ID: ${proposal.id}. ` +
+                      `Tell the person; they decide who approves it now.`,
+                  }],
+                  isError: true,
+                };
+              }
               return {
                 content: [{
                   type: 'text',
-                  text: `Action exceeds team cap. Approval required from ${uniqueApprovers.length} reviewer(s).\n` +
+                  text: `Action exceeds team cap. Approval required from ${reviewers.length} reviewer(s).\n` +
                     `Proposal ID: ${proposal.id}. Use check-pending-commitments to track status.` +
                     (await unreadableForNote(unreadableFor ?? [], state)) +
                     unreadableReadersNote(unreadableReaders),

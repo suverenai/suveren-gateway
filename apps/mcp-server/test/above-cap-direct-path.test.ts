@@ -1,6 +1,8 @@
 /**
  * An above-cap call never runs on a ticket alone (device keys on). The Authority Server is made LAX here: it would issue a ticket for
- * anything. The gateway decides from the owner's signed caps (directCallAboveCap) before it asks for one, and sends the call to approval.
+ * anything. Server first (owner's decision 2026-12-23): the Authority Server is asked first and its answer (eligible approvers, or its
+ * refusal) is what the person and the AI see; the gateway's reading of the owner's signed caps (directCallAboveCap) is the last guard:
+ * a ticket that comes anyway is not used, and the call goes to approval.
  * Wiring test of the direct (automatic) path in tool-proxy.ts: the rule itself (exceedsSignedCaps, the grant gate) is tested in
  * device-decisions.test.ts and mandate-grants.test.ts; the committed path in device-decisions.test.ts (above-cap proposals).
  */
@@ -16,6 +18,7 @@ vi.mock('../src/lib/device-decisions', async (orig) => ({
 }));
 
 import { createGatedToolHandler } from '../src/lib/tool-proxy';
+import { SPReceiptError } from '../src/lib/sp-client';
 import type { SharedState, EnrichedAuthorization } from '../src/lib/shared-state';
 import type { CachedAuthorization } from '../src/lib/attestation-cache';
 import type { IntegrationManager, DiscoveredTool } from '../src/lib/integration-manager';
@@ -58,11 +61,11 @@ function world() {
 }
 
 describe('the direct path: above the signed cap, an Authority Server that would issue a ticket anyway', () => {
-  it('goes to approval: no ticket is asked for, the tool does not run', async () => {
+  it('the Authority Server is asked first; a ticket it issues anyway is not used: the call goes to approval, the tool does not run', async () => {
     above.value = { ok: true, aboveCap: true, approvers: ['did:key:zColleague'] };
     const w = world();
     const r = await createGatedToolHandler(TOOL, w.im, w.state)({});
-    expect(w.postReceipt).not.toHaveBeenCalled();
+    expect(w.postReceipt).toHaveBeenCalledOnce();
     expect(w.callTool).not.toHaveBeenCalled();
     expect(w.submitProposal).toHaveBeenCalledOnce();
     // the proposal names exactly the signed approvers (DIDs), and no DID is passed off as an account id
@@ -70,6 +73,55 @@ describe('the direct path: above the signed cap, an Authority Server that would 
     expect(sent.pendingApprovers).toEqual(['did:key:zColleague']);
     expect(sent.recipientUserIds.some(x => x.startsWith('did:'))).toBe(false);
     expect((r.content[0] as { text: string }).text).toMatch(/Approval required|Proposal ID: prop-above-cap/);
+  });
+
+  it('server first: the Authority Server refuses (its eligible approvers changed): ITS sentence reaches the AI, nothing is filed, nothing runs', async () => {
+    above.value = { ok: true, aboveCap: true, approvers: ['did:key:zGone'] };
+    const w = world();
+    const msg = 'Nobody who is still in the team can approve this. The team admin adds an approver in the team\'s settings.';
+    w.postReceipt.mockRejectedValueOnce(new SPReceiptError(msg, 403, { errors: [{ code: 'APPROVAL_IMPOSSIBLE', message: msg }] }));
+    const r = await createGatedToolHandler(TOOL, w.im, w.state)({});
+    expect(r.isError).toBe(true);
+    expect((r.content[0] as { text: string }).text).toContain(msg);
+    expect(w.submitProposal).not.toHaveBeenCalled();
+    expect(w.callTool).not.toHaveBeenCalled();
+  });
+
+  it('server first: the Authority Server answers APPROVAL_REQUIRED with its eligible approvers: they are what the proposal names, not the gateway\'s reading', async () => {
+    above.value = { ok: true, aboveCap: true, approvers: ['did:key:zFromMandate'] };
+    const w = world();
+    w.postReceipt.mockRejectedValueOnce(new SPReceiptError('above', 409, { errors: [{ code: 'APPROVAL_REQUIRED', message: 'above', approvers: ['did:key:zFromAs1', 'did:key:zFromAs2'] }] }));
+    const r = await createGatedToolHandler(TOOL, w.im, w.state)({});
+    const sent = w.submitProposal.mock.calls[0][0] as { pendingApprovers: string[] };
+    expect(sent.pendingApprovers).toEqual(['did:key:zFromAs1', 'did:key:zFromAs2']);
+    expect((r.content[0] as { text: string }).text).toContain('Approval required from 2 reviewer(s)');
+    expect(w.callTool).not.toHaveBeenCalled();
+  });
+
+  it('the owner is not counted as a reviewer when the signed list names them by DID (a team); the filed set stays the signed one', async () => {
+    above.value = { ok: true, aboveCap: true, approvers: ['did:key:zOwner', 'did:key:zColleague'] };
+    const w = world();
+    // the mandate is the owner's: its signed owner DID is the one in the list
+    const blob = Buffer.from(JSON.stringify({ payload: { mandate_id: 'm1', version: '0.8', mandate_owners: [{ did: 'did:key:zOwner' }], above_cap_approvers: ['did:key:zOwner', 'did:key:zColleague'] }, signature: 's' })).toString('base64url');
+    const authWith = { ...AUTH, mandateId: 'm1', attestations: [{ blob }] } as unknown as EnrichedAuthorization & CachedAuthorization;
+    (w.state as unknown as { getEnrichedAuthorizations: () => unknown[] }).getEnrichedAuthorizations = () => [authWith];
+    const r = await createGatedToolHandler(TOOL, w.im, w.state)({});
+    const sent = w.submitProposal.mock.calls[0][0] as { pendingApprovers: string[] };
+    expect(sent.pendingApprovers).toEqual(['did:key:zOwner', 'did:key:zColleague']);
+    expect((r.content[0] as { text: string }).text).toContain('Approval required from 1 reviewer(s)');
+  });
+
+  it('nobody left to count: never "0 reviewer(s)", the person is told', async () => {
+    above.value = { ok: true, aboveCap: true, approvers: ['did:key:zOwner'] };
+    const w = world();
+    const blob = Buffer.from(JSON.stringify({ payload: { mandate_id: 'm1', version: '0.8', mandate_owners: [{ did: 'did:key:zOwner' }], above_cap_approvers: ['did:key:zOwner'] }, signature: 's' })).toString('base64url');
+    const authWith = { ...AUTH, mandateId: 'm1', attestations: [{ blob }] } as unknown as EnrichedAuthorization & CachedAuthorization;
+    (w.state as unknown as { getEnrichedAuthorizations: () => unknown[] }).getEnrichedAuthorizations = () => [authWith];
+    const r = await createGatedToolHandler(TOOL, w.im, w.state)({});
+    const text = (r.content[0] as { text: string }).text;
+    expect(text).not.toMatch(/0 reviewer/);
+    expect(text).toMatch(/nobody who can approve it/);
+    expect(r.isError).toBe(true);
   });
 
   it('a refusal of the check (the mandate cannot be found, a lasting grant refusal) stops the call: no ticket, no tool', async () => {

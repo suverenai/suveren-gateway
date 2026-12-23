@@ -41,8 +41,9 @@ import { notifyControlPlane } from '../lib/cp-notify';
 import { controlPlaneProposalGive } from '../lib/cp-mandate';
 import { resolveWhoLabel } from '../lib/who-label';
 import { resolveProposalToolArgs, decryptRejectionNote, computeProposalContentHash, ProposalContentError } from '../lib/proposal-content';
-import { checkDeviceDecisions, controlPlaneDevice, signedMandateFacts } from '../lib/device-decisions';
+import { checkDeviceDecisions, controlPlaneDevice, signedMandateFacts, type DeviceCheck } from '../lib/device-decisions';
 import { makeGrantGate } from '../lib/mandate-grants';
+import { eligibleReviewers } from '../lib/approver-count';
 import { limitText, resultLimitFor, CONNECTOR_RESULT_MAX_BYTES } from '../lib/connector-limits';
 import { getManifest } from '../lib/manifest-loader';
 
@@ -316,11 +317,19 @@ export async function executeCommitted(
     executionContext: proposal.executionContext,
     profile: getProfile(proposal.profileId),
   });
+  // Owner's decision 2026-12-23, "server first": a decision from someone who is not on the verified team list does NOT stop the ticket
+  // request. The Authority Server decides first (and closes the proposal as refused with its own text, instead of it staying committed
+  // for ever); this check is the LAST guard: if a ticket comes anyway, it is not used (below, right after the request). Every other
+  // refusal of the check still stops here, before the request.
+  let lastGuard: Extract<DeviceCheck, { ok: false }> | undefined;
   if (!deviceCheck.ok) {
-    return {
-      text: `Proposal ${proposal.id}: blocked — ${deviceCheck.text} The action was not executed.`,
-      isError: true,
-    };
+    if (deviceCheck.code !== 'approver_not_on_team_list') {
+      return {
+        text: `Proposal ${proposal.id}: blocked — ${deviceCheck.text} The action was not executed.`,
+        isError: true,
+      };
+    }
+    lastGuard = deviceCheck;
   }
 
   // Receipt id captured here so the verification footer (Category-A profiles)
@@ -483,6 +492,17 @@ export async function executeCommitted(
     }
     return {
       text: `Proposal ${proposal.id}: receipt request failed — ${err instanceof Error ? err.message : String(err)}`,
+      isError: true,
+    };
+  }
+
+  // The last guard (see above): the Authority Server issued a ticket although an approver is not on this gateway's verified list.
+  // Nothing runs on it. No journal row is begun for it: the `requested` row stays open, so when the list is right again (a list that
+  // was only out of date) the Authority Server replays this same ticket and the lost-response recovery below runs the proposal once.
+  // (A begun row would close the proposal for good on a ticket that was never used.)
+  if (lastGuard) {
+    return {
+      text: `Proposal ${proposal.id}: blocked — ${lastGuard.text} The action was not executed.`,
       isError: true,
     };
   }
@@ -1115,14 +1135,23 @@ export function checkPendingCommitmentsHandler(
         if ((match.pendingApprovers?.length ?? 0) > 0) {
           const needed = await signedApprovalsNeeded(state, match);
           const approved = done.length;
-          const w = `${waitingOn.length} colleague${waitingOn.length === 1 ? '' : 's'}`;
+          // Who can still decide is the Authority Server's own list (`pendingApprovers`), less those who already did. In a team the
+          // Mandate Owner never counts (the signed list may name them); outside a team they may be the one approver. Same rule as the
+          // text when the proposal is filed (tool-proxy.ts), so the two never disagree.
+          const teamAuth = state.cache?.getAllAuthorizations?.().find(a => a.authorizationId === match.authorizationId);
+          const inTeam = teamAuth ? state.cache?.isTeamGroup?.(teamAuth.groupId) === true : false;
+          const stillOpen = eligibleReviewers(waitingOn, inTeam ? [match.createdBy] : []);
+          const w = `${stillOpen.length} colleague${stillOpen.length === 1 ? '' : 's'}`;
           const rest = Math.max(0, (needed ?? 0) - approved);
           // Approved 2026-12-23 (owner, option B): the counts and who cannot, no account ids.
-          const more = needed !== undefined && needed > 1
-            ? `${approved} of ${needed} approvals done. ${rest === 1 ? 'One more colleague' : `${rest} more colleagues`} must approve; any of ${w} can. The person who asked cannot.`
-            : needed === 1
-              ? `1 approval is needed; any of ${w} can give it. The person who asked cannot.`
-              : `Still waiting on ${w}`;
+          // DRAFT-0.58 wording pending: no colleague is left who can decide; never "any of 0 colleagues".
+          const more = stillOpen.length === 0
+            ? 'No colleague who can still approve is on the list. Tell the person; they decide who approves it now.'
+            : needed !== undefined && needed > 1
+              ? `${approved} of ${needed} approvals done. ${rest === 1 ? 'One more colleague' : `${rest} more colleagues`} must approve; any of ${w} can. The person who asked cannot.`
+              : needed === 1
+                ? `1 approval is needed; any of ${w} can give it. The person who asked cannot.`
+                : `Still waiting on ${w}`;
           return {
             content: [{
               type: 'text' as const,

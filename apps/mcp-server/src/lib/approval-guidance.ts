@@ -25,7 +25,7 @@ export interface WireApproval {
   limitsUnreadable?: boolean;
   approvals: number;
   colleagues: WireColleague[];
-  listCause?: 'locked' | 'offline' | 'blocked' | 'stale';
+  listCause?: 'locked' | 'offline' | 'blocked' | 'team_list_missing' | 'team_anchor_missing' | 'stale';
   ready: boolean;
 }
 
@@ -67,7 +67,7 @@ export interface ApprovalFacts {
   limitsUnreadable?: boolean;
   approvals: number;
   colleagues: ApprovalColleague[];
-  listCause?: 'locked' | 'offline' | 'blocked' | 'stale';
+  listCause?: 'locked' | 'offline' | 'blocked' | 'team_list_missing' | 'team_anchor_missing' | 'stale';
   ready: boolean;
 }
 
@@ -98,7 +98,7 @@ export function localiseApproval(w: WireApproval, profileOf: (id: string) => Loc
     limits: relabel(w.limits), hardLimits: relabel(w.hardLimits), limitsUnreadable: w.limitsUnreadable === true,
     approvals: Number.isInteger(w.approvals) && w.approvals >= 1 ? w.approvals : 1,
     colleagues: (w.colleagues ?? []).filter(c => c && typeof c.ready === 'boolean').map(c => ({ ready: c.ready, ...(c.why ? { why: c.why } : {}), ...(safeLabel(c.name) ? { name: safeLabel(c.name) } : {}) })),
-    ...(w.listCause ? { listCause: w.listCause } : {}),
+    ...(w.listCause && LIST_CAUSES.has(w.listCause) ? { listCause: w.listCause } : {}),
     ready: w.ready === true,
   };
 }
@@ -151,10 +151,15 @@ function problems(f: ApprovalFacts): string {
   return parts.join('; ');
 }
 
+const LIST_CAUSES: ReadonlySet<string> = new Set(['locked', 'offline', 'blocked', 'team_list_missing', 'team_anchor_missing', 'stale']);
+
 /** The next step when the member list could not be checked, by cause. */
 function listStep(c: ApprovalFacts['listCause']): string {
   if (c === 'locked') return 'The person unlocks the gateway.';
   if (c === 'offline') return 'Try again when the computer is connected.';
+  if (c === 'team_list_missing') return 'The team has no member list yet, so no colleague can approve. Tell the person: the team admin starts the list once, on the Team page.'; // approved 2026-12-23
+  // DRAFT-0.58 wording pending: this person has not yet confirmed who runs the team (no anchor); its own cause, never "out of date".
+  if (c === 'team_anchor_missing') return 'The person confirms who runs the team, on their computer.';
   return 'A team admin checks the team\'s member list: it is out of date or was refused.';
 }
 
