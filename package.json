@@ -24,10 +24,10 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "react-router-dom": "^7.18.5"
+    "react-router-dom": "^7.18.8"
   },
   "devDependencies": {
-    "@playwright/test": "^1.63.0"
+    "@playwright/test": "^1.66.1"
   },
   "homepage": "https://www.suveren.ai"
 }
