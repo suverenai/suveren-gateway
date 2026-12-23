@@ -22,6 +22,12 @@ import { PlatformChecks } from '../../lib/platform-checks';
 import { TeamTrustStore } from '../../lib/team-trust-store';
 import { DeviceChainStore } from '../../lib/device-chain-store';
 
+// Team approval S1 + S4 together: a colleague who is not on the list makes the gateway verify the list again (S1, at most every 10
+// seconds). This file seeds the verified list straight into the store and its stub Authority Server serves none, so that second look
+// would find "no list" for a team that has one pinned and record a rollback. The seeded list is what these tests are about, so that
+// network refresh is left out here (the forced re-verification itself is tested with team-join and mandate-grants).
+vi.mock('../../lib/team-trust', async (orig) => ({ ...(await orig<typeof import('../../lib/team-trust')>()), refreshTeamTrust: async () => ({ ok: true }) as never }));
+
 const FAKE = fileURLToPath(new URL('../../../../../packages/unlock-helper/test/fake-helper.mjs', import.meta.url));
 const profilesDir = process.env.SUVEREN_PROFILES_DIR ?? join(import.meta.dirname, '..', '..', '..', '..', '..', '..', 'hap-profiles');
 const SALES = JSON.parse(readFileSync(join(profilesDir, 'sales', '0.4.profile.json'), 'utf8'));
@@ -100,7 +106,7 @@ function listTeam(w: W, others: Array<{ did: string }>, version = 1, names?: str
   new TeamTrustStore(w.gw.vault).accept('g_team', {
     adminDid: w.rootDid, version, hash: `sha256:${String(version).repeat(64).slice(0, 64)}`,
     members: [{ did: w.rootDid, name: 'The admin' }, ...others.map((o, i) => ({ did: o.did, name: names?.[i] ?? `Colleague ${i + 1}` }))],
-    verifiedAt: Math.floor(Date.now() / 1000),
+    verifiedAt: w.gw.clock.t, // the rig's own clock: a list stamped after it counts as stamped in the future (team approval S1: stale)
   });
 }
 
@@ -421,9 +427,9 @@ describe('what comes from the Authority Server is not taken as it is', () => {
     const w = await world();
     await team(w);
     expect(approvalOf(await facts(w))).toMatchObject({ listCause: 'stale' });
-    new TeamTrustStore(w.gw.vault).warn('g_team', 'team_list_unreachable', Math.floor(Date.now() / 1000));
+    new TeamTrustStore(w.gw.vault).warn('g_team', 'team_list_unreachable', w.gw.clock.t);
     expect(approvalOf(await facts(w))).toMatchObject({ listCause: 'offline' });
-    new TeamTrustStore(w.gw.vault).warn('g_team', 'team_list_rollback', Math.floor(Date.now() / 1000));
+    new TeamTrustStore(w.gw.vault).warn('g_team', 'team_list_rollback', w.gw.clock.t);
     expect(approvalOf(await facts(w))).toMatchObject({ listCause: 'blocked' });
   });
 });
