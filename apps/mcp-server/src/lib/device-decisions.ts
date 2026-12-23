@@ -112,14 +112,25 @@ export function signedMandateFacts(attestations: ReadonlyArray<{ blob: string }>
 export function exceedsSignedCaps(facts: Pick<SignedMandateFacts, 'aboveCapCaps' | 'deciders'>, executionContext: Record<string, unknown> | undefined, profile: AgentProfile | undefined): boolean {
   if (!facts.aboveCapCaps) return false;
   if (!profile || !executionContext) return facts.deciders.length > 0;
+  // hap-core's capsExceeded skips a cap whose name the local profile has no per-transaction bound for; a cap that cannot be read is not a cap
+  // that holds: it counts as exceeded.
+  for (const name of Object.keys(facts.aboveCapCaps)) {
+    const bt = profile.boundsSchema?.fields?.[name]?.boundType;
+    if (!bt || bt.kind !== 'per_transaction' || typeof (facts.aboveCapCaps as Record<string, unknown>)[name] !== 'number') return true;
+  }
   try { return capsExceeded(executionContext, { above_cap_caps: facts.aboveCapCaps }, profile).length > 0; } catch { return true; }
 }
 
+/** Grant-gate refusals that last: the mandate was revoked, or an older grant version was served. A within-cap call does not ask for a ticket on the cached mandate then. */
+const LASTING_GRANT_REFUSALS: ReadonlySet<string> = new Set(['mandate_revoked', 'grant_version_refused']);
+
 /**
  * Before a DIRECT call asks for a ticket: is it above the cap of the mandate it runs under, as the owner signed it? With device keys on
- * and a device chain here, the caps come from the GRANTED mandate only (never from an unsigned word of the Authority Server). An above-cap
+ * and a device chain here, the caps come from the GRANTED mandate (never from an unsigned word of the Authority Server). An above-cap
  * call must go to approval; it never runs on a ticket alone, even when the Authority Server would issue one.
- * `{ aboveCap: false }` when the switch is off, there is no chain, or the mandate carries no caps.
+ * `{ aboveCap: false }` when the switch is off, there is no chain, or the signed mandate carries no caps. Fails closed: a mandate that
+ * cannot be found among the blobs, or whose grant was refused for a lasting reason, is a refusal, not "within the cap".
+ * When above the cap, `approvers` are the DIDs the mandate signs: the proposal names exactly those (the Authority Server compares the set).
  */
 export async function directCallAboveCap(i: {
   authorizationId: string;
@@ -129,17 +140,19 @@ export async function directCallAboveCap(i: {
   profile?: AgentProfile;
   grantGate: GrantGate;
   env?: NodeJS.ProcessEnv;
-}): Promise<{ ok: true; aboveCap: boolean }> {
+}): Promise<{ ok: true; aboveCap: boolean; approvers?: string[] } | { ok: false; code: string; text: string }> {
   if (!deviceKeysEnabled(i.env)) return { ok: true, aboveCap: false };
   let g: GrantCheck;
   try { g = await i.grantGate({ authorizationId: i.authorizationId, attestations: i.attestations }); } catch { g = { ok: false, code: 'device_state_unavailable', text: 'the grant of the mandate could not be checked.' }; }
   if (g.ok && g.skipped) return { ok: true, aboveCap: false };
-  // A mandate that does not stand on its owner's grant (or whose grant cannot be checked now) is read from the Authority Server's own
-  // signed copy: that can only ROUTE MORE calls to approval, never fewer than the grant would. The run-time check refuses it anyway.
+  if (!g.ok && LASTING_GRANT_REFUSALS.has(g.code)) return { ok: false, code: g.code, text: g.text };
+  // A mandate that does not stand on its owner's grant (or whose grant cannot be checked just now) is read from the Authority Server's
+  // own signed copy: that can only ROUTE MORE calls to approval, never fewer than the grant would. The run-time check refuses it anyway.
   const read = g.ok ? i.attestations.filter(a => g.granted.some(x => x.blob === a.blob)) : i.attestations;
   const facts = signedMandateFacts(read, i.mandateId);
-  if (!facts) return { ok: true, aboveCap: false };
-  return { ok: true, aboveCap: exceedsSignedCaps(facts, i.executionContext, i.profile) };
+  if (!facts) return { ok: false, code: 'mandate_unavailable', text: 'the signed mandate this call runs under is not available, so whether it is above its cap cannot be checked.' };
+  const aboveCap = exceedsSignedCaps(facts, i.executionContext, i.profile);
+  return { ok: true, aboveCap, ...(aboveCap ? { approvers: facts.deciders } : {}) };
 }
 
 // ─── What the control plane holds ───────────────────────────────────────

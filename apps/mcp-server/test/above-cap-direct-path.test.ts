@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { registerProfile } from '@hap/core';
 
-const above = vi.hoisted(() => ({ value: { ok: true as const, aboveCap: true } }));
+const above = vi.hoisted(() => ({ value: { ok: true as const, aboveCap: true, approvers: ['did:key:zColleague'] } as Record<string, unknown> }));
 vi.mock('../src/lib/device-decisions', async (orig) => ({
   ...(await orig<typeof import('../src/lib/device-decisions')>()),
   directCallAboveCap: vi.fn(async () => above.value),
@@ -59,13 +59,38 @@ function world() {
 
 describe('the direct path: above the signed cap, an Authority Server that would issue a ticket anyway', () => {
   it('goes to approval: no ticket is asked for, the tool does not run', async () => {
-    above.value = { ok: true, aboveCap: true };
+    above.value = { ok: true, aboveCap: true, approvers: ['did:key:zColleague'] };
     const w = world();
     const r = await createGatedToolHandler(TOOL, w.im, w.state)({});
     expect(w.postReceipt).not.toHaveBeenCalled();
     expect(w.callTool).not.toHaveBeenCalled();
     expect(w.submitProposal).toHaveBeenCalledOnce();
+    // the proposal names exactly the signed approvers (DIDs), and no DID is passed off as an account id
+    const sent = w.submitProposal.mock.calls[0][0] as { pendingApprovers: string[]; recipientUserIds: string[] };
+    expect(sent.pendingApprovers).toEqual(['did:key:zColleague']);
+    expect(sent.recipientUserIds.some(x => x.startsWith('did:'))).toBe(false);
     expect((r.content[0] as { text: string }).text).toMatch(/Approval required|Proposal ID: prop-above-cap/);
+  });
+
+  it('a refusal of the check (the mandate cannot be found, a lasting grant refusal) stops the call: no ticket, no tool', async () => {
+    above.value = { ok: false, code: 'mandate_unavailable', text: 'x' };
+    const w = world();
+    const r = await createGatedToolHandler(TOOL, w.im, w.state)({});
+    expect(r.isError).toBe(true);
+    expect(w.postReceipt).not.toHaveBeenCalled();
+    expect(w.callTool).not.toHaveBeenCalled();
+  });
+
+  it('one grant gate for all direct calls of a process', async () => {
+    above.value = { ok: true, aboveCap: false };
+    const { directCallAboveCap } = await import('../src/lib/device-decisions');
+    const mock = vi.mocked(directCallAboveCap);
+    mock.mockClear();
+    const w = world();
+    await createGatedToolHandler(TOOL, w.im, w.state)({});
+    await createGatedToolHandler(TOOL, w.im, w.state)({});
+    expect(mock.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(mock.mock.calls[0][0].grantGate).toBe(mock.mock.calls[1][0].grantGate);
   });
 
   it('within the cap it runs on its ticket as before', async () => {

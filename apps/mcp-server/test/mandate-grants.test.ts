@@ -984,7 +984,7 @@ describe('a direct call: above the owner\'s signed cap it must go to approval, w
   }
   it('above the signed cap: above', async () => {
     const { ask } = await setup();
-    expect(await ask({ value: 900 })).toEqual({ ok: true, aboveCap: true });
+    expect(await ask({ value: 900 })).toMatchObject({ ok: true, aboveCap: true });
   });
   it('within the signed cap: not above', async () => {
     const { ask } = await setup();
@@ -992,12 +992,42 @@ describe('a direct call: above the owner\'s signed cap it must go to approval, w
   });
   it('an amount that is not there is above (the stricter reading)', async () => {
     const { ask } = await setup();
-    expect(await ask({})).toEqual({ ok: true, aboveCap: true });
+    expect(await ask({})).toMatchObject({ ok: true, aboveCap: true });
   });
   it('a mandate that does not stand on its owner\'s grant is read from the Authority Server\'s signed copy: it can only add approvals', async () => {
     const { w, ask } = await setup();
     w.as.grants.clear();
-    expect(await ask({ value: 900 })).toEqual({ ok: true, aboveCap: true });
+    expect(await ask({ value: 900 })).toMatchObject({ ok: true, aboveCap: true });
+  });
+  it('the exact probe: a mandate id that names none of the granted blobs is a refusal, never "within the cap"', async () => {
+    const { w } = await setup();
+    const attestations = [{ domain: 'owner', blob: blob(w.payload), expiresAt: now() + 3600 }];
+    const r = await directCallAboveCap({ authorizationId: AUTHZ, attestations, mandateId: 'mandate-that-does-not-exist', executionContext: { value: 900 }, profile: PROFILE, grantGate: w.gate });
+    expect(r).toMatchObject({ ok: false, code: 'mandate_unavailable' });
+  });
+  it('a cap whose name the local profile has no per-transaction bound for counts as exceeded (hap-core skips it)', async () => {
+    const a = await person('Approver A');
+    const w = await world({ approvers: [a], extra: { commitment_mode: 'review_above_cap', above_cap_caps: { amount_max: 5 } } });
+    const attestations = [{ domain: 'owner', blob: blob(w.payload), expiresAt: now() + 3600 }];
+    const r = await directCallAboveCap({ authorizationId: AUTHZ, attestations, mandateId: MANDATE_ID, executionContext: { value: 1 }, profile: PROFILE, grantGate: w.gate });
+    expect(r).toMatchObject({ ok: true, aboveCap: true });
+  });
+  it('above the cap it names the signed approvers (the proposal must carry exactly that set)', async () => {
+    const { w, ask } = await setup();
+    const r = await ask({ value: 900 });
+    expect(r).toMatchObject({ ok: true, aboveCap: true });
+    expect((r as { approvers: string[] }).approvers).toEqual((w.payload.above_cap_approvers as string[]));
+  });
+  it('a grant refused for a lasting reason (revoked, an older version served): refused, even within the cap', async () => {
+    const { w } = await setup();
+    const attestations = [{ domain: 'owner', blob: blob(w.payload), expiresAt: now() + 3600 }];
+    for (const code of ['mandate_revoked', 'grant_version_refused']) {
+      const gate = async () => ({ ok: false as const, code, text: 'x' });
+      expect(await directCallAboveCap({ authorizationId: AUTHZ, attestations, mandateId: MANDATE_ID, executionContext: { value: 100 }, profile: PROFILE, grantGate: gate })).toMatchObject({ ok: false, code });
+    }
+    // a refusal that may pass (the grant cannot be checked just now) is read from the signed copy
+    const soft = async () => ({ ok: false as const, code: 'grants_unavailable', text: 'x' });
+    expect(await directCallAboveCap({ authorizationId: AUTHZ, attestations, mandateId: MANDATE_ID, executionContext: { value: 100 }, profile: PROFILE, grantGate: soft })).toEqual({ ok: true, aboveCap: false });
   });
   it('switch off: nothing is decided here', async () => {
     const { ask } = await setup();
