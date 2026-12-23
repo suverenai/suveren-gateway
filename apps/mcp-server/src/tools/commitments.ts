@@ -513,7 +513,7 @@ export async function executeCommitted(
     logExecutionOutcome(proposal.id, false, 'approver not on the verified team list');
     void notifyControlPlane('execution-failed');
     return {
-      text: `Proposal ${proposal.id}: blocked — ${lastGuard.text} The action was not executed. A new request is needed. ${NOT_RUN_TELL}`, // approved 2026-12-23
+      text: `Proposal ${proposal.id}: blocked. The action was not executed. A new request is needed. ${NOT_RUN_TELL}`, // approved 2026-12-23 (the guard's own sentence stays in the journal and the log)
       isError: true,
     };
   }

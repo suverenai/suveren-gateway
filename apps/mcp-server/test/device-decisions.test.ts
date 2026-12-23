@@ -762,9 +762,10 @@ describe('above-cap proposals: the signed approvers, as many as the mandate says
     setDecisions(w, [await w.decisionFor(a, a.dev), await w.decisionFor(b, b.dev)]);
     w.listed.dids!.delete(b.did); // the admin removed B: the list this gateway verified now no longer has them
     // the Authority Server is asked first (here it would issue a ticket anyway): the gateway's own check is the last guard, nothing runs
-    const text = await expectRefusedByLastGuard(w, /not on the team member list this gateway has verified now/);
-    expect(text).toMatch(/1 of 2/);
-    expect(text).toMatch(/new request is needed/);
+    const text = await expectRefusedByLastGuard(w, /approver is no longer on the team's member list/);
+    // the guard's own sentence is not in the answer to the AI; it stays in the journal
+    expect(w.state.executionJournal.findByProposal(w.proposal.id)?.detail).toMatch(/not on the team member list this gateway has verified now.*1 of 2/);
+    expect(text).toBe(`Proposal ${w.proposal.id}: blocked. The action was not executed. A new request is needed. Tell the person: the approver is no longer on the team's member list.`);
     // The Authority Server marked the proposal executed when it issued the ticket and never reopens it: this gateway closes its own record
     // for good, so putting the colleague back on the list does not run it (a ticket that was never used is not a licence), and a later
     // check says approved, nothing ran, a new request is needed; never "already executed".
@@ -794,7 +795,7 @@ describe('above-cap proposals: the signed approvers, as many as the mandate says
     w.listed.dids!.delete(b.did);
     const r = await w.run();
     expect(r.isError, r.text).toBe(true);
-    expect(r.text).toMatch(/not on the team member list/);
+    expect(r.text).toMatch(/approver is no longer on the team's member list/);
     w.as.proposals.set(w.proposal.id, { ...w.as.proposals.get(w.proposal.id)!, status: 'executed' });
     const said = ((await checkPendingCommitmentsHandler(w.state)({ proposal_id: w.proposal.id })).content[0] as { text: string }).text;
     expect(said).toMatch(/did not run it/);
@@ -846,10 +847,10 @@ describe('above-cap proposals: the signed approvers, as many as the mandate says
     const w = await world({ deciders: [a], mandateExtra: { commitment_mode: 'review_above_cap' }, proposalExtra: { pendingApprovers: ['u-a'] } });
     setDecisions(w, [await w.decisionFor(a, a.dev)]);
     w.listed.dids = new Set();
-    await expectRefusedByLastGuard(w, /not on the team member list/);
+    await expectRefusedByLastGuard(w, /approver is no longer on the team's member list/);
     const asks = () => w.cpHits.filter(h => h.endsWith('/owner-known')).length;
     expect(asks()).toBe(1);
-    for (let k = 0; k < 3; k++) { const r = await w.run(); expect(r.isError).toBe(true); expect(r.text).toMatch(/not on the team member list/); }
+    for (let k = 0; k < 3; k++) { const r = await w.run(); expect(r.isError).toBe(true); expect(r.text).toMatch(/approver is no longer on the team's member list/); }
     expect(asks(), 'no further question to the control plane within the minute').toBe(1);
     expect(w.callTool).not.toHaveBeenCalled();
   });

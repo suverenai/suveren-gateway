@@ -181,6 +181,9 @@ describe('readSignedCaps: which readings the Authority Server shares', () => {
     expect(readSignedCaps(facts({ amount_max: 10 }), { amount: '20' }, profile, as)).toEqual({ above: true, asCanSee: false });
     // the mandate sets no bound of that name: the Authority Server skips the cap
     expect(readSignedCaps(facts({ amount_max: 10 }), { amount: 20 }, profile, { bounds: { other: 1 }, actionType: 'charge' })).toEqual({ above: true, asCanSee: false });
+    // the mandate's bound of that name is null or not a number: the Authority Server skips the cap
+    expect(readSignedCaps(facts({ amount_max: 10 }), { amount: 20 }, profile, { bounds: { amount_max: null }, actionType: 'charge' })).toEqual({ above: true, asCanSee: false });
+    expect(readSignedCaps(facts({ amount_max: 10 }), { amount: 20 }, profile, { bounds: { amount_max: '100' }, actionType: 'charge' })).toEqual({ above: true, asCanSee: false });
     // a bound that does not govern this action type
     const scoped = { boundsSchema: { fields: { amount_max: { appliesTo: ['refund'], boundType: { kind: 'per_transaction', of: 'amount' } } } } } as never;
     expect(readSignedCaps(facts({ amount_max: 10 }), { amount: 20 }, scoped, as)).toEqual({ above: true, asCanSee: false });

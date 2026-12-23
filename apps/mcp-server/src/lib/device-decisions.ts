@@ -146,7 +146,9 @@ export function readSignedCaps(
       const def = profile.boundsSchema?.fields?.[name] as { boundType?: { of?: string }; appliesTo?: unknown } | undefined;
       const v = executionContext[def?.boundType?.of ?? ''];
       const applies = def?.appliesTo === undefined || (Array.isArray(def.appliesTo) && !!as?.actionType && def.appliesTo.includes(as.actionType));
-      if (typeof v !== 'number' || !Number.isFinite(v) || !(name in (as!.bounds as object)) || !applies) { shared = false; break; }
+      // the AS skips a cap whose bound is null or not a number, so only a finite number is read the same way
+      const bound = (as!.bounds as Record<string, unknown>)[name];
+      if (typeof v !== 'number' || !Number.isFinite(v) || typeof bound !== 'number' || !Number.isFinite(bound) || !applies) { shared = false; break; }
     }
   }
   try { return { above: capsExceeded(executionContext, { above_cap_caps: facts.aboveCapCaps }, profile).length > 0, asCanSee: shared }; } catch { return { above: true, asCanSee: false }; }
