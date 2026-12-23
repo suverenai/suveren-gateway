@@ -26,7 +26,7 @@ const S13_WINDOWS = liveTexts({
   joinAddButton: (member: string): string => `Add ${member} with Windows Hello`, // approved 2026-12-01
   joinAdminTouchNote: (member: string): string => `Windows Hello asks you to confirm that you add ${member}. Check the code first.`, // approved 2026-12-01
   joinMemberTrust: (admin: string): string => `Trust ${admin} with Windows Hello`, // approved 2026-12-01
-  joinMemberTouchNote: 'Windows Hello asks you to confirm that you trust the admin of the team you asked to join. Check the code first.', // approved 2026-12-01
+  joinMemberTouchNote: 'Windows Hello asks you to confirm. Its window says: confirm your team\'s admin. Check the code first.', // approved 2026-12-23
   joinErrTouch: 'Windows Hello did not work this time. Nothing changed. Try again, or use your unlock password.', // approved 2026-12-01
   changesRemoveButton: (name: string): string => `Remove ${name} with Windows Hello`, // approved 2026-12-01
   changesNewIdentityButton: (name: string): string => `Confirm ${name}'s new identity with Windows Hello`, // approved 2026-12-01
@@ -230,8 +230,8 @@ const S13_BASE = liveTexts({
   /** DRAFT: the button after the right code; the touch follows. */
   joinMemberTrust: (admin: string): string => `Trust ${admin} with Touch ID`,
   /** DRAFT: names what the system window will say. */
-  joinMemberPasswordNote: 'Type your unlock password to trust the admin of the team you asked to join. Check the code first.', // approved 2026-11-30 (password computers)
-  joinMemberTouchNote: 'Your device asks for your touch. It says you trust the admin of the team you asked to join.',
+  joinMemberPasswordNote: 'Type your unlock password to confirm your team\'s admin. Check the code first.', // approved 2026-12-23 (password computers)
+  joinMemberTouchNote: 'Your device asks for your touch. Its window says it is trying to confirm your team\'s admin. Check the code first.', // approved 2026-12-23
   joinMemberMatched: (admin: string): string => `The identity code is ${admin}'s.`, // DRAFT
   joinWaiting: (admin: string): string => `Waiting for ${admin} to confirm.`, // 327
   joinAdminDone: (member: string): string => `${member} has joined. Your members now trust them because you confirmed them.`, // 317
