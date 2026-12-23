@@ -302,14 +302,11 @@ const S13_BASE = liveTexts({
   changesRemoveButton: (name: string): string => `Remove ${name} with Touch ID`,
   changesRemoveDone: (name: string): string => `${name} is removed. Your members no longer trust them.`,
   // Team approval S2: the admin removes someone who is still in the team, and a member leaves by themselves. ALL DRAFT (options in the pull request).
-  /** DRAFT: the card where the admin picks a colleague to remove. */
-  changesRemoveTitle: 'Remove someone from the team',
-  /** DRAFT: what removing does, in the order a reader needs it. */
-  changesRemoveIntro: 'The person you pick no longer counts as a colleague: they cannot approve anything for the team, and their mandates end. They get no say in it.',
-  changesRemoveChoose: 'Who leaves the team',
-  /** DRAFT: the admin tries to leave by the signed leave (the page for the person who leaves). */
-  leaveErrAdmin: 'You are the admin. Hand the team over to someone before you leave.',
-  changesErrNotMember: 'This person is not on the list any more. Nothing changed.',
+  changesRemoveTitle: 'Remove a colleague', // approved (owner, 2026-12-23)
+  changesRemoveIntro: 'From now on they cannot approve actions for this team. Their own mandates in the team stop. This needs your confirmation.', // approved (owner, 2026-12-23)
+  changesRemoveChoose: 'Colleague', // approved (owner, 2026-12-23)
+  leaveErrAdmin: 'The team needs an admin. Hand it over to a colleague, then you can leave.', // approved (owner, 2026-12-23)
+  changesErrNotMember: 'They are already off the list. Nothing changed.', // approved (owner, 2026-12-23)
   // a new identity of a member (admin): a new join
   changesNewIdentityIntro: (name: string): string => `${name} took a new identity. Compare identity codes with them again, as when they joined. Until you do, they are not trusted.`,
   /** DRAFT: which identity is replaced by which (the ends of the two identities), so the admin sees WHAT is confirmed. */
