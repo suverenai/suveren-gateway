@@ -194,6 +194,10 @@ export const P = liveTexts({
   removeListAfter: SP.admitListTitle, // shared (approval-card pairing-texts): "Your devices after this:"
   removeButton: 'Remove with your touch', // DRAFT new (DEC-85: "... with your touch")
   /** UI review (DEC-88): the destructive button names what it removes. Replaces removeButton on the screen. */
+  // Approved 2026-12-23: shown when, after this removal, ONE device that can confirm changes is left (read from this person's own verified chain).
+  removeLastButOne: 'This leaves you one device that can confirm changes. If it is lost, you cannot add or remove people in your team.', // approved 2026-12-23
+  // Approved 2026-12-23: the button on that screen.
+  removeAnyway: (_label: string, _self: boolean): string => 'Remove it anyway', // approved 2026-12-23
   removeButtonNamed: (label: string, self: boolean): string => (self ? 'Remove this phone with your touch' : `Remove ${label} with your touch`), // DRAFT new
   touchWait: 'Waiting for your touch…', // DRAFT (maintainer 2026-11-20: the only line while the system's touch window comes)
   // A computer's change to a connector login, confirmed here (stage D3, mockup E1–E3; plan 7 phone path)

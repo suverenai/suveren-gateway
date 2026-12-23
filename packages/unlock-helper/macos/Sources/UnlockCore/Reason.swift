@@ -62,6 +62,8 @@ public enum ReasonText {
     static func firstGroups(_ code: String) -> String { code.split(separator: " ").prefix(4).joined(separator: " ") }
     public static let resignList = "sign the team list again"
     public static func handOver(_ name: String) -> String { "hand the team over to \(quoted(name))" }
+    /// Approved 2026-12-23 (team approval S1): version 1 of a member list, the admin alone. Names no member: nobody is added.
+    public static let startList = "start the member list of your team"
     public static func addMember(_ name: String, _ code: String) -> String { "add \(quoted(name)) to the team, code \(code)" }
     public static func grantMandate(_ profile: String) -> String { "grant the mandate for \(quoted(profile))" }
     public static func changeMandate(_ profile: String) -> String { "change the mandate for \(quoted(profile))" }
@@ -121,12 +123,10 @@ public enum ReasonText {
             // Without `previous` only version 1 (the admin alone, no earlier list) is described; every later version needs the list before it,
             // so a caller cannot get "add" for a list that removes, replaces or hands over.
             guard o["version"] as? Int == 1, o["prev"] is NSNull else { throw HelperError("bad_request", "a member list after version 1 needs `previous`.") }
-            guard let focus = focus, let members = o["members"] as? [[String: Any]],
-                  let m = members.first(where: { $0["did"] as? String == focus }),
-                  let name = m["name"] as? String, !name.isEmpty, let code = m["code"] as? String, isCode(code) else {
-                throw HelperError("bad_request", "a member list needs a focus that names one of its members.")
+            guard let members = o["members"] as? [[String: Any]], members.count == 1, members[0]["did"] as? String == o["admin_did"] as? String else {
+                throw HelperError("bad_request", "version 1 lists the admin alone.")
             }
-            return addMember(name, code)
+            return startList
         }
         if o["typ"] as? String == "suveren-mandate-grant", grantFixedMembers.isSubset(of: Set(o.keys)),
            let profile = o["profile_id"] as? String, !profile.isEmpty {

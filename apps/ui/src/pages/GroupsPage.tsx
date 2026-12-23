@@ -3,7 +3,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { spClient } from '../lib/sp-client';
-import { JoinRequestsHost } from '../components/device/JoinHosts';
+import { JoinRequestsHost, ListMemberHost } from '../components/device/JoinHosts';
 import { TeamChangesHost } from '../components/device/TeamChangesHost';
 import { useDeviceChain } from '../lib/use-device-chain';
 import { ObTypeLine, ObFold, useFoldAccordion } from '@suveren/approval-card/components/ObjectCard';
@@ -86,14 +86,15 @@ export function GroupsPage() {
         const isAdminFromSP = (raw as { isAdmin?: boolean }).isAdmin ?? false;
         const members = rawMembers.map(m => {
           const userId = (m.userId as string) || (m.id as string) || '';
-          const role = (m.role as string) || (isAdminFromSP && userId === g.createdBy ? 'admin' : 'member');
+          // The admin is the one who created the team, whoever is looking (a member's page names its admin too).
+          const role = userId === g.createdBy ? 'admin' : (m.role as string) || (isAdminFromSP && userId === g.createdBy ? 'admin' : 'member');
           return {
             id: userId,
             name: (m.name as string) || userId.slice(0, 8) || 'Member',
             email: (m.email as string) || '',
             domains: (m.domains as string[]) || [],
             role,
-            isAdmin: role === 'admin' || (isAdminFromSP && userId === g.createdBy),
+            isAdmin: role === 'admin' || userId === g.createdBy,
           };
         });
         setGroupDetail({ id: g.id, name: g.name, members });
@@ -199,6 +200,11 @@ export function GroupsPage() {
           {/* DEC-73: the admin of a team with device keys compares identity codes with each person who asks to join, then adds them with Touch ID. */}
           {deviceChain && activeTeam.isAdmin === true && (
             <JoinRequestsHost teamId={activeTeam.id} teamName={activeTeam.name} onAdded={() => { void refreshGroups(); }} />
+          )}
+
+          {/* Team approval S1: a member the admin's member list does not name yet compares codes with the admin and is added. */}
+          {deviceChain && activeTeam.isAdmin !== true && (
+            <ListMemberHost teamId={activeTeam.id} teamName={activeTeam.name} adminName={adminMembers[0]?.name ?? null} />
           )}
 
           {/* DEC-73 step 5: someone left, a new identity, a signer device gone, a hand-over. Every touch builds on the list this gateway verified. */}

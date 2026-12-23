@@ -19,7 +19,7 @@ import type { MemberList, TeamMember } from '@hap/core/device-keys';
 import { deviceKeys, isDeviceKeysError } from './device-keys-lazy';
 import { asErrorCode } from './device-as-client';
 import { GrantRefusal, type Session, TeamTrustUnavailable } from './mandate-grants';
-import { JoinRefusal, type TeamJoin } from './team-join';
+import { JoinRefusal, leaversStillListed, type TeamJoin } from './team-join';
 import type { CheckAuth } from './platform-checks';
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -137,6 +137,15 @@ export class TeamListChanges {
     const h = await this.requireHead(s, teamId);
     if (h.list.admin_did !== s.stored.rootDid) return refuse('not_admin', 403);
     return h;
+  }
+
+  /**
+   * A new version that keeps everybody (a replacement, a re-sign, a hand-over) must not copy forward someone who left or was removed:
+   * the next version would name them again. The removal is signed first (the Authority Server's routes for these changes cannot remove).
+   * Trusts the Authority Server's `offers.remove` to know who left; a leave it holds back is judged by every reader from the leaves.
+   */
+  private async noLeaversListed(s: Session, teamId: string, head: { list: MemberList }): Promise<void> {
+    if (leaversStillListed(await this.offersOf(s, teamId), head.list).length > 0) return refuse('remove_first', 409);
   }
 
   /** The comparison is for ONE replacement: this person, this old identity, this new identity. */
@@ -261,6 +270,7 @@ export class TeamListChanges {
     if (o.old_did !== oldDidIn) return refuse('replacement_changed', 409);
     const oldEntry = head.list.members.find(m => m.did === o.old_did);
     if (!oldEntry || o.old_did === s.stored.rootDid) return refuse('no_replacement', 404);
+    await this.noLeaversListed(s, teamId, head);
     if (!this.join.adminGate.matched(this.replaceKey(teamId, userId, o.old_did, o.new_did))) return refuse('not_compared', 409);
     if ((await this.join.anchorState(s, teamId, userId, o.new_did)) !== 'ok') return refuse('anchor_required', 409);
     let added: TeamMember;
@@ -278,6 +288,7 @@ export class TeamListChanges {
     const s = await this.join.session();
     const head = await this.adminHead(s, teamId);
     if (dk.isActive(s.own, head.list.key_id)) return refuse('resign_not_needed', 409);
+    await this.noLeaversListed(s, teamId, head);
     const next = await this.signNext(s, head, head.list.members, {}, auth);
     await this.post(s, this.path(teamId, '/members/resign'), next);
     return { version: next.list.version };
@@ -301,6 +312,7 @@ export class TeamListChanges {
     const s = await this.join.session();
     const head = await this.adminHead(s, teamId);
     if (!head.list.members.some(m => m.did === didIn) || didIn === s.stored.rootDid) return refuse('not_a_member', 409);
+    await this.noLeaversListed(s, teamId, head);   // the new admin builds the next list from this one: it must not carry a leaver
     await this.post(s, this.path(teamId, '/handover'), { new_admin_did: didIn, handover: { key_id: s.stored.keyId, chain_seq: s.own.head.seq, chain_head: s.own.head.hash } });
     this.chosen.set(teamId, { did: didIn, at: this.now() });
     return { ok: true };
@@ -314,6 +326,8 @@ export class TeamListChanges {
     const hand = await this.handoverOf(s, teamId);
     if (!hand || hand.you !== 'new_admin' || hand.stage !== 'named') return refuse('no_handover', 404);
     if (!head.list.members.some(m => m.did === s.stored.rootDid)) return refuse('not_a_member', 409);
+    // P1: the new admin's devices become the root of the team's trust: two that can sign, as for version 1.
+    if ((await deviceKeys()).grantingDevices(s.own).length < 2) return refuse('second_device_needed', 409);
     const hd = hand.raw.handover;
     if (!isObj(hd) || typeof hd.key_id !== 'string' || typeof hd.chain_head !== 'string' || !Number.isSafeInteger(hd.chain_seq)) return refuse('as_answer_invalid', 502);
     const next = await this.signNext(s, head, head.list.members, {

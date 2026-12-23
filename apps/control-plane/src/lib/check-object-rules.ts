@@ -72,9 +72,9 @@ export function checkReasonFor(bytes: Uint8Array, focus?: string, previous?: Uin
   } else if (o.typ === 'suveren-team-members' && keysOf(o) === LIST_MEMBERS) {
     if (previous !== undefined) return finish(memberListChange(bytes, o, previous, focus));
     if (o.version !== 1 || o.prev !== null) return no('a member list after version 1 needs `previous`.');
-    const m = typeof focus === 'string' && Array.isArray(o.members) ? o.members.find((x: Obj) => x && x.did === focus) : undefined;
-    if (!m || typeof m.name !== 'string' || !m.name || typeof m.code !== 'string' || !CODE_RE.test(m.code)) return no('a member list needs a focus that names one of its members.');
-    text = `add ${quoted(m.name)} to the team, code ${m.code}`;
+    if (!Array.isArray(o.members) || o.members.length !== 1 || o.members[0]?.did !== o.admin_did) return no('version 1 lists the admin alone.');
+    // Team approval S1, approved 2026-12-23: names nobody; the team's name is not in the signed object.
+    text = 'start the member list of your team';
   } else if (o.typ === 'suveren-mandate-grant' && GRANT_FIXED.every(k => k in o) && typeof o.profile_id === 'string' && o.profile_id && (o.op === 'grant' || o.op === 'change')) {
     text = `${o.op === 'grant' ? 'grant' : 'change'} the mandate for ${quoted(o.profile_id)}`;
   } else {
