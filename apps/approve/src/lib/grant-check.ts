@@ -29,7 +29,8 @@ import type { AccountStore } from './account-store';
 const { grantMembersOf } = createGrantMembers(buildMandateProjection);
 
 export type GrantCode = 'mandate_not_granted' | 'mandate_revoked' | 'grant_invalid';
-export type GrantVerdict = { ok: true; version: number } | { ok: false; code: GrantCode };
+/** `groupId`: where the owner's own signed grant says the mandate lives (a team's id for a team mandate). */
+export type GrantVerdict = { ok: true; version: number; groupId: string } | { ok: false; code: GrantCode };
 
 export interface GrantRow { mandate_version: number; op: string; grant: unknown; sig: unknown; check: unknown }
 
@@ -131,7 +132,7 @@ export async function checkGrant(i: { payload: MandatePayload; authorizationId: 
       });
       // A verified grant older than the one this phone verified before: the newer one was withheld or no longer verifies. Not honoured.
       if (c.mandate_version < (i.floor ?? 0)) return { ok: false, code: 'grant_invalid' };
-      return { ok: true, version: c.mandate_version };
+      return { ok: true, version: c.mandate_version, groupId };
     } catch (e) {
       if (!isDkError(e)) throw e;
     }
