@@ -80,7 +80,7 @@ const S13_BASE = liveTexts({
   giveErrTouch: 'Touch ID did not work this time. Nothing changed. Try again.', // 222
   giveErrChanged: 'What would be granted changed since you looked. Look at it again.', // DRAFT
   giveErrNotAccepted: 'suveren.ai did not accept the mandate. Try again.', // 223
-  giveErrApproverNotInList: 'An approver is not confirmed in your team yet. Nothing changed. Ask your admin to confirm them.', // approved 2026-12-01
+  giveErrApproverNotInList: 'One of the approvers is not on the member list. Nothing changed. Ask your admin to add them (Team page) or to choose other approvers.', // approved (owner, 2026-12-23)
   /** The team has no member list at all (not "could not be checked"): the admin starts it. */
   giveErrTeamListMissing: 'No colleague can approve yet: your team has no member list. Nothing changed. Ask your admin to start it on the Team page.', // approved 2026-12-22
   giveErrTeamListUnavailable: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // approved 2026-12-01
@@ -301,6 +301,12 @@ const S13_BASE = liveTexts({
   changesGoneIntro: (name: string): string => `${name} is no longer in the team. Your members still trust them until you sign a new list.`,
   changesRemoveButton: (name: string): string => `Remove ${name} with Touch ID`,
   changesRemoveDone: (name: string): string => `${name} is removed. Your members no longer trust them.`,
+  // Team approval S2: the admin removes someone who is still in the team, and a member leaves by themselves. All approved (owner, 2026-12-23).
+  changesRemoveTitle: 'Remove a colleague', // approved (owner, 2026-12-23)
+  changesRemoveIntro: 'From now on they cannot approve actions for this team. Their own mandates in the team stop. This needs your confirmation.', // approved (owner, 2026-12-23)
+  changesRemoveChoose: 'Colleague', // approved (owner, 2026-12-23)
+  leaveErrAdmin: 'The team needs an admin. Hand it over to a colleague, then you can leave.', // approved (owner, 2026-12-23)
+  changesErrNotMember: 'They are already off the list. Nothing changed.', // approved (owner, 2026-12-23)
   // a new identity of a member (admin): a new join
   changesNewIdentityIntro: (name: string): string => `${name} took a new identity. Compare identity codes with them again, as when they joined. Until you do, they are not trusted.`,
   /** DRAFT: which identity is replaced by which (the ends of the two identities), so the admin sees WHAT is confirmed. */

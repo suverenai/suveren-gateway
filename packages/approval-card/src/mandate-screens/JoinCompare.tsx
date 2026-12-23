@@ -133,6 +133,8 @@ export function joinErrorText(code: string, member?: string): string {
     case 'not_admin': return S13.listErrNotAdmin;
     case 'not_compared': return S13.changesErrNotCompared;
     case 'anchor_required': case 'ANCHOR_REQUIRED': return S13.changesErrAnchor;
+    case 'not_a_member': return S13.changesErrNotMember;
+    case 'admin_cannot_leave': return S13.leaveErrAdmin;
     case 'handover_mismatch': case 'handover_invalid': return S13.changesErrMismatch;
     default: return S13.joinErrOther;
   }

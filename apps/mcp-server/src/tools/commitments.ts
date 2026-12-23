@@ -466,6 +466,15 @@ export async function executeCommitted(
           state.executionJournal.complete(asRefusedTicketId, 'failed', 'as_refused', `${code ?? 'TICKET_REFUSED'}: ${err.message}`);
         }
       }
+      // approved by the owner (2026-12-23): an approval that came from someone who left the team. The Authority Server states the fact; this
+      // is the one next step. (The generic text below, "ask for a higher limit", would send the person the wrong way.)
+      if (code === 'APPROVAL_REQUIRED' && /no longer in the team/.test(err.message)) {
+        return {
+          text: `Proposal ${proposal.id}: the Authority Server refused its ticket — ${err.message} ` +
+            `Tell the person that an approver left the team; they decide who approves it now.`,
+          isError: true,
+        };
+      }
       return {
         text: `Proposal ${proposal.id}: the Authority Server refused its ticket — ${err.message} Nothing ran. ` +
           `Do not retry the same values; ask the person (e.g. for a higher limit).`,

@@ -24,6 +24,7 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [wrong, setWrong] = useState<Record<string, string>>({});
   const [chosen, setChosen] = useState('');
+  const [removeChosen, setRemoveChosen] = useState('');
   const [result, setResult] = useState<{ text: string; ok: boolean } | null>(null);
   const live = useRef(true);
   useEffect(() => () => { live.current = false; }, []);
@@ -59,7 +60,7 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
   };
 
   if (!changes) return null;
-  const nameOf = (did: string): string => (changes.role === 'admin' ? changes.remove.find(o => o.did === did)?.name ?? changes.replace.find(o => o.oldDid === did)?.name : undefined) ?? '';
+  const nameOf = (did: string): string => (changes.role === 'admin' ? changes.remove.find(o => o.did === did)?.name ?? changes.replace.find(o => o.oldDid === did)?.name ?? changes.candidates.find(m => m.did === did)?.name : undefined) ?? '';
 
   // A member whose admin changed compares codes with the new admin again (the join screen, same gateway rules).
   if (changes.role === 'member' && changes.adminChanged) {
@@ -75,9 +76,10 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
     {byPassword && !hello.hello && <PasswordField id="team-changes-password" value={pw.value} onChange={pw.set} hint={PW.teamHint} disabled={busy} />}
     {byPassword && <HelloSwitch choice={hello} disabled={busy} />}
     <TeamChangesPanel
-      changes={changes} busy={busy} typed={typed} chosen={chosen} result={result} wrong={wrong}
+      changes={changes} busy={busy} typed={typed} chosen={chosen} removeChosen={removeChosen} result={result} wrong={wrong}
       actions={{
-        remove: did => { const n = nameOf(did); void run(p => api.remove(teamId, did, p), S13.changesRemoveDone(n), n); },
+        remove: did => { const n = nameOf(did); void run(p => api.remove(teamId, did, p), S13.changesRemoveDone(n), n).then(() => setRemoveChosen('')); },
+        removeChoose: setRemoveChosen,
         replaceType: (userId, v) => setTyped(t => ({ ...t, [userId]: v })),
         replaceCheck: (userId, oldDid) => {
           void (async () => {

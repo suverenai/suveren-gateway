@@ -19,7 +19,7 @@ const K_ME = kid('m'), K_SIGNER = kid('s'), K_OLD = kid('o'), K_B = kid('b');
 
 async function did(): Promise<string> { return (await (await deviceKeys()).deriveRootKey(randomBytes(16))).did; }
 
-interface Rig { c: TeamListChanges; posts: Array<{ method: string; path: string; body: any }>; touches: number; auths: unknown[]; head: { list: MemberList; hash: string }; people: Who }
+interface Rig { verified: number; c: TeamListChanges; posts: Array<{ method: string; path: string; body: any }>; touches: number; auths: unknown[]; head: { list: MemberList; hash: string }; people: Who }
 
 /** `own` is this gateway's person; `members` the verified list (own first: the admin when `admin` is true). */
 type Who = Record<'own' | 'maria' | 'jonas' | 'other' | 'newMaria', string>;
@@ -33,7 +33,7 @@ async function rig(o: { admin: boolean; oneDevice?: boolean; offers?: (w: Who) =
   const head = { list, hash: await dk.memberListHash(list) };
   const posts: Rig['posts'] = [];
   const people: Who = { own, maria, jonas, other, newMaria };
-  const out = { posts, touches: 0, auths: [], head, people } as unknown as Rig;
+  const out = { posts, touches: 0, verified: 0, auths: [], head, people } as unknown as Rig;
   const gate = new CodeGate(() => 0);
   const asCall = async (method: string, path: string, body?: unknown) => {
     posts.push({ method, path, body });
@@ -52,6 +52,7 @@ async function rig(o: { admin: boolean; oneDevice?: boolean; offers?: (w: Who) =
     signWithCheck: async (...a: unknown[]) => { out.touches++; out.auths.push(a[4]); return { sig: 'sig', check: { signature: 'chk' } }; },
     anchorState: async () => o.anchor ?? 'none',
     adminGate: gate,
+    verifyAgain: async () => { out.verified++; },
     d: { trust: { head: async () => (o.withHead === false ? (() => { throw new TeamTrustUnavailable('stale'); })() : head) }, grants: { verifiedChainOf: async () => ({ devices: {}, root_did: 'x' }) } },
   } as unknown as TeamJoin;
   out.c = new TeamListChanges({ join, now: () => 1794000100 });
@@ -106,6 +107,7 @@ describe('remove: one touch, built on the verified head', () => {
     expect(post.body.list.members.map((m: { did: string }) => m.did)).not.toContain(maria);
     expect(post.body.list.members.map((m: { did: string }) => m.did)).toEqual([...post.body.list.members.map((m: { did: string }) => m.did)].sort());
     expect(r.touches).toBe(1);
+    expect(r.verified, 'the new head is read at once, so a second change builds on it (not on the head kept for 5 minutes)').toBe(1);
   });
   it('refuses to remove the admin itself, a stranger, or when this person is not the admin; no touch is spent', async () => {
     const r = await rig({ admin: true });
