@@ -80,7 +80,7 @@ const S13_BASE = liveTexts({
   giveErrTouch: 'Touch ID did not work this time. Nothing changed. Try again.', // 222
   giveErrChanged: 'What would be granted changed since you looked. Look at it again.', // DRAFT
   giveErrNotAccepted: 'suveren.ai did not accept the mandate. Try again.', // 223
-  giveErrApproverNotInList: "An approver is not on your team's member list yet. Nothing changed. Ask your admin to add them on the Team page. If they left the team, the admin takes them out of the approvers in the team's settings.", // DRAFT (was approved 2026-12-01; options in the pull request)
+  giveErrApproverNotInList: 'One of the approvers is not on the member list. Nothing changed. Ask your admin to add them (Team page) or to choose other approvers.', // approved (owner, 2026-12-23)
   /** The team has no member list at all (not "could not be checked"): the admin starts it. */
   giveErrTeamListMissing: 'No colleague can approve yet: your team has no member list. Nothing changed. Ask your admin to start it on the Team page.', // approved 2026-12-22
   giveErrTeamListUnavailable: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // approved 2026-12-01
