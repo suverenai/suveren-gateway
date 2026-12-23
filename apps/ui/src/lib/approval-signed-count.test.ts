@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { signedApprovalsFrom } from './approval-team-info';
+import { signedApprovalsFrom, ownerDidFrom } from './approval-team-info';
 
 const blob = (payload: Record<string, unknown>) => Buffer.from(JSON.stringify({ payload, signature: 's' })).toString('base64url');
 
@@ -16,5 +16,15 @@ describe('the count shown to an approver is the one the owner signed', () => {
   it('says nothing for a mandate without one, for garbage and for no list (the team setting is shown then)', () => {
     expect(signedApprovalsFrom([{ blob: blob({ issued_at: 1 }) }, { blob: 'garbage' }, { blob: 7 }])).toBeUndefined();
     expect(signedApprovalsFrom(null)).toBeUndefined();
+  });
+});
+
+describe('the mandate owner\'s DID, for the "Ask for changes" line', () => {
+  it('is the first owner of the newest signed mandate', () => {
+    expect(ownerDidFrom([{ blob: blob({ issued_at: 1, mandate_owners: [{ did: 'did:key:old' }] }) }, { blob: blob({ issued_at: 5, mandate_owners: [{ did: 'did:key:new' }, { did: 'did:key:x' }] }) }])).toBe('did:key:new');
+  });
+  it('is null for garbage, no owner and no list (the owner is then not named, only the proposer)', () => {
+    expect(ownerDidFrom([{ blob: blob({ issued_at: 1 }) }, { blob: 'garbage' }, { blob: 7 }])).toBeNull();
+    expect(ownerDidFrom(null)).toBeNull();
   });
 });

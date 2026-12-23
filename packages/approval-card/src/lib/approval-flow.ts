@@ -39,23 +39,26 @@ export function stampLine(kind: DecisionKind, result: DecisionResult | undefined
 
 /**
  * "Ask for changes" went through, but the note was sealed without the person whose AI asked or the mandate owner (`unreadableFor`
- * from the gateway's note encryption). Their names, as one line each; undefined when everyone who must read it can (the usual
- * "Sent back to the AI" stands) or when the only unreadable one is the deciding person themself. Approvers who did not ask are
- * not named: the note is not for them.
+ * from the gateway's note encryption). The card sends every label of the proposal's readers, and under v0.8 those are DIDs of the owner,
+ * every signed approver and the decider; a person on device keys has no account key, so each of those DIDs can land in `unreadableFor`.
+ * So only two people are ever named: the proposer and the owner, each given in EVERY form the person has (account id and DID), and
+ * the decider (also in every form) never is. Approvers who did not ask are not named: the note is not for them.
+ * Undefined when neither can fail to read it (the usual "Sent back to the AI" stands).
  */
 export function unreadableNoteLine(
   unreadableFor: readonly string[] | undefined,
-  o: { selfUserId: string; createdBy?: string; pendingApprovers?: readonly string[]; nameOf: (id: string) => string },
+  o: { self: readonly string[]; proposer: readonly string[]; owner: readonly string[]; nameOf: (label: string) => string },
 ): string | undefined {
-  const approversOnly = new Set((o.pendingApprovers ?? []).filter((id) => id !== o.createdBy));
-  const names = new Set<string>();
-  for (const id of unreadableFor ?? []) {
-    if (!id || id === o.selfUserId || approversOnly.has(id)) continue;
-    // A name the gateway could not give (it hands the id back) is never shown: the line without a name stands.
-    const name = o.nameOf(id);
-    names.add(!name || name === id ? '' : name);
+  const self = new Set(o.self);
+  const asked = new Set([...o.proposer, ...o.owner]);
+  const lines = new Set<string>();
+  for (const label of unreadableFor ?? []) {
+    if (!label || self.has(label) || !asked.has(label)) continue;
+    // A name the gateway could not give (it hands the label back) is never shown: the line without a name stands.
+    const name = o.nameOf(label);
+    lines.add(!name || name === label ? S8.noteNotReadableNoName : S8.noteNotReadable(name));
   }
-  return names.size === 0 ? undefined : [...names].map((n) => (n ? S8.noteNotReadable(n) : S8.noteNotReadableNoName)).join(' ');
+  return lines.size === 0 ? undefined : [...lines].join(' ');
 }
 
 /** The id a response's `receipt` object carries, when it has one. */

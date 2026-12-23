@@ -116,7 +116,7 @@ export function ApproverProposalCard({ proposal, currentUserId, onDecided, propo
       topExtras={extras}
       canApprove={!isProposer}
       alreadyDecided={alreadyApproved}
-      decide={(args) => decideAsApprover(proposal, args, { userId: currentUserId, nameOf: team.nameOf })}
+      decide={(args) => decideAsApprover(proposal, args, { userId: currentUserId, names: team.noteNames })}
       onDecided={(kind, result) => onDecided?.(proposal.id, kind, result)}
     />
   );

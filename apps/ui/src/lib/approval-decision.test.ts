@@ -1,7 +1,8 @@
 /**
- * "Ask for changes" from the gateway page (approved 2026-12-23): when the note could not be sealed for the person whose AI asked, the
- * decision still goes through and the card says so. The gateway's own answer (`unreadableFor`) is what decides; the wire is faked here only
- * at the HTTP edge (spClient), the line itself is the real one.
+ * "Ask for changes" from the gateway page (approved 2026-12-23): when the note could not be sealed for the person whose AI asked (or the
+ * mandate owner), the decision still goes through and the card says so. The gateway's own answer (`unreadableFor`) is what decides; the wire
+ * is faked only at the HTTP edge (spClient). The data is v0.8's: the card's labels and `unreadableFor` are DIDs, and people on device keys
+ * have no account key, so their DIDs come back unreadable too (the decider's and the other approvers' as well).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -17,42 +18,71 @@ vi.mock('./sp-client', () => ({
 vi.mock('./my-queue', () => ({ resolveDomainFor: () => 'owner' }));
 vi.mock('@suveren/approval-card/lib/use-proposal-content', () => ({
   contentHashForDecision: async () => undefined,
-  noteRecipients: () => ['anna', 'me'],
+  noteRecipients: (p: { createdBy?: string }, self: string) => [p.createdBy ?? '', self],
 }));
 
 import { decideInQueue, decideAsApprover } from './approval-decision';
+import { buildFormsOf, buildPlainNameMap } from './member-names';
+import type { NoteNames } from './approval-team-info';
 import type { Proposal } from './sp-client';
 
-const proposal = { id: 'p1', authorizationId: 'a1', createdBy: 'anna', pendingApprovers: ['me'], pendingDomains: ['owner'] } as unknown as Proposal;
-const nameOf = (id: string) => ({ anna: 'Anna', me: 'Me' }[id] ?? id);
+const D = { alice: 'did:key:alice', ben: 'did:key:ben', cora: 'did:key:cora', olga: 'did:key:olga' };
+// Name (email) as the member map shows it elsewhere; the sentence must use the plain name.
+const users = [
+  { id: 'ua', did: D.alice, name: 'Alice', email: 'alice@x.test' },
+  { id: 'ub', did: D.ben, name: 'Ben', email: 'ben@x.test' },
+  { id: 'uc', did: D.cora, name: 'Cora', email: 'cora@x.test' },
+  { id: 'uo', did: D.olga, name: 'Olga', email: 'olga@x.test' },
+];
+const names = (ownerDid: string | null, known = users): NoteNames => {
+  const plain = buildPlainNameMap(known);
+  return { plainNameOf: (l) => plain.get(l) ?? l, formsOf: buildFormsOf(known), ownerDid };
+};
+const LINE = (n: string) => `Sent back to ${n}. They cannot read your note yet, so tell them yourself what to change.`;
 const NONAME = 'Sent back. The person who asked cannot read your note yet, so tell them yourself what to change.';
-const LINE = 'Sent back to Anna. They cannot read your note yet, so tell them yourself what to change.';
+const prop = (createdBy: string, pendingApprovers: string[] = ['ub', 'uc']) => ({ id: 'p1', authorizationId: 'a1', createdBy, pendingApprovers, pendingDomains: ['owner'] }) as unknown as Proposal;
 
 beforeEach(() => { calls.reject = []; calls.resolve = []; unreadable = []; });
 
+type Run = (p: Proposal, decider: string, n: NoteNames | undefined) => Promise<unknown>;
 describe.each([
-  ['queue', (n: (id: string) => string) => decideInQueue(proposal, { kind: 'change', note: 'Use the reply address.' }, { activeDomain: 'owner', userId: 'me', nameOf: n })],
-  ['approver', (n: (id: string) => string) => decideAsApprover(proposal, { kind: 'change', note: 'Use the reply address.' }, { userId: 'me', nameOf: n })],
-] as const)('Ask for changes through the %s route', (_route, run) => {
+  ['queue', (p, decider, n) => decideInQueue(p, { kind: 'change', note: 'Use the reply address.' }, { activeDomain: 'owner', userId: decider, names: n })],
+  ['approver', (p, decider, n) => decideAsApprover(p, { kind: 'change', note: 'Use the reply address.' }, { userId: decider, names: n })],
+] as Array<[string, Run]>)('Ask for changes through the %s route', (_route, run) => {
   const sent = () => calls.resolve.length + calls.reject.length;
 
   it('proposer readable: the decision goes through and the old "sent" stamp stands', async () => {
     unreadable = [];
-    expect(await run(nameOf)).toEqual({});
+    expect(await run(prop('ua'), 'uc', names(D.alice))).toEqual({});
     expect(sent()).toBe(1);
   });
-  it('proposer unreadable: the decision still goes through, and the approved line names them', async () => {
-    unreadable = ['anna'];
-    expect(await run(nameOf)).toEqual({ detail: LINE, noteUnreadable: true });
+  it('proposer unreadable (v0.8 DIDs): the decision still goes through, the line names them by plain name', async () => {
+    unreadable = [D.alice];
+    expect(await run(prop('ua'), 'uc', names(D.olga))).toEqual({ detail: LINE('Alice'), noteUnreadable: true });
     expect(sent()).toBe(1);
   });
-  it('proposer unreadable and no name known (the map hands the id back): the line without a name, never the id', async () => {
-    unreadable = ['anna'];
-    expect(await run((id) => id)).toEqual({ detail: NONAME, noteUnreadable: true });
+  it('A: the owner on device keys decides on their own page: their own and the approvers\' DIDs are unreadable, nothing is named', async () => {
+    unreadable = [D.olga, D.ben, D.cora];
+    expect(await run(prop('uo'), 'uo', names(D.olga))).toEqual({});
+    expect(sent()).toBe(1);
+  });
+  it('B: Cora decides Alice\'s request, Ben is an approver too: only Alice is named', async () => {
+    unreadable = [D.alice, D.ben, D.cora];
+    expect(await run(prop('ua'), 'uc', names(D.alice))).toEqual({ detail: LINE('Alice'), noteUnreadable: true });
+  });
+  it('proposer is not the owner: both are named, the approver is not', async () => {
+    unreadable = [D.alice, D.olga, D.ben, D.cora];
+    expect(await run(prop('ua'), 'uc', names(D.olga))).toEqual({ detail: `${LINE('Alice')} ${LINE('Olga')}`, noteUnreadable: true });
+  });
+  it('proposer unreadable and no name known: the line without a name, never an id or a DID', async () => {
+    unreadable = ['ux'];
+    expect(await run(prop('ux'), 'uc', names(null))).toEqual({ detail: NONAME, noteUnreadable: true });
+    unreadable = ['ua'];
+    expect(await run(prop('ua'), 'uc', names(null, []))).toEqual({ detail: NONAME, noteUnreadable: true });
   });
   it('same person (Personal): the own id in the unreadable list is not named, the old text stands', async () => {
-    unreadable = ['me'];
-    expect(await run(nameOf)).toEqual({});
+    unreadable = ['uo'];
+    expect(await run(prop('uo'), 'uo', names(D.olga))).toEqual({});
     expect(sent()).toBe(1);
   });
 });

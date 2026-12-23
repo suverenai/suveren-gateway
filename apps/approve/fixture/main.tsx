@@ -35,7 +35,7 @@ const NOW = Math.floor(Date.now() / 1000);
 const unreadableName = params.get('unreadable');
 const decideForFixture = async (a: { kind: string }) => {
   if (a.kind !== 'change' || !unreadableName) return {};
-  const detail = unreadableNoteLine(['proposer-id'], { selfUserId: 'fixture-owner', createdBy: 'proposer-id', nameOf: () => unreadableName });
+  const detail = unreadableNoteLine(['did:key:proposer', 'did:key:decider'], { self: ['fixture-owner', 'did:key:decider'], proposer: ['proposer-id', 'did:key:proposer'], owner: [], nameOf: (l) => (l === 'did:key:proposer' ? unreadableName : l) });
   return detail ? { detail, noteUnreadable: true } : {};
 };
 

@@ -138,7 +138,7 @@ export function ReviewApprovalCard({ proposal, manifests, toolDisplay, proposalL
   nextProposal?: Proposal | null;
 }) {
   const { domain } = useAuth();
-  const { nameOf } = useApprovalTeamInfo(proposal);
+  const { nameOf, noteNames } = useApprovalTeamInfo(proposal);
   return (
     <ApprovalCard
       proposal={proposal}
@@ -154,7 +154,7 @@ export function ReviewApprovalCard({ proposal, manifests, toolDisplay, proposalL
       dismissLabel={dismissLabel}
       onDismissResult={onDismissResult}
       nextProposal={nextProposal}
-      decide={(args) => decideInQueue(proposal, args, { activeDomain: domain, userId: currentUserId, nameOf })}
+      decide={(args) => decideInQueue(proposal, args, { activeDomain: domain, userId: currentUserId, names: noteNames })}
       onDecided={(kind, result) => onDecided?.(proposal.id, kind, result)}
     />
   );

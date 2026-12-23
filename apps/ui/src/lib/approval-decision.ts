@@ -18,12 +18,20 @@ interface Args {
   checkProof?: string;
 }
 
-/** Names for the people a note could not be sealed for; a caller with no name map shows the id as it is. */
-type NameOf = (id: string) => string;
+import type { NoteNames } from './approval-team-info';
+
+/** Names for the people a note could not be sealed for; a caller with none gets the line without a name. */
+type NoteCtx = NoteNames | undefined;
 
 /** After the note went through: the approved line when the person whose AI asked (or the owner) cannot read it; otherwise nothing, the usual stamp stands. */
-function noteResult(proposal: Proposal, unreadableFor: string[], userId: string, nameOf: NameOf | undefined): DecisionResult {
-  const detail = unreadableNoteLine(unreadableFor, { selfUserId: userId, createdBy: proposal.createdBy, pendingApprovers: proposal.pendingApprovers, nameOf: nameOf ?? ((id) => id) });
+function noteResult(proposal: Proposal, unreadableFor: string[], userId: string, names: NoteCtx): DecisionResult {
+  const formsOf = names?.formsOf ?? ((l: string | undefined) => (l ? [l] : []));
+  const detail = unreadableNoteLine(unreadableFor, {
+    self: [userId, ...formsOf(userId)],
+    proposer: formsOf(proposal.createdBy),
+    owner: names?.ownerDid ? [names.ownerDid, ...formsOf(names.ownerDid)] : [],
+    nameOf: names?.plainNameOf ?? ((l) => l),
+  });
   return detail ? { detail, noteUnreadable: true } : {};
 }
 
@@ -31,7 +39,7 @@ function noteResult(proposal: Proposal, unreadableFor: string[], userId: string,
 export async function decideInQueue(
   proposal: Proposal,
   { kind, note, shownHash, checkProof }: Args,
-  ctx: { activeDomain: string | null | undefined; userId: string; nameOf?: NameOf },
+  ctx: { activeDomain: string | null | undefined; userId: string; names?: NoteNames },
 ): Promise<DecisionResult> {
   // Resolve under the proposal's own queue — a personal one stays 'owner' in team context.
   const domain = resolveDomainFor(proposal, ctx.activeDomain);
@@ -49,7 +57,7 @@ export async function decideInQueue(
   // already read the proposal, plus this device's own signed-in user.
   const { noteEncrypted, unreadableFor } = await spClient.encryptProposalNote(note ?? '', noteRecipients(proposal, ctx.userId));
   await spClient.resolveProposal(proposal.id, 'reject', domain, { outcome: 'change_needed', noteEncrypted, contentHash, shownHash });
-  return noteResult(proposal, unreadableFor, ctx.userId, ctx.nameOf);
+  return noteResult(proposal, unreadableFor, ctx.userId, ctx.names);
 }
 
 /** TR5 — the AS's own refusal text already explains both cases; this only
@@ -67,7 +75,7 @@ export function friendlyApprovalError(err: unknown): string {
 export async function decideAsApprover(
   proposal: Proposal,
   { kind, note, shownHash, checkProof }: Args,
-  ctx: { userId: string; nameOf?: NameOf },
+  ctx: { userId: string; names?: NoteNames },
 ): Promise<DecisionResult> {
   try {
     const contentHash = await contentHashForDecision(proposal);
@@ -101,7 +109,7 @@ export async function decideAsApprover(
     }
     const { noteEncrypted, unreadableFor } = await spClient.encryptProposalNote(note ?? '', noteRecipients(proposal, ctx.userId));
     await spClient.rejectProposal(proposal.id, { outcome: 'change_needed', noteEncrypted }, contentHash, shownHash);
-    return noteResult(proposal, unreadableFor, ctx.userId, ctx.nameOf);
+    return noteResult(proposal, unreadableFor, ctx.userId, ctx.names);
   } catch (err) {
     const { code, status } = (err ?? {}) as { code?: unknown; status?: unknown };
     throw Object.assign(new Error(friendlyApprovalError(err)), { ...(code !== undefined ? { code } : {}), ...(status !== undefined ? { status } : {}) });

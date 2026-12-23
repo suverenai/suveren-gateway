@@ -128,32 +128,54 @@ describe('a refused decision on a proposal that was already decided (review 0.51
 });
 
 describe('a note the person whose AI asked cannot read (approved 2026-12-23)', () => {
-  const names: Record<string, string> = { anna: 'Anna', me: 'Me', boss: 'Ben' };
-  const nameOf = (id: string) => names[id] ?? id;
+  // v0.8: the card sends every label of the proposal's readers, and those are DIDs. People on device keys have no account key, so each
+  // of their DIDs can come back as unreadable. Only the proposer and the owner may be named; the decider never is.
+  const DID = { alice: 'did:key:alice', ben: 'did:key:ben', cora: 'did:key:cora', olga: 'did:key:olga' };
+  const forms: Record<string, string[]> = {
+    ua: ['ua', DID.alice], [DID.alice]: ['ua', DID.alice], ub: ['ub', DID.ben], [DID.ben]: ['ub', DID.ben],
+    uc: ['uc', DID.cora], [DID.cora]: ['uc', DID.cora], uo: ['uo', DID.olga], [DID.olga]: ['uo', DID.olga],
+  };
+  const plain: Record<string, string> = { ua: 'Alice', [DID.alice]: 'Alice', ub: 'Ben', [DID.ben]: 'Ben', uc: 'Cora', [DID.cora]: 'Cora', uo: 'Olga', [DID.olga]: 'Olga' };
+  const nameOf = (l: string) => plain[l] ?? l;
+  const formsOf = (l?: string) => (l ? (forms[l] ?? [l]) : []);
+  const ctx = (o: { decider: string; proposer: string; owner?: string; nameOf?: (l: string) => string }) => ({
+    self: formsOf(o.decider), proposer: formsOf(o.proposer), owner: o.owner ? formsOf(o.owner) : [], nameOf: o.nameOf ?? nameOf,
+  });
   const LINE = (n: string) => `Sent back to ${n}. They cannot read your note yet, so tell them yourself what to change.`;
+  const NONAME = 'Sent back. The person who asked cannot read your note yet, so tell them yourself what to change.';
 
   it('proposer readable: nothing is unreadable, no line, the usual "sent" stamp stands', () => {
-    expect(unreadableNoteLine([], { selfUserId: 'me', createdBy: 'anna', nameOf })).toBeUndefined();
-    expect(unreadableNoteLine(undefined, { selfUserId: 'me', createdBy: 'anna', nameOf })).toBeUndefined();
+    expect(unreadableNoteLine([], ctx({ decider: 'uc', proposer: 'ua', owner: 'uo' }))).toBeUndefined();
+    expect(unreadableNoteLine(undefined, ctx({ decider: 'uc', proposer: 'ua' }))).toBeUndefined();
     expect(stampLine('change', {})).toBe('Recorded');
     expect(stampWord('change', false)).toBe('Sent back to the AI');
   });
-  it('proposer unreadable: the approved line with the name, no pronoun', () => {
-    const line = unreadableNoteLine(['anna'], { selfUserId: 'me', createdBy: 'anna', nameOf });
-    expect(line).toBe(LINE('Anna'));
+  it('proposer unreadable: the approved line with the plain name, no pronoun for a person', () => {
+    const line = unreadableNoteLine([DID.alice], ctx({ decider: 'uc', proposer: 'ua' }));
+    expect(line).toBe(LINE('Alice'));
     expect(line).not.toMatch(/\b(she|he|her|his|hers)\b/i);
   });
-  it('the mandate owner (a v0.8 DID label) is named the same way', () => {
-    expect(unreadableNoteLine(['did:key:ben'], { selfUserId: 'me', createdBy: 'anna', nameOf: (id) => (id === 'did:key:ben' ? 'Ben' : id) })).toBe(LINE('Ben'));
+  it('A: the owner on device keys asks their own AI for changes on their own page: nothing is named (the note is sealed to their own devices)', () => {
+    // the owner is the decider and the proposer; their DID and the signed approver's DID both come back unreadable
+    expect(unreadableNoteLine([DID.olga, DID.ben], ctx({ decider: 'uo', proposer: 'uo', owner: 'uo' }))).toBeUndefined();
+    // decided by the account id of the owner, DID given as the owner: still the same person
+    expect(unreadableNoteLine([DID.olga], ctx({ decider: 'uo', proposer: 'uo', owner: DID.olga }))).toBeUndefined();
   });
-  it('no name known (the map hands the id back): the line without a name, never the id', () => {
-    expect(unreadableNoteLine(['anna'], { selfUserId: 'me', createdBy: 'anna', nameOf: (id) => id })).toBe('Sent back. The person who asked cannot read your note yet, so tell them yourself what to change.');
+  it('B: Cora decides Alice\'s request, Ben is an approver too: only Alice is named, not Ben and not Cora herself', () => {
+    const line = unreadableNoteLine([DID.alice, DID.ben, DID.cora], ctx({ decider: 'uc', proposer: 'ua', owner: DID.alice }));
+    expect(line).toBe(LINE('Alice'));
   });
-  it('same person (Personal): the own id is never named, so the old text stays', () => {
-    expect(unreadableNoteLine(['me'], { selfUserId: 'me', createdBy: 'me', nameOf })).toBeUndefined();
+  it('proposer and owner are different people: both are named, the other approver is not', () => {
+    const line = unreadableNoteLine([DID.alice, DID.olga, DID.ben, DID.cora], ctx({ decider: 'uc', proposer: 'ua', owner: DID.olga }));
+    expect(line).toBe(`${LINE('Alice')} ${LINE('Olga')}`);
   });
-  it('an approver who did not ask is not named; the proposer who is also listed as one is', () => {
-    expect(unreadableNoteLine(['boss'], { selfUserId: 'me', createdBy: 'anna', pendingApprovers: ['boss'], nameOf })).toBeUndefined();
-    expect(unreadableNoteLine(['anna'], { selfUserId: 'me', createdBy: 'anna', pendingApprovers: ['anna'], nameOf })).toBe(LINE('Anna'));
+  it('the decider is excluded in every form, also when the decider is the owner', () => {
+    expect(unreadableNoteLine([DID.cora, 'uc'], ctx({ decider: 'uc', proposer: 'ua', owner: DID.cora }))).toBeUndefined();
+  });
+  it('a person named in two forms (id and DID) gets one line', () => {
+    expect(unreadableNoteLine(['ua', DID.alice], ctx({ decider: 'uc', proposer: 'ua' }))).toBe(LINE('Alice'));
+  });
+  it('no name known (the map hands the label back): the line without a name, never the label', () => {
+    expect(unreadableNoteLine([DID.alice], ctx({ decider: 'uc', proposer: 'ua', nameOf: (l) => l }))).toBe(NONAME);
   });
 });
