@@ -944,6 +944,18 @@ export class MandateGrants {
     return this.knownAfterRecheck(did);
   }
 
+  /**
+   * {@link ownerKnownFresh} with the reason when the answer is no: `verified: false` = this gateway has no team list it honours right now
+   * (never fetched, a blocking warning, older than 15 minutes), so nobody can be judged; `verified: true` = it holds a verified list and
+   * this DID is not on it. `code` is the warning code that stands, if any. The MCP server needs the difference to say the right next step.
+   */
+  async ownerStandingFresh(did: string): Promise<{ known: boolean; verified: boolean; code?: TeamTrustCode }> {
+    const known = await this.ownerKnownFresh(did);
+    if (known) return { known: true, verified: true };
+    const w = this.teamTrustWarning();
+    return { known: false, verified: honouredTeam(this.d.teamTrust, this.now()) !== null, ...(w ? { code: w.code } : {}) };
+  }
+
   /** When the last forced re-verification of the team's list was made (epoch seconds). */
   private forcedAt = 0;
 

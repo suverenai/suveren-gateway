@@ -19,7 +19,7 @@ import {
 } from '@hap/core/device-keys';
 import { Vault } from '../lib/vault';
 import { TeamTrustStore, TeamTrustRefused, type VerifiedTeam } from '../lib/team-trust-store';
-import { refreshTeamTrust, honouredTeam, ensureTeamTrust, TEAM_TRUST_GRACE_SECONDS, TEAM_TRUST_REFRESH_SECONDS, type TeamTrustEnv } from '../lib/team-trust';
+import { refreshTeamTrust, honouredTeam, teamTrustFresh, ensureTeamTrust, TEAM_TRUST_GRACE_SECONDS, TEAM_TRUST_REFRESH_SECONDS, type TeamTrustEnv } from '../lib/team-trust';
 
 const FAST = { scrypt: { N: 1024, r: 8, p: 1 } };
 const TEAM = 'team_one';
@@ -173,6 +173,20 @@ describe('a member\'s gateway verifies the team\'s list with hap-core', () => {
     await refreshTeamTrust(r.env);
     expect(r.served.calls.some(c => /\/trust\?from=1$/.test(c))).toBe(true);
     expect(r.served.calls.some(c => /\/trust\?from=2$/.test(c))).toBe(false);
+  });
+
+  it('a verification stamped in the future (the clock was set back) is stale: nothing is honoured and it is never "fresh"', async () => {
+    const t = await team();
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M], store });
+    r.served.lists = [t.v1, t.v2];
+    r.served.anchor = t.anchor;
+    await refreshTeamTrust(r.env);
+    const at = r.clock.now;
+    expect(honouredTeam(store, at)).not.toBeNull();
+    expect(teamTrustFresh(store, at)).toBe(true);
+    expect(honouredTeam(store, at - 60)).toBeNull();
+    expect(teamTrustFresh(store, at - 60)).toBe(false);
   });
 
   it('a gateway without a verified list honours no colleague, and without an anchor there is no list', async () => {

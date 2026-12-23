@@ -15,6 +15,8 @@ import type { SharedState, EnrichedAuthorization } from './shared-state';
 import { lockedNoticeNow } from './locked-notice-now';
 import type { DenialReason, DenialKind } from './denial-log';
 import { SPReceiptError, SPProposalError, asRetryLaterMessage } from './sp-client';
+import { directCallAboveCap, controlPlaneDevice } from './device-decisions';
+import { makeGrantGate, type GrantGate } from './mandate-grants';
 import { isCommitmentDowngrade, AsKeyMismatchError } from './attestation-cache';
 import { ArchiveWriteError } from './receipt-archive';
 import { appendVerificationFooter, shouldAttachFooter, stripOwnTrailingFooter, markLikeLine, markLikeLineRefusalText, messageTextProblem, trimMessageText, addedLinePreview } from './receipt-footer';
@@ -837,6 +839,15 @@ function proposalRefusalText(notes: ProposalRefusalNote[], profileOf?: (authoriz
  * reads those fields, so such a call cannot be scope-checked, cannot be content
  * bound, and cannot be shown to a human in any form they could judge.
  */
+/** One grant gate per Authority Server client (keeps its five-minute memory of "no chain" instead of asking again on every call). */
+const directGates = new WeakMap<object, GrantGate>();
+function directPathGate(state: SharedState): GrantGate {
+  const key = state.spClient as unknown as object;
+  let g = directGates.get(key);
+  if (!g) { g = makeGrantGate({ sp: state.spClient, cp: controlPlaneDevice }); directGates.set(key, g); }
+  return g;
+}
+
 export function createGatedToolHandler(
   tool: DiscoveredTool,
   integrationManager: IntegrationManager,
@@ -2342,6 +2353,18 @@ function createGatedToolHandlerInner(
           // AS echoes back (which only ever contains what it was sent) is
           // compared against the same filtered shape, not the full one.
           const wireExecCtx = wireExecutionContext(auth.profileId, execution);
+          // Device keys: THIS gateway decides whether the call is above the cap the owner signed, before any ticket is asked for. An
+          // Authority Server that would simply issue a ticket cannot make an above-cap action run without its approvers: the call goes the
+          // way a 409 sends it, to approval (the decisions are then checked again before it runs). Switch off or no chain: as before.
+          const above = await directCallAboveCap({
+            authorizationId: authzId, attestations: auth.attestations, mandateId: auth.mandateId, executionContext: wireExecCtx,
+            profile: getProfile(auth.profileId) as never, grantGate: directPathGate(state),
+          });
+          if (!above.ok) {
+            return { content: [{ type: 'text', text: `Blocked: whether this call is above the cap of its mandate could not be settled here (${above.code}): ${above.text} Nothing ran.` }], isError: true };
+          }
+          // The signed approvers (DIDs) ride in the 409 body: the proposal names exactly the set the mandate signs.
+          if (above.aboveCap) throw new SPReceiptError('approval required: above the cap of the signed mandate (decided on this gateway)', 409, { errors: [{ code: 'APPROVAL_REQUIRED', message: 'above the signed cap', approvers: above.approvers ?? [] }] });
           // v0.8 — One execution per ticket, rule 1: the `requested` row is
           // written BEFORE the ticket request leaves the machine, keyed on the
           // request (the idempotencyKey). A lost response leaves this row,
@@ -2630,7 +2653,7 @@ function createGatedToolHandlerInner(
             const ownerId = (await authSummary())?.created_by;
             if (isTeam === true) {
               if (ownerId) pendingApprovers = pendingApprovers.filter(uid => uid !== ownerId);
-            } else if (ownerId) {
+            } else if (ownerId && !pendingApprovers.some(x => x.startsWith('did:'))) {   // (signed DIDs: the set is exactly the mandate's, the owner is not added by account id)
               pendingApprovers = [ownerId, ...pendingApprovers];
             }
             const uniqueApprovers = [...new Set(pendingApprovers)];
@@ -2641,7 +2664,8 @@ function createGatedToolHandlerInner(
             // READ. Deduped: in the owner-chosen (non-team) case the owner
             // is typically already IN `uniqueApprovers` (they named
             // themselves), so this adds nothing new there.
-            const recipientUserIds = ownerId ? [...new Set([ownerId, ...uniqueApprovers])] : uniqueApprovers;
+            // (a DID, from a mandate decided on this gateway, is not an account id: readers by DID travel in `readers`)
+            const recipientUserIds = (ownerId ? [...new Set([ownerId, ...uniqueApprovers])] : uniqueApprovers).filter(x => !x.startsWith('did:'));
 
             try {
               // `callArgs` (fingerprints only, resolved for display above) —
