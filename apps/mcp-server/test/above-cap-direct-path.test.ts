@@ -120,7 +120,7 @@ describe('the direct path: above the signed cap, an Authority Server that would 
     const r = await createGatedToolHandler(TOOL, w.im, w.state)({});
     const text = (r.content[0] as { text: string }).text;
     expect(text).not.toMatch(/0 reviewer/);
-    expect(text).toMatch(/nobody who can approve it/);
+    expect(text).toContain("This action needs a colleague's approval, but nobody who may approve it is on the team's member list any more. Proposal ID: prop-above-cap. Tell the person; they decide who approves it now.");
     expect(r.isError).toBe(true);
   });
 

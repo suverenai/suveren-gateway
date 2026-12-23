@@ -2724,11 +2724,12 @@ function createGatedToolHandlerInner(
                 ? eligibleReviewers(proposal.pendingApprovers ?? uniqueApprovers, [ownerId, ownerDid, proposal.createdBy])
                 : [...new Set(proposal.pendingApprovers ?? uniqueApprovers)];
               if (reviewers.length === 0) {
-                // DRAFT-0.58 wording pending: nobody who can approve is on the list, so say it; never "0 reviewer(s)".
+                // never "0 reviewer(s)"
                 return {
                   content: [{
                     type: 'text',
-                    text: `Action exceeds team cap, but nobody who can approve it is on the list. Proposal ID: ${proposal.id}. ` +
+                    // approved 2026-12-23
+                    text: `This action needs a colleague's approval, but nobody who may approve it is on the team's member list any more. Proposal ID: ${proposal.id}. ` +
                       `Tell the person; they decide who approves it now.`,
                   }],
                   isError: true,

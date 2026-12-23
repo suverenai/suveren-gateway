@@ -62,6 +62,7 @@ describe('the rule, as facts (list-authorizations for an area)', () => {
       expect(t.length).toBeGreaterThan(0);
     }
     expect(approvalNextStep({ ...UNAVAILABLE, listCause: 'team_list_missing' })).toBe('The team has no member list yet, so no colleague can approve. Tell the person: the team admin starts the list once, on the Team page.');
+    expect(approvalNextStep({ ...UNAVAILABLE, listCause: 'team_anchor_missing' })).toBe('The person has not confirmed their team\'s admin yet. Tell them: compare identity codes with the admin, then confirm on the Team page.');
     {
     }
     // the cause survives the wire: kept, and a cause nobody knows is dropped (the word then falls back to the plain one)
@@ -345,7 +346,7 @@ describe('a proposal waiting for several colleagues (check-pending-commitments)'
     } as unknown as SharedState;
     const text = ((await checkPendingCommitmentsHandler(state)({ proposal_id: 'b0ce75dbdcdb' })).content[0] as { text: string }).text;
     expect(text).not.toMatch(/0 colleagues/);
-    expect(text).toMatch(/No colleague who can still approve/);
+    expect(text).toContain('Nobody who may approve this is on the team\'s member list any more, so it cannot be approved. Tell the person; they decide who approves it now.');
   });
 });
 

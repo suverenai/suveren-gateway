@@ -158,8 +158,8 @@ function listStep(c: ApprovalFacts['listCause']): string {
   if (c === 'locked') return 'The person unlocks the gateway.';
   if (c === 'offline') return 'Try again when the computer is connected.';
   if (c === 'team_list_missing') return 'The team has no member list yet, so no colleague can approve. Tell the person: the team admin starts the list once, on the Team page.'; // approved 2026-12-23
-  // DRAFT-0.58 wording pending: this person has not yet confirmed who runs the team (no anchor); its own cause, never "out of date".
-  if (c === 'team_anchor_missing') return 'The person confirms who runs the team, on their computer.';
+  // this person has not yet confirmed the team's admin (no anchor); its own cause, never "out of date"
+  if (c === 'team_anchor_missing') return 'The person has not confirmed their team\'s admin yet. Tell them: compare identity codes with the admin, then confirm on the Team page.'; // approved 2026-12-23
   return 'A team admin checks the team\'s member list: it is out of date or was refused.';
 }
 

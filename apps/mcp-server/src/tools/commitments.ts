@@ -1144,9 +1144,9 @@ export function checkPendingCommitmentsHandler(
           const w = `${stillOpen.length} colleague${stillOpen.length === 1 ? '' : 's'}`;
           const rest = Math.max(0, (needed ?? 0) - approved);
           // Approved 2026-12-23 (owner, option B): the counts and who cannot, no account ids.
-          // DRAFT-0.58 wording pending: no colleague is left who can decide; never "any of 0 colleagues".
+          // never "any of 0 colleagues"
           const more = stillOpen.length === 0
-            ? 'No colleague who can still approve is on the list. Tell the person; they decide who approves it now.'
+            ? 'Nobody who may approve this is on the team\'s member list any more, so it cannot be approved. Tell the person; they decide who approves it now.' // approved 2026-12-23
             : needed !== undefined && needed > 1
               ? `${approved} of ${needed} approvals done. ${rest === 1 ? 'One more colleague' : `${rest} more colleagues`} must approve; any of ${w} can. The person who asked cannot.`
               : needed === 1
