@@ -91,7 +91,8 @@ export function signedMandateFacts(attestations: ReadonlyArray<{ blob: string }>
         version: p.version,
         commitmentMode: typeof p.commitment_mode === 'string' ? p.commitment_mode : undefined,
         ownerDid,
-        deciders: Array.isArray(p.above_cap_approvers) ? p.above_cap_approvers.filter((d): d is string => typeof d === 'string') : [],
+        // a DID named twice in the signed list is one person: it counts once
+        deciders: Array.isArray(p.above_cap_approvers) ? [...new Set(p.above_cap_approvers.filter((d): d is string => typeof d === 'string'))] : [],
         aboveCapApprovals: typeof p.above_cap_approvals === 'number' ? p.above_cap_approvals : undefined,
         aboveCapCaps: p.above_cap_caps && typeof p.above_cap_caps === 'object' ? p.above_cap_caps : undefined,
       };
@@ -100,6 +101,58 @@ export function signedMandateFacts(attestations: ReadonlyArray<{ blob: string }>
     }
   }
   return best;
+}
+
+/**
+ * The ONE above-cap rule of this gateway, read from the owner's own signed caps (a mandate that stands on its owner's device grant):
+ * above the cap when the execution context exceeds `above_cap_caps` (hap-core's `capsExceeded`), and where that cannot be computed here
+ * the stricter reading counts. False when the mandate carries no caps. Used before a ticket is asked for (a direct call) and again
+ * before a committed proposal runs, so that no path runs an above-cap action on a ticket alone.
+ */
+export function exceedsSignedCaps(facts: Pick<SignedMandateFacts, 'aboveCapCaps' | 'deciders'>, executionContext: Record<string, unknown> | undefined, profile: AgentProfile | undefined): boolean {
+  if (!facts.aboveCapCaps) return false;
+  if (!profile || !executionContext) return facts.deciders.length > 0;
+  // hap-core's capsExceeded skips a cap whose name the local profile has no per-transaction bound for; a cap that cannot be read is not a cap
+  // that holds: it counts as exceeded.
+  for (const name of Object.keys(facts.aboveCapCaps)) {
+    const bt = profile.boundsSchema?.fields?.[name]?.boundType;
+    if (!bt || bt.kind !== 'per_transaction' || typeof (facts.aboveCapCaps as Record<string, unknown>)[name] !== 'number') return true;
+  }
+  try { return capsExceeded(executionContext, { above_cap_caps: facts.aboveCapCaps }, profile).length > 0; } catch { return true; }
+}
+
+/** Grant-gate refusals that last: the mandate was revoked, or an older grant version was served. A within-cap call does not ask for a ticket on the cached mandate then. */
+const LASTING_GRANT_REFUSALS: ReadonlySet<string> = new Set(['mandate_revoked', 'grant_version_refused']);
+
+/**
+ * Before a DIRECT call asks for a ticket: is it above the cap of the mandate it runs under, as the owner signed it? With device keys on
+ * and a device chain here, the caps come from the GRANTED mandate (never from an unsigned word of the Authority Server). An above-cap
+ * call must go to approval; it never runs on a ticket alone, even when the Authority Server would issue one.
+ * `{ aboveCap: false }` when the switch is off, there is no chain, or the signed mandate carries no caps. Fails closed: a mandate that
+ * cannot be found among the blobs, or whose grant was refused for a lasting reason, is a refusal, not "within the cap".
+ * When above the cap, `approvers` are the DIDs the mandate signs: the proposal names exactly those (the Authority Server compares the set).
+ */
+export async function directCallAboveCap(i: {
+  authorizationId: string;
+  attestations: ReadonlyArray<{ blob: string }>;
+  mandateId?: string;
+  executionContext: Record<string, unknown>;
+  profile?: AgentProfile;
+  grantGate: GrantGate;
+  env?: NodeJS.ProcessEnv;
+}): Promise<{ ok: true; aboveCap: boolean; approvers?: string[] } | { ok: false; code: string; text: string }> {
+  if (!deviceKeysEnabled(i.env)) return { ok: true, aboveCap: false };
+  let g: GrantCheck;
+  try { g = await i.grantGate({ authorizationId: i.authorizationId, attestations: i.attestations }); } catch { g = { ok: false, code: 'device_state_unavailable', text: 'the grant of the mandate could not be checked.' }; }
+  if (g.ok && g.skipped) return { ok: true, aboveCap: false };
+  if (!g.ok && LASTING_GRANT_REFUSALS.has(g.code)) return { ok: false, code: g.code, text: g.text };
+  // A mandate that does not stand on its owner's grant (or whose grant cannot be checked just now) is read from the Authority Server's
+  // own signed copy: that can only ROUTE MORE calls to approval, never fewer than the grant would. The run-time check refuses it anyway.
+  const read = g.ok ? i.attestations.filter(a => g.granted.some(x => x.blob === a.blob)) : i.attestations;
+  const facts = signedMandateFacts(read, i.mandateId);
+  if (!facts) return { ok: false, code: 'mandate_unavailable', text: 'the signed mandate this call runs under is not available, so whether it is above its cap cannot be checked.' };
+  const aboveCap = exceedsSignedCaps(facts, i.executionContext, i.profile);
+  return { ok: true, aboveCap, ...(aboveCap ? { approvers: facts.deciders } : {}) };
 }
 
 // ─── What the control plane holds ───────────────────────────────────────
@@ -135,6 +188,11 @@ export interface DeviceCpClient {
   sendReceipt(mandateId: string, version: number, grantHash: string): Promise<void>;
   /** Is this DID a person this gateway's owner compared by identity code and accepted (or is it their own)? */
   ownerConfirmed(did: string): Promise<boolean>;
+  /**
+   * {@link ownerConfirmed} with the reason when it is no: `verified: false` = this gateway honours no team list right now (none fetched, a
+   * blocking warning, older than 15 minutes); `verified: true` = it holds a verified list and the DID is not on it.
+   */
+  ownerStanding(did: string): Promise<{ known: boolean; verified: boolean }>;
   /**
    * The sealed body (scope and intent) of a verified grant, opened by the control plane with this computer's own key (plan 20.19).
    * Untrusted until {@link checkBody} compared it with the hashes of the mandate. Throws {@link BodyRefused}.
@@ -247,6 +305,12 @@ export const controlPlaneDevice: DeviceCpClient = {
     const body = await cpCall('POST', '/internal/mandate-grant/owner-known', { did });
     return (body as { known?: unknown }).known === true;
   },
+  async ownerStanding(did) {
+    const body = await cpCall('POST', '/internal/mandate-grant/owner-known', { did }) as { known?: unknown; verified?: unknown };
+    const known = body.known === true;
+    // an older control plane answers no `verified`: a "no" from it then cannot be told apart, and is read as "not verified now" (the safer next step)
+    return { known, verified: known ? true : body.verified === true };
+  },
   async openBody(mandateId, version, grantHash) {
     const body = await cpCall('POST', '/internal/mandate-grant/body', { mandateId, version, grantHash }) as { scope?: unknown; intent?: unknown };
     if (typeof body.intent !== 'string' || typeof body.scope !== 'object' || body.scope === null || Array.isArray(body.scope)) throw new Error('unreadable answer');
@@ -323,12 +387,28 @@ export interface DeviceCheckInput {
   env?: NodeJS.ProcessEnv;
 }
 
+/** How long a proposal refused for its team list is not checked again (ms). */
+export const TEAM_LIST_REFUSAL_BACKOFF_MS = 60_000;
+const refusedForList = new Map<string, { until: number; check: DeviceCheck }>();
+function backedOff(proposalId: string, check: DeviceCheck): DeviceCheck {
+  if (refusedForList.size > 500) refusedForList.clear();
+  refusedForList.set(proposalId, { until: Date.now() + TEAM_LIST_REFUSAL_BACKOFF_MS, check });
+  return check;
+}
+/** For tests. */
+export function resetTeamListBackoff(): void { refusedForList.clear(); }
+
 /**
  * Is every decision this proposal rests on a device decision this gateway verified?
  * `{ ok: true, skipped: true }` when this gateway has no device chain (or the switch is off).
  */
 export async function checkDeviceDecisions(i: DeviceCheckInput): Promise<DeviceCheck> {
   if (!deviceKeysEnabled(i.env)) return { ok: true, skipped: true };
+  // A proposal refused for its team list is not asked about again for a minute: every ask can make the control plane verify the list
+  // again, and the poll loop would do that every few seconds for as long as the proposal stays committed.
+  const held = refusedForList.get(i.proposal.id);
+  if (held && held.until > Date.now()) return held.check;
+  refusedForList.delete(i.proposal.id);
 
   let own: Awaited<ReturnType<DeviceCpClient['chainState']>>;
   try {
@@ -383,12 +463,7 @@ export async function checkDeviceDecisions(i: DeviceCheckInput): Promise<DeviceC
     || Object.keys(i.proposal.approvedBy ?? {}).length > 0
     || Object.keys(fresh.approvedBy ?? {}).length > 0
     || (fresh.pendingApprovers?.length ?? 0) > 0;
-  if (granted && !aboveCap && facts.aboveCapCaps) {
-    if (!i.profile || !i.executionContext) aboveCap = facts.deciders.length > 0;
-    else {
-      try { aboveCap = capsExceeded(i.executionContext, { above_cap_caps: facts.aboveCapCaps }, i.profile).length > 0; } catch { aboveCap = true; }
-    }
-  }
+  if (granted && !aboveCap) aboveCap = exceedsSignedCaps(facts, i.executionContext, i.profile);
   const needOwner = facts.commitmentMode !== 'review_above_cap';
   const requiredApprovers = aboveCap
     ? (facts.version === '0.7' ? facts.deciders.length : (facts.aboveCapApprovals ?? 1))
@@ -445,7 +520,25 @@ export async function checkDeviceDecisions(i: DeviceCheckInput): Promise<DeviceC
     return refuse('decision_missing_owner', `the Mandate Owner has no verified device decision for this proposal: ${why(facts.ownerDid)}.`);
   }
   if (requiredApprovers > 0) {
-    const approversGood = facts.deciders.filter(d => d !== facts.ownerDid && goodBy.has(d)).length;
+    // Pilot point P4: a verified decision counts only while its signer is on the member list THIS gateway has verified now
+    // (the control plane brings it up to date when older than 5 minutes and honours it for 15 minutes at most). A colleague who was
+    // removed after the mandate was given keeps a valid chain and stays named in the mandate; the Authority Server's word is not
+    // what stops them here. No verified list: nobody counts, the proposal stays pending (fail closed).
+    const signedApprovers = facts.deciders.filter(d => d !== facts.ownerDid && goodBy.has(d));
+    let approversGood = 0;
+    let notListed = 0;
+    let unverified = 0;
+    for (const d of signedApprovers) {
+      let st: { known: boolean; verified: boolean };
+      try { st = await i.cp.ownerStanding(d); } catch { return refuse('device_state_unavailable', 'the control plane did not say whether an approver is on this gateway\'s verified team member list.'); }
+      if (st.known) approversGood++; else if (st.verified) notListed++; else unverified++;
+    }
+    if (approversGood < requiredApprovers && unverified > 0 && approversGood + notListed + unverified >= requiredApprovers) {
+      return backedOff(i.proposal.id, refuse('team_list_not_verified', `this gateway has no team member list it has verified now (none fetched, refused, or the last check is older than 15 minutes), so ${unverified} approver(s) with a verified device decision cannot be counted: ${approversGood} of ${requiredApprovers} required above-cap approvals count.`));
+    }
+    if (approversGood < requiredApprovers && notListed > 0 && approversGood + notListed >= requiredApprovers) {
+      return backedOff(i.proposal.id, refuse('approver_not_on_team_list', `${notListed} approver(s) with a verified device decision are not on the team member list this gateway has verified now, so ${approversGood} of ${requiredApprovers} required above-cap approvals count.`));
+    }
     if (approversGood < requiredApprovers) {
       // A broken chain of a signed approver is named as that, not as "missing".
       for (const d of facts.deciders) {

@@ -110,7 +110,7 @@ function listTeam(w: W, others: Array<{ did: string }>, version = 1): void {
   new TeamTrustStore(w.gw.vault).accept('g_team', {
     adminDid: w.rootDid, version, hash: `sha256:${String(version).repeat(64).slice(0, 64)}`,
     members: [{ did: w.rootDid, name: 'The admin' }, ...others.map((o, i) => ({ did: o.did, name: `Colleague ${i + 1}` }))],
-    verifiedAt: Math.floor(Date.now() / 1000),
+    verifiedAt: w.gw.clock.t,   // this rig's own clock is frozen at boot: a stamp from the real clock would lie in its future
   });
 }
 

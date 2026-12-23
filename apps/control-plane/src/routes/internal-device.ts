@@ -144,7 +144,7 @@ export function createInternalDeviceRouter(getSecret: () => string, store: Devic
       res.setHeader('Cache-Control', 'no-store');
       const { did } = (req.body ?? {}) as { did?: unknown };
       try {
-        res.json({ known: await mandates.grants.ownerKnownFresh(did as string) });
+        res.json(await mandates.grants.ownerStandingFresh(did as string));
       } catch { res.status(423).json({ error: 'unavailable', code: 'unavailable' }); }
     });
 

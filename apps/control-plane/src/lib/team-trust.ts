@@ -247,14 +247,15 @@ export function honouredTeam(store: TeamTrustStore, now: number): VerifiedTeam |
     if (w && BLOCKING_CODES.has(w.code)) return null;
     v = store.verified();
   } catch { return null; }
-  return v && now - v.verifiedAt <= TEAM_TRUST_GRACE_SECONDS ? v : null;
+  // A verification stamped in the future (the clock was set back) cannot be aged: it is treated as stale, never as young.
+  return v && v.verifiedAt <= now && now - v.verifiedAt <= TEAM_TRUST_GRACE_SECONDS ? v : null;
 }
 
 /** Is the last verification younger than the refresh time and without a warning? Then nothing needs fetching. */
 export function teamTrustFresh(store: TeamTrustStore, now: number): boolean {
   try {
     const v = store.verified();
-    return !!v && now - v.verifiedAt < TEAM_TRUST_REFRESH_SECONDS && store.warning() === null;
+    return !!v && v.verifiedAt <= now && now - v.verifiedAt < TEAM_TRUST_REFRESH_SECONDS && store.warning() === null;
   } catch { return false; }
 }
 
