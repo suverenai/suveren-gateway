@@ -382,12 +382,16 @@ describe('the phone screens (both widths use the same markup and the same tokens
     });
 
     it('UI review (DEC-88): the remove screen shows the device being removed at the top, the effect in a warning box, and the safe option above the destructive one', () => {
-      const m = rs({ step: 'confirm', target: office, after: [me], self: false });
+      const m = rs({ step: 'confirm', target: office, after: [me], self: false, lastButOne: false });
       expect(m.indexOf('data-testid="removing"')).toBeLessThan(m.indexOf('data-testid="remove-warning"'));
       expect(text(m.slice(m.indexOf('data-testid="removing"'), m.indexOf('data-testid="remove-warning"')))).toContain('Office Mac');
       expect(m.indexOf('data-testid="remove-cancel"')).toBeLessThan(m.indexOf('data-testid="remove-confirm"'));
       expect(m).toMatch(/class="btn btn-outline-strong btn-lg"[^>]*data-testid="remove-confirm">Remove Office Mac with your touch</);
-      expect(text(rs({ step: 'confirm', target: me, after: [office], self: true }))).toContain('Remove this phone with your touch');
+      expect(text(rs({ step: 'confirm', target: me, after: [office], self: true, lastButOne: false }))).toContain('Remove this phone with your touch');
+      const last = text(rs({ step: 'confirm', target: office, after: [me], self: false, lastButOne: true }));
+      expect(last).toContain('only one of your devices can confirm changes');
+      expect(last).toContain('Remove Office Mac anyway, with your touch');
+      expect(text(rs({ step: 'confirm', target: office, after: [me], self: false, lastButOne: false }))).not.toContain('anyway');
     });
 
     it('every row has Remove, this phone included (DEC-85)', () => {
@@ -397,7 +401,7 @@ describe('the phone screens (both widths use the same markup and the same tokens
     });
 
     it('a computer: what it does, its logins, the list after the change, then the touch button', () => {
-      const t = text(rs({ step: 'confirm', target: office, after: [me], self: false }));
+      const t = text(rs({ step: 'confirm', target: office, after: [me], self: false, lastButOne: false }));
       expect(t).toContain(P.removeTitle('Office Mac'));
       expect(t).toContain(P.removeComputerEffect('Office Mac'));
       expect(t).toContain(P.removeLogins('Office Mac'));
@@ -407,7 +411,7 @@ describe('the phone screens (both widths use the same markup and the same tokens
     });
 
     it('this phone: its own words, no logins line', () => {
-      const t = text(rs({ step: 'confirm', target: me, after: [office], self: true }));
+      const t = text(rs({ step: 'confirm', target: me, after: [office], self: true, lastButOne: false }));
       expect(t).toContain(P.removeSelfTitle);
       expect(t).toContain(P.removeSelfEffect);
       expect(t).not.toContain(P.removeLogins('My iPhone'));

@@ -326,6 +326,8 @@ export class TeamListChanges {
     const hand = await this.handoverOf(s, teamId);
     if (!hand || hand.you !== 'new_admin' || hand.stage !== 'named') return refuse('no_handover', 404);
     if (!head.list.members.some(m => m.did === s.stored.rootDid)) return refuse('not_a_member', 409);
+    // P1: the new admin's devices become the root of the team's trust: two that can sign, as for version 1.
+    if ((await deviceKeys()).grantingDevices(s.own).length < 2) return refuse('second_device_needed', 409);
     const hd = hand.raw.handover;
     if (!isObj(hd) || typeof hd.key_id !== 'string' || typeof hd.chain_head !== 'string' || !Number.isSafeInteger(hd.chain_seq)) return refuse('as_answer_invalid', 502);
     const next = await this.signNext(s, head, head.list.members, {

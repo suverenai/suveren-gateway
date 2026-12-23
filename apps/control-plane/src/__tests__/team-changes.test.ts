@@ -23,7 +23,7 @@ interface Rig { c: TeamListChanges; posts: Array<{ method: string; path: string;
 
 /** `own` is this gateway's person; `members` the verified list (own first: the admin when `admin` is true). */
 type Who = Record<'own' | 'maria' | 'jonas' | 'other' | 'newMaria', string>;
-async function rig(o: { admin: boolean; offers?: (w: Who) => Record<string, unknown>; signerActive?: boolean; pin?: (head: { list: MemberList; hash: string }) => { version: number; hash: string } | null; asLists?: (head: { list: MemberList; hash: string }) => MemberList[]; handover?: (head: { list: MemberList; hash: string }, w: Who) => unknown; anchor?: 'none' | 'ok' | 'invalid'; withHead?: boolean }): Promise<Rig> {
+async function rig(o: { admin: boolean; oneDevice?: boolean; offers?: (w: Who) => Record<string, unknown>; signerActive?: boolean; pin?: (head: { list: MemberList; hash: string }) => { version: number; hash: string } | null; asLists?: (head: { list: MemberList; hash: string }) => MemberList[]; handover?: (head: { list: MemberList; hash: string }, w: Who) => unknown; anchor?: 'none' | 'ok' | 'invalid'; withHead?: boolean }): Promise<Rig> {
   const dk = await deviceKeys();
   const own = await did(); const maria = await did(); const jonas = await did(); const other = await did(); const newMaria = await did();
   const adminDid = o.admin ? own : other;
@@ -47,7 +47,7 @@ async function rig(o: { admin: boolean; offers?: (w: Who) => Record<string, unkn
     active: () => true,
     teamId: (v: unknown) => v as string,
     userId: (v: unknown) => v as string,
-    session: async () => ({ credential: 'x', stored: { rootDid: own, keyId: K_ME }, own: { devices: { [K_SIGNER]: { removed_seq: o.signerActive === false ? 2 : null }, [K_ME]: { removed_seq: null } }, head: { seq: 5, hash: 'sha256:' + 'c'.repeat(64) } } }),
+    session: async () => ({ credential: 'x', stored: { rootDid: own, keyId: K_ME }, own: { devices: { [K_SIGNER]: { removed_seq: o.signerActive === false ? 2 : null, check: { type: 'platform', pub: 's' } }, [K_ME]: { removed_seq: null, check: { type: 'platform', pub: 'm' } }, ...(o.oneDevice ? {} : { [K_B]: { removed_seq: null, check: { type: 'webauthn', pub: 'b' } } }) }, head: { seq: 5, hash: 'sha256:' + 'c'.repeat(64) } } }),
     call: async (_s: unknown, m: string, p: string, b?: unknown) => asCall(m, p, b),
     signWithCheck: async (...a: unknown[]) => { out.touches++; out.auths.push(a[4]); return { sig: 'sig', check: { signature: 'chk' } }; },
     anchorState: async () => o.anchor ?? 'none',
@@ -197,6 +197,12 @@ describe('hand-over: the old admin signs last, and only what she expected', () =
     expect(post.body).toMatchObject({ new_admin_did: r.people.maria, handover: { key_id: K_ME, chain_seq: 5 } });
     expect(r.touches).toBe(0);
     await expect(r.c.handoverOffer(TEAM, r.people.own)).rejects.toMatchObject({ code: 'not_a_member' });
+  });
+  it('P1: a new admin with fewer than two devices that can sign cannot take the team over (second_device_needed); nothing is signed', async () => {
+    const r = await rig({ admin: false, oneDevice: true, signerActive: false, handover: () => ({ you: 'new_admin', handover: { key_id: K_OLD, chain_seq: 9, chain_head: 'sha256:' + 'd'.repeat(64) }, list: null, sigs: null }) });
+    await expect(r.c.handoverBuild(TEAM)).rejects.toMatchObject({ code: 'second_device_needed', status: 409 });
+    expect(r.touches).toBe(0);
+    expect(r.posts.some(p => p.method === 'POST')).toBe(false);
   });
   it('the new admin builds the list on the device the old admin named and signs it', async () => {
     const r = await rig({ admin: false, handover: () => ({ you: 'new_admin', handover: { key_id: K_OLD, chain_seq: 9, chain_head: 'sha256:' + 'd'.repeat(64) }, list: null, sigs: null }) });

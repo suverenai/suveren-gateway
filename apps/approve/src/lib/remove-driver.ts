@@ -33,7 +33,7 @@ import { errorText } from '../texts';
 
 export type RemoveState =
   | { step: 'idle' }
-  | { step: 'confirm'; target: DeviceRow; after: DeviceRow[]; self: boolean }
+  | { step: 'confirm'; target: DeviceRow; after: DeviceRow[]; self: boolean; /** After this, exactly one device that can confirm changes is left (read from this person's own verified chain). */ lastButOne: boolean }
   | { step: 'refused'; target: DeviceRow; self: boolean; error: string }
   | { step: 'checking'; target: DeviceRow; self: boolean; error?: string }
   | { step: 'sending'; target: DeviceRow; self: boolean }
@@ -47,6 +47,11 @@ export interface RemoveDeps {
   accounts: AccountStore;
   session: DeviceSession;
   now: () => number;
+}
+
+/** How many devices that can confirm changes remain once `target` is gone? */
+export function grantingLeft(state: ChainState, target: string): number {
+  return activeDevices(state).filter((d) => d.key_id !== target && d.check !== null).length;
 }
 
 /** Would the chain still hold a device that can confirm changes once `target` is gone? (3.2 rule, NO_GRANTING_DEVICE) */
@@ -86,7 +91,10 @@ export class RemoveDriver extends Driver<RemoveState> {
       this.set({ step: 'refused', target, self, error: errorText(self ? 'last_granting_self' : 'last_granting') });
       return;
     }
-    this.set({ step: 'confirm', target, after: rows.filter((r) => r.keyId !== targetKeyId), self });
+    // Only the person's own verified chain decides this, never the server: one device left that can confirm changes is a warning, not a block
+    // (a lost or stolen device must always be removable).
+    const lastButOne = activeDevices(s.chain).find((d) => d.key_id === targetKeyId)?.check != null && grantingLeft(s.chain, targetKeyId) === 1;
+    this.set({ step: 'confirm', target, after: rows.filter((r) => r.keyId !== targetKeyId), self, lastButOne });
   }
 
   cancel(): void {

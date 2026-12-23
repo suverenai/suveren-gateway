@@ -7,8 +7,8 @@
  *   1. {@link readHistory}: EVERY window of lists from version 1 to the head (the server serves 256 versions at a time), the versions
  *      contiguous from 1, ONE list per version (a second hash at any version, across windows, is a fork), and the leaves of all windows,
  *      deduplicated and bounded.
- *   2. {@link verifyAsMember}: this person's own anchor names the admin; the walk starts at the first list that admin signed and follows
- *      any hand-over the anchored admin co-signed. {@link verifyAsAdmin}: no anchor; this person's own chain is the root and EVERY list
+ *   2. {@link verifyAsMember}: this person's own anchor names the admin; the walk starts at the first list that admin signed (only with
+ *      `anchorNewer`, a newer anchor than the one the pin was accepted under, at the latest run of theirs above the pin) and follows any hand-over the anchored admin co-signed. {@link verifyAsAdmin}: no anchor; this person's own chain is the root and EVERY list
  *      from the first must be theirs; a later list of another admin is a hand-over away from them (`anchor_missing` with the hand-over).
  *   3. The walk (hap-core `verifyMemberList`, ONCE, with the real pin): each list against its predecessor with its own admin's chain. A
  *      list a later one hash-links to may have a signer removed since; the newest accepted one must be strictly valid or be the pin.
@@ -19,7 +19,7 @@
  * member is named by every list from that version up to the head (a person removed and added again is a new member). A leave that does
  * not verify (a forged one, one the leaver's chain cannot confirm, a leaver whose chain is not available) is NOT a leave: it is ignored
  * and never blocks the list. A person is then honoured exactly as long as the lists name them. Only members the head still names, and
- * at most {@link LIMITS.leaversJudged} of them, are judged; each with at most {@link LIMITS.leavesPerMember} distinct leaves.
+ * at most {@link LIMITS.leaversJudged} (every member a list can hold) of them, are judged; each with at most {@link LIMITS.leavesPerMember} distinct leaves.
  *
  * Reasons (neutral, each host words them): `missing` (no lists), `unavailable`, `invalid`, `fork`, `gap` (versions not contiguous),
  * `rollback`, `rejected` (the walk was refused at a version), `anchor_missing`, `admin_chain_invalid`.
@@ -51,10 +51,13 @@ export const LIMITS = {
   leavesPerMember: 16,
   /** Distinct leavers kept while reading (more are dropped: nobody can fill the budget of others). */
   leaversKept: 4096,
-  /** Leavers (beyond the ones the host named in `judgeFirst`) whose chain was obtained and whose leaves are judged in one run. */
-  leaversJudged: 64,
+  /**
+   * Leavers (beyond the ones the host named in `judgeFirst`) whose chain was obtained and whose leaves are judged in one run: every member
+   * a list can name (hap-core's cap is 500), so that nobody's leave is ignored behind others'.
+   */
+  leaversJudged: 512,
   /** Chains asked for in one run beyond `judgeFirst`, whether obtained or not (a host that answers null must not be asked without end). */
-  leaverChainAsks: 256,
+  leaverChainAsks: 512,
 } as const;
 
 export interface LeafEntry { leave: unknown; sig: unknown; memberDid: string }
@@ -286,9 +289,19 @@ async function conclude(env: WalkEnv, history: History, accepted: number, pin: T
  * A member's check: this person's own (already verified) anchor names `anchorAdmin`; the walk starts at the first list that admin
  * signed and follows any hand-over the anchored admin co-signed.
  */
-export async function verifyAsMember(env: WalkEnv, history: History, anchorAdmin: string, pin: TeamPin | null): Promise<Verified> {
+export async function verifyAsMember(env: WalkEnv, history: History, anchorAdmin: string, pin: TeamPin | null, opts: { anchorNewer?: boolean } = {}): Promise<Verified> {
   const { seen } = history;
-  const start = seen.findIndex((x) => x.list.admin_did === anchorAdmin);
+  // The walk starts at the FIRST list of the anchored admin: a later change of admin back to them needs the hand-over of the admin before
+  // (a former admin does not take the team back alone). One exception, and only the host can grant it: `anchorNewer` says this person's
+  // anchor is NEWER than the one the pinned list was accepted under, so this person decided again, knowingly, to trust that admin from here
+  // on. Then the walk starts at the LATEST run of that admin that begins above the pin (the lists below are carried by the hash links).
+  const runs: number[] = [];
+  for (let i = 0; i < seen.length; i++) if (seen[i].list.admin_did === anchorAdmin && (i === 0 || seen[i - 1].list.admin_did !== anchorAdmin)) runs.push(i);
+  let start = runs.length ? runs[0] : -1;
+  if (opts.anchorNewer === true && pin) {
+    const above = runs.filter((i) => seen[i].list.version > pin.version);
+    if (above.length) start = above[above.length - 1];
+  }
   if (start < 0) throw new WalkFailure('unavailable');
   const chains = await adminChainsOf(env, seen, anchorAdmin);
   const { accepted, rejected } = await walk(env, seen, start, chains, pin, null);

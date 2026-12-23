@@ -81,6 +81,18 @@ describe('this phone removes a device (stage D3, mockup C1–C5)', () => {
     expect(as.entries).toHaveLength(3);
   });
 
+  it('one device that can confirm changes left after this: a warning, read from the own chain, never a block; the button says "anyway"', async () => {
+    const { rt, office, home } = await world();
+    const d = driverOf(rt);
+    await d.start(home.keyId);   // a computer that cannot confirm: the phone and the office Mac still can
+    expect(d.get()).toMatchObject({ step: 'confirm', lastButOne: false });
+    d.cancel();
+    await d.start(office.keyId); // after this only the phone can confirm changes
+    expect(d.get()).toMatchObject({ step: 'confirm', lastButOne: true });
+    await d.confirm();           // still removable: a lost device must always be removable
+    expect(d.get()).toMatchObject({ step: 'done', label: 'Office Mac' });
+  });
+
   it('a computer without Touch ID can go: the phone still confirms changes', async () => {
     const { rt, home } = await world(false);
     const d = driverOf(rt);
