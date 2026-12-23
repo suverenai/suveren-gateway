@@ -369,8 +369,8 @@ describe('the phone screens (both widths use the same markup and the same tokens
       expect(m).toMatch(/class="btn btn-outline-strong btn-lg"[^>]*data-testid="remove-confirm">Remove Office Mac with your touch</);
       expect(text(rs({ step: 'confirm', target: me, after: [office], self: true, lastButOne: false }))).toContain('Remove this phone with your touch');
       const last = text(rs({ step: 'confirm', target: office, after: [me], self: false, lastButOne: true }));
-      expect(last).toContain('only one of your devices can confirm changes');
-      expect(last).toContain('Remove Office Mac anyway, with your touch');
+      expect(last).toContain('This leaves you one device that can confirm changes');
+      expect(last).toContain('Remove it anyway');
       expect(text(rs({ step: 'confirm', target: office, after: [me], self: false, lastButOne: false }))).not.toContain('anyway');
     });
 

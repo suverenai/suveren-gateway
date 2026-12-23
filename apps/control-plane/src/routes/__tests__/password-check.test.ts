@@ -268,7 +268,7 @@ describe('the provider: the password check key', () => {
     expect(await bad(enc(list(2, hashOf(v1), [m(1), m(2), m(3), m(4)])), 'did:key:z9', v1)).toBe('helper_failed/bad_request');   // focus is not the added one
     expect(verify).not.toHaveBeenCalled();
     // the plain ones sign, with the helper's words
-    expect((await checks.sign(key, enc(list(1, null, [m(1)])), undefined, undefined, pw)).reason).toBe('start the member list of your team');   // DRAFT words
+    expect((await checks.sign(key, enc(list(1, null, [m(1)])), undefined, undefined, pw)).reason).toBe('start the member list of your team');   // approved 2026-12-23
     expect((await checks.sign(key, enc(list(2, hashOf(v1), [m(1), m(2), m(3), m(4)])), 'did:key:z4', v1, pw)).reason).toBe(`add "Person 4" to the team, code ${code(4)}`);
     expect((await checks.sign(key, removal, undefined, v1, pw)).reason).toBe(`remove "Person 3" from the team, code ${code(3).split(' ').slice(0, 4).join(' ')}`);
     expect((await checks.sign(key, enc(list(2, hashOf(v1), [m(1), m(2), m(3)])), undefined, v1, pw)).reason).toBe('sign the team list again');

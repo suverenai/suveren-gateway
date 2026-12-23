@@ -43,7 +43,7 @@ func reasonReset(l string) string        { return "replace every device with " +
 func reasonReplaceLogin(n string) string { return "replace the login of " + quoted(n) }
 func reasonRemoveLogin(n string) string  { return "remove the login of " + quoted(n) }
 func reasonHandOver(n string) string     { return "hand the team over to " + quoted(n) }
-// DRAFT (team approval S1, owner chooses the words): version 1 of a member list, the admin alone.
+// Approved 2026-12-23 (team approval S1): version 1 of a member list, the admin alone.
 const reasonStartList = "start the member list of your team"
 func reasonAddMember(n, c string) string { return "add " + quoted(n) + " to the team, code " + c }
 func reasonGrant(p string) string        { return "grant the mandate for " + quoted(p) }

@@ -35,7 +35,7 @@ const S13_WINDOWS = liveTexts({
   changesHandoverSignOld: 'Hand over with Windows Hello', // approved 2026-12-01
   changesHandoverBuild: 'Take over with Windows Hello', // approved 2026-12-01
   listStartButton: 'Sign the team list with Windows Hello', // approved 2026-12-22
-  listStartTouchNote: 'Windows Hello asks you to confirm. Its window says: start the member list of your team.', // DRAFT: the Windows helper shows its reason as it is (reason.go reasonStartList); change together
+  listStartTouchNote: 'Windows Hello asks you to confirm. Its window says: start the member list of your team.', // approved 2026-12-23: the Windows helper shows its reason as it is (reason.go reasonStartList); change together
 });
 
 const S13_BASE = liveTexts({
@@ -256,28 +256,26 @@ const S13_BASE = liveTexts({
   joinRequestsTitle: 'Requests to join', // DRAFT
   joinRequestsNone: 'No one is asking to join.', // DRAFT
   joinOpen: 'Compare identity codes', // DRAFT: the button on a request
-  // Team approval S1 (all DRAFT, wording is the maintainer's): the admin starts the team's member list; people already in the team
+  // Team approval S1 (all approved 2026-12-23): the admin starts the team's member list; people already in the team
   // are added to it one by one after the same identity-code comparison as a new member.
   listStartTitle: 'Let colleagues approve for your AI', // approved 2026-12-22
-  listStartIntro: 'Your team has no member list yet, so a colleague cannot approve for your AI. You sign the list first, with only yourself on it. Then you add each colleague after you compare identity codes with them.',
+  listStartIntro: 'Your team has no member list yet, so no colleague can approve for your AI. Sign it first, with only you on it. Then add each colleague after you compare identity codes.',
   listStartButton: 'Sign the team list with Touch ID', // approved 2026-12-22
-  // DRAFT: macOS puts "<program> is trying to" before the helper's reason (Reason.swift startList, check-object-rules.ts); change them together.
+  // macOS puts "<program> is trying to" before the helper's reason (Reason.swift startList, check-object-rules.ts); change them together.
   listStartTouchNote: 'Your device asks for your touch. Its window says it is trying to start the member list of your team.',
   listStartPasswordNote: 'Type your unlock password to start the member list of your team.',
-  // P1 (all DRAFT, 2 or 3 wordings for the owner): the admin needs a second device that can sign before the member list is started.
-  listNeedDevice: "Before you start the member list, add a second device: your phone, or another computer. If you have only one and lose it, nobody can sign for your team any more.", // option A
-  // option B: "One more step first: add your phone or a second computer under Devices. With a single device, losing it would lock your team."
-  // option C: "Your team's list is signed by your devices. Add a second one first (your phone or another computer), so that losing one does not lock your team."
-  // DRAFT new: the member list EXISTS and only one device of the admin can sign. Options: (A) "Only one of your devices can sign for your team. If you lose it, nobody can sign for your team any more. Add a second device." (B) "Your team has a member list, but only one of your devices can sign for it. Lose that device and nobody can add or remove people. Add a second one now." (C) "One more device protects your team: with only one, losing it means nobody can sign for your team any more. Add your phone or another computer."
-  listOneDevice: 'Only one of your devices can sign for your team. If you lose it, nobody can sign for your team any more. Add a second device.', // option A
-  listNeedDeviceButton: 'Add a device', // DRAFT (options: "Open Devices", "Add my phone")
-  listErrSecondDevice: 'Add a second device first. Nothing changed.', // DRAFT
-  listStartAs: (name: string): string => `The list names you ${name}.`, // DRAFT: the name the list will carry for you, shown before you sign
-  listErrNameChanged: 'Your name changed since you looked. Look at it again. Nothing changed.', // DRAFT
+  // P1 (approved 2026-12-23, option A): the admin needs a second device that can sign before the member list is started.
+  listNeedDevice: "Before you start the member list, add a second device: your phone, or another computer. If you have only one and lose it, nobody can sign for your team any more.", // approved 2026-12-23
+  // The member list EXISTS and only one device of the admin can sign (approved 2026-12-23).
+  listOneDevice: 'Only one of your devices can sign for your team. If you lose it, nobody can sign for your team any more. Add a second device.', // approved 2026-12-23
+  listNeedDeviceButton: 'Add a device', // approved 2026-12-23
+  listErrSecondDevice: 'Add a second device first. Nothing changed.', // approved 2026-12-23
+  listStartAs: (name: string): string => `The list will name you ${name}.`, // approved 2026-12-23: the name the list will carry for you, shown before you sign
+  listErrNameChanged: 'Your name changed since you looked. Look at it again. Nothing changed.', // approved 2026-12-23
   listStartDone: 'The member list is started. Add your colleagues below, one by one.',
   listErrExists: 'The team already has a member list. Nothing changed.',
-  listErrAsTooOld: 'The server that holds your team is too old for this step. Nothing changed. Ask whoever runs it to update it.', // DRAFT
-  listErrRemoveFirst: 'Someone who left your team is still on the member list. Remove them first, then add this person. Nothing changed.', // DRAFT
+  listErrAsTooOld: 'The server that holds your team is too old for this step. Nothing changed. Ask whoever runs it to update it.', // approved 2026-12-23
+  listErrRemoveFirst: 'Someone who left your team is still on the member list. Remove them first, then add this person. Nothing changed.', // approved 2026-12-23
   listErrNotAdmin: 'Only the admin of the team can do this. Nothing changed.',
   listExistingTitle: 'Colleagues not on the list yet',
   joinExistingTitle: (member: string): string => `Add ${member} to the member list`,

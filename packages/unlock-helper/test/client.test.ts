@@ -121,7 +121,7 @@ describe('check key', () => {
       const o = anchor(DID_A);
       expect((await c.signCheck({ keyBlob: k.keyBlob, digest: sha256Hash(o), object: o })).reason).toBe('trust the admin of the team you asked to join');
     });
-    it('version 1 of a member list (the admin alone) is described as starting the list and names nobody (DRAFT words)', async () => {
+    it('version 1 of a member list (the admin alone) is described as starting the list and names nobody (approved words)', async () => {
       const c = await start();
       const k = await c.createCheckKey('user-presence');
       const o = list([members[0]]);

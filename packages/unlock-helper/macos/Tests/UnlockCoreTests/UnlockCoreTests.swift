@@ -322,7 +322,7 @@ func sha256hex(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: 
     }
 
     @Test func versionOneIsStartingTheList() {
-        // DRAFT words; the admin alone, no member named
+        // approved words; the admin alone, no member named
         func v1(_ members: [[String: Any]]) -> Data {
             let o: [String: Any] = ["typ": "suveren-team-members", "v": 1, "team_id": "t1", "version": 1, "prev": NSNull(), "admin_did": a, "members": members,
                                     "handover": NSNull(), "key_id": "k", "chain_seq": 0, "chain_head": "h", "created_at": 1, "nonce": "n"]

@@ -73,7 +73,7 @@ export function checkReasonFor(bytes: Uint8Array, focus?: string, previous?: Uin
     if (previous !== undefined) return finish(memberListChange(bytes, o, previous, focus));
     if (o.version !== 1 || o.prev !== null) return no('a member list after version 1 needs `previous`.');
     if (!Array.isArray(o.members) || o.members.length !== 1 || o.members[0]?.did !== o.admin_did) return no('version 1 lists the admin alone.');
-    // DRAFT (team approval S1, owner chooses the words): names nobody; the team's name is not in the signed object.
+    // Team approval S1, approved 2026-12-23: names nobody; the team's name is not in the signed object.
     text = 'start the member list of your team';
   } else if (o.typ === 'suveren-mandate-grant' && GRANT_FIXED.every(k => k in o) && typeof o.profile_id === 'string' && o.profile_id && (o.op === 'grant' || o.op === 'change')) {
     text = `${o.op === 'grant' ? 'grant' : 'change'} the mandate for ${quoted(o.profile_id)}`;
