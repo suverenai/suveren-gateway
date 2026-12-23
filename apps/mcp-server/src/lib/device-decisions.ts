@@ -110,15 +110,26 @@ export function signedMandateFacts(attestations: ReadonlyArray<{ blob: string }>
  * before a committed proposal runs, so that no path runs an above-cap action on a ticket alone.
  */
 export function exceedsSignedCaps(facts: Pick<SignedMandateFacts, 'aboveCapCaps' | 'deciders'>, executionContext: Record<string, unknown> | undefined, profile: AgentProfile | undefined): boolean {
-  if (!facts.aboveCapCaps) return false;
-  if (!profile || !executionContext) return facts.deciders.length > 0;
+  return readSignedCaps(facts, executionContext, profile).above;
+}
+
+/**
+ * {@link exceedsSignedCaps} with the reason it can be shared: `asCanSee` is true only when the reading is a comparison of the call's
+ * own values with per-transaction caps, which the Authority Server computes the same way (and refuses without counting anything).
+ * A cumulative cap (emails per day), a cap this gateway cannot read, or a missing local profile is the stricter reading of THIS
+ * gateway alone: the Authority Server may well see the call as within its cap and would issue, and COUNT, a ticket for an action
+ * that then goes to approval and is counted again when it runs. Such a call must not ask for a ticket.
+ */
+export function readSignedCaps(facts: Pick<SignedMandateFacts, 'aboveCapCaps' | 'deciders'>, executionContext: Record<string, unknown> | undefined, profile: AgentProfile | undefined): { above: boolean; asCanSee: boolean } {
+  if (!facts.aboveCapCaps) return { above: false, asCanSee: true };
+  if (!profile || !executionContext) return { above: facts.deciders.length > 0, asCanSee: false };
   // hap-core's capsExceeded skips a cap whose name the local profile has no per-transaction bound for; a cap that cannot be read is not a cap
   // that holds: it counts as exceeded.
   for (const name of Object.keys(facts.aboveCapCaps)) {
     const bt = profile.boundsSchema?.fields?.[name]?.boundType;
-    if (!bt || bt.kind !== 'per_transaction' || typeof (facts.aboveCapCaps as Record<string, unknown>)[name] !== 'number') return true;
+    if (!bt || bt.kind !== 'per_transaction' || typeof (facts.aboveCapCaps as Record<string, unknown>)[name] !== 'number') return { above: true, asCanSee: false };
   }
-  try { return capsExceeded(executionContext, { above_cap_caps: facts.aboveCapCaps }, profile).length > 0; } catch { return true; }
+  try { return { above: capsExceeded(executionContext, { above_cap_caps: facts.aboveCapCaps }, profile).length > 0, asCanSee: true }; } catch { return { above: true, asCanSee: false }; }
 }
 
 /** Grant-gate refusals that last: the mandate was revoked, or an older grant version was served. A within-cap call does not ask for a ticket on the cached mandate then. */
@@ -140,7 +151,7 @@ export async function directCallAboveCap(i: {
   profile?: AgentProfile;
   grantGate: GrantGate;
   env?: NodeJS.ProcessEnv;
-}): Promise<{ ok: true; aboveCap: boolean; approvers?: string[] } | { ok: false; code: string; text: string }> {
+}): Promise<{ ok: true; aboveCap: boolean; approvers?: string[]; asCanSee?: boolean } | { ok: false; code: string; text: string }> {
   if (!deviceKeysEnabled(i.env)) return { ok: true, aboveCap: false };
   let g: GrantCheck;
   try { g = await i.grantGate({ authorizationId: i.authorizationId, attestations: i.attestations }); } catch { g = { ok: false, code: 'device_state_unavailable', text: 'the grant of the mandate could not be checked.' }; }
@@ -151,8 +162,8 @@ export async function directCallAboveCap(i: {
   const read = g.ok ? i.attestations.filter(a => g.granted.some(x => x.blob === a.blob)) : i.attestations;
   const facts = signedMandateFacts(read, i.mandateId);
   if (!facts) return { ok: false, code: 'mandate_unavailable', text: 'the signed mandate this call runs under is not available, so whether it is above its cap cannot be checked.' };
-  const aboveCap = exceedsSignedCaps(facts, i.executionContext, i.profile);
-  return { ok: true, aboveCap, ...(aboveCap ? { approvers: facts.deciders } : {}) };
+  const r = readSignedCaps(facts, i.executionContext, i.profile);
+  return { ok: true, aboveCap: r.above, ...(r.above ? { approvers: facts.deciders, asCanSee: r.asCanSee } : {}) };
 }
 
 // ─── What the control plane holds ───────────────────────────────────────

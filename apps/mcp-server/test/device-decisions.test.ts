@@ -22,7 +22,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as dk from '@hap/core/device-keys';
 import { ExecutionJournal, hashToolArgs } from '../src/lib/execution-journal';
-import { executeCommitted, installCommittedExecutor } from '../src/tools/commitments';
+import { executeCommitted, installCommittedExecutor, checkPendingCommitmentsHandler } from '../src/tools/commitments';
 import { CommittedExecutor } from '../src/lib/committed-executor';
 import { computeProposalContentHash } from '../src/lib/proposal-content';
 import { SPClient, type SPProposal } from '../src/lib/sp-client';
@@ -762,11 +762,22 @@ describe('above-cap proposals: the signed approvers, as many as the mandate says
     // the Authority Server is asked first (here it would issue a ticket anyway): the gateway's own check is the last guard, nothing runs
     const text = await expectRefusedByLastGuard(w, /not on the team member list this gateway has verified now/);
     expect(text).toMatch(/1 of 2/);
+    expect(text).toMatch(/new request is needed/);
+    // The Authority Server marked the proposal executed when it issued the ticket and never reopens it: this gateway closes its own record
+    // for good, so putting the colleague back on the list does not run it (a ticket that was never used is not a licence), and a later
+    // check says approved, nothing ran, a new request is needed; never "already executed".
+    w.as.proposals.set(w.proposal.id, { ...w.as.proposals.get(w.proposal.id)!, status: 'executed' });
     resetTeamListBackoff();
     w.listed.dids!.add(b.did);
-    const r = await w.run();
-    expect(r.isError, r.text).toBeUndefined();
-    expect(w.callTool).toHaveBeenCalledOnce();
+    const again = await w.run({ ...w.proposal, status: 'committed' });
+    expect(again.isError, again.text).toBe(true);
+    expect(w.callTool).not.toHaveBeenCalled();
+    const asked = await checkPendingCommitmentsHandler(w.state)({ proposal_id: w.proposal.id });
+    const said = (asked.content[0] as { text: string }).text;
+    expect(said).toMatch(/did not run it/);
+    expect(said).toMatch(/new attempt needs a new request/);
+    expect(said).not.toMatch(/EXECUTED|and executed/);
+    expect(w.callTool).not.toHaveBeenCalled();
   });
 
   it('server first: the colleague was removed and the Authority Server refuses and closes the proposal: its sentence and the one next step reach the AI, nothing runs', async () => {
@@ -819,10 +830,6 @@ describe('above-cap proposals: the signed approvers, as many as the mandate says
     for (let k = 0; k < 3; k++) { const r = await w.run(); expect(r.isError).toBe(true); expect(r.text).toMatch(/not on the team member list/); }
     expect(asks(), 'no further question to the control plane within the minute').toBe(1);
     expect(w.callTool).not.toHaveBeenCalled();
-    resetTeamListBackoff();
-    w.listed.dids!.add(a.did);
-    const ok = await w.run();
-    expect(ok.isError, ok.text).toBeUndefined();
   });
 
   it('P4: the same DID named twice in the signed approvers counts once', async () => {

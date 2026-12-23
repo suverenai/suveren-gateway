@@ -497,12 +497,16 @@ export async function executeCommitted(
   }
 
   // The last guard (see above): the Authority Server issued a ticket although an approver is not on this gateway's verified list.
-  // Nothing runs on it. No journal row is begun for it: the `requested` row stays open, so when the list is right again (a list that
-  // was only out of date) the Authority Server replays this same ticket and the lost-response recovery below runs the proposal once.
-  // (A begun row would close the proposal for good on a ticket that was never used.)
+  // Nothing runs on it, and the proposal is CLOSED for good: the Authority Server marks it executed and never reopens it, so the journal
+  // row is begun under the ticket id and completed as failed with this text (as the ticket-verify failure below does). A later check
+  // then says approved, nothing ran, a new request is needed; never "already executed".
   if (lastGuard) {
+    if (receiptId) {
+      const guardRow = state.executionJournal.begin({ ticketId: receiptId, requestKey: proposal.id, proposalId: proposal.id, tool: proposal.tool, argsHash: hashToolArgs(toolArgs) });
+      if (guardRow.ok) state.executionJournal.complete(receiptId, 'failed', 'not_run', lastGuard.text);
+    }
     return {
-      text: `Proposal ${proposal.id}: blocked — ${lastGuard.text} The action was not executed.`,
+      text: `Proposal ${proposal.id}: blocked — ${lastGuard.text} The action was not executed. A new request is needed.`,
       isError: true,
     };
   }
@@ -884,6 +888,10 @@ function localOutcomeOfExecuted(proposal: SPProposal, state: SharedState): { tex
         // refusal fields directly.
         ? `Proposal ${proposal.id} was approved, but the Authority Server refused its ticket — nothing ran. ` +
           `Do not retry the same values; ask the person (e.g. for a higher limit).${reasonSuffix}`
+        // this gateway's own last guard refused to use a ticket the Authority Server issued: nothing ran, and it is closed
+        : entry.outcome === 'not_run'
+        ? `Proposal ${proposal.id} was approved, but this gateway did not run it — nothing ran in ${integration}. ` +
+          `A new attempt needs a new request and approval.${reasonSuffix}`
         : entry.outcome === 'refused'
         ? `Proposal ${proposal.id} was approved, but ${integration} answered with an error. Whether the action ran is unknown. ` +
           `Before asking again, check with a read in ${integration} whether it happened. A new attempt needs a new request and a new approval.${reasonSuffix}`
@@ -954,6 +962,62 @@ async function signedApprovalsNeeded(state: SharedState, p: { id: string; author
   } catch {
     return undefined;
   }
+}
+
+/**
+ * What the AI is told about a proposal that is still waiting for approval: who is outstanding, in counts (never account ids).
+ * One text for a lookup by id and for the listing with no id, so the two never differ. Reads only; it never runs anything.
+ */
+async function pendingProposalText(state: SharedState, match: SPProposal): Promise<{ content: Array<{ type: 'text'; text: string }> }> {
+  // pending — say precisely who is still outstanding.
+  const waitingOn = (match.pendingApprovers?.length ?? 0) > 0
+    ? match.pendingApprovers!.filter(u => !(u in (match.approvedBy ?? {})))
+    : match.pendingDomains.filter(d => !(d in match.committedBy));
+  const done = (match.pendingApprovers?.length ?? 0) > 0
+    ? Object.keys(match.approvedBy ?? {})
+    : Object.keys(match.committedBy);
+  // Above-cap proposals list their approvers by account id, which the AI never gets: counts only. Several colleagues must
+  // approve (the mandate's signed `above_cap_approvals`): say how many are needed and how many more, not a list that reads as
+  // "all of them". Only when the mandate is known here.
+  if ((match.pendingApprovers?.length ?? 0) > 0) {
+    const needed = await signedApprovalsNeeded(state, match);
+    const approved = done.length;
+    // Who can still decide is the Authority Server's own list (`pendingApprovers`), less those who already did. In a team the
+    // Mandate Owner never counts (the signed list may name them); outside a team they may be the one approver. Same rule as the
+    // text when the proposal is filed (tool-proxy.ts), so the two never disagree.
+    const teamAuth = state.cache?.getAllAuthorizations?.().find(a => a.authorizationId === match.authorizationId);
+    const inTeam = teamAuth ? state.cache?.isTeamGroup?.(teamAuth.groupId) === true : false;
+    const stillOpen = eligibleReviewers(waitingOn, inTeam ? [match.createdBy] : []);
+    const w = `${stillOpen.length} colleague${stillOpen.length === 1 ? '' : 's'}`;
+    const rest = Math.max(0, (needed ?? 0) - approved);
+    // Approved 2026-12-23 (owner, option B): the counts and who cannot, no account ids.
+    // never "any of 0 colleagues"
+    const more = stillOpen.length === 0
+      ? 'Nobody who may approve this is on the team\'s member list any more, so it cannot be approved. Tell the person; they decide who approves it now.' // approved 2026-12-23
+      : needed !== undefined && needed > 1
+        ? `${approved} of ${needed} approvals done. ${rest === 1 ? 'One more colleague' : `${rest} more colleagues`} must approve; any of ${w} can. The person who asked cannot.`
+        : needed === 1
+          ? `1 approval is needed; any of ${w} can give it. The person who asked cannot.`
+          : `Still waiting on ${w}`;
+    return {
+      content: [{
+        type: 'text' as const,
+        text: `Proposal ${match.id} is PENDING — awaiting approval, nothing has run.\n` +
+          `Approved by: ${approved === 0 ? 'nobody yet' : `${approved} colleague${approved === 1 ? '' : 's'}`}\n` +
+          `${more}\n` +
+          `Wait for the human to approve; do not re-submit the tool call.`,
+      }],
+    };
+  }
+  return {
+    content: [{
+      type: 'text' as const,
+      text: `Proposal ${match.id} is PENDING — awaiting approval, nothing has run.\n` +
+        `Approved by: [${done.join(', ') || 'nobody yet'}]\n` +
+        `Still waiting on: [${waitingOn.join(', ')}]\n` +
+        `Wait for the human to approve; do not re-submit the tool call.`,
+    }],
+  };
 }
 
 export function checkPendingCommitmentsHandler(
@@ -1122,55 +1186,7 @@ export function checkPendingCommitmentsHandler(
           };
         }
 
-        // pending — say precisely who is still outstanding.
-        const waitingOn = (match.pendingApprovers?.length ?? 0) > 0
-          ? match.pendingApprovers!.filter(u => !(u in (match.approvedBy ?? {})))
-          : match.pendingDomains.filter(d => !(d in match.committedBy));
-        const done = (match.pendingApprovers?.length ?? 0) > 0
-          ? Object.keys(match.approvedBy ?? {})
-          : Object.keys(match.committedBy);
-        // Above-cap proposals list their approvers by account id, which the AI never gets: counts only. Several colleagues must
-        // approve (the mandate's signed `above_cap_approvals`): say how many are needed and how many more, not a list that reads as
-        // "all of them". Only when the mandate is known here.
-        if ((match.pendingApprovers?.length ?? 0) > 0) {
-          const needed = await signedApprovalsNeeded(state, match);
-          const approved = done.length;
-          // Who can still decide is the Authority Server's own list (`pendingApprovers`), less those who already did. In a team the
-          // Mandate Owner never counts (the signed list may name them); outside a team they may be the one approver. Same rule as the
-          // text when the proposal is filed (tool-proxy.ts), so the two never disagree.
-          const teamAuth = state.cache?.getAllAuthorizations?.().find(a => a.authorizationId === match.authorizationId);
-          const inTeam = teamAuth ? state.cache?.isTeamGroup?.(teamAuth.groupId) === true : false;
-          const stillOpen = eligibleReviewers(waitingOn, inTeam ? [match.createdBy] : []);
-          const w = `${stillOpen.length} colleague${stillOpen.length === 1 ? '' : 's'}`;
-          const rest = Math.max(0, (needed ?? 0) - approved);
-          // Approved 2026-12-23 (owner, option B): the counts and who cannot, no account ids.
-          // never "any of 0 colleagues"
-          const more = stillOpen.length === 0
-            ? 'Nobody who may approve this is on the team\'s member list any more, so it cannot be approved. Tell the person; they decide who approves it now.' // approved 2026-12-23
-            : needed !== undefined && needed > 1
-              ? `${approved} of ${needed} approvals done. ${rest === 1 ? 'One more colleague' : `${rest} more colleagues`} must approve; any of ${w} can. The person who asked cannot.`
-              : needed === 1
-                ? `1 approval is needed; any of ${w} can give it. The person who asked cannot.`
-                : `Still waiting on ${w}`;
-          return {
-            content: [{
-              type: 'text' as const,
-              text: `Proposal ${match.id} is PENDING — awaiting approval, nothing has run.\n` +
-                `Approved by: ${approved === 0 ? 'nobody yet' : `${approved} colleague${approved === 1 ? '' : 's'}`}\n` +
-                `${more}\n` +
-                `Wait for the human to approve; do not re-submit the tool call.`,
-            }],
-          };
-        }
-        return {
-          content: [{
-            type: 'text' as const,
-            text: `Proposal ${match.id} is PENDING — awaiting approval, nothing has run.\n` +
-              `Approved by: [${done.join(', ') || 'nobody yet'}]\n` +
-              `Still waiting on: [${waitingOn.join(', ')}]\n` +
-              `Wait for the human to approve; do not re-submit the tool call.`,
-          }],
-        };
+        return pendingProposalText(state, match);
       }
 
       // List all committed proposals (ready for execution or already executed)
@@ -1180,14 +1196,15 @@ export function checkPendingCommitmentsHandler(
       // pending while its own request waits. Each is read from the Authority Server by id and told the same way as a lookup by id.
       const committedIds = new Set(committed.map(p => p.id));
       const waiting: string[] = [];
-      const submitted = (state.proposalSubmissions?.list?.() ?? []).slice(-20);
-      for (const sub of submitted) {
-        if (committedIds.has(sub.proposalId)) continue;
+      const submitted = [...new Set((state.proposalSubmissions?.list?.() ?? []).map(x => x.proposalId))].slice(-20);
+      for (const id of submitted) {
+        if (committedIds.has(id)) continue;
         let p: SPProposal | null = null;
-        try { p = await state.spClient.getProposalById(sub.proposalId); } catch { continue; }
+        try { p = await state.spClient.getProposalById(id); } catch { continue; }
+        // one read each; finished ones (executed, refused, rejected, expired) are skipped, and nothing here runs a proposal
         if (!p || p.status !== 'pending') continue;
-        const one = await checkPendingCommitmentsHandler(state, integrationManager)({ proposal_id: p.id });
-        const t = (one.content[0] as { text?: string } | undefined)?.text;
+        if (p.mandateEnded) continue;
+        const t = (await pendingProposalText(state, p)).content[0]?.text;
         if (t) waiting.push(t);
       }
       if (committed.length === 0) {

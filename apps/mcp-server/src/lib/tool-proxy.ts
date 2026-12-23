@@ -2365,6 +2365,11 @@ function createGatedToolHandlerInner(
           if (!above.ok) {
             return { content: [{ type: 'text', text: `Blocked: whether this call is above the cap of its mandate could not be settled here (${above.code}): ${above.text} Nothing ran.` }], isError: true };
           }
+          // Above the cap by a reading the Authority Server cannot share (a cumulative cap, a cap this gateway cannot read, no local
+          // profile): it would see the call as within its cap, issue a ticket and COUNT it, and the action would be counted a second time
+          // when it runs after approval. Nothing may be counted for an action that never ran, so no ticket is asked for: the call goes
+          // to approval at once, naming the signed approvers.
+          if (above.aboveCap && above.asCanSee === false) throw new SPReceiptError('approval required: above the cap of the signed mandate (decided on this gateway)', 409, { errors: [{ code: 'APPROVAL_REQUIRED', message: 'above the signed cap', approvers: above.approvers ?? [] }] });
           // v0.8 — One execution per ticket, rule 1: the `requested` row is
           // written BEFORE the ticket request leaves the machine, keyed on the
           // request (the idempotencyKey). A lost response leaves this row,

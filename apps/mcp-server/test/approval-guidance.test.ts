@@ -337,6 +337,22 @@ describe('a proposal waiting for several colleagues (check-pending-commitments)'
     expect(await text(mk({ filed: [] }))).toContain('No pending commitments');
   });
 
+  it('the listing reads each filed proposal once, skips finished ones, and never runs anything', async () => {
+    const byId = vi.fn().mockImplementation(async (id: string) => (id === 'b0ce75dbdcdb' ? PENDING : id === 'done' ? { ...PENDING, id: 'done', status: 'executed' } : null));
+    const state = {
+      spClient: { isUnlocked: () => true, getProposalById: byId, getCommittedProposals: vi.fn().mockResolvedValue([]) },
+      cache: { getAllAuthorizations: () => [{ authorizationId: 'authz_1', attestations: [{ blob: blob(1) }] }] },
+      proposalSubmissions: { get: () => ({ mandateId: 'mandate-1' }), list: () => ['done', 'b0ce75dbdcdb', 'b0ce75dbdcdb'].map(proposalId => ({ proposalId })) },
+      executionJournal: { begin: vi.fn(), complete: vi.fn(), requested: vi.fn() },
+    } as unknown as SharedState;
+    const text = ((await checkPendingCommitmentsHandler(state)({})).content[0] as { text: string }).text;
+    expect(text).toContain('Proposal b0ce75dbdcdb is PENDING');
+    expect(text).not.toContain('Proposal done');
+    expect(byId.mock.calls.filter(c => c[0] === 'b0ce75dbdcdb')).toHaveLength(1);
+    expect(byId.mock.calls.filter(c => c[0] === 'done')).toHaveLength(1);
+    expect((state.executionJournal as unknown as { begin: ReturnType<typeof vi.fn> }).begin).not.toHaveBeenCalled();
+  });
+
   it('nobody who can still approve is left: never "any of 0 colleagues"', async () => {
     const onlyOwner = { ...PENDING, createdBy: 'u_owner', pendingApprovers: ['u_owner'], approvedBy: {} } as SPProposal;
     const state = {

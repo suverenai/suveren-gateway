@@ -19,6 +19,7 @@ vi.mock('../src/lib/device-decisions', async (orig) => ({
 
 import { createGatedToolHandler } from '../src/lib/tool-proxy';
 import { SPReceiptError } from '../src/lib/sp-client';
+import { readSignedCaps } from '../src/lib/device-decisions';
 import type { SharedState, EnrichedAuthorization } from '../src/lib/shared-state';
 import type { CachedAuthorization } from '../src/lib/attestation-cache';
 import type { IntegrationManager, DiscoveredTool } from '../src/lib/integration-manager';
@@ -73,6 +74,16 @@ describe('the direct path: above the signed cap, an Authority Server that would 
     expect(sent.pendingApprovers).toEqual(['did:key:zColleague']);
     expect(sent.recipientUserIds.some(x => x.startsWith('did:'))).toBe(false);
     expect((r.content[0] as { text: string }).text).toMatch(/Approval required|Proposal ID: prop-above-cap/);
+  });
+
+  it('above the cap by a reading the Authority Server cannot share (cumulative cap, unreadable cap, no profile): NO ticket is asked for, so nothing is counted twice', async () => {
+    above.value = { ok: true, aboveCap: true, approvers: ['did:key:zColleague'], asCanSee: false };
+    const w = world();
+    const r = await createGatedToolHandler(TOOL, w.im, w.state)({});
+    expect(w.postReceipt).not.toHaveBeenCalled();
+    expect(w.callTool).not.toHaveBeenCalled();
+    expect(w.submitProposal).toHaveBeenCalledOnce();
+    expect((r.content[0] as { text: string }).text).toMatch(/Proposal ID: prop-above-cap/);
   });
 
   it('server first: the Authority Server refuses (its eligible approvers changed): ITS sentence reaches the AI, nothing is filed, nothing runs', async () => {
@@ -153,5 +164,21 @@ describe('the direct path: above the signed cap, an Authority Server that would 
     expect(w.postReceipt).toHaveBeenCalledOnce();
     expect(w.callTool).toHaveBeenCalledOnce();
     expect(w.submitProposal).not.toHaveBeenCalled();
+  });
+});
+
+describe('readSignedCaps: which readings the Authority Server shares', () => {
+  const profile = { boundsSchema: { fields: { amount_max: { boundType: { kind: 'per_transaction' } }, send_daily_max: { boundType: { kind: 'cumulative_count' } } } } } as never;
+  const facts = (caps: Record<string, number>) => ({ aboveCapCaps: caps, deciders: ['did:key:zB'] });
+  it('a per-transaction cap, readable: shared (the Authority Server refuses it itself, counting nothing)', () => {
+    expect(readSignedCaps(facts({ amount_max: 10 }), { amount: 20 }, profile)).toEqual({ above: true, asCanSee: true });
+  });
+  it('a cumulative cap, an unknown cap or no profile: above the cap by this gateway\'s stricter reading, not shared', () => {
+    expect(readSignedCaps(facts({ send_daily_max: 5 }), { amount: 1 }, profile)).toEqual({ above: true, asCanSee: false });
+    expect(readSignedCaps(facts({ nope: 5 }), { amount: 1 }, profile)).toEqual({ above: true, asCanSee: false });
+    expect(readSignedCaps(facts({ amount_max: 10 }), { amount: 1 }, undefined)).toEqual({ above: true, asCanSee: false });
+  });
+  it('no signed caps: not above, nothing to share', () => {
+    expect(readSignedCaps({ aboveCapCaps: undefined, deciders: [] }, {}, profile)).toEqual({ above: false, asCanSee: true });
   });
 });
