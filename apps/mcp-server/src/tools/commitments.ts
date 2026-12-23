@@ -41,7 +41,7 @@ import { notifyControlPlane } from '../lib/cp-notify';
 import { controlPlaneProposalGive } from '../lib/cp-mandate';
 import { resolveWhoLabel } from '../lib/who-label';
 import { resolveProposalToolArgs, decryptRejectionNote, computeProposalContentHash, ProposalContentError } from '../lib/proposal-content';
-import { checkDeviceDecisions, controlPlaneDevice } from '../lib/device-decisions';
+import { checkDeviceDecisions, controlPlaneDevice, signedMandateFacts } from '../lib/device-decisions';
 import { makeGrantGate } from '../lib/mandate-grants';
 import { limitText, resultLimitFor, CONNECTOR_RESULT_MAX_BYTES } from '../lib/connector-limits';
 import { getManifest } from '../lib/manifest-loader';
@@ -904,6 +904,29 @@ export async function getProposalWaiting(
   return match;
 }
 
+/**
+ * How many different approvers the mandate this proposal runs under needs: its signed `above_cap_approvals`, an integer of at least 1,
+ * from the mandate THIS gateway submitted the proposal under (its own submission record, never "the newest") and only from a mandate that
+ * stands on its owner's grant (the same gate the decision check uses). The blobs come from the attestation cache; their signature is not
+ * checked again here, so this number is used for the words only: nothing runs or is refused on it (the decision check itself counts).
+ * Undefined when any of that is not known.
+ */
+async function signedApprovalsNeeded(state: SharedState, p: { id: string; authorizationId: string }): Promise<number | undefined> {
+  try {
+    const auth = state.cache?.getAllAuthorizations?.().find(a => a.authorizationId === p.authorizationId);
+    const mandateId = state.proposalSubmissions?.get?.(p.id)?.mandateId;
+    if (!auth || !mandateId) return undefined;
+    let blobs: ReadonlyArray<{ blob: string }> = auth.attestations;
+    const g = await makeGrantGate({ sp: state.spClient, cp: controlPlaneDevice })({ authorizationId: p.authorizationId, attestations: auth.attestations });
+    if (!g.ok) return undefined;
+    if (!g.skipped) blobs = auth.attestations.filter(a => g.granted.some(x => x.blob === a.blob));
+    const n = signedMandateFacts(blobs, mandateId)?.aboveCapApprovals;
+    return typeof n === 'number' && Number.isInteger(n) && n >= 1 ? n : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function checkPendingCommitmentsHandler(
   state: SharedState,
   integrationManager?: IntegrationManager,
@@ -1077,6 +1100,30 @@ export function checkPendingCommitmentsHandler(
         const done = (match.pendingApprovers?.length ?? 0) > 0
           ? Object.keys(match.approvedBy ?? {})
           : Object.keys(match.committedBy);
+        // Above-cap proposals list their approvers by account id, which the AI never gets: counts only. Several colleagues must
+        // approve (the mandate's signed `above_cap_approvals`): say how many are needed and how many more, not a list that reads as
+        // "all of them". Only when the mandate is known here.
+        if ((match.pendingApprovers?.length ?? 0) > 0) {
+          const needed = await signedApprovalsNeeded(state, match);
+          const approved = done.length;
+          const w = `${waitingOn.length} colleague${waitingOn.length === 1 ? '' : 's'}`;
+          const rest = Math.max(0, (needed ?? 0) - approved);
+          // Approved 2026-12-23 (owner, option B): the counts and who cannot, no account ids.
+          const more = needed !== undefined && needed > 1
+            ? `${approved} of ${needed} approvals done. ${rest === 1 ? 'One more colleague' : `${rest} more colleagues`} must approve; any of ${w} can. The person who asked cannot.`
+            : needed === 1
+              ? `1 approval is needed; any of ${w} can give it. The person who asked cannot.`
+              : `Still waiting on ${w}`;
+          return {
+            content: [{
+              type: 'text' as const,
+              text: `Proposal ${match.id} is PENDING — awaiting approval, nothing has run.\n` +
+                `Approved by: ${approved === 0 ? 'nobody yet' : `${approved} colleague${approved === 1 ? '' : 's'}`}\n` +
+                `${more}\n` +
+                `Wait for the human to approve; do not re-submit the tool call.`,
+            }],
+          };
+        }
         return {
           content: [{
             type: 'text' as const,

@@ -33,7 +33,7 @@ import { loadDeviceSigningKey, loadOrGenerateKeyPair } from './e2e-key-manager';
 import { PinRefusedError, type DevicePinStore } from './device-pin-store';
 import { MandateGrantStore } from './mandate-grant-store';
 import { PhoneGiveStore } from './phone-give-store';
-import type { TeamTrustStore, TeamTrustCode, VerifiedTeam } from './team-trust-store';
+import { BLOCKING_CODES, type TeamTrustStore, type TeamTrustCode, type VerifiedTeam } from './team-trust-store';
 import { ensureTeamTrust, refreshTeamTrust, honouredTeam, teamTrustFresh, type TeamTrustEnv } from './team-trust';
 import { CheckError, passwordCheckRefusal, isPasswordCheckKey, type CheckAuth, type CheckKeyStore, type PlatformChecks } from './platform-checks';
 
@@ -927,6 +927,57 @@ export class MandateGrants {
     if (typeof did !== 'string' || !DID.test(did)) return false;
     try { if (this.d.store.read()?.rootDid === did) return true; } catch { return false; }
     return honouredTeam(this.d.teamTrust, this.now())?.members.some(m => m.did === did) === true;
+  }
+
+  /**
+   * The name the team's admin SIGNED in the verified member list for this DID, read as {@link ownerKnown} reads it (no fetch). Never a
+   * name from the Authority Server's own member records: only what this gateway verified. Undefined: no verified name.
+   */
+  verifiedName(did: string): string | undefined {
+    if (typeof did !== 'string' || !DID.test(did)) return undefined;
+    return honouredTeam(this.d.teamTrust, this.now())?.members.find(m => m.did === did)?.name;
+  }
+
+  /**
+   * Why no verified member list is in force, for the words only (no fetch): `locked` (the gateway is locked), `offline` (the Authority
+   * Server could not be reached), `blocked` (a check refused the list: rollback, fork, a chain that does not verify, "no member"),
+   * else `stale` (none verified yet, or the last one is too old).
+   */
+  listCause(): 'locked' | 'offline' | 'blocked' | 'stale' {
+    try {
+      if (!this.d.vault.isUnlocked()) return 'locked';
+      const w = this.d.teamTrust.warning();
+      if (w?.code === 'team_list_unreachable') return 'offline';
+      if (w && BLOCKING_CODES.has(w.code)) return 'blocked';
+    } catch { return 'locked'; }
+    return 'stale';
+  }
+
+  /**
+   * Can this approver's device chain be verified by the same check the give uses (`teamFields`)? Reads only: nothing is pinned.
+   * `no_device`: the Authority Server has none (approver_has_no_chain); `rollback` / `fork`: it differs from what was verified before;
+   * `invalid`: it does not verify; `unavailable`: it could not be read now.
+   */
+  async approverChain(did: string): Promise<'ok' | 'no_device' | 'rollback' | 'fork' | 'invalid' | 'unavailable'> {
+    if (typeof did !== 'string' || !DID.test(did)) return 'invalid';
+    try {
+      const s = await this.session();
+      await this.chainOf(did, s.credential, this.d.pins.get(did));
+      return 'ok';
+    } catch (e) {
+      if (e instanceof GrantRefusal) {
+        if (e.code === 'chain_unknown') return 'no_device';
+        if (e.code === 'chain_rollback') return 'rollback';
+        if (e.code === 'chain_fork') return 'fork';
+        if (e.code === 'chain_invalid' || e.code === 'head_mismatch') return 'invalid';
+      }
+      return 'unavailable';
+    }
+  }
+
+  /** Does this gateway hold a verified, honoured member list for the team right now (no fetch)? False: none, stale beyond the grace, or blocked. */
+  listVerified(): boolean {
+    try { return honouredTeam(this.d.teamTrust, this.now()) !== null; } catch { return false; }
   }
 
   /** {@link ownerKnown} after the list was brought up to date when it is older than 5 minutes (what the MCP server asks). */
