@@ -316,6 +316,26 @@ describe('a proposal waiting for several colleagues (check-pending-commitments)'
     expect(await askWith(owner, false)).toContain('any of 3 colleagues can give it.');
   });
 
+  it('asked with no id, a proposal this gateway filed that waits for a colleague is listed (not "No pending commitments")', async () => {
+    const mk = (over: Partial<{ committed: SPProposal[]; filed: string[]; status: string }> = {}) => ({
+      spClient: {
+        isUnlocked: () => true,
+        getProposalById: vi.fn().mockImplementation(async (id: string) => (id === 'b0ce75dbdcdb' ? { ...PENDING, status: over.status ?? 'pending' } : null)),
+        getCommittedProposals: vi.fn().mockResolvedValue(over.committed ?? []),
+      },
+      cache: { getAllAuthorizations: () => [{ authorizationId: 'authz_1', attestations: [{ blob: blob(1) }] }] },
+      proposalSubmissions: { get: () => ({ mandateId: 'mandate-1' }), list: () => (over.filed ?? ['b0ce75dbdcdb']).map(proposalId => ({ proposalId })) },
+    } as unknown as SharedState);
+    const text = async (st: SharedState) => ((await checkPendingCommitmentsHandler(st)({})).content[0] as { text: string }).text;
+    const t = await text(mk());
+    expect(t).toContain('Proposal b0ce75dbdcdb is PENDING');
+    expect(t).toContain('1 approval is needed; any of 2 colleagues can give it. The person who asked cannot.');
+    expect(t).not.toContain('No pending commitments');
+    // nothing waiting (decided, or never filed here): the old answer
+    expect(await text(mk({ status: 'executed' }))).toContain('No pending commitments');
+    expect(await text(mk({ filed: [] }))).toContain('No pending commitments');
+  });
+
   it('nobody who can still approve is left: never "any of 0 colleagues"', async () => {
     const onlyOwner = { ...PENDING, createdBy: 'u_owner', pendingApprovers: ['u_owner'], approvedBy: {} } as SPProposal;
     const state = {

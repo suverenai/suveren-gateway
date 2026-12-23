@@ -1175,7 +1175,25 @@ export function checkPendingCommitmentsHandler(
 
       // List all committed proposals (ready for execution or already executed)
       const committed = await state.spClient.getCommittedProposals();
+      // Proposals THIS gateway filed that still wait for someone else's approval (a colleague above a team cap, a domain owner). They are
+      // not "committed" yet, so the committed list never shows them: without this, an AI that asks with no id is told there is nothing
+      // pending while its own request waits. Each is read from the Authority Server by id and told the same way as a lookup by id.
+      const committedIds = new Set(committed.map(p => p.id));
+      const waiting: string[] = [];
+      const submitted = (state.proposalSubmissions?.list?.() ?? []).slice(-20);
+      for (const sub of submitted) {
+        if (committedIds.has(sub.proposalId)) continue;
+        let p: SPProposal | null = null;
+        try { p = await state.spClient.getProposalById(sub.proposalId); } catch { continue; }
+        if (!p || p.status !== 'pending') continue;
+        const one = await checkPendingCommitmentsHandler(state, integrationManager)({ proposal_id: p.id });
+        const t = (one.content[0] as { text?: string } | undefined)?.text;
+        if (t) waiting.push(t);
+      }
       if (committed.length === 0) {
+        if (waiting.length > 0) {
+          return { content: [{ type: 'text' as const, text: waiting.join('\n\n') }] };
+        }
         return {
           content: [{
             type: 'text' as const,
@@ -1199,7 +1217,7 @@ export function checkPendingCommitmentsHandler(
       return {
         content: [{
           type: 'text' as const,
-          text: `Proposals with commitments:\n${lines.join('\n')}`,
+          text: `Proposals with commitments:\n${lines.join('\n')}` + (waiting.length > 0 ? `\n\n${waiting.join('\n\n')}` : ''),
         }],
       };
     } catch (err) {
