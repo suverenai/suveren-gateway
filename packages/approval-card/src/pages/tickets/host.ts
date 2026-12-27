@@ -11,7 +11,7 @@
  * Two groups of members. The first group is read from the Authority Server and both hosts have it. The second group
  * (`local*`, evidence, tickets-seen) lives only in the gateway's own archive on the computer; the phone leaves it out.
  */
-import type { Proposal, ReceiptPage } from '../../types';
+import type { OutcomeResponse, Proposal, ReceiptPage } from '../../types';
 import type { AttachmentPreviewResult } from '../../lib/attachment-sealed';
 import type { ToolDisplay } from '../../lib/approval-view';
 import type {
@@ -61,6 +61,9 @@ export interface TicketsHost {
   getReceiptAttachmentPreview?(receiptId: string, sha256: string): Promise<AttachmentPreviewResult>;
   /** How each tool shows its values (connector manifests). */
   getToolDisplay?(): Promise<Record<string, ToolDisplay>>;
+  /** What this computer's execution journal says happened to the proposal behind a ticket (a ticket is issued before anything runs;
+   *  the gateway may then not run it, or the system may refuse it). Absent = no such box. */
+  getProposalOutcome?(proposalId: string): Promise<OutcomeResponse>;
   /** What the approver saw (the snapshot this computer kept). */
   getShownSnapshot?(proposalId: string): Promise<ShownSnapshotResponse>;
 }

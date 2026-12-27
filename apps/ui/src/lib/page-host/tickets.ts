@@ -47,6 +47,7 @@ export const gatewayTickets: TicketsHost = {
   getReceiptAttachmentPreview: (id, sha256) => spClient.getReceiptAttachmentPreview(id, sha256),
   getToolDisplay: () => spClient.getToolDisplay(),
   getShownSnapshot: shownSnapshotOrPhone,
+  getProposalOutcome: (id) => spClient.getProposalOutcome(id),
 };
 
 /**
