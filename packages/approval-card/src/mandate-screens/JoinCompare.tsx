@@ -103,7 +103,7 @@ export function JoinCompare({ role, facts, state, typed, onType, onCheck, onSign
           )}
           {state.phase === 'error' && <p role="alert" data-testid="join-error" className="msg-error">{state.text}</p>}
           <button type="button" data-testid="join-sign" className="btn btn-primary btn-full" onClick={onSign} disabled={busy || !canAdd}>
-            {state.phase === 'touch' ? (byPassword ? S13.joinBusyPassword : S13.giveBusy) : admin ? S13.joinAddButton(other) : S13.joinMemberTrust(other)}
+            {state.phase === 'touch' ? (byPassword ? S13.joinBusyPassword : S13.giveBusy) : admin ? (byPassword ? S13.joinAddPasswordButton(other) : S13.joinAddButton(other)) : S13.joinMemberTrust(other)}
           </button>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>{admin ? (byPassword ? S13.joinAdminPasswordNote(other) : S13.joinAdminTouchNote(other)) : byPassword ? S13.joinMemberPasswordNote : S13.joinMemberTouchNote}</p>
         </div>

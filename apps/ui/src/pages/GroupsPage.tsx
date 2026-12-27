@@ -12,18 +12,12 @@ import { joinErrorText } from '@suveren/approval-card/mandate-screens';
 import { TEAM_ONLY_NO_TEAM, groupsView, hasPersonalWorkspace, offerLeave } from '../lib/team-only';
 import { EarlierRulesNotice } from '../components/EarlierRulesNotice';
 import { GROW_TEXT } from '../lib/grow-texts';
+import { teamMembersOf, type TeamMemberRow } from '../lib/team-members';
 
 interface GroupDetail {
   id: string;
   name: string;
-  members: Array<{
-    id: string;
-    name: string;
-    email: string;
-    domains: string[];
-    role: string;
-    isAdmin: boolean;
-  }>;
+  members: TeamMemberRow[];
 }
 
 /**
@@ -39,6 +33,8 @@ export function GroupsPage() {
   const accordion = useFoldAccordion<HTMLElement>();
   const deviceChain = useDeviceChain();
   const [groupDetail, setGroupDetail] = useState<GroupDetail | null>(null);
+  // Read the members again after an add or a removal on this page: the box shows the server's answer, never a stale one.
+  const [membersRound, setMembersRound] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -80,28 +76,11 @@ export function GroupsPage() {
       .then(raw => {
         // The admin sees the team's invite code here too (the same value as on the Authority Server's dashboard).
         setInviteCode(teamInviteCodeOf(raw));
-        // SP returns { group, members, isAdmin } — normalize it
-        const g = (raw as { group?: { id: string; name: string; createdBy?: string } }).group
-          ?? (raw as unknown as { id: string; name: string; createdBy?: string });
-        const rawMembers = (raw as { members?: Array<Record<string, unknown>> }).members ?? [];
-        const isAdminFromSP = (raw as { isAdmin?: boolean }).isAdmin ?? false;
-        const members = rawMembers.map(m => {
-          const userId = (m.userId as string) || (m.id as string) || '';
-          // The admin is the one who created the team, whoever is looking (a member's page names its admin too).
-          const role = userId === g.createdBy ? 'admin' : (m.role as string) || (isAdminFromSP && userId === g.createdBy ? 'admin' : 'member');
-          return {
-            id: userId,
-            name: (m.name as string) || userId.slice(0, 8) || 'Member',
-            email: (m.email as string) || '',
-            domains: (m.domains as string[]) || [],
-            role,
-            isAdmin: role === 'admin' || userId === g.createdBy,
-          };
-        });
-        setGroupDetail({ id: g.id, name: g.name, members });
+        // Only active memberships: a removed or departed colleague is not shown (lib/team-members.ts).
+        setGroupDetail(teamMembersOf(raw));
       })
       .catch(() => { setGroupDetail(null); setInviteCode(null); });
-  }, [activeTeam?.id]);
+  }, [activeTeam?.id, membersRound]);
 
   // Sole admin: cannot leave until admin is transferred (or team is deleted)
   // on the SP dashboard. We keep this gate in the gateway so users who land
@@ -207,7 +186,7 @@ export function GroupsPage() {
 
           {/* DEC-73: the admin of a team with device keys compares identity codes with each person who asks to join, then adds them with Touch ID. */}
           {deviceChain && activeTeam.isAdmin === true && (
-            <JoinRequestsHost teamId={activeTeam.id} teamName={activeTeam.name} onAdded={() => { void refreshGroups(); }} />
+            <JoinRequestsHost teamId={activeTeam.id} teamName={activeTeam.name} onAdded={() => { void refreshGroups(); setMembersRound(n => n + 1); }} />
           )}
 
           {/* Team approval S1: a member the admin's member list does not name yet compares codes with the admin and is added. */}
@@ -217,7 +196,7 @@ export function GroupsPage() {
 
           {/* DEC-73 step 5: someone left, a new identity, a signer device gone, a hand-over. Every touch builds on the list this gateway verified. */}
           {deviceChain && (
-            <TeamChangesHost teamId={activeTeam.id} teamName={activeTeam.name} onChanged={() => { void refreshGroups(); }} />
+            <TeamChangesHost teamId={activeTeam.id} teamName={activeTeam.name} onChanged={() => { void refreshGroups(); setMembersRound(n => n + 1); }} />
           )}
 
           {offerLeave(hasPersonal) && (
