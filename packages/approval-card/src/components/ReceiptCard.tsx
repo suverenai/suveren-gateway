@@ -72,6 +72,8 @@ interface Props {
   quiet?: boolean;
 }
 
+const noRound = (): number => 0;
+
 export function ReceiptCard({
   receipt,
   manifests,
@@ -116,7 +118,8 @@ export function ReceiptCard({
   const shortId = shortTicketId(receipt.id);
   // A ticket is issued before anything runs: what this computer's journal says happened to it (not run, refused, changed) is
   // shown on the card itself, open or closed. The phone has no journal: nothing is read there.
-  const local = useProposalOutcome(receipt.proposalId, ticketsHost().getProposalOutcome);
+  const useRound = ticketsHost().useOutcomeRound ?? noRound;   // the same member on every render of a host: a stable hook order
+  const local = useProposalOutcome(receipt.proposalId, ticketsHost().getProposalOutcome, useRound());
 
   return (
     <div
@@ -174,7 +177,7 @@ export function ReceiptCard({
               this gateway (open, no tile), then Result as a fold (UI spec §14, §18.3). */}
           {detailsOnComputer
             ? <p className="ob-quiet" data-testid="ticket-details-on-computer">{TICKET_TEXTS.detailsOnComputer}</p>
-            : !ranNothing(local) && <TicketWhatWasDone receipt={receipt} manifests={manifests} />}
+            : local.state !== 'loading' && !ranNothing(local) && <TicketWhatWasDone receipt={receipt} manifests={manifests} />}
 
           {/* AU10 §8.4 — "What you saw": only meaningful for a ticket that ran
               via a committed (review-mode) proposal. */}

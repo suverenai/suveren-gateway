@@ -7,6 +7,7 @@ import type { TicketsHost } from '@suveren/approval-card/pages-host/tickets/host
 import { spClient } from '../sp-client';
 import { deviceClient } from '../device-client';
 import { useAuth } from '../../contexts/AuthContext';
+import { useOutcomeRound } from '../use-outcome-round';
 
 function useGatewayViewer() {
   const { activeTeam, groupId, domain } = useAuth();
@@ -48,6 +49,7 @@ export const gatewayTickets: TicketsHost = {
   getToolDisplay: () => spClient.getToolDisplay(),
   getShownSnapshot: shownSnapshotOrPhone,
   getProposalOutcome: (id) => spClient.getProposalOutcome(id),
+  useOutcomeRound,
 };
 
 /**

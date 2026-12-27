@@ -64,6 +64,8 @@ export interface TicketsHost {
   /** What this computer's execution journal says happened to the proposal behind a ticket (a ticket is issued before anything runs;
    *  the gateway may then not run it, or the system may refuse it). Absent = no such box. */
   getProposalOutcome?(proposalId: string): Promise<OutcomeResponse>;
+  /** A hook: a number that moves when the journal may have changed (read the outcome again). Absent = read once. */
+  useOutcomeRound?(): number;
   /** What the approver saw (the snapshot this computer kept). */
   getShownSnapshot?(proposalId: string): Promise<ShownSnapshotResponse>;
 }

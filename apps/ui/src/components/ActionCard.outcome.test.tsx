@@ -22,6 +22,8 @@ vi.mock('../lib/sp-client', () => ({
     },
   },
 }));
+const round = vi.hoisted(() => ({ value: 0 }));
+vi.mock('../lib/use-outcome-round', () => ({ useOutcomeRound: () => round.value }));
 vi.mock('./TicketWhatWasDone', () => ({ TicketWhatWasDone: () => <div data-testid="what-was-sent">What was sent</div> }));
 vi.mock('./TicketWhatYouSaw', () => ({ TicketWhatYouSaw: () => null }));
 vi.mock('./ProfileRail', () => ({ ProfileRail: () => null }));
@@ -51,7 +53,7 @@ const proposalItem = (p: Partial<Proposal>): ThreadItem => {
 };
 const notRun: OutcomeResponse = { state: 'failed', outcome: 'not_run' };
 
-beforeEach(() => { outcomes.byId = {}; outcomes.asked = []; });
+beforeEach(() => { outcomes.byId = {}; outcomes.asked = []; round.value = 0; });
 afterEach(cleanup);
 
 describe('All view: a ticket whose proposal this gateway did not run', () => {
@@ -100,5 +102,39 @@ describe('All view: the proposal itself', () => {
     render(<ActionCard item={proposalItem({})} manifests={[{ id: 'erp', name: 'ERP' } as never]} />);
     expect(await screen.findByText('Refused by ERP')).toBeTruthy();
     expect(screen.queryByTestId('status-badge')).toBeNull();
+  });
+});
+
+describe('the card follows the journal', () => {
+  it('started and not finished (intent): no "Executed" yet', async () => {
+    outcomes.byId['26c99203394f'] = { state: 'intent', at: 1 };
+    render(<ActionCard item={ticketItem(receipt())} manifests={[]} />);
+    await waitFor(() => expect(outcomes.asked).toEqual(['26c99203394f']));
+    await new Promise(r => setTimeout(r, 10));
+    expect(screen.queryByTestId('status-badge')).toBeNull();
+  });
+
+  it('a card shown before the guard refused reads the journal again when the gateway says so', async () => {
+    outcomes.byId['26c99203394f'] = { state: 'none' };
+    const { rerender } = render(<ActionCard item={ticketItem(receipt())} manifests={[]} />);
+    await waitFor(() => expect(screen.getByTestId('status-badge').textContent).toBe('Executed'));
+    outcomes.byId['26c99203394f'] = notRun;
+    round.value = 1;   // the execution-failed event
+    rerender(<ActionCard item={ticketItem(receipt())} manifests={[]} />);
+    expect(await screen.findByText('Not run')).toBeTruthy();
+    expect(screen.queryByTestId('status-badge')).toBeNull();
+    expect(outcomes.asked).toEqual(['26c99203394f', '26c99203394f']);
+  });
+
+  it('"What was sent" waits for the journal', async () => {
+    let answer: (o: OutcomeResponse) => void = () => undefined;
+    outcomes.byId['26c99203394f'] = undefined;
+    const pending = new Promise<OutcomeResponse>(r => { answer = r; });
+    outcomes.byId['26c99203394f'] = { then: (f: (o: OutcomeResponse) => unknown, g: (e: unknown) => unknown) => pending.then(f, g) };
+    render(<ActionCard item={ticketItem(receipt())} manifests={[]} />);
+    expect(screen.queryByTestId('what-was-sent')).toBeNull();
+    answer(notRun);
+    expect(await screen.findByText('Not run')).toBeTruthy();
+    expect(screen.queryByTestId('what-was-sent')).toBeNull();
   });
 });

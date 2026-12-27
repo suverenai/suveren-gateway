@@ -5,7 +5,8 @@ import { ProposalArgs, NotSealedArgs } from '@suveren/approval-card/components/P
 import { ProfileRail } from './ProfileRail';
 import { RefusalResult } from '@suveren/approval-card/components/RefusalResult';
 import { OutcomeBox } from '@suveren/approval-card/components/OutcomeBox';
-import { useProposalOutcome, outcomeFailed, ranNothing } from '@suveren/approval-card/lib/use-proposal-outcome';
+import { useProposalOutcome, executedNotYetTrue, ranNothing } from '@suveren/approval-card/lib/use-proposal-outcome';
+import { useOutcomeRound } from '../lib/use-outcome-round';
 import { spClient } from '../lib/sp-client';
 import { ApprovalCard } from '@suveren/approval-card/components/ApprovalCard';
 import { useAuth } from '../contexts/AuthContext';
@@ -229,8 +230,8 @@ function RecordCard({ item, proposalLinks, toolDisplay, manifests, currentUserId
   // gateway's execution journal holds what really happened; it is read for an executed proposal AND for a ticket that came from a
   // proposal (the "All" view may list only the ticket). Until it is read, "Executed" is not claimed.
   const outcomeFor = isProposal ? (item.proposal.status === 'executed' ? item.proposal.id : null) : (item.receipt.proposalId ?? null);
-  const local = useProposalOutcome(outcomeFor, readOutcome);
-  const hideExecuted = status === 'executed' && (local.state === 'loading' || outcomeFailed(local));
+  const local = useProposalOutcome(outcomeFor, readOutcome, useOutcomeRound());
+  const hideExecuted = status === 'executed' && executedNotYetTrue(local);
 
   // Links the reviewer can open. This is the card review mode actually uses —
   // ApproverProposalCard is only for above-cap approvals — so a link wired only
@@ -354,7 +355,7 @@ function RecordCard({ item, proposalLinks, toolDisplay, manifests, currentUserId
                committed (review-mode) proposal. */
             <>
               {/* Not run: nothing was sent, so there is no "What was sent" to show (it would point to "the gateway that ran it"). */}
-              {!ranNothing(local) && <TicketWhatWasDone receipt={item.receipt} manifests={manifests} />}
+              {local.state !== 'loading' && !ranNothing(local) && <TicketWhatWasDone receipt={item.receipt} manifests={manifests} />}
               {item.receipt.proposalId && (
                 <TicketWhatYouSaw
                   proposalId={item.receipt.proposalId}

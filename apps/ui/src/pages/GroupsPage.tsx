@@ -72,14 +72,17 @@ export function GroupsPage() {
 
   useEffect(() => {
     if (!activeTeam) { setGroupDetail(null); setInviteCode(null); return; }
+    let live = true;   // an older answer that lands after a newer read is dropped
     spClient.getGroupById(activeTeam.id)
       .then(raw => {
+        if (!live) return;
         // The admin sees the team's invite code here too (the same value as on the Authority Server's dashboard).
         setInviteCode(teamInviteCodeOf(raw));
         // Only active memberships: a removed or departed colleague is not shown (lib/team-members.ts).
         setGroupDetail(teamMembersOf(raw));
       })
-      .catch(() => { setGroupDetail(null); setInviteCode(null); });
+      .catch(() => { if (live) { setGroupDetail(null); setInviteCode(null); } });
+    return () => { live = false; };
   }, [activeTeam?.id, membersRound]);
 
   // Sole admin: cannot leave until admin is transferred (or team is deleted)
