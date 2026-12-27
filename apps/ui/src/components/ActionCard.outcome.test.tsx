@@ -106,11 +106,25 @@ describe('All view: the proposal itself', () => {
 });
 
 describe('the card follows the journal', () => {
-  it('started and not finished (intent): no "Executed" yet', async () => {
+  it('started and not finished (intent), then done: "Executed" stays (a success sends no event of its own)', async () => {
     outcomes.byId['26c99203394f'] = { state: 'intent', at: 1 };
-    render(<ActionCard item={ticketItem(receipt())} manifests={[]} />);
-    await waitFor(() => expect(outcomes.asked).toEqual(['26c99203394f']));
-    await new Promise(r => setTimeout(r, 10));
+    const { rerender } = render(<ActionCard item={ticketItem(receipt())} manifests={[]} />);
+    await waitFor(() => expect(screen.getByTestId('status-badge').textContent).toBe('Executed'));
+    outcomes.byId['26c99203394f'] = { state: 'done', at: 2 };
+    round.value = 1;
+    rerender(<ActionCard item={ticketItem(receipt())} manifests={[]} />);
+    await waitFor(() => expect(outcomes.asked.length).toBe(2));
+    expect(screen.getByTestId('status-badge').textContent).toBe('Executed');
+  });
+
+  it('started, then not run: the execution-failed event turns it into "Not run"', async () => {
+    outcomes.byId['26c99203394f'] = { state: 'intent', at: 1 };
+    const { rerender } = render(<ActionCard item={ticketItem(receipt())} manifests={[]} />);
+    await waitFor(() => expect(screen.getByTestId('status-badge').textContent).toBe('Executed'));
+    outcomes.byId['26c99203394f'] = notRun;
+    round.value = 1;
+    rerender(<ActionCard item={ticketItem(receipt())} manifests={[]} />);
+    expect(await screen.findByText('Not run')).toBeTruthy();
     expect(screen.queryByTestId('status-badge')).toBeNull();
   });
 

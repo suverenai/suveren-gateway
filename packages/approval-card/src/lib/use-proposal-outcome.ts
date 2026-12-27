@@ -42,10 +42,13 @@ export function useProposalOutcome(
   return result.read;
 }
 
-/** Until the journal has answered for an executed action, "Executed" is not claimed: still reading, started and not finished
- *  (`intent`), or failed. */
+/**
+ * "Executed" is not claimed while the journal is being read the first time, nor against a failed outcome. A started run (`intent`)
+ * keeps the server's word: its end sends no event of its own when it succeeds, so hiding the badge then would leave a run that worked
+ * without one; when it fails, `execution-failed` makes the card read again.
+ */
 export function executedNotYetTrue(o: ProposalOutcomeRead): boolean {
-  return o.state === 'loading' || (o.state === 'read' && (o.outcome.state === 'intent' || o.outcome.state === 'failed'));
+  return o.state === 'loading' || (o.state === 'read' && o.outcome.state === 'failed');
 }
 
 /** True when the journal says the gateway ran nothing on the ticket: then nothing was sent either. */
