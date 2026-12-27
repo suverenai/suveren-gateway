@@ -218,6 +218,8 @@ const S13_BASE = liveTexts({
   joinAnchorInvalid: (member: string): string => `What ${member} signed does not match their devices. Do not add them. Ask them to try again.`,
   /** DRAFT: the admin's button (design: "Add Maria"); the touch follows. */
   joinAddButton: (member: string): string => `Add ${member} with Touch ID`,
+  /** The same button on a computer that signs with the unlock password (no Touch ID, no Windows Hello). */
+  joinAddPasswordButton: (member: string): string => `Add "${member}" with your unlock password`, // approved 2026-12-27
   /** DRAFT: names what the system window will say, as step 13 screen 1 does (212). */
   joinAdminPasswordNote: (member: string): string => `Type your unlock password to add ${member}. Check the code first.`, // approved 2026-11-30 (password computers)
   joinAdminTouchNote: (member: string): string => `Your device asks for your touch. It says you add ${member} and shows the code.`,
@@ -301,6 +303,8 @@ const S13_BASE = liveTexts({
   changesRemovedIntro: (name: string): string => `${name} was removed from the team. Your members still trust them until you sign a new list.`,
   changesGoneIntro: (name: string): string => `${name} is no longer in the team. Your members still trust them until you sign a new list.`,
   changesRemoveButton: (name: string): string => `Remove ${name} with Touch ID`,
+  /** The same button on a computer that signs with the unlock password (no Touch ID, no Windows Hello). */
+  changesRemovePasswordButton: (name: string): string => `Remove "${name}" with your unlock password`, // approved 2026-12-27
   changesRemoveDone: (name: string): string => `${name} is removed. Your members no longer trust them.`,
   // Team approval S2: the admin removes someone who is still in the team, and a member leaves by themselves. All approved (owner, 2026-12-23).
   changesRemoveTitle: 'Remove a colleague', // approved (owner, 2026-12-23)

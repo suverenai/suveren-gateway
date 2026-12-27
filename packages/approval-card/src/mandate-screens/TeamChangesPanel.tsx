@@ -39,6 +39,8 @@ export interface TeamChangesPanelProps {
   /** Per person: the wrong-code sentence, when the last check did not match. */
   wrong: Record<string, string>;
   actions: TeamChangesActions;
+  /** This computer signs with the unlock password typed (no Touch ID, no Windows Hello): the buttons say so. */
+  byPassword?: boolean;
 }
 
 /** The last characters of an identity, enough to tell two of them apart on the screen. */
@@ -80,6 +82,8 @@ function ReplaceRow({ o, p }: { o: ReplaceOfferView; p: TeamChangesPanelProps })
   );
 }
 
+const removeButton = (p: TeamChangesPanelProps, name: string): string => (p.byPassword ? S13.changesRemovePasswordButton(name) : S13.changesRemoveButton(name));
+
 export function TeamChangesPanel(p: TeamChangesPanelProps) {
   const c = p.changes;
   const a = p.actions;
@@ -111,7 +115,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
       {c.remove.map(o => (
         <div key={o.did} className="card" data-testid="changes-remove">
           <p>{removeIntro(o)}</p>
-          <button type="button" data-testid="changes-remove-button" className="btn btn-primary btn-full" disabled={p.busy} onClick={() => a.remove(o.did)}>{p.busy ? S13.giveBusy : S13.changesRemoveButton(o.name)}</button>
+          <button type="button" data-testid="changes-remove-button" className="btn btn-primary btn-full" disabled={p.busy} onClick={() => a.remove(o.did)}>{p.busy ? S13.giveBusy : removeButton(p, o.name)}</button>
         </div>
       ))}
       {c.replace.map(o => <ReplaceRow key={o.userId} o={o} p={p} />)}
@@ -125,7 +129,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
             {c.candidates.map(m => <option key={m.did} value={m.did}>{m.name}</option>)}
           </select>
           <button type="button" data-testid="changes-remove-member-button" className="btn btn-primary btn-full" disabled={p.busy || !p.removeChosen} onClick={() => a.remove(p.removeChosen!)}>
-            {p.busy ? S13.giveBusy : S13.changesRemoveButton(c.candidates.find(m => m.did === p.removeChosen)?.name ?? '')}
+            {p.busy ? S13.giveBusy : removeButton(p, c.candidates.find(m => m.did === p.removeChosen)?.name ?? '')}
           </button>
         </div>
       )}

@@ -12,6 +12,16 @@ import { JoinMemberHost } from './JoinHosts';
 const POLL_MS = 10_000;
 
 /**
+ * Whether the panel shows a step that signs the team list (and so needs the unlock password on a computer without Touch ID). Without
+ * one the password field would stand alone on the page with no button of its own (seen on Windows before the list was started: the
+ * gateway answers `member` with nothing to do, the panel renders nothing, the field stayed).
+ */
+export function changesSign(c: TeamChangesView): boolean {
+  if (c.role === 'member') return !c.adminChanged && c.handover?.stage === 'named';
+  return c.remove.length > 0 || c.replace.some(o => o.compared) || c.candidates.length > 0 || c.resign || c.handover?.stage === 'signed';
+}
+
+/**
  * Changes to the team's member list after the join (DEC-73 step 5), on the Team page. Everything shown is what the gateway answered
  * (a reload asks again); the host owns only what is typed and whether a touch is open. The gateway builds and signs every list from the
  * list it verified itself: nothing here decides what is signed. Wording: the maintainer's (all texts are DRAFT in the texts module).
@@ -73,10 +83,10 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
   }
   return (
     <>
-    {byPassword && !hello.hello && <PasswordField id="team-changes-password" value={pw.value} onChange={pw.set} hint={PW.teamHint} disabled={busy} />}
-    {byPassword && <HelloSwitch choice={hello} disabled={busy} />}
+    {byPassword && changesSign(changes) && !hello.hello && <PasswordField id="team-changes-password" value={pw.value} onChange={pw.set} hint={PW.teamHint} disabled={busy} />}
+    {byPassword && changesSign(changes) && <HelloSwitch choice={hello} disabled={busy} />}
     <TeamChangesPanel
-      changes={changes} busy={busy} typed={typed} chosen={chosen} removeChosen={removeChosen} result={result} wrong={wrong}
+      changes={changes} busy={busy} byPassword={byPassword && !hello.hello} typed={typed} chosen={chosen} removeChosen={removeChosen} result={result} wrong={wrong}
       actions={{
         remove: did => { const n = nameOf(did); void run(p => api.remove(teamId, did, p), S13.changesRemoveDone(n), n).then(() => setRemoveChosen('')); },
         removeChoose: setRemoveChosen,

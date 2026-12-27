@@ -4,7 +4,10 @@ import { formatTimeLeft } from '../lib/time-left';
 import { ProposalArgs, NotSealedArgs } from '@suveren/approval-card/components/ProposalArgs';
 import { ProfileRail } from './ProfileRail';
 import { RefusalResult } from '@suveren/approval-card/components/RefusalResult';
-import { OutcomeBox } from './OutcomeBox';
+import { OutcomeBox } from '@suveren/approval-card/components/OutcomeBox';
+import { useProposalOutcome, executedNotYetTrue, ranNothing } from '@suveren/approval-card/lib/use-proposal-outcome';
+import { useOutcomeRound } from '../lib/use-outcome-round';
+import { spClient } from '../lib/sp-client';
 import { ApprovalCard } from '@suveren/approval-card/components/ApprovalCard';
 import { useAuth } from '../contexts/AuthContext';
 import { decideInQueue } from '../lib/approval-decision';
@@ -160,6 +163,8 @@ export function ReviewApprovalCard({ proposal, manifests, toolDisplay, proposalL
   );
 }
 
+const readOutcome = (id: string) => spClient.getProposalOutcome(id);
+
 /** Anything in the thread: a waiting proposal is the approval card, the rest are records. */
 export function ActionCard(props: Props) {
   const { item } = props;
@@ -220,6 +225,14 @@ function RecordCard({ item, proposalLinks, toolDisplay, manifests, currentUserId
   const executionContext = isProposal ? item.proposal.executionContext : item.receipt.executionContext;
   const cumulative = !isProposal ? item.receipt.cumulativeState : null;
 
+  // AU4/AU5 and the last guard: the Authority Server says "executed" (and a ticket exists) as soon as it issued the ticket, also
+  // when the connector refused the call, the record changed underneath it, or this gateway did not run it (`not_run`). This
+  // gateway's execution journal holds what really happened; it is read for an executed proposal AND for a ticket that came from a
+  // proposal (the "All" view may list only the ticket). Until it is read, "Executed" is not claimed.
+  const outcomeFor = isProposal ? (item.proposal.status === 'executed' ? item.proposal.id : null) : (item.receipt.proposalId ?? null);
+  const local = useProposalOutcome(outcomeFor, readOutcome, useOutcomeRound());
+  const hideExecuted = status === 'executed' && executedNotYetTrue(local);
+
   // Links the reviewer can open. This is the card review mode actually uses —
   // ApproverProposalCard is only for above-cap approvals — so a link wired only
   // there never reaches the person deciding.
@@ -255,12 +268,14 @@ function RecordCard({ item, proposalLinks, toolDisplay, manifests, currentUserId
               </span>
             );
           })()}
-          <span
-            data-testid={outcome || refused ? 'outcome-kind' : undefined}
-            className={`status-badge ${outcome ? OUTCOME_CLASS[outcome.kind] : refused ? OUTCOME_CLASS.REFUSED : STATUS_CLASS[status]}`}
-          >
-            {outcome ? outcome.kind : refused ? refused.kind : STATUS_LABEL[status]}
-          </span>
+          {!hideExecuted && (
+            <span
+              data-testid={outcome || refused ? 'outcome-kind' : 'status-badge'}
+              className={`status-badge ${outcome ? OUTCOME_CLASS[outcome.kind] : refused ? OUTCOME_CLASS.REFUSED : STATUS_CLASS[status]}`}
+            >
+              {outcome ? outcome.kind : refused ? refused.kind : STATUS_LABEL[status]}
+            </span>
+          )}
           <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>
             {formatTimestamp(item.sortTimestamp)}
           </span>
@@ -268,13 +283,8 @@ function RecordCard({ item, proposalLinks, toolDisplay, manifests, currentUserId
       </div>
       )}
 
-      {/* AU4/AU5: the AS marks a proposal "executed" once the ticket is
-          issued, even when the connector then refused the call or the
-          record changed underneath it. Reads the local execution journal —
-          renders nothing when there is nothing beyond the AS's own status. */}
-      {isProposal && item.proposal.status === 'executed' && (
-        <OutcomeBox proposalId={item.proposal.id} systemName={systemName} />
-      )}
+      {/* AU4/AU5: what the journal says beyond the AS's own status (see `local` above); nothing otherwise. */}
+      <OutcomeBox read={local} systemName={systemName} />
 
       {/* RJ2 — the after-state: what the person decided, by whom, and (for
           "Change needed") the note the AI will read. Read straight off the
@@ -344,7 +354,8 @@ function RecordCard({ item, proposalLinks, toolDisplay, manifests, currentUserId
                "What you saw" follows, only for a receipt that ran via a
                committed (review-mode) proposal. */
             <>
-              <TicketWhatWasDone receipt={item.receipt} manifests={manifests} />
+              {/* Not run: nothing was sent, so there is no "What was sent" to show (it would point to "the gateway that ran it"). */}
+              {local.state !== 'loading' && !ranNothing(local) && <TicketWhatWasDone receipt={item.receipt} manifests={manifests} />}
               {item.receipt.proposalId && (
                 <TicketWhatYouSaw
                   proposalId={item.receipt.proposalId}

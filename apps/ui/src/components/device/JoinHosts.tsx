@@ -201,6 +201,13 @@ function AdminRequestRow({ teamId, teamName, yourCode, request, api, onChanged, 
   );
 }
 
+export interface AddedResult { name: string; existing: boolean }
+
+/** The admin's result line after an add: a colleague already in the team gets the member-list sentence, a new member the join one (as JoinCompare). */
+export function addedText(r: AddedResult): string {
+  return r.existing ? S13.joinExistingDone(r.name) : S13.joinAdminDone(r.name);
+}
+
 /**
  * The admin's column: every request to join the admin's team, with the admin's own code. While a request is compared the
  * list asks again every few seconds, so the Add button opens when the member's anchor arrives (it stays off until the
@@ -210,8 +217,9 @@ export function JoinRequestsHost({ teamId, teamName, api = spClient.adminJoin, o
   const [view, setView] = useState<{ yourCode: string; requests: JoinRequestView[]; list: { version: number } | null; signingDevices: number; yourName: string; existing: JoinRequestView[] } | null>(null);
   const [started, setStarted] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // A person who was added leaves the list of requests (the gateway answers what is pending); the result stays on screen.
-  const [added, setAdded] = useState<string[]>([]);
+  // A person who was added leaves the list of requests (the gateway answers what is pending); the result stays on screen, in the
+  // words of the row it came from: a request to join, or a colleague already in the team who was put on the member list.
+  const [added, setAdded] = useState<AddedResult[]>([]);
   const load = useCallback(async () => {
     const r = await api.view(teamId);
     if (!r.ok) { setError(joinErrorText(r.code)); return; }
@@ -237,18 +245,18 @@ export function JoinRequestsHost({ teamId, teamName, api = spClient.adminJoin, o
       )}
       {started && view.list !== null && <p role="status" data-testid="list-start-result" className="msg-success">{S13.listStartDone}</p>}
       <h3 className="card-title">{S13.joinRequestsTitle}</h3>
-      {added.map(n => <p key={n} role="status" data-testid="join-result" className="msg-success">{S13.joinAdminDone(n)}</p>)}
+      {added.map(r => <p key={`${r.existing ? 'e' : 'r'}:${r.name}`} role="status" data-testid="join-result" className="msg-success">{addedText(r)}</p>)}
       {view.requests.length === 0 && added.length === 0 && <p style={{ color: 'var(--text-secondary)' }}>{S13.joinRequestsNone}</p>}
       {view.requests.map(q => (
         <AdminRequestRow key={q.userId} teamId={teamId} teamName={teamName} yourCode={view.yourCode} request={q} api={api}
-          onChanged={() => { void load(); }} onAdded={n => { setAdded(a => [...a, n]); onAdded?.(); }} />
+          onChanged={() => { void load(); }} onAdded={n => { setAdded(a => [...a, { name: n, existing: false }]); onAdded?.(); }} />
       ))}
       {view.list !== null && view.existing.length > 0 && (
         <>
           <h3 className="card-title" data-testid="list-existing-title">{S13.listExistingTitle}</h3>
           {view.existing.map(q => (
             <AdminRequestRow key={q.userId} existing teamId={teamId} teamName={teamName} yourCode={view.yourCode} request={q} api={api}
-              onChanged={() => { void load(); }} onAdded={n => { setAdded(a => [...a, n]); onAdded?.(); }} />
+              onChanged={() => { void load(); }} onAdded={n => { setAdded(a => [...a, { name: n, existing: true }]); onAdded?.(); }} />
           ))}
         </>
       )}
