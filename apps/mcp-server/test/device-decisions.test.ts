@@ -107,6 +107,8 @@ const CONTENT_HASH = computeProposalContentHash(TOOL_ARGS);
 const MANDATE_ID = 'mandate-1';
 const TOOL_NAME = 'deploy-github__release';
 const AUTHZ = 'authz_1';
+/** The team each standing question named (security review 4c): the group of the owner-signed grant. */
+const standingTeams: Array<string | undefined> = [];
 
 function blob(payload: Record<string, unknown>): string {
   return Buffer.from(JSON.stringify({ payload, signature: 'sig' })).toString('base64url');
@@ -278,7 +280,7 @@ async function world(o: {
   const grantStore = new MandateGrantStore(vault as never);
   const pinStore = new DevicePinStore(vault as never, store);
   app.use('/internal', createInternalDeviceRouter(() => 'sekret', store, pinStore, {
-    store: grantStore, grants: { receipt: async (r: { mandateId: string; version: number }) => { receipts.push(r); return { sent: true }; }, ownerStandingFresh: async (d: string) => { if (d === owner.did) return { known: true, verified: true }; if (listed.locked) throw new Error('locked'); if (!listed.dids) return { known: false, verified: false }; return { known: listed.dids.has(d), verified: true }; }, verifyHeld: async () => ({}), pinChain: pinChainStub(as.chains, pinStore, owner.did) } as never,
+    store: grantStore, grants: { receipt: async (r: { mandateId: string; version: number }) => { receipts.push(r); return { sent: true }; }, ownerStandingFresh: async (d: string, team?: string) => { standingTeams.push(team); if (d === owner.did) return { known: true, verified: true }; if (listed.locked) throw new Error('locked'); if (!listed.dids) return { known: false, verified: false }; return { known: listed.dids.has(d), verified: true }; }, verifyHeld: async () => ({}), pinChain: pinChainStub(as.chains, pinStore, owner.did) } as never,
   }));
   const cp: Server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   toClose.push(() => new Promise<void>(r => cp.close(() => r())));
@@ -753,6 +755,16 @@ describe('above-cap proposals: the signed approvers, as many as the mandate says
     expect(r.isError, r.text).toBeUndefined();
     expect(w.callTool).toHaveBeenCalledOnce();
     expect(ticketCalls(w)).toBe(1);
+  });
+
+  it('P4 asks about the team the owner-signed grant names (security review 4c), never "the current team"', async () => {
+    const a = await person('A');
+    const w = await world({ deciders: [a], mandateExtra: { commitment_mode: 'review_above_cap' }, proposalExtra: { pendingApprovers: ['u-a'] } });
+    setDecisions(w, [await w.decisionFor(a, a.dev)]);
+    standingTeams.length = 0;
+    await w.run();
+    expect(standingTeams.length).toBeGreaterThan(0);
+    expect(standingTeams.every(t => t === 'g1')).toBe(true);
   });
 
   it('P4: decision on file, THEN the colleague is removed from the member list, THEN the run: it does not count, however valid the decision and chain', async () => {

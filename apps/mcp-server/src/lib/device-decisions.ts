@@ -228,7 +228,7 @@ export interface DeviceCpClient {
    * {@link ownerConfirmed} with the reason when it is no: `verified: false` = this gateway honours no team list right now (none fetched, a
    * blocking warning, older than 15 minutes); `verified: true` = it holds a verified list and the DID is not on it.
    */
-  ownerStanding(did: string): Promise<{ known: boolean; verified: boolean }>;
+  ownerStanding(did: string, teamId?: string): Promise<{ known: boolean; verified: boolean }>;
   /**
    * The sealed body (scope and intent) of a verified grant, opened by the control plane with this computer's own key (plan 20.19).
    * Untrusted until {@link checkBody} compared it with the hashes of the mandate. Throws {@link BodyRefused}.
@@ -341,8 +341,8 @@ export const controlPlaneDevice: DeviceCpClient = {
     const body = await cpCall('POST', '/internal/mandate-grant/owner-known', { did });
     return (body as { known?: unknown }).known === true;
   },
-  async ownerStanding(did) {
-    const body = await cpCall('POST', '/internal/mandate-grant/owner-known', { did }) as { known?: unknown; verified?: unknown };
+  async ownerStanding(did, teamId) {
+    const body = await cpCall('POST', '/internal/mandate-grant/owner-known', { did, ...(teamId !== undefined ? { teamId } : {}) }) as { known?: unknown; verified?: unknown };
     const known = body.known === true;
     // an older control plane answers no `verified`: a "no" from it then cannot be told apart, and is read as "not verified now" (the safer next step)
     return { known, verified: known ? true : body.verified === true };
@@ -461,11 +461,17 @@ export async function checkDeviceDecisions(i: DeviceCheckInput): Promise<DeviceC
   // Device keys: only a mandate that stands on its owner's grant says who may decide. The blobs that do not are not read.
   let attestations: ReadonlyArray<{ blob: string }> | undefined = auth?.attestations;
   let granted = false;
+  // The group the owner-signed grant names (security review 4c): only that team's verified member list counts an approver (P4).
+  let grantTeams: Map<string, string> | null = null;
   if (auth) {
     let g: GrantCheck;
     try { g = await i.grantGate({ authorizationId: i.proposal.authorizationId, attestations: auth.attestations }); } catch { g = { ok: false, code: 'device_state_unavailable', text: 'the grant of the mandate could not be checked.' }; }
     if (!g.ok) return refuse(g.code, g.text);
-    if (!g.skipped) { granted = true; attestations = auth.attestations.filter(a => g.granted.some(x => x.blob === a.blob)); }
+    if (!g.skipped) {
+      granted = true;
+      attestations = auth.attestations.filter(a => g.granted.some(x => x.blob === a.blob));
+      grantTeams = new Map(g.granted.map(x => [x.mandateId, x.groupId] as [string, string]));
+    }
   } else {
     const why = i.whyMissing?.();
     if (why) return refuse(why.code, why.text);
@@ -566,7 +572,7 @@ export async function checkDeviceDecisions(i: DeviceCheckInput): Promise<DeviceC
     let unverified = 0;
     for (const d of signedApprovers) {
       let st: { known: boolean; verified: boolean };
-      try { st = await i.cp.ownerStanding(d); } catch { return refuse('device_state_unavailable', 'the control plane did not say whether an approver is on this gateway\'s verified team member list.'); }
+      try { st = await i.cp.ownerStanding(d, grantTeams?.get(facts.mandateId)); } catch { return refuse('device_state_unavailable', 'the control plane did not say whether an approver is on this gateway\'s verified team member list.'); }
       if (st.known) approversGood++; else if (st.verified) notListed++; else unverified++;
     }
     if (approversGood < requiredApprovers && unverified > 0 && approversGood + notListed + unverified >= requiredApprovers) {
