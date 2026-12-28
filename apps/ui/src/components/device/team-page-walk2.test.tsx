@@ -293,4 +293,18 @@ describe('only the newest result of a change of the team list shows (Touch ID ki
     expect(page).toContain('clearResults={joinClear} onAdded={() => { void refreshGroups(); setMembersRound(n => n + 1); setChangesClear(n => n + 1); }}');
     expect(page).toContain('clearResults={changesClear} onChanged={() => { void refreshGroups(); setMembersRound(n => n + 1); setJoinClear(n => n + 1); }}');
   });
+
+  it('the last colleague added: the result still sits under "Colleagues not on the list yet", not under "Requests to join"', async () => {
+    const added: string[] = [];
+    const api = {
+      view: async () => ({ ok: true, yourCode: '1', list: { version: 1 }, signingDevices: 2, yourName: 'Anna', requests: [], existing: [existingRow('u-ben', 'Ben')].filter(r => !added.includes(r.userId)) }),
+      add: async (_t: string, u: string) => { added.push(u); return { ok: true, version: 2 }; },
+    } as unknown as AdminJoinApi;
+    render(<MemoryRouter><JoinRequestsHost teamId="t" teamName="Muster GmbH" api={api} /></MemoryRouter>);
+    fireEvent.click(await screen.findByTestId('join-sign'));
+    await waitFor(() => expect(screen.queryByTestId('join-compare')).toBeNull());
+    const result = screen.getByTestId('join-result');
+    expect(result.textContent).toBe(BEN_ON);
+    expect(screen.getByTestId('list-existing-title').compareDocumentPosition(result) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
 });

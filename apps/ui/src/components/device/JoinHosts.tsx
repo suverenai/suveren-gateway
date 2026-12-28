@@ -264,7 +264,8 @@ export function JoinRequestsHost({ teamId, teamName, api = spClient.adminJoin, o
         <AdminRequestRow key={q.userId} teamId={teamId} teamName={teamName} yourCode={view.yourCode} request={q} api={api}
           onChanged={() => { void load(); }} onAdded={n => { setStarted(false); setAdded([{ name: n, existing: false }]); onAdded?.(); }} />
       ))}
-      {view.list !== null && view.existing.length > 0 && (
+      {/* The heading stays while the result of the last colleague added shows under it (where that colleague's row was). */}
+      {view.list !== null && (view.existing.length > 0 || addedExisting.length > 0) && (
         <>
           <h3 className="card-title" data-testid="list-existing-title">{S13.listExistingTitle}</h3>
           {view.existing.map(q => (
