@@ -35,6 +35,8 @@ const S13_WINDOWS = liveTexts({
   changesHandoverSignOld: 'Hand over with Windows Hello', // approved 2026-12-01
   changesHandoverBuild: 'Take over with Windows Hello', // approved 2026-12-01
   listStartButton: 'Sign the team list with Windows Hello', // approved 2026-12-22
+  // Remove, no colleague chosen yet: no Windows Hello wording was approved; it reads as before (without the stray name).
+  changesRemoveNoneButton: 'Remove with Windows Hello',
   listStartTouchNote: 'Windows Hello asks you to confirm. Its window says: start the member list of your team.', // approved 2026-12-23: the Windows helper shows its reason as it is (reason.go reasonStartList); change together
 });
 
@@ -230,6 +232,7 @@ const S13_BASE = liveTexts({
   joinMemberType: (admin: string): string => `Type ${admin}'s identity code`,
   /** DRAFT: the button after the right code; the touch follows. */
   joinMemberTrust: (admin: string): string => `Trust ${admin} with Touch ID`,
+  joinMemberTrustPassword: (admin: string): string => `Trust ${admin} with your unlock password`, // approved 2026-12-28 (password computers)
   /** DRAFT: names what the system window will say. */
   joinMemberPasswordNote: 'Type your unlock password to confirm your team\'s admin. Check the code first.', // approved 2026-12-23 (password computers)
   joinMemberTouchNote: 'Your device asks for your touch. Its window says it is trying to confirm your team\'s admin. Check the code first.', // approved 2026-12-23
@@ -304,6 +307,9 @@ const S13_BASE = liveTexts({
   changesRemoveButton: (name: string): string => `Remove ${name} with Touch ID`,
   /** The same button on a computer that signs with the unlock password (no Touch ID, no Windows Hello). */
   changesRemovePasswordButton: (name: string): string => `Remove "${name}" with your unlock password`, // approved 2026-12-27
+  /** The Remove button while no colleague is chosen yet. */
+  changesRemoveNoneButton: 'Remove a colleague with Touch ID', // approved 2026-12-28
+  changesRemoveNonePasswordButton: 'Remove a colleague with your unlock password', // approved 2026-12-28 (password computers)
   changesRemoveDone: (name: string): string => `${name} is removed. Your members no longer trust them.`,
   // Team approval S2: the admin removes someone who is still in the team, and a member leaves by themselves. All approved (owner, 2026-12-23).
   changesRemoveTitle: 'Remove a colleague', // approved (owner, 2026-12-23)
@@ -319,10 +325,12 @@ const S13_BASE = liveTexts({
   changesNewIdentityType: (name: string): string => `Type ${name}'s new identity code`,
   changesNewIdentityAnchorWaiting: (name: string): string => `${name} has not compared your identity code yet.`,
   changesNewIdentityButton: (name: string): string => `Confirm ${name}'s new identity with Touch ID`,
+  changesNewIdentityPasswordButton: (name: string): string => `Confirm ${name}'s new identity with your unlock password`, // approved 2026-12-28 (password computers)
   changesNewIdentityDone: (name: string): string => `${name}'s new identity is confirmed. The old one no longer counts.`,
   // re-sign (admin)
   changesResignIntro: 'You removed the device that signed your team list. Your members need the list signed again by a device you still have.',
   changesResignButton: 'Sign the list again with Touch ID',
+  changesResignPasswordButton: 'Sign the list again with your unlock password', // approved 2026-12-28 (password computers)
   changesResignDone: 'The list is signed again.',
   // hand-over, both sides
   changesHandoverTitle: 'Hand the team over',
@@ -332,8 +340,10 @@ const S13_BASE = liveTexts({
   changesHandoverWaitingNew: 'Waiting for the new admin to confirm.',
   changesHandoverSignedOld: (name: string): string => `${name} confirmed. Confirm too, and ${name} becomes the admin.`,
   changesHandoverSignOld: 'Hand over with Touch ID',
+  changesHandoverSignOldPassword: 'Hand over with your unlock password', // approved 2026-12-28 (password computers)
   changesHandoverIncoming: 'Your admin wants to hand the team over to you. You become the admin of the team.',
   changesHandoverBuild: 'Take over with Touch ID',
+  changesHandoverBuildPassword: 'Take over with your unlock password', // approved 2026-12-28 (password computers)
   changesHandoverWaitingOld: 'Waiting for the old admin to confirm.',
   changesHandoverWithdraw: 'Cancel the hand-over',
   changesHandoverDone: 'The team has a new admin.',

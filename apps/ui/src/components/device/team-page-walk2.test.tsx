@@ -132,3 +132,62 @@ describe('finding 6: the answer to a removal shows under the "Remove a colleague
     expect(result.previousElementSibling?.getAttribute('data-testid')).toBe('changes-handover');
   });
 });
+
+describe('the buttons on a computer that signs with the unlock password (approved 2026-12-28)', () => {
+  it('the approved texts, verbatim', () => {
+    expect(S13.changesNewIdentityPasswordButton('Ben')).toBe("Confirm Ben's new identity with your unlock password");
+    expect(S13.changesResignPasswordButton).toBe('Sign the list again with your unlock password');
+    expect(S13.changesHandoverSignOldPassword).toBe('Hand over with your unlock password');
+    expect(S13.changesHandoverBuildPassword).toBe('Take over with your unlock password');
+    expect(S13.joinMemberTrustPassword('Anna')).toBe('Trust Anna with your unlock password');
+    expect(S13.changesRemoveNonePasswordButton).toBe('Remove a colleague with your unlock password');
+    expect(S13.changesRemoveNoneButton).toBe('Remove a colleague with Touch ID');
+    // The Touch ID labels stay.
+    expect(S13.changesNewIdentityButton('Ben')).toBe("Confirm Ben's new identity with Touch ID");
+    expect(S13.changesResignButton).toBe('Sign the list again with Touch ID');
+    expect(S13.changesHandoverSignOld).toBe('Hand over with Touch ID');
+    expect(S13.changesHandoverBuild).toBe('Take over with Touch ID');
+    expect(S13.joinMemberTrust('Anna')).toBe('Trust Anna with Touch ID');
+  });
+
+  const passwordMode = { checkWith: 'password', presenceForPassword: false };
+  const admin = (over: Partial<Extract<TeamChangesView, { role: 'admin' }>>): TeamChangesView => ({ role: 'admin', version: 2, yourCode: '1', remove: [], replace: [], resign: false, handover: null, candidates: [], ...over });
+  const label = async (view: TeamChangesView, testid: string, password: boolean) => {
+    modes.value = password ? passwordMode : undefined;
+    render(<TeamChangesHost teamId="t" teamName="Muster GmbH" api={{ view: async () => ({ ok: true, changes: view }) } as unknown as TeamChangesApi} />);
+    const t = (await screen.findByTestId(testid)).textContent;
+    cleanup();
+    return t;
+  };
+
+  it('remove, no colleague chosen: "Remove a colleague with …"; chosen: unchanged', async () => {
+    const v = admin({ candidates: [{ did: 'did:key:ben', name: 'Ben' }] });
+    expect(await label(v, 'changes-remove-member-button', true)).toBe('Remove a colleague with your unlock password');
+    expect(await label(v, 'changes-remove-member-button', false)).toBe('Remove a colleague with Touch ID');
+    modes.value = passwordMode;
+    render(<TeamChangesHost teamId="t" teamName="Muster GmbH" api={{ view: async () => ({ ok: true, changes: v }) } as unknown as TeamChangesApi} />);
+    fireEvent.change(await screen.findByTestId('changes-remove-choose'), { target: { value: 'did:key:ben' } });
+    expect(screen.getByTestId('changes-remove-member-button').textContent).toBe('Remove "Ben" with your unlock password');
+  });
+
+  it('re-sign, hand over, take over, new identity: the password words on the password path, Touch ID otherwise', async () => {
+    expect(await label(admin({ resign: true }), 'changes-resign-button', true)).toBe('Sign the list again with your unlock password');
+    expect(await label(admin({ resign: true }), 'changes-resign-button', false)).toBe('Sign the list again with Touch ID');
+    const signed = admin({ candidates: [{ did: 'did:key:ben', name: 'Ben' }], handover: { stage: 'signed', newAdminDid: 'did:key:ben', newAdminName: 'Ben' } as never });
+    expect(await label(signed, 'changes-handover-sign', true)).toBe('Hand over with your unlock password');
+    expect(await label(signed, 'changes-handover-sign', false)).toBe('Hand over with Touch ID');
+    const member: TeamChangesView = { role: 'member', adminChanged: false, adminGone: false, handover: { stage: 'named' } as never };
+    expect(await label(member, 'changes-handover-build', true)).toBe('Take over with your unlock password');
+    expect(await label(member, 'changes-handover-build', false)).toBe('Take over with Touch ID');
+    const replace = admin({ replace: [{ userId: 'u-ben', name: 'Ben', oldDid: 'did:key:old', newDid: 'did:key:new', compared: true, anchor: 'ok' } as never] });
+    expect(await label(replace, 'changes-replace-sign', true)).toBe("Confirm Ben's new identity with your unlock password");
+    expect(await label(replace, 'changes-replace-sign', false)).toBe("Confirm Ben's new identity with Touch ID");
+  });
+
+  it('the member trusts the admin: the password words on the password path', () => {
+    const facts = { memberName: 'Ben', adminName: 'Anna', teamName: 'Muster GmbH', yourCode: '1' };
+    const html = (byPassword: boolean) => renderToStaticMarkup(<JoinCompare role="member" byPassword={byPassword} facts={facts} state={{ phase: 'matched' }} typed="" onType={() => undefined} onCheck={() => undefined} onSign={() => undefined} />);
+    expect(html(true)).toContain('Trust Anna with your unlock password');
+    expect(html(false)).toContain('Trust Anna with Touch ID');
+  });
+});
