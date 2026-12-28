@@ -208,3 +208,36 @@ describe('a mandate given on this phone is no longer counted by the notice or th
     expect(await w.rt.kv.get('push:done')).toBeUndefined();
   });
 });
+
+describe('the card a decision is out on stays the same card (release 0.58.0 walk, finding 5)', () => {
+  it('a list read that no longer has the request while its answer is awaited: the same card shows the result, never "already decided"', async () => {
+    const w = await appWorld();
+    // The Authority Server's answer to the decision is held back until the test lets it go; a list read lands meanwhile.
+    let posted = false;
+    let release: () => void = () => undefined;
+    const answer = new Promise<void>((r) => { release = r; });
+    const call = w.as.call.bind(w.as);
+    w.as.call = async (m, p, o) => {
+      if (m === 'POST' && /^\/api\/proposals\/[^/]+\/(approve|resolve)$/.test(p.split('?')[0])) {
+        const r = await call(m, p, o);
+        posted = true;
+        await answer;
+        return r;
+      }
+      return call(m, p, o);
+    };
+    render(<Host w={w} />);
+    await waitFor(() => expect(tid('btn-approve')).not.toBeNull(), OPT);
+    const card = tid('approval-card');
+    await waitFor(() => { const b = tid('btn-approve'); if (b) fireEvent.click(b); expect(posted).toBe(true); }, OPT);
+    // The approval is in: the server stops listing the request for this person, and the list is read before the answer arrives.
+    w.removeProposal(REQUEST_ID);
+    await foreground();
+    expect(tid('approval-card')).toBe(card);
+    release();
+    await waitFor(() => expect(text('approval-panel')).toMatch(/Approved/), OPT);
+    // The card that sent the decision is the one that shows the result; it never says the request was decided elsewhere.
+    await act(async () => { await sleep(5600); });
+    expect(document.body.textContent ?? '').not.toContain('already decided');
+  });
+});

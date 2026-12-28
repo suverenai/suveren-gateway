@@ -34,8 +34,9 @@ export interface TeamChangesPanelProps {
   chosen: string;
   /** The colleague the admin picked to remove (team approval S2). */
   removeChosen?: string;
-  /** The sentence of the last answer, if any, and whether it was a success. */
-  result: { text: string; ok: boolean } | null;
+  /** The sentence of the last answer, if any, and whether it was a success. `near: 'remove'`: the answer to a removal, shown right under
+   * the "Remove a colleague" box (where the person pressed), not at the end of the panel (owner walk 2026-12-28, finding 6). */
+  result: { text: string; ok: boolean; near?: 'remove' } | null;
   /** Per person: the wrong-code sentence, when the last check did not match. */
   wrong: Record<string, string>;
   actions: TeamChangesActions;
@@ -51,7 +52,7 @@ const removeIntro = (o: RemoveOfferView): string => (o.reason === 'left' ? S13.c
 function ReplaceRow({ o, p }: { o: ReplaceOfferView; p: TeamChangesPanelProps }) {
   const canSign = o.compared && o.anchor === 'ok';
   return (
-    <div className="card" data-testid="changes-replace">
+    <div className="card tm-stack" data-testid="changes-replace">
       <p>{S13.changesNewIdentityIntro(o.name)}</p>
       <p data-testid="changes-replace-fromto" style={{ fontFamily: 'var(--font-mono, monospace)', overflowWrap: 'anywhere' }}>{S13.changesNewIdentityFromTo(didTail(o.oldDid), o.newDid ? didTail(o.newDid) : null)}</p>
       {!o.newDid ? <p data-testid="changes-replace-notyet">{S13.changesNewIdentityNotYet(o.name)}</p> : (
@@ -92,10 +93,10 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
     const h = c.handover;
     if (!c.adminGone && !h) return result ?? null;
     return (
-      <section data-testid="team-changes" style={{ maxWidth: 520 }}>
+      <section className="tm-stack" data-testid="team-changes">
         <h3 className="card-title">{S13.changesTitle}</h3>
         {h && (
-          <div className="card" data-testid="changes-handover-incoming">
+          <div className="card tm-stack" data-testid="changes-handover-incoming">
             <p>{S13.changesHandoverIncoming}</p>
             {h.stage === 'named'
               ? <button type="button" data-testid="changes-handover-build" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.handoverBuild}>{p.busy ? S13.giveBusy : S13.changesHandoverBuild}</button>
@@ -107,20 +108,23 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
       </section>
     );
   }
+  // "Nothing to change.": nobody left or was removed whom the list still names, nobody took a new identity, no device to sign again, no
+  // hand-over under way. The two boxes that are always there (remove a colleague, hand the team over) are not changes waiting.
   const nothing = c.remove.length === 0 && c.replace.length === 0 && !c.resign && !c.handover;
   const h = c.handover;
+  const nearRemove = p.result?.near === 'remove';
   return (
-    <section data-testid="team-changes" style={{ maxWidth: 520 }}>
+    <section className="tm-stack" data-testid="team-changes">
       <h3 className="card-title">{S13.changesTitle}</h3>
       {c.remove.map(o => (
-        <div key={o.did} className="card" data-testid="changes-remove">
+        <div key={o.did} className="card tm-stack" data-testid="changes-remove">
           <p>{removeIntro(o)}</p>
           <button type="button" data-testid="changes-remove-button" className="btn btn-primary btn-full" disabled={p.busy} onClick={() => a.remove(o.did)}>{p.busy ? S13.giveBusy : removeButton(p, o.name)}</button>
         </div>
       ))}
       {c.replace.map(o => <ReplaceRow key={o.userId} o={o} p={p} />)}
       {c.candidates.length > 0 && (
-        <div className="card" data-testid="changes-remove-member">
+        <div className="card tm-stack" data-testid="changes-remove-member">
           <h4 className="card-title">{S13.changesRemoveTitle}</h4>
           <p>{S13.changesRemoveIntro}</p>
           <label className="form-label" htmlFor="changes-remove-choose">{S13.changesRemoveChoose}</label>
@@ -133,13 +137,14 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
           </button>
         </div>
       )}
+      {nearRemove && result}
       {c.resign && (
-        <div className="card" data-testid="changes-resign">
+        <div className="card tm-stack" data-testid="changes-resign">
           <p>{S13.changesResignIntro}</p>
           <button type="button" data-testid="changes-resign-button" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.resign}>{p.busy ? S13.giveBusy : S13.changesResignButton}</button>
         </div>
       )}
-      <div className="card" data-testid="changes-handover">
+      <div className="card tm-stack" data-testid="changes-handover">
         <h4 className="card-title">{S13.changesHandoverTitle}</h4>
         {!h && (
           <>
@@ -164,7 +169,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
         {h && <button type="button" data-testid="changes-handover-withdraw" className="btn" disabled={p.busy} onClick={a.handoverWithdraw}>{S13.changesHandoverWithdraw}</button>}
       </div>
       {nothing && <p style={{ color: 'var(--text-secondary)' }} data-testid="changes-none">{S13.changesNone}</p>}
-      {result}
+      {!nearRemove && result}
     </section>
   );
 }

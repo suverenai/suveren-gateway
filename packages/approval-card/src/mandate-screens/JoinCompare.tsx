@@ -71,12 +71,12 @@ export function JoinCompare({ role, facts, state, typed, onType, onCheck, onSign
   const anchor = facts.anchor ?? 'none';
   const canAdd = !admin || anchor === 'ok';
   return (
-    <div className="card" data-testid="join-compare" style={{ maxWidth: 520 }}>
+    <div className="card tm-stack" data-testid="join-compare">
       <h3 className="card-title">{admin ? (facts.existing ? S13.joinExistingTitle(facts.memberName) : S13.joinAdminTitle(facts.memberName, facts.teamName)) : (facts.existing ? S13.listMemberTitle(facts.adminName) : S13.joinMemberTitle(facts.adminName))}</h3>
       <p>{admin ? (facts.existing ? S13.joinExistingIntro(facts.memberName) : S13.joinAdminIntro(facts.memberName)) : (facts.existing ? S13.listMemberIntro(facts.teamName, facts.adminName) : S13.joinMemberIntro(facts.teamName, facts.adminName))}</p>
       {admin && <p style={{ color: 'var(--text-secondary)' }}>{S13.joinNameNotChecked(facts.memberName)}</p>}
       <CodeBlock label={S13.joinYourCode} code={facts.yourCode} testid="join-code-own" />
-      <p>{admin ? S13.joinAdminRead(facts.memberName) : S13.joinMemberRead(facts.teamName, facts.adminName)}</p>
+      <p data-testid="join-read">{S13.joinRead(other)}</p>
       {!matched ? (
         <form onSubmit={e => { e.preventDefault(); if (!busy && typed.trim()) onCheck(); }}>
           <div className="form-group">
@@ -94,7 +94,7 @@ export function JoinCompare({ role, facts, state, typed, onType, onCheck, onSign
           </button>
         </form>
       ) : (
-        <div data-testid="join-matched">
+        <div className="tm-stack" data-testid="join-matched">
           <p role="status" className="msg-success">{admin ? S13.joinAdminMatched(other) : S13.joinMemberMatched(other)}</p>
           {admin && (
             <p data-testid="join-anchor" role="status" className={anchor === 'invalid' ? 'msg-error' : undefined}>
@@ -143,7 +143,7 @@ export function joinErrorText(code: string, member?: string): string {
 /** Screen 2c: how a member appears afterwards. Names come from the admin's signed list. */
 export function ColleagueList({ colleagues, adminName }: { colleagues: Array<{ name: string; confirmedBy: string | 'you' }>; adminName: string }) {
   return (
-    <section data-testid="colleagues" style={{ maxWidth: 520 }}>
+    <section className="tm-stack" data-testid="colleagues">
       <h3 className="card-title">{S13.colleaguesTitle}</h3>
       {colleagues.map(c => (
         <div key={c.name} style={{ padding: '0.4rem 0' }}>
