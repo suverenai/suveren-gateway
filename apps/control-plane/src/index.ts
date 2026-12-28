@@ -68,7 +68,7 @@ import { getToolFacts, getToolDisplay, mcpRekeyClient, pushGateContent, pushServ
 import { createEstablish } from './lib/device-session-establish';
 import { createSignInSweep } from './lib/device-signin-sweep';
 import { createAsKeyCheck, asPinning } from './lib/device-as-trust';
-import { AsVersionsCheck, compatNotServed } from '@hap/core/as-versions';
+import { AsVersionsCheck, compatNotServed, COMPAT_NOT_SERVED } from '@hap/core/as-versions';
 import { SUPPORTED_VERSIONS } from '@hap/core';
 import { refuseGrantsUntilAsVersionsConfirmed, judgeProxyChange, mandateRequestRefused } from './lib/as-versions-gate';
 import { startReplacedRevokeRetry, type RetryDeps } from './lib/replaced-revoke-retry';
@@ -159,7 +159,8 @@ const asVersions = new AsVersionsCheck({
   },
   ours: SUPPORTED_VERSIONS,
   onChange: (state, verdict) => {
-    if (state === 'incompatible') console.error(`[Control Plane] The Authority Server speaks protocol [${verdict?.supported.join(', ') ?? ''}], none of [${SUPPORTED_VERSIONS.join(', ')}]: no change can be made until one side is updated (asked again every 10 minutes).`);
+    if (state === 'incompatible' && verdict && !verdict.compatible && verdict.answered === COMPAT_NOT_SERVED) console.error('[Control Plane] The Authority Server has no /api/as/compat (404): too old for this gateway. No change can be made until it is updated (asked again every 10 minutes).');
+    else if (state === 'incompatible') console.error(`[Control Plane] The Authority Server speaks protocol [${verdict?.supported.join(', ') ?? ''}], none of [${SUPPORTED_VERSIONS.join(', ')}]: no change can be made until one side is updated (asked again every 10 minutes).`);
     else if (state === 'unreachable') console.error('[Control Plane] Authority Server versions not confirmed yet (no answer from /api/as/compat); retrying.');
   },
 });
