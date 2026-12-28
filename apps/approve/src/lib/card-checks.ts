@@ -16,7 +16,9 @@
  *                    device chain is fetched and verified from the genesis on against this phone's pin (team-check.ts `chainOfPerson`)
  *   6a. grant        the owner's device granted exactly this mandate (plan 4.4): a grant that verifies against the owner's verified chain
  *                    (this phone's own, or the colleague's from 6), every member rebuilt from the signed mandate with hap-core
- *                    (grant-check.ts); a verified revoke ends it
+ *                    (grant-check.ts); a verified revoke ends it. The phone's pin (`checkGrantPinned`): once a version of this mandate's grant
+ *                    verified here, an older one is refused (`mandate_not_granted`), here and on the decider's fresh check before it signs
+ *                    (card-grant-pin.test.ts)
  *   6b. team         a colleague's mandate only: the team named in the owner's signed grant has a signed member list this phone verifies
  *                    itself (team-check.ts `verifyTeam`: this person's anchor or admin chain, every version, the leaves, the pin), and BOTH
  *                    this person and the owner are on it (`you_not_in_team`, `owner_not_in_team`)
@@ -27,7 +29,8 @@
  *                    never the server's copy.
  *
  * KNOWN GAPS (not checked here; decided, listed so nobody assumes them):
- *   - a pin of the highest grant version (a rollback to an older grant that still verifies is not noticed here; the gateway pins it).
+ *   - the grant pin starts fresh when the app's data is cleared or the account is paired again (grant-check.ts, RESET): the first
+ *     check after that takes the newest grant the server shows. The gateway keeps its own pin.
  *   - M3: the proposal's profile id is compared with the mandate's, but nothing ties the request's `path`/`pendingDomains` to the mandate.
  *   - L2: the newest mandate is chosen by `issued_at` among those that verify, as the AS does; an older still-valid one is not asked about.
  *   - L3: a bound-read field produced by the manifest's STATIC execution (not by an argument) cannot be rebuilt: the sealed context
