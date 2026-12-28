@@ -109,9 +109,19 @@ describe('SharedState#checkAsCompat', () => {
     expect(state.asIncompatibleRefusal).toBeNull();
   });
 
-  it('a non-200 answer or a body that is not JSON is no answer, not an incompatible server', async () => {
-    const state = new SharedState(BASE);
+  it('a 404 (no /api/as/compat at all) is an answer: incompatible, and the AI is told the server is too old', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(404, {}));
+    const state = new SharedState(BASE);
+    await state.checkAsCompat();
+    state.asVersions.stop();
+    expect(state.asVersions.state).toBe('incompatible');
+    expect(state.asVersionRefusal).toContain('has no /api/as/compat');
+    expect(state.asIncompatibleRefusal).toContain('has no /api/as/compat');
+  });
+
+  it('another non-200 answer or a body that is not JSON is no answer, not an incompatible server', async () => {
+    const state = new SharedState(BASE);
+    fetchMock.mockResolvedValueOnce(jsonResponse(500, {}));
     await state.checkAsCompat();
     expect(state.asVersions.state).toBe('unreachable');
     fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => { throw new SyntaxError('not json'); } } as unknown as Response);

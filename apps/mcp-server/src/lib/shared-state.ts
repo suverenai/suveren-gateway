@@ -24,7 +24,7 @@ import { ChangeLedger } from './change-notice';
 import { MCPGatekeeper } from './gatekeeper';
 import { ReportStore } from './report/report-store';
 import { SUPPORTED_VERSIONS } from '@hap/core';
-import { AsVersionsCheck } from '@hap/core/as-versions';
+import { AsVersionsCheck, COMPAT_NOT_SERVED } from '@hap/core/as-versions';
 
 /** B1 — how long a gated call (or an approved proposal's run) waits for the Authority Server's version answer when none is in yet. */
 export const AS_VERSIONS_WAIT_MS = 5_000;
@@ -106,13 +106,18 @@ export class SharedState {
     switch (this.asVersions.state) {
       case 'compatible': return null;
       case 'incompatible':
+        // B1: the server is asked again every 10 minutes, so the old "then restart" is no longer needed (DRAFT wording, B1).
         if (v && !v.compatible && v.listed) {
           return `This Authority Server supports protocol version(s) [${v.supported.join(', ')}], none of [${SUPPORTED_VERSIONS.join(', ')}] this gateway speaks. ` +
-            'Update the gateway or the Authority Server so the two agree, then restart. No gated action can run until then.';
+            'Update the gateway or the Authority Server so the two agree; the gateway checks again every 10 minutes. No gated action can run until then.'; // DRAFT (B1)
+        }
+        if (v && !v.compatible && v.answered === COMPAT_NOT_SERVED) {
+          return `This Authority Server has no /api/as/compat, so it is older than every protocol version this gateway speaks [${SUPPORTED_VERSIONS.join(', ')}]. ` +
+            'Update the Authority Server; the gateway checks again every 10 minutes. No gated action can run until then.'; // DRAFT (B1)
         }
         return `This Authority Server's /api/as/compat does not name a supportedVersions list (it answered ` +
           `${JSON.stringify(v && !v.compatible ? v.answered : 'unknown')}), so it cannot be confirmed to support ` +
-          `any of protocol [${SUPPORTED_VERSIONS.join(', ')}]. Update the gateway or the Authority Server, then restart. No gated action can run until then.`;
+          `any of protocol [${SUPPORTED_VERSIONS.join(', ')}]. Update the gateway or the Authority Server; the gateway checks again every 10 minutes. No gated action can run until then.`; // DRAFT (B1)
       default:
         return AS_VERSIONS_UNCONFIRMED;
     }

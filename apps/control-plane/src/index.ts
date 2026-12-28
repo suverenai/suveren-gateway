@@ -68,7 +68,7 @@ import { getToolFacts, getToolDisplay, mcpRekeyClient, pushGateContent, pushServ
 import { createEstablish } from './lib/device-session-establish';
 import { createSignInSweep } from './lib/device-signin-sweep';
 import { createAsKeyCheck, asPinning } from './lib/device-as-trust';
-import { AsVersionsCheck } from '@hap/core/as-versions';
+import { AsVersionsCheck, compatNotServed } from '@hap/core/as-versions';
 import { SUPPORTED_VERSIONS } from '@hap/core';
 import { refuseGrantsUntilAsVersionsConfirmed, judgeProxyChange, mandateRequestRefused } from './lib/as-versions-gate';
 import { startReplacedRevokeRetry, type RetryDeps } from './lib/replaced-revoke-retry';
@@ -153,12 +153,13 @@ validatePinTlsForUrl(resolvePinTls(DATA_DIR), AS_URL_SET);
 const asVersions = new AsVersionsCheck({
   fetchCompat: async () => {
     const { res } = await fetchAsForMandate(`${SP_URL}/api/as/compat`, { signal: AbortSignal.timeout(10_000) }, asPinning(SP_URL, DATA_DIR));
+    if (res.status === 404) throw compatNotServed(404); // no endpoint: older than every version we speak (incompatible)
     if (!res.ok) throw new Error(`GET /api/as/compat answered ${res.status}`);
     return res.json();
   },
   ours: SUPPORTED_VERSIONS,
   onChange: (state, verdict) => {
-    if (state === 'incompatible') console.error(`[Control Plane] The Authority Server speaks protocol [${verdict?.supported.join(', ') ?? ''}], none of [${SUPPORTED_VERSIONS.join(', ')}]: no change can be made until one side is updated and the gateway restarted.`);
+    if (state === 'incompatible') console.error(`[Control Plane] The Authority Server speaks protocol [${verdict?.supported.join(', ') ?? ''}], none of [${SUPPORTED_VERSIONS.join(', ')}]: no change can be made until one side is updated (asked again every 10 minutes).`);
     else if (state === 'unreachable') console.error('[Control Plane] Authority Server versions not confirmed yet (no answer from /api/as/compat); retrying.');
   },
 });

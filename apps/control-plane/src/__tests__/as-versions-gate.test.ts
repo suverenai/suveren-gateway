@@ -8,7 +8,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import express from 'express';
 import { createServer, type Server, type RequestListener } from 'node:http';
-import { AsVersionsCheck } from '@hap/core/as-versions';
+import { AsVersionsCheck, compatNotServed } from '@hap/core/as-versions';
 import { SUPPORTED_VERSIONS } from '@hap/core';
 import { grantsAuthority, proxyChangeRefusable, mandateRequestRefused, refuseGrantsUntilAsVersionsConfirmed, judgeProxyChange, AS_VERSIONS_TEXTS } from '../lib/as-versions-gate';
 
@@ -30,11 +30,12 @@ function listen(app: RequestListener | express.Express): Promise<string> {
 
 /** A stand-in Authority Server: `mode` decides what /api/as/compat answers. */
 async function standInAs() {
-  const as = { mode: 'down' as 'down' | 'ok' | 'old', compatCalls: 0 };
+  const as = { mode: 'down' as 'down' | 'ok' | 'old' | 'gone', compatCalls: 0 };
   const url = await listen((req: Parameters<RequestListener>[0], res: Parameters<RequestListener>[1]) => {
     if (req.url !== '/api/as/compat') { res.writeHead(404).end(); return; }
     as.compatCalls++;
     if (as.mode === 'down') { res.writeHead(502).end('bad gateway'); return; }
+    if (as.mode === 'gone') { res.writeHead(404).end(); return; }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(as.mode === 'ok' ? { protocolVersion: '0.7', supportedVersions: ['0.7'] } : { protocolVersion: '0.6', supportedVersions: ['0.6'] }));
   });
@@ -45,6 +46,7 @@ async function gateway(asUrl: string, firstRetryMs = 60_000) {
   const check = new AsVersionsCheck({
     fetchCompat: async () => {
       const res = await fetch(`${asUrl}/api/as/compat`);
+      if (res.status === 404) throw compatNotServed(404);
       if (!res.ok) throw new Error(String(res.status));
       return res.json();
     },
@@ -158,7 +160,7 @@ describe('the gate, wired as index.ts wires it, against a real stand-in Authorit
     expect(as.compatCalls - before).toBe(0);
   });
 
-  it('a server without a common version: refused as incompatible, for good in this run', async () => {
+  it('a server without a common version: refused as incompatible; requests do not ask again (the 10-minute timer does)', async () => {
     const { as, url: asUrl } = await standInAs();
     as.mode = 'old';
     const g = await gateway(asUrl);
@@ -168,8 +170,18 @@ describe('the gate, wired as index.ts wires it, against a real stand-in Authorit
     const calls = as.compatCalls;
     as.mode = 'ok';
     expect((await post(`${g.url}/api/mandate/sign`)).status).toBe(503);
-    expect(as.compatCalls, 'final: not asked again').toBe(calls);
+    expect(as.compatCalls, 'a request does not ask again').toBe(calls);
     expect(g.ran).toEqual([]);
+  });
+
+  it('a server without /api/as/compat (404): refused as incompatible', async () => {
+    const { as, url: asUrl } = await standInAs();
+    as.mode = 'gone';
+    const g = await gateway(asUrl);
+    const r = await post(`${g.url}/api/mandate/sign`);
+    expect(r.status).toBe(503);
+    expect(((await r.json()) as { code?: string }).code).toBe('as_incompatible');
+    expect(g.check.state).toBe('incompatible');
   });
 
   it('a request right after the start waits for the first answer instead of being refused for a race', async () => {

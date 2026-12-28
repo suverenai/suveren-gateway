@@ -2,7 +2,7 @@
  * B1 — the version check's state machine (`@hap/core/as-versions`), shared by the MCP server and the control plane.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { AsVersionsCheck, judgeAsCompat } from '@hap/core/as-versions';
+import { AsVersionsCheck, judgeAsCompat, compatNotServed, COMPAT_NOT_SERVED } from '@hap/core/as-versions';
 
 afterEach(() => { vi.useRealTimers(); });
 
@@ -73,5 +73,58 @@ describe('AsVersionsCheck', () => {
     const c = new AsVersionsCheck({ fetchCompat: async () => ({ supportedVersions: ['0.7'] }), ours: ['0.7'], onChange: () => { throw new Error('x'); } });
     await c.check();
     expect(c.state).toBe('compatible');
+  });
+
+  it('incompatible is asked again every 10 minutes: an updated server is picked up without a restart', async () => {
+    vi.useFakeTimers();
+    let supported = ['0.6'];
+    let down = false;
+    const fetchCompat = vi.fn(async () => { if (down) throw new Error('down'); return { supportedVersions: supported }; });
+    const c = new AsVersionsCheck({ fetchCompat, ours: ['0.7'] });
+    c.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(c.state).toBe('incompatible');
+    // a request never adds a check
+    await c.ensure(1_000);
+    expect(fetchCompat).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
+    expect(fetchCompat).toHaveBeenCalledTimes(1);
+    // no answer at the re-check: stays incompatible (it refuses either way), asked again 10 minutes later
+    down = true;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchCompat).toHaveBeenCalledTimes(2);
+    expect(c.state).toBe('incompatible');
+    // the server was updated
+    down = false; supported = ['0.7'];
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(fetchCompat).toHaveBeenCalledTimes(3);
+    expect(c.state).toBe('compatible');
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(fetchCompat, 'compatible is final').toHaveBeenCalledTimes(3);
+  });
+
+  it('a 404 from /api/as/compat is an answer: incompatible (too old), with the same 10-minute re-check', async () => {
+    vi.useFakeTimers();
+    let gone = true;
+    const fetchCompat = vi.fn(async () => { if (gone) throw compatNotServed(404); return { supportedVersions: ['0.7'] }; });
+    const c = new AsVersionsCheck({ fetchCompat, ours: ['0.7'] });
+    c.start();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(c.state).toBe('incompatible');
+    expect(c.verdict).toMatchObject({ compatible: false, answered: COMPAT_NOT_SERVED });
+    expect(fetchCompat, 'no fast retries for a 404').toHaveBeenCalledTimes(1);
+    gone = false;
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(c.state).toBe('compatible');
+  });
+
+  it('stop() also stops the 10-minute re-check', async () => {
+    vi.useFakeTimers();
+    const fetchCompat = vi.fn(async () => ({ supportedVersions: ['0.6'] }));
+    const c = new AsVersionsCheck({ fetchCompat, ours: ['0.7'] });
+    await c.check();
+    c.stop();
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    expect(fetchCompat).toHaveBeenCalledTimes(1);
   });
 });

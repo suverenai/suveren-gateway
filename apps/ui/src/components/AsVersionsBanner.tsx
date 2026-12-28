@@ -13,7 +13,7 @@ export const AS_VERSIONS_BANNER = {
   // DRAFT (B1)
   unreachable: 'The gateway cannot yet confirm that its Authority Server fits this gateway. Until it can, nothing can be given, approved or changed here. Ending a mandate and rejecting still work. It keeps checking by itself.',
   // DRAFT (B1)
-  incompatible: 'This gateway and its Authority Server do not fit together: they speak different protocol versions. Nothing can be given, approved or changed until one of them is updated and the gateway restarted. Ending a mandate and rejecting still work.',
+  incompatible: 'This gateway and its Authority Server do not fit together: they speak different protocol versions. Nothing can be given, approved or changed until one of them is updated. The gateway checks again every 10 minutes. Ending a mandate and rejecting still work.',
 } as const;
 
 type State = 'checking' | 'compatible' | 'incompatible' | 'unreachable';

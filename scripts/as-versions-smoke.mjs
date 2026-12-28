@@ -9,7 +9,8 @@
  *   2. a change that hands out authority is refused by the control plane with `as_versions_unconfirmed` — before its sign-in check;
  *   3. once the server answers with a common version, both report `compatible` by themselves (the retry), and the same request
  *      now reaches the sign-in check (401);
- *   4. a stand-in that answers with no common version: `incompatible`, refused as `as_incompatible`.
+ *   4. a stand-in that answers with no common version: `incompatible`, refused as `as_incompatible`;
+ *   5. a stand-in without /api/as/compat (404, too old): `incompatible` too.
  *
  * Usage: node scripts/as-versions-smoke.mjs   (after `pnpm build && node bundle/build.mjs` and the bundle's `npm install`).
  * Needs SUVEREN_CP_PORT / SUVEREN_MCP_PORT free; uses its own throwaway data folder.
@@ -33,6 +34,7 @@ async function standIn() {
   const server = createServer((req, res) => {
     if (req.url === '/api/as/compat') {
       if (as.mode === 'down') { res.writeHead(503).end(); return; }
+      if (as.mode === 'gone') { res.writeHead(404).end(); return; }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(as.mode === 'ok' ? { protocolVersion: '0.7', supportedVersions: ['0.7'] } : { protocolVersion: '0.6', supportedVersions: ['0.6'] }));
       return;
@@ -89,7 +91,8 @@ async function round(mode, data) {
 
 const data1 = mkdtempSync(join(tmpdir(), 'as-versions-smoke-'));
 const data2 = mkdtempSync(join(tmpdir(), 'as-versions-smoke-'));
-let r1; let r2;
+const data3 = mkdtempSync(join(tmpdir(), 'as-versions-smoke-'));
+let r1; let r2; let r3;
 try {
   // 1–3: no answer, then an answer with a common version
   r1 = await round('down', data1);
@@ -113,9 +116,18 @@ try {
   console.log('incompatible: both processes refuse; a grant is refused with as_incompatible');
   gateway(['stop'], data2);
   r2.as.server.close();
+
+  // 5: no /api/as/compat at all (404): too old, incompatible
+  r3 = await round('gone', data3);
+  await waitFor('both processes to report incompatible for a 404', statesAre('incompatible'));
+  const gone = await grant();
+  if (gone.status !== 503 || gone.code !== 'as_incompatible') fail(`404: a grant answered ${gone.status} ${gone.code}`);
+  console.log('404: both processes report incompatible; a grant is refused with as_incompatible');
+  gateway(['stop'], data3);
+  r3.as.server.close();
   console.log('as-versions smoke: OK');
 } finally {
-  for (const [r, d] of [[r1, data1], [r2, data2]]) {
+  for (const [r, d] of [[r1, data1], [r2, data2], [r3, data3]]) {
     try { gateway(['stop'], d); } catch { /* already stopped */ }
     try { r?.as.server?.close(); } catch { /* closed */ }
     try { rmSync(d, { recursive: true, force: true }); } catch { /* Windows may hold a log open */ }
