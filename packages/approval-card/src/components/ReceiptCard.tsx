@@ -30,6 +30,7 @@ import { useSourceManifests } from '../lib/source-manifests';
 import { useAreaCatalog } from '../lib/area-catalog';
 import { ObTypeLine, ObFold, useFoldAccordion } from './ObjectCard';
 import { TicketHeadline } from './TicketHeadline';
+import { NotRunMarkFor } from './NotRunMark';
 import { areaName, systemName, shortTicketId, ticketTime } from '../lib/core-objects';
 import { TicketWhatWasDone } from './TicketWhatWasDone';
 import { TicketWhatYouSaw } from './TicketWhatYouSaw';
@@ -142,7 +143,7 @@ export function ReceiptCard({
         />
         {/* Headline: what happened, in words — "<Area> · <summary>" (§18.1). */}
         <span className="ob-title receipt-what">
-          {area} · <span data-testid="ticket-headline"><TicketHeadline ticketId={receipt.id} timestamp={receipt.timestamp} proposalId={receipt.proposalId} tool={receipt.action} manifests={manifests} label={actionLabel(receipt, manifests)} /></span>
+          {area} · <span data-testid="ticket-headline"><TicketHeadline ticketId={receipt.id} timestamp={receipt.timestamp} proposalId={receipt.proposalId} tool={receipt.action} manifests={manifests} label={actionLabel(receipt, manifests)} /><NotRunMarkFor outcome={local} /></span>
         </span>
         {/* The signature line sits under the title (§18.3) — only what was actually checked here. */}
         {signature === 'valid' && (

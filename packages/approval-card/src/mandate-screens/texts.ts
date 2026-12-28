@@ -35,8 +35,7 @@ const S13_WINDOWS = liveTexts({
   changesHandoverSignOld: 'Hand over with Windows Hello', // approved 2026-12-01
   changesHandoverBuild: 'Take over with Windows Hello', // approved 2026-12-01
   listStartButton: 'Sign the team list with Windows Hello', // approved 2026-12-22
-  // Remove, no colleague chosen yet: no Windows Hello wording was approved; it reads as before (without the stray name).
-  changesRemoveNoneButton: 'Remove with Windows Hello',
+  changesRemoveNoneButton: 'Remove a colleague with Windows Hello', // approved 2026-12-28 (no colleague chosen yet)
   listStartTouchNote: 'Windows Hello asks you to confirm. Its window says: start the member list of your team.', // approved 2026-12-23: the Windows helper shows its reason as it is (reason.go reasonStartList); change together
 });
 

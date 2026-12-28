@@ -56,3 +56,9 @@ export function ranNothing(o: ProposalOutcomeRead): boolean {
   return o.state === 'read' && o.outcome.state === 'failed' && o.outcome.outcome === 'not_run';
 }
 
+
+/**
+ * The headline of a ticket this gateway did not run (`not_run`): the headline as it is, then this mark (owner decision 2026-12-28,
+ * option C). Generic: it follows any headline, the manifest's label as well as the fallback ("Sales · create — not run").
+ */
+export const NOT_RUN_MARK = ' \u2014 not run'; // approved 2026-12-28

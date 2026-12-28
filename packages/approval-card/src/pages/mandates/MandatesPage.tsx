@@ -17,6 +17,7 @@ import { useMandateReceipts, usedTodayNumbers, ticketsUnder } from '../../lib/ma
 import { useCumulativeUsage, usageEntryFor } from '../../lib/cumulative-usage';
 import { cumulativeBound, sharedLimitLabel, limitWordsForProfile } from '../../lib/limit-words';
 import { actionLabel } from '../../lib/receipt-summary';
+import { NotRunMark } from '../../components/NotRunMark';
 import { isToday, ticketTime } from '../../lib/core-objects';
 import { EmptyState } from '../../components/EmptyState';
 import { formatScopeFieldValue } from '../../lib/scope-labels';
@@ -615,7 +616,7 @@ function MandateTickets({ item, manifests }: { item: PendingItem; manifests: Int
       {res.state === 'ok' && mine.length === 0 && <p>No action has run under this mandate in the latest tickets.</p>}
       {mine.slice(0, 5).map(r => (
         <p key={r.id} className="ob-ticket-row">
-          <TicketsLink mandateId={item.authorization_id}>{actionLabel(r, manifests)}</TicketsLink>
+          <TicketsLink mandateId={item.authorization_id}>{actionLabel(r, manifests)}<NotRunMark proposalId={r.proposalId} /></TicketsLink>
           <span className="ob-quiet-inline"> · {ticketTime(r.timestamp, Date.now())}</span>
         </p>
       ))}
