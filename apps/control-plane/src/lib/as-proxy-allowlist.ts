@@ -13,11 +13,14 @@
  * and fails when the page calls an `/api` path that is neither a local route nor on this list.
  *
  * A path is judged segment by segment, as the Authority Server will read it: each segment is decoded once, and a segment
- * that decodes to an empty string, `.` or `..`, or to anything containing `/` or `\`, is refused (`%2F` cannot smuggle a
- * second path into one `:id`). The query string is not judged; it is forwarded as it is.
+ * that decodes to an empty string, `.` or `..`, or to anything containing `\`, is refused. An encoded `/` (`%2F`) is
+ * allowed only in a profile id (`:profile`): profile ids are paths (`github.com/humanagencyprotocol/hap-profiles/email@0.4`)
+ * and the page sends them encoded into one segment. Each part of such an id must again be non-empty and not `.` or `..`.
+ * Every other `:id` that holds a `/` is refused, so `%2F` cannot smuggle a second path into it. The query string is not
+ * judged; it is forwarded as it is.
  */
 
-/** One forwarded route: a method and its path, `:x` standing for exactly one segment. */
+/** One forwarded route: a method and its path, `:x` standing for exactly one segment (`:profile`: one profile id). */
 interface Route { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; path: string }
 
 const r = (method: Route['method'], path: string): Route => ({ method, path });
@@ -25,7 +28,7 @@ const r = (method: Route['method'], path: string): Route => ({ method, path });
 export const AS_PROXY_ROUTES: readonly Route[] = Object.freeze([
   // Profiles (the area catalog).
   r('GET', '/api/profiles'),
-  r('GET', '/api/profiles/:id'),
+  r('GET', '/api/profiles/:profile'),
   // Mandates and the person's grants.
   r('GET', '/api/mandates'),
   r('GET', '/api/mandates/mine'),
@@ -63,7 +66,7 @@ export const AS_PROXY_ROUTES: readonly Route[] = Object.freeze([
   r('PUT', '/api/users/me/identity-disclosure'),
 ]);
 
-/** The path's segments after decoding, or null when a segment could be read as more (or less) than one segment. */
+/** The path's segments after decoding, or null when a segment cannot be read as one name. */
 function segmentsOf(rawUrl: string): string[] | null {
   const q = rawUrl.search(/[?#]/);
   const path = q >= 0 ? rawUrl.slice(0, q) : rawUrl;
@@ -73,7 +76,9 @@ function segmentsOf(rawUrl: string): string[] | null {
   for (const part of parts) {
     let decoded: string;
     try { decoded = decodeURIComponent(part); } catch { return null; }
-    if (decoded === '' || decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\')) return null;
+    if (decoded === '' || decoded === '.' || decoded === '..' || decoded.includes('\\')) return null;
+    // A decoded `/` is judged where the segment is matched (only a profile id may hold one); its parts must be real names.
+    if (decoded.includes('/') && decoded.split('/').some((x) => x === '' || x === '.' || x === '..')) return null;
     out.push(decoded);
   }
   return out;
@@ -99,5 +104,9 @@ export function asProxyAllowed(method: string | undefined, rawUrl: string | unde
   if (!segs) return false;
   return COMPILED.some((route) => route.method === m
     && route.segs.length === segs.length
-    && route.segs.every((s, i) => (s.startsWith(':') ? !RESERVED.has(segs[i]) : s === segs[i])));
+    && route.segs.every((s, i) => {
+      if (!s.startsWith(':')) return s === segs[i];
+      if (segs[i].includes('/')) return s === ':profile';
+      return !RESERVED.has(segs[i]);
+    }));
 }

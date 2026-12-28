@@ -75,6 +75,23 @@ describe('the rule', () => {
     expect(asProxyAllowed(path.includes('revoke') || path.includes('invite') ? 'POST' : 'GET', path)).toBe(false);
   });
 
+  it('a profile id is a path, encoded into one segment, and is forwarded (the page reads profiles by their full id)', () => {
+    const id = encodeURIComponent('github.com/humanagencyprotocol/hap-profiles/email@0.4');
+    expect(asProxyAllowed('GET', `/api/profiles/${id}`)).toBe(true);
+    expect(asProxyAllowed('GET', `/api/groups/g1/profile-config/${id}`)).toBe(true);
+    expect(asProxyAllowed('GET', `/api/groups/g1/profile-config/${id}/approvers/pubkeys`)).toBe(true);
+  });
+
+  it.each([
+    ['GET', `/api/profiles/${encodeURIComponent('a/../as/ticket')}`],
+    ['GET', `/api/profiles/${encodeURIComponent('a//b')}`],
+    ['GET', `/api/profiles/${encodeURIComponent('/a')}`],
+    ['GET', `/api/proposals/${encodeURIComponent('x/approve')}`],
+    ['GET', `/api/groups/${encodeURIComponent('g/x')}`],
+  ])('an encoded `/` outside a profile id, or a profile id with an empty or dot part, is refused: %s %s', (method, path) => {
+    expect(asProxyAllowed(method, path)).toBe(false);
+  });
+
   it('an id may carry encoded characters that are not a separator', () => {
     expect(asProxyAllowed('GET', `/api/profiles/${encodeURIComponent('records@0.6')}`)).toBe(true);
     expect(asProxyAllowed('GET', `/api/authorizations/${encodeURIComponent('did:key:z6Mk')}`)).toBe(true);
@@ -104,7 +121,12 @@ function pageCalls(src: string): Array<{ method: string; path: string; at: numbe
     const method = /method:\s*'(\w+)'/.exec(call)?.[1] ?? 'GET';
     // A template's `${...}` is one segment (or, at the end after a `?`, a query); a query is not part of the route.
     // A `${...}` glued to the end of a segment (`/mine${qs}`) is a query; `${team-join}${path}` keeps its prefix for the local check.
-    const path = (m[1] ?? m[2]).replace(/([^/])\$\{[^}]*\}$/, '$1').replace(/\$\{[^}]*\}/g, 'x').split('?')[0];
+    // An id is filled in as the page fills it: a profile id is a path, encoded into one segment (e2e 2026-12-28: the first
+    // list refused `%2F` everywhere, so every profile read failed while this test, filling in `x`, stayed green).
+    const PROFILE_ID = encodeURIComponent('github.com/humanagencyprotocol/hap-profiles/email@0.4');
+    const path = (m[1] ?? m[2]).replace(/([^/])\$\{[^}]*\}$/, '$1')
+      .replace(/\$\{([^}]*)\}/g, (_x, expr: string) => (/profile|\bid\b/i.test(expr) && /\/api\/(profiles|groups\/[^/]+\/profile-config)\/$/.test((m[1] ?? m[2]).slice(0, (m[1] ?? m[2]).indexOf(_x))) ? PROFILE_ID : 'x'))
+      .split('?')[0];
     out.push({ method, path, at: lineOf(m.index!) });
   }
   return out;
