@@ -60,13 +60,13 @@ type Person = Awaited<ReturnType<typeof person>>;
 let tick = 0;
 const nonce = () => b64uEncode(randomBytes(16));
 
-async function listOf(o: { version: number; prev: MemberList | null; members: Person[]; admin: Person; handover?: Person; names?: string }) {
+async function listOf(o: { version: number; prev: MemberList | null; members: Person[]; admin: Person; handover?: Person; names?: string; team?: string }) {
   const { admin } = o;
   const members = await Promise.all(o.members.map(m => buildTeamMember(m.did, `${o.names ?? 'Name'} of ${m.name}`)));
   members.sort((a, b) => (a.did < b.did ? -1 : 1));
   const old = o.handover;
   const list = buildMemberList({
-    team_id: TEAM, version: o.version, prev: o.prev ? await memberListHash(o.prev) : null, admin_did: admin.did, members,
+    team_id: o.team ?? TEAM, version: o.version, prev: o.prev ? await memberListHash(o.prev) : null, admin_did: admin.did, members,
     handover: old ? { admin_did: old.did, key_id: old.keyId, chain_seq: old.state.head.seq, chain_head: old.state.head.hash } : null,
     key_id: admin.keyId, chain_seq: admin.state.head.seq, chain_head: admin.state.head.hash, created_at: now0 + (tick++), nonce: nonce(),
   });
@@ -76,8 +76,8 @@ async function listOf(o: { version: number; prev: MemberList | null; members: Pe
   return { list, sigs };
 }
 
-async function anchorOf(m: Person, admin: Person) {
-  const anchor = buildAnchor({ member_did: m.did, team_id: TEAM, admin_did: admin.did, version: 1, prev: null, key_id: m.keyId, chain_seq: m.state.head.seq, chain_head: m.state.head.hash, created_at: now0, nonce: nonce() });
+async function anchorOf(m: Person, admin: Person, team = TEAM) {
+  const anchor = buildAnchor({ member_did: m.did, team_id: team, admin_did: admin.did, version: 1, prev: null, key_id: m.keyId, chain_seq: m.state.head.seq, chain_head: m.state.head.hash, created_at: now0, nonce: nonce() });
   return { anchor, sig: await signObject(anchor, m.seed), check: await checkOver(m.checkPriv, await objectHash(anchor)) };
 }
 
@@ -100,6 +100,10 @@ interface Served {
   /** A server that ignores `from` and serves what it likes (an older list than the caller asked for). */
   ignoreFrom: boolean;
   calls: string[];
+  /** What `/api/groups` lists (the real server: every membership row, disabled ones too, in no set order). Default: Personal, then TEAM. */
+  groups?: Array<{ id: string; isPersonal: boolean }>;
+  /** Other teams this person has (had) a membership in: `requester` = the server's view for a non-member; else lists and an anchor. */
+  others?: Record<string, { requester: true } | { lists: Array<{ list: MemberList; sigs: unknown[] }>; anchor: unknown }>;
 }
 
 function rig(opts: { me: Person; chains: Person[]; store: TeamTrustStore }) {
@@ -117,7 +121,18 @@ function rig(opts: { me: Person; chains: Person[]; store: TeamTrustStore }) {
       served.calls.push(path);
       if (served.unreachable) throw Object.assign(new Error('as_unreachable'), { code: 'as_unreachable' });
       const url = new URL(path, 'http://as.invalid');
-      if (url.pathname === '/api/groups') return { status: 200, body: { groups: [{ id: 'personal', isPersonal: true }, { id: TEAM, isPersonal: false }] } };
+      if (url.pathname === '/api/groups') return { status: 200, body: { groups: served.groups ?? [{ id: 'personal', isPersonal: true }, { id: TEAM, isPersonal: false }] } };
+      const other = /^\/api\/teams\/([^/]+)\/(trust|anchor)$/.exec(url.pathname);
+      const o = other && other[1] !== TEAM ? served.others?.[other[1]] : undefined;
+      if (other && other[1] !== TEAM) {
+        if (!o) return { status: 404, body: null };
+        if ('requester' in o) return other[2] === 'anchor' ? { status: 200, body: { anchor: null } } : { status: 200, body: { team_id: other[1], admin_did: null, head: null } };
+        if (other[2] === 'anchor') return { status: 200, body: { anchor: o.anchor } };
+        const sorted = [...o.lists].sort((a, b) => a.list.version - b.list.version);
+        const headList = sorted[sorted.length - 1];
+        const from = Number(url.searchParams.get('from') ?? 1);
+        return { status: 200, body: { team_id: other[1], admin_did: headList.list.admin_did, head: { version: headList.list.version }, lists: sorted.filter(l => l.list.version >= from), truncated: false, next_from: null, leaves: [], leaves_truncated: false, leaves_next_after: null } };
+      }
       if (url.pathname === `/api/teams/${TEAM}/anchor`) return { status: 200, body: { anchor: served.anchor } };
       if (url.pathname === `/api/teams/${TEAM}/trust`) {
         const sorted = [...served.lists].sort((a, b) => a.list.version - b.list.version);
@@ -785,3 +800,59 @@ describe('a removed or departed colleague (team approval S2): who is honoured wh
     expect(who(store, r.clock.now), 'a verified newer version names them again').toEqual([t.A.did, t.M.did, t.X.did].sort());
   });
 });
+
+// Security review 4c: the gateway verifies the team a mandate names, never "the first non-personal group the Authority Server lists". The
+// server lists every membership row (a disabled one of a team the person left too), in no set order.
+describe('which team\'s list is verified (security review 4c)', () => {
+  const OLD = 'team_old';
+
+  it('a person who changed teams: the team they left is listed first and answers "no member"; the page still verifies the team they are in', async () => {
+    const t = await team();
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M], store });
+    r.served.lists = [t.v1, t.v2];
+    r.served.anchor = t.anchor;
+    r.served.groups = [{ id: OLD, isPersonal: false }, { id: 'personal', isPersonal: true }, { id: TEAM, isPersonal: false }];
+    r.served.others = { [OLD]: { requester: true } };
+    expect(await refreshTeamTrust(r.env)).toMatchObject({ ok: true });
+    expect(store.currentTeam()).toBe(TEAM);
+    expect(store.warning()).toBeNull();
+    expect(honouredTeam(store, r.clock.now, TEAM)?.members.map(m => m.did).sort()).toEqual([t.A.did, t.M.did].sort());
+  });
+
+  it('a mandate of TEAM: only TEAM\'s list answers, even when the server lists an old team first and serves that team\'s valid lists', async () => {
+    const t = await team();
+    const X = await person('Xaver');   // on the OLD team's list only (removed from TEAM, or never in it)
+    const o1 = await listOf({ version: 1, prev: null, members: [t.A], admin: t.A, team: OLD });
+    const o2 = await listOf({ version: 2, prev: o1.list, members: [t.A, t.M, X], admin: t.A, team: OLD });
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M, X], store });
+    r.served.lists = [t.v1, t.v2];
+    r.served.anchor = t.anchor;
+    r.served.groups = [{ id: OLD, isPersonal: false }, { id: 'personal', isPersonal: true }, { id: TEAM, isPersonal: false }];
+    r.served.others = { [OLD]: { lists: [o1, o2], anchor: await anchorOf(t.M, t.A, OLD) } };
+    // Asked for TEAM (the group the grant names): TEAM's list, never OLD's.
+    expect(await refreshTeamTrust(r.env, TEAM)).toMatchObject({ ok: true });
+    expect(r.served.calls.some(c => c.includes(`/api/teams/${OLD}/`))).toBe(false);
+    const v = honouredTeam(store, r.clock.now, TEAM);
+    expect(v?.members.some(m => m.did === X.did)).toBe(false);
+    // And a list verified for another team never answers for TEAM.
+    expect(await refreshTeamTrust(r.env, OLD)).toMatchObject({ ok: true });
+    expect(honouredTeam(store, r.clock.now, TEAM)).toBeNull();
+    expect(honouredTeam(store, r.clock.now, OLD)?.members.some(m => m.did === X.did)).toBe(true);
+  });
+
+  it('a mandate of a Personal group: nothing is fetched or recorded (no member list there)', async () => {
+    const t = await team();
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M], store });
+    r.served.lists = [t.v1, t.v2];
+    r.served.anchor = t.anchor;
+    await refreshTeamTrust(r.env);
+    r.served.calls.length = 0;
+    expect(await refreshTeamTrust(r.env, 'personal')).toEqual({ ok: false, code: 'personal_group' });
+    expect(r.served.calls).toEqual(['/api/groups']);
+    expect(store.currentTeam()).toBe(TEAM);
+  });
+});
+
