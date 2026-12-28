@@ -37,7 +37,8 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
   const [removeChosen, setRemoveChosen] = useState('');
   const [result, setResult] = useState<{ text: string; ok: boolean } | null>(null);
   const live = useRef(true);
-  useEffect(() => () => { live.current = false; }, []);
+  // Set again on every mount: StrictMode (main.tsx) mounts twice in a development build, and a ref left false drops every answer.
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   // A computer without Touch ID signs the team list with the unlock password typed again (one field, cleared after every try).
   const modes = useCheckModes();
   const byPassword = modes?.checkWith === 'password';

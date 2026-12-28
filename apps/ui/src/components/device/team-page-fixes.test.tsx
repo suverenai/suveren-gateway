@@ -8,6 +8,7 @@
  *    own: the team-changes host showed it while its panel had nothing to sign;
  *  - finding 3: the member box listed a removed colleague as "member" (the Authority Server holds the membership as disabled).
  */
+import { StrictMode } from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -133,5 +134,15 @@ describe('the add and remove buttons on a computer that signs with the unlock pa
     modes.value = undefined;
     render(<TeamChangesHost teamId="t" teamName="Muster GmbH" api={changesApi(view)} />);
     expect((await screen.findByTestId('changes-remove-button')).textContent).toBe(S13.changesRemoveButton('Ben'));
+  });
+});
+
+// The gateway page runs inside <StrictMode> (main.tsx). A development build mounts every component twice: the first unmount must not leave
+// the host believing it is gone, or it drops every answer and the Team changes card never appears (e2e team-approval-leaving.spec.ts:416,
+// seen when the UI was built by the vitest harness with NODE_ENV=test).
+describe('the Team changes card under StrictMode', () => {
+  it('shows the gateway answer after the double mount', async () => {
+    render(<StrictMode><TeamChangesHost teamId="t" teamName="Muster GmbH" api={changesApi(adminView({ candidates: [{ did: 'did:key:ben', name: 'Ben' }] }))} /></StrictMode>);
+    expect(await screen.findByTestId('changes-remove-member')).toBeTruthy();
   });
 });
