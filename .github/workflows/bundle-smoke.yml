@@ -333,6 +333,13 @@ jobs:
           echo "clean: no gateway or integration processes survived stop"
 
       # Saved ports + data folder (`config set port|mcp-port|data-dir`), with
+      # B1 (gate G5): the shipped gateway refuses changes and gated calls until the Authority Server's protocol versions are
+      # confirmed — before the first answer, while there is none (retried), and for good when there is no common version.
+      # Starts its own gateways (own data folders) against a stand-in server on 127.0.0.1.
+      - name: Fails closed until the Authority Server's versions are known
+        shell: bash
+        run: node scripts/as-versions-smoke.mjs
+
       # NO env vars — the way a login service starts it. Uses the REAL storage
       # on each OS: ~/Library/Application Support/Suveren/gateway.json (macOS),
       # ~/.config/suveren/gateway.json (Linux), HKCU\Software\Suveren\Gateway

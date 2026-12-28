@@ -81,6 +81,9 @@ import { getManifest } from './manifest-loader';
 import { sourceTitle } from './guidance';
 import { sanitizeDescription, checkedReadShape } from './connector-limits';
 
+
+/** B1 — how long a gated call waits for the Authority Server's version answer when none is in yet. */
+const AS_VERSIONS_WAIT_MS = 5_000;
 /** The card the mandate picker shows for this tool's connector and area ("ERP — Invoicing" for a connector with several areas). */
 /**
  * N-22: an action that runs on its own and whose call to the connector threw: the gateway's "The call to the connector failed: …" line
@@ -1102,14 +1105,16 @@ function createGatedToolHandlerInner(
           isError: true,
         };
       }
-      // V7: fail closed when the AS this gateway is paired with does not
-      // support this package's protocol version
-      // (shared-state.ts#checkAsCompat). Checked on every call (not once at
-      // handler-construction time — the startup check runs concurrently
-      // with tool discovery and may still be in flight when handlers are
-      // first built). Only reached for tools that are actually gateable —
-      // a disabled/undescribed tool refuses on its own, above, without
-      // touching `state` at all.
+      // V7 + B1: fail closed unless the AS this gateway is paired with has
+      // answered with a protocol version this package speaks
+      // (shared-state.ts#asVersionRefusal): before the first answer and while
+      // it does not answer, too. Checked on every call (not once at
+      // handler-construction time). A call while no answer is in yet first
+      // waits for one check (bounded), so a call right after the start is not
+      // refused for a race. Only reached for tools that are actually
+      // gateable — a disabled/undescribed tool refuses on its own, above,
+      // without touching `state` at all.
+      if (state.asVersionRefusal && state.asVersions) await state.asVersions.ensure(AS_VERSIONS_WAIT_MS);
       if (state.asVersionRefusal) {
         return { content: [{ type: 'text', text: `Refused: ${state.asVersionRefusal}` }], isError: true };
       }

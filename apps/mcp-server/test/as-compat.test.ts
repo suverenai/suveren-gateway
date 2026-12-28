@@ -31,7 +31,8 @@ describe('SharedState#checkAsCompat', () => {
   it('sets asVersionRefusal when the AS does not list our protocol version', async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { protocolVersion: '0.7', supportedVersions: ['0.6'] }));
     const state = new SharedState(BASE);
-    expect(state.asVersionRefusal).toBeNull();
+    // B1: before the first answer the gateway already refuses (this line asserted `null` = compatible until B1)
+    expect(state.asVersionRefusal).toContain('not yet been able to confirm');
 
     await state.checkAsCompat();
 
@@ -91,13 +92,54 @@ describe('SharedState#checkAsCompat', () => {
     expect(state.asVersionRefusal).toBeNull();
   });
 
-  it('does not set a refusal when the AS is merely unreachable (not this check\'s concern)', async () => {
-    fetchMock.mockRejectedValue(new Error('network down'));
+  // B1 (gate G5): "not checked yet" and "no answer" are not "compatible". This test said the opposite until B1.
+  it('refuses before the first answer, and while the AS does not answer', async () => {
     const state = new SharedState(BASE);
+    expect(state.asVersions.state).toBe('checking');
+    expect(state.asVersionRefusal).toContain('not yet been able to confirm');
 
+    fetchMock.mockRejectedValue(new Error('network down'));
     await state.checkAsCompat();
+    state.asVersions.stop();
+    expect(state.asVersions.state).toBe('unreachable');
+    expect(state.asVersionRefusal).toContain('not yet been able to confirm');
+    // the start message names only a final incompatibility, never the passing states
+    expect(state.asIncompatibleRefusal).toBeNull();
+  });
 
-    expect(state.asVersionRefusal).toBeNull();
+  it('a non-200 answer or a body that is not JSON is no answer, not an incompatible server', async () => {
+    const state = new SharedState(BASE);
+    fetchMock.mockResolvedValueOnce(jsonResponse(404, {}));
+    await state.checkAsCompat();
+    expect(state.asVersions.state).toBe('unreachable');
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => { throw new SyntaxError('not json'); } } as unknown as Response);
+    await state.checkAsCompat();
+    state.asVersions.stop();
+    expect(state.asVersions.state).toBe('unreachable');
+    expect(state.asVersionRefusal).not.toBeNull();
+  });
+
+  it('retries by itself while the AS does not answer, and lets calls through once it answers with a common version', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockRejectedValueOnce(new Error('ECONNREFUSED')).mockRejectedValueOnce(new Error('ECONNREFUSED'))
+        .mockResolvedValue(jsonResponse(200, { protocolVersion: '0.7', supportedVersions: ['0.7'] }));
+      const state = new SharedState(BASE);
+      state.startAsVersionsCheck();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(state.asVersions.state).toBe('unreachable');
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(state.asVersions.state).toBe('unreachable');
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(state.asVersions.state).toBe('compatible');
+      expect(state.asVersionRefusal).toBeNull();
+      expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/api/as/compat'))).toHaveLength(3);
+      // final: no more checks
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/api/as/compat'))).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // Regression: the REAL production suveren.ai, still pre-v0.7 at the time
@@ -155,6 +197,28 @@ describe('createGatedToolHandler — V7 fail-closed on asVersionRefusal', () => 
 
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain('0.6');
+    expect(postReceipt).not.toHaveBeenCalled();
+    expect(callTool).not.toHaveBeenCalled();
+  });
+
+  it('B1: refuses before any ticket request or execution while the versions are not confirmed (no answer yet)', async () => {
+    fetchMock.mockRejectedValue(new Error('network down'));
+    const state = new SharedState(BASE);
+    await state.checkAsCompat();
+    state.asVersions.stop();
+
+    const postReceipt = vi.fn();
+    (state as unknown as { spClient: { postReceipt: typeof postReceipt; isUnlocked: () => boolean } }).spClient = {
+      postReceipt,
+      isUnlocked: () => true,
+    };
+    const callTool = vi.fn();
+    const im = { getAllTools: () => [TOOL], callTool, isSimulationSafe: () => true } as unknown as IntegrationManager;
+
+    const result = await createGatedToolHandler(TOOL, im, state)({ amount: 50 });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('not yet been able to confirm');
     expect(postReceipt).not.toHaveBeenCalled();
     expect(callTool).not.toHaveBeenCalled();
   });
