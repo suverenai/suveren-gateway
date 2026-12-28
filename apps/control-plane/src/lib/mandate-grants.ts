@@ -844,31 +844,27 @@ export class MandateGrants {
     try { return await run; } finally { if (this.teamInflight === run) this.teamInflight = null; }
   }
 
-  /** Group ids the Authority Server listed as this person's Personal group (no member list there; asked once per process). */
-  private readonly personalGroups = new Set<string>();
-
   /**
    * The verified list of the team `teamId` names (the group a mandate's owner-signed grant names), brought up to date as
    * {@link honouredTeam} does. Security review 4c: only THAT team's list and pin answer; another team the Authority Server lists, or lists
-   * first, never does. A Personal group has no list: the person's current team answers, as before. Never throws.
+   * first, never does. A Personal group has no list and honours no colleague (the Authority Server's word that a group is "Personal" must
+   * never make another team's list answer; review of 4c, F1). Never throws.
    */
   private async honouredTeamFor(teamId: string, s?: Session): Promise<VerifiedTeam | null> {
     const { teamTrust: store } = this.d;
-    if (this.personalGroups.has(teamId)) return this.honouredTeam(s);
     let cur: string | null = null;
     try { cur = store.currentTeam(); } catch { return null; }
-    if (cur === teamId) {
-      const v = await this.honouredTeam(s);
-      try { if (store.currentTeam() === teamId) return v; } catch { return null; }
-    }
-    // Another team is current (or none): verify the named one now, once at a time, unless a refusal for it was recorded a moment ago.
+    if (cur === teamId && teamTrustFresh(store, this.now())) return honouredTeam(store, this.now(), teamId);
+    // Not fresh, or another team is current (or none): verify the named one now, unless a refusal for it was recorded a moment ago.
     try { const w = store.warning(); if (w && w.teamId === teamId && this.now() - w.at < 30) return honouredTeam(store, this.now(), teamId); } catch { return null; }
-    if (this.teamInflight) { try { await this.teamInflight; } catch { /* below */ } }
+    if (this.teamInflight) {
+      try { await this.teamInflight; } catch { /* below */ }
+      try { if (store.currentTeam() === teamId && teamTrustFresh(store, this.now())) return honouredTeam(store, this.now(), teamId); } catch { return null; }
+    }
     const run = (async () => {
       let sess = s;
       try { sess ??= await this.session(); } catch { return honouredTeam(store, this.now(), teamId); }
-      const r = await refreshTeamTrust(this.teamEnv(sess), teamId);
-      if (!r.ok && r.code === 'personal_group') { this.personalGroups.add(teamId); return honouredTeam(store, this.now()); }
+      await refreshTeamTrust(this.teamEnv(sess), teamId);
       return honouredTeam(store, this.now(), teamId);
     })();
     this.teamInflight = run;
@@ -881,7 +877,8 @@ export class MandateGrants {
       pinned: (teamId) => { try { return this.d.teamTrust.pin(teamId) !== null; } catch { return true; } },
       head: async (teamId, session) => {
         const store = this.d.teamTrust;
-        const v = await ensureTeamTrust(this.teamEnv(session));
+        // The team the screen names (review of 4c, F3): never "the current team", which may be another one.
+        const v = await this.honouredTeamFor(teamId, session);
         let cur: string | null;
         try { cur = store.currentTeam(); } catch { throw new TeamTrustUnavailable('stale'); }
         if (v && cur === teamId) {
@@ -890,7 +887,10 @@ export class MandateGrants {
         }
         const w = this.teamTrustWarning();
         if (w) throw new TeamTrustUnavailable(w.code);
-        if (cur !== teamId) return null;
+        // A team this gateway pinned a list for never reads as "no list" (that would offer a second version 1).
+        let pinned = true;
+        try { pinned = store.pin(teamId) !== null; } catch { /* unreadable: treated as pinned */ }
+        if (cur !== teamId) { if (pinned) throw new TeamTrustUnavailable('stale'); return null; }
         let had: unknown = null;
         try { had = store.verified(); } catch { /* locked */ }
         if (had) throw new TeamTrustUnavailable('stale');
@@ -966,9 +966,9 @@ export class MandateGrants {
     return honouredTeam(this.d.teamTrust, this.now(), this.listTeam(teamId))?.members.some(m => m.did === did) === true;
   }
 
-  /** The team whose list answers for `teamId` (a mandate's group): itself, or none named (the current team) for a Personal group. */
+  /** The team whose list answers for `teamId` (a mandate's group): exactly that one (none named: the current team, the page's view). */
   private listTeam(teamId?: string): string | undefined {
-    return teamId !== undefined && !this.personalGroups.has(teamId) ? teamId : undefined;
+    return teamId;
   }
 
   /**
@@ -1048,7 +1048,7 @@ export class MandateGrants {
   }
 
   /** When the last forced re-verification of the team's list was made (epoch seconds). */
-  private forcedAt = 0;
+  private readonly forcedAt = new Map<string, number>();
 
   /**
    * Is `did` known on what is held; if not, verify the team's list AGAIN now, once (at most every 10 seconds): a colleague who was added a
@@ -1064,12 +1064,12 @@ export class MandateGrants {
       if (this.ownerKnown(did, teamId)) return true;
     }
     const now = this.now();
-    if (now - this.forcedAt < 10) return false;
+    if (now - (this.forcedAt.get(teamId ?? '') ?? 0) < 10) return false;
     if (this.teamInflight) {   // another caller started one while this one waited: its answer is the answer
       try { await this.teamInflight; } catch { /* as above */ }
       return this.ownerKnown(did, teamId);
     }
-    this.forcedAt = now;
+    this.forcedAt.set(teamId ?? '', now);
     const { teamTrust: store } = this.d;
     const run = (async () => {
       try { await refreshTeamTrust(this.teamEnv(s ?? await this.session()), this.listTeam(teamId)); } catch { /* the state below says what is held */ }
@@ -1114,7 +1114,11 @@ export class MandateGrants {
     const ownerDid = String(grant.owner_did);
     // The list of the team the grant names (security review 4c), never another one the Authority Server lists.
     const grantTeam = typeof grant.group_id === 'string' && grant.group_id ? grant.group_id : undefined;
-    if (ownerDid !== s.stored.rootDid) { if (grantTeam !== undefined) await this.honouredTeamFor(grantTeam, s); else await this.honouredTeam(s); }
+    if (ownerDid !== s.stored.rootDid) {
+      // A colleague's grant that names no team is judged against no list (never "the current team").
+      if (grantTeam === undefined) return refuse('owner_unknown', 'The owner of this mandate is not this person and is not in the verified member list of their team.');
+      await this.honouredTeamFor(grantTeam, s);
+    }
     if (!(await this.knownAfterRecheck(ownerDid, s, grantTeam))) return refuse('owner_unknown', 'The owner of this mandate is not this person and is not in the verified member list of their team.');
     let chain = s.own;
     if (ownerDid !== s.stored.rootDid) {

@@ -842,6 +842,18 @@ describe('which team\'s list is verified (security review 4c)', () => {
     expect(honouredTeam(store, r.clock.now, OLD)?.members.some(m => m.did === X.did)).toBe(true);
   });
 
+  it('a server that calls the mandate\'s team "Personal": no list answers for it, never the current (other) team\'s', async () => {
+    const t = await team();
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M], store });
+    r.served.lists = [t.v1, t.v2];
+    r.served.anchor = t.anchor;
+    await refreshTeamTrust(r.env);   // TEAM verified and current
+    r.served.groups = [{ id: TEAM, isPersonal: false }, { id: 'team_new', isPersonal: true }];
+    expect(await refreshTeamTrust(r.env, 'team_new')).toEqual({ ok: false, code: 'personal_group' });
+    expect(honouredTeam(store, r.clock.now, 'team_new')).toBeNull();
+  });
+
   it('a mandate of a Personal group: nothing is fetched or recorded (no member list there)', async () => {
     const t = await team();
     const store = new TeamTrustStore(await vault());
