@@ -7,6 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import { argRows, HIDDEN_ARG_KEYS } from './approval-view';
 import { buildCreationView } from './preview-render';
+import { recordChange } from './record-change';
 
 const FORMERLY_HIDDEN = ['apiKey', 'api_key', 'accessToken', 'access_token', 'password', 'secret', 'signature', '_imagePreview'];
 const GATEWAY_OWN = ['ticket_id', '_source', '_attachmentsSealed'];
@@ -36,5 +37,11 @@ describe('the card hides only the gateway\'s own arguments', () => {
     const keys = JSON.stringify(view);
     for (const k of FORMERLY_HIDDEN) expect(keys).toContain(`value of ${k}`);
     for (const k of GATEWAY_OWN) expect(keys).not.toContain(`own ${k}`);
+  });
+
+  it('the record-change box does not hide an argument starting with "_" (only the gateway\'s own)', () => {
+    const change = recordChange({ structured: { name: 'A' } }, { name: 'B', _note: 'shown', _source: { id: 'x' } });
+    expect(JSON.stringify(change)).toContain('shown');
+    expect(JSON.stringify(change)).not.toContain('_source');
   });
 });

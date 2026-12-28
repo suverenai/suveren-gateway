@@ -318,6 +318,32 @@ describe('executeCommitted × ExecutionJournal', () => {
     expect(callTool).not.toHaveBeenCalled();
   });
 
+  it('a value from the person\'s own setting ("api_key" via settingArgs) is not refused', async () => {
+    const postReceipt = vi.fn().mockResolvedValue({ receipt: receiptFor('rcpt-1'), idempotent: false });
+    const { state } = buildState(dir, postReceipt);
+    const withSetting = { ...PROPOSAL, toolArgs: { ...PROPOSAL.toolArgs, api_key: 'from-the-setting' } };
+    const own = state.proposalSubmissions.get(PROPOSAL.id)!;
+    (state as unknown as { proposalSubmissions: { get: () => unknown } }).proposalSubmissions.get = () => ({ ...own, toolArgsHash: hashToolArgs(withSetting.toolArgs) });
+    const callTool = vi.fn().mockResolvedValue({ content: [{ type: 'text', text: 'dispatched' }] });
+    const setting = { ...TOOL, gating: { ...TOOL.gating, settingArgs: { api_key: 'apiKeySetting' } } } as unknown as DiscoveredTool;
+    const im = { getAllTools: () => [setting], callTool } as unknown as IntegrationManager;
+    const r = await executeCommitted(withSetting, state, im);
+    expect(r.text).not.toMatch(/does not accept/);
+    expect(postReceipt).toHaveBeenCalled();
+  });
+
+  it('a tool this gateway does not offer now is not run, and no ticket is requested', async () => {
+    const postReceipt = vi.fn().mockResolvedValue({ receipt: receiptFor('rcpt-1'), idempotent: false });
+    const { state } = buildState(dir, postReceipt);
+    const callTool = vi.fn();
+    const im = { getAllTools: () => [], callTool } as unknown as IntegrationManager;
+    const r = await executeCommitted(PROPOSAL, state, im);
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/not available on this gateway/);
+    expect(postReceipt).not.toHaveBeenCalled();
+    expect(callTool).not.toHaveBeenCalled();
+  });
+
   it('a tool the manifest now disables is not run, and no ticket is requested', async () => {
     const postReceipt = vi.fn().mockResolvedValue({ receipt: receiptFor('rcpt-1'), idempotent: false });
     const { state } = buildState(dir, postReceipt);

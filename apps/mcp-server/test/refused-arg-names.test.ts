@@ -77,6 +77,30 @@ describe('discovery: a tool that acts and offers a refused name is left out (rea
   });
 });
 
+describe('discovery: the ways a manifest keeps such a tool (real connector over stdio)', () => {
+  let im: IntegrationManager;
+  afterEach(async () => { await im?.shutdown(); });
+  const withPay = (pay: Record<string, unknown>): IntegrationConfig => {
+    const c = config();
+    (c.toolGating as { overrides: Record<string, unknown> }).overrides.pay = { executionMapping: {}, staticExecution: { action_type: 'pay' }, ...pay };
+    return c;
+  };
+
+  it('a manifest that blocks the name keeps the tool, without the argument', async () => {
+    im = new IntegrationManager(new Map());
+    await im.startIntegration(withPay({ blockedArgs: ['secret'] }));
+    const pay = im.getAllTools().find((t) => t.originalName === 'pay');
+    expect(pay).toBeDefined();
+    expect(Object.keys((pay!.inputSchema as { properties: object }).properties)).not.toContain('secret');
+  });
+
+  it('an internal tool (never called by the AI) is not left out by this rule', async () => {
+    im = new IntegrationManager(new Map());
+    await im.startIntegration(withPay({ internal: true }));
+    expect(im.getAllTools().find((t) => t.originalName === 'pay')?.internal).toBe(true);
+  });
+});
+
 describe('refuseTool: which tools the rule applies to', () => {
   const schema = (name: string) => ({ type: 'object', properties: { amount: { type: 'number' }, [name]: { type: 'string' } } });
   it('a tool that acts is refused for every refused name, and the reason names it', () => {
@@ -101,6 +125,8 @@ describe('refuseTool: which tools the rule applies to', () => {
   });
 });
 
+// In the installed wiring this check is reached only for a name the manifest blocks (the tool stays offered, without it);
+// any other name a tool does not offer is answered first by `UNKNOWN_ARG` (index.ts). It is the second, independent check.
 describe('call: a call that carries a refused name is refused first', () => {
   /** Reaching either of these means the refusal did not short-circuit. */
   const explode = new Proxy({}, { get() { throw new Error('did not short-circuit'); } });
@@ -118,7 +144,7 @@ describe('call: a call that carries a refused name is refused first', () => {
   }) as unknown as DiscoveredTool;
 
   it('a tool that acts: refused before any manager or state work, recorded under Blocked', async () => {
-    for (const t of [tool(), tool(undefined, ['other'])]) {
+    for (const t of [tool(), tool(undefined, ['other']), tool(undefined, ['secret'])]) {
       recorded.length = 0;
       const r = await createGatedToolHandler(t, explode as never, recordOnly as never)({ amount: 10, secret: 's3cr3t' });
       expect(r.isError).toBe(true);

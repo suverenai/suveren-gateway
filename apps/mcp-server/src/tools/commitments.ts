@@ -281,6 +281,15 @@ export async function executeCommitted(
   // The manifest as it is NOW decides what may run, not as it was when the request was filed: a request filed by an
   // older gateway and approved after an update must not run a tool the manifest now disables, or an argument it now
   // blocks. BEFORE the ticket request (asking for it marks the proposal executed on the Authority Server).
+  // A tool this gateway does not offer now (its connector is not running, or the tool is left out, e.g. by the
+  // argument-name rule below) does not run: without it the gateway cannot do its own steps (ticket id, footer, encoding).
+  // Nothing is requested, so the proposal stays committed and runs once the tool is offered again.
+  if (!discovered) {
+    return {
+      text: `Proposal ${proposal.id}: not run — "${proposal.tool}" is not available on this gateway right now. Nothing ran and no ticket was requested.`, // DRAFT
+      isError: true,
+    };
+  }
   if (discovered?.gating?.category === 'disabled') {
     const why = discovered.gating.disabledReason;
     return {
@@ -292,7 +301,10 @@ export async function executeCommitted(
   {
     // An argument name the gateway does not accept for a tool that acts (connector-limits.ts REFUSED_ACTION_ARG_NAMES,
     // security review 2026-12, 5a): a request filed before this rule, or by an older gateway, does not run with one.
-    const refusedNow = refusedArgNames(Object.keys(toolArgs));
+    // A value from the person's own connector setting (manifest `settingArgs`) is the person's, not the AI's: the write
+    // path put it into the request before the card, as on the automatic path, where the call check never sees it.
+    const fromSettings = new Set(Object.keys(discovered?.gating?.settingArgs ?? {}));
+    const refusedNow = refusedArgNames(Object.keys(toolArgs).filter(k => !fromSettings.has(k)));
     if (refusedNow.length > 0) {
       return {
         text: `Proposal ${proposal.id}: blocked — the request carries ${refusedNow.map(x => `"${x}"`).join(', ')}, a name the gateway does not accept for a tool that changes something. ` +
