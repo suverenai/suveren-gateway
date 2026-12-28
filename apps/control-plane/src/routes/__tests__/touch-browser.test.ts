@@ -9,12 +9,13 @@
  * fake helper process (a real touch cannot be automated). A spy on the vault's two touch calls counts the prompts.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { StubAs } from '../../__tests__/helpers/stub-as';
 import { bootGateway, call, sessionHeaders, sessionOf, browserHeaders, withBrowser, touchBrowserOf, tmpDir, PW, type GatewayRig, type TouchBrowser } from '../../__tests__/helpers/device-rig';
 import { PlatformHelper } from '../../lib/platform-helper';
+import { TouchBrowsers, TOUCH_BROWSER_IDLE_MS, TOUCH_BROWSER_MAX } from '../../lib/touch-browsers';
 
 const FAKE = fileURLToPath(new URL('../../../../../packages/unlock-helper/test/fake-helper.mjs', import.meta.url));
 
@@ -40,14 +41,14 @@ function promptCounter(gw: GatewayRig): () => number {
   return () => a.mock.calls.length + b.mock.calls.length;
 }
 
-async function boot(as: StubAs, dir: string, platform: PlatformHelper): Promise<GatewayRig> {
-  const gw = await bootGateway({ as, dir, fresh: !existsSync(join(dir, 'vault.enc.json')), platform });
+async function boot(as: StubAs, dir: string, platform: PlatformHelper, opensPageSession?: boolean): Promise<GatewayRig> {
+  const gw = await bootGateway({ as, dir, fresh: !existsSync(join(dir, 'vault.enc.json')), platform, ...(opensPageSession === undefined ? {} : { opensPageSession }) });
   open.push(gw);
   return gw;
 }
 
 /** A gateway whose person turned Touch ID unlock on in their browser; returns that browser's secrets. Then a restart: locked. */
-async function touchOn(platform: 'darwin' | 'win32' = 'darwin') {
+async function touchOn(platform: 'darwin' | 'win32' = 'darwin', opensPageSession?: boolean) {
   const as = await new StubAs().listen();
   open.push(as);
   const dir = tmpDir();
@@ -58,7 +59,7 @@ async function touchOn(platform: 'darwin' | 'win32' = 'darwin') {
   const browser = (touchBrowserOf(en) ?? s.touch) as TouchBrowser;
   await gw1.close();
   open.splice(open.indexOf(gw1), 1);
-  const gw = await boot(as, dir, fakeHost(platform));
+  const gw = await boot(as, dir, fakeHost(platform), opensPageSession);
   expect(gw.vault.isUnlocked()).toBe(false);
   return { as, dir, gw, browser, prompts: promptCounter(gw) };
 }
@@ -161,5 +162,96 @@ describe('a touch opens the page only for a browser that signed in with the pass
     const off = await call(gw.port, 'POST', '/auth/platform/disable', { headers: withBrowser(sessionHeaders(s), kept, gw.port), body: { password: NEW } });
     expect(off.status).toBeLessThan(300);
     expect(await status(kept!)).toBe(false);
+  });
+  it('a touch sign-in sends the touch cookie again (its 30 days restart in the browser too)', async () => {
+    const { gw, browser } = await touchOn();
+    const own = await call(gw.port, 'POST', '/auth/unlock/platform', { body: {}, headers: browserHeaders(browser, gw.port) });
+    const c = (own.headers['set-cookie'] ?? []).map(String).find(x => x.startsWith(`suveren_touch_${gw.port}=`));
+    expect(c).toContain(`=${browser.cookie};`);
+    expect(c).toMatch(/Path=\/auth; Max-Age=2592000; HttpOnly; SameSite=Strict/);
+  });
+
+  it('the cookie of one browser with the key of another is not a browser', async () => {
+    const { gw, browser, prompts } = await touchOn();
+    const other = sessionOf(await call(gw.port, 'POST', '/auth/unlock', { body: { password: PW } })).touch!;
+    const mixed = await call(gw.port, 'POST', '/auth/unlock/platform', { body: {}, headers: { cookie: browserHeaders(browser, gw.port).cookie, 'x-suveren-touch-browser': other.key } });
+    expect(mixed.body).toMatchObject({ code: 'touch_not_here' });
+    expect(prompts()).toBe(0);
+  });
+
+  it('typing the password again in the same browser keeps its pair and does not fill the list', async () => {
+    const { gw, dir, browser } = await touchOn();
+    const n = new TouchBrowsers(dir).count();
+    for (let i = 0; i < 3; i++) {
+      const again = sessionOf(await call(gw.port, 'POST', '/auth/unlock', { body: { password: PW }, headers: browserHeaders(browser, gw.port) }));
+      expect(again.touch).toEqual(browser);
+    }
+    // A browser that lost only its key (storage cleared, cookie kept) gets a new pair; its old entry goes.
+    const fresh = sessionOf(await call(gw.port, 'POST', '/auth/unlock', { body: { password: PW }, headers: { cookie: browserHeaders(browser, gw.port).cookie } })).touch!;
+    expect(fresh.key).not.toBe(browser.key);
+    expect(new TouchBrowsers(dir).count()).toBe(n);
+  });
+
+  it('with the constant off (the vault alone) a stranger cannot make the prompt appear either', async () => {
+    const { gw, prompts, browser } = await touchOn('darwin', false);
+    expect((await call(gw.port, 'POST', '/auth/unlock/platform', { body: {} })).body).toMatchObject({ code: 'touch_not_here' });
+    expect(prompts()).toBe(0);
+    expect((await call(gw.port, 'POST', '/auth/unlock/platform', { body: {}, headers: browserHeaders(browser, gw.port) })).body).toMatchObject({ unlocked: true, sessionOpened: false });
+  });
+
+  it('clear() forgets every browser (used by the first password, a password change and turning Touch ID off)', async () => {
+    const dir = tmpDir();
+    const tb = new TouchBrowsers(dir);
+    const old = tb.issue(4000);
+    expect(tb.knows({ cookie: old.setCookie.split(';')[0].split('=')[1], key: old.key })).toBe(true);
+    tb.clear();
+    expect(tb.knows({ cookie: old.setCookie.split(';')[0].split('=')[1], key: old.key })).toBe(false);
+  });
+});
+
+describe('the store of browsers (lib/touch-browsers.ts)', () => {
+  const pair = (b: { setCookie: string; key: string }) => ({ cookie: b.setCookie.split(';')[0].split('=')[1], key: b.key });
+
+  it('30 days without use and the browser is gone; use restarts the 30 days', () => {
+    let t = 1_000_000;
+    const tb = new TouchBrowsers(tmpDir(), () => t);
+    const a = pair(tb.issue(4000));
+    t += TOUCH_BROWSER_IDLE_MS - 1;
+    expect(tb.renew(a)).toBe(true);
+    t += TOUCH_BROWSER_IDLE_MS - 1;
+    expect(tb.knows(a)).toBe(true);
+    t += 2;
+    expect(tb.knows(a)).toBe(false);
+  });
+
+  it(`at most ${TOUCH_BROWSER_MAX} browsers: the one used longest ago goes`, () => {
+    let t = 1;
+    const tb = new TouchBrowsers(tmpDir(), () => t);
+    const all = Array.from({ length: TOUCH_BROWSER_MAX + 1 }, () => { t += 1; return pair(tb.issue(4000)); });
+    expect(tb.count()).toBe(TOUCH_BROWSER_MAX);
+    expect(tb.knows(all[0])).toBe(false);
+    expect(tb.knows(all[TOUCH_BROWSER_MAX])).toBe(true);
+  });
+
+  it('an unreadable store knows no browser (a touch is not asked for; the password still works)', () => {
+    const dir = tmpDir();
+    const tb = new TouchBrowsers(dir);
+    const a = pair(tb.issue(4000));
+    writeFileSync(join(dir, 'touch-browsers.json'), '{ not json');
+    expect(tb.knows(a)).toBe(false);
+  });
+
+  // A read-only folder: not on Windows (chmod does not stop writes there), not as root.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a clear that cannot be written still forgets every browser in this process', () => {
+    const dir = tmpDir();
+    const tb = new TouchBrowsers(dir);
+    const a = pair(tb.issue(4000));
+    chmodSync(dir, 0o500);
+    try {
+      expect(() => tb.clear()).toThrow();
+      expect(tb.knows(a)).toBe(false);
+    } finally { chmodSync(dir, 0o700); }
+    const b = pair(tb.issue(4000));
+    expect(tb.knows(b)).toBe(true);
   });
 });

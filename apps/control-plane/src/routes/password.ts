@@ -142,6 +142,8 @@ export function createPasswordRouter(deps: PasswordRouterDeps): Router {
     }
     // The password is set. If the MCP server has not confirmed the move to the
     // new key, the marker stays and the retry (background, unlock, login) finishes it.
+    // The first password of this vault: no browser from before it may ask for a touch.
+    try { pageSession.touchBrowsers?.clear(); } catch { /* forgotten in memory; logged */ }
     if (moved.outcome !== 'done') { res.status(202).json({ ok: true, rekeyPending: true, ...startSession(req, res) }); return; }
     res.json({ ok: true, ...startSession(req, res) });
   });
@@ -214,7 +216,7 @@ export function createPasswordRouter(deps: PasswordRouterDeps): Router {
     if (!(await vault.changePassword(current, next))) { fail(res, 401, 'wrong_password'); return; }
     limiter.succeed();
     // Every browser that knew the old password types the new one once before a touch works there again; this one just did.
-    try { pageSession.touchBrowsers?.clear(); } catch { /* the store is read fail-closed */ }
+    try { pageSession.touchBrowsers?.clear(); } catch { /* forgotten in memory until a restart; logged */ }
     res.json({ ok: true, ...touchBrowser(req, res) });
   });
 

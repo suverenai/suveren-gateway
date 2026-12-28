@@ -158,13 +158,14 @@ export class DeviceClient {
 
   // Password and unlock
   setPassword(apiKey: string, password: string) {
-    return this.go<UnlockAnswer & { rekeyPending?: boolean }>('/auth/password/set', { ...json({ password }), headers: { 'X-API-Key': apiKey } });
+    return this.go<UnlockAnswer & { rekeyPending?: boolean }>('/auth/password/set', { ...json({ password }), headers: { 'X-API-Key': apiKey, ...touchBrowserHeaders() } });
   }
-  unlock(password: string) { return this.go<UnlockAnswer>('/auth/unlock', json({ password })); }
+  /** With this browser's touch key, so a browser that already has one keeps it (lib/touch-browser-key.ts). */
+  unlock(password: string) { return this.go<UnlockAnswer>('/auth/unlock', { ...json({ password }), headers: touchBrowserHeaders() }); }
   unlockPlatform() { return this.go<PlatformUnlockAnswer>('/auth/unlock/platform', { ...json({}), headers: touchBrowserHeaders() }); }
   platformCapabilities() { return this.go<PlatformCapabilities>('/auth/platform/capabilities'); }
   /** Turn unlock by Touch ID on (page session; the unlock password, and the touches the helper asks for). */
-  enablePlatform(password: string) { return this.go<{ backend: string; policy: string }>('/auth/platform/enable', json({ password })); }
+  enablePlatform(password: string) { return this.go<{ backend: string; policy: string }>('/auth/platform/enable', { ...json({ password }), headers: touchBrowserHeaders() }); }
 
   // One-time start access (DEC-93): a gateway nobody has used starts at Connect, without an account key.
   // Its own session: the token goes in START_HEADER, never in the page session's header.

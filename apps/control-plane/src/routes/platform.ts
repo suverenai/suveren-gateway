@@ -186,7 +186,8 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
     // before. Anyone else (any program on this computer, also another OS user's) is refused BEFORE a prompt appears, so
     // a habitual touch can never hand them a page session. Locked or open vault alike. The password still works.
     // (Touch ID unlock off: the vault answers `not_enabled` below, without a prompt, as before.)
-    if (opensSession && vault.hasPlatformUnlock() && !knownBrowser(req)) { fail(res, 403, 'touch_not_here'); return; }
+    // Also with the constant off (the vault alone): a stranger may not even make the prompt appear.
+    if (vault.hasPlatformUnlock() && !knownBrowser(req)) { fail(res, 403, 'touch_not_here'); return; }
     const attempt = limiter.begin();
     if (!attempt.allowed) {
       res.setHeader('Retry-After', String(attempt.retryAfterSeconds));
@@ -203,10 +204,15 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
     limiter.succeed();
     res.setHeader('Cache-Control', 'no-store');
     if (opensSession) {
+      // Checked again after the touch (a password change elsewhere may have forgotten this browser meanwhile), and its
+      // 30 days restart: on disk and in the browser (the cookie is sent again with a fresh Max-Age).
+      const presented = presentedBy(req.headers, portOf(req));
+      let still = false;
+      try { still = !!pageSession.touchBrowsers?.renew(presented); } catch { still = false; }
+      if (!still) { fail(res, 403, 'touch_not_here'); return; }
       const s = pageSession.sessions.open();
       res.setHeader('Set-Cookie', sessionCookieHeader(s.cookie));
-      // A sign-in in this browser: its 30 days restart.
-      try { pageSession.touchBrowsers?.renew(presentedBy(req.headers, portOf(req))); } catch { /* the session stands */ }
+      appendSetCookie(res, pageSession.touchBrowsers!.cookieHeader(portOf(req), presented.cookie!));
       res.json({ ok: true, unlocked: true, sessionOpened: true, sessionToken: s.token });
     } else {
       // The vault is open (the agents continue); the page needs the unlock password for a session.
@@ -264,7 +270,7 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
   router.post('/platform/disable', sameOrigin, withSession, (req, res) => withPassword(req, res, async (password) => {
     const moved = await vault.disablePlatformUnlock(password, mcp);
     // Touch ID unlock is off: no browser may ask for a touch any more; turning it on again starts from the password.
-    try { pageSession.touchBrowsers?.clear(); } catch { /* the store is read fail-closed */ }
+    try { pageSession.touchBrowsers?.clear(); } catch { /* forgotten in memory until a restart; logged */ }
     res.setHeader('Cache-Control', 'no-store');
     // Like the move to a password: if the MCP server has not confirmed the new key, the marker stays and the retry finishes it.
     if (moved.outcome === 'locked') { fail(res, 503, 'rekey_pending'); return; }

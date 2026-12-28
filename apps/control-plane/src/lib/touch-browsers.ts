@@ -21,7 +21,7 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, readFileSync, unlinkSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomic } from './atomic-write';
 import { parseCookie } from './page-session';
@@ -62,6 +62,9 @@ export function presentedBy(headers: { cookie?: string; [h: string]: unknown }, 
 }
 
 export class TouchBrowsers {
+  /** Set by {@link clear}: entries from before it never count again in this process, even if the file could not be written. */
+  private clearedAt = -Infinity;
+
   constructor(private readonly dir: string, private readonly now: () => number = Date.now) {}
 
   private path(): string { return join(this.dir, FILE); }
@@ -71,7 +74,7 @@ export class TouchBrowsers {
       const raw = JSON.parse(readFileSync(this.path(), 'utf-8')) as { v?: unknown; entries?: unknown };
       if (raw.v !== 1 || !Array.isArray(raw.entries)) return [];
       const t = this.now();
-      return raw.entries.filter((e): e is Entry => !!e && typeof e.c === 'string' && typeof e.k === 'string' && typeof e.at === 'number' && t - e.at < TOUCH_BROWSER_IDLE_MS);
+      return raw.entries.filter((e): e is Entry => !!e && typeof e.c === 'string' && typeof e.k === 'string' && typeof e.at === 'number' && t - e.at < TOUCH_BROWSER_IDLE_MS && e.at > this.clearedAt);
     } catch {
       // Missing or unreadable: no browser is known, and a touch is not asked for (fails closed; the password still works).
       return [];
@@ -90,8 +93,10 @@ export class TouchBrowsers {
     if (this.renew(presented)) return { setCookie: this.cookieHeader(port, presented.cookie!), key: presented.key! };
     const cookie = randomBytes(32).toString('base64url');
     const key = randomBytes(32).toString('base64url');
-    const entries = this.read().sort((a, b) => b.at - a.at).slice(0, TOUCH_BROWSER_MAX - 1);
-    entries.unshift({ c: sha(cookie), k: sha(key), at: this.now() });
+    // This browser's earlier entry (its cookie, with a key it lost) goes, so re-typing the password does not fill the list.
+    const own = presented.cookie && presented.cookie.length <= 128 ? sha(presented.cookie) : null;
+    const entries = this.read().filter(e => !own || !same(e.c, own)).sort((a, b) => b.at - a.at).slice(0, TOUCH_BROWSER_MAX - 1);
+    entries.unshift({ c: sha(cookie), k: sha(key), at: Math.max(this.now(), this.clearedAt + 1) });
     this.write(entries);
     return { setCookie: this.cookieHeader(port, cookie), key };
   }
@@ -121,7 +126,15 @@ export class TouchBrowsers {
 
   /** Forget every browser (Touch ID unlock turned off, the password changed): the password is needed once again in each. */
   clear(): void {
-    try { if (existsSync(this.path())) unlinkSync(this.path()); } catch { this.write([]); }
+    // In memory first: even if the file cannot be written, no browser known so far counts again until a restart.
+    // The `at` of a later entry is strictly greater.
+    this.clearedAt = this.now();
+    try {
+      this.write([]);
+    } catch (err) {
+      console.error('[Control Plane] Forgetting the Touch ID browsers on disk failed (forgotten until a restart):', err instanceof Error ? err.name : 'error');
+      throw err;
+    }
   }
 
   count(): number { return this.read().length; }
