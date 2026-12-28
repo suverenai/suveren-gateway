@@ -17,7 +17,14 @@ import { platformCheckKey, platformCheckProof, sha256Hash } from '@suveren/unloc
 import { StubAs } from '../../__tests__/helpers/stub-as';
 import { StubMandates } from '../../__tests__/helpers/stub-as-mandates';
 import { StubProposals } from '../../__tests__/helpers/stub-as-proposals';
-import { bootGateway, call, sessionHeaders, tmpDir, FAST, PW, type GatewayRig } from '../../__tests__/helpers/device-rig';
+import { bootGateway, call, browserHeaders, sessionHeaders, tmpDir, FAST, PW, type GatewayRig, type TouchBrowser } from '../../__tests__/helpers/device-rig';
+
+/**
+ * The person's browser: it signed in with the password in world(), so a touch may open the page there (finding 1b,
+ * lib/touch-browsers.ts). A touch asked for by any other caller is refused before a prompt (touch-browser.test.ts).
+ */
+let browser: TouchBrowser | undefined;
+const personBrowser = (port: number): Record<string, string> => browserHeaders(browser, port);
 import { PlatformHelper, platformKeysAllowed, unlockKeyService } from '../../lib/platform-helper';
 import { PlatformChecks, CheckKeyStore, CheckError, checkAuthFrom, platformGate, platformPresence, type StoredCheckKey } from '../../lib/platform-checks';
 import { PASSWORD_CHECK_BACKEND } from '../../lib/password-check';
@@ -200,6 +207,7 @@ async function world(mode = { touch: 'ok' }) {
   const gw: GatewayRig = await bootGateway({ as, platform: host, mandate: { deliver: async () => {}, reads: { heldBack: async () => [], signedMandate: async () => ({ refusal: 'none', code: 'MANDATE_NOT_ACTIVE' }) as never } }, decision: { facts: async () => ({ mandateId: props.mandateId, actionType: props.actionType }) } });
   open.push(gw);
   const session = await gw.unlock();
+  browser = session.touch;
   const h = sessionHeaders(session);
   const post = (path: string, body: unknown = {}) => call(gw.port, 'POST', path, { headers: h, body });
   const get = (path: string) => call(gw.port, 'GET', path, { headers: h });
@@ -289,7 +297,7 @@ describe('a Windows gateway with Windows Hello, through the routes', () => {
     const mode = { touch: 'cancel' };
     const gw2 = await bootGateway({ as: w.as, dir, fresh: false, platform: windowsHost(mode) });
     open.push(gw2);
-    const no = await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {} });
+    const no = await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw2.port) });
     expect(no.status).toBe(409);
     expect(no.body).toMatchObject({ code: 'cancelled' });
     expect(gw2.vault.isUnlocked()).toBe(false);
@@ -298,7 +306,7 @@ describe('a Windows gateway with Windows Hello, through the routes', () => {
     open.splice(open.indexOf(gw2), 1);
     const gw3 = await bootGateway({ as: w.as, dir, fresh: false, platform: gw3host });
     open.push(gw3);
-    const un = await call(gw3.port, 'POST', '/auth/unlock/platform', { body: {} });
+    const un = await call(gw3.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw3.port) });
     expect(un.status, un.text).toBe(200);
     expect(un.body).toMatchObject({ ok: true, unlocked: true, sessionOpened: true });
     expect(gw3.vault.getVaultKeyHex()).toBe(keyHex);

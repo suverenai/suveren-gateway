@@ -18,6 +18,7 @@ import { sessionCookieHeader, checkOriginAndHost, parseCookie, SESSION_COOKIE } 
 import type { UnlockLimiter } from '../lib/unlock-limiter';
 import type { ChangeConfirmations } from '../lib/change-confirmation';
 import { pageSessionVerdict, type PageSessionDeps } from '../middleware/auth';
+import { appendSetCookie, presentedBy } from '../lib/touch-browsers';
 
 export const MIN_PASSWORD_LENGTH = 10;
 export const MAX_PASSWORD_LENGTH = 256;
@@ -87,10 +88,29 @@ export function createPasswordRouter(deps: PasswordRouterDeps): Router {
     next();
   };
 
-  const startSession = (res: Response): { sessionToken: string } => {
+  /**
+   * A page session after the person typed the password in this browser. This browser may then sign in by a touch
+   * (lib/touch-browsers.ts): `touchBrowserKey` goes to the page's local storage, its cookie with it.
+   */
+  const startSession = (req: Request, res: Response): { sessionToken: string; touchBrowserKey?: string } => {
     const s = sessions.open();
     res.setHeader('Set-Cookie', sessionCookieHeader(s.cookie));
-    return { sessionToken: s.token };
+    return { sessionToken: s.token, ...touchBrowser(req, res) };
+  };
+
+  const touchBrowser = (req: Request, res: Response): { touchBrowserKey?: string } => {
+    const tb = pageSession.touchBrowsers;
+    if (!tb) return {};
+    const port = req.socket.localPort ?? 0;
+    try {
+      const b = tb.issue(port, presentedBy(req.headers, port));
+      appendSetCookie(res, b.setCookie);
+      return { touchBrowserKey: b.key };
+    } catch (err) {
+      // The sign-in stands; only a touch in this browser keeps needing the password.
+      console.error('[Control Plane] Remembering this browser for Touch ID failed:', err instanceof Error ? err.name : 'error');
+      return {};
+    }
   };
 
   router.get('/password/status', (_req, res) => {
@@ -122,8 +142,8 @@ export function createPasswordRouter(deps: PasswordRouterDeps): Router {
     }
     // The password is set. If the MCP server has not confirmed the move to the
     // new key, the marker stays and the retry (background, unlock, login) finishes it.
-    if (moved.outcome !== 'done') { res.status(202).json({ ok: true, rekeyPending: true, ...startSession(res) }); return; }
-    res.json({ ok: true, ...startSession(res) });
+    if (moved.outcome !== 'done') { res.status(202).json({ ok: true, rekeyPending: true, ...startSession(req, res) }); return; }
+    res.json({ ok: true, ...startSession(req, res) });
   });
 
   router.post('/unlock', sameOrigin, async (req, res) => {
@@ -147,7 +167,7 @@ export function createPasswordRouter(deps: PasswordRouterDeps): Router {
       if (moved.outcome === 'locked') { fail(res, 503, 'rekey_incomplete'); return; }
       rekeyPending = moved.outcome === 'pending';
     }
-    res.json({ ok: true, ...(rekeyPending ? { rekeyPending } : {}), ...startSession(res) });
+    res.json({ ok: true, ...(rekeyPending ? { rekeyPending } : {}), ...startSession(req, res) });
     afterUnlock?.();
   });
 
@@ -193,7 +213,9 @@ export function createPasswordRouter(deps: PasswordRouterDeps): Router {
     }
     if (!(await vault.changePassword(current, next))) { fail(res, 401, 'wrong_password'); return; }
     limiter.succeed();
-    res.json({ ok: true });
+    // Every browser that knew the old password types the new one once before a touch works there again; this one just did.
+    try { pageSession.touchBrowsers?.clear(); } catch { /* the store is read fail-closed */ }
+    res.json({ ok: true, ...touchBrowser(req, res) });
   });
 
   const sessionIdOf = (req: Request): string => pageSession.sessions.idOf(parseCookie(req.headers.cookie, SESSION_COOKIE)) ?? '';

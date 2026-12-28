@@ -11,6 +11,7 @@
  * longer a credential for this gateway's own routes.
  */
 
+import type { TouchBrowsers } from '../lib/touch-browsers';
 import type { Request, Response, NextFunction } from 'express';
 import type { Vault } from '../lib/vault';
 import {
@@ -22,6 +23,8 @@ export interface PageSessionDeps {
   sessions: PageSessions;
   /** False when the control plane listens on more than this machine. */
   listensOnLoopbackOnly: boolean;
+  /** The browsers that signed in here with the password (lib/touch-browsers.ts). Unset: a touch never opens a page session. */
+  touchBrowsers?: TouchBrowsers;
 }
 
 export type SessionVerdict = { ok: true } | { ok: false; status: number; code: string };

@@ -9,6 +9,7 @@
  * 7. Proxies GitHub API requests (PAT never sent to browser)
  */
 
+import { TouchBrowsers } from './lib/touch-browsers';
 import { noForeignFraming } from './lib/no-foreign-framing';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
@@ -175,6 +176,8 @@ const bindHost = process.env.SUVEREN_BIND_HOST?.trim() || '127.0.0.1';
 const pageSessionDeps: PageSessionDeps = {
   sessions: new PageSessions(),
   listensOnLoopbackOnly: bindHost === '127.0.0.1' || bindHost === 'localhost' || bindHost === '::1',
+  // Browsers that signed in with the password; only they may ask for a touch (lib/touch-browsers.ts, finding 1b).
+  touchBrowsers: new TouchBrowsers(DATA_DIR),
 };
 vault.onLocked(() => pageSessionDeps.sessions.endAll());
 // Was the vault locked while this process ran (Logout, an ended session, ...)? The unlock page then says "the gateway is

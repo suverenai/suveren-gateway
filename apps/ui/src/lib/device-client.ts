@@ -6,6 +6,7 @@
  */
 
 import { spClient } from './sp-client';
+import { keepTouchBrowserKey, touchBrowserHeaders } from './touch-browser-key';
 import { checkBody, WITH_HELLO, type CheckSecret } from './check-secret';
 
 /** The header of the one-time start session (DEC-93; control plane lib/first-start.ts). */
@@ -51,7 +52,8 @@ function unreachable<T>(): Result<T> {
 
 export interface PasswordStatus { passwordSet: boolean }
 export interface UnlockAnswer { ok: true; rekeyPending?: boolean; sessionToken: string }
-export interface PlatformStatus { unlockEnabled: boolean }
+/** `touchHere`: this browser may ask for a touch (it signed in here with the password before). Missing on an older gateway. */
+export interface PlatformStatus { unlockEnabled: boolean; touchHere?: boolean }
 export interface PlatformUnlockAnswer { unlocked: true; sessionOpened: boolean; sessionToken?: string }
 /** How a computer gives a check: `touch` (Touch ID), `password` (the unlock password typed again), `null` (it has none). */
 export type CheckWith = 'touch' | 'password' | null;
@@ -138,14 +140,19 @@ export class DeviceClient {
   constructor(private readonly send: Transport = (p, i) => spClient.request(p, i)) {}
 
   private async go<T>(path: string, init?: RequestInit): Promise<Result<T>> {
-    try { return await read<T>(await this.send(path, init)); } catch { return unreachable<T>(); }
+    let r: Result<T>;
+    try { r = await read<T>(await this.send(path, init)); } catch { return unreachable<T>(); }
+    // A password sign-in (or the password at turning Touch ID on) hands this browser its touch key (lib/touch-browser-key.ts).
+    if (r.ok) keepTouchBrowserKey(r.data);
+    return r;
   }
 
   // Probes that need no session
   /** Start over for another account: confirmed by the unlock password; the gateway stops and sets the data aside at its next start. */
   resetData(password: string) { return this.go<{ stopped: boolean }>('/auth/reset-data', json({ password })); }
   passwordStatus() { return this.go<PasswordStatus>('/auth/password/status'); }
-  platformStatus() { return this.go<PlatformStatus>('/auth/platform/status'); }
+  /** With this browser's touch key: `touchHere` says whether a touch can open the page in this browser. */
+  platformStatus() { return this.go<PlatformStatus>('/auth/platform/status', { headers: touchBrowserHeaders() }); }
   /** Is the gateway itself (its vault) open? `/health` answers without a session (DEC-95: the unlock screen's reason). */
   vaultState() { return this.go<{ vaultUnlocked?: boolean; lockedThisRun?: boolean }>('/health'); }
 
@@ -154,7 +161,7 @@ export class DeviceClient {
     return this.go<UnlockAnswer & { rekeyPending?: boolean }>('/auth/password/set', { ...json({ password }), headers: { 'X-API-Key': apiKey } });
   }
   unlock(password: string) { return this.go<UnlockAnswer>('/auth/unlock', json({ password })); }
-  unlockPlatform() { return this.go<PlatformUnlockAnswer>('/auth/unlock/platform', json({})); }
+  unlockPlatform() { return this.go<PlatformUnlockAnswer>('/auth/unlock/platform', { ...json({}), headers: touchBrowserHeaders() }); }
   platformCapabilities() { return this.go<PlatformCapabilities>('/auth/platform/capabilities'); }
   /** Turn unlock by Touch ID on (page session; the unlock password, and the touches the helper asks for). */
   enablePlatform(password: string) { return this.go<{ backend: string; policy: string }>('/auth/platform/enable', json({ password })); }

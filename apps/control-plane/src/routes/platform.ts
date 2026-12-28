@@ -5,7 +5,8 @@
  *
  *   GET  /auth/platform/status         is unlock by Touch ID / Windows Hello enabled, and on which OS (`platform`: macos | windows
  *                                      | null, from the gateway's own OS, so the page can name the right one; no page session, starts nothing)
- *   POST /auth/unlock/platform         unlock the vault with a touch and open a page session (PLATFORM_UNLOCK_OPENS_PAGE_SESSION, DEC-92)
+ *   POST /auth/unlock/platform         unlock the vault with a touch and open a page session (PLATFORM_UNLOCK_OPENS_PAGE_SESSION, DEC-92);
+ *                                      only for a browser that signed in here with the password before (lib/touch-browsers.ts)
  *   GET  /auth/platform/capabilities   what this computer can do (page session; starts the helper, no touch), incl. how its check
  *                                      is given (`checkWith`: touch | password | null) and what a new one would be (`newCheckWith`), and
  *                                      whether Windows Hello may stand in for the typed password at a check (`presenceForPassword`)
@@ -30,6 +31,7 @@ import type { McpRekeyClient } from '../lib/vault';
 import type { DeviceChainStore } from '../lib/device-chain-store';
 import { deviceKeys } from '../lib/device-keys-lazy';
 import { pageSessionVerdict, type PageSessionDeps } from '../middleware/auth';
+import { appendSetCookie, presentedBy } from '../lib/touch-browsers';
 import type { PlatformHelper } from '../lib/platform-helper';
 import { CheckError, checkAuthFrom, isPasswordCheckKey, type CheckKeyStore, type PlatformChecks } from '../lib/platform-checks';
 
@@ -42,6 +44,8 @@ import { CheckError, checkAuthFrom, isPasswordCheckKey, type CheckKeyStore, type
  * O29) the password was the only way to a session. A session opened by a touch has exactly the limits of a password
  * session (DEC-47: one hour without use, 12 hours after the last check, restart, lock, sleep, user switch). On an
  * already unlocked vault a touch verifies the key and opens a session, the way the password does.
+ * Since 0.59 (security review 2026-12, finding 1b) only for a BROWSER that signed in here with the password before
+ * (lib/touch-browsers.ts): any other caller is refused before a prompt appears.
  * With `false` (tests only, through `opensPageSession`) a touch opens the vault and the page needs the password.
  */
 export const PLATFORM_UNLOCK_OPENS_PAGE_SESSION = true;
@@ -73,6 +77,7 @@ export const PLATFORM_MESSAGES: Record<string, string> = {
   no_biometry: 'This computer has no Touch ID.',
   interaction_required: 'A touch is needed.',
   key_invalid: 'The key does not work here any more. Use the password.',
+  touch_not_here: 'Sign in with the password in this browser first.',
   helper_failed: 'The helper did not work. Use the password.',
   helper_unavailable: 'No Touch ID helper is available here.',
   check_invalid: 'The helper answered with something that is not a valid check.',
@@ -157,19 +162,31 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
     next();
   };
   const sessionIdOf = (req: Request): string => pageSession.sessions.idOf(parseCookie(req.headers.cookie, SESSION_COOKIE)) ?? '';
+  const portOf = (req: Request): number => req.socket.localPort ?? 0;
+  /** Did this browser sign in here with the password before (both of its secrets)? A missing store: no. */
+  const knownBrowser = (req: Request): boolean => {
+    try { return !!pageSession.touchBrowsers?.knows(presentedBy(req.headers, portOf(req))); } catch { return false; }
+  };
 
-  router.get('/platform/status', (_req, res) => {
+  router.get('/platform/status', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     // `platform`: the OS this gateway runs on (never the browser's user agent), so the page says "Touch ID" or "Windows Hello".
     const os = host.osPlatform;
-    res.json({ ok: true, unlockEnabled: vault.hasPlatformUnlock(), platform: os === 'darwin' ? 'macos' : os === 'win32' ? 'windows' : null });
+    // `touchHere`: does this caller present the secrets of a browser that signed in here with the password? Only then
+    // does a touch open the page (lib/touch-browsers.ts); the page offers the Touch ID button only then.
+    res.json({ ok: true, unlockEnabled: vault.hasPlatformUnlock(), touchHere: knownBrowser(req), platform: os === 'darwin' ? 'macos' : os === 'win32' ? 'windows' : null });
   });
 
-  router.post('/unlock/platform', sameOrigin, async (_req, res) => {
+  router.post('/unlock/platform', sameOrigin, async (req, res) => {
     if (!vault.hasPassword()) { fail(res, 409, 'no_password'); return; }
     const already = vault.isUnlocked();
     // Unlocked already: a touch can only be asked for to open a page session, which it does not (see the constant).
     if (already && !opensSession) { fail(res, 409, 'already_unlocked'); return; }
+    // Who asks for the touch (security review 2026-12, finding 1b): only a browser that signed in here with the password
+    // before. Anyone else (any program on this computer, also another OS user's) is refused BEFORE a prompt appears, so
+    // a habitual touch can never hand them a page session. Locked or open vault alike. The password still works.
+    // (Touch ID unlock off: the vault answers `not_enabled` below, without a prompt, as before.)
+    if (opensSession && vault.hasPlatformUnlock() && !knownBrowser(req)) { fail(res, 403, 'touch_not_here'); return; }
     const attempt = limiter.begin();
     if (!attempt.allowed) {
       res.setHeader('Retry-After', String(attempt.retryAfterSeconds));
@@ -188,6 +205,8 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
     if (opensSession) {
       const s = pageSession.sessions.open();
       res.setHeader('Set-Cookie', sessionCookieHeader(s.cookie));
+      // A sign-in in this browser: its 30 days restart.
+      try { pageSession.touchBrowsers?.renew(presentedBy(req.headers, portOf(req))); } catch { /* the session stands */ }
       res.json({ ok: true, unlocked: true, sessionOpened: true, sessionToken: s.token });
     } else {
       // The vault is open (the agents continue); the page needs the unlock password for a session.
@@ -233,11 +252,19 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
       throw err;
     }
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true, backend: r.backend, policy: r.policy });
+    // The password was typed in this browser just now: a touch may open the page here (lib/touch-browsers.ts).
+    let touchBrowserKey: string | undefined;
+    try {
+      const b = pageSession.touchBrowsers?.issue(portOf(req), presentedBy(req.headers, portOf(req)));
+      if (b) { appendSetCookie(res, b.setCookie); touchBrowserKey = b.key; }
+    } catch { /* Touch ID is on; this browser needs one password sign-in before a touch works here */ }
+    res.json({ ok: true, backend: r.backend, policy: r.policy, ...(touchBrowserKey ? { touchBrowserKey } : {}) });
   }));
 
   router.post('/platform/disable', sameOrigin, withSession, (req, res) => withPassword(req, res, async (password) => {
     const moved = await vault.disablePlatformUnlock(password, mcp);
+    // Touch ID unlock is off: no browser may ask for a touch any more; turning it on again starts from the password.
+    try { pageSession.touchBrowsers?.clear(); } catch { /* the store is read fail-closed */ }
     res.setHeader('Cache-Control', 'no-store');
     // Like the move to a password: if the MCP server has not confirmed the new key, the marker stays and the retry finishes it.
     if (moved.outcome === 'locked') { fail(res, 503, 'rekey_pending'); return; }
