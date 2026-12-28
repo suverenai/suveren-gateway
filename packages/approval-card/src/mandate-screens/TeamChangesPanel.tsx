@@ -73,7 +73,7 @@ function ReplaceRow({ o, p }: { o: ReplaceOfferView; p: TeamChangesPanelProps })
                 {o.anchor === 'ok' ? S13.joinAnchorThere(o.name) : o.anchor === 'invalid' ? S13.joinAnchorInvalid(o.name) : S13.changesNewIdentityAnchorWaiting(o.name)}
               </p>
               <button type="button" data-testid="changes-replace-sign" className="btn btn-primary btn-full" disabled={p.busy || !canSign} onClick={() => p.actions.replace(o.userId, o.oldDid)}>
-                {p.busy ? S13.giveBusy : S13.changesNewIdentityButton(o.name)}
+                {p.busy ? S13.giveBusy : p.byPassword ? S13.changesNewIdentityPasswordButton(o.name) : S13.changesNewIdentityButton(o.name)}
               </button>
             </>
           )}
@@ -99,7 +99,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
           <div className="card tm-stack" data-testid="changes-handover-incoming">
             <p>{S13.changesHandoverIncoming}</p>
             {h.stage === 'named'
-              ? <button type="button" data-testid="changes-handover-build" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.handoverBuild}>{p.busy ? S13.giveBusy : S13.changesHandoverBuild}</button>
+              ? <button type="button" data-testid="changes-handover-build" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.handoverBuild}>{p.busy ? S13.giveBusy : p.byPassword ? S13.changesHandoverBuildPassword : S13.changesHandoverBuild}</button>
               : <p role="status">{S13.changesHandoverWaitingOld}</p>}
           </div>
         )}
@@ -133,7 +133,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
             {c.candidates.map(m => <option key={m.did} value={m.did}>{m.name}</option>)}
           </select>
           <button type="button" data-testid="changes-remove-member-button" className="btn btn-primary btn-full" disabled={p.busy || !p.removeChosen} onClick={() => a.remove(p.removeChosen!)}>
-            {p.busy ? S13.giveBusy : removeButton(p, c.candidates.find(m => m.did === p.removeChosen)?.name ?? '')}
+            {p.busy ? S13.giveBusy : !p.removeChosen ? (p.byPassword ? S13.changesRemoveNonePasswordButton : S13.changesRemoveNoneButton) : removeButton(p, c.candidates.find(m => m.did === p.removeChosen)?.name ?? '')}
           </button>
         </div>
       )}
@@ -141,7 +141,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
       {c.resign && (
         <div className="card tm-stack" data-testid="changes-resign">
           <p>{S13.changesResignIntro}</p>
-          <button type="button" data-testid="changes-resign-button" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.resign}>{p.busy ? S13.giveBusy : S13.changesResignButton}</button>
+          <button type="button" data-testid="changes-resign-button" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.resign}>{p.busy ? S13.giveBusy : p.byPassword ? S13.changesResignPasswordButton : S13.changesResignButton}</button>
         </div>
       )}
       <div className="card tm-stack" data-testid="changes-handover">
@@ -163,7 +163,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
         {h && h.stage === 'signed' && (
           <>
             <p>{S13.changesHandoverSignedOld(h.newAdminName ?? '')}</p>
-            <button type="button" data-testid="changes-handover-sign" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.handoverSign}>{p.busy ? S13.giveBusy : S13.changesHandoverSignOld}</button>
+            <button type="button" data-testid="changes-handover-sign" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.handoverSign}>{p.busy ? S13.giveBusy : p.byPassword ? S13.changesHandoverSignOldPassword : S13.changesHandoverSignOld}</button>
           </>
         )}
         {h && <button type="button" data-testid="changes-handover-withdraw" className="btn" disabled={p.busy} onClick={a.handoverWithdraw}>{S13.changesHandoverWithdraw}</button>}
