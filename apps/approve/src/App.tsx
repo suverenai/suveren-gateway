@@ -560,7 +560,11 @@ function Requests({ rt, view = 'requests', onEnded, openRequest, onOpened, given
   // A give the Authority Server already stored a grant for is not counted again (its proposal is already out of the list).
   const badgeCount = ids.filter((id) => !grantedKeys.has(id)).length;
   useEffect(() => { if (proposals !== null) setBadge(badgeCount); }, [badgeCount, proposals]);
-  const hold = settling !== null;
+  // The card a decision is out on stays the same card until its answer came, even when a list read in between no longer has it (the
+  // Authority Server stops listing an approval for this person once their approval is in, before the answer reaches the card): a new card
+  // for it would read it as decided elsewhere and hold the panel (release 0.58.0 walk, finding 5; the gateway page's rule).
+  const busyCard = cardBusyId && !cardBusyId.startsWith(GIVE) && !cardBusyId.startsWith(CHG) && cards[cardBusyId] ? cardBusyId : null;
+  const hold = settling !== null || busyCard !== null;
   const idsKey = ids.join('\u0001');
   useEffect(() => {
     setPanel((prev) => reconcilePanel(prev, {
@@ -573,7 +577,7 @@ function Requests({ rt, view = 'requests', onEnded, openRequest, onOpened, given
   const mappedCurrent = currentId && !ids.includes(currentId) ? (shownGives.find((g) => g.proposalId === currentId)?.key ?? currentId) : currentId;
   // While a card is held (decided, its note written, its result shown) it is the card on screen, whatever arrives; a give being signed too.
   const heldKey = cardBusyId ?? typingId ?? settlingProposal;
-  const showId = pinnedGive ? pinnedGive.key : heldKey && ids.includes(heldKey) ? heldKey : resolveCurrent(ids, mappedCurrent);
+  const showId = pinnedGive ? pinnedGive.key : heldKey && (ids.includes(heldKey) || heldKey === busyCard) ? heldKey : resolveCurrent(ids, mappedCurrent);
   // What is on screen is what stays on screen: remembered as the current card, so a later arrival (a give sorts first) never takes its place.
   useEffect(() => { if (chrome.panel && showId && showId !== currentId && !settling) setCurrentId(showId); }, [chrome.panel, showId, currentId, settling]);
   const shownId = settling?.id ?? showId;
