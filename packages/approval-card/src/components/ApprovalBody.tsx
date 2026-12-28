@@ -172,7 +172,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [content.loading, readable]);
   const cannotRead = missingRecipients(proposal);
-  const inspectLinks = content.toolArgs ? resolveProposalLinks(proposalLinks, content.toolArgs) : [];
+  const inspectLinks = content.toolArgs ? resolveProposalLinks(proposalLinks, content.toolArgs, toolDisplay?.executionMapping) : [];
 
   // DL6 — "Edit before signing": opens the mandate screen pre-filled from
   // THIS proposal's own arguments (lib/create-mandate-prefill.ts), exactly

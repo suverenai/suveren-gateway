@@ -236,7 +236,7 @@ function RecordCard({ item, proposalLinks, toolDisplay, manifests, currentUserId
   // Links the reviewer can open. This is the card review mode actually uses —
   // ApproverProposalCard is only for above-cap approvals — so a link wired only
   // there never reaches the person deciding.
-  const inspectLinks = isProposal && args ? resolveProposalLinks(proposalLinks, args) : [];
+  const inspectLinks = isProposal && args ? resolveProposalLinks(proposalLinks, args, toolDisplay?.executionMapping) : [];
   const ctxEntries = Object.entries(executionContext ?? {});
   // Test setup: the delegation profile, OR a setup__* tool.
   const testSetup = profileIdentity(item.profileId).testSetup || isTestSetupAction(toolFull);

@@ -34,11 +34,14 @@ describe('deploy-github manifest', () => {
     expect(deploy().contentField).toBe('commit');
   });
 
-  it('offers the reviewer something to open', () => {
-    // The whole point of reviewing a release rather than a commit. Without a
-    // link the approver sees an opaque URL string and approves on faith.
+  it('offers the reviewer only links the manifest points, never one the AI points (security review 2026-12, 5b)', () => {
+    // "Open this build" was `{deployment_url}`: the AI chose the whole target of a button on the approval card, and the
+    // template told the person to open it. A link on the card is a control; the AI may never add one. What is left is a
+    // fixed origin filled from a value bound to the mandate (`repo` -> allowed_repos).
     const links = (MANIFEST as unknown as { proposalLinks?: Array<{ template: string }> }).proposalLinks ?? [];
-    expect(links.some(l => l.template.includes('{deployment_url}'))).toBe(true);
+    expect(links.map(l => l.template)).toEqual(['https://github.com/{repo}']);
+    expect(links.some(l => l.template.includes('{deployment_url}'))).toBe(false);
+    expect(deploy().executionMapping?.repo).toBe('allowed_repos');
   });
 
   it('binds to the deploy profile', () => {
