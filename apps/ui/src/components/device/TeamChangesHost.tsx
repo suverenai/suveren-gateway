@@ -91,7 +91,8 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
     <TeamChangesPanel
       changes={changes} busy={busy} byPassword={byPassword && !hello.hello} typed={typed} chosen={chosen} removeChosen={removeChosen} result={result} wrong={wrong}
       actions={{
-        remove: did => { const n = nameOf(did); void run(p => api.remove(teamId, did, p), S13.changesRemoveDone(n), n, true, 'remove').then(() => setRemoveChosen('')); },
+        remove: did => { const n = nameOf(did); const fromBox = changes.role === 'admin' && changes.candidates.some(m => m.did === did);
+          void run(p => api.remove(teamId, did, p), S13.changesRemoveDone(n), n, true, fromBox ? 'remove' : undefined).then(() => setRemoveChosen('')); },
         removeChoose: setRemoveChosen,
         replaceType: (userId, v) => setTyped(t => ({ ...t, [userId]: v })),
         replaceCheck: (userId, oldDid) => {

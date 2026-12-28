@@ -72,7 +72,9 @@ export function ApprovalPanelHost() {
   const onBusyChange = useCallback((b: boolean) => {
     setBusy(b);
     const e = shownRef.current;
-    setOut(b && e ? { entry: e, before: idsRef.current } : null);
+    // A card whose answer is already in (it settles now) is not a decision out: a card that became busy only by its answer (a lost
+    // answer the server turned out to hold) would otherwise be held after it settled, and keep the panel on it (review 2026-12-28).
+    setOut(b && e && settlingRef.current?.id !== e.id ? { entry: e, before: idsRef.current } : null);
   }, []);
   const pinned = settling || !out ? null : (q.entries.find((e) => e.id === out.entry.id) ?? out.entry);
 

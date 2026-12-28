@@ -112,6 +112,17 @@ describe('finding 6: the answer to a removal shows under the "Remove a colleague
     });
   }
 
+  it('a removal from an offer box (someone who left) keeps its result at the end, not under the "Remove a colleague" box', async () => {
+    let done = false;
+    const v = (): TeamChangesView => ({ role: 'admin', version: 2, yourCode: '1', replace: [], resign: false, handover: null, candidates: [{ did: 'did:key:cora', name: 'Cora' }], remove: done ? [] : [{ did: 'did:key:dan', name: 'Dan', reason: 'left' }] });
+    const a = { view: async () => ({ ok: true, changes: v() }), remove: async () => { done = true; return { ok: true, version: 3 }; } } as unknown as TeamChangesApi;
+    render(<TeamChangesHost teamId="t" teamName="Muster GmbH" api={a} />);
+    fireEvent.click(await screen.findByTestId('changes-remove-button'));
+    const result = await screen.findByTestId('changes-result');
+    expect(result.textContent).toBe('Dan is removed. Your members no longer trust them.');
+    expect(result.previousElementSibling?.getAttribute('data-testid')).toBe('changes-none');
+  });
+
   it('the result of another step (a hand-over withdrawn) stays at the end', async () => {
     const h: TeamChangesView = { role: 'admin', version: 2, yourCode: '1', remove: [], replace: [], resign: false, candidates: [{ did: 'did:key:ben', name: 'Ben' }], handover: { stage: 'named', newAdminDid: 'did:key:ben', newAdminName: 'Ben' } as never };
     const a = { view: async () => ({ ok: true, changes: h }), handoverWithdraw: async () => ({ ok: true }) } as unknown as TeamChangesApi;

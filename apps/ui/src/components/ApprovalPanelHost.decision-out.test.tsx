@@ -127,4 +127,18 @@ describe('the panel while a decision is out', () => {
     expect(shownId()).toBe('next');
     expect(cards.mounts.inv).toBe(1);
   });
+
+  it('a card that becomes busy only with its answer (a lost answer the server held) is not held after it settled', () => {
+    vi.useFakeTimers();
+    cards.mounts = {}; cards.props = {};
+    stubMedia();
+    queue.value = queueOf([entry('inv', 1), entry('next', 2)]);
+    render(ui());
+    // The poll finds the server holds this card's decision: onDecided first, then the busy effect fires (idle -> done).
+    act(() => cards.props.inv.onDecided('inv', 'approve', {}));
+    act(() => cards.props.inv.onBusyChange?.(true));
+    act(() => cards.props.inv.onOutcome?.('inv', 'done'));
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(shownId()).toBe('next');
+  });
 });
