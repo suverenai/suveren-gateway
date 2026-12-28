@@ -30,6 +30,7 @@ import {
   groupAutomatic, mandatesAtWork, nearLimit, matchesTicketFilter, shortTicketId,
 } from '@suveren/approval-card/lib/core-objects';
 import { actionLabel } from '@suveren/approval-card/lib/receipt-summary';
+import { NotRunMark } from '@suveren/approval-card/components/NotRunMark';
 import { ObTypeLine } from '@suveren/approval-card/components/ObjectCard';
 import { ApprovalRow } from './ApprovalRow';
 import { showMandateLine } from '@suveren/approval-card/lib/area';
@@ -208,7 +209,7 @@ export function CoreColumns({ auths, activeCount, waiting, waitingReady }: Props
                     profileId={t.profileId}
                     parts={[<span className="sr-only" key="a">{area}</span>, viaPart(system, area), todayTime(ticketTime(t.timestamp, now)), <span className="ob-st" key="st">Approved</span>]}
                   />
-                  <span className="ob-title">{area} · {actionLabel(t, manifests)}</span>
+                  <span className="ob-title" data-testid="dash-approved-headline">{area} · {actionLabel(t, manifests)}<NotRunMark proposalId={t.proposalId} /></span>
                   {showMandateLine(title, area) && <span className="ob-one" data-testid="mandate-line">Mandate: {title}</span>}
                 </Link>
               );

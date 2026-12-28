@@ -203,7 +203,7 @@ describe('the buttons on a computer that signs with the unlock password (approve
         cleanup();
         return t;
       };
-      expect(await show(admin({ candidates: [{ did: 'did:key:ben', name: 'Ben' }] }), 'changes-remove-member-button')).toBe('Remove with Windows Hello');
+      expect(await show(admin({ candidates: [{ did: 'did:key:ben', name: 'Ben' }] }), 'changes-remove-member-button')).toBe('Remove a colleague with Windows Hello');
       expect(await show(admin({ resign: true }), 'changes-resign-button')).toBe('Sign the list again with Windows Hello');
     } finally { resetHelperPlatform(); }
   });
