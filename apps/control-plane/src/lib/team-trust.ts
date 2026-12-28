@@ -65,7 +65,8 @@ export interface TeamTrustEnv {
 
 export type RefreshResult =
   | { ok: true; team: VerifiedTeam }
-  | { ok: false; code: TeamTrustCode | 'no_team' };
+  /** `personal_group`: the team asked for is this person's Personal group (no member list there); nothing was fetched or recorded. */
+  | { ok: false; code: TeamTrustCode | 'no_team' | 'personal_group' };
 
 // ─── fetch ────────────────────────────────────────────────────────────────
 
@@ -170,10 +171,50 @@ export function codeOfFailure(e: unknown): TeamTrustCode {
 // ─── the entry points ─────────────────────────────────────────────────────
 
 /**
- * Fetch and verify the team's list now, and record the outcome: a good result moves the pin and replaces the cache; a refusal records
- * its code (a blocking one also drops the cache). Never throws for a refusal. A person in no team: `{ ok: false, code: 'no_team' }`.
+ * Fetch and verify ONE team's list (security review 4c: the team is named by the caller, never taken as "the first one the Authority
+ * Server lists"). Throws a {@link TeamTrustFailure} / walk failure for a refusal; records nothing itself except a hand-over's pin.
  */
-export async function refreshTeamTrust(env: TeamTrustEnv): Promise<RefreshResult> {
+async function verifyTeamNow(env: TeamTrustEnv, dk: DeviceKeys, teamId: string, now: number): Promise<Verified> {
+  const { store } = env;
+  // (A `from` above any version asks for the head and the admin only.)
+  const head = await env.get(`/api/teams/${encodeURIComponent(teamId)}/trust?from=2147483647&leaves_limit=1`);
+  if (head.status === 404) throw new TeamTrustFailure('team_list_missing');
+  if (head.status !== 200 || !isObj(head.body)) throw new TeamTrustFailure('team_list_unreachable');
+  // A requester view (no `lists`): this person is not an active member of the team.
+  if (!Array.isArray(head.body.lists)) throw new TeamTrustFailure('team_not_a_member');
+  if (head.body.head === null) throw new TeamTrustFailure('team_list_missing');
+  // Which path: this person's OWN anchor (their signature, verified against their own chain) makes them a member of the admin it names;
+  // without one, only the founding admin (the lists all theirs) can verify. The server's word about who is admin picks nothing.
+  const a = await env.get(`/api/teams/${encodeURIComponent(teamId)}/anchor`);
+  if (a.status !== 200 || !isObj(a.body)) throw new TeamTrustFailure('team_list_unreachable');
+  const anchorEnv = isObj(a.body.anchor) && isObj(a.body.anchor.anchor) ? a.body.anchor : null;
+  if (anchorEnv) return memberCheck(env, dk, teamId, anchorEnv);
+  if (head.body.admin_did === env.ownDid || store.pinnedAdmin(teamId) === env.ownDid) {
+    // (An admin this gateway pinned as the admin stays on this path whoever the server now names: the lists then show a valid hand-over or are refused.)
+    try { return await adminCheck(env, dk, teamId); } catch (e) {
+      if (e instanceof WalkFailure && e.handedOver) {
+        // A valid hand-over away from this person: they are a member now. The pin moves to it, and they anchor the new admin themselves.
+        try { store.advancePin(teamId, e.handedOver.version, e.handedOver.hash, e.handedOver.adminDid, now); } catch (e2) {
+          if (e2 instanceof TeamTrustRefused && (e2.reason === 'rollback' || e2.reason === 'fork')) throw new TeamTrustFailure(e2.reason === 'rollback' ? 'team_list_rollback' : 'team_list_fork');
+          throw e2;
+        }
+      }
+      throw e;
+    }
+  }
+  throw new TeamTrustFailure('team_anchor_missing');
+}
+
+/**
+ * Fetch and verify a team's list now, and record the outcome: a good result moves the pin and replaces the cache; a refusal records
+ * its code (a blocking one also drops the cache). Never throws for a refusal. A person in no team: `{ ok: false, code: 'no_team' }`.
+ *
+ * `teamId` (security review 4c): the team a mandate's owner-signed grant names. Exactly THAT team's list and pin are verified, never
+ * another one the Authority Server lists. A Personal group has no list: `personal_group`, nothing recorded. Without `teamId` (the Team
+ * page): the team last verified if it is still listed, else the listed teams in turn; a team that answers that this person is no active
+ * member there (one they left) is passed over while another one is left to try.
+ */
+export async function refreshTeamTrust(env: TeamTrustEnv, wantTeam?: string): Promise<RefreshResult> {
   const { store } = env;
   const now = env.now();
   let teamId = '';
@@ -183,38 +224,32 @@ export async function refreshTeamTrust(env: TeamTrustEnv): Promise<RefreshResult
     const dk = await deviceKeys();
     const g = await env.get('/api/groups');
     if (g.status !== 200 || !isObj(g.body) || !Array.isArray(g.body.groups)) throw new TeamTrustFailure('team_list_unreachable');
-    const team = g.body.groups.find((x: unknown) => isObj(x) && !x.isPersonal && typeof x.id === 'string');
-    if (!team) { store.setCurrentTeam(null); store.clearWarning(); return { ok: false, code: 'no_team' }; }
-    teamId = (team as { id: string }).id;
-    store.setCurrentTeam(teamId);
+    const listed = (g.body.groups as unknown[]).filter((x): x is { id: string; isPersonal?: unknown } => isObj(x) && typeof x.id === 'string');
+    let candidates: string[];
+    if (wantTeam !== undefined) {
+      if (listed.some(x => x.id === wantTeam && x.isPersonal === true)) return { ok: false, code: 'personal_group' };
+      candidates = [wantTeam];
+    } else {
+      const teams = listed.filter(x => !x.isPersonal).map(x => x.id);
+      if (teams.length === 0) { store.setCurrentTeam(null); store.clearWarning(); return { ok: false, code: 'no_team' }; }
+      let cur: string | null = null;
+      try { cur = store.currentTeam(); } catch { /* as above */ }
+      candidates = cur && teams.includes(cur) ? [cur, ...teams.filter(t => t !== cur)] : teams;
+    }
 
-    // (A `from` above any version asks for the head and the admin only.)
-    const head = await env.get(`/api/teams/${encodeURIComponent(teamId)}/trust?from=2147483647&leaves_limit=1`);
-    if (head.status === 404) throw new TeamTrustFailure('team_list_missing');
-    if (head.status !== 200 || !isObj(head.body)) throw new TeamTrustFailure('team_list_unreachable');
-    // A requester view (no `lists`): this person is not an active member of the team.
-    if (!Array.isArray(head.body.lists)) throw new TeamTrustFailure('team_not_a_member');
-    if (head.body.head === null) throw new TeamTrustFailure('team_list_missing');
-    // Which path: this person's OWN anchor (their signature, verified against their own chain) makes them a member of the admin it names;
-    // without one, only the founding admin (the lists all theirs) can verify. The server's word about who is admin picks nothing.
-    const a = await env.get(`/api/teams/${encodeURIComponent(teamId)}/anchor`);
-    if (a.status !== 200 || !isObj(a.body)) throw new TeamTrustFailure('team_list_unreachable');
-    const anchorEnv = isObj(a.body.anchor) && isObj(a.body.anchor.anchor) ? a.body.anchor : null;
-    let v: Verified;
-    if (anchorEnv) v = await memberCheck(env, dk, teamId, anchorEnv);
-    else if (head.body.admin_did === env.ownDid || store.pinnedAdmin(teamId) === env.ownDid) {
-      // (An admin this gateway pinned as the admin stays on this path whoever the server now names: the lists then show a valid hand-over or are refused.)
-      try { v = await adminCheck(env, dk, teamId); } catch (e) {
-        if (e instanceof WalkFailure && e.handedOver) {
-          // A valid hand-over away from this person: they are a member now. The pin moves to it, and they anchor the new admin themselves.
-          try { store.advancePin(teamId, e.handedOver.version, e.handedOver.hash, e.handedOver.adminDid, now); } catch (e2) {
-            if (e2 instanceof TeamTrustRefused && (e2.reason === 'rollback' || e2.reason === 'fork')) throw new TeamTrustFailure(e2.reason === 'rollback' ? 'team_list_rollback' : 'team_list_fork');
-            throw e2;
-          }
-        }
+    let v: Verified | null = null;
+    for (let k = 0; k < candidates.length && !v; k++) {
+      try { v = await verifyTeamNow(env, dk, candidates[k], now); } catch (e) {
+        // A team this person is no active member of is passed over while another one is left to try (it records nothing).
+        if (k < candidates.length - 1 && e instanceof TeamTrustFailure && e.code === 'team_not_a_member') continue;
+        teamId = candidates[k];
+        store.setCurrentTeam(teamId);
         throw e;
       }
-    } else throw new TeamTrustFailure('team_anchor_missing');
+      teamId = candidates[k];
+      store.setCurrentTeam(teamId);
+    }
+    if (!v) throw new TeamTrustFailure('team_not_a_member');
 
     const team2: VerifiedTeam = { adminDid: v.adminDid, version: v.version, hash: v.hash, members: v.members, ...(v.head ? { head: v.head } : {}), verifiedAt: now };
     try { store.accept(teamId, team2, v.anchorPin); } catch (e) {
@@ -240,9 +275,11 @@ export async function refreshTeamTrust(env: TeamTrustEnv): Promise<RefreshResult
  * The verified team this gateway honours right now: the last verified state, if no blocking warning stands and it is not older than
  * the grace window. Reads only.
  */
-export function honouredTeam(store: TeamTrustStore, now: number): VerifiedTeam | null {
+export function honouredTeam(store: TeamTrustStore, now: number, teamId?: string): VerifiedTeam | null {
   let v: VerifiedTeam | null;
   try {
+    // Asked for a team (the one a mandate's grant names): only that team's verified list is ever the answer (security review 4c).
+    if (teamId !== undefined && store.currentTeam() !== teamId) return null;
     const w = store.warning();
     if (w && BLOCKING_CODES.has(w.code)) return null;
     v = store.verified();
