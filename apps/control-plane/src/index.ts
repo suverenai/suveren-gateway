@@ -55,6 +55,7 @@ import { RekeyRetrier } from './lib/rekey-retry';
 import { mountDeviceKeyRoutes, deviceKeysHealth } from './routes/device-keys-mount';
 import { signedProfileIdFor } from './lib/signed-profile';
 import { asProxyRequestHandler } from './lib/as-proxy-request';
+import { asProxyAllowed } from './lib/as-proxy-allowlist';
 import { legacyDecisionRefused, legacyDecisionNeedsBody } from './lib/legacy-decision-guard';
 import { PlatformHelper, locateHelper } from './lib/platform-helper';
 import { CheckKeyStore } from './lib/platform-checks';
@@ -1355,6 +1356,12 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   if (!isApiPath(req.path)) { next(); return; }
   // The session check comes first: an unauthenticated request is answered 401 and learns nothing about a chain.
   authGuard(req, res, () => {
+    // Only the Authority Server routes the page itself uses are forwarded with the person's session (lib/as-proxy-allowlist.ts);
+    // any other /api path is answered here and never reaches the Authority Server (security review 2026-12, finding 1a').
+    if (!asProxyAllowed(req.method, req.originalUrl ?? req.url)) {
+      res.status(404).json({ error: 'not_found', code: 'not_proxied' });
+      return;
+    }
     // B3: with a device chain, approvals are made on /device-decision (a device check); the plain approve route is closed here,
     // and so is a resolve that is not an explicit reject (its body is read for that, then handed on to the proxy as it was).
     const chain = chainNow();
