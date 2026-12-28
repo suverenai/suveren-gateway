@@ -246,7 +246,10 @@ describe('screen 2: identity codes at the join (DEC-73, typed codes)', () => {
   });
   it('results', () => {
     expect(text(view('admin', { phase: 'done' }))).toBe(S13.joinAdminDone('Dana Berg'));
-    expect(text(view('member', { phase: 'waiting' }))).toBe(S13.joinWaiting('Anna Muster'));
+    // Waiting for the admin: the own code and its reading line stay (owner, 2026-12-28), so the admin can still be read it.
+    const w = text(view('member', { phase: 'waiting' }));
+    expect(w.startsWith(S13.joinWaiting('Anna Muster'))).toBe(true);
+    for (const x of [S13.joinYourCode, '7314 2208 5561 0942 3375 0001', S13.joinRead('Anna Muster')]) expect(w).toContain(x);
     expect(text(view('member', { phase: 'done' }))).toBe(S13.joinMemberDone('Muster GmbH', 'Anna Muster'));
   });
   it('gateway codes become sentences; an unknown code is the plain "did not work"', () => {

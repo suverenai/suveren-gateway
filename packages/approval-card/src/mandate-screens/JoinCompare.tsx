@@ -57,7 +57,17 @@ export function JoinCompare({ role, facts, state, typed, onType, onCheck, onSign
   const admin = role === 'admin';
   const other = admin ? facts.memberName : facts.adminName;
   if (state.phase === 'done') return <p role="status" data-testid="join-result" className="msg-success">{admin ? (facts.existing ? S13.joinExistingDone(facts.memberName) : S13.joinAdminDone(facts.memberName)) : (facts.existing ? S13.listMemberDone(facts.teamName) : S13.joinMemberDone(facts.teamName, facts.adminName))}</p>;
-  if (state.phase === 'waiting') return <p role="status" data-testid="join-result">{S13.joinWaiting(facts.adminName)}</p>;
+  // Waiting for the admin: the own identity code stays on screen with its reading line, so the admin who has not typed it yet can
+  // still be read it (owner, Touch ID kit 2026-12-28). It goes once the admin added the person (phase 'done').
+  if (state.phase === 'waiting' && !admin) {
+    return (
+      <div className="tm-stack" data-testid="join-waiting">
+        <p role="status" data-testid="join-result">{S13.joinWaiting(facts.adminName)}</p>
+        <CodeBlock label={S13.joinYourCode} code={facts.yourCode} testid="join-code-own" />
+        <p data-testid="join-read">{S13.joinRead(other)}</p>
+      </div>
+    );
+  }
   if (state.phase === 'locked') {
     return (
       <div role="alert" data-testid="join-result" className="msg-error">
