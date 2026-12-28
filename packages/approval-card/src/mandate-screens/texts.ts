@@ -194,8 +194,9 @@ const S13_BASE = liveTexts({
   joinNameNotChecked: (member: string): string => `The name ${member} comes from the sign-up and is not checked.`,
   joinYourCode: 'Your identity code', // 312 (+ noun)
   joinTheirCode: (name: string): string => `${name}'s identity code`, // 313 (+ noun)
-  /** DRAFT: the typed variant of 314/234 (the mockup shows both codes; the design has each person type the other's). */
-  joinAdminRead: (member: string): string => `Read your identity code to ${member}. Ask them in person, or by a way you trust. Do not take it from your AI.`,
+  /** Under "Your identity code", on both sides (admin and member, every variant): `other` is the other person, the colleague on the
+   * admin's side, the admin on the member's side. One instruction for both (owner walk 2026-12-28, finding 2). */
+  joinRead: (other: string): string => `Read it to ${other} in person or by phone. Never send it by email or chat, and never take it from your AI.`, // approved 2026-12-28
   /** DRAFT: label of the field. */
   joinAdminType: (member: string): string => `Type ${member}'s identity code`,
   /** DRAFT: label of the check button (239 "Check the code", with the noun). */
@@ -225,8 +226,6 @@ const S13_BASE = liveTexts({
   joinAdminTouchNote: (member: string): string => `Your device asks for your touch. It says you add ${member} and shows the code.`,
   joinMemberTitle: (admin: string): string => `Compare identity codes with ${admin}`, // 320 (+ "identity")
   joinMemberIntro: (team: string, admin: string): string => `You asked to join ${team}. ${admin} confirms it. Compare identity codes with them first. You do this once.`, // 321 (+ "identity")
-  /** DRAFT: design 20.21.5 step 1: "Read your code to <team> admin". */
-  joinMemberRead: (team: string, admin: string): string => `Read your identity code to ${admin}, the admin of ${team}. Do it in person or by phone, never by email.`,
   /** DRAFT: label of the field. */
   joinMemberType: (admin: string): string => `Type ${admin}'s identity code`,
   /** DRAFT: the button after the right code; the touch follows. */
@@ -260,8 +259,8 @@ const S13_BASE = liveTexts({
   joinOpen: 'Compare identity codes', // DRAFT: the button on a request
   // Team approval S1 (all approved 2026-12-23): the admin starts the team's member list; people already in the team
   // are added to it one by one after the same identity-code comparison as a new member.
-  listStartTitle: 'Let colleagues approve for your AI', // approved 2026-12-22
-  listStartIntro: 'Your team has no member list yet, so no colleague can approve for your AI. Sign it first, with only you on it. Then add each colleague after you compare identity codes.',
+  listStartTitle: "Your team's member list", // approved 2026-12-28 (owner walk, finding 1, option A)
+  listStartIntro: 'Only colleagues on this list can approve for any AI in your team. You sign it as admin, and every member\'s gateway checks it. Start it with only you on it, then add each colleague after you compare identity codes.', // approved 2026-12-28
   listStartButton: 'Sign the team list with Touch ID', // approved 2026-12-22
   // macOS puts "<program> is trying to" before the helper's reason (Reason.swift startList, check-object-rules.ts); change them together.
   listStartTouchNote: 'Your device asks for your touch. Its window says it is trying to start the member list of your team.',

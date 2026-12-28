@@ -35,7 +35,7 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
   const [wrong, setWrong] = useState<Record<string, string>>({});
   const [chosen, setChosen] = useState('');
   const [removeChosen, setRemoveChosen] = useState('');
-  const [result, setResult] = useState<{ text: string; ok: boolean } | null>(null);
+  const [result, setResult] = useState<{ text: string; ok: boolean; near?: 'remove' } | null>(null);
   const live = useRef(true);
   // Set again on every mount: StrictMode (main.tsx) mounts twice in a development build, and a ref left false drops every answer.
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -59,13 +59,15 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
   }, [busy, load]);
 
   /** One touch (or one step): shows the plain success text or the refusal's sentence, then asks the gateway again. */
-  const run = async (step: (password?: CheckSecret) => Promise<JoinResult<object>>, done: string, name?: string, signs = true) => {
+  // `near`: where the answer shows (a removal's under the "Remove a colleague" box).
+  const run = async (step: (password?: CheckSecret) => Promise<JoinResult<object>>, done: string, name?: string, signs = true, near?: 'remove') => {
+    const at = near ? { near } : {};
     const password = byPassword && signs ? (hello.hello ? WITH_HELLO : pw.take()) : undefined;   // a typed one is cleared whether it works or not
-    if (byPassword && signs && !password) { setResult({ text: PW.required, ok: false }); return; }
+    if (byPassword && signs && !password) { setResult({ text: PW.required, ok: false, ...at }); return; }
     setBusy(true); setResult(null);
     const r = await step(password);
     setBusy(false);
-    setResult(r.ok ? { text: done, ok: true } : { text: teamRefusalText(r, c => joinErrorText(c, name)), ok: false });
+    setResult(r.ok ? { text: done, ok: true, ...at } : { text: teamRefusalText(r, c => joinErrorText(c, name)), ok: false, ...at });
     await load();
     if (r.ok) onChanged?.();
   };
@@ -76,7 +78,7 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
   // A member whose admin changed compares codes with the new admin again (the join screen, same gateway rules).
   if (changes.role === 'member' && changes.adminChanged) {
     return (
-      <section className="ob-part" data-testid="team-changes" style={{ maxWidth: 520 }}>
+      <section className="ob-part tm-stack" data-testid="team-changes">
         <p>{S13.changesAdminChanged}</p>
         <JoinMemberHost teamId={teamId} teamName={teamName} adminName={null} onLocked={() => { void load(); }} />
       </section>
@@ -89,7 +91,7 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
     <TeamChangesPanel
       changes={changes} busy={busy} byPassword={byPassword && !hello.hello} typed={typed} chosen={chosen} removeChosen={removeChosen} result={result} wrong={wrong}
       actions={{
-        remove: did => { const n = nameOf(did); void run(p => api.remove(teamId, did, p), S13.changesRemoveDone(n), n).then(() => setRemoveChosen('')); },
+        remove: did => { const n = nameOf(did); void run(p => api.remove(teamId, did, p), S13.changesRemoveDone(n), n, true, 'remove').then(() => setRemoveChosen('')); },
         removeChoose: setRemoveChosen,
         replaceType: (userId, v) => setTyped(t => ({ ...t, [userId]: v })),
         replaceCheck: (userId, oldDid) => {

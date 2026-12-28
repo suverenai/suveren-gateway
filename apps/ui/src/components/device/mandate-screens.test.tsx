@@ -193,7 +193,7 @@ describe('screen 2: identity codes at the join (DEC-73, typed codes)', () => {
   it('groups a code in fours', () => expect(groupCode('73142208556109423375')).toBe('7314 2208 5561 0942 3375'));
   it('admin screen: own code, a field for the member\'s code, nothing the gateway did not answer', () => {
     const s = text(view('admin', { phase: 'compare' }));
-    for (const x of [S13.joinAdminTitle('Dana Berg', 'Muster GmbH'), S13.joinAdminIntro('Dana Berg'), S13.joinNameNotChecked('Dana Berg'), S13.joinYourCode, '7314 2208 5561 0942 3375 0001', S13.joinAdminRead('Dana Berg'), S13.joinAdminType('Dana Berg'), S13.joinCheck]) expect(s).toContain(x);
+    for (const x of [S13.joinAdminTitle('Dana Berg', 'Muster GmbH'), S13.joinAdminIntro('Dana Berg'), S13.joinNameNotChecked('Dana Berg'), S13.joinYourCode, '7314 2208 5561 0942 3375 0001', S13.joinRead('Dana Berg'), S13.joinAdminType('Dana Berg'), S13.joinCheck]) expect(s).toContain(x);
     expect(s).not.toContain(S13.joinAddButton('Dana Berg'));
   });
   it('an existing member being put on the list gets the words for that, not "asked to join"', () => {
@@ -207,7 +207,7 @@ describe('screen 2: identity codes at the join (DEC-73, typed codes)', () => {
   });
   it('member screen: own code first, the admin\'s code is typed, the touch is not offered yet', () => {
     const s = text(view('member', { phase: 'compare' }));
-    for (const x of [S13.joinMemberTitle('Anna Muster'), S13.joinMemberIntro('Muster GmbH', 'Anna Muster'), S13.joinMemberRead('Muster GmbH', 'Anna Muster'), S13.joinMemberType('Anna Muster'), S13.joinCheck]) expect(s).toContain(x);
+    for (const x of [S13.joinMemberTitle('Anna Muster'), S13.joinMemberIntro('Muster GmbH', 'Anna Muster'), S13.joinRead('Anna Muster'), S13.joinMemberType('Anna Muster'), S13.joinCheck]) expect(s).toContain(x);
     expect(s).not.toContain(S13.joinMemberTrust('Anna Muster'));
     expect(renderToStaticMarkup(view('member', { phase: 'compare' }))).toContain('inputMode="numeric"');
   });
@@ -258,7 +258,7 @@ describe('screen 2: identity codes at the join (DEC-73, typed codes)', () => {
     expect(joinErrorText('whatever')).toBe(S13.joinErrOther);
   });
   it('no word of the old terms in the join texts', () => {
-    const all = [S13.joinYourCode, S13.joinCheck, S13.joinWrongMember, S13.joinMemberTouchNote, S13.joinAddButton('A'), S13.joinMemberTrust('A'), S13.joinErrOther, S13.joinAdminRead('A')].join(' ');
+    const all = [S13.joinYourCode, S13.joinCheck, S13.joinWrongMember, S13.joinMemberTouchNote, S13.joinAddButton('A'), S13.joinMemberTrust('A'), S13.joinErrOther, S13.joinRead('A')].join(' ');
     for (const w of [/\bagent\b/i, /\bSP\b/, /Authority Server/, /fingerprint/i]) expect(all).not.toMatch(w);
   });
   it('colleagues list', () => {

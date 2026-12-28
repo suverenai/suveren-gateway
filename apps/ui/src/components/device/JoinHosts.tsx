@@ -44,7 +44,7 @@ function ListStartCard({ teamId, api, onStarted, yourName, signingDevices }: { t
   // One device alone is the team's root with no recovery: the one next step is a second device, not the button.
   if (signingDevices < 2) {
     return (
-      <div className="card" data-testid="list-need-device" style={{ maxWidth: 520 }}>
+      <div className="card tm-stack" data-testid="list-need-device">
         <h3 className="card-title">{S13.listStartTitle}</h3>
         <p>{S13.listStartIntro}</p>
         <p role="status" data-testid="list-need-device-text">{S13.listNeedDevice}</p>
@@ -53,7 +53,7 @@ function ListStartCard({ teamId, api, onStarted, yourName, signingDevices }: { t
     );
   }
   return (
-    <div className="card" data-testid="list-start" style={{ maxWidth: 520 }}>
+    <div className="card tm-stack" data-testid="list-start">
       <h3 className="card-title">{S13.listStartTitle}</h3>
       <p>{S13.listStartIntro}</p>
       <p data-testid="list-start-name">{S13.listStartAs(yourName)} {S13.joinNameNotChecked(yourName)}</p>
@@ -162,7 +162,7 @@ function AdminRequestRow({ teamId, teamName, yourCode, request, api, onChanged, 
   const pw = usePasswordInput();
 
   if (!request.hasDid) {
-    return <div className="card" data-testid={existing ? 'join-existing' : 'join-request'}><div>{name}</div><p className="msg-error" role="alert">{joinErrorText('member_has_no_chain', name)}</p></div>;
+    return <div className="card tm-stack" data-testid={existing ? 'join-existing' : 'join-request'}><div>{name}</div><p className="msg-error" role="alert">{joinErrorText('member_has_no_chain', name)}</p></div>;
   }
   if (!open) {
     return (
@@ -236,7 +236,7 @@ export function JoinRequestsHost({ teamId, teamName, api = spClient.adminJoin, o
   if (error) return <p role="alert" className="msg-error">{error}</p>;
   if (!view) return null;
   return (
-    <section className="ob-part" data-testid="join-requests" style={{ maxWidth: 520 }}>
+    <section className="ob-part tm-stack" data-testid="join-requests">
       {view.list === null && <ListStartCard teamId={teamId} api={api} yourName={view.yourName} signingDevices={view.signingDevices} onStarted={() => { setStarted(true); void load(); }} />}
       {view.list !== null && view.signingDevices < 2 && (
         // The list exists but only one device of this admin can sign: the next time one is lost the team has no recovery. A notice, never a
@@ -287,7 +287,7 @@ export function ListMemberHost({ teamId, teamName, adminName, api = spClient.mem
   if (list === 'listed') return wasUnlisted ? <p role="status" data-testid="list-member-result" className="msg-success">{S13.listMemberDone(teamName)}</p> : null;
   if (list !== 'unlisted') return null;
   return (
-    <section className="ob-part" data-testid="list-member" style={{ maxWidth: 520 }}>
+    <section className="ob-part tm-stack" data-testid="list-member">
       <JoinMemberHost existing teamId={teamId} teamName={teamName} adminName={adminName} api={api} onLocked={() => { /* closed on this side; a restart gives the tries back */ }} />
     </section>
   );

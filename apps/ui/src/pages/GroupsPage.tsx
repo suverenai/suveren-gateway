@@ -187,19 +187,22 @@ export function GroupsPage() {
           {/* Option B: mandates signed before the team grew from a Personal workspace, or before this admin took over. */}
           <EarlierRulesNotice teamId={activeTeam.id} />
 
-          {/* DEC-73: the admin of a team with device keys compares identity codes with each person who asks to join, then adds them with Touch ID. */}
-          {deviceChain && activeTeam.isAdmin === true && (
-            <JoinRequestsHost teamId={activeTeam.id} teamName={activeTeam.name} onAdded={() => { void refreshGroups(); setMembersRound(n => n + 1); }} />
-          )}
-
-          {/* Team approval S1: a member the admin's member list does not name yet compares codes with the admin and is added. */}
-          {deviceChain && activeTeam.isAdmin !== true && (
-            <ListMemberHost teamId={activeTeam.id} teamName={activeTeam.name} adminName={adminMembers[0]?.name ?? null} />
-          )}
-
-          {/* DEC-73 step 5: someone left, a new identity, a signer device gone, a hand-over. Every touch builds on the list this gateway verified. */}
+          {/* The team's member list (device keys): one block with one spacing rhythm (`.su-team`, design-system.css). */}
           {deviceChain && (
-            <TeamChangesHost teamId={activeTeam.id} teamName={activeTeam.name} onChanged={() => { void refreshGroups(); setMembersRound(n => n + 1); }} />
+            <div className="su-team" data-testid="team-list-steps">
+              {/* DEC-73: the admin of a team with device keys compares identity codes with each person who asks to join, then adds them with Touch ID. */}
+              {activeTeam.isAdmin === true && (
+                <JoinRequestsHost teamId={activeTeam.id} teamName={activeTeam.name} onAdded={() => { void refreshGroups(); setMembersRound(n => n + 1); }} />
+              )}
+
+              {/* Team approval S1: a member the admin's member list does not name yet compares codes with the admin and is added. */}
+              {activeTeam.isAdmin !== true && (
+                <ListMemberHost teamId={activeTeam.id} teamName={activeTeam.name} adminName={adminMembers[0]?.name ?? null} />
+              )}
+
+              {/* DEC-73 step 5: someone left, a new identity, a signer device gone, a hand-over. Every touch builds on the list this gateway verified. */}
+              <TeamChangesHost teamId={activeTeam.id} teamName={activeTeam.name} onChanged={() => { void refreshGroups(); setMembersRound(n => n + 1); }} />
+            </div>
           )}
 
           {offerLeave(hasPersonal) && (

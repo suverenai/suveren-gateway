@@ -4859,6 +4859,16 @@ a.dash-row:hover, .dash-row:not([open]):hover { box-shadow: var(--elevation-2); 
 .su-m .su-who span { font-size: var(--text-caption); color: var(--text-muted); overflow-wrap: anywhere; }
 .su-m .su-role { font-size: var(--text-caption); color: var(--text-muted); }
 .su-m .su-role.is-admin { color: var(--text-primary); font-weight: 600; }
+/* Team: the member list steps (start the list, requests to join, colleagues not on it, changes to the team). One rhythm
+   (owner walk 2026-12-28, finding 1): 24px between sections and before a section heading, 12px between the parts of a box or a
+   section (paragraphs, text and button, box and box), 8px from a heading to its text. The boxes take the card's full width. */
+.su-team { margin-top: var(--space-6); }
+.su-team:empty { display: none; }
+.su-team > * + *, .su-team > .ob-part + .ob-part { margin-top: var(--space-6); }
+.tm-stack > * + * { margin-top: var(--space-3); }
+.tm-stack > .card + .card { margin-top: var(--space-3); }
+.tm-stack > .card-title + * { margin-top: var(--space-2); }
+.tm-stack > .card-title:not(:first-child) { margin-top: var(--space-6); }
 
 @media (max-width: 640px) {
   .su-row { flex-direction: column; align-items: stretch; }
