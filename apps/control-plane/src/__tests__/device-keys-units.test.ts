@@ -262,6 +262,19 @@ describe('the hand-over after a sign-in', () => {
     expect(v.getSessionUser()).toBeNull();
   });
 
+  it('row 34: a renewal hands the MCP server the vault key again (an MCP server that restarted on its own lost it), except while a move to a fresh key is unfinished', async () => {
+    const { v } = await pwVault();
+    const configured: Array<{ c: string; k?: string }> = [];
+    const establish = createEstablish({ vault: v, configure: async (c, k) => { configured.push({ c, k }); }, log: () => {} });
+    await establish(session, true);
+    await establish({ ...session, token: '99999999-2222-3333-4444-555555555555' }, false);
+    expect(configured[1]).toEqual({ c: 'Bearer 99999999-2222-3333-4444-555555555555', k: v.getVaultKeyHex() });
+    // an unfinished move: which key fits the MCP server's stores is the move's to decide, so the renewal sends none
+    vi.spyOn(v, 'hasPendingRekey').mockReturnValue(true);
+    await establish({ ...session, token: '88888888-2222-3333-4444-555555555555' }, false);
+    expect(configured[2]).toEqual({ c: 'Bearer 88888888-2222-3333-4444-555555555555', k: undefined });
+  });
+
   it('a locked vault takes nothing, for the first sign-in of an unlock and for a renewal', async () => {
     const { v } = await pwVault();
     v.clearKey();
