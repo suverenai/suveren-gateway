@@ -171,6 +171,28 @@ describe('a touch opens the page only for a browser that signed in with the pass
     expect(c).toMatch(/Path=\/auth; Max-Age=2592000; HttpOnly; SameSite=Strict/);
   });
 
+  // Owner decision 2026-12-28 (DEC-92, option E): a browser's trust lasts 30 days WITHOUT USE, not 30 days since the last
+  // password. Pinned through the real route: touch sign-ins alone keep a browser past 30 days from its password; 30 days
+  // without any sign-in there and the touch is refused before a prompt.
+  it('30 days without use, not 30 days since the password: touch sign-ins alone keep the browser trusted (DEC-92)', async () => {
+    const { gw, browser, prompts } = await touchOn();
+    const DAY = 24 * 60 * 60 * 1000;
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
+    try {
+      const touch = () => call(gw.port, 'POST', '/auth/unlock/platform', { body: {}, headers: browserHeaders(browser, gw.port) });
+      vi.setSystemTime(Date.now() + 25 * DAY);
+      expect((await touch()).body).toMatchObject({ unlocked: true, sessionOpened: true });
+      vi.setSystemTime(Date.now() + 25 * DAY); // 50 days after the password, 25 after the last use
+      expect((await touch()).body).toMatchObject({ unlocked: true, sessionOpened: true });
+      const before = prompts();
+      vi.setSystemTime(Date.now() + 30 * DAY + 1000); // 30 days without use
+      expect((await touch()).body).toMatchObject({ code: 'touch_not_here' });
+      expect(prompts()).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('the cookie of one browser with the key of another is not a browser', async () => {
     const { gw, browser, prompts } = await touchOn();
     const other = sessionOf(await call(gw.port, 'POST', '/auth/unlock', { body: { password: PW } })).touch!;

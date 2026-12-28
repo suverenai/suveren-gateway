@@ -65,7 +65,7 @@ export class TouchBrowsers {
   /** Set by {@link clear}: entries from before it never count again in this process, even if the file could not be written. */
   private clearedAt = -Infinity;
 
-  constructor(private readonly dir: string, private readonly now: () => number = Date.now) {}
+  constructor(private readonly dir: string, private readonly now: () => number = () => Date.now()) {}
 
   private path(): string { return join(this.dir, FILE); }
 
