@@ -208,3 +208,27 @@ describe('the buttons on a computer that signs with the unlock password (approve
     } finally { resetHelperPlatform(); }
   });
 });
+
+describe('the colleague waiting for the admin keeps the identity code on screen (Touch ID kit, 2026-12-28)', () => {
+  it('after "Trust Anna": "Waiting for Anna to confirm.", then "Your identity code", the code and the reading line (the done state shows only its result: "results" in mandate-screens.test.tsx)', async () => {
+    const { JoinMemberHost } = await import('./JoinHosts');
+    let anchored = false;
+    const api = {
+      view: async () => ({ ok: true, yourCode: '731422085561094233750001', anchored, compared: true, triesLeft: 3 }),
+      check: async () => ({ ok: true, match: true, triesLeft: 3 }),
+      anchor: async () => { anchored = true; return { ok: true }; },
+    };
+    render(<JoinMemberHost teamId="t" teamName="Muster GmbH" adminName="Anna" memberName="Ben" existing api={api as never} onLocked={() => undefined} />);
+    fireEvent.click(await screen.findByTestId('join-sign'));
+    const waiting = await screen.findByTestId('join-waiting');
+    expect(screen.getByTestId('join-result').textContent).toBe('Waiting for Anna to confirm.');
+    expect(waiting.textContent).toContain('Your identity code');
+    expect(screen.getByTestId('join-code-own').textContent).toBe('7314 2208 5561 0942 3375 0001');
+    expect(screen.getByTestId('join-read').textContent).toBe('Read it to Anna in person or by phone. Never send it by email or chat, and never take it from your AI.');
+    // A reload in the waiting state shows the same.
+    cleanup();
+    render(<JoinMemberHost teamId="t" teamName="Muster GmbH" adminName="Anna" memberName="Ben" existing api={api as never} onLocked={() => undefined} />);
+    expect((await screen.findByTestId('join-code-own')).textContent).toBe('7314 2208 5561 0942 3375 0001');
+  });
+});
+
