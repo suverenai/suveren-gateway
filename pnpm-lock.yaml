@@ -37,6 +37,9 @@ importers:
       '@suveren/pairing':
         specifier: workspace:*
         version: link:../../packages/pairing
+      '@suveren/team-trust-walk':
+        specifier: workspace:*
+        version: link:../../packages/team-trust-walk
       jsqr:
         specifier: ^1.4.0
         version: 1.4.0
@@ -99,6 +102,9 @@ importers:
       '@suveren/pairing':
         specifier: workspace:*
         version: link:../../packages/pairing
+      '@suveren/team-trust-walk':
+        specifier: workspace:*
+        version: link:../../packages/team-trust-walk
       '@suveren/unlock-helper':
         specifier: workspace:*
         version: link:../../packages/unlock-helper
@@ -267,6 +273,22 @@ importers:
         version: 5.9.3
 
   packages/pairing:
+    dependencies:
+      '@hap/core':
+        specifier: workspace:*
+        version: link:../hap-core
+    devDependencies:
+      '@types/node':
+        specifier: ^20.10.0
+        version: 20.19.35
+      typescript:
+        specifier: ^5.3.0
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.12
+        version: 4.1.12(@types/node@20.19.35)(jsdom@26.1.0)(vite@6.4.6(@types/node@20.19.35)(tsx@4.23.15))
+
+  packages/team-trust-walk:
     dependencies:
       '@hap/core':
         specifier: workspace:*

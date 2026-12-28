@@ -68,13 +68,13 @@ export function checkReasonFor(bytes: Uint8Array, focus?: string, previous?: Uin
     if (typeof o.area !== 'string' || typeof o.action !== 'string' || !APPROVE_NAME.test(o.area) || !APPROVE_NAME.test(o.action)) return no('approval names are not plain.');
     text = `approve one ${quoted(o.action)} action in ${quoted(o.area)}`;
   } else if (o.typ === 'suveren-team-anchor' && keysOf(o) === ANCHOR_MEMBERS) {
-    text = o.admin_did === null ? 'stop trusting the admin of a team' : 'trust the admin of the team you asked to join';
+    text = o.admin_did === null ? 'stop trusting the admin of a team' : "confirm your team's admin";
   } else if (o.typ === 'suveren-team-members' && keysOf(o) === LIST_MEMBERS) {
     if (previous !== undefined) return finish(memberListChange(bytes, o, previous, focus));
     if (o.version !== 1 || o.prev !== null) return no('a member list after version 1 needs `previous`.');
-    const m = typeof focus === 'string' && Array.isArray(o.members) ? o.members.find((x: Obj) => x && x.did === focus) : undefined;
-    if (!m || typeof m.name !== 'string' || !m.name || typeof m.code !== 'string' || !CODE_RE.test(m.code)) return no('a member list needs a focus that names one of its members.');
-    text = `add ${quoted(m.name)} to the team, code ${m.code}`;
+    if (!Array.isArray(o.members) || o.members.length !== 1 || o.members[0]?.did !== o.admin_did) return no('version 1 lists the admin alone.');
+    // Team approval S1, approved 2026-12-23: names nobody; the team's name is not in the signed object.
+    text = 'start the member list of your team';
   } else if (o.typ === 'suveren-mandate-grant' && GRANT_FIXED.every(k => k in o) && typeof o.profile_id === 'string' && o.profile_id && (o.op === 'grant' || o.op === 'change')) {
     text = `${o.op === 'grant' ? 'grant' : 'change'} the mandate for ${quoted(o.profile_id)}`;
   } else {
@@ -118,10 +118,10 @@ function memberListChange(_bytes: Uint8Array, o: Obj, previous: Uint8Array, focu
   if (hasHandover) return no('a list with the same admin carries no hand-over.');
   if (typeof focus === 'string' && added.length && !added.some(m => m.did === focus)) return no('focus is not the added member.');
   if (added.length === 0 && removed.length === 0) return 'sign the team list again';
-  if (added.length === 1 && removed.length === 0) return `add ${quoted(added[0].name)} to the team, code ${added[0].code}`;
+  if (added.length === 1 && removed.length === 0) return `add ${quoted(added[0].name)} to your team (code ${added[0].code})`;
   if (added.length === 0 && removed.length === 1) {
     if (removed[0].did === p.admin_did) return no('the admin cannot be removed.');
-    return `remove ${quoted(removed[0].name)} from the team, code ${removed[0].code.split(' ').slice(0, 4).join(' ')}`;
+    return `remove ${quoted(removed[0].name)} from your team (code ${removed[0].code.split(' ').slice(0, 4).join(' ')})`;
   }
   if (added.length === 1 && removed.length === 1) {
     if (removed[0].did === p.admin_did) return no('the admin cannot be replaced.');

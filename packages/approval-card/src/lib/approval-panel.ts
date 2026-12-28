@@ -62,6 +62,15 @@ export function reconcilePanel(prev: PanelState, input: PanelInput): PanelState 
   return { open, knownIds: ids, owed };
 }
 
+/**
+ * The person went to another page (icon rail, a link). An open panel goes away and the approval stays in the strip, unless the page is
+ * the Approvals page itself: that page IS the place for approvals, so the card the person is looking at (maybe with an unlock
+ * password half typed) must not be taken away from under them — the panel stays open there, as it does when opened from a row.
+ */
+export function panelAfterNavigation(prev: PanelState, arrived: { onApprovalsPage: boolean }): PanelState {
+  return prev.open && !arrived.onApprovalsPage ? { ...prev, open: false } : prev;
+}
+
 /** Which of panel / "N approvals waiting — Open" bar / edge strip is on screen. */
 export interface PanelChrome { panel: boolean; bar: boolean; strip: boolean }
 

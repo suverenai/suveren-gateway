@@ -22,9 +22,18 @@ import { announceApprovalDecided, APPROVAL_GONE_EVENT, DECIDED_ELSEWHERE, DECIDE
 import type { QueueEntry } from '../lib/approval-queue';
 import { resultDismissLabel, type ApprovalOutcome } from '@suveren/approval-card/lib/approval-outcome';
 import {
-  INITIAL_PANEL, RESULT_SHOW_MS, SLIDE_MS, afterDecision, neighbour, panelChrome, positionOf,
+  INITIAL_PANEL, RESULT_SHOW_MS, SLIDE_MS, afterDecision, neighbour, panelAfterNavigation, panelChrome, positionOf,
   reconcilePanel, resolveCurrent, stripAutoLabel, type PanelState,
 } from '../lib/approval-panel';
+
+/** The queue with a held approval put back at its place (the queue may have dropped it while its decision was out). */
+function withHeld(ids: readonly string[], id: string, before: readonly string[]): string[] {
+  if (ids.includes(id)) return [...ids];
+  const at = before.indexOf(id);
+  const out = [...ids];
+  out.splice(at < 0 ? 0 : Math.min(at, out.length), 0, id);
+  return out;
+}
 
 export function ApprovalPanelHost() {
   const q = useApprovalQueue();
@@ -50,8 +59,27 @@ export function ApprovalPanelHost() {
   useEffect(() => () => { timers.current.forEach((t) => window.clearTimeout(t)); }, []);
   const later = useCallback((fn: () => void, ms: number) => { timers.current.push(window.setTimeout(fn, ms)); }, []);
 
+  // The card a decision is out on (Approve pressed, the touch or the answer awaited). It stays the same element until the gateway
+  // answered: the gateway announces the decision before its answer reaches the card, and the queue read that follows can drop the
+  // approval first. A new card for it would read it as decided elsewhere and hold the panel (release 0.58.0 walk, finding 5).
+  // `before`: the queue when the decision went out, so the count and what comes next stay right once the queue has dropped it.
+  // Sent away (Later, another page) while it is out, the card stays mounted out of sight, so a reopened panel shows this same card.
+  const [busy, setBusy] = useState(false);
+  const shownRef = useRef<QueueEntry | null>(null);
+  const [out, setOut] = useState<{ entry: QueueEntry; before: string[] } | null>(null);
+  const outRef = useRef<{ entry: QueueEntry; before: string[] } | null>(null);
+  outRef.current = out;
+  const onBusyChange = useCallback((b: boolean) => {
+    setBusy(b);
+    const e = shownRef.current;
+    // A card whose answer is already in (it settles now) is not a decision out: a card that became busy only by its answer (a lost
+    // answer the server turned out to hold) would otherwise be held after it settled, and keep the panel on it (review 2026-12-28).
+    setOut(b && e && settlingRef.current?.id !== e.id ? { entry: e, before: idsRef.current } : null);
+  }, []);
+  const pinned = settling || !out ? null : (q.entries.find((e) => e.id === out.entry.id) ?? out.entry);
+
   // ── What opens, when (pure rules) ──
-  const hold = settling !== null;
+  const hold = settling !== null || pinned !== null;
   const idsKey = q.ids.join('\u0001');
   useEffect(() => {
     setPanel((prev) => reconcilePanel(prev, {
@@ -73,18 +101,23 @@ export function ApprovalPanelHost() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reqSeq]);
 
-  // Going somewhere else through the icon rail sends the panel away (the approval stays in the strip).
+  // Going somewhere else through the icon rail sends the panel away (the approval stays in the strip) — except to the
+  // Approvals page, where the card in front of the person stays (it had closed under a password being typed, 2026-12-23).
   const lastPath = useRef(pathname);
   useEffect(() => {
     if (lastPath.current !== pathname) {
       lastPath.current = pathname;
-      setPanel((p) => (p.open ? { ...p, open: false } : p));
+      setPanel((p) => panelAfterNavigation(p, { onApprovalsPage }));
     }
-  }, [pathname]);
+  }, [pathname, onApprovalsPage]);
 
   const chrome = panelChrome({ count: q.ids.length, open: panel.open, typing, onApprovalsPage, hold });
   const showId = resolveCurrent(q.ids, currentId);
-  const shown: QueueEntry | null = settling?.entry ?? q.entries.find((e) => e.id === showId) ?? null;
+  const shown: QueueEntry | null = settling?.entry ?? pinned ?? q.entries.find((e) => e.id === showId) ?? null;
+  shownRef.current = shown;
+  // Whether the panel is on screen when a decision's answer arrives (read by that answer, which comes later).
+  const onScreenRef = useRef(false);
+  onScreenRef.current = chrome.panel;
 
   // Keep the content while sliding out.
   useEffect(() => {
@@ -164,10 +197,19 @@ export function ApprovalPanelHost() {
   }, [later, reducedMotion]);
 
   const handleDecided = useCallback((id: string, _kind: DecisionKind, _result: DecisionResult) => {
-    const before = idsRef.current;
-    const entry = q.entries.find((e) => e.id === id);
+    const held = outRef.current?.entry.id === id ? outRef.current : null;
+    // The queue may already have dropped it (see `out` above): the card that decided is the one held, at its place in the queue.
+    const before = held && !idsRef.current.includes(id) ? withHeld(idsRef.current, id, held.before) : idsRef.current;
+    const entry = q.entries.find((e) => e.id === id) ?? held?.entry;
+    setOut(null);
     if (!entry) return;
     q.markDecided(id);
+    // Sent away while the decision was out: the person is done with this card, its result does not come back over the next one.
+    if (!onScreenRef.current) {
+      void q.refresh();
+      announceApprovalDecided();
+      return;
+    }
     settlingRef.current = { id, before };
     setSettling({ entry, before, stay: false });
     void q.refresh();
@@ -202,7 +244,6 @@ export function ApprovalPanelHost() {
     return () => window.removeEventListener(APPROVAL_GONE_EVENT, on);
   }, [q.markDecided, q.refresh, later]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [busy, setBusy] = useState(false);
   const noAuto = useCallback(() => { goLater(); void q.setAutoOpen(false); }, [goLater, q]);
 
   // What opens after a decided card: named on its result while it waits (UI review, DEC-88).
@@ -210,8 +251,8 @@ export function ApprovalPanelHost() {
     const n = afterDecision(before, id).next;
     return n ? q.entries.find((e) => e.id === n)?.proposal ?? null : null;
   };
-  const listForCount = settling ? settling.before : q.ids;
-  const pos = positionOf(listForCount, settling ? settling.entry.id : showId);
+  const listForCount = settling ? settling.before : pinned && out ? withHeld(q.ids, pinned.id, out.before) : q.ids;
+  const pos = positionOf(listForCount, settling ? settling.entry.id : pinned ? pinned.id : showId);
   const total = listForCount.length;
   const prevId = settling || busy ? null : neighbour(q.ids, showId, -1);
   const nextId = settling || busy ? null : neighbour(q.ids, showId, 1);
@@ -239,7 +280,7 @@ export function ApprovalPanelHost() {
         data-apr-ui
         data-testid="approval-panel"
       >
-        {(mounted || chrome.panel) && (
+        {(mounted || chrome.panel || pinned !== null) && (
           <>
             <ApprovalPanelHead
               compact={compact}
@@ -258,7 +299,7 @@ export function ApprovalPanelHost() {
                   <QueueCard
                     entry={shown}
                     onDecided={handleDecided}
-                    onBusyChange={setBusy}
+                    onBusyChange={onBusyChange}
                     onOutcome={handleOutcome}
                     nextProposal={settling && settling.entry.id === shown.id ? nextEntryOf(settling.before, shown.id) : null}
                     {...(settling?.stay && settling.entry.id === shown.id ? {

@@ -3,26 +3,21 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { spClient } from '../lib/sp-client';
-import { JoinRequestsHost } from '../components/device/JoinHosts';
+import { JoinRequestsHost, ListMemberHost } from '../components/device/JoinHosts';
 import { TeamChangesHost } from '../components/device/TeamChangesHost';
 import { useDeviceChain } from '../lib/use-device-chain';
 import { ObTypeLine, ObFold, useFoldAccordion } from '@suveren/approval-card/components/ObjectCard';
 import { TEAM_INVITE, teamInviteCodeOf } from '../lib/team-invite';
+import { joinErrorText } from '@suveren/approval-card/mandate-screens';
 import { TEAM_ONLY_NO_TEAM, groupsView, hasPersonalWorkspace, offerLeave } from '../lib/team-only';
 import { EarlierRulesNotice } from '../components/EarlierRulesNotice';
 import { GROW_TEXT } from '../lib/grow-texts';
+import { teamMembersOf, type TeamMemberRow } from '../lib/team-members';
 
 interface GroupDetail {
   id: string;
   name: string;
-  members: Array<{
-    id: string;
-    name: string;
-    email: string;
-    domains: string[];
-    role: string;
-    isAdmin: boolean;
-  }>;
+  members: TeamMemberRow[];
 }
 
 /**
@@ -38,6 +33,11 @@ export function GroupsPage() {
   const accordion = useFoldAccordion<HTMLElement>();
   const deviceChain = useDeviceChain();
   const [groupDetail, setGroupDetail] = useState<GroupDetail | null>(null);
+  // Read the members again after an add or a removal on this page: the box shows the server's answer, never a stale one.
+  const [membersRound, setMembersRound] = useState(0);
+  // Only the newest result of a change of the team's list shows: an add clears the changes' last result, a change clears the adds'.
+  const [joinClear, setJoinClear] = useState(0);
+  const [changesClear, setChangesClear] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -75,31 +75,18 @@ export function GroupsPage() {
 
   useEffect(() => {
     if (!activeTeam) { setGroupDetail(null); setInviteCode(null); return; }
+    let live = true;   // an older answer that lands after a newer read is dropped
     spClient.getGroupById(activeTeam.id)
       .then(raw => {
+        if (!live) return;
         // The admin sees the team's invite code here too (the same value as on the Authority Server's dashboard).
         setInviteCode(teamInviteCodeOf(raw));
-        // SP returns { group, members, isAdmin } — normalize it
-        const g = (raw as { group?: { id: string; name: string; createdBy?: string } }).group
-          ?? (raw as unknown as { id: string; name: string; createdBy?: string });
-        const rawMembers = (raw as { members?: Array<Record<string, unknown>> }).members ?? [];
-        const isAdminFromSP = (raw as { isAdmin?: boolean }).isAdmin ?? false;
-        const members = rawMembers.map(m => {
-          const userId = (m.userId as string) || (m.id as string) || '';
-          const role = (m.role as string) || (isAdminFromSP && userId === g.createdBy ? 'admin' : 'member');
-          return {
-            id: userId,
-            name: (m.name as string) || userId.slice(0, 8) || 'Member',
-            email: (m.email as string) || '',
-            domains: (m.domains as string[]) || [],
-            role,
-            isAdmin: role === 'admin' || (isAdminFromSP && userId === g.createdBy),
-          };
-        });
-        setGroupDetail({ id: g.id, name: g.name, members });
+        // Only active memberships: a removed or departed colleague is not shown (lib/team-members.ts).
+        setGroupDetail(teamMembersOf(raw));
       })
-      .catch(() => { setGroupDetail(null); setInviteCode(null); });
-  }, [activeTeam?.id]);
+      .catch(() => { if (live) { setGroupDetail(null); setInviteCode(null); } });
+    return () => { live = false; };
+  }, [activeTeam?.id, membersRound]);
 
   // Sole admin: cannot leave until admin is transferred (or team is deleted)
   // on the SP dashboard. We keep this gate in the gateway so users who land
@@ -120,7 +107,14 @@ export function GroupsPage() {
     setLoading(true);
     setError('');
     try {
-      await spClient.leaveTeam(activeTeam.id);
+      // A team with a signed member list is left with the person's own signed leave; one without keeps the Authority Server's own leave.
+      let signed = false;
+      if (deviceChain) {
+        const r = await spClient.signedLeave(activeTeam.id);
+        if (r.ok) signed = true;
+        else if (r.code !== 'no_list') { setError(joinErrorText(r.code)); return; }
+      }
+      if (!signed) await spClient.leaveTeam(activeTeam.id);
       await refreshGroups();
       setSuccessMsg('You have left the team.');
       setGroupDetail(null);
@@ -181,29 +175,38 @@ export function GroupsPage() {
           )}
 
           {inviteCode && isTeamAdmin && (
-            <div className="ob-part su-row" data-testid="team-invite-code">
-              <div>
-                <h3 className="ob-title">{TEAM_INVITE.label}</h3>
-                <p className="ob-one"><code className="mono">{inviteCode}</code></p>
-                <p className="ob-one">{TEAM_INVITE.hint}</p>
+            <div className="ob-part su-invite" data-testid="team-invite-code">
+              <h3 className="ob-title">{TEAM_INVITE.label}</h3>
+              {/* The code and its Copy button on one line, centred on each other (owner re-walk 2026-12-28). */}
+              <div className="su-row su-invite-row">
+                <code className="mono" data-testid="team-invite-chip">{inviteCode}</code>
+                <div className="ob-btns">
+                  <button type="button" className="ob-btn" onClick={() => void copyInvite()} data-testid="team-invite-copy">{copied ? TEAM_INVITE.copied : TEAM_INVITE.copy}</button>
+                </div>
               </div>
-              <div className="ob-btns">
-                <button type="button" className="ob-btn" onClick={() => void copyInvite()}>{copied ? TEAM_INVITE.copied : TEAM_INVITE.copy}</button>
-              </div>
+              <p className="ob-one">{TEAM_INVITE.hint}</p>
             </div>
           )}
 
           {/* Option B: mandates signed before the team grew from a Personal workspace, or before this admin took over. */}
           <EarlierRulesNotice teamId={activeTeam.id} />
 
-          {/* DEC-73: the admin of a team with device keys compares identity codes with each person who asks to join, then adds them with Touch ID. */}
-          {deviceChain && activeTeam.isAdmin === true && (
-            <JoinRequestsHost teamId={activeTeam.id} teamName={activeTeam.name} onAdded={() => { void refreshGroups(); }} />
-          )}
-
-          {/* DEC-73 step 5: someone left, a new identity, a signer device gone, a hand-over. Every touch builds on the list this gateway verified. */}
+          {/* The team's member list (device keys): one block with one spacing rhythm (`.su-team`, design-system.css). */}
           {deviceChain && (
-            <TeamChangesHost teamId={activeTeam.id} teamName={activeTeam.name} onChanged={() => { void refreshGroups(); }} />
+            <div className="su-team" data-testid="team-list-steps">
+              {/* DEC-73: the admin of a team with device keys compares identity codes with each person who asks to join, then adds them with Touch ID. */}
+              {activeTeam.isAdmin === true && (
+                <JoinRequestsHost teamId={activeTeam.id} teamName={activeTeam.name} clearResults={joinClear} onAdded={() => { void refreshGroups(); setMembersRound(n => n + 1); setChangesClear(n => n + 1); }} />
+              )}
+
+              {/* Team approval S1: a member the admin's member list does not name yet compares codes with the admin and is added. */}
+              {activeTeam.isAdmin !== true && (
+                <ListMemberHost teamId={activeTeam.id} teamName={activeTeam.name} adminName={adminMembers[0]?.name ?? null} />
+              )}
+
+              {/* DEC-73 step 5: someone left, a new identity, a signer device gone, a hand-over. Every touch builds on the list this gateway verified. */}
+              <TeamChangesHost teamId={activeTeam.id} teamName={activeTeam.name} clearResults={changesClear} onChanged={() => { void refreshGroups(); setMembersRound(n => n + 1); setJoinClear(n => n + 1); }} />
+            </div>
           )}
 
           {offerLeave(hasPersonal) && (
@@ -231,6 +234,7 @@ export function GroupsPage() {
                   </label>
                   <input
                     id="leave-confirm-input"
+                    data-testid="leave-confirm-input"
                     className="form-input"
                     type="text"
                     value={confirmText}
@@ -240,7 +244,7 @@ export function GroupsPage() {
                   />
                 </div>
                 <div className="ob-btns is-inline is-tight">
-                  <button className="ob-btn" onClick={handleLeave} disabled={!confirmReady}>
+                  <button className="ob-btn" data-testid="leave-team-button" onClick={handleLeave} disabled={!confirmReady}>
                     {loading ? 'Leaving...' : 'Leave team'}
                   </button>
                 </div>

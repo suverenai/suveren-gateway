@@ -4,7 +4,7 @@ import type { DecisionKind, DecisionResult } from '@suveren/approval-card/lib/ap
 import type { ApprovalOutcome } from '@suveren/approval-card/lib/approval-outcome';
 import type { Proposal } from '@suveren/approval-card/types';
 import { P, blockedText } from '../texts';
-import type { CardCheck } from '../lib/card-checks';
+import { hidesArguments, type CardCheck } from '../lib/card-checks';
 import { Notice } from './Frame';
 import { ageLabel } from '@suveren/approval-card/lib/core-objects';
 import type { ChangeItem } from '../lib/change-requests';
@@ -168,6 +168,20 @@ export function RequestCard({ proposal, userId, check, decide, onDecided, onBusy
     ? { ...proposal, toolArgs: undefined, executionContext: check.ready.executionContext }
     : { ...proposal, toolArgs: undefined, executionContext: {} };
   const refuse = async (): Promise<never> => { throw new Error(P.cardBlockedNothing); };
+  // No arguments are drawn while the checks run, nor after a refusal that leaves the request without a verified author or mandate: the
+  // person sees only that, and why. (The harmless refusals, an already decided request or an ended session, keep the arguments.)
+  if (check === null) return <div className="device-screen" data-testid="card-checking"><Notice kind="info">{P.cardChecking}</Notice></div>;
+  if (!check.ok && hidesArguments(check.reason)) {
+    return (
+      <div className="device-screen" data-testid="card-blocked">
+        <Notice kind="error">
+          <strong>{P.cardBlockedTitle}</strong>
+          <br />
+          {blockedText(check.reason)}
+        </Notice>
+      </div>
+    );
+  }
   return (
     <ApprovalCard
       proposal={shown}
@@ -196,6 +210,12 @@ export function RequestCard({ proposal, userId, check, decide, onDecided, onBusy
                 {blockedText(check.reason)}
               </Notice>
             </div>
+          )}
+          {check !== null && check.ok && check.ready.colleague && (
+            <Notice kind="info"><span data-testid="card-colleague">{P.cardFromColleague(check.ready.colleague.name)}</span></Notice>
+          )}
+          {check !== null && check.ok && check.ready.colleague?.firstCheck && (
+            <Notice kind="info"><span data-testid="card-first-check">{P.cardFirstCheck}</span></Notice>
           )}
           {check !== null && check.ok && giveOnly && giveWait === 'preparing' && (
             <Notice kind="info"><span data-testid="give-getting-ready" role="status">{P.mandateGettingReady}</span></Notice>

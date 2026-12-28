@@ -121,6 +121,7 @@ export function RemoveScreen({ state: st, nowSeconds, onConfirm, onCancel, onCan
                   {t.kind === 'gateway' && <p>{P.removeLogins(t.label)}</p>}
                 </>
               )}
+              {st.step === 'confirm' && st.lastButOne && <p data-testid="remove-last-but-one">{P.removeLastButOne}</p>}
             </div>
           </div>
           {st.step === 'confirm' && (
@@ -129,7 +130,7 @@ export function RemoveScreen({ state: st, nowSeconds, onConfirm, onCancel, onCan
               <DeviceList rows={st.after} nowSeconds={nowSeconds} />
               <div className="btns-stack">
                 <button type="button" className="btn btn-secondary" onClick={onCancel} data-testid="remove-cancel">{P.cancel}</button>
-                <button type="button" className="btn btn-outline-strong btn-lg" onClick={onConfirm} data-testid="remove-confirm">{P.removeButtonNamed(t.label, st.self)}</button>
+                <button type="button" className="btn btn-outline-strong btn-lg" onClick={onConfirm} data-testid="remove-confirm">{(st.lastButOne ? P.removeAnyway : P.removeButtonNamed)(t.label, st.self)}</button>
               </div>
             </>
           )}

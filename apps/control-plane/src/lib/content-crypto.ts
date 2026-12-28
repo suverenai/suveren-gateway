@@ -398,19 +398,43 @@ async function encryptNoteToDevices(
 }
 
 /**
+ * Note recipients are account ids (`unreadableFor`, the wrap labels and the reader's `keys[userId]` all are). The card takes them
+ * from the labels of `content.keys`, which under a v0.8 mandate also holds DIDs. A DID is turned into the account id the Authority
+ * Server says carries it, and only when that answer NAMES this DID (as `encryptToDevices` requires for a legacy reader); a DID with
+ * no such answer (a person on device keys has no account key to seal a note to) is unreadable, never sealed to whatever came back.
+ * Two labels of the same person (own DID and own account id) collapse to one.
+ */
+async function accountIdsOfRecipients(ids: string[], deps: ContentCryptoDeps): Promise<{ accountIds: string[]; unnamed: string[] }> {
+  const accountIds = new Set<string>();
+  const unnamed: string[] = [];
+  for (const id of new Set(ids)) {
+    if (!id.startsWith('did:')) { accountIds.add(id); continue; }
+    const entry = await fetchUserPubkeyEntry(id, deps);
+    if (entry && entry.did === id && entry.userId) accountIds.add(entry.userId);
+    else unnamed.push(id);
+  }
+  return { accountIds: [...accountIds], unnamed };
+}
+
+/**
  * Encrypt a change-needed note (G5) for the submitter plus every listed
  * recipient (normally just the mandate owner). Unlike proposal content,
  * a note is plain text — no JCS, no fingerprint (the AS only caps its size).
  */
 export async function encryptProposalNote(
   note: string,
-  recipientUserIds: string[],
+  recipientIds: string[],
   deps: ContentCryptoDeps,
 ): Promise<{ noteEncrypted: { ciphertext: string; keys: Record<string, { ct: string; enc: string }> }; unreadableFor: string[] }> {
+  // The card hands over the labels of `content.keys`. Under a v0.8 mandate those include DIDs (the readers' wraps are keyed by DID),
+  // while everything below works by account id.
+  const { accountIds: recipientUserIds, unnamed } = await accountIdsOfRecipients(recipientIds, deps);
   if (deps.device && deps.selfPublicKey?.length === 32 && deps.device.readers.active()) {
-    return encryptNoteToDevices(note, recipientUserIds, deps as ContentCryptoDeps & { device: NonNullable<ContentCryptoDeps['device']> });
+    const r = await encryptNoteToDevices(note, recipientUserIds, deps as ContentCryptoDeps & { device: NonNullable<ContentCryptoDeps['device']> });
+    return { ...r, unreadableFor: [...r.unreadableFor, ...unnamed] };
   }
-  const { resolved, unreadableFor } = await resolveRecipientPubkeys(recipientUserIds, deps);
+  const { resolved, unreadableFor: unreadableIds } = await resolveRecipientPubkeys(recipientUserIds, deps);
+  const unreadableFor = [...unreadableIds, ...unnamed];
   if (resolved.length === 0) {
     throw new Error('No recipient (including the submitter) has a registered end-to-end key — cannot encrypt this note.');
   }

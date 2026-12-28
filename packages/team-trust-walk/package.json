@@ -1,0 +1,25 @@
+{
+  "name": "@suveren/team-trust-walk",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "The verified walk of a team's signed member lists, ONE implementation for the phone app (apps/approve) and the gateway's control plane: read the whole history from version 1, check it is contiguous, one list per version, every prev link, walk it once with the real pin (hap-core verifyMemberList), judge the members' own signed leaves over all versions. Pure functions: the caller fetches windows and chains and passes hap-core's device-keys module in. No DOM, no network, no storage. Source-only: the host's bundler compiles it.",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hap/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "typescript": "^5.3.0",
+    "vitest": "^4.1.12"
+  }
+}

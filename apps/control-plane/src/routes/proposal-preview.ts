@@ -231,7 +231,8 @@ export function createProposalStatusRouter(
         state: 'failed',
         at: entry.finishedAt ?? entry.startedAt,
         ...(entry.outcome ? { outcome: entry.outcome } : {}),
-        ...(entry.detail ? { detail: entry.detail } : {}),
+        // the gateway's own refusal to run an approved action is told by the page in its own words; its internal sentence stays here
+        ...(entry.detail && entry.outcome !== 'not_run' ? { detail: entry.detail } : {}),
       };
       res.json(failed);
     } catch (err) {

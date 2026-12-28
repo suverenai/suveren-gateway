@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { MandateDiff } from '@hap/core/mandate-change';
 import {
-  S13, GiveApprovers, giveBlocked, approverLines, limitRows, limitValueText, durationText, endDateText, giveErrorText, HeldBackList, EndMandate, ChangeMandate, JoinCompare, ColleagueList, joinErrorText, teamDiff, heldReason, groupCode, isExtendOnly,
+  S13, GiveApprovers, giveBlocked, approverLines, limitRows, limitValueText, durationText, endDateText, giveErrorText, HeldBackList, EndMandate, ChangeMandate, JoinCompare, ColleagueList, joinErrorText, TeamChangesPanel, teamDiff, heldReason, groupCode, isExtendOnly,
   type HeldBackMandate, type TeamTerms, type JoinState,
 } from '@suveren/approval-card/mandate-screens';
 import { endIsDeviceSigned } from '../../lib/end-mandate';
@@ -193,12 +193,21 @@ describe('screen 2: identity codes at the join (DEC-73, typed codes)', () => {
   it('groups a code in fours', () => expect(groupCode('73142208556109423375')).toBe('7314 2208 5561 0942 3375'));
   it('admin screen: own code, a field for the member\'s code, nothing the gateway did not answer', () => {
     const s = text(view('admin', { phase: 'compare' }));
-    for (const x of [S13.joinAdminTitle('Dana Berg', 'Muster GmbH'), S13.joinAdminIntro('Dana Berg'), S13.joinNameNotChecked('Dana Berg'), S13.joinYourCode, '7314 2208 5561 0942 3375 0001', S13.joinAdminRead('Dana Berg'), S13.joinAdminType('Dana Berg'), S13.joinCheck]) expect(s).toContain(x);
+    for (const x of [S13.joinAdminTitle('Dana Berg', 'Muster GmbH'), S13.joinAdminIntro('Dana Berg'), S13.joinNameNotChecked('Dana Berg'), S13.joinYourCode, '7314 2208 5561 0942 3375 0001', S13.joinRead('Dana Berg'), S13.joinAdminType('Dana Berg'), S13.joinCheck]) expect(s).toContain(x);
     expect(s).not.toContain(S13.joinAddButton('Dana Berg'));
+  });
+  it('an existing member being put on the list gets the words for that, not "asked to join"', () => {
+    const a = text(view('admin', { phase: 'compare' }, { existing: true } as never));
+    expect(a).toContain(S13.joinExistingTitle('Dana Berg')); expect(a).toContain(S13.joinExistingIntro('Dana Berg'));
+    expect(a).not.toContain(S13.joinAdminIntro('Dana Berg'));
+    const m = text(view('member', { phase: 'compare' }, { existing: true } as never));
+    expect(m).toContain(S13.listMemberIntro('Muster GmbH', 'Anna Muster')); expect(m).not.toContain(S13.joinMemberIntro('Muster GmbH', 'Anna Muster'));
+    expect(text(view('admin', { phase: 'done' }, { existing: true } as never))).toBe(S13.joinExistingDone('Dana Berg'));
+    expect(text(view('member', { phase: 'done' }, { existing: true } as never))).toBe(S13.listMemberDone('Muster GmbH'));
   });
   it('member screen: own code first, the admin\'s code is typed, the touch is not offered yet', () => {
     const s = text(view('member', { phase: 'compare' }));
-    for (const x of [S13.joinMemberTitle('Anna Muster'), S13.joinMemberIntro('Muster GmbH', 'Anna Muster'), S13.joinMemberRead('Muster GmbH', 'Anna Muster'), S13.joinMemberType('Anna Muster'), S13.joinCheck]) expect(s).toContain(x);
+    for (const x of [S13.joinMemberTitle('Anna Muster'), S13.joinMemberIntro('Muster GmbH', 'Anna Muster'), S13.joinRead('Anna Muster'), S13.joinMemberType('Anna Muster'), S13.joinCheck]) expect(s).toContain(x);
     expect(s).not.toContain(S13.joinMemberTrust('Anna Muster'));
     expect(renderToStaticMarkup(view('member', { phase: 'compare' }))).toContain('inputMode="numeric"');
   });
@@ -237,7 +246,10 @@ describe('screen 2: identity codes at the join (DEC-73, typed codes)', () => {
   });
   it('results', () => {
     expect(text(view('admin', { phase: 'done' }))).toBe(S13.joinAdminDone('Dana Berg'));
-    expect(text(view('member', { phase: 'waiting' }))).toBe(S13.joinWaiting('Anna Muster'));
+    // Waiting for the admin: the own code and its reading line stay (owner, 2026-12-28), so the admin can still be read it.
+    const w = text(view('member', { phase: 'waiting' }));
+    expect(w.startsWith(S13.joinWaiting('Anna Muster'))).toBe(true);
+    for (const x of [S13.joinYourCode, '7314 2208 5561 0942 3375 0001', S13.joinRead('Anna Muster')]) expect(w).toContain(x);
     expect(text(view('member', { phase: 'done' }))).toBe(S13.joinMemberDone('Muster GmbH', 'Anna Muster'));
   });
   it('gateway codes become sentences; an unknown code is the plain "did not work"', () => {
@@ -249,7 +261,7 @@ describe('screen 2: identity codes at the join (DEC-73, typed codes)', () => {
     expect(joinErrorText('whatever')).toBe(S13.joinErrOther);
   });
   it('no word of the old terms in the join texts', () => {
-    const all = [S13.joinYourCode, S13.joinCheck, S13.joinWrongMember, S13.joinMemberTouchNote, S13.joinAddButton('A'), S13.joinMemberTrust('A'), S13.joinErrOther, S13.joinAdminRead('A')].join(' ');
+    const all = [S13.joinYourCode, S13.joinCheck, S13.joinWrongMember, S13.joinMemberTouchNote, S13.joinAddButton('A'), S13.joinMemberTrust('A'), S13.joinErrOther, S13.joinRead('A')].join(' ');
     for (const w of [/\bagent\b/i, /\bSP\b/, /Authority Server/, /fingerprint/i]) expect(all).not.toMatch(w);
   });
   it('colleagues list', () => {
@@ -363,8 +375,11 @@ describe('screen 1: give a mandate (review step, chain accounts)', () => {
     expect(giveErrorText({ code: 'cap_exceeded' })).toBe(S13.giveErrCap);
     expect(giveErrorText({ code: 'approvers_unavailable' })).toBe(S13.giveErrApprovers);
     // The gateway's own member-list refusals (mandate-grants.ts) have their own words, never the generic "did not accept".
-    expect(giveErrorText({ code: 'approver_not_in_team_list' })).toBe('An approver is not confirmed in your team yet. Nothing changed. Ask your admin to confirm them.');
+    expect(giveErrorText({ code: 'approver_not_in_team_list' })).toBe(S13.giveErrApproverNotInList);
     expect(giveErrorText({ code: 'team_list_unavailable' })).toBe("Your team's member list could not be checked. Nothing changed. Try again in a moment.");
+    // A team with no list at all is not "try again": it says the admin starts the list (team approval S1).
+    expect(giveErrorText({ code: 'team_list_missing' })).toBe(S13.giveErrTeamListMissing);
+    expect(S13.giveErrTeamListMissing).toContain('no member list');
     expect(giveErrorText({ code: 'as_unreachable' })).toBe(S13.endOffline);
     expect(giveErrorText({ code: 'approver_has_no_chain' })).toBe(S13.giveErrNoChain);
     // the approvers are named when the page knows them
@@ -420,5 +435,29 @@ describe('on hold is never also Active (one source for the list and the cards)',
     const { isHeldShown } = await import('./HeldBackHost');
     for (const r of ['alarm', 'rules_changed', 'touch_missing', 'unknown', 'waiting_confirm'] as const) expect(isHeldShown(r)).toBe(true);
     expect(isHeldShown('not_received')).toBe(false); expect(isHeldShown('ended')).toBe(false);
+  });
+});
+
+describe('removing someone from the team (team approval S2)', () => {
+  const admin = { role: 'admin' as const, version: 3, yourCode: '1', remove: [], replace: [], resign: false, handover: null, candidates: [{ did: 'did:key:zBen', name: 'Ben Colleague' }, { did: 'did:key:zCora', name: 'Cora Colleague' }] };
+  const props = (over: Partial<Parameters<typeof TeamChangesPanel>[0]> = {}) => ({
+    changes: admin, busy: false, typed: {}, chosen: '', wrong: {}, result: null,
+    actions: { remove: noop, replaceType: noop, replaceCheck: noop, replace: noop, resign: noop, handoverChoose: noop, handoverOffer: noop, handoverBuild: noop, handoverSign: noop, handoverWithdraw: noop, removeChoose: noop },
+    ...over,
+  });
+  it('the admin may pick any listed colleague to remove; the button waits for a choice and names the person', () => {
+    const a = renderToStaticMarkup(<TeamChangesPanel {...props()} />);
+    expect(a).toContain(S13.changesRemoveTitle); expect(a).toContain(S13.changesRemoveIntro); expect(a).toContain('Ben Colleague'); expect(a).toContain('Cora Colleague');
+    expect(a).toMatch(/data-testid="changes-remove-member-button"[^>]*disabled/);
+    const b = renderToStaticMarkup(<TeamChangesPanel {...props({ removeChosen: 'did:key:zBen' })} />);
+    expect(b).toContain(S13.changesRemoveButton('Ben Colleague'));
+    expect(b).not.toMatch(/data-testid="changes-remove-member-button"[^>]*disabled/);
+  });
+  it('a team of one has nobody to remove', () => {
+    expect(renderToStaticMarkup(<TeamChangesPanel {...props({ changes: { ...admin, candidates: [] } })} />)).not.toContain(S13.changesRemoveTitle);
+  });
+  it('the refusals of a leave and of a removal have their own words', () => {
+    expect(joinErrorText('admin_cannot_leave')).toBe(S13.leaveErrAdmin);
+    expect(joinErrorText('not_a_member')).toBe(S13.changesErrNotMember);
   });
 });

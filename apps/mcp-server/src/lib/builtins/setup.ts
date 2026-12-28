@@ -38,7 +38,7 @@ import { builtinText, builtinStructured, type BuiltinIntegration, type MandateCa
 import { CONTEXT_MAX_BYTES, writeContextFile, readContextFile } from '../context-loader';
 import { isSimulationMode } from '../simulation-mode';
 import type { BuiltinDeps } from './index';
-import { controlPlaneMandate, controlPlaneMandateOffer } from '../cp-mandate';
+import { controlPlaneMandate, controlPlaneMandateOffer, refusalText } from '../cp-mandate';
 import { loadGuides, guideHeader, limitsSection, packageSection, fillGenerated, type SystemLine, type ProfileLike } from '../guides';
 import { getAllManifests } from '../manifest-loader';
 import { getConsumptionState } from '../consumption';
@@ -468,7 +468,7 @@ async function prepareChange(deps: BuiltinDeps, args: Record<string, unknown>): 
   if (scopeBad) return { refusal: scopeBad, code: 'SCOPE_VALUE_REFUSED' };
 
   const check = await controlPlaneMandate(true, { change: { old: read.old, changes: changesFrom(args) } });
-  if (!check.ok) return { refusal: check.message ?? 'The change could not be checked.', code: check.code ?? 'CHANGE_REFUSED' };
+  if (!check.ok) return { refusal: refusalText(check) ?? 'The change could not be checked.', code: check.code ?? 'CHANGE_REFUSED' };
 
   // What the Gatekeeper and the card see: the signed area, the resulting mode, the sealed differences.
   return { args: { ...args, profile: read.short, mode: check.mode, change: check.diff, ...(read.old.title ? { mandate_title: read.old.title } : {}) } };
@@ -638,7 +638,8 @@ export function setupBuiltin(deps: BuiltinDeps): BuiltinIntegration {
           'screen. Checked against the profile before the proposal: unknown limits, a mode the profile does not ' +
           'allow, or a team where the person may not give this mandate are refused at once. Outside simulation ' +
           'mode, the profile and mode you may propose are themselves limited by your Setup mandate\'s scope ' +
-          '— the Setup mandate itself can never be proposed. Create only. ' + BEFORE_PROPOSING,
+          '— the Setup mandate itself can never be proposed. In a team, who approves above a limit is the team\'s setting: never name or promise an approver ' +
+          '(list-authorizations(domain) shows the rule). Create only. ' + BEFORE_PROPOSING,
         inputSchema: CREATE_MANDATE_INPUT_SCHEMA,
         prepare: async (args: Record<string, unknown>) => ({ args: withReadDefaults(args) }),
         validate: async (args) => {
@@ -654,7 +655,7 @@ export function setupBuiltin(deps: BuiltinDeps): BuiltinIntegration {
             return fixed.message;
           }
           const check = await controlPlaneMandate(true, mandateRequest(args));
-          return check.ok ? undefined : check.message;
+          return check.ok ? undefined : refusalText(check);
         },
         // A gateway with a device chain: the give goes to the person's phone at once, in the request's place (they give it there or on the card).
         proposed: async (args, proposalId) => { await controlPlaneMandateOffer({ proposalId, tool: 'create', args }); },

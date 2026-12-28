@@ -72,6 +72,12 @@ export class StubMandates {
   readonly users = new Map<string, { did: string; reconfirm?: boolean; chain?: boolean }>();
   /** Test only: answer `eligible_approvers` with exactly this (a lying Authority Server). */
   eligibleOverride: unknown = undefined;
+  /** Test only: an Authority Server without device keys sends no `eligible_approvers` at all. */
+  omitEligible = false;
+  /** The team's name as `GET /api/groups` gives it. */
+  teamName = 'Sales Vienna';
+  /** The team's members as `GET /api/groups/g_team` lists them (for the names a colleague is shown by). */
+  members: Array<{ id: string; name?: string; email?: string }> = [];
   /** Accounts (besides the owner) that may read the owner's grants: team members and approvers (`grantsVisibleTo`). */
   readonly viewers = new Set<string>();
   identity = { verified: false, always: false };
@@ -98,7 +104,8 @@ export class StubMandates {
     let m: RegExpExecArray | null;
 
     // ── what the ceremony reads
-    if (method === 'GET' && path === '/api/groups') return ok(200, { groups: [{ id: 'g_personal', name: 'Anna', isPersonal: true }, { id: 'g_team', name: 'Sales Vienna', isPersonal: false }] });
+    if (method === 'GET' && path === '/api/groups') return ok(200, { groups: [{ id: 'g_personal', name: 'Anna', isPersonal: true }, { id: 'g_team', name: this.teamName, isPersonal: false }] });
+    if (method === 'GET' && path === '/api/groups/g_team') return ok(200, { group: { id: 'g_team', name: 'Sales Vienna', isPersonal: false }, members: this.members });
     if (method === 'GET' && path === '/api/profiles') return ok(200, { profiles: [{ id: this.profile.id }] });
     if (method === 'GET' && path.startsWith('/api/profiles/')) return decodeURIComponent(path.slice(14)) === this.profile.id ? ok(200, this.profile) : refuse(404, 'NOT_FOUND');
     if (method === 'GET' && /^\/api\/groups\/[^/]+\/profile-config\/[^/]+$/.test(path)) {
@@ -106,7 +113,7 @@ export class StubMandates {
       // device keys on: who may approve, with the DID (null without a chain), ascending DID order (null last) — PR #141's `eligible_approvers`
       const eligible = this.team.approvers.filter(u => !this.users.get(u)?.reconfirm).map(u => ({ user_id: u, did: this.users.get(u)?.chain === false ? null : (this.users.get(u)?.did ?? null) }))
         .sort((a, b) => (a.did === null || b.did === null) ? (a.did === null ? 1 : 0) - (b.did === null ? 1 : 0) : a.did < b.did ? -1 : a.did > b.did ? 1 : 0);
-      return ok(200, { config: { approvers: this.team.approvers, grantors: [...this.team.approvers, 'u1'], approvals: this.team.approvals, caps: this.team.caps }, eligible_approvers: this.eligibleOverride !== undefined ? this.eligibleOverride : eligible });
+      return ok(200, { config: { approvers: this.team.approvers, grantors: [...this.team.approvers, 'u1'], approvals: this.team.approvals, caps: this.team.caps }, ...(this.omitEligible ? {} : { eligible_approvers: this.eligibleOverride !== undefined ? this.eligibleOverride : eligible }) });
     }
     if (method === 'GET' && /\/approvers\/pubkeys$/.test(path)) {
       const eligible = (this.team?.approvers ?? []).filter(u => !this.users.get(u)?.reconfirm);

@@ -42,7 +42,7 @@ export function DecisionStamp({ kind, isMandate, result, children }: { kind: Dec
   return (
     <div className="av3-stamp" role="status" data-testid="decision-stamp">
       <svg className="av3-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
-      <div className="av3-stamp-w">{stampWord(kind, isMandate)}</div>
+      {!result?.noteUnreadable && <div className="av3-stamp-w">{stampWord(kind, isMandate)}</div>}
       <div className="av3-stamp-t">{stampLine(kind, result)}</div>
       {children}
     </div>

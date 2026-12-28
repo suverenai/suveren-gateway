@@ -98,6 +98,8 @@ import { createInternalMandateRouter } from './routes/internal-mandate';
 import { createMandateRouter } from './routes/mandate';
 import { createTeamJoinRouter } from './routes/team-join';
 import { createTeamChangesRouter } from './routes/team-changes';
+import { createTeamLeaveRouter } from './routes/team-leave';
+import { TeamLeave } from './lib/team-leave';
 import { completeWaitingGives, anyGiveWaiting, pageIsWaiting, type CeremonyDeps } from './lib/mandate-ceremony';
 import { encryptIntentForRecipients } from './lib/intent-encryption';
 import { LiveEventsClient, type LiveKind } from './lib/live-events-client';
@@ -777,6 +779,8 @@ app.use('/api/mandate', jsonParser, authGuard, createMandateRouter(mandateCeremo
 // The join screens (DEC-73 step 4): a gateway with a device chain only; without one the path stays the proxy's, unchanged.
 if (deviceTeamJoin) app.use('/api/team-join', jsonParser, authGuard, createTeamJoinRouter(deviceTeamJoin));
 if (deviceTeamChanges) app.use('/api/team-changes', jsonParser, authGuard, createTeamChangesRouter(deviceTeamChanges));
+// A member leaves with their own signed leave (team approval S2).
+if (deviceTeamJoin) app.use('/api/team-leave', jsonParser, authGuard, createTeamLeaveRouter(new TeamLeave(deviceTeamJoin)));
 app.use('/api/replaced-mandates', jsonParser, authGuard, createReplacedMandatesRouter(listReplacedMandates));
 app.use('/api/gateway-settings', jsonParser, authGuard, createGatewaySettingsRouter(DATA_DIR));
 // Live events (0.46.1): whether the live connection to the AS is up — the page polls slowly while it is.

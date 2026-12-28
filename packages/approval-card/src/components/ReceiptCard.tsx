@@ -30,9 +30,12 @@ import { useSourceManifests } from '../lib/source-manifests';
 import { useAreaCatalog } from '../lib/area-catalog';
 import { ObTypeLine, ObFold, useFoldAccordion } from './ObjectCard';
 import { TicketHeadline } from './TicketHeadline';
+import { NotRunMarkFor } from './NotRunMark';
 import { areaName, systemName, shortTicketId, ticketTime } from '../lib/core-objects';
 import { TicketWhatWasDone } from './TicketWhatWasDone';
 import { TicketWhatYouSaw } from './TicketWhatYouSaw';
+import { OutcomeBox } from './OutcomeBox';
+import { useProposalOutcome, ranNothing } from '../lib/use-proposal-outcome';
 import type { ExecutionReceipt, IntegrationManifest } from '../types';
 import type { LocalAuthorization, SignatureStatus } from '../pages/tickets/types';
 import { ticketsHost, TICKET_TEXTS } from '../pages/tickets/tickets-host';
@@ -69,6 +72,8 @@ interface Props {
   /** An earlier day: one quiet line until it is opened. */
   quiet?: boolean;
 }
+
+const noRound = (): number => 0;
 
 export function ReceiptCard({
   receipt,
@@ -112,6 +117,10 @@ export function ReceiptCard({
   const when = ticketTime(receipt.timestamp, now);
   const whenLine = ticketTime(receipt.timestamp, now, undefined, { dropToday: true });
   const shortId = shortTicketId(receipt.id);
+  // A ticket is issued before anything runs: what this computer's journal says happened to it (not run, refused, changed) is
+  // shown on the card itself, open or closed. The phone has no journal: nothing is read there.
+  const useRound = ticketsHost().useOutcomeRound ?? noRound;   // the same member on every render of a host: a stable hook order
+  const local = useProposalOutcome(receipt.proposalId, ticketsHost().getProposalOutcome, useRound());
 
   return (
     <div
@@ -134,7 +143,7 @@ export function ReceiptCard({
         />
         {/* Headline: what happened, in words — "<Area> · <summary>" (§18.1). */}
         <span className="ob-title receipt-what">
-          {area} · <span data-testid="ticket-headline"><TicketHeadline ticketId={receipt.id} timestamp={receipt.timestamp} proposalId={receipt.proposalId} tool={receipt.action} manifests={manifests} label={actionLabel(receipt, manifests)} /></span>
+          {area} · <span data-testid="ticket-headline"><TicketHeadline ticketId={receipt.id} timestamp={receipt.timestamp} proposalId={receipt.proposalId} tool={receipt.action} manifests={manifests} label={actionLabel(receipt, manifests)} /><NotRunMarkFor outcome={local} /></span>
         </span>
         {/* The signature line sits under the title (§18.3) — only what was actually checked here. */}
         {signature === 'valid' && (
@@ -159,6 +168,8 @@ export function ReceiptCard({
         {scope && <span className="ob-one receipt-scope">{scope}</span>}
       </button>
 
+      <OutcomeBox read={local} systemName={system} />
+
       {open && (
         <div ref={foldsRef} className="ob-open">
           {/* The connector shows only here, not on the list card. */}
@@ -167,7 +178,7 @@ export function ReceiptCard({
               this gateway (open, no tile), then Result as a fold (UI spec §14, §18.3). */}
           {detailsOnComputer
             ? <p className="ob-quiet" data-testid="ticket-details-on-computer">{TICKET_TEXTS.detailsOnComputer}</p>
-            : <TicketWhatWasDone receipt={receipt} manifests={manifests} />}
+            : local.state !== 'loading' && !ranNothing(local) && <TicketWhatWasDone receipt={receipt} manifests={manifests} />}
 
           {/* AU10 §8.4 — "What you saw": only meaningful for a ticket that ran
               via a committed (review-mode) proposal. */}

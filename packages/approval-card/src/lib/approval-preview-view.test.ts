@@ -246,6 +246,15 @@ describe('boundValuesOpen — the bound values are the content when nothing else
 });
 
 describe('a refused read', () => {
+  it('not_run: this gateway did not run it; the connector refused nothing and the internal sentence never shows', () => {
+    const v = outcomeBoxView({ state: 'failed', outcome: 'not_run', detail: 'approver_not_on_team_list internal sentence' }, 'ERP');
+    expect(v).toEqual({
+      heading: 'Not run',
+      note: "Approved, but your gateway did not run it: the person who approved is no longer on your team's member list. Nothing was done. Ask the AI to request it again.",
+    });
+    expect(JSON.stringify(v)).not.toMatch(/Refused by|ERP|internal/);
+  });
+
   it('single read: "Refused by <system>" with the connector\'s words', () => {
     const v = previewBoxView({ status: 'refused', message: 'Refused: outside the EU.' }, 'ERP');
     expect(v.heading).toBe('Refused by ERP');

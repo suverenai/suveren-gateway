@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import express from 'express';
-import { CodeGate, JoinRefusal, MAX_TRIES, MATCH_TTL_MS, TeamJoin } from '../lib/team-join';
+import { CodeGate, JoinRefusal, MAX_TRIES, MATCH_TTL_MS, TeamJoin, leaversStillListed } from '../lib/team-join';
 import { createTeamJoinRouter } from '../routes/team-join';
 import { deviceKeys } from '../lib/device-keys-lazy';
 import type { MandateGrants } from '../lib/mandate-grants';
@@ -126,6 +126,7 @@ describe('admin: no add before the member\'s code matched AND the member\'s anch
   const as = (method: string, path: string) => {
     if (path === '/api/groups/t1/requests') return { status: 200, body: { requests: [{ userId: 'u1', name: 'Maria (account)', memberDid: MEMBER, memberName: 'Maria Huber' }, { userId: 'u2', name: 'Old', memberDid: null, memberName: null }] } };
     if (path === '/api/teams/t1/anchors/u1') return { status: 200, body: { user_id: 'u1', member_did: MEMBER, anchor } };
+    if (path === '/api/teams/t1/unlisted') return { status: 200, body: { head: null, admin_did: ADMIN, members: [] } };
     return { status: 500, body: {} };
   };
   it('the view has the admin\'s own code and each request, a request without identity marked', async () => {
@@ -137,6 +138,8 @@ describe('admin: no add before the member\'s code matched AND the member\'s anch
       { userId: 'u1', memberName: 'Maria Huber', hasDid: true, triesLeft: 3, compared: false, anchor: 'none' },
       { userId: 'u2', memberName: 'Old', hasDid: false, triesLeft: 0, compared: false, anchor: 'none' },
     ]);
+    expect(v.list, 'a team with no verified list').toBeNull();
+    expect(v.existing, 'nobody is offered before the list exists').toEqual([]);
     expect(JSON.stringify(v)).not.toContain(await dk.identityCode(MEMBER));
   });
   it('add is refused before the code matched (not_compared) and no list is posted', async () => {
@@ -199,5 +202,117 @@ describe('the routes', () => {
     const r = await fetch(`${base}/member/t1`);
     expect(r.status).toBe(500);
     expect(JSON.stringify(await r.json())).not.toContain('secret');
+  });
+});
+
+
+describe('the first member list and existing members (S1 of team approval)', () => {
+  const OTHER = 'did:key:z6MkOtherOtherOtherOtherOtherOtherOther33333';
+  /** `head`: the verified head list this gateway holds, or null; `unlisted`: what the Authority Server says is not on it. */
+  function rigWith(own: string, o: { head: { list: { version: number; members: Array<{ did: string }> } } | null; unlisted: unknown[]; adminAnswer?: number; pinned?: boolean; devices?: 1 | 2; leavers?: Array<{ did: string; name: string; reason: string }> }) {
+    const calls: string[] = [];
+    const grants = {
+      approvalSession: async () => ({ credential: 'Bearer x', stored: { rootDid: own, keyId: 'k1' }, own: o.devices === 1 ? { devices: { k1: { key_id: 'k1', removed_seq: null, check: { type: 'platform', pub: 'a' } } }, head: { seq: 0, hash: 'h' } } : { devices: { k1: { key_id: 'k1', removed_seq: null, check: { type: 'platform', pub: 'a' } }, k2: { key_id: 'k2', removed_seq: null, check: { type: 'webauthn', pub: 'b' } } }, head: { seq: 0, hash: 'h' } } }),
+      asCall: async (_s: unknown, method: string, path: string) => {
+        calls.push(`${method} ${path}`);
+        if (path === '/api/teams/t1/unlisted') return o.adminAnswer ? { status: o.adminAnswer, body: {} } : { status: 200, body: { head: null, admin_did: own, members: o.unlisted } };
+        if (path === '/api/teams/t1/offers') return { status: 200, body: { head: null, admin_did: own, admin_gone: false, remove: o.leavers ?? [] } };
+        if (path === '/api/groups/t1/requests') return o.adminAnswer === 403 ? { status: 403, body: {} } : { status: 200, body: { requests: [] } };
+        if (path === '/api/teams/t1/trust') return { status: 200, body: { team_id: 't1', admin_did: ADMIN, head: null } };
+        if (path === '/api/teams/t1/anchor' && method === 'GET') return { status: 200, body: { anchor: null } };
+        if (path.startsWith('/api/teams/t1/anchors/')) return { status: 200, body: { member_did: MEMBER, anchor: null } };
+        return { status: 500, body: {} };
+      },
+      verifiedChainOf: async () => { throw new Error('not reached'); },
+    } as unknown as MandateGrants;
+    const join = new TeamJoin({ vault: {} as Vault, store: { exists: () => true } as unknown as DeviceChainStore, grants, trust: { head: async () => o.head as never, ...(o.pinned ? { pinned: () => true } : {}) } });
+    return { join, calls };
+  }
+
+  it('the admin of a team with no list is offered the start; nobody is offered for adding before that', async () => {
+    const { join } = rigWith(ADMIN, { head: null, unlisted: [{ user_id: 'u9', did: MEMBER, name: 'Maria' }] });
+    const v = await join.adminView('t1');
+    expect(v.list).toBeNull();
+    expect(v.existing).toEqual([]);
+  });
+
+  it('once the list exists, the members it does not name show with their own state, one without a chain marked', async () => {
+    const { join } = rigWith(ADMIN, { head: { list: { version: 1, members: [{ did: ADMIN }] } }, unlisted: [{ user_id: 'u9', did: MEMBER, name: 'Maria' }, { user_id: 'u8', did: null, name: 'Old account' }] });
+    const v = await join.adminView('t1');
+    expect(v.list).toEqual({ version: 1 });
+    expect(v.existing).toEqual([
+      { userId: 'u9', memberName: 'Maria', hasDid: true, triesLeft: 3, compared: false, anchor: 'none' },
+      { userId: 'u8', memberName: 'Old account', hasDid: false, triesLeft: 0, compared: false, anchor: 'none' },
+    ]);
+  });
+
+  it('an existing member is compared like a request; add is still refused before the code matched and posts nothing', async () => {
+    const dk = await deviceKeys();
+    const { join, calls } = rigWith(ADMIN, { head: { list: { version: 1, members: [{ did: ADMIN }] } }, unlisted: [{ user_id: 'u9', did: MEMBER, name: 'Maria' }] });
+    await expect(join.adminAdd('t1', 'u9')).rejects.toMatchObject({ code: 'not_compared', status: 409 });
+    expect(await join.adminCheck('t1', 'u9', await dk.identityCode(MEMBER))).toEqual({ match: true });
+    await expect(join.adminAdd('t1', 'u9')).rejects.toMatchObject({ code: 'anchor_required', status: 409 });
+    expect(calls.some(c => c.startsWith('POST'))).toBe(false);
+  });
+
+  it('starting the list is refused for a person who is not the admin (the Authority Server says 403) and posts nothing', async () => {
+    const { join, calls } = rigWith(MEMBER, { head: null, unlisted: [], adminAnswer: 403 });
+    await expect(join.adminCreateList('t1')).rejects.toMatchObject({ code: 'not_admin', status: 403 });
+    expect(calls.some(c => c.startsWith('POST'))).toBe(false);
+  });
+
+  it('starting the list is refused when this gateway already verified one (list_exists), and posts nothing', async () => {
+    const { join, calls } = rigWith(ADMIN, { head: { list: { version: 2, members: [{ did: ADMIN }] } }, unlisted: [] });
+    await expect(join.adminCreateList('t1')).rejects.toMatchObject({ code: 'list_exists', status: 409 });
+    expect(calls.some(c => c.startsWith('POST'))).toBe(false);
+  });
+
+  it('someone who left or was removed and is still on the head list is found, so the next version is not built on them (remove_first)', () => {
+    const head = { members: [{ did: ADMIN }, { did: 'did:key:zLeaver' }, { did: MEMBER }] } as never;
+    expect(leaversStillListed({ remove: [{ did: 'did:key:zLeaver', reason: 'left' }, { did: 'did:key:zNotOnTheList', reason: 'removed' }] }, head)).toEqual(['did:key:zLeaver']);
+    expect(leaversStillListed({ remove: [] }, head)).toEqual([]);
+    expect(leaversStillListed({}, head)).toEqual([]);
+    expect(leaversStillListed(null, head)).toEqual([]);
+  });
+
+  it('a list this gateway PINNED is never started again, whatever the Authority Server now says (it answers "no list"): refused, nothing signed', async () => {
+    const { join, calls } = rigWith(ADMIN, { head: null, unlisted: [], pinned: true });
+    await expect(join.adminCreateList('t1')).rejects.toMatchObject({ code: 'list_exists', status: 409 });
+    expect(calls.some(c => c.startsWith('POST'))).toBe(false);
+  });
+
+  it('on an Authority Server without /unlisted the admin view still works (no existing members offered); adding an existing member says the server is too old', async () => {
+    const { join } = rigWith(ADMIN, { head: { list: { version: 1, members: [{ did: ADMIN }] } }, unlisted: [], adminAnswer: 404 });
+    const v = await join.adminView('t1');
+    expect(v.list).toEqual({ version: 1 });
+    expect(v.existing).toEqual([]);
+    await expect(join.adminCheck('t1', 'u9', '1')).rejects.toMatchObject({ code: 'as_too_old', status: 409 });
+  });
+
+  it('P1: one signing device is not enough to start the list (second_device_needed), nothing is posted; the view says how many there are', async () => {
+    const one = rigWith(ADMIN, { head: null, unlisted: [], devices: 1 });
+    expect((await one.join.adminView('t1')).signingDevices).toBe(1);
+    await expect(one.join.adminCreateList('t1')).rejects.toMatchObject({ code: 'second_device_needed', status: 409 });
+    expect(one.calls.some(c => c.startsWith('POST'))).toBe(false);
+    const two = rigWith(ADMIN, { head: null, unlisted: [] });
+    expect((await two.join.adminView('t1')).signingDevices).toBe(2);
+  });
+
+  it('the name version 1 carries is shown first, and a name that changed since is refused (name_changed) before anything is signed', async () => {
+    const { join, calls } = rigWith(ADMIN, { head: null, unlisted: [] });
+    const v = await join.adminView('t1');
+    expect(typeof v.yourName).toBe('string');
+    await expect(join.adminCreateList('t1', undefined, 'Someone Else')).rejects.toMatchObject({ code: 'name_changed', status: 409 });
+    expect(calls.some(c => c.startsWith('POST'))).toBe(false);
+  });
+
+  it('a member sees where the list stands for them, from the list THIS gateway verified', async () => {
+    const none = await rigWith(MEMBER, { head: null, unlisted: [] }).join.memberView('t1');
+    expect(none.list).toBe('none');
+    const unlisted = await rigWith(MEMBER, { head: { list: { version: 1, members: [{ did: ADMIN }] } }, unlisted: [] }).join.memberView('t1');
+    expect(unlisted.list).toBe('unlisted');
+    const listed = await rigWith(MEMBER, { head: { list: { version: 2, members: [{ did: ADMIN }, { did: MEMBER }] } }, unlisted: [] }).join.memberView('t1');
+    expect(listed.list).toBe('listed');
+    void OTHER;
   });
 });

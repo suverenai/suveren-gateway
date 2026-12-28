@@ -21,6 +21,7 @@ import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { getToolRequestContext } from '../lib/mcp-bridge';
 import { planMandate, createMandate, checkMandateRight, planMandateChange, changeMandate, giveOnPhone, changeOnPhone, proposalGiveState, dropWaitingIfProposalEnded, MandateRefused, type CeremonyDeps, type MandateChangeRequest, type MandateRequest } from '../lib/mandate-ceremony';
 import { eventBus } from '../lib/event-bus';
+import { approvalFactsFor, approvalGate } from '../lib/approval-facts';
 import { verifyCommitted, CommittedRefused, type CommittedDeps } from '../lib/committed-mandate';
 
 /** The workspace the Setup tools' mandates go to (the same name builtins/setup.ts declares; keep the two in step). */
@@ -114,6 +115,8 @@ export function createInternalMandateRouter(
       if (change) {
         if (dryRun === true) {
           const { plan, diff } = await planMandateChange(change, d);
+          // The same rule the give will meet: a colleague must be able to approve above the team's limits.
+          await approvalGate(plan, d);
           res.json({ ok: true, groupName: plan.groupName, profileId: plan.profile.id, mode: plan.mode, ttlSeconds: plan.ttlSeconds, diff });
           return;
         }
@@ -126,6 +129,12 @@ export function createInternalMandateRouter(
         res.json({ ok: true, authorizationId, profileId: plan.profile.id, groupName: plan.groupName, mode: plan.mode, ttlSeconds: plan.ttlSeconds, ...(revokeError ? { revokeError } : {}), ...(oldStoppedLocally ? { oldStoppedLocally } : {}) });
         return;
       }
+      if (dryRun === true && (request as { approvalFacts?: unknown }).approvalFacts === true) {
+        // Who has to approve above what, and can they now (lib/approval-facts.ts) — for the AI's guidance. Reads only.
+        const r = await checkMandateRight(request, d);
+        res.json({ ok: true, groupName: r.groupName, profileId: r.profileId, approval: await approvalFactsFor(request, d) });
+        return;
+      }
       if (dryRun === true && (request as { rightsOnly?: unknown }).rightsOnly === true) {
         // Only "may this person give a mandate for this profile here?" — no limits needed.
         const r = await checkMandateRight(request, d);
@@ -134,6 +143,7 @@ export function createInternalMandateRouter(
       }
       if (dryRun === true) {
         const plan = await planMandate(request, d);
+        await approvalGate(plan, d);
         res.json({ ok: true, groupName: plan.groupName, profileId: plan.profile.id, mode: plan.mode, ttlSeconds: plan.ttlSeconds });
         return;
       }

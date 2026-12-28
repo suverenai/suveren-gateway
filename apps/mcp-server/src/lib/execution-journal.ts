@@ -77,7 +77,7 @@ export interface JournalEntry {
    * that has not yet deployed its own still shows the truth locally instead
    * of the AS's stale `executed`.
    */
-  outcome?: 'refused' | 'changed' | 'as_refused';
+  outcome?: 'refused' | 'changed' | 'as_refused' | 'not_run';
   /**
    * The connector's own refusal text, for outcome 'refused' only — capped
    * (see `complete`'s DETAIL_CAP). This file is otherwise plaintext with no
@@ -228,7 +228,7 @@ export class ExecutionJournal {
   complete(
     ticketId: string,
     state: 'done' | 'failed',
-    outcome?: 'refused' | 'changed' | 'as_refused',
+    outcome?: 'refused' | 'changed' | 'as_refused' | 'not_run',
     detail?: string,
     createdRecords?: Array<{ kind: string; id: string }>,
   ): void {

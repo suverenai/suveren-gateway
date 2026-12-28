@@ -21,9 +21,9 @@ describe('the password variant', () => {
   });
   it('the join notes and the busy line', () => {
     expect(join('admin', 'matched')).toContain(S13.joinAdminTouchNote('Maria'));
-    expect(join('member', 'matched')).toContain(S13.joinMemberTouchNote);
+    expect(join('member', 'matched')).toContain(S13.joinMemberTouchNote.replace("'", '&#x27;'));
     expect(join('admin', 'matched', true)).toContain('Type your unlock password to add Maria. Check the code first.');
-    expect(join('member', 'matched', true)).toContain('Type your unlock password to trust the admin of the team you asked to join. Check the code first.');
+    expect(join('member', 'matched', true)).toContain('Type your unlock password to confirm your team&#x27;s admin. Check the code first.');
     expect(join('admin', 'touch')).toContain(S13.giveBusy);
     expect(join('admin', 'touch', true)).toContain('Signing...');
     expect(join('admin', 'touch', true)).not.toContain('touch');

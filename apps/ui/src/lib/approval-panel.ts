@@ -66,7 +66,7 @@ export function isTypingTarget(el: { tagName?: string; type?: string; isContentE
 
 // ─── Which approvals open the panel, and when: shared with the phone app ───
 export {
-  INITIAL_PANEL, RESULT_SHOW_MS, SLIDE_MS, afterDecision, neighbour, panelChrome, positionOf,
+  INITIAL_PANEL, RESULT_SHOW_MS, SLIDE_MS, afterDecision, neighbour, panelAfterNavigation, panelChrome, positionOf,
   reconcilePanel, resolveCurrent, stripAutoLabel,
 } from '@suveren/approval-card/lib/approval-panel';
 export type { PanelChrome, PanelInput, PanelState } from '@suveren/approval-card/lib/approval-panel';

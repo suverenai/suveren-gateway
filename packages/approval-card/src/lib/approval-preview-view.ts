@@ -197,6 +197,14 @@ export function outcomeBoxView(outcome: OutcomeResponse, systemName: string): Ou
     };
   }
 
+  if (outcome.outcome === 'not_run') {
+    // this gateway's own last guard: the connector refused nothing (the one cause today: the approver is no longer on the team's member list)
+    return {
+      heading: 'Not run', // approved 2026-12-23
+      note: "Approved, but your gateway did not run it: the person who approved is no longer on your team's member list. Nothing was done. Ask the AI to request it again.", // approved 2026-12-23
+    };
+  }
+
   return {
     heading: `Refused by ${systemName}`,
     note: `${systemName} refused it${detail ? `: ${detail}` : ''} — nothing was done. Ask the AI to request it again.`,

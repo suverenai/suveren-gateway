@@ -10,6 +10,8 @@
 
 export interface MemberLike {
   id: string;
+  /** The person's DID, when the directory has one: a v0.8 proposal names its readers by DID. */
+  did?: string;
   name?: string;
   email?: string;
 }
@@ -31,6 +33,7 @@ export function buildMemberNameMap(
   for (const u of users) {
     const label = u.name && u.email ? `${u.name} (${u.email})` : (u.name || u.email || u.id);
     map.set(u.id, label);
+    if (u.did) map.set(u.did, label);
   }
   for (const m of groupMembers) {
     const id = m.userId ?? m.id;
@@ -53,4 +56,29 @@ export function namesFor(ids: string[], map: Map<string, string>): string[] {
 export function nameWithYou(id: string, map: Map<string, string>, currentUserId: string | undefined): string {
   const name = map.get(id) ?? id;
   return id === currentUserId ? `${name} (you)` : name;
+}
+
+/** The plain name of each person (id and DID alike), not "Name (email)": for a sentence that says "Sent back to <Name>". A person without a name maps to nothing. */
+export function buildPlainNameMap(users: MemberLike[], groupMembers: GroupMemberLike[] = []): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const u of users) {
+    if (!u.name) continue;
+    map.set(u.id, u.name);
+    if (u.did) map.set(u.did, u.name);
+  }
+  for (const g of groupMembers) {
+    const id = g.userId ?? g.id;
+    if (id && g.name) map.set(id, g.name);
+  }
+  return map;
+}
+
+/** Every label one person goes by (account id and DID), for any one of them. A label nobody knows is only itself. */
+export function buildFormsOf(users: MemberLike[]): (label: string | undefined) => string[] {
+  const byLabel = new Map<string, string[]>();
+  for (const u of users) {
+    const forms = u.did ? [u.id, u.did] : [u.id];
+    for (const l of forms) byLabel.set(l, forms);
+  }
+  return (label) => (label ? (byLabel.get(label) ?? [label]) : []);
 }

@@ -33,7 +33,7 @@ import { loadDeviceSigningKey, loadOrGenerateKeyPair } from './e2e-key-manager';
 import { PinRefusedError, type DevicePinStore } from './device-pin-store';
 import { MandateGrantStore } from './mandate-grant-store';
 import { PhoneGiveStore } from './phone-give-store';
-import type { TeamTrustStore, TeamTrustCode, VerifiedTeam } from './team-trust-store';
+import { BLOCKING_CODES, type TeamTrustStore, type TeamTrustCode, type VerifiedTeam } from './team-trust-store';
 import { ensureTeamTrust, refreshTeamTrust, honouredTeam, teamTrustFresh, type TeamTrustEnv } from './team-trust';
 import { CheckError, passwordCheckRefusal, isPasswordCheckKey, type CheckAuth, type CheckKeyStore, type PlatformChecks } from './platform-checks';
 
@@ -49,6 +49,8 @@ export class TeamTrustUnavailable extends Error {
 export interface TeamTrustPort {
   /** The newest verified list and its hash; null when this person has no team or no list; throws {@link TeamTrustUnavailable} when trust is refused, blocked, or stale beyond the grace window. */
   head(teamId: string, session: Session): Promise<{ list: MemberList; hash: string } | null>;
+  /** Has this gateway ever accepted a list for the team (a pin)? Read from the local slot only, never from the Authority Server; unreadable counts as yes. */
+  pinned?(teamId: string): boolean;
 }
 
 export const { grantFieldKeys, grantMembersOf } = createGrantMembers(buildMandateProjection);
@@ -504,7 +506,7 @@ export class MandateGrants {
       const plan = await this.planGrant(i, s, dk, true);
       let blocked: PreparedGrant['blocked'] = null;
       if (plan.notListed.length > 0) {
-        blocked = { code: plan.listCode, message: plan.listCode === 'team_list_unavailable' ? 'Your team\'s member list could not be checked.' : 'An approver is not in your team\'s member list.', approvers: plan.notListed.map(a => ({ userId: a.userId, did: a.did, identityCode: a.identityCode })) };
+        blocked = { code: plan.listCode, message: plan.listCode === 'team_list_unavailable' ? 'Your team\'s member list could not be checked.' : plan.listCode === 'team_list_missing' ? 'Your team has no member list yet.' : 'An approver is not in your team\'s member list.', approvers: plan.notListed.map(a => ({ userId: a.userId, did: a.did, identityCode: a.identityCode })) };
       } else {
         let checkKey;
         try { checkKey = d.checkStore?.read(); } catch { checkKey = undefined; }
@@ -566,14 +568,17 @@ export class MandateGrants {
     const team = await this.teamFields(i, s);
     // Who counts as a colleague is the team's member list, signed by the admin's device and verified here (DEC-73). No code is asked at
     // grant time and nothing is remembered per computer. Without a verified list no colleague is named.
-    const verified = team.identities.some(a => a.did !== s.stored.rootDid) ? await this.honouredTeam(s) : null;
+    // The list of the team this grant names (i.groupId), never another one the Authority Server lists (security review 4c).
+    const verified = team.identities.some(a => a.did !== s.stored.rootDid) ? await this.honouredTeamFor(i.groupId, s) : null;
     const listed = new Map<string, string>((verified?.members ?? []).map(m => [m.did, m.name] as [string, string]));
     const notListed = team.identities.filter(a => a.did !== s.stored.rootDid && !listed.has(a.did));
-    const listCode = verified ? 'approver_not_in_team_list' : 'team_list_unavailable';
+    // A team the admin has not started a list for is its own refusal (the person needs to hear "no list yet", not "try again").
+    const noList = !verified && this.teamTrustWarning()?.code === 'team_list_missing';
+    const listCode = verified ? 'approver_not_in_team_list' : noList ? 'team_list_missing' : 'team_list_unavailable';
     if (notListed.length > 0 && !dry) {
       throw new GrantRefusal(
         listCode,
-        verified ? 'An approver is not in your team\'s member list.' : 'Your team\'s member list could not be checked.',
+        verified ? 'An approver is not in your team\'s member list.' : noList ? 'Your team has no member list yet.' : 'Your team\'s member list could not be checked.',
         { approvers: notListed.map(a => ({ userId: a.userId, did: a.did, identityCode: a.identityCode })), ...(verified ? {} : { warning: this.teamTrustWarning() }) },
       );
     }
@@ -836,15 +841,44 @@ export class MandateGrants {
       return ensureTeamTrust(this.teamEnv(sess));
     })();
     this.teamInflight = run;
-    try { return await run; } finally { this.teamInflight = null; }
+    try { return await run; } finally { if (this.teamInflight === run) this.teamInflight = null; }
+  }
+
+  /**
+   * The verified list of the team `teamId` names (the group a mandate's owner-signed grant names), brought up to date as
+   * {@link honouredTeam} does. Security review 4c: only THAT team's list and pin answer; another team the Authority Server lists, or lists
+   * first, never does. A Personal group has no list and honours no colleague (the Authority Server's word that a group is "Personal" must
+   * never make another team's list answer; review of 4c, F1). Never throws.
+   */
+  private async honouredTeamFor(teamId: string, s?: Session): Promise<VerifiedTeam | null> {
+    const { teamTrust: store } = this.d;
+    let cur: string | null = null;
+    try { cur = store.currentTeam(); } catch { return null; }
+    if (cur === teamId && teamTrustFresh(store, this.now())) return honouredTeam(store, this.now(), teamId);
+    // Not fresh, or another team is current (or none): verify the named one now, unless a refusal for it was recorded a moment ago.
+    try { const w = store.warning(); if (w && w.teamId === teamId && this.now() - w.at < 30) return honouredTeam(store, this.now(), teamId); } catch { return null; }
+    if (this.teamInflight) {
+      try { await this.teamInflight; } catch { /* below */ }
+      try { if (store.currentTeam() === teamId && teamTrustFresh(store, this.now())) return honouredTeam(store, this.now(), teamId); } catch { return null; }
+    }
+    const run = (async () => {
+      let sess = s;
+      try { sess ??= await this.session(); } catch { return honouredTeam(store, this.now(), teamId); }
+      await refreshTeamTrust(this.teamEnv(sess), teamId);
+      return honouredTeam(store, this.now(), teamId);
+    })();
+    this.teamInflight = run;
+    try { return await run; } finally { if (this.teamInflight === run) this.teamInflight = null; }
   }
 
   /** The port the join screens take as `teamTrust`. */
   teamTrustPort(): TeamTrustPort {
     return {
+      pinned: (teamId) => { try { return this.d.teamTrust.pin(teamId) !== null; } catch { return true; } },
       head: async (teamId, session) => {
         const store = this.d.teamTrust;
-        const v = await ensureTeamTrust(this.teamEnv(session));
+        // The team the screen names (review of 4c, F3): never "the current team", which may be another one.
+        const v = await this.honouredTeamFor(teamId, session);
         let cur: string | null;
         try { cur = store.currentTeam(); } catch { throw new TeamTrustUnavailable('stale'); }
         if (v && cur === teamId) {
@@ -853,7 +887,10 @@ export class MandateGrants {
         }
         const w = this.teamTrustWarning();
         if (w) throw new TeamTrustUnavailable(w.code);
-        if (cur !== teamId) return null;
+        // A team this gateway pinned a list for never reads as "no list" (that would offer a second version 1).
+        let pinned = true;
+        try { pinned = store.pin(teamId) !== null; } catch { /* unreadable: treated as pinned */ }
+        if (cur !== teamId) { if (pinned) throw new TeamTrustUnavailable('stale'); return null; }
         let had: unknown = null;
         try { had = store.verified(); } catch { /* locked */ }
         if (had) throw new TeamTrustUnavailable('stale');
@@ -923,20 +960,124 @@ export class MandateGrants {
    * nothing without a verified list, nothing after a blocking warning, nothing once the last verification is older than 15 minutes.
    * The per-computer confirmation (`approverConfirmed`) is not consulted: it is legacy and ignored for team DIDs.
    */
-  ownerKnown(did: string): boolean {
+  ownerKnown(did: string, teamId?: string): boolean {
     if (typeof did !== 'string' || !DID.test(did)) return false;
     try { if (this.d.store.read()?.rootDid === did) return true; } catch { return false; }
-    return honouredTeam(this.d.teamTrust, this.now())?.members.some(m => m.did === did) === true;
+    return honouredTeam(this.d.teamTrust, this.now(), this.listTeam(teamId))?.members.some(m => m.did === did) === true;
+  }
+
+  /** The team whose list answers for `teamId` (a mandate's group): exactly that one (none named: the current team, the page's view). */
+  private listTeam(teamId?: string): string | undefined {
+    return teamId;
+  }
+
+  /**
+   * The name the team's admin SIGNED in the verified member list for this DID, read as {@link ownerKnown} reads it (no fetch). Never a
+   * name from the Authority Server's own member records: only what this gateway verified. Undefined: no verified name.
+   */
+  verifiedName(did: string): string | undefined {
+    if (typeof did !== 'string' || !DID.test(did)) return undefined;
+    return honouredTeam(this.d.teamTrust, this.now())?.members.find(m => m.did === did)?.name;
+  }
+
+  /**
+   * Why no verified member list is in force, for the words only (no fetch): `locked` (the gateway is locked), `offline` (the Authority
+   * Server could not be reached), `blocked` (a check refused the list: rollback, fork, a chain that does not verify, "no member"),
+   * `team_list_missing` (the team has no member list yet), `team_anchor_missing` (this person has not confirmed who runs the team),
+   * else `stale` (none verified yet, or the last one is too old).
+   */
+  listCause(): 'locked' | 'offline' | 'blocked' | 'team_list_missing' | 'team_anchor_missing' | 'stale' {
+    try {
+      if (!this.d.vault.isUnlocked()) return 'locked';
+      const w = this.d.teamTrust.warning();
+      if (w?.code === 'team_list_unreachable') return 'offline';
+      if (w && BLOCKING_CODES.has(w.code)) return 'blocked';
+      // Not blocking, and not the same fault as "out of date": the admin has not started the list, or this person has not confirmed the admin.
+      if (w?.code === 'team_list_missing' || w?.code === 'team_anchor_missing') return w.code;
+    } catch { return 'locked'; }
+    return 'stale';
+  }
+
+  /**
+   * Can this approver's device chain be verified by the same check the give uses (`teamFields`)? Reads only: nothing is pinned.
+   * `no_device`: the Authority Server has none (approver_has_no_chain); `rollback` / `fork`: it differs from what was verified before;
+   * `invalid`: it does not verify; `unavailable`: it could not be read now.
+   */
+  async approverChain(did: string): Promise<'ok' | 'no_device' | 'rollback' | 'fork' | 'invalid' | 'unavailable'> {
+    if (typeof did !== 'string' || !DID.test(did)) return 'invalid';
+    try {
+      const s = await this.session();
+      await this.chainOf(did, s.credential, this.d.pins.get(did));
+      return 'ok';
+    } catch (e) {
+      if (e instanceof GrantRefusal) {
+        if (e.code === 'chain_unknown') return 'no_device';
+        if (e.code === 'chain_rollback') return 'rollback';
+        if (e.code === 'chain_fork') return 'fork';
+        if (e.code === 'chain_invalid' || e.code === 'head_mismatch') return 'invalid';
+      }
+      return 'unavailable';
+    }
+  }
+
+  /** Does this gateway hold a verified, honoured member list for the team right now (no fetch)? False: none, stale beyond the grace, or blocked. */
+  listVerified(): boolean {
+    try { return honouredTeam(this.d.teamTrust, this.now()) !== null; } catch { return false; }
   }
 
   /** {@link ownerKnown} after the list was brought up to date when it is older than 5 minutes (what the MCP server asks). */
-  async ownerKnownFresh(did: string): Promise<boolean> {
+  async ownerKnownFresh(did: string, teamId?: string): Promise<boolean> {
     if (typeof did !== 'string' || !DID.test(did)) return false;
     try { if (this.d.store.read()?.rootDid === did) return true; } catch { return false; }
     // A locked gateway cannot say (the MCP server keeps what it honoured); it is not the same as "no".
     if (!this.d.vault.isUnlocked()) throw new GrantRefusal('locked', 'The gateway is locked.');
-    await this.honouredTeam();
-    return this.ownerKnown(did);
+    if (teamId !== undefined) await this.honouredTeamFor(teamId); else await this.honouredTeam();
+    return this.knownAfterRecheck(did, undefined, teamId);
+  }
+
+  /**
+   * {@link ownerKnownFresh} with the reason when the answer is no: `verified: false` = this gateway has no team list it honours right now
+   * (never fetched, a blocking warning, older than 15 minutes), so nobody can be judged; `verified: true` = it holds a verified list and
+   * this DID is not on it. `code` is the warning code that stands, if any. The MCP server needs the difference to say the right next step.
+   */
+  async ownerStandingFresh(did: string, teamId?: string): Promise<{ known: boolean; verified: boolean; code?: TeamTrustCode }> {
+    const known = await this.ownerKnownFresh(did, teamId);
+    if (known) return { known: true, verified: true };
+    const w = this.teamTrustWarning();
+    return { known: false, verified: honouredTeam(this.d.teamTrust, this.now(), this.listTeam(teamId)) !== null, ...(w ? { code: w.code } : {}) };
+  }
+
+  /** When the last forced re-verification of the team's list was made (epoch seconds). */
+  private readonly forcedAt = new Map<string, number>();
+
+  /**
+   * Is `did` known on what is held; if not, verify the team's list AGAIN now, once (at most every 10 seconds): a colleague who was added a
+   * moment ago, or who never opened the Team page, has a refusal recorded from before (the retry pause of 30 s) or no list yet, and must
+   * not be told "unknown" for that. A list that really is gone or rolled back fails the same verification again.
+   */
+  private async knownAfterRecheck(did: string, s?: Session, teamId?: string): Promise<boolean> {
+    if (this.ownerKnown(did, teamId)) return true;
+    // A verification already running is waited for, never overlapped by a second full run (a slow server would stack them): what it
+    // finds is read first, and only a person still unknown after it is asked about again below.
+    if (this.teamInflight) {
+      try { await this.teamInflight; } catch { /* the state below says what is held */ }
+      if (this.ownerKnown(did, teamId)) return true;
+    }
+    const now = this.now();
+    if (now - (this.forcedAt.get(teamId ?? '') ?? 0) < 10) return false;
+    if (this.teamInflight) {   // another caller started one while this one waited: its answer is the answer
+      try { await this.teamInflight; } catch { /* as above */ }
+      return this.ownerKnown(did, teamId);
+    }
+    this.forcedAt.set(teamId ?? '', now);
+    const { teamTrust: store } = this.d;
+    const run = (async () => {
+      try { await refreshTeamTrust(this.teamEnv(s ?? await this.session()), this.listTeam(teamId)); } catch { /* the state below says what is held */ }
+      return honouredTeam(store, this.now());
+    })();
+    this.teamInflight = run;
+    try { await run; } finally { if (this.teamInflight === run) this.teamInflight = null; }
+    return this.ownerKnown(did, teamId);
   }
 
   /**
@@ -971,8 +1112,14 @@ export class MandateGrants {
     if (!row) return refuse('grant_not_held', 'The Authority Server does not hold this grant.');
     const grant = row.grant as MandateGrant;
     const ownerDid = String(grant.owner_did);
-    if (ownerDid !== s.stored.rootDid) await this.honouredTeam(s);
-    if (!this.ownerKnown(ownerDid)) return refuse('owner_unknown', 'The owner of this mandate is not this person and is not in the verified member list of their team.');
+    // The list of the team the grant names (security review 4c), never another one the Authority Server lists.
+    const grantTeam = typeof grant.group_id === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(grant.group_id) ? grant.group_id : undefined;
+    if (ownerDid !== s.stored.rootDid) {
+      // A colleague's grant that names no team is judged against no list (never "the current team").
+      if (grantTeam === undefined) return refuse('owner_unknown', 'The owner of this mandate is not this person and is not in the verified member list of their team.');
+      await this.honouredTeamFor(grantTeam, s);
+    }
+    if (!(await this.knownAfterRecheck(ownerDid, s, grantTeam))) return refuse('owner_unknown', 'The owner of this mandate is not this person and is not in the verified member list of their team.');
     let chain = s.own;
     if (ownerDid !== s.stored.rootDid) {
       chain = await this.chainOf(ownerDid, s.credential, this.d.pins.get(ownerDid));

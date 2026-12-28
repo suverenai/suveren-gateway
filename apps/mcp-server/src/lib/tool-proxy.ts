@@ -15,6 +15,9 @@ import type { SharedState, EnrichedAuthorization } from './shared-state';
 import { lockedNoticeNow } from './locked-notice-now';
 import type { DenialReason, DenialKind } from './denial-log';
 import { SPReceiptError, SPProposalError, asRetryLaterMessage } from './sp-client';
+import { directCallAboveCap, controlPlaneDevice, signedMandateFacts } from './device-decisions';
+import { eligibleReviewers } from './approver-count';
+import { makeGrantGate, type GrantGate } from './mandate-grants';
 import { isCommitmentDowngrade, AsKeyMismatchError } from './attestation-cache';
 import { ArchiveWriteError } from './receipt-archive';
 import { appendVerificationFooter, shouldAttachFooter, stripOwnTrailingFooter, markLikeLine, markLikeLineRefusalText, messageTextProblem, trimMessageText, addedLinePreview } from './receipt-footer';
@@ -837,6 +840,15 @@ function proposalRefusalText(notes: ProposalRefusalNote[], profileOf?: (authoriz
  * reads those fields, so such a call cannot be scope-checked, cannot be content
  * bound, and cannot be shown to a human in any form they could judge.
  */
+/** One grant gate per Authority Server client (keeps its five-minute memory of "no chain" instead of asking again on every call). */
+const directGates = new WeakMap<object, GrantGate>();
+function directPathGate(state: SharedState): GrantGate {
+  const key = state.spClient as unknown as object;
+  let g = directGates.get(key);
+  if (!g) { g = makeGrantGate({ sp: state.spClient, cp: controlPlaneDevice }); directGates.set(key, g); }
+  return g;
+}
+
 export function createGatedToolHandler(
   tool: DiscoveredTool,
   integrationManager: IntegrationManager,
@@ -2342,6 +2354,23 @@ function createGatedToolHandlerInner(
           // AS echoes back (which only ever contains what it was sent) is
           // compared against the same filtered shape, not the full one.
           const wireExecCtx = wireExecutionContext(auth.profileId, execution);
+          // Device keys: THIS gateway reads whether the call is above the cap the owner signed. The Authority Server answers FIRST (owner's
+          // decision 2026-12-23, "server first"): its refusals and eligible approvers are what the person and the AI see. The reading below
+          // is the LAST guard: if the Authority Server issued a ticket anyway, the call still does not run, it goes to approval (the
+          // decisions are then checked again before it runs). Switch off or no chain: as before.
+          const above = await directCallAboveCap({
+            authorizationId: authzId, attestations: auth.attestations, mandateId: auth.mandateId, executionContext: wireExecCtx,
+            profile: getProfile(auth.profileId) as never, grantGate: directPathGate(state),
+            bounds: (auth.bounds ?? auth.frame) as Record<string, unknown> | undefined, actionType,
+          });
+          if (!above.ok) {
+            return { content: [{ type: 'text', text: `Blocked: whether this call is above the cap of its mandate could not be settled here (${above.code}): ${above.text} Nothing ran.` }], isError: true };
+          }
+          // Above the cap by a reading the Authority Server cannot share (a cumulative cap, a cap this gateway cannot read, no local
+          // profile): it would see the call as within its cap, issue a ticket and COUNT it, and the action would be counted a second time
+          // when it runs after approval. Nothing may be counted for an action that never ran, so no ticket is asked for: the call goes
+          // to approval at once, naming the signed approvers.
+          if (above.aboveCap && above.asCanSee === false) throw new SPReceiptError('approval required: above the cap of the signed mandate (decided on this gateway)', 409, { errors: [{ code: 'APPROVAL_REQUIRED', message: 'above the signed cap', approvers: above.approvers ?? [] }] });
           // v0.8 — One execution per ticket, rule 1: the `requested` row is
           // written BEFORE the ticket request leaves the machine, keyed on the
           // request (the idempotencyKey). A lost response leaves this row,
@@ -2373,6 +2402,10 @@ function createGatedToolHandlerInner(
               ? { contentHash: binding.contentHash, contentBinding: binding.contentBinding }
               : {}),
           });
+          // The last guard (see above): above the signed cap, no ticket is a licence to run. The signed approvers (DIDs) ride in the
+          // 409 body: the proposal names exactly the set the mandate signs. The ticket is not used (`receiptId` stays unset, so the
+          // `requested` row closes as refused in the catch below).
+          if (above.aboveCap) throw new SPReceiptError('approval required: above the cap of the signed mandate (decided on this gateway)', 409, { errors: [{ code: 'APPROVAL_REQUIRED', message: 'above the signed cap', approvers: above.approvers ?? [] }] });
           receiptId = typeof receipt?.id === 'string' ? receipt.id : undefined;
 
           // Verify the ticket BEFORE trusting it for anything — signature
@@ -2630,7 +2663,7 @@ function createGatedToolHandlerInner(
             const ownerId = (await authSummary())?.created_by;
             if (isTeam === true) {
               if (ownerId) pendingApprovers = pendingApprovers.filter(uid => uid !== ownerId);
-            } else if (ownerId) {
+            } else if (ownerId && !pendingApprovers.some(x => x.startsWith('did:'))) {   // (signed DIDs: the set is exactly the mandate's, the owner is not added by account id)
               pendingApprovers = [ownerId, ...pendingApprovers];
             }
             const uniqueApprovers = [...new Set(pendingApprovers)];
@@ -2641,7 +2674,8 @@ function createGatedToolHandlerInner(
             // READ. Deduped: in the owner-chosen (non-team) case the owner
             // is typically already IN `uniqueApprovers` (they named
             // themselves), so this adds nothing new there.
-            const recipientUserIds = ownerId ? [...new Set([ownerId, ...uniqueApprovers])] : uniqueApprovers;
+            // (a DID, from a mandate decided on this gateway, is not an account id: readers by DID travel in `readers`)
+            const recipientUserIds = (ownerId ? [...new Set([ownerId, ...uniqueApprovers])] : uniqueApprovers).filter(x => !x.startsWith('did:'));
 
             try {
               // `callArgs` (fingerprints only, resolved for display above) —
@@ -2688,10 +2722,29 @@ function createGatedToolHandlerInner(
                 actionType: declaredActionType,
                 mandateId: auth.mandateId,
               });
+              // The number comes from the Authority Server's own list of eligible approvers (the filed proposal), never from the owner:
+              // the signed list may name the owner by DID, and the account-id filter above cannot see that. In a team neither the owner
+              // nor the filer counts (the same rule check-pending-commitments counts by).
+              const ownerDid = signedMandateFacts(auth.attestations, auth.mandateId)?.ownerDid;
+              const reviewers = isTeam === true
+                ? eligibleReviewers(proposal.pendingApprovers ?? uniqueApprovers, [ownerId, ownerDid, proposal.createdBy])
+                : [...new Set(proposal.pendingApprovers ?? uniqueApprovers)];
+              if (reviewers.length === 0) {
+                // never "0 reviewer(s)"
+                return {
+                  content: [{
+                    type: 'text',
+                    // approved 2026-12-23
+                    text: `This action needs a colleague's approval, but nobody who may approve it is on the team's member list any more. Proposal ID: ${proposal.id}. ` +
+                      `Tell the person; they decide who approves it now.`,
+                  }],
+                  isError: true,
+                };
+              }
               return {
                 content: [{
                   type: 'text',
-                  text: `Action exceeds team cap. Approval required from ${uniqueApprovers.length} reviewer(s).\n` +
+                  text: `Action exceeds team cap. Approval required from ${reviewers.length} reviewer(s).\n` +
                     `Proposal ID: ${proposal.id}. Use check-pending-commitments to track status.` +
                     (await unreadableForNote(unreadableFor ?? [], state)) +
                     unreadableReadersNote(unreadableReaders),

@@ -313,12 +313,23 @@ func sha256hex(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: 
     var hash: String { "sha256:" + sha256hex(before) }
 
     @Test func sayswhatIsSigned() throws {
-        #expect(try ReasonText.forObject(list(3, hash, a, [anna]), previous: before) == "remove \"Maria Huber\" from the team, code 4721 8830 1169 2284")
+        #expect(try ReasonText.forObject(list(3, hash, a, [anna]), previous: before) == "remove \"Maria Huber\" from your team (code 4721 8830 1169 2284)")
         #expect(try ReasonText.forObject(list(3, hash, a, [anna, newo]), previous: before) == "new identity for \"Maria Huber\", code 1111 2222 3333 4444 5555 6666")
         #expect(try ReasonText.forObject(list(3, hash, a, [anna, maria]), previous: before) == "sign the team list again")
         let h: [String: Any] = ["admin_did": a, "key_id": "ka", "chain_seq": 1, "chain_head": "x"]
         #expect(try ReasonText.forObject(list(3, hash, m, [anna, maria], handover: h), previous: before) == "hand the team over to \"Maria Huber\"")
-        #expect(try ReasonText.forObject(list(3, hash, a, [anna, maria, newo]), previous: before) == "add \"Maria Huber\" to the team, code 1111 2222 3333 4444 5555 6666")
+        #expect(try ReasonText.forObject(list(3, hash, a, [anna, maria, newo]), previous: before) == "add \"Maria Huber\" to your team (code 1111 2222 3333 4444 5555 6666)")
+    }
+
+    @Test func versionOneIsStartingTheList() {
+        // approved words; the admin alone, no member named
+        func v1(_ members: [[String: Any]]) -> Data {
+            let o: [String: Any] = ["typ": "suveren-team-members", "v": 1, "team_id": "t1", "version": 1, "prev": NSNull(), "admin_did": a, "members": members,
+                                    "handover": NSNull(), "key_id": "k", "chain_seq": 0, "chain_head": "h", "created_at": 1, "nonce": "n"]
+            return try! JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])
+        }
+        #expect((try? ReasonText.forObject(v1([anna]))) == "start the member list of your team")
+        #expect((try? ReasonText.forObject(v1([anna, maria]), focus: m)) == nil)
     }
 
     @Test func refusesWhatItCannotDescribe() {

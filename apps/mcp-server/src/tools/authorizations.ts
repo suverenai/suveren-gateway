@@ -192,7 +192,7 @@ async function connectorsSection(
       if (refused) refusedLines.push(refused);
     }
     if (manifests.length === 0 && refusedLines.length === 0) return '';
-    const input = await overviewInput(state, integrationManager, authorizations, { onlyManifests: manifests });
+    const input = await overviewInput(state, integrationManager, authorizations, { onlyManifests: manifests, approvalFor: !!domain });
     // The documents another connector holds can be attached here too: an area's answer names them all.
     return await withSignWay(signWay => connectorOverview({ ...input, detail: !!domain, sourceManifests: everyManifest, signWay, refusedLines }));
   } catch (err) {

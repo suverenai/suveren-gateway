@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { b64uDecode, jcs, sha256Hash, utf8 } from '@hap/core/device-keys';
 import { checkCard, type ReadyCard } from './card-checks';
 import { DecideError } from './decide';
-import { cardWorld, PROPOSAL_ID, MANDATE_ID, AUTHZ } from './card-world';
+import { cardWorld, PROPOSAL_ID, MANDATE_ID, AUTHZ, PROFILE } from './card-world';
 import { IDLE_LIMIT } from './session';
 import { errorText, blockedText } from '../texts';
 
@@ -59,7 +59,8 @@ describe('approve and reject on the phone (step 12, phone part; DEC-47)', () => 
   });
 
   it('an above-cap approver uses the approve and reject routes, with no domain', async () => {
-    const w = await cardWorld({ pendingApprovers: ['user-1'] });
+    // the mandate names this person as an approver (the phone checks it on the approver route, whoever owns the mandate)
+    const w = await cardWorld({ pendingApprovers: ['user-1'], mandate: (a) => ({ commitment_mode: 'review_above_cap', above_cap_caps: { [Object.keys((PROFILE as unknown as { boundsSchema: { fields: object } }).boundsSchema.fields)[0]]: 10 }, above_cap_approvers: [a.root_did], above_cap_approvals: 1 }) });
     await w.rt.decider.decide(row(w), await ready(w), 'approve');
     expect(w.as.decisions[0].route).toBe('approve');
     expect(w.as.decisions[0].body.domain).toBeUndefined();

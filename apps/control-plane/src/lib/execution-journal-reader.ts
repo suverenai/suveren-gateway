@@ -9,7 +9,7 @@
  * agent/approver elsewhere). Mirrors denials-reader.ts's role for
  * denial-log.ts, minus the encryption (the journal has none).
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface JournalEntryView {
@@ -19,21 +19,33 @@ export interface JournalEntryView {
   argsHash: string;
   /** `requested` (v0.8): the ticket was asked for, nothing has started yet. */
   state: 'requested' | 'intent' | 'done' | 'failed';
-  outcome?: 'refused' | 'changed';
+  outcome?: 'refused' | 'changed' | 'not_run';
   detail?: string;
   startedAt: number;
   finishedAt?: number;
   pid: number;
 }
 
+/**
+ * The last parse, kept per file. The MCP server writes the journal to a temp file and renames it over this one, so every write
+ * gives a new inode: a cached parse is used only while inode, size and mtime are all unchanged, i.e. for the very same file. A
+ * page asks once per card (the Tickets page: one per ticket); without this each ask parsed the whole journal again.
+ */
+const parsed = new Map<string, { key: string; entries: JournalEntryView[] }>();
+
 /** Load raw journal entries from the data dir. Missing/unreadable file ⇒ []. */
 export function loadJournalEntries(dataDir: string): JournalEntryView[] {
   const path = join(dataDir, 'execution-journal.json');
-  if (!existsSync(path)) return [];
   try {
-    const parsed = JSON.parse(readFileSync(path, 'utf-8')) as { entries?: JournalEntryView[] };
-    return parsed.entries ?? [];
+    const st = statSync(path, { bigint: true });
+    const key = `${st.ino}:${st.size}:${st.mtimeNs}`;
+    const hit = parsed.get(path);
+    if (hit && hit.key === key) return hit.entries;
+    const entries = (JSON.parse(readFileSync(path, 'utf-8')) as { entries?: JournalEntryView[] }).entries ?? [];
+    parsed.set(path, { key, entries });
+    return entries;
   } catch {
+    parsed.delete(path);
     return [];
   }
 }

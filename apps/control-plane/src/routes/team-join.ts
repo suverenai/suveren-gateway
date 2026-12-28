@@ -7,6 +7,7 @@
  *   POST /member/:teamId/check            { code }  the admin's identity code, compared here (3 tries)
  *   POST /member/:teamId/anchor           the touch: signs "I trust this admin for this team"
  *   GET  /admin/:teamId                   the admin's own identity code and every request with its state
+ *   POST /admin/:teamId/start             the touch: signs member list version 1 (the admin alone; a team with no list)
  *   POST /admin/:teamId/:userId/check     { code }  the member's identity code, compared here (3 tries)
  *   POST /admin/:teamId/:userId/add       the touch: signs member list version n+1
  *
@@ -46,6 +47,9 @@ export function createTeamJoinRouter(join: TeamJoin): Router {
   });
   router.get('/admin/:teamId', async (req, res) => {
     try { res.json({ ok: true, ...(await join.adminView(req.params.teamId)) }); } catch (e) { answer(res, e); }
+  });
+  router.post('/admin/:teamId/start', async (req, res) => {
+    try { res.json({ ok: true, ...(await join.adminCreateList(req.params.teamId, checkAuthFrom(req.body), (req.body as { name?: unknown } | undefined)?.name)) }); } catch (e) { answer(res, e); }
   });
   router.post('/admin/:teamId/:userId/check', async (req, res) => {
     try { res.json({ ok: true, ...(await join.adminCheck(req.params.teamId, req.params.userId, body(req).code)) }); } catch (e) { answer(res, e); }

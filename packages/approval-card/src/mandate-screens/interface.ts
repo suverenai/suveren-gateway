@@ -70,7 +70,7 @@ export type JoinResult<T = object> = ({ ok: true } & T) | { ok: false; code: str
 
 export interface MemberJoinApi {
   /** The member's own code and where this side stands (survives a reload: the gateway remembers). */
-  view(teamId: string): Promise<JoinResult<{ yourCode: string; triesLeft: number; compared: boolean; anchored: boolean }>>;
+  view(teamId: string): Promise<JoinResult<{ yourCode: string; triesLeft: number; compared: boolean; anchored: boolean; list: 'none' | 'listed' | 'unlisted' }>>;
   /** The admin's code as typed; compared by the gateway with the one it computes from the admin's DID. */
   check(teamId: string, code: string): Promise<JoinResult<JoinCheck>>;
   /** The touch: signs the anchor. Only after a match. */
@@ -88,7 +88,9 @@ export interface JoinRequestView {
 }
 
 export interface AdminJoinApi {
-  view(teamId: string): Promise<JoinResult<{ yourCode: string; requests: JoinRequestView[] }>>;
+  view(teamId: string): Promise<JoinResult<{ yourCode: string; requests: JoinRequestView[]; list: { version: number } | null; signingDevices: number; yourName: string; existing: JoinRequestView[] }>>;
+  /** The touch: signs member list version 1 (the admin alone). Only for a team with no list. */
+  start(teamId: string, password?: undefined, name?: string): Promise<JoinResult<{ version: number }>>;
   check(teamId: string, userId: string, code: string): Promise<JoinResult<JoinCheck>>;
   /** The touch: signs member list version n+1. Only after a match and with the member's anchor verified. */
   add(teamId: string, userId: string): Promise<JoinResult<{ version: number }>>;

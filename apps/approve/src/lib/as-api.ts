@@ -188,6 +188,26 @@ export class AsApi {
     return this.go<unknown>('GET', `/api/profiles/${encodeURIComponent(profileId)}`);
   }
 
+  // ─── a colleague's request (team approval, slice S3): the team's signed member list, as the Authority Server carries it ──────
+
+  /**
+   * One window of the team's signed lists from version `from`, and the leaves of that window (`GET /api/teams/:id/trust`; a phone session of an
+   * active member may read it). The Authority Server only carries: the phone verifies every list, anchor and leave itself.
+   */
+  teamTrust(teamId: string, q: { from?: number; leavesAfter?: number; leavesLimit?: number }, bearer: string) {
+    const p = new URLSearchParams();
+    if (q.from !== undefined) p.set('from', String(q.from));
+    if (q.leavesAfter !== undefined) p.set('leaves_after', String(q.leavesAfter));
+    if (q.leavesLimit !== undefined) p.set('leaves_limit', String(q.leavesLimit));
+    const qs = p.toString();
+    return this.go<Record<string, unknown>>('GET', `/api/teams/${encodeURIComponent(teamId)}/trust${qs ? `?${qs}` : ''}`, { bearer });
+  }
+
+  /** This person's own latest anchor for the team (`GET /api/teams/:id/anchor`): `{ anchor: { anchor, sig, check, ... } | null }`. */
+  teamAnchor(teamId: string, bearer: string) {
+    return this.go<{ anchor?: unknown }>('GET', `/api/teams/${encodeURIComponent(teamId)}/anchor`, { bearer });
+  }
+
   // ─── a computer's change to a connector login, confirmed here (plan 7 phone path, stage D3) ────────────────────────────
 
   /** The open change requests this phone holds a wrap for, its own wrap only. */

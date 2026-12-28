@@ -1131,8 +1131,9 @@ class SPClient {
   };
 
   /** The admin's column of the join. */
-  readonly adminJoin: AdminJoinApi & { add(teamId: string, userId: string, password?: CheckSecret): ReturnType<AdminJoinApi['add']> } = {
+  readonly adminJoin: AdminJoinApi & { add(teamId: string, userId: string, password?: CheckSecret): ReturnType<AdminJoinApi['add']>; start(teamId: string, password?: CheckSecret, name?: string): ReturnType<AdminJoinApi['start']> } = {
     view: (teamId) => this.joinCall('GET', `/admin/${encodeURIComponent(teamId)}`),
+    start: (teamId: string, password?: CheckSecret, name?: string) => this.joinCall('POST', `/admin/${encodeURIComponent(teamId)}/start`, { ...passwordBody(password), ...(name !== undefined ? { name } : {}) }),
     check: (teamId, userId, code) => this.joinCall('POST', `/admin/${encodeURIComponent(teamId)}/${encodeURIComponent(userId)}/check`, { code }),
     add: (teamId: string, userId: string, password?: CheckSecret) => this.joinCall('POST', `/admin/${encodeURIComponent(teamId)}/${encodeURIComponent(userId)}/add`, passwordBody(password)),
   };
@@ -1164,6 +1165,15 @@ class SPClient {
     handoverSign: (teamId: string, password?: CheckSecret) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/handover/sign`, passwordBody(password)),
     handoverWithdraw: (teamId) => this.changesCall('DELETE', `/${encodeURIComponent(teamId)}/handover`),
   };
+
+  /** Team approval S2: this person leaves a team that has a signed member list, with their own signed leave. `no_list`: use leaveTeam instead. */
+  async signedLeave(teamId: string): Promise<JoinResult<{ left: true; listVersion: number }>> {
+    let res: Response;
+    try { res = await this.fetch(`/api/team-leave/${encodeURIComponent(teamId)}`, { method: 'POST', body: '{}' }); } catch { return { ok: false, code: 'as_unreachable' }; }
+    const data = await res.json().catch(() => null) as ({ ok?: boolean; code?: string } & Record<string, unknown>) | null;
+    if (data && data.ok === true) return data as unknown as JoinResult<{ left: true; listVersion: number }>;
+    return { ok: false, code: typeof data?.code === 'string' ? data.code : 'other' } as JoinResult<{ left: true; listVersion: number }>;
+  }
 
   /** Mandates this gateway holds back, with its own verdict code (step 13, screen 3). `null` when it cannot say (no chain, offline). Read-only. */
   async getHeldBack(): Promise<Array<{ authorizationId: string; mandateId: string; code: string; profileName: string; ownerIsYou: boolean; ownerName: string | null; adminName: string | null; workspace?: 'personal' | 'team'; title?: string | null }> | null> {
