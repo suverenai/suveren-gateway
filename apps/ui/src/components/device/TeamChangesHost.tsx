@@ -26,7 +26,11 @@ export function changesSign(c: TeamChangesView): boolean {
  * (a reload asks again); the host owns only what is typed and whether a touch is open. The gateway builds and signs every list from the
  * list it verified itself: nothing here decides what is signed. Wording: the maintainer's (all texts are DRAFT in the texts module).
  */
-export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.teamChanges, onChanged }: { teamId: string; teamName: string; api?: TeamChangesApi; onChanged?: () => void }) {
+export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.teamChanges, onChanged, clearResults = 0 }: {
+  teamId: string; teamName: string; api?: TeamChangesApi; onChanged?: () => void;
+  /** Bumped by the page when a colleague was added: this host's last result is old then (only the newest result shows). */
+  clearResults?: number;
+}) {
   // The signing calls take the unlock password too (an api without it ignores the extra argument).
   const api = apiProp as TeamChangesPasswordApi;
   const [changes, setChanges] = useState<TeamChangesView | null>(null);
@@ -36,6 +40,8 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
   const [chosen, setChosen] = useState('');
   const [removeChosen, setRemoveChosen] = useState('');
   const [result, setResult] = useState<{ text: string; ok: boolean; near?: 'remove' } | null>(null);
+  const firstClear = useRef(clearResults);
+  useEffect(() => { if (clearResults !== firstClear.current) setResult(null); }, [clearResults]);
   const live = useRef(true);
   // Set again on every mount: StrictMode (main.tsx) mounts twice in a development build, and a ref left false drops every answer.
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
