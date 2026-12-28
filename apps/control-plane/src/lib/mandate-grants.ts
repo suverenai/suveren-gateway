@@ -1113,7 +1113,7 @@ export class MandateGrants {
     const grant = row.grant as MandateGrant;
     const ownerDid = String(grant.owner_did);
     // The list of the team the grant names (security review 4c), never another one the Authority Server lists.
-    const grantTeam = typeof grant.group_id === 'string' && grant.group_id ? grant.group_id : undefined;
+    const grantTeam = typeof grant.group_id === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(grant.group_id) ? grant.group_id : undefined;
     if (ownerDid !== s.stored.rootDid) {
       // A colleague's grant that names no team is judged against no list (never "the current team").
       if (grantTeam === undefined) return refuse('owner_unknown', 'The owner of this mandate is not this person and is not in the verified member list of their team.');
