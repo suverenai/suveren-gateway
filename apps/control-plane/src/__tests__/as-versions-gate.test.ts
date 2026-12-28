@@ -10,7 +10,7 @@ import express from 'express';
 import { createServer, type Server, type RequestListener } from 'node:http';
 import { AsVersionsCheck } from '@hap/core/as-versions';
 import { SUPPORTED_VERSIONS } from '@hap/core';
-import { grantsAuthority, proxyChangeRefusable, refuseGrantsUntilAsVersionsConfirmed, judgeProxyChange, AS_VERSIONS_TEXTS } from '../lib/as-versions-gate';
+import { grantsAuthority, proxyChangeRefusable, mandateRequestRefused, refuseGrantsUntilAsVersionsConfirmed, judgeProxyChange, AS_VERSIONS_TEXTS } from '../lib/as-versions-gate';
 
 const servers: Server[] = [];
 const checks: AsVersionsCheck[] = [];
@@ -41,7 +41,7 @@ async function standInAs() {
   return { as, url };
 }
 
-async function gateway(asUrl: string) {
+async function gateway(asUrl: string, firstRetryMs = 60_000) {
   const check = new AsVersionsCheck({
     fetchCompat: async () => {
       const res = await fetch(`${asUrl}/api/as/compat`);
@@ -49,7 +49,7 @@ async function gateway(asUrl: string) {
       return res.json();
     },
     ours: SUPPORTED_VERSIONS,
-    firstRetryMs: 60_000, // the test drives the checks itself (through `ensure`)
+    firstRetryMs, maxRetryMs: Math.max(firstRetryMs, 60_000),
   });
   checks.push(check);
   check.start();
@@ -80,7 +80,7 @@ describe('which requests hand out authority', () => {
       ['POST', '/api/mandate/give-on-phone'], ['POST', '/api/mandate/confirm-identity'], ['POST', '/internal/mandate'], ['POST', '/internal/mandate/offer'],
       ['POST', '/device-decision/p1/approve'], ['POST', '/device-decision/p1/check'], ['POST', '/device-decision/p1/resolve'],
       ['POST', '/api/team-join/admin/t/u/add'], ['POST', '/api/team-changes/t/remove'], ['POST', '/api/team-leave/t'], ['DELETE', '/api/team-changes/t/handover'],
-      ['POST', '/auth/pairing/admit/start'], ['POST', '/auth/pairing/join/confirm'], ['POST', '/auth/dashboard-passkeys/r1/approve'],
+      ['POST', '/auth/device/pairing/admit/start'], ['POST', '/auth/device/pairing/join/confirm'], ['POST', '/auth/device/dashboard-passkeys/r1/approve'],
       // spellings a second parser might read differently
       ['POST', '/API/Mandate/Sign/'], ['POST', '//api//mandate/sign'], ['POST', '/api/mandate/%73ign'], ['POST', '/api/mandate/sign?x=1'],
     ]) expect(grantsAuthority(m, p), `${m} ${p}`).toBe(true);
@@ -88,7 +88,7 @@ describe('which requests hand out authority', () => {
       ['POST', '/api/mandate/revoke'], ['DELETE', '/api/mandate/give-on-phone/m1'], ['POST', '/api/mandate/forget-identity'],
       ['POST', '/device-decision/p1/reject'], ['POST', '/device-decision/p1/withdraw'], ['GET', '/device-decision/approve-way'],
       ['GET', '/api/team-changes/t'], ['POST', '/auth/login'], ['POST', '/auth/unlock'], ['PUT', '/api/gateway-settings'],
-      ['POST', '/auth/pairing/cancel'],
+      ['POST', '/auth/device/pairing/cancel'],
     ]) expect(grantsAuthority(m, p), `${m} ${p}`).toBe(false);
   });
 
@@ -101,6 +101,19 @@ describe('which requests hand out authority', () => {
       ['POST', '/api/attestations/a1/revoke'], ['POST', '/api/proposals/p1/reject'], ['POST', '/api/proposals/p1/withdraw']]) {
       expect(proxyChangeRefusable(m, p), `${m} ${p}`).toBe(false);
     }
+    // the take-away paths are POST routes: another method on them is refused like any change
+    expect(proxyChangeRefusable('PUT', '/api/authorizations/a1/revoke')).toBe(true);
+    expect(proxyChangeRefusable('DELETE', '/api/proposals/p1/reject')).toBe(true);
+  });
+
+  it('below every route: the ceremony\'s request of a mandate is refused until the versions are confirmed (a give finished in the background)', () => {
+    for (const s of ['checking', 'unreachable', 'incompatible'] as const) {
+      expect(mandateRequestRefused('POST', '/api/as/mandate', s), s).toBe(true);
+      expect(mandateRequestRefused('POST', '//api/as/mandate/', s), s).toBe(true);
+    }
+    expect(mandateRequestRefused('POST', '/api/as/mandate', 'compatible')).toBe(false);
+    expect(mandateRequestRefused('GET', '/api/as/mandate', 'unreachable')).toBe(false);
+    expect(mandateRequestRefused('POST', '/api/authorizations/a1/revoke', 'unreachable')).toBe(false);
   });
 });
 
@@ -123,15 +136,26 @@ describe('the gate, wired as index.ts wires it, against a real stand-in Authorit
     expect(g.check.state).toBe('unreachable');
   });
 
-  it('once the server answers with a common version, the next change checks at once and goes through', async () => {
+  it('once the server answers with a common version, the next change asks again and goes through', async () => {
     const { as, url: asUrl } = await standInAs();
-    const g = await gateway(asUrl);
+    const g = await gateway(asUrl, 200);
     expect((await post(`${g.url}/api/mandate/sign`)).status).toBe(503);
+    g.check.stop(); // no timer: only the request itself can ask again
     as.mode = 'ok';
+    await new Promise((r) => setTimeout(r, 250));
     expect((await post(`${g.url}/api/mandate/sign`)).status).toBe(200);
     expect(g.check.state).toBe('compatible');
     expect((await post(`${g.url}/api/proposals/p1/approve`)).status).toBe(200);
     expect(g.ran).toEqual(['sign', 'proxy POST /api/proposals/p1/approve']);
+  });
+
+  it('requests while the server does not answer do not turn into a stream of checks (review finding 7)', async () => {
+    const { as, url: asUrl } = await standInAs();
+    const g = await gateway(asUrl);
+    await g.check.check();
+    const before = as.compatCalls;
+    for (let i = 0; i < 10; i++) expect((await post(`${g.url}/api/mandate/sign`)).status).toBe(503);
+    expect(as.compatCalls - before).toBe(0);
   });
 
   it('a server without a common version: refused as incompatible, for good in this run', async () => {

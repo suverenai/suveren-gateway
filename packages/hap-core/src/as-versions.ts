@@ -6,7 +6,8 @@
  *
  *   checking ──answer with a common version──► compatible     (final for this run)
  *      │      ──answer without one────────────► incompatible   (final for this run: update one side, then restart)
- *      └──────no answer (network, non-200, not JSON)──► unreachable ──retry 2 s, 4 s … 60 s──► checking …
+ *      └──────no answer (network, non-200, not JSON)──► unreachable (retried after 2 s, 4 s … 60 s; it stays
+ *                                                       `unreachable` during a retry, then moves on as above)
  *
  * Only `compatible` lets anything through. `checking` (before the first answer) refuses exactly as `unreachable` does: "not checked
  * yet" is not "compatible". Nothing is remembered across restarts. After `compatible`, a version change on the server is the server's
@@ -55,6 +56,7 @@ export class AsVersionsCheck {
   private timer: unknown = null;
   private delay: number;
   private stopped = false;
+  private lastTry = 0;
   private readonly o: Required<Omit<AsVersionsCheckOptions, 'onChange'>> & Pick<AsVersionsCheckOptions, 'onChange'>;
 
   constructor(opts: AsVersionsCheckOptions) {
@@ -91,32 +93,40 @@ export class AsVersionsCheck {
    */
   async ensure(timeoutMs: number): Promise<void> {
     if (this._state === 'compatible' || this._state === 'incompatible') return;
+    // While `unreachable`, a request asks again at most once per first-retry delay: requests (from anyone who can reach the port)
+    // cannot turn into a stream of checks. The timer's own retries go on either way.
+    if (!this.running && this._state === 'unreachable' && this.now() - this.lastTry < this.o.firstRetryMs) return;
     let t: unknown;
-    await Promise.race([this.check(), new Promise<void>((r) => { t = this.o.setTimer(r, timeoutMs); })]);
+    await Promise.race([this.check(true), new Promise<void>((r) => { t = this.o.setTimer(r, timeoutMs); })]);
     if (t !== undefined) this.o.clearTimer(t);
   }
 
   /** One check now (one at a time: a second call while one runs waits for it). Never throws. */
-  check(): Promise<void> {
+  check(onDemand = false): Promise<void> {
     if (this.running) return this.running;
-    if (this.timer !== null) { this.o.clearTimer(this.timer); this.timer = null; }
-    this.running = this.once().finally(() => { this.running = null; });
+    // A check a request asked for leaves the retry timer as it is (and does not stretch its delay).
+    if (!onDemand && this.timer !== null) { this.o.clearTimer(this.timer); this.timer = null; }
+    this.running = this.once(onDemand).finally(() => { this.running = null; });
     return this.running;
   }
 
-  private async once(): Promise<void> {
+  private now(): number { return Date.now(); }
+
+  private async once(onDemand: boolean): Promise<void> {
     let answer: unknown;
+    this.lastTry = this.now();
     try {
       answer = await this.o.fetchCompat();
     } catch {
       this.set('unreachable', this._verdict);
-      if (!this.stopped) {
+      if (!this.stopped && (!onDemand || this.timer === null)) {
         const ms = this.delay;
         this.delay = Math.min(this.delay * 2, this.o.maxRetryMs);
         this.timer = this.o.setTimer(() => { this.timer = null; void this.check(); }, ms);
       }
       return;
     }
+    if (this.timer !== null) { this.o.clearTimer(this.timer); this.timer = null; }
     const verdict = judgeAsCompat(answer, this.o.ours);
     this.delay = this.o.firstRetryMs;
     this.set(verdict.compatible ? 'compatible' : 'incompatible', verdict);

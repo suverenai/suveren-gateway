@@ -26,6 +26,9 @@ import { ReportStore } from './report/report-store';
 import { SUPPORTED_VERSIONS } from '@hap/core';
 import { AsVersionsCheck } from '@hap/core/as-versions';
 
+/** B1 — how long a gated call (or an approved proposal's run) waits for the Authority Server's version answer when none is in yet. */
+export const AS_VERSIONS_WAIT_MS = 5_000;
+
 /** B1 — what a gated call is told while the Authority Server's versions are not confirmed (before the first answer, or no answer). */
 export const AS_VERSIONS_UNCONFIRMED =
   // DRAFT (B1)
@@ -88,16 +91,16 @@ export class SharedState {
    * before any call is refused for it. */
   asSupportedVersions: string[] | null = null;
 
-  /**
-   * Non-null: every gated tool call MUST refuse with this text before anything else (tool-proxy.ts). Null only once the
-   * Authority Server has answered with a version in common.
-   */
   /** The refusal only when it is final for this run (an incompatible server): what the AI's start message names up front. The
    *  passing states (no answer yet) are not put there — the start message lives for the whole session. */
   get asIncompatibleRefusal(): string | null {
     return this.asVersions.state === 'incompatible' ? this.asVersionRefusal : null;
   }
 
+  /**
+   * Non-null: every gated tool call MUST refuse with this text before anything else (tool-proxy.ts). Null only once the
+   * Authority Server has answered with a version in common.
+   */
   get asVersionRefusal(): string | null {
     const v = this.asVersions.verdict;
     switch (this.asVersions.state) {

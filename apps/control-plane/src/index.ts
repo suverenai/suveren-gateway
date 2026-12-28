@@ -70,7 +70,7 @@ import { createSignInSweep } from './lib/device-signin-sweep';
 import { createAsKeyCheck, asPinning } from './lib/device-as-trust';
 import { AsVersionsCheck } from '@hap/core/as-versions';
 import { SUPPORTED_VERSIONS } from '@hap/core';
-import { refuseGrantsUntilAsVersionsConfirmed, judgeProxyChange } from './lib/as-versions-gate';
+import { refuseGrantsUntilAsVersionsConfirmed, judgeProxyChange, mandateRequestRefused } from './lib/as-versions-gate';
 import { startReplacedRevokeRetry, type RetryDeps } from './lib/replaced-revoke-retry';
 import { createReplacedMandatesRouter } from './routes/replaced-mandates';
 import { backfillReadPolicyDefaults } from './lib/read-policy-defaults';
@@ -624,6 +624,10 @@ app.use('/internal', jsonParser, createInternalEventsRouter(() => internalSecret
 const mandateCeremonyDeps = (): Omit<CeremonyDeps, 'newAuthorizationId'> => ({
   user: vault.getSessionUser(),
   as: async (method, path, body) => {
+    // B1: the one place a mandate is requested at the Authority Server, also for the callers no route gate sees (a give finished
+    // from the phone in the background, or by the give page's GET). Thrown like a server that does not answer: a give waiting on the
+    // phone stays waiting (RetryLater) and is requested once the versions are confirmed.
+    if (mandateRequestRefused(method, path, asVersions.state)) throw new Error(`as_versions_${asVersions.state}: no mandate is requested until the Authority Server's protocol versions are confirmed`);
     const cookie = vault.getSpCookie();
     if (!cookie) return { status: 401, body: { error: 'not signed in' } };
     const pin = readPairing(DATA_DIR);

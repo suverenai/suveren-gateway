@@ -11,7 +11,13 @@
  *   - approving (the device check for an approval included);
  *   - every team list change (join, add, remove, replace, resign, handover, leave);
  *   - pairing a phone, approving a dashboard passkey;
- *   - every other change through the generic `/api` proxy.
+ *   - every other change through the generic `/api` proxy;
+ *   - and, below every route, the request of a mandate itself (`mandateRequestRefused`, in the ceremony's one Authority Server call),
+ *     so a give finished in the background (from the phone) cannot reach the server either.
+ *
+ * Not gated, deliberately (owner question in the B1 report): setting up this computer's device keys, recovery and root rotation
+ * (`/auth/device/setup/*`, `/auth/device/recover/*`, `/auth/device/rotate-root/*`, `/auth/device/check-key/*`). They are the
+ * person's identity itself, needed to get back in, and grant no mandate.
  *
  * Allowed in every state: reads, sign-in and unlock, the gateway's own local settings, and what only takes authority away — ending a
  * mandate, rejecting, withdrawing. A person must be able to stop their AI while the server is in doubt; none of these creates a
@@ -52,8 +58,8 @@ const GRANTING: RegExp[] = [
   // the team list
   /^\/api\/team-(join|changes|leave)(\/|$)/,
   // a device that can approve, a passkey for the page
-  /^\/auth\/pairing\/(admit|join)\//,
-  /^\/auth\/dashboard-passkeys\/[^/]+\/approve$/,
+  /^\/auth\/device\/pairing\/(admit|join)\//,
+  /^\/auth\/device\/dashboard-passkeys\/[^/]+\/approve$/,
 ];
 
 /** Through the generic `/api` proxy, the changes that only take authority away. Every other change there is refused. */
@@ -72,9 +78,15 @@ export function grantsAuthority(method: string, url: string): boolean {
 
 /** Is this request through the `/api` proxy a change that does not only take authority away? */
 export function proxyChangeRefusable(method: string, url: string): boolean {
-  if (READ_METHODS.has(method.toUpperCase())) return false;
-  const p = normalised(url);
-  return !PROXY_TAKE_AWAY.some((r) => r.test(p));
+  const m = method.toUpperCase();
+  if (READ_METHODS.has(m)) return false;
+  // The take-away routes are POST routes; any other method on those paths is refused like every other change.
+  return !(m === 'POST' && PROXY_TAKE_AWAY.some((r) => r.test(normalised(url))));
+}
+
+/** The ceremony's request of a mandate at the Authority Server (`POST /api/as/mandate`): refused unless the versions are confirmed. */
+export function mandateRequestRefused(method: string, path: string, state: AsVersionsState): boolean {
+  return state !== 'compatible' && method.toUpperCase() !== 'GET' && normalised(path) === '/api/as/mandate';
 }
 
 export interface AsVersionsGateDeps {

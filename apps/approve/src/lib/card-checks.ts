@@ -31,6 +31,9 @@
  * KNOWN GAPS (not checked here; decided, listed so nobody assumes them):
  *   - the grant pin starts fresh when the app's data is cleared or the account is paired again (grant-check.ts, RESET): the first
  *     check after that takes the newest grant the server shows. The gateway keeps its own pin.
+ *   - the pin moves only with grants of the request's own authorization (`checkGrant` reads only rows that name it). A change that
+ *     gives the mandate a new authorization raises the pin only once a card under the new one was checked here; a phone that has
+ *     only seen cards under the old authorization still takes the old grant (B1/B2 review, 2026-12-28; not changed by B2).
  *   - M3: the proposal's profile id is compared with the mandate's, but nothing ties the request's `path`/`pendingDomains` to the mandate.
  *   - L2: the newest mandate is chosen by `issued_at` among those that verify, as the AS does; an older still-valid one is not asked about.
  *   - L3: a bound-read field produced by the manifest's STATIC execution (not by an argument) cannot be rebuilt: the sealed context

@@ -12,6 +12,7 @@
 import type { IntegrationManager, DiscoveredTool } from './integration-manager';
 import { CONNECTOR_CALL_FAILED } from './integration-manager';
 import type { SharedState, EnrichedAuthorization } from './shared-state';
+import { AS_VERSIONS_WAIT_MS } from './shared-state';
 import { lockedNoticeNow } from './locked-notice-now';
 import type { DenialReason, DenialKind } from './denial-log';
 import { SPReceiptError, SPProposalError, asRetryLaterMessage } from './sp-client';
@@ -81,9 +82,6 @@ import { getManifest } from './manifest-loader';
 import { sourceTitle } from './guidance';
 import { sanitizeDescription, checkedReadShape } from './connector-limits';
 
-
-/** B1 — how long a gated call waits for the Authority Server's version answer when none is in yet. */
-const AS_VERSIONS_WAIT_MS = 5_000;
 /** The card the mandate picker shows for this tool's connector and area ("ERP — Invoicing" for a connector with several areas). */
 /**
  * N-22: an action that runs on its own and whose call to the connector threw: the gateway's "The call to the connector failed: …" line

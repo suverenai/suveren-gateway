@@ -13,6 +13,8 @@ import { SharedState } from '../src/lib/shared-state';
 import { createGatedToolHandler } from '../src/lib/tool-proxy';
 import type { DiscoveredTool } from '../src/lib/integration-manager';
 import type { IntegrationManager } from '../src/lib/integration-manager';
+import { executeCommitted } from '../src/tools/commitments';
+import type { SPProposal } from '../src/lib/sp-client';
 
 const BASE = 'http://as.test';
 
@@ -246,3 +248,62 @@ describe('v0.8 — a mandate the AS no longer exercises is flagged before any ca
     expect(state.getEnrichedAuthorizations()[0].needsReapproval).toBe(false);
   });
 });
+
+describe('B1 (review findings 3 and 5): the other ways in', () => {
+  const READ_TOOL: DiscoveredTool = {
+    originalName: 'list_records', namespacedName: 'records__list_records', integrationId: 'records', description: '', inputSchema: {},
+    gating: { profile: 'records', category: 'read', boundField: 'read_access', requiredValue: 'unlimited' } as unknown as DiscoveredTool['gating'],
+  };
+  const unlocked = (state: SharedState, extra: Record<string, unknown> = {}) => {
+    (state as unknown as { spClient: unknown }).spClient = { isUnlocked: () => true, getCompat: () => Promise.reject(new Error('down')), ...extra };
+  };
+
+  it('a gated READ is refused too while the versions are not confirmed, and the connector is never called', async () => {
+    const state = new SharedState(BASE);
+    unlocked(state);
+    const callTool = vi.fn();
+    const im = { getAllTools: () => [READ_TOOL], callTool, isSimulationSafe: () => true } as unknown as IntegrationManager;
+    const r = await createGatedToolHandler(READ_TOOL, im, state)({});
+    state.asVersions.stop();
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('not yet been able to confirm');
+    expect(callTool).not.toHaveBeenCalled();
+  });
+
+  it('a call while the first answer is still out waits for it (bounded) and is then refused, never let through', async () => {
+    vi.useFakeTimers();
+    try {
+      const state = new SharedState(BASE);
+      unlocked(state, { getCompat: () => new Promise(() => {}) });
+      const callTool = vi.fn();
+      const im = { getAllTools: () => [READ_TOOL], callTool, isSimulationSafe: () => true } as unknown as IntegrationManager;
+      let result: Awaited<ReturnType<ReturnType<typeof createGatedToolHandler>>> | undefined;
+      void createGatedToolHandler(READ_TOOL, im, state)({}).then((x) => { result = x; });
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(result, 'still waiting for the answer').toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(state.asVersions.state).toBe('checking');
+      expect(result?.isError).toBe(true);
+      expect(callTool).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('an approved proposal is not run: no ticket is requested, it stays for the next poll (skipped)', async () => {
+    fetchMock.mockRejectedValue(new Error('network down'));
+    const state = new SharedState(BASE);
+    const postReceipt = vi.fn();
+    unlocked(state, { postReceipt });
+    const callTool = vi.fn();
+    const im = { getAllTools: () => [TOOL], callTool } as unknown as IntegrationManager;
+    const proposal = { id: 'prop_1', tool: 'stripe__create_charge', toolArgs: { amount: 5 }, executionContext: { amount: 5 }, authorizationId: 'authz_1', profileId: 'charge@0.7', status: 'committed' } as unknown as SPProposal;
+    const r = await executeCommitted(proposal, state, im);
+    state.asVersions.stop();
+    expect(r.skipped).toBe(true);
+    expect(r.text).toContain('not yet been able to confirm');
+    expect(postReceipt).not.toHaveBeenCalled();
+    expect(callTool).not.toHaveBeenCalled();
+  });
+});
+
