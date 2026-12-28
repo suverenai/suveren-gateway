@@ -29,6 +29,20 @@ describe('manifest proposalLinks', () => {
     expect(invalidProposalLinksReason(m([{ label: 'x', template: 'https://github.com/{deployment_url}' }]))).toMatch(/deployment_url.*executionMapping/);
   });
 
+  it('refuses a placeholder whose mapping only checks a number derived from it (review)', () => {
+    const g = { default: { category: 'disabled' }, overrides: { t: { category: 'write', executionMapping: { title: { field: 'title_length', transform: 'length' }, amount: { field: 'amount', divisor: 100 }, repo: { field: 'allowed_repos' } } } } };
+    const mm = (template: string) => ({ toolGating: g, proposalLinks: [{ label: 'x', template }] }) as unknown as Parameters<typeof invalidProposalLinksReason>[0];
+    expect(invalidProposalLinksReason(mm('https://h.example/{title}'))).toMatch(/title/);
+    expect(invalidProposalLinksReason(mm('https://h.example/{amount}'))).toMatch(/amount/);
+    expect(invalidProposalLinksReason(mm('https://h.example/{repo}'))).toBeNull();
+  });
+
+  it('refuses what the card would drop: an unparseable host or port, a stray brace (review)', () => {
+    for (const template of ['https://github.com:99999/x', 'https://[::1/x', 'https://github.com/x}', 'https://github.com/{repo']) {
+      expect(invalidProposalLinksReason(m([{ label: 'x', template }])), template).not.toBeNull();
+    }
+  });
+
   it('refuses a malformed list', () => {
     expect(invalidProposalLinksReason(m({}))).toMatch(/must be a list/);
     expect(invalidProposalLinksReason(m([{ template: 'https://github.com/' }]))).toMatch(/label/);

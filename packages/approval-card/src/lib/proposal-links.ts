@@ -61,21 +61,35 @@ export function templateOrigin(template: string): string | null {
 /** The arguments a tool maps into the signed ticket: the only ones a link may use. */
 export type BoundArgs = ReadonlySet<string> | readonly string[] | Record<string, unknown> | undefined | null;
 
+/** A mapping that copies the value itself into the ticket (`"allowed_repos"`, `{ field }`), not a number derived from it. */
+function copiesValue(m: unknown): boolean {
+  if (typeof m === 'string') return m.length > 0;
+  if (Array.isArray(m)) return m.length > 0 && m.every(copiesValue);
+  return !!m && typeof m === 'object' && Object.keys(m).every(k => k === 'field') && typeof (m as { field?: unknown }).field === 'string';
+}
+
 function boundSet(bound: BoundArgs): ReadonlySet<string> {
   if (!bound) return new Set();
   if (bound instanceof Set) return bound;
   if (Array.isArray(bound)) return new Set(bound);
-  return new Set(Object.keys(bound as Record<string, unknown>));
+  // An executionMapping: only an argument whose own value goes into the ticket. A transform or divisor (a length, a day count)
+  // checks a number derived from the value, which leaves the text itself free.
+  return new Set(Object.entries(bound as Record<string, unknown>).filter(([, m]) => copiesValue(m)).map(([k]) => k));
 }
 
 /** A value as one path or query part: encoded, a `/` kept only in the path, never an empty, `.` or `..` step. */
 function encodePart(value: string, inPath: boolean): string | null {
-  if (inPath) {
-    const segments = value.split('/');
-    if (segments.some(s => s === '' || s === '.' || s === '..')) return null;
-    return segments.map(encodeURIComponent).join('/');
+  try {
+    if (inPath) {
+      const segments = value.split('/');
+      if (segments.some(s => s === '' || s === '.' || s === '..')) return null;
+      return segments.map(encodeURIComponent).join('/');
+    }
+    return encodeURIComponent(value);
+  } catch {
+    // encodeURIComponent throws on a lone surrogate: no link, never a broken card.
+    return null;
   }
-  return encodeURIComponent(value);
 }
 
 /**

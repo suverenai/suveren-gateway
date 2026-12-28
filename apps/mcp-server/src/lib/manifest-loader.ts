@@ -1152,6 +1152,13 @@ export function invalidManifestExecutionMappingReason(manifest: Pick<Integration
   return null;
 }
 
+/** An executionMapping value that copies the argument itself into the ticket (`"allowed_repos"`, `{ field }`, a list of them). */
+function copiesValue(m: unknown): boolean {
+  if (typeof m === 'string') return m.length > 0;
+  if (Array.isArray(m)) return m.length > 0 && m.every(copiesValue);
+  return !!m && typeof m === 'object' && Object.keys(m).every(k => k === 'field') && typeof (m as { field?: unknown }).field === 'string';
+}
+
 /**
  * The manifest's `proposalLinks` (inspection links on the approval card). The AI may never choose where a link on the approver's
  * card goes (security review 2026-12, finding 5b), so each template MUST start with a fixed http(s) origin written out in the
@@ -1167,7 +1174,8 @@ export function invalidProposalLinksReason(manifest: Pick<IntegrationManifest, '
   const mapped = new Set<string>();
   for (const e of entries) {
     const m = (e as { executionMapping?: unknown } | null | undefined)?.executionMapping;
-    if (m && typeof m === 'object') for (const a of Object.keys(m)) mapped.add(a);
+    // Only a mapping that copies the value itself into the ticket; a transform or divisor checks a derived number.
+    if (m && typeof m === 'object') for (const [a, v] of Object.entries(m)) if (copiesValue(v)) mapped.add(a);
   }
   for (const [i, link] of links.entries()) {
     const at = `proposalLinks[${i}]`;
@@ -1180,9 +1188,16 @@ export function invalidProposalLinksReason(manifest: Pick<IntegrationManifest, '
     if (!m || !m[1] || /[{}@\\\s]/.test(m[1])) {
       return `${at}.template must start with a fixed http(s) origin (scheme and host written out, no placeholder before the path)`;
     }
-    for (const p of l.template.matchAll(/\{([^}]*)\}/g)) {
-      if (!/^\w+$/.test(p[1])) return `${at}.template has a malformed placeholder "{${p[1]}}"`;
-      if (!mapped.has(p[1])) return `${at}.template fills "{${p[1]}}", which no tool maps into the ticket (executionMapping)`;
+    try {
+      new URL(`${l.template.slice(0, l.template.indexOf('://') + 3)}${m[1]}`);
+    } catch {
+      return `${at}.template must start with a fixed http(s) origin (its host or port does not parse)`;
+    }
+    const names: string[] = [];
+    const rest = l.template.replace(/\{(\w+)\}/g, (_x, name: string) => { names.push(name); return ''; });
+    if (/[{}]/.test(rest)) return `${at}.template has a malformed placeholder or a stray brace`;
+    for (const name of names) {
+      if (!mapped.has(name)) return `${at}.template fills "{${name}}", which no tool copies into the ticket (executionMapping)`;
     }
   }
   return null;

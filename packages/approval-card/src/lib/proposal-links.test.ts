@@ -54,6 +54,21 @@ describe('resolveProposalLinks', () => {
     expect(resolveProposalLinks(LINKS, { repo: 'evil.example/x?y#z' }, BOUND)[0].href).toBe('https://github.com/evil.example/x%3Fy%23z');
   });
 
+  it('a value that cannot be encoded (lone surrogate) drops the link, never breaks the card (review)', () => {
+    expect(() => resolveProposalLinks(LINKS, { repo: 'a\ud800' }, BOUND)).not.toThrow();
+    expect(resolveProposalLinks(LINKS, { repo: 'a\ud800' }, BOUND)).toEqual([]);
+    expect(resolveProposalLinks([{ label: 'x', template: 'https://h.example/?q={repo}' }], { repo: '\ud800' }, BOUND)).toEqual([]);
+  });
+
+  it('only an argument whose own value goes into the ticket fills a link, not one checked through a transform (review)', () => {
+    const mapping = { title: { field: 'title_length', transform: 'length' }, amount: { field: 'amount', divisor: 100 }, repo: { field: 'allowed_repos' }, list: ['a', { field: 'b' }] };
+    const one = (k: string) => resolveProposalLinks([{ label: 'x', template: `https://h.example/{${k}}` }], { [k]: 'v' }, mapping);
+    expect(one('title')).toEqual([]);
+    expect(one('amount')).toEqual([]);
+    expect(one('repo')).toHaveLength(1);
+    expect(one('list')).toHaveLength(1);
+  });
+
   it('encodes a value in the query, slash included', () => {
     const out = resolveProposalLinks([{ label: 'x', template: 'https://h.example/search?q={repo}' }], { repo: 'a/b&c=d' }, BOUND);
     expect(out[0].href).toBe('https://h.example/search?q=a%2Fb%26c%3Dd');
