@@ -897,16 +897,18 @@ function stoppedBeforeRunningText(proposalId: string): string {
 }
 
 /** What the poll sweep remembers in one process: proposals it is done with, and how often it tried the others. */
-export interface RecoveryMemo { done: Set<string>; tries: Map<string, number> }
+export interface RecoveryMemo { done: Set<string>; tries: Map<string, { n: number; at: number }> }
 export const newRecoveryMemo = (): RecoveryMemo => ({ done: new Set(), tries: new Map() });
 /** A proposal whose resumption keeps failing (the Authority Server will not replay, a connector stays down) is left after this many tries per process. */
 const RESUME_TRIES = 5;
+/** Between two tries: a connector that is still starting (a first install, credentials arriving) gets minutes, not seconds. */
+export const RESUME_TRY_EVERY_MS = 60_000;
 
 /**
  * Row 33, the poll tick: proposals this gateway asked a ticket for and never started (a `requested` row, younger than
  * RESUME_MAX_AGE_SECONDS) whose Authority Server status is now `executed` are run through `run` (the one executor).
  * A proposal still `committed` is the normal loop's; one that is refused, rejected, expired or gone is left alone. One
- * that is still `requested` after a try (not reachable, connector not up, no replay) is tried again on later ticks, at
+ * that is still `requested` after a try (not reachable, connector not up, no replay) is tried again once a minute, at
  * most RESUME_TRIES times in this process.
  */
 export async function recoverInterruptedProposals(
@@ -914,6 +916,7 @@ export async function recoverInterruptedProposals(
   run: (proposal: SPProposal) => Promise<ExecutionResult>,
   memo: RecoveryMemo,
   log: (line: string) => void = (l) => console.error(l),
+  now: () => number = Date.now,
 ): Promise<void> {
   const journal = state.executionJournal;
   if (!journal?.getAll) return;
@@ -922,7 +925,13 @@ export async function recoverInterruptedProposals(
     if (row.state === 'requested' && row.proposalId && !memo.done.has(row.proposalId)) ids.add(row.proposalId);
   }
   for (const id of ids) {
-    if (!resumable(state, id)) { memo.done.add(id); continue; }
+    if (!resumable(state, id)) {
+      memo.done.add(id);
+      log(`[Suveren MCP] Proposal ${id}: its ticket was asked for too long ago to run it now; a check by id says it did not run.`);
+      continue;
+    }
+    const tried = memo.tries.get(id);
+    if (tried && now() - tried.at < RESUME_TRY_EVERY_MS) continue;
     let proposal: SPProposal | null;
     try {
       proposal = await state.spClient.getProposalById(id);
@@ -944,8 +953,8 @@ export async function recoverInterruptedProposals(
       log(`[Suveren MCP] Proposal ${id}: resumed — ${after === 'done' ? 'ran' : `not run (${after ?? 'no record'})`}`);
       continue;
     }
-    const tries = (memo.tries.get(id) ?? 0) + 1;
-    memo.tries.set(id, tries);
+    const tries = (tried?.n ?? 0) + 1;
+    memo.tries.set(id, { n: tries, at: now() });
     if (tries >= RESUME_TRIES) {
       memo.done.add(id);
       log(`[Suveren MCP] Proposal ${id}: not resumed after ${tries} tries; a check by id still says it did not run.`);

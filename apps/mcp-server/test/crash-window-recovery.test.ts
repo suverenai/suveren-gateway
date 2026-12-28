@@ -17,7 +17,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { ExecutionJournal, hashToolArgs } from '../src/lib/execution-journal';
-import { checkPendingCommitmentsHandler, executeCommitted, recoverInterruptedProposals, newRecoveryMemo, RESUME_MAX_AGE_SECONDS } from '../src/tools/commitments';
+import { checkPendingCommitmentsHandler, executeCommitted, recoverInterruptedProposals, newRecoveryMemo, RESUME_MAX_AGE_SECONDS, RESUME_TRY_EVERY_MS } from '../src/tools/commitments';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { SPClient, type SPProposal } from '../src/lib/sp-client';
 import type { SharedState } from '../src/lib/shared-state';
@@ -229,7 +229,9 @@ describe('the crash window: the gateway dies after the ticket was issued and bef
     expect(textOf(asked)).toMatch(/not running yet/);
     expect(textOf(asked)).not.toMatch(/EXECUTED/);
     up = true;
-    await recoverInterruptedProposals(gw.state, run, memo);
+    await recoverInterruptedProposals(gw.state, run, memo); // within the minute: not tried again yet
+    expect(gw.callTool).not.toHaveBeenCalled();
+    await recoverInterruptedProposals(gw.state, run, memo, () => {}, () => Date.now() + RESUME_TRY_EVERY_MS);
     expect(gw.callTool).toHaveBeenCalledTimes(1);
     expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)?.state).toBe('done');
   }, 60_000);
