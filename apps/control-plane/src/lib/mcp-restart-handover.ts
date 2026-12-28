@@ -44,7 +44,7 @@ export function createMcpRestartHandover(d: McpRestartDeps): () => Promise<McpRe
     // The hand-over can take seconds (retries). What it gave may be out of date when it arrives:
     // locked meanwhile → take it back; a new session or a new vault key meanwhile → give the current one.
     if (!vault.isUnlocked()) {
-      await d.undo?.().catch(() => { /* the lock told the MCP server itself */ });
+      await d.undo?.().catch(err => log(`[Control Plane] Could not take the session back from the MCP server after a lock: ${err instanceof Error ? err.message : 'error'}`));
       return 'locked';
     }
     if (vault.hasPendingRekey()) return 'rekey_pending'; // the move gives the session once it is done (lib/rekey-retry.ts)
