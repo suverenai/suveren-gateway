@@ -6,6 +6,8 @@
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ExecutionReceipt, IntegrationManifest, OutcomeResponse } from '@suveren/approval-card/types';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -80,5 +82,13 @@ describe('the headline of a ticket that did not run', () => {
     render(<span data-testid="row">x<NotRunMark proposalId="26c99203394f" /></span>);
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.getByTestId('row').textContent).toBe('x');
+  });
+
+  // The dashboard and the Mandates page are too large to render here; their headline lines carry the mark (source check, so removing
+  // it fails a test). The mark's behaviour itself is the case above.
+  it('the dashboard\'s approved rows and a mandate\'s ticket rows put the mark after the label', () => {
+    const src = (rel: string) => readFileSync(join(import.meta.dirname, rel), 'utf8');
+    expect(src('../../components/CoreColumns.tsx')).toContain('{area} · {actionLabel(t, manifests)}<NotRunMark proposalId={t.proposalId} />');
+    expect(src('../../../../../packages/approval-card/src/pages/mandates/MandatesPage.tsx')).toContain('{actionLabel(r, manifests)}<NotRunMark proposalId={r.proposalId} />');
   });
 });

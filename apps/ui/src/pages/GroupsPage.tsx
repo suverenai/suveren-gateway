@@ -172,15 +172,16 @@ export function GroupsPage() {
           )}
 
           {inviteCode && isTeamAdmin && (
-            <div className="ob-part su-row" data-testid="team-invite-code">
-              <div>
-                <h3 className="ob-title">{TEAM_INVITE.label}</h3>
-                <p className="ob-one"><code className="mono">{inviteCode}</code></p>
-                <p className="ob-one">{TEAM_INVITE.hint}</p>
+            <div className="ob-part su-invite" data-testid="team-invite-code">
+              <h3 className="ob-title">{TEAM_INVITE.label}</h3>
+              {/* The code and its Copy button on one line, centred on each other (owner re-walk 2026-12-28). */}
+              <div className="su-row su-invite-row">
+                <code className="mono" data-testid="team-invite-chip">{inviteCode}</code>
+                <div className="ob-btns">
+                  <button type="button" className="ob-btn" onClick={() => void copyInvite()} data-testid="team-invite-copy">{copied ? TEAM_INVITE.copied : TEAM_INVITE.copy}</button>
+                </div>
               </div>
-              <div className="ob-btns">
-                <button type="button" className="ob-btn" onClick={() => void copyInvite()}>{copied ? TEAM_INVITE.copied : TEAM_INVITE.copy}</button>
-              </div>
+              <p className="ob-one">{TEAM_INVITE.hint}</p>
             </div>
           )}
 

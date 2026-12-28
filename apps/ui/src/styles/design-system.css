@@ -4862,6 +4862,11 @@ a.dash-row:hover, .dash-row:not([open]):hover { box-shadow: var(--elevation-2); 
 /* Team: the member list steps (start the list, requests to join, colleagues not on it, changes to the team). One rhythm
    (owner walk 2026-12-28, finding 1): 24px between sections and before a section heading, 12px between the parts of a box or a
    section (paragraphs, text and button, box and box), 8px from a heading to its text. The boxes take the card's full width. */
+/* Invite code (owner re-walk 2026-12-28): 24px after the Members box, 8px from the heading to the code, the Copy button centred on
+   the code chip. */
+.su-card .ob-tile + .su-invite { margin-top: var(--space-6); }
+.su-invite .ob-title + .su-invite-row { margin-top: var(--space-2); }
+.su-invite-row + .ob-one { margin-top: var(--space-2); }
 .su-team { margin-top: var(--space-6); }
 .su-team:empty { display: none; }
 .su-team > * + *, .su-team > .ob-part + .ob-part { margin-top: var(--space-6); }
