@@ -35,6 +35,9 @@ export function GroupsPage() {
   const [groupDetail, setGroupDetail] = useState<GroupDetail | null>(null);
   // Read the members again after an add or a removal on this page: the box shows the server's answer, never a stale one.
   const [membersRound, setMembersRound] = useState(0);
+  // Only the newest result of a change of the team's list shows: an add clears the changes' last result, a change clears the adds'.
+  const [joinClear, setJoinClear] = useState(0);
+  const [changesClear, setChangesClear] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -193,7 +196,7 @@ export function GroupsPage() {
             <div className="su-team" data-testid="team-list-steps">
               {/* DEC-73: the admin of a team with device keys compares identity codes with each person who asks to join, then adds them with Touch ID. */}
               {activeTeam.isAdmin === true && (
-                <JoinRequestsHost teamId={activeTeam.id} teamName={activeTeam.name} onAdded={() => { void refreshGroups(); setMembersRound(n => n + 1); }} />
+                <JoinRequestsHost teamId={activeTeam.id} teamName={activeTeam.name} clearResults={joinClear} onAdded={() => { void refreshGroups(); setMembersRound(n => n + 1); setChangesClear(n => n + 1); }} />
               )}
 
               {/* Team approval S1: a member the admin's member list does not name yet compares codes with the admin and is added. */}
@@ -202,7 +205,7 @@ export function GroupsPage() {
               )}
 
               {/* DEC-73 step 5: someone left, a new identity, a signer device gone, a hand-over. Every touch builds on the list this gateway verified. */}
-              <TeamChangesHost teamId={activeTeam.id} teamName={activeTeam.name} onChanged={() => { void refreshGroups(); setMembersRound(n => n + 1); }} />
+              <TeamChangesHost teamId={activeTeam.id} teamName={activeTeam.name} clearResults={changesClear} onChanged={() => { void refreshGroups(); setMembersRound(n => n + 1); setJoinClear(n => n + 1); }} />
             </div>
           )}
 

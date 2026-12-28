@@ -232,3 +232,65 @@ describe('the colleague waiting for the admin keeps the identity code on screen 
   });
 });
 
+
+describe('only the newest result of a change of the team list shows (Touch ID kit, 2026-12-28)', () => {
+  const existingRow = (userId: string, name: string) => ({ userId, memberName: name, hasDid: true, triesLeft: 3, compared: true, anchor: 'ok' as const });
+  function adminJoin() {
+    const added: string[] = [];
+    return {
+      view: async () => ({ ok: true, yourCode: '1', list: { version: 1 + added.length }, signingDevices: 2, yourName: 'Anna', requests: [],
+        existing: [existingRow('u-ben', 'Ben'), existingRow('u-cora', 'Cora')].filter(r => !added.includes(r.userId)) }),
+      check: async () => ({ ok: true, match: true, triesLeft: 3 }),
+      add: async (_t: string, userId: string) => { added.push(userId); return { ok: true, version: 2 }; },
+    } as unknown as AdminJoinApi;
+  }
+  const BEN_ON = 'Ben is on the member list now and can approve for your AI.';
+
+  it('an add shows under "Colleagues not on the list yet", where the row was; a later add replaces it; a change elsewhere clears it', async () => {
+    const api = adminJoin();
+    const { rerender } = render(<MemoryRouter><JoinRequestsHost teamId="t" teamName="Muster GmbH" api={api} clearResults={0} /></MemoryRouter>);
+    // Both colleagues compared codes already: their compare boxes are open, each with its Add button.
+    const signFor = async (name: string) => (await screen.findAllByTestId('join-compare')).find(c => c.textContent?.includes(name))!.querySelector('[data-testid="join-sign"]')!;
+    fireEvent.click(await signFor('Ben'));
+    await waitFor(() => expect(screen.getAllByTestId('join-result').map(e => e.textContent)).toEqual([BEN_ON]));
+    // Not right under "Requests to join": after the colleague rows.
+    const result = screen.getByTestId('join-result');
+    expect(screen.getByTestId('list-existing-title').compareDocumentPosition(result) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Cora added next: only her result.
+    fireEvent.click(await signFor('Cora'));
+    await waitFor(() => expect(screen.getAllByTestId('join-result').map(e => e.textContent)).toEqual(['Cora is on the member list now and can approve for your AI.']));
+    // A change elsewhere (Ben removed): the add result is old and goes.
+    rerender(<MemoryRouter><JoinRequestsHost teamId="t" teamName="Muster GmbH" api={api} clearResults={1} /></MemoryRouter>);
+    await waitFor(() => expect(screen.queryByTestId('join-result')).toBeNull());
+  });
+
+  it('a list just started: "The member list is started…" goes with the next change', async () => {
+    let started = false;
+    const api = {
+      view: async () => ({ ok: true, yourCode: '1', list: started ? { version: 1 } : null, signingDevices: 2, yourName: 'Anna', requests: [], existing: [] }),
+      start: async () => { started = true; return { ok: true, version: 1 }; },
+    } as unknown as AdminJoinApi;
+    const { rerender } = render(<MemoryRouter><JoinRequestsHost teamId="t" teamName="Muster GmbH" api={api} clearResults={0} /></MemoryRouter>);
+    fireEvent.click(await screen.findByTestId('list-start-sign'));
+    expect((await screen.findByTestId('list-start-result')).textContent).toBe(S13.listStartDone);
+    rerender(<MemoryRouter><JoinRequestsHost teamId="t" teamName="Muster GmbH" api={api} clearResults={1} /></MemoryRouter>);
+    await waitFor(() => expect(screen.queryByTestId('list-start-result')).toBeNull());
+  });
+
+  it('a removal result goes when a colleague is added afterwards', async () => {
+    const view: TeamChangesView = { role: 'admin', version: 2, yourCode: '1', remove: [], replace: [], resign: false, handover: null, candidates: [{ did: 'did:key:ben', name: 'Ben' }] };
+    const api = { view: async () => ({ ok: true, changes: view }), remove: async () => ({ ok: true, version: 3 }) } as unknown as TeamChangesApi;
+    const { rerender } = render(<TeamChangesHost teamId="t" teamName="Muster GmbH" api={api} clearResults={0} />);
+    fireEvent.change(await screen.findByTestId('changes-remove-choose'), { target: { value: 'did:key:ben' } });
+    fireEvent.click(screen.getByTestId('changes-remove-member-button'));
+    expect((await screen.findByTestId('changes-result')).textContent).toBe('Ben is removed. Your members no longer trust them.');
+    rerender(<TeamChangesHost teamId="t" teamName="Muster GmbH" api={api} clearResults={1} />);
+    await waitFor(() => expect(screen.queryByTestId('changes-result')).toBeNull());
+  });
+
+  it('the Team page wires the two: an add clears the changes\' result, a change clears the adds\' results', () => {
+    const page = readFileSync(join(import.meta.dirname, '..', '..', 'pages', 'GroupsPage.tsx'), 'utf8');
+    expect(page).toContain('clearResults={joinClear} onAdded={() => { void refreshGroups(); setMembersRound(n => n + 1); setChangesClear(n => n + 1); }}');
+    expect(page).toContain('clearResults={changesClear} onChanged={() => { void refreshGroups(); setMembersRound(n => n + 1); setJoinClear(n => n + 1); }}');
+  });
+});

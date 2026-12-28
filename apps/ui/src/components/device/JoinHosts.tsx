@@ -213,13 +213,26 @@ export function addedText(r: AddedResult): string {
  * list asks again every few seconds, so the Add button opens when the member's anchor arrives (it stays off until the
  * gateway has verified it against the member's own devices).
  */
-export function JoinRequestsHost({ teamId, teamName, api = spClient.adminJoin, onAdded }: { teamId: string; teamName: string; api?: AdminJoinApi; onAdded?: () => void }) {
+export function JoinRequestsHost({ teamId, teamName, api = spClient.adminJoin, onAdded, clearResults = 0 }: {
+  teamId: string; teamName: string; api?: AdminJoinApi; onAdded?: () => void;
+  /** Bumped by the page when another change of the team's list was made (a removal, a hand-over…): this host's results are old then. */
+  clearResults?: number;
+}) {
   const [view, setView] = useState<{ yourCode: string; requests: JoinRequestView[]; list: { version: number } | null; signingDevices: number; yourName: string; existing: JoinRequestView[] } | null>(null);
   const [started, setStarted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A person who was added leaves the list of requests (the gateway answers what is pending); the result stays on screen, in the
   // words of the row it came from: a request to join, or a colleague already in the team who was put on the member list.
   const [added, setAdded] = useState<AddedResult[]>([]);
+  // Only the newest result of a change of the team's list shows (owner, Touch ID kit 2026-12-28): a later change elsewhere on the page
+  // makes these old ("Ben is on the member list now" above "Ben is removed" said the opposite of the truth).
+  const firstClear = useRef(clearResults);
+  useEffect(() => {
+    if (clearResults === firstClear.current) return;
+    setAdded([]); setStarted(false);
+  }, [clearResults]);
+  const addedRequests = added.filter(r => !r.existing);
+  const addedExisting = added.filter(r => r.existing);
   const load = useCallback(async () => {
     const r = await api.view(teamId);
     if (!r.ok) { setError(joinErrorText(r.code)); return; }
@@ -245,21 +258,23 @@ export function JoinRequestsHost({ teamId, teamName, api = spClient.adminJoin, o
       )}
       {started && view.list !== null && <p role="status" data-testid="list-start-result" className="msg-success">{S13.listStartDone}</p>}
       <h3 className="card-title">{S13.joinRequestsTitle}</h3>
-      {added.map(r => <p key={`${r.existing ? 'e' : 'r'}:${r.name}`} role="status" data-testid="join-result" className="msg-success">{addedText(r)}</p>)}
-      {view.requests.length === 0 && added.length === 0 && <p style={{ color: 'var(--text-secondary)' }}>{S13.joinRequestsNone}</p>}
+      {addedRequests.map(r => <p key={`r:${r.name}`} role="status" data-testid="join-result" className="msg-success">{addedText(r)}</p>)}
+      {view.requests.length === 0 && addedRequests.length === 0 && <p style={{ color: 'var(--text-secondary)' }}>{S13.joinRequestsNone}</p>}
       {view.requests.map(q => (
         <AdminRequestRow key={q.userId} teamId={teamId} teamName={teamName} yourCode={view.yourCode} request={q} api={api}
-          onChanged={() => { void load(); }} onAdded={n => { setAdded(a => [...a, { name: n, existing: false }]); onAdded?.(); }} />
+          onChanged={() => { void load(); }} onAdded={n => { setStarted(false); setAdded([{ name: n, existing: false }]); onAdded?.(); }} />
       ))}
       {view.list !== null && view.existing.length > 0 && (
         <>
           <h3 className="card-title" data-testid="list-existing-title">{S13.listExistingTitle}</h3>
           {view.existing.map(q => (
             <AdminRequestRow key={q.userId} existing teamId={teamId} teamName={teamName} yourCode={view.yourCode} request={q} api={api}
-              onChanged={() => { void load(); }} onAdded={n => { setAdded(a => [...a, { name: n, existing: true }]); onAdded?.(); }} />
+              onChanged={() => { void load(); }} onAdded={n => { setStarted(false); setAdded([{ name: n, existing: true }]); onAdded?.(); }} />
           ))}
         </>
       )}
+      {/* A colleague already in the team who was just added: the result where their row was, under "Colleagues not on the list yet". */}
+      {addedExisting.map(r => <p key={`e:${r.name}`} role="status" data-testid="join-result" className="msg-success">{addedText(r)}</p>)}
     </section>
   );
 }
