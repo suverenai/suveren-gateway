@@ -44,7 +44,7 @@ import { resolveProposalToolArgs, decryptRejectionNote, computeProposalContentHa
 import { checkDeviceDecisions, controlPlaneDevice, signedMandateFacts, type DeviceCheck } from '../lib/device-decisions';
 import { makeGrantGate } from '../lib/mandate-grants';
 import { eligibleReviewers } from '../lib/approver-count';
-import { limitText, resultLimitFor, CONNECTOR_RESULT_MAX_BYTES } from '../lib/connector-limits';
+import { limitText, resultLimitFor, CONNECTOR_RESULT_MAX_BYTES, refusedArgNames } from '../lib/connector-limits';
 import { getManifest } from '../lib/manifest-loader';
 
 /**
@@ -288,6 +288,18 @@ export async function executeCommitted(
         `Nothing ran and no ticket was requested. The person can ask the AI for a new request once it is available.`,
       isError: true,
     };
+  }
+  {
+    // An argument name the gateway does not accept for a tool that acts (connector-limits.ts REFUSED_ACTION_ARG_NAMES,
+    // security review 2026-12, 5a): a request filed before this rule, or by an older gateway, does not run with one.
+    const refusedNow = refusedArgNames(Object.keys(toolArgs));
+    if (refusedNow.length > 0) {
+      return {
+        text: `Proposal ${proposal.id}: blocked — the request carries ${refusedNow.map(x => `"${x}"`).join(', ')}, a name the gateway does not accept for a tool that changes something. ` +
+          `Nothing ran and no ticket was requested. Ask the AI for a new request without it.`, // DRAFT
+        isError: true,
+      };
+    }
   }
   {
     const blockedNow = (discovered?.gating?.blockedArgs ?? []).filter(a => a in toolArgs);

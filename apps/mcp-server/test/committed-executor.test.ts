@@ -301,6 +301,23 @@ describe('executeCommitted × ExecutionJournal', () => {
     expect(callTool).not.toHaveBeenCalled();
   });
 
+  // Security review 2026-12, 5a: a request that carries a name the gateway does not accept for a tool that acts (filed
+  // before the rule, or by an older gateway) does not run, and no ticket is requested.
+  it('a request carrying a refused argument name ("secret") is not run, and no ticket is requested', async () => {
+    const postReceipt = vi.fn().mockResolvedValue({ receipt: receiptFor('rcpt-1'), idempotent: false });
+    const { state } = buildState(dir, postReceipt);
+    const withSecret = { ...PROPOSAL, toolArgs: { ...PROPOSAL.toolArgs, secret: 's3cr3t' } };
+    const own = state.proposalSubmissions.get(PROPOSAL.id)!;
+    (state as unknown as { proposalSubmissions: { get: () => unknown } }).proposalSubmissions.get = () => ({ ...own, toolArgsHash: hashToolArgs(withSecret.toolArgs) });
+    const { im, callTool } = buildIntegrationManager();
+    const r = await executeCommitted(withSecret, state, im);
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/"secret"/);
+    expect(r.text).toMatch(/no ticket was requested/);
+    expect(postReceipt).not.toHaveBeenCalled();
+    expect(callTool).not.toHaveBeenCalled();
+  });
+
   it('a tool the manifest now disables is not run, and no ticket is requested', async () => {
     const postReceipt = vi.fn().mockResolvedValue({ receipt: receiptFor('rcpt-1'), idempotent: false });
     const { state } = buildState(dir, postReceipt);

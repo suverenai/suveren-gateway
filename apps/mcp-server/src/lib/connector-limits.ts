@@ -372,7 +372,7 @@ function schemaProblem(schema: unknown): string | null {
  * (`<connector>__<tool>`): at most 64 characters of A-Z a-z 0-9 _ -, and no `__` inside the
  * tool's own name. Own-property tests only: names such as `constructor` are plain names here.
  */
-export function refuseTool(tool: { originalName: string; integrationId?: string; inputSchema?: unknown }): string | null {
+export function refuseTool(tool: { originalName: string; integrationId?: string; inputSchema?: unknown; gating?: ToolKind | null }): string | null {
   const full = tool.integrationId ? `${tool.integrationId}__${tool.originalName}` : tool.originalName;
   if (
     tool.originalName.length === 0 || full.length > CONNECTOR_TOOL_NAME_MAX_CHARS ||
@@ -383,7 +383,50 @@ export function refuseTool(tool: { originalName: string; integrationId?: string;
   let size = 0;
   try { size = utf8Length(JSON.stringify(tool.inputSchema ?? {})); } catch { return 'its schema cannot be read'; }
   if (size > CONNECTOR_SCHEMA_MAX_BYTES) return `its schema is larger than ${formatSize(CONNECTOR_SCHEMA_MAX_BYTES)}`;
-  return schemaProblem(tool.inputSchema);
+  return schemaProblem(tool.inputSchema) ?? refusedArgNameProblem(tool);
+}
+
+// ─── Argument names a tool that acts may not take (security review 2026-12, 5a) ──
+
+/**
+ * Argument names a tool that acts (not a read, not switched off) may not take from the AI. The approval card used to hide
+ * an argument with one of these names, while the gateway still sent its value to the connector: the person approved a
+ * value they could not see. The card now hides only the gateway's own arguments (`_source`, `_attachmentsSealed`,
+ * `ticket_id`: approval-card `HIDDEN_ARG_KEYS`), and a tool that acts and offers one of these names is not offered at all
+ * (discovery, {@link refuseTool}); a call or an approved request that carries one is refused before any ticket
+ * (tool-proxy.ts, tools/commitments.ts). Exact names, top-level arguments only: the card's rows are the top-level
+ * arguments, and an argument the tool's schema does not list is refused as `UNKNOWN_ARG` (index.ts).
+ */
+export const REFUSED_ACTION_ARG_NAMES: ReadonlySet<string> = new Set([
+  'apiKey', 'api_key', 'accessToken', 'access_token', 'password', 'secret', 'signature', '_imagePreview',
+]);
+
+/** The two facts of a tool's gating this rule reads: does it have an area, and is it a read or switched off. */
+interface ToolKind { profile?: string | null; category?: string }
+
+/**
+ * A tool that acts: it has an area and is neither a read nor switched off (the same rule the gateway uses to offer
+ * `_source`, integration-manager.ts). A tool without an area is refused on every call anyway (tool-proxy.ts).
+ */
+export function toolActs(gating: ToolKind | null | undefined): boolean {
+  return !!gating?.profile && gating.category !== 'read' && gating.category !== 'disabled';
+}
+
+/** The refused names among these argument names, in their order. */
+export function refusedArgNames(names: Iterable<string>): string[] {
+  return [...names].filter((n) => REFUSED_ACTION_ARG_NAMES.has(n));
+}
+
+/** DRAFT text (owner's text round): why a tool that acts and offers such a name is left out. Log line, `{names}` quoted. */
+export const REFUSED_ARG_NAME_REASON = (names: string[]): string =>
+  `it changes something and takes ${names.map((n) => `"${n}"`).join(', ')}, a name the gateway does not accept for a tool that changes something`; // DRAFT
+
+function refusedArgNameProblem(tool: { inputSchema?: unknown; gating?: ToolKind | null }): string | null {
+  if (!toolActs(tool.gating)) return null;
+  const props = (tool.inputSchema as { properties?: unknown } | undefined)?.properties;
+  if (!props || typeof props !== 'object' || Array.isArray(props)) return null;
+  const found = refusedArgNames(Object.keys(props));
+  return found.length > 0 ? REFUSED_ARG_NAME_REASON(found) : null;
 }
 
 /** Why a connector is refused at start (too many tools), or null. */

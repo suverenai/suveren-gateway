@@ -128,8 +128,9 @@ export interface SentRow extends ArgRow {
 
 /**
  * Labels and order from the connector manifest's approval view — the same
- * `argRows` the approval card uses, so hidden keys (`_source`, `ticket_id`,
- * secrets) are hidden here too — plus the "in the ticket" tag.
+ * `argRows` the approval card uses, so the same keys are hidden here too (only
+ * the gateway's own: `_source`, `ticket_id`, `_attachmentsSealed`) — plus the
+ * "in the ticket" tag.
  */
 export function sentRows(
   args: Record<string, unknown>,
