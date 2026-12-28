@@ -12,6 +12,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setHelperPlatform, resetHelperPlatform } from '@suveren/approval-card/lib/platform-words';
 import { JoinCompare, S13, type AdminJoinApi, type JoinState, type TeamChangesApi, type TeamChangesView } from '@suveren/approval-card/mandate-screens';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -189,5 +190,21 @@ describe('the buttons on a computer that signs with the unlock password (approve
     const html = (byPassword: boolean) => renderToStaticMarkup(<JoinCompare role="member" byPassword={byPassword} facts={facts} state={{ phase: 'matched' }} typed="" onType={() => undefined} onCheck={() => undefined} onSign={() => undefined} />);
     expect(html(true)).toContain('Trust Anna with your unlock password');
     expect(html(false)).toContain('Trust Anna with Touch ID');
+  });
+
+  it('a Windows gateway with Windows Hello on: the Windows Hello labels, never Touch ID or the password words', async () => {
+    setHelperPlatform('windows');
+    try {
+      const hello = { checkWith: 'password', presenceForPassword: true };
+      const show = async (view: TeamChangesView, testid: string) => {
+        modes.value = hello;
+        render(<TeamChangesHost teamId="t" teamName="Muster GmbH" api={{ view: async () => ({ ok: true, changes: view }) } as unknown as TeamChangesApi} />);
+        const t = (await screen.findByTestId(testid)).textContent;
+        cleanup();
+        return t;
+      };
+      expect(await show(admin({ candidates: [{ did: 'did:key:ben', name: 'Ben' }] }), 'changes-remove-member-button')).toBe('Remove with Windows Hello');
+      expect(await show(admin({ resign: true }), 'changes-resign-button')).toBe('Sign the list again with Windows Hello');
+    } finally { resetHelperPlatform(); }
   });
 });
