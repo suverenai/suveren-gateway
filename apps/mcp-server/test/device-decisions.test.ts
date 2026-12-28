@@ -163,6 +163,7 @@ interface World {
   decisionFor: (who: Person, dev: { keyId: string; priv: Uint8Array }, over?: Partial<dk.Decision>) => Promise<{ decision: dk.Decision; sig: string }>;
   own: { state: 'none' | 'present' | 'unreadable' };
   cpHits: string[];
+  im: IntegrationManager;
   /** The DIDs on the member list this gateway has verified now (the control plane's `ownerKnown`). Remove one: that colleague no longer counts. `null`: no verified list (the control plane answers `unavailable`). */
   listed: { dids: Set<string> | null; locked: boolean };
 }
@@ -177,6 +178,8 @@ class FakeAs {
   failDecisionsRead = false;
   /** The Authority Server answers the ticket request with this refusal instead of issuing (server first: it decides before the gateway's last guard). */
   refuseTicket: { status: number; body: unknown } | null = null;
+  /** The ticket is issued and the proposal marked executed, but the answer never reaches the gateway (it died first). */
+  dropTicketAnswer = false;
   private server!: Server;
   url = '';
   constructor(private readonly issue: (body: Record<string, unknown>) => Record<string, unknown>) {}
@@ -219,6 +222,14 @@ class FakeAs {
     if (req.method === 'POST' && url.pathname === '/api/as/ticket') {
       this.tickets++;
       if (this.refuseTicket) return json(this.refuseTicket.status, this.refuseTicket.body);
+      if (this.dropTicketAnswer) {
+        const body = JSON.parse(raw) as Record<string, unknown>;
+        this.issue(body);
+        const id = String(body.proposalId);
+        this.proposals.set(id, { ...this.proposals.get(id)!, status: 'executed' });
+        res.destroy();
+        return;
+      }
       return json(200, { approved: true, ticket: this.issue(JSON.parse(raw) as Record<string, unknown>) });
     }
     return json(404, { error: 'not found' });
@@ -345,7 +356,7 @@ async function world(o: {
   const setDecisions = (ds: Array<{ decision: dk.Decision; sig: string }>) => {
     as.proposals.set(proposal.id, { ...as.proposals.get(proposal.id)!, deviceDecisions: ds.map(d => ({ proposalId: proposal.id, userId: 'x', keyId: d.decision.key_id, deviceLabel: 'x', decision: d.decision, sig: d.sig, asChainSeq: 0, storedAt: 0 })) });
   };
-  const w: World = { as, cpUrl, dir, owner, state, callTool, proposal, sp, own, cpHits, decisionFor, listed, run: (p) => executeCommitted(p ?? proposal, state, im) };
+  const w: World = { as, cpUrl, dir, owner, state, callTool, im, proposal, sp, own, cpHits, decisionFor, listed, run: (p) => executeCommitted(p ?? proposal, state, im) };
   (w as World & { setDecisions: typeof setDecisions }).setDecisions = setDecisions;
   return w;
 }
@@ -784,6 +795,33 @@ describe('above-cap proposals: the signed approvers, as many as the mandate says
     expect(text).toContain("Tell the person: the approver is no longer on the team's member list.");
     // the page's outcome (the journal's latest entry for it) says not_run
     expect(w.state.executionJournal.findByProposal(w.proposal.id)).toMatchObject({ state: 'failed', outcome: 'not_run' });
+    expect(w.callTool).not.toHaveBeenCalled();
+  });
+
+  it('row 33: the gateway stops after the ticket was issued and before its not_run row: a later check closes it as not run, never "executed"', async () => {
+    const a = await person('A');
+    const b = await person('B');
+    const w = await world({ deciders: [a, b], mandateExtra: { commitment_mode: 'review_above_cap' }, proposalExtra: { pendingApprovers: ['u-a', 'u-b'] } });
+    // the one executor, as http.ts installs it (the by-id check runs through it)
+    installCommittedExecutor(new CommittedExecutor<SPProposal>(p => w.run(p)));
+    setDecisions(w, [await w.decisionFor(a, a.dev), await w.decisionFor(b, b.dev)]);
+    w.listed.dids!.delete(b.did);
+    // The Authority Server issues the ticket and marks the proposal executed; the gateway never gets to write its not_run row.
+    w.as.dropTicketAnswer = true;
+    await w.run();
+    w.as.dropTicketAnswer = false;
+    expect(w.as.proposals.get(w.proposal.id)!.status).toBe('executed');
+    expect(w.state.executionJournal.findByProposal(w.proposal.id)).toMatchObject({ state: 'requested' });
+    const said = ((await checkPendingCommitmentsHandler(w.state, w.im)({ proposal_id: w.proposal.id })).content[0] as { text: string }).text;
+    expect(said).not.toMatch(/EXECUTED|and executed/);
+    expect(said).toMatch(/not executed|did not run/);
+    expect(w.callTool).not.toHaveBeenCalled();
+    expect(w.state.executionJournal.findByProposal(w.proposal.id)).toMatchObject({ state: 'failed', outcome: 'not_run' });
+    // and it stays closed: a later check says it did not run, and asks for no ticket
+    const before = ticketCalls(w);
+    const again = ((await checkPendingCommitmentsHandler(w.state, w.im)({ proposal_id: w.proposal.id })).content[0] as { text: string }).text;
+    expect(again).toMatch(/did not run it/);
+    expect(ticketCalls(w)).toBe(before);
     expect(w.callTool).not.toHaveBeenCalled();
   });
 
