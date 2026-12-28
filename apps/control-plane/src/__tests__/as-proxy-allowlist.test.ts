@@ -7,7 +7,7 @@
  *      control plane or on the list — a new page call that would now be refused fails here, not in front of the person;
  * The wiring (a real control plane and a real Authority Server) is tested in suveren-e2e, test/page-proxy-allowlist.test.ts.
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AS_PROXY_ROUTES, asProxyAllowed } from '../lib/as-proxy-allowlist';
@@ -34,6 +34,12 @@ describe('the rule', () => {
     ['POST', '/api/auth/session'],
     ['POST', '/api/devices/session'],
     ['GET', '/api/mandates/m1/grants'],
+    ['GET', '/api/proposals/committed'],
+    ['GET', '/api/groups/join'],
+    ['POST', '/api/as/mandate'],
+    ['PUT', '/api/users/me/pubkey'],
+    ['PUT', '/api/groups/g1/profile-config/p1'],
+    ['POST', '/api/groups/g1/invite'],
     ['GET', '/api'],
     ['GET', '/api/'],
   ])('refuses %s %s', (method, path) => {
@@ -41,8 +47,8 @@ describe('the rule', () => {
   });
 
   it('judges the method too', () => {
-    expect(asProxyAllowed('POST', '/api/as/mandate')).toBe(true);
-    expect(asProxyAllowed('GET', '/api/as/mandate')).toBe(false);
+    expect(asProxyAllowed('GET', '/api/profiles')).toBe(true);
+    expect(asProxyAllowed('POST', '/api/profiles')).toBe(false);
     expect(asProxyAllowed('DELETE', '/api/proposals/p1')).toBe(false);
     expect(asProxyAllowed('PATCH', '/api/groups')).toBe(false);
     expect(asProxyAllowed('get', '/api/profiles')).toBe(true);
@@ -71,7 +77,7 @@ describe('the rule', () => {
 
   it('an id may carry encoded characters that are not a separator', () => {
     expect(asProxyAllowed('GET', `/api/profiles/${encodeURIComponent('records@0.6')}`)).toBe(true);
-    expect(asProxyAllowed('GET', `/api/users/${encodeURIComponent('did:key:z6Mk')}/pubkey`)).toBe(true);
+    expect(asProxyAllowed('GET', `/api/authorizations/${encodeURIComponent('did:key:z6Mk')}`)).toBe(true);
   });
 
   it('refuses what cannot be read', () => {
@@ -104,6 +110,42 @@ function pageCalls(src: string): Array<{ method: string; path: string; at: numbe
   return out;
 }
 
+/** Every .ts/.tsx file under `dir` that is not a test. */
+function sources(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) return ['node_modules', 'dist', '__tests__', '__fixtures__'].includes(e.name) ? [] : sources(p);
+    return /\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) ? [p] : [];
+  });
+}
+
+/**
+ * Is the client method around `line` called by the page? A method counts when the page's code outside sp-client.ts names
+ * it (`.name(`, or `name:` handed to a host), or when another counted method of the client calls it (`this.name(`).
+ */
+function methodIsCalled(src: string, line: number, outside: string): boolean {
+  const lines = src.split('\n');
+  const starts: Array<{ name: string; at: number }> = [];
+  lines.forEach((l, i) => {
+    const m = /^  (?:readonly |private |async |private async )*([A-Za-z_]\w*)\s*(?:[(<:=])/.exec(l);
+    if (m && !['if', 'for', 'while', 'return', 'switch', 'constructor'].includes(m[1])) starts.push({ name: m[1], at: i + 1 });
+  });
+  const methodAt = (n: number) => [...starts].reverse().find((s) => s.at <= n)?.name;
+  const spanOf = (name: string) => {
+    const i = starts.findIndex((s) => s.name === name);
+    return lines.slice(starts[i].at - 1, (starts[i + 1]?.at ?? lines.length + 1) - 1).join('\n');
+  };
+  const seen = new Set<string>();
+  const called = (name: string): boolean => {
+    if (seen.has(name)) return false;
+    seen.add(name);
+    if (new RegExp(`[.\\s]${name}\\b`).test(outside)) return true;
+    return starts.some((s) => s.name !== name && new RegExp(`this\\.${name}\\(`).test(spanOf(s.name)) && called(s.name));
+  };
+  const name = methodAt(line);
+  return name !== undefined && called(name);
+}
+
 /** The control plane's own /api mounts (answered locally, before the proxy), read from index.ts. */
 function localMounts(index: string): string[] {
   return [...index.matchAll(/app\.(?:use|get|post|put|delete)\(\s*'(\/api\/[^']+)'/g)].map((m) => m[1]);
@@ -128,7 +170,10 @@ describe("the page's own calls", () => {
   });
 
   it('every forwarded route is one the page calls (nothing listed "just in case")', () => {
-    const forwarded = calls.filter((c) => !local.some((p) => c.path === p || c.path.startsWith(`${p}/`)));
+    const outside = [join(SRC, '..', '..', 'ui', 'src'), ...['approval-card', 'team-trust-walk', 'pairing'].map((p) => join(SRC, '..', '..', '..', 'packages', p, 'src'))]
+      .flatMap(sources).filter((f) => f !== SP_CLIENT).map((f) => readFileSync(f, 'utf8')).join('\n');
+    // A forwarded call counts only when the page really calls its method: a dead client method keeps nothing on the list.
+    const forwarded = calls.filter((c) => !local.some((p) => c.path === p || c.path.startsWith(`${p}/`)) && methodIsCalled(src, c.at, outside));
     const unused = AS_PROXY_ROUTES.filter((r) => !forwarded.some((c) => c.method === r.method
       && c.path.split('/').length === r.path.split('/').length
       && r.path.split('/').every((s, i) => s.startsWith(':') || s === c.path.split('/')[i])));

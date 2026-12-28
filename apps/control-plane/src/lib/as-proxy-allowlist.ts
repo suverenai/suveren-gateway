@@ -27,9 +27,7 @@ export const AS_PROXY_ROUTES: readonly Route[] = Object.freeze([
   r('GET', '/api/profiles'),
   r('GET', '/api/profiles/:id'),
   // Mandates and the person's grants.
-  r('POST', '/api/as/mandate'),
   r('GET', '/api/mandates'),
-  r('GET', '/api/mandates/pending'),
   r('GET', '/api/mandates/mine'),
   r('GET', '/api/authorizations/:id'),
   r('GET', '/api/authorizations/:id/intent'),
@@ -54,18 +52,13 @@ export const AS_PROXY_ROUTES: readonly Route[] = Object.freeze([
   r('GET', '/api/groups/:id'),
   r('GET', '/api/groups/:id/earlier-rules'),
   r('POST', '/api/groups/:id/earlier-rules/dismiss'),
-  r('POST', '/api/groups/:id/invite'),
   r('POST', '/api/groups/:id/leave'),
   r('GET', '/api/groups/:id/mandates'),
   r('GET', '/api/groups/:id/tickets'),
   r('GET', '/api/groups/:id/profile-config/:profile'),
-  r('PUT', '/api/groups/:id/profile-config/:profile'),
-  r('DELETE', '/api/groups/:id/profile-config/:profile'),
   r('GET', '/api/groups/:id/profile-config/:profile/approvers/pubkeys'),
   // People and keys.
   r('GET', '/api/users'),
-  r('PUT', '/api/users/me/pubkey'),
-  r('GET', '/api/users/:id/pubkey'),
   r('GET', '/api/users/me/identity-disclosure'),
   r('PUT', '/api/users/me/identity-disclosure'),
 ]);
@@ -86,11 +79,18 @@ function segmentsOf(rawUrl: string): string[] | null {
   return out;
 }
 
+/**
+ * Words the Authority Server uses as a fixed route segment beside an id (`/api/proposals/committed` beside
+ * `/api/proposals/:id`). A `:x` never matches one, so an id position cannot reach that other route; a listed route that
+ * names the word itself (`/api/groups/me`) still matches as a literal.
+ */
+const RESERVED = new Set(['committed', 'me', 'join', 'create', 'mine', 'pending', 'prepared', 'export']);
+
 const COMPILED = AS_PROXY_ROUTES.map((route) => ({ method: route.method, segs: route.path.slice(1).split('/') }));
 
 /**
  * Does the proxy forward this request? `rawUrl` is the request target as the proxy will send it (path and query).
- * A literal segment matches exactly (case included); `:x` matches any one segment that passed `segmentsOf`.
+ * A literal segment matches exactly (case included); `:x` matches any one segment that passed `segmentsOf` and is not RESERVED.
  */
 export function asProxyAllowed(method: string | undefined, rawUrl: string | undefined): boolean {
   if (!method || !rawUrl) return false;
@@ -99,5 +99,5 @@ export function asProxyAllowed(method: string | undefined, rawUrl: string | unde
   if (!segs) return false;
   return COMPILED.some((route) => route.method === m
     && route.segs.length === segs.length
-    && route.segs.every((s, i) => s.startsWith(':') || s === segs[i]));
+    && route.segs.every((s, i) => (s.startsWith(':') ? !RESERVED.has(segs[i]) : s === segs[i])));
 }
