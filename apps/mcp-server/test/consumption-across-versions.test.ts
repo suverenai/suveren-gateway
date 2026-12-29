@@ -9,6 +9,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ExecutionLog } from '../src/lib/execution-log';
+import { getConsumptionState } from '../src/lib/consumption';
+import type { EnrichedAuthorization } from '../src/lib/shared-state';
+import type { AgentProfile } from '@hap/core';
 
 const AREA = 'github.com/humanagencyprotocol/hap-profiles/customers';
 const NOW = Math.floor(Date.now() / 1000);
@@ -45,5 +48,19 @@ describe('ExecutionLog: one count per area, across versions', () => {
     log.record({ profileId: `${AREA}@0.9`, path: 'owner', timestamp: NOW - 60, execution: { amount: 40 } });
     log.record({ profileId: `${AREA}@0.10`, path: 'owner', timestamp: NOW - 30, execution: { amount: 2 } });
     expect(log.sumByWindow(`${AREA}@0.10`, 'owner', 'amount', 'daily', NOW)).toBe(42);
+  });
+});
+
+describe('getConsumptionState: the mandate on the newer version shows the area\'s use', () => {
+  it('2 writes under @0.9, a mandate on @0.10 with write_daily_max 2: 2 / 2', () => {
+    for (let i = 0; i < 2; i++) {
+      log.record({ profileId: `${AREA}@0.9`, path: `${AREA}@0.9`, timestamp: NOW - 60, execution: { action_type: 'write' } });
+    }
+    const profile = { boundsSchema: { fields: {
+      write_daily_max: { type: 'number', displayName: 'Daily write limit', boundType: { kind: 'cumulative_count', window: 'daily' }, appliesTo: ['write'] },
+    } } } as unknown as AgentProfile;
+    const auth = { profileId: `${AREA}@0.10`, path: `${AREA}@0.10`, frame: { write_daily_max: 2 } } as unknown as EnrichedAuthorization;
+    const [entry] = getConsumptionState(auth, log, profile);
+    expect(entry).toMatchObject({ field: 'write_daily_max', current: 2, limit: 2 });
   });
 });

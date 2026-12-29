@@ -4,7 +4,8 @@
  * Mirrors the GateStore pattern: encrypted local storage with vault key support.
  * Records every approved tool execution for cumulative constraint tracking.
  *
- * Provides `sumByWindow()` for the gatekeeper to resolve cumulative fields.
+ * Provides `sumByWindow()` for the consumption display (consumption.ts): display only, the Gatekeeper reads no log
+ * (gatekeeper.ts). It counts every version of one area together, as the Authority Server does.
  */
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
