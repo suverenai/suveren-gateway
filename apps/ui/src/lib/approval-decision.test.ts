@@ -108,4 +108,8 @@ describe('Approve as an above-cap approver', () => {
     approveAnswer = { receipt: { id: 'r', type: 'action-approval' }, status: 'pending', approvedBy: {}, requiredApprovals: 2, approvedCount: 1 };
     expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub', names: names(D.alice) })).toEqual({ detail: '1 more approval still needed' });
   });
+  it("the server's committed wins over counts that say more are needed (v0.8: signed count 1, team setting raised to 2 since)", async () => {
+    approveAnswer = { receipt: { id: 'r', type: 'action-approval' }, status: 'committed', approvedBy: {}, requiredApprovals: 2, approvedCount: 1 };
+    expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub', names: names(D.alice) })).toEqual({ line: "Alice's gateway runs it now" });
+  });
 });

@@ -105,12 +105,13 @@ export async function decideAsApprover(
       // AS truth from THIS call's own response — never a client-side guess.
       const { requiredApprovals, approvedCount } = result;
       const stillNeeded = requiredApprovals !== undefined && approvedCount !== undefined ? requiredApprovals - approvedCount : undefined;
+      // The server's own status first: v0.8 commits on the signed count, which the counts need not show. Committed: the
+      // owner's gateway runs it now. Still pending: the counts say how many more.
+      if (result.status === 'committed') return { line: ownerRunsItLine(ownerNameOf(ctx.names)) };
       if (stillNeeded !== undefined && stillNeeded > 0) {
         return { detail: `${stillNeeded} more approval${stillNeeded === 1 ? '' : 's'} still needed` };
       }
-      // Only the server's own word that the proposal is now committed says the owner's gateway runs it (v0.8 decides on the
-      // signed count, which the counts above need not show).
-      return result.status === 'committed' ? { line: ownerRunsItLine(ownerNameOf(ctx.names)) } : {};
+      return {};
     }
     if (kind === 'reject') {
       await spClient.rejectProposal(proposal.id, rejectOutcomeArgs(), contentHash, shownHash);
