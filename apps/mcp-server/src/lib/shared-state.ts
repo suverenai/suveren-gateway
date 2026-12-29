@@ -17,6 +17,7 @@ import { notifyControlPlane } from './cp-notify';
 import { ReceiptArchive, ArchiveWriteError, type ArchivedAttestation } from './receipt-archive';
 import { ExecutionJournal } from './execution-journal';
 import { ExecutionResultStore } from './execution-result-store';
+import { ApprovedArgsStore } from './approved-args-store';
 import { ProposalSubmissionStore } from './proposal-submission-store';
 import { PreviewLog } from './preview-log';
 import { OutcomeOutbox } from './outcome-outbox';
@@ -60,6 +61,9 @@ export class SharedState {
   readonly executionJournal: ExecutionJournal;
   /** The content half of what executionJournal records — see execution-result-store.ts. */
   readonly executionResults: ExecutionResultStore;
+  /** The approved arguments of a review-path proposal, sealed, from just before its ticket request until it started —
+   *  see approved-args-store.ts (re-check R2 F1). */
+  readonly approvedArgs: ApprovedArgsStore;
   /** What THIS gateway submitted for each review-mode proposal it created —
    *  see ticket-verify.ts / commitments.ts. */
   readonly proposalSubmissions: ProposalSubmissionStore;
@@ -161,6 +165,7 @@ export class SharedState {
     this.reportStore = new ReportStore(gateStorePath);
     this.executionJournal = new ExecutionJournal(gateStorePath);
     this.executionResults = new ExecutionResultStore(gateStorePath);
+    this.approvedArgs = new ApprovedArgsStore(gateStorePath);
     this.proposalSubmissions = new ProposalSubmissionStore(gateStorePath);
     this.previewLog = new PreviewLog(gateStorePath);
     this.outcomeOutbox = new OutcomeOutbox(gateStorePath);

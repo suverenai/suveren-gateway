@@ -23,6 +23,11 @@ import { SPClient, type SPProposal } from '../src/lib/sp-client';
 import type { SharedState } from '../src/lib/shared-state';
 import type { IntegrationManager, DiscoveredTool } from '../src/lib/integration-manager';
 import { testReceiptKeypair, makeSignedReceipt } from './helpers/real-receipt';
+import { ApprovedArgsStore } from '../src/lib/approved-args-store';
+import { randomBytes } from 'node:crypto';
+
+/** The vault key both processes (before and after the restart) unlock with. */
+const VAULT_KEY = randomBytes(32);
 
 const kp = testReceiptKeypair();
 
@@ -58,6 +63,9 @@ class ReviewAs {
   proposals = new Map<string, SPProposal>();
   original = new Map<string, { request: Record<string, unknown>; ticket: Record<string, unknown> }>();
   ticketRequests = 0;
+  /** Device keys on (AS v0.6.2 `executeProposalAtomic` → `deleteEndedContent`): the proposal's content is deleted in the
+   *  same step that issues the ticket. Only the content hash stays, so a replay still matches. */
+  deleteContentOnTicket = false;
   /** Called after the proposal is marked executed and before the answer is sent; may kill the caller. */
   beforeAnswer: (() => Promise<void>) | null = null;
   url = '';
@@ -105,7 +113,9 @@ class ReviewAs {
         profileId: p.profileId,
         proposalId: p.id,
       });
-      this.proposals.set(id, { ...p, status: 'executed' });
+      this.proposals.set(id, this.deleteContentOnTicket
+        ? { ...p, status: 'executed', toolArgs: undefined, content: undefined } as unknown as SPProposal
+        : { ...p, status: 'executed' });
       this.original.set(id, { request: body, ticket });
       if (this.beforeAnswer) {
         await this.beforeAnswer();
@@ -126,7 +136,7 @@ async function runAndCrash(as: ReviewAs, dir: string): Promise<{ killed: boolean
       ...process.env,
       CRASH_AS_URL: as.url, CRASH_DATA_DIR: dir, CRASH_PROPOSAL: JSON.stringify(PROPOSAL), CRASH_TOOL: JSON.stringify(TOOL),
       CRASH_AS_KEY: kp.publicKeyHex, CRASH_AS_ISSUER: kp.issuer,
-      SUVEREN_DATA_DIR: dir, SUVEREN_DEVICE_KEYS: '', SUVEREN_INTERNAL_SECRET: '',
+      SUVEREN_DATA_DIR: dir, SUVEREN_DEVICE_KEYS: '', SUVEREN_INTERNAL_SECRET: '', CRASH_VAULT_KEY: VAULT_KEY.toString('hex'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -146,8 +156,11 @@ function restartedGateway(as: ReviewAs, dir: string) {
   sp.setSessionCookie('Bearer after-restart');
   const callTool = vi.fn().mockResolvedValue({ content: [{ type: 'text', text: 'dispatched' }] });
   const im = { getAllTools: () => [TOOL], callTool } as unknown as IntegrationManager;
+  const approvedArgs = new ApprovedArgsStore(dir);
+  approvedArgs.setVaultKey(VAULT_KEY);
   const state = {
     spClient: sp,
+    approvedArgs,
     cache: { getAllAuthorizations: () => [], getPublicKey: async () => kp.publicKeyHex, getTrustedIssuer: async () => kp.issuer },
     proposalSubmissions: {
       get: (id: string) => (id === PROPOSAL.id ? {
@@ -321,4 +334,69 @@ describe('recovery runs only what this gateway asked a ticket for and never star
     expect(run).not.toHaveBeenCalled();
     expect(as.ticketRequests).toBe(0);
   });
+});
+
+describe('re-check R2 F1: an Authority Server that deletes the content when it issues the ticket (device keys on)', () => {
+  let dir: string;
+  let as: ReviewAs;
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'hap-crash-window-'));
+    as = await new ReviewAs().listen();
+    as.deleteContentOnTicket = true;
+    as.proposals.set(PROPOSAL.id, { ...PROPOSAL });
+  });
+  afterEach(async () => { await as.close(); rmSync(dir, { recursive: true, force: true }); });
+
+  it('the resume runs it once from the gateway\'s own sealed copy, and the copy is gone once it started', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    expect(as.proposals.get(PROPOSAL.id)!.toolArgs).toBeUndefined(); // what the real server leaves
+    // the copy is sealed: the arguments are not readable on the disk
+    const sealed = readFileSync(join(dir, 'approved-args.enc.json'), 'utf8');
+    expect(sealed).not.toContain('abc');
+    const gw = restartedGateway(as, dir);
+    const run = (p: SPProposal) => executeCommitted(p, gw.state, gw.im);
+    await recoverInterruptedProposals(gw.state, run, newRecoveryMemo());
+    expect(gw.callTool).toHaveBeenCalledTimes(1);
+    expect(gw.callTool.mock.calls[0][2]).toMatchObject({ repo: 'o/r', commit: 'abc' });
+    expect(as.ticketRequests).toBe(2); // the original, then the replay
+    expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)).toMatchObject({ state: 'done', ticketId: 'ticket-1' });
+    expect((gw.state as unknown as { approvedArgs: ApprovedArgsStore }).approvedArgs.size).toBe(0);
+    const r = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+    expect(textOf(r)).not.toMatch(/neither tool_args nor content/);
+  }, 60_000);
+
+  it('a row set back to "requested" by hand after it started finds no copy: nothing runs again, and the row is closed as not run', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    const gw = restartedGateway(as, dir);
+    await recoverInterruptedProposals(gw.state, (p) => executeCommitted(p, gw.state, gw.im), newRecoveryMemo());
+    expect(gw.callTool).toHaveBeenCalledTimes(1);
+    // the edit (R2 case 4a): done → requested
+    const file = join(dir, 'execution-journal.json');
+    const j = JSON.parse(readFileSync(file, 'utf8'));
+    j.entries[0].state = 'requested';
+    writeFileSync(file, JSON.stringify(j));
+    const again = restartedGateway(as, dir);
+    await recoverInterruptedProposals(again.state, (p) => executeCommitted(p, again.state, again.im), newRecoveryMemo());
+    expect(again.callTool).not.toHaveBeenCalled();
+    expect(as.ticketRequests).toBe(2);
+    expect(again.state.executionJournal.findByProposal(PROPOSAL.id)).toMatchObject({ state: 'failed', outcome: 'not_run' });
+  }, 60_000);
+
+  it('no copy at all (kept by an older gateway, or the vault key was not there): nothing runs, the row is closed, the AI hears nothing ran', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    rmSync(join(dir, 'approved-args.enc.json'));
+    const gw = restartedGateway(as, dir);
+    const r = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+    expect(gw.callTool).not.toHaveBeenCalled();
+    expect(as.ticketRequests).toBe(1);
+    expect(textOf(r)).toMatch(/stopped before running it — nothing ran/);
+    expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)).toMatchObject({ state: 'failed', outcome: 'not_run' });
+    // and the sweep does not try it again
+    const run = vi.fn();
+    await recoverInterruptedProposals(gw.state, run, newRecoveryMemo());
+    expect(run).not.toHaveBeenCalled();
+  }, 60_000);
 });

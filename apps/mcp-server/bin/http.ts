@@ -291,7 +291,7 @@ function internalOnly(req: Request, res: Response, next: NextFunction): void {
 
 const keyControl = new VaultKeyControl(dataDir, [
   state.gateStore, state.denialLog, state.receiptArchive, state.reportStore,
-  state.outcomeOutbox, state.changeLedger, state.executionResults,
+  state.outcomeOutbox, state.changeLedger, state.executionResults, state.approvedArgs,
 ]);
 
 app.post('/internal/configure', internalOnly, (req: Request, res: Response) => {

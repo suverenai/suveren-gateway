@@ -241,6 +241,9 @@ export async function executeCommitted(
   // asked for, nothing started: the gateway stopped in between). Then the ticket request below gets the original ticket
   // back, and the run continues as it would have (v0.8, One execution per ticket, rule 2). Any other record, or none
   // (a replay that is not ours), is never run: its outcome is reported as it stands.
+  // Row 33 resume: the approved arguments come from this gateway's own sealed copy (approved-args-store.ts), never from
+  // the Authority Server, which (device keys on) deleted the content when it issued the ticket (re-check R2 F1).
+  let resumeArgs: Record<string, unknown> | undefined;
   if (proposal.status === 'executed') {
     if (!interruptedBeforeStart(state, proposal.id)) {
       return localOutcomeOfExecuted(proposal, state) ?? { text: `Proposal ${proposal.id} has already been executed by another request.` };
@@ -255,6 +258,13 @@ export async function executeCommitted(
         text: `Proposal ${proposal.id} was approved; its connector is not running yet, so this gateway runs it once it is. Do not call the tool again.`,
         isError: true,
       };
+    }
+    resumeArgs = state.approvedArgs?.get(proposal.id, submitted.toolArgsHash);
+    if (!resumeArgs) {
+      // No copy (none was kept, it does not match, or it is unreadable): nothing can run. The row is closed as not run, so
+      // nothing tries again and every later check and the Tickets page say nothing ran.
+      state.executionJournal?.closeNotRun?.(proposal.id, STOPPED_BEFORE_RUN);
+      return { text: stoppedBeforeRunningText(proposal.id), isError: true };
     }
   }
   // `actionType` — from the manifest's staticExecution, captured at
@@ -280,7 +290,7 @@ export async function executeCommitted(
   // `proposal.toolArgs`/`proposal.content` directly.
   let toolArgs: Record<string, unknown>;
   try {
-    toolArgs = await resolveProposalToolArgs(proposal);
+    toolArgs = resumeArgs ?? await resolveProposalToolArgs(proposal);
   } catch (err) {
     const msg = err instanceof ProposalContentError ? err.message : `Could not resolve the approved content on this device: ${err instanceof Error ? err.message : String(err)}`;
     return {
@@ -412,6 +422,9 @@ export async function executeCommitted(
     // v0.8 — One execution per ticket, rule 1: the `requested` row, keyed on
     // the proposal, is written BEFORE the ticket request leaves the machine.
     // (`?.` only for SharedState test doubles that predate the requested state.)
+    // Re-check R2 F1: the approved arguments are kept, sealed, BEFORE the `requested` row, so a resume after a stop
+    // between the ticket and "started" has them (the Authority Server may delete its copy with the ticket).
+    if (!resumeArgs) state.approvedArgs?.put({ proposalId: proposal.id, tool: proposal.tool, toolArgs });
     state.executionJournal?.requested?.({
       requestKey: proposal.id, proposalId: proposal.id, tool: proposal.tool, argsHash: hashToolArgs(toolArgs),
     });
@@ -487,6 +500,7 @@ export async function executeCommitted(
       // another one for the same operator) already had this exact proposal
       // refused by the Authority Server — a terminal state, same footing as
       // PROPOSAL_ALREADY_EXECUTED above. Never retried.
+      if (code !== 'PROPOSAL_ALREADY_EXECUTED') state.approvedArgs?.delete(proposal.id); // refused: no ticket, nothing to resume
       if (code === 'PROPOSAL_REFUSED') {
         // Close this attempt's `requested` row: the ticket never came.
         state.executionJournal?.refusedBeforeTicket?.(proposal.id, 'as_refused', `${code}: ${err.message}`);
@@ -563,6 +577,7 @@ export async function executeCommitted(
   // row is begun under the ticket id and completed as failed with this text (as the ticket-verify failure below does). A later check
   // then says approved, nothing ran, a new request is needed; never "already executed".
   if (lastGuard) {
+    state.approvedArgs?.delete(proposal.id);
     // Closed under the ticket's id; a ticket without one is closed under a key of the proposal's, so a later check never hears "executed".
     const guardTicket = receiptId ?? `not_run:${proposal.id}`;
     const guardRow = state.executionJournal.begin({ ticketId: guardTicket, requestKey: proposal.id, proposalId: proposal.id, tool: proposal.tool, argsHash: hashToolArgs(toolArgs) });
@@ -610,6 +625,9 @@ export async function executeCommitted(
     tool: proposal.tool,
     argsHash: hashToolArgs(toolArgs),
   });
+  // "Started" (or already further) is on the disk: the copy is not needed any more, and a `requested` row written by hand
+  // later must find nothing to run.
+  state.approvedArgs?.delete(proposal.id);
   if (!begun.ok) {
     const prior = begun.existing;
     const when = new Date(prior.startedAt * 1000).toISOString();
@@ -923,6 +941,9 @@ function resumable(state: SharedState, proposalId: string, now = Math.floor(Date
   const row = state.executionJournal?.findByProposal?.(proposalId);
   return row?.state === 'requested' && now - row.startedAt <= RESUME_MAX_AGE_SECONDS;
 }
+
+/** The journal detail of a `requested` row closed as not run because the gateway stopped before running it. */
+export const STOPPED_BEFORE_RUN = 'stopped-before-run';
 
 /** DRAFT (row 33, 2026-12-28): new AI-facing text, for the owner to approve. */
 function stoppedBeforeRunningText(proposalId: string): string {

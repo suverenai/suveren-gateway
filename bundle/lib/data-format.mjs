@@ -33,6 +33,7 @@ export const DATA_FILE_FORMATS = Object.freeze({
   'receipt-archive.enc.json': 1,
   'change-ledger.enc.json': 1,
   'report.enc.json': 1,
+  'approved-args.enc.json': 1,
   // The same stores before the vault is unlocked for the first time.
   'gates.json': 1,
   'denials.json': 1,

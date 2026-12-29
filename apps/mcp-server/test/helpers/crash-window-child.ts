@@ -9,13 +9,18 @@ import { ExecutionJournal, hashToolArgs } from '../../src/lib/execution-journal'
 import { SPClient, type SPProposal } from '../../src/lib/sp-client';
 import type { SharedState } from '../../src/lib/shared-state';
 import type { IntegrationManager } from '../../src/lib/integration-manager';
+import { ApprovedArgsStore } from '../../src/lib/approved-args-store';
 
 const proposal = JSON.parse(process.env.CRASH_PROPOSAL!) as SPProposal;
 const tool = JSON.parse(process.env.CRASH_TOOL!);
 const sp = new SPClient(process.env.CRASH_AS_URL!, { maxAttempts: 1, delaysMs: [0] });
 sp.setSessionCookie('Bearer crash-test');
+// The sealed copy of the approved arguments, under the test's vault key (absent in a test double that predates it).
+const approvedArgs = new ApprovedArgsStore(process.env.CRASH_DATA_DIR!);
+if (process.env.CRASH_VAULT_KEY) approvedArgs.setVaultKey(Buffer.from(process.env.CRASH_VAULT_KEY, 'hex'));
 const state = {
   spClient: sp,
+  approvedArgs,
   cache: { getAllAuthorizations: () => [], getPublicKey: async () => process.env.CRASH_AS_KEY, getTrustedIssuer: async () => process.env.CRASH_AS_ISSUER },
   proposalSubmissions: {
     get: () => ({
