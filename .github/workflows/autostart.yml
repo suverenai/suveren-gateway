@@ -2,27 +2,32 @@ name: Login autostart (Linux systemd, Windows npm)
 
 # Runs the login autostart for real, from what a user installs with npm:
 # pack the bundle, `npm install -g` the tarball into a user prefix, then
-# `suveren-gateway service install`, a reboot-equivalent start by the
-# service manager itself, /health, crash recovery, `restart`, and
-# `service uninstall`. The Windows MSI path has its own job in
-# publish-windows.yml; macOS is not here (scarce runners; launchd needs a GUI
-# login session a runner does not have).
+# `suveren-gateway service install`, a start by the service manager itself,
+# /health, `restart`, `stop` and `service uninstall`. Linux also checks crash
+# recovery (Restart=always). Windows runs the task's action with
+# `schtasks /Run`; a real logon, and RestartOnFailure, are not exercised.
+# The Windows MSI path has its own job in publish-windows.yml; macOS is not
+# here (scarce runners; launchd needs a GUI login session a runner lacks).
 #
 # Ports 7811 / 7841, set with `config set` like a user would, so the service
 # (which gets no environment from this shell) must read them from the saved
 # install settings.
 
+# Same paths as bundle-smoke.yml: the CLI, server.js and the apps it starts.
 on:
   push:
     branches: [main]
     paths:
       - 'bundle/**'
+      - 'apps/**'
+      - 'packages/**'
       - '.github/workflows/autostart.yml'
       - '.github/autostart/**'
   pull_request:
     paths:
       - 'bundle/**'
-      - 'apps/control-plane/src/index.ts'
+      - 'apps/**'
+      - 'packages/**'
       - '.github/workflows/autostart.yml'
       - '.github/autostart/**'
   workflow_dispatch:
@@ -136,10 +141,15 @@ jobs:
           OLD=$(systemctl --user show -p MainPID --value suveren-gateway.service)
           echo "killing MainPID $OLD"
           kill -9 "$OLD"
-          sleep 2
-          wait_health "$CP_PORT" 90
-          NEW=$(systemctl --user show -p MainPID --value suveren-gateway.service)
+          # RestartSec=5: wait for systemd's new process, then for it to serve.
+          NEW=0
+          for i in $(seq 1 60); do
+            NEW=$(systemctl --user show -p MainPID --value suveren-gateway.service)
+            [ "$NEW" != "$OLD" ] && [ "$NEW" != 0 ] && break
+            sleep 1
+          done
           [ "$NEW" != "$OLD" ] && [ "$NEW" != 0 ] || { echo "::error::MainPID $OLD -> $NEW"; exit 1; }
+          wait_health "$CP_PORT" 90
           echo "back as $NEW"
 
       - name: CLI restart and stop on a service-run gateway
@@ -171,11 +181,23 @@ jobs:
           fi
           suveren-gateway service status | tee "$RUNNER_TEMP/svc.txt"
           grep -q 'not installed' "$RUNNER_TEMP/svc.txt"
-          # The running gateway keeps serving (by design). `stop` must end it:
-          # before the fix it answered "To stop it for good: service uninstall".
+          test -f "$HOME/.suveren/autostart-removed.json"
+          cat "$HOME/.suveren/autostart-removed.json"
+          # Another installation (its own data folder) must not end it.
+          set +e
+          SUVEREN_DATA_DIR="$RUNNER_TEMP/other-install" suveren-gateway stop; rc=$?
+          set -e
+          [ "$rc" -ne 0 ] || { echo "::error::another installation's stop succeeded"; exit 1; }
           curl -fsS "http://127.0.0.1:$CP_PORT/health" >/dev/null
+          # The running gateway keeps serving (by design). `stop` must end it,
+          # also with a PID file left from before a reboot. Before the fix it
+          # answered "To stop it for good: service uninstall".
+          echo 999999 > "$HOME/.suveren/gateway.pid"
           suveren-gateway stop
           wait_down "$CP_PORT" 30
+          wait_down "$MCP_PORT" 30
+          test ! -e "$HOME/.suveren/gateway.pid"
+          test ! -e "$HOME/.suveren/autostart-removed.json"
 
           # Again, for `restart`: install, come up through the manager, uninstall,
           # then restart. It must end that instance and start one itself.
@@ -199,6 +221,7 @@ jobs:
           if curl -fsS "http://127.0.0.1:$CP_PORT/health" >/dev/null 2>&1; then
             echo "::error::a gateway came back after uninstall"; exit 1
           fi
+          [ "$(systemctl --user is-active suveren-gateway.service || true)" != active ] || { echo "::error::the unit is active"; exit 1; }
           echo "nothing came back after uninstall"
 
       - name: Log on failure
@@ -281,7 +304,7 @@ jobs:
           try { Invoke-RestMethod "http://127.0.0.1:$env:CP_PORT/health" -TimeoutSec 3 | Out-Null; throw "service install started a gateway" } catch { if ($_.Exception.Message -eq 'service install started a gateway') { throw } }
           suveren-gateway service status
 
-      - name: Logon-equivalent — run the task in its own fresh environment
+      - name: The task's action runs (schtasks /Run, its own fresh environment; not a real logon)
         shell: pwsh
         run: |
           . .github/autostart/wait-health.ps1
@@ -319,6 +342,19 @@ jobs:
           $global:LASTEXITCODE = 0
           Wait-Health $env:CP_PORT 10 | Out-Null
 
+      - name: Install again while the gateway runs — it counts as the login service's
+        shell: pwsh
+        run: |
+          . .github/autostart/wait-health.ps1
+          suveren-gateway service install
+          if ($LASTEXITCODE -ne 0) { throw "service install exited $LASTEXITCODE" }
+          $out = suveren-gateway stop 2>&1 | Out-String
+          $rc = $LASTEXITCODE
+          Write-Host $out
+          if ($rc -eq 0 -or $out -notmatch 'login service') { throw "stop: exit $rc (before the fix: 'not running (no PID file)')" }
+          $global:LASTEXITCODE = 0
+          Wait-Health $env:CP_PORT 10 | Out-Null
+
       - name: service uninstall — task gone, and the CLI can still stop the running gateway
         shell: pwsh
         run: |
@@ -328,13 +364,39 @@ jobs:
           if (Get-ScheduledTask -TaskName 'Suveren' -ErrorAction SilentlyContinue) { throw "task still registered" }
           $s = suveren-gateway service status | Out-String
           if ($s -notmatch 'not installed') { throw "service status: $s" }
+          $marker = Join-Path $env:USERPROFILE '.suveren\autostart-removed.json'
+          if (-not (Test-Path $marker)) { throw "no autostart-removed.json" }
+          Get-Content $marker
           # The task-run gateway keeps serving (by design). `stop` must end it
-          # now (before the fix it said "not running (no PID file)").
+          # (before the fix: "not running (no PID file)"), also with a PID file
+          # left from before a reboot.
           Wait-Health $env:CP_PORT 10 | Out-Null
+          Set-Content -Path (Join-Path $env:USERPROFILE '.suveren\gateway.pid') -Value '999999'
           suveren-gateway stop
           if ($LASTEXITCODE -ne 0) { throw "stop after uninstall exited $LASTEXITCODE" }
           Wait-Down $env:CP_PORT 30
+          Wait-Down $env:MCP_PORT 30
           if (Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*server.js*--autostart*' }) { throw "autostart process left after stop" }
+
+      - name: restart after uninstall — ends the task-run gateway, starts one itself
+        shell: pwsh
+        run: |
+          . .github/autostart/wait-health.ps1
+          suveren-gateway service install
+          if ($LASTEXITCODE -ne 0) { throw "service install exited $LASTEXITCODE" }
+          schtasks /Run /TN Suveren
+          if ($LASTEXITCODE -ne 0) { throw "schtasks /Run exited $LASTEXITCODE" }
+          Wait-Health $env:CP_PORT 180 | Out-Null
+          suveren-gateway service uninstall
+          if ($LASTEXITCODE -ne 0) { throw "service uninstall exited $LASTEXITCODE" }
+          suveren-gateway restart
+          if ($LASTEXITCODE -ne 0) { throw "restart exited $LASTEXITCODE" }
+          Wait-Health $env:CP_PORT 180 | Out-Null
+          if (Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*server.js*--autostart*' }) { throw "the task-run gateway still runs" }
+          if (-not (Test-Path (Join-Path $env:USERPROFILE '.suveren\gateway.pid'))) { throw "no PID file after restart" }
+          suveren-gateway stop
+          if ($LASTEXITCODE -ne 0) { throw "stop exited $LASTEXITCODE" }
+          Wait-Down $env:CP_PORT 30
 
       - name: Clean up and log on failure
         if: always()

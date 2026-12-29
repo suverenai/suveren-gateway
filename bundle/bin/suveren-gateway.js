@@ -438,7 +438,11 @@ function startTestServerNote() {
 }
 
 async function stop() {
-  const pid = readPid();
+  let pid = readPid();
+  // A PID file left from before a reboot names no running process. Ignore it
+  // here, so a gateway the login service started since is still found below.
+  const stalePid = pid && !isPidAlive(pid) ? pid : null;
+  if (stalePid) { safeUnlink(PID_FILE); pid = null; }
   // A service-managed gateway writes no PID file. Reporting "not running" while
   // it serves requests is the most misleading thing this CLI can say, and it is
   // what sent an upgrade into a port conflict it could not explain.
@@ -449,7 +453,10 @@ async function stop() {
   // good: suveren-gateway service uninstall" (already done, so a loop), and
   // Windows answered "not running (no PID file)" while it served.
   if (!pid && uninstalledServiceInstanceRunning()) {
-    await stopUninstalledServiceInstance();
+    if (!await stopUninstalledServiceInstance()) {
+      console.error('suveren-gateway is still running after 30 s.');
+      process.exit(1);
+    }
     console.log('suveren-gateway stopped (it was started by autostart, which is already off).');
     return;
   }
@@ -459,6 +466,10 @@ async function stop() {
     console.error('  To pick up an update:   suveren-gateway restart');
     console.error('  To stop it for good:    suveren-gateway service uninstall');
     process.exit(1);
+  }
+  if (!pid && stalePid) {
+    console.error(`Stale PID file (process ${stalePid} not running) — cleaning up.`);
+    process.exit(0);
   }
   if (!pid) {
     console.error('suveren-gateway is not running (no PID file).');
@@ -591,8 +602,13 @@ async function restart() {
   // Started by an autostart that has since been removed: the service manager
   // can no longer restart it (Linux: the unit is gone; Windows: the task is
   // gone), so end it and start it the manual way.
-  if (!readPid() && uninstalledServiceInstanceRunning()) {
-    await stopUninstalledServiceInstance();
+  const pid = readPid();
+  if (pid && !isPidAlive(pid)) safeUnlink(PID_FILE); // left from before a reboot
+  if (!(pid && isPidAlive(pid)) && uninstalledServiceInstanceRunning()) {
+    if (!await stopUninstalledServiceInstance()) {
+      console.error('suveren-gateway is still running after 30 s.');
+      process.exit(1);
+    }
     await start(['--detach']);
     return;
   }
@@ -1190,7 +1206,10 @@ function serviceRunning() {
     // English on every locale.
     const p = runQuiet('powershell', ['-NoProfile', '-NonInteractive', '-Command',
       `(Get-ScheduledTask -TaskName '${WIN_TASK_NAME}' -ErrorAction Stop).State`]);
-    return p.status === 0 && /^Running/m.test((p.stdout || '').trim());
+    if (p.status === 0 && /^Running/m.test((p.stdout || '').trim())) return true;
+    // Installed again while the instance of the earlier task still runs: the
+    // new task is "Ready", the gateway it will replace is serving.
+    return p.status === 0 && windowsAutostartPids().length > 0;
   }
   const p = runQuiet('systemctl', ['--user', 'is-active', SYSTEMD_UNIT]);
   return (p.stdout || '').trim() === 'active';
@@ -1218,31 +1237,74 @@ function windowsAutostartPids() {
   return (p.stdout || '').split(/\s+/).filter((x) => /^\d+$/.test(x)).map(Number);
 }
 
-/** A gateway the login service started is still running, but autostart has been removed since. */
-function uninstalledServiceInstanceRunning() {
-  if (serviceInstalled() || !serviceIsOurs()) return false;
-  if (platform() === 'win32') return windowsAutostartPids().length > 0;
-  // launchd/systemd keep a removed job/unit loaded while it runs, so their
-  // own state still answers.
-  return serviceRunning();
+/**
+ * The processes the login service runs for this user right now: the unit's
+ * MainPID (systemd), the job's pid (launchd), the `--autostart` node.exe
+ * processes of this installation (Windows). Empty when none runs.
+ */
+function serviceInstancePids() {
+  const os = platform();
+  if (os === 'win32') return windowsAutostartPids();
+  if (os === 'darwin') {
+    const p = runQuiet('launchctl', ['print', `gui/${process.getuid()}/${LAUNCH_AGENT_LABEL}`]);
+    const m = p.status === 0 ? /^\s*pid = (\d+)/m.exec(p.stdout || '') : null;
+    return m ? [Number(m[1])] : [];
+  }
+  const p = runQuiet('systemctl', ['--user', 'show', '-p', 'MainPID', '--value', SYSTEMD_UNIT]);
+  const pid = Number((p.stdout || '').trim());
+  return Number.isInteger(pid) && pid > 0 ? [pid] : [];
 }
 
-/** End that instance, the whole process tree, and wait until both its ports are free. */
+/**
+ * Written by `service uninstall` in THIS installation's data folder: the
+ * processes autostart was running when it was removed. Only those count as
+ * "left running by our uninstall" — not a gateway of another data folder that
+ * uses the same unit or task name, and not a later instance.
+ */
+const AUTOSTART_REMOVED_FILE = join(DATA_DIR, 'autostart-removed.json');
+
+function recordUninstalledInstance(pids) {
+  if (pids.length) writeFileSync(AUTOSTART_REMOVED_FILE, JSON.stringify({ pids }) + '\n', { encoding: 'utf8', mode: 0o600 });
+  else safeUnlink(AUTOSTART_REMOVED_FILE);
+}
+
+/** The pids recorded at uninstall that the service manager still runs; empty when none. */
+function uninstalledInstancePids() {
+  if (serviceInstalled()) return [];
+  let recorded = [];
+  try { recorded = JSON.parse(readFileSync(AUTOSTART_REMOVED_FILE, 'utf8')).pids ?? []; } catch { return []; }
+  return serviceInstancePids().filter((pid) => recorded.includes(pid));
+}
+
+/** A gateway the login service started is still running, but this installation's autostart has been removed since. */
+function uninstalledServiceInstanceRunning() {
+  return uninstalledInstancePids().length > 0;
+}
+
+/**
+ * End that instance, the whole process tree, and wait until both its ports
+ * are free. False when it still listens after 30 s.
+ */
 async function stopUninstalledServiceInstance() {
   const os = platform();
   if (os === 'darwin') {
     // The plist is gone and the job disabled; bootout unloads it and ends the gateway.
     runQuiet('launchctl', ['bootout', `gui/${process.getuid()}/${LAUNCH_AGENT_LABEL}`]);
   } else if (os === 'win32') {
-    // Tree kill, for the reason given in serviceRestart.
-    for (const pid of windowsAutostartPids()) runQuiet('taskkill', ['/PID', String(pid), '/T', '/F']);
+    // Tree kill, for the reason given in serviceRestart; only the recorded processes.
+    for (const pid of uninstalledInstancePids()) runQuiet('taskkill', ['/PID', String(pid), '/T', '/F']);
   } else {
     runQuiet('systemctl', ['--user', 'stop', SYSTEMD_UNIT]);
   }
   // Both ports: the MCP server shuts down after the page's server, and a
   // `restart` that starts again before it has let go of its port is refused
   // ("Port … (for AI assistants, MCP) is already in use", seen in CI).
-  for (let i = 0; i < 150 && (await isPortListening(SUVEREN_PORT) || await isPortListening(MCP_PORT)); i++) await sleep(100);
+  // The exit codes above are not trusted; the ports are the answer.
+  const listening = async () => await isPortListening(SUVEREN_PORT) || await isPortListening(MCP_PORT);
+  for (let i = 0; i < 300 && await listening(); i++) await sleep(100);
+  if (await listening()) return false;
+  safeUnlink(AUTOSTART_REMOVED_FILE);
+  return true;
 }
 
 /**
@@ -1320,6 +1382,7 @@ function macLauncherPath() {
 
 async function serviceInstallMac() {
   ensureDataDir();
+  safeUnlink(AUTOSTART_REMOVED_FILE);
   const plistPath = launchAgentPath();
   mkdirSync(dirname(plistPath), { recursive: true });
 
@@ -1395,6 +1458,7 @@ async function serviceUninstallMac() {
   // there is nothing left to start it again. Removing the plist is enough to
   // stop it coming back at login; `disable` stops launchd resurrecting it via
   // KeepAlive in the meantime. The instance you have keeps serving.
+  recordUninstalledInstance(serviceInstancePids());
   runQuiet('launchctl', ['disable', `gui/${uid}/${LAUNCH_AGENT_LABEL}`]);
   if (existsSync(plistPath)) safeUnlink(plistPath);
   if (existsSync(macLauncherPath())) safeUnlink(macLauncherPath());
@@ -1448,6 +1512,7 @@ function windowsUserId() {
 
 async function serviceInstallWindows() {
   ensureDataDir();
+  safeUnlink(AUTOSTART_REMOVED_FILE);
 
   // Deliberately does NOT stop the running gateway — see the macOS note.
   // Registering is enough; Task Scheduler starts it at the next logon.
@@ -1500,6 +1565,7 @@ async function serviceInstallWindows() {
 }
 
 async function serviceUninstallWindows() {
+  recordUninstalledInstance(windowsAutostartPids());
   const r = runQuiet('schtasks', ['/Delete', '/TN', WIN_TASK_NAME, '/F']);
   if (r.status !== 0 && !/cannot find/i.test(r.stderr + r.stdout)) {
     console.error('Could not remove the scheduled task.');
@@ -1540,6 +1606,7 @@ function hasSystemd() {
 
 async function serviceInstallLinux() {
   ensureDataDir();
+  safeUnlink(AUTOSTART_REMOVED_FILE);
 
   if (!hasSystemd()) {
     console.error('systemd --user is not available on this system.');
@@ -1590,6 +1657,7 @@ async function serviceUninstallLinux() {
   // `disable` WITHOUT --now: stop it starting at login, but leave the running
   // instance alone. --now would stop it, and from the UI that kills the page
   // making the request with nothing left to restart it.
+  recordUninstalledInstance(serviceInstancePids());
   runQuiet('systemctl', ['--user', 'disable', SYSTEMD_UNIT]);
   if (existsSync(unitPath)) safeUnlink(unitPath);
   runQuiet('systemctl', ['--user', 'daemon-reload']);
