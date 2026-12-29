@@ -1,3 +1,5 @@
+import { BoundsCutNotice } from '../components/BoundsCutNotice';
+import type { BoundCut } from '@suveren/approval-card/lib/profile-upgrade';
 import { useState, useEffect, useRef } from 'react';
 import { LoadGate, Gated, SkelLine, SkelBlock, SkelButton, SkelArea } from '@suveren/approval-card/components/LoadGate';
 import { autoTitleUnlessTyped } from '../lib/auto-title';
@@ -108,6 +110,7 @@ export function AgentReviewPage() {
   const [customTtl, setCustomTtl] = useState('');
   const [customTtlUnit, setCustomTtlUnit] = useState<'hours' | 'days'>('hours');
   const [authTitle, setAuthTitle] = useState('');
+  const [boundsCut, setBoundsCut] = useState<BoundCut[]>([]);
   // Default ON: "verified by Suveren + your name" only takes effect when the
   // identity is actually verified (otherwise actions stay pseudonymous), so
   // the safe-and-most-useful default is to disclose. Opt-out stays one click.
@@ -166,6 +169,9 @@ export function AgentReviewPage() {
 
     setAuthData(auth);
     setGateData(normalizedGate);
+    // Item 77: Give again keeps the old title, and says which carried limits this area does not allow as they were.
+    if (typeof gate.templateTitle === 'string' && gate.templateTitle.trim()) setAuthTitle(prev => autoTitleUnlessTyped(prev, gate.templateTitle));
+    if (Array.isArray(gate.boundsCut)) setBoundsCut(gate.boundsCut);
 
     // The profile's maximum as the wizard read it (the loaded profile's own value wins).
     const gateMax = ttlMaxOf(null, gate.ttlConfig);
@@ -733,6 +739,7 @@ export function AgentReviewPage() {
               <span className="info-title">Scope &amp; Limits</span>
               <button className="info-edit" onClick={() => navigate('/mandates/new/intent?step=2')}>edit in step 2</button>
             </div>
+            <BoundsCutNotice cuts={boundsCut} profile={profile} current={gateData.bounds as Record<string, string | number>} shown={new Set(boundsEntries.map(([k]) => k))} />
             <dl className="info-kv">
               {chain && prepared && prepared.scope.map(r => (
                 <span key={`p-${r.field}`} style={{ display: 'contents' }}><dt>{r.label}</dt><dd>{limitValueText({ unit: r.unit }, r.value)}</dd></span>
