@@ -80,7 +80,7 @@ export function createMcpServer(
     authorizations: enriched,
     executionLog: state.executionLog,
     integrationManager,
-    asVersionRefusal: state.asVersionRefusal,
+    asVersionRefusal: state.asIncompatibleRefusal,
   });
 
   const server = new McpServer(

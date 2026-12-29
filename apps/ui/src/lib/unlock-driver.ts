@@ -18,7 +18,7 @@ export interface UnlockState {
   phase: UnlockPhase;
   busy: boolean;
   touchBusy: boolean;
-  /** Touch ID unlock is on for this gateway (no session needed to ask). */
+  /** Touch ID unlock is on for this gateway AND this browser may ask for a touch (it signed in here with the password before). */
   touchAvailable: boolean;
   /** The vault is open (a touch worked) but the page has no session: only the password opens it. */
   passwordOnly: boolean;
@@ -57,7 +57,7 @@ export class UnlockDriver extends Driver<UnlockState> {
     const lockedThisRun = v.ok && v.data?.vaultUnlocked === false && v.data.lockedThisRun === true;
     // The gateway's own OS names the button ("Unlock with Touch ID" or "with Windows Hello"), never the browser's user agent.
     if (r.ok) setHelperPlatform((r.data as { platform?: unknown }).platform);
-    this.set({ ...this.state, ready: true, touchAvailable: r.ok && r.data.unlockEnabled === true, ...(pageOnly ? { notice: T.pageNeedsUnlock } : {}), ...(lockedThisRun ? { lockedThisRun } : {}) });
+    this.set({ ...this.state, ready: true, touchAvailable: r.ok && r.data.unlockEnabled === true && r.data.touchHere !== false, ...(pageOnly ? { notice: T.pageNeedsUnlock } : {}), ...(lockedThisRun ? { lockedThisRun } : {}) });
   }
 
   async withPassword(password: string): Promise<void> {
@@ -78,6 +78,8 @@ export class UnlockDriver extends Driver<UnlockState> {
     this.set({ ...this.state, touchBusy: true, error: undefined });
     const r = await this.d.client.unlockPlatform();
     if (!r.ok) {
+      // Not a browser that signed in here with the password (finding 1b): no prompt was shown; the password is the way in.
+      if (r.code === 'touch_not_here') { this.set({ ...this.state, touchBusy: false, touchAvailable: false }); return; }
       if (isSilentCode(r.code)) {
         // No message: the person's way on is the password (the vault may already be open).
         this.set({ ...this.state, touchBusy: false, touchAvailable: r.code === 'already_unlocked' ? false : this.state.touchAvailable, passwordOnly: r.code === 'already_unlocked' ? true : this.state.passwordOnly, notice: r.code === 'already_unlocked' ? T.sessionClosed : this.state.notice });

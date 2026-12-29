@@ -12,6 +12,7 @@
 import type { IntegrationManager, DiscoveredTool } from './integration-manager';
 import { CONNECTOR_CALL_FAILED } from './integration-manager';
 import type { SharedState, EnrichedAuthorization } from './shared-state';
+import { AS_VERSIONS_WAIT_MS } from './shared-state';
 import { lockedNoticeNow } from './locked-notice-now';
 import type { DenialReason, DenialKind } from './denial-log';
 import { SPReceiptError, SPProposalError, asRetryLaterMessage } from './sp-client';
@@ -79,7 +80,7 @@ import { randomUUID } from 'node:crypto';
 import { isSimulationMode, manifestIsSimulated } from './simulation-mode';
 import { getManifest } from './manifest-loader';
 import { sourceTitle } from './guidance';
-import { sanitizeDescription, checkedReadShape } from './connector-limits';
+import { sanitizeDescription, checkedReadShape, refusedArgNames, toolActs } from './connector-limits';
 
 /** The card the mandate picker shows for this tool's connector and area ("ERP — Invoicing" for a connector with several areas). */
 /**
@@ -935,10 +936,34 @@ export function createGatedToolHandler(
     return gated(normalized);
   };
 
+  // An argument name the gateway does not accept for a tool that acts (connector-limits.ts REFUSED_ACTION_ARG_NAMES,
+  // security review 2026-12, 5a). Such a tool is not offered at discovery (refuseTool); a call that still carries one is
+  // refused here, FIRST, before any normalising, card, proposal or ticket: the second, independent check.
+  const acts = toolActs(tool.gating);
+  const refusedNameAnswer = (args: Record<string, unknown>): ToolResult | null => {
+    if (!acts) return null;
+    const names = refusedArgNames(Object.keys(args ?? {}));
+    if (names.length === 0) return null;
+    const quoted = names.map(n => `"${n}"`).join(', ');
+    recordBlocked(state, tool, {
+      kind: 'unsealed_arg',
+      detail: `Argument ${quoted} is not accepted for a tool that changes something.`, // DRAFT
+      field: names[0],
+      who: 'gateway',
+      code: 'REFUSED_ARG_NAME',
+    });
+    return {
+      content: [{ type: 'text', text: `Refused: "${tool.namespacedName}" may not be called with ${quoted}. Nothing was done and no ticket was requested.` }], // DRAFT
+      isError: true,
+    };
+  };
+
   const blocked = tool.gating?.blockedArgs ?? [];
-  if (blocked.length === 0) return async (args: Record<string, unknown>) => modeRefusal() ?? inner(args);
+  if (blocked.length === 0) return async (args: Record<string, unknown>) => refusedNameAnswer(args) ?? modeRefusal() ?? inner(args);
 
   return async (args: Record<string, unknown>) => {
+    const refusedName = refusedNameAnswer(args);
+    if (refusedName) return refusedName;
     const refused = modeRefusal();
     if (refused) return refused;
     const present = blocked.filter(a => a in (args ?? {}));
@@ -1102,14 +1127,16 @@ function createGatedToolHandlerInner(
           isError: true,
         };
       }
-      // V7: fail closed when the AS this gateway is paired with does not
-      // support this package's protocol version
-      // (shared-state.ts#checkAsCompat). Checked on every call (not once at
-      // handler-construction time — the startup check runs concurrently
-      // with tool discovery and may still be in flight when handlers are
-      // first built). Only reached for tools that are actually gateable —
-      // a disabled/undescribed tool refuses on its own, above, without
-      // touching `state` at all.
+      // V7 + B1: fail closed unless the AS this gateway is paired with has
+      // answered with a protocol version this package speaks
+      // (shared-state.ts#asVersionRefusal): before the first answer and while
+      // it does not answer, too. Checked on every call (not once at
+      // handler-construction time). A call while no answer is in yet first
+      // waits for one check (bounded), so a call right after the start is not
+      // refused for a race. Only reached for tools that are actually
+      // gateable — a disabled/undescribed tool refuses on its own, above,
+      // without touching `state` at all.
+      if (state.asVersionRefusal && state.asVersions) await state.asVersions.ensure(AS_VERSIONS_WAIT_MS);
       if (state.asVersionRefusal) {
         return { content: [{ type: 'text', text: `Refused: ${state.asVersionRefusal}` }], isError: true };
       }

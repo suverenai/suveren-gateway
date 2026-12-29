@@ -15,6 +15,7 @@
 
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { checkOriginAndHost, parseCookie, sessionCookieHeader } from '../lib/page-session';
+import { appendSetCookie } from '../lib/touch-browsers';
 import type { PageSessionDeps } from '../middleware/auth';
 import { FirstStart, START_COOKIE, START_HEADER } from '../lib/first-start';
 import { SetupRefusal } from '../lib/device-setup';
@@ -110,7 +111,15 @@ export function createFirstStartRouter(deps: { firstStart: FirstStart; pageSessi
     // The first page session, the way the password route opens one; the start cookie is cleared with it.
     const s = pageSession.sessions.open();
     res.setHeader('Set-Cookie', [sessionCookieHeader(s.cookie), START_COOKIE_CLEAR]);
-    res.json({ ok: true, sessionToken: s.token, account });
+    // The person typed the first password in this browser: a touch may open the page here later (lib/touch-browsers.ts).
+    let touchBrowserKey: string | undefined;
+    try {
+      // The first password of this vault (perhaps after another account's data was set aside): no earlier browser counts.
+      pageSession.touchBrowsers?.clear();
+      const b = pageSession.touchBrowsers?.issue(req.socket.localPort ?? 0);
+      if (b) { appendSetCookie(res, b.setCookie); touchBrowserKey = b.key; }
+    } catch { /* the password and the session stand; a touch here needs the password once */ }
+    res.json({ ok: true, sessionToken: s.token, account, ...(touchBrowserKey ? { touchBrowserKey } : {}) });
     deps.afterPassword?.();
   }));
 

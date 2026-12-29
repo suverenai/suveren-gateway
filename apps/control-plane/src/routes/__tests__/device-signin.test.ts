@@ -94,8 +94,9 @@ describe('the first sign-in', () => {
     const second = w.gw.vault.getSpCookie()!;
     expect(second).toMatch(/^Bearer /);
     expect(second).not.toBe(first);
-    // the MCP server got the new token and no vault key again; the sweep did not run twice
-    expect(w.gw.configured.at(-1)).toEqual({ credential: second, keyHex: undefined });
+    // the MCP server got the new token and the same vault key again (row 34: an MCP server that restarted on its own
+    // lost it); the sweep did not run twice
+    expect(w.gw.configured.at(-1)).toEqual({ credential: second, keyHex: w.gw.vault.getVaultKeyHex() });
     expect(w.gw.sweeps.count).toBe(1);
     // the new nonce, not the old one
     const nonces = w.as.requests.filter(r => r.path === '/api/devices/session').map(r => (JSON.parse(r.body) as { signin: { nonce: string } }).signin.nonce);

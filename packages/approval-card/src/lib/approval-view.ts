@@ -58,14 +58,14 @@ export interface ArgRow {
   note?: string;
 }
 
-/** Never shown: the gateway's ticket reference, secret-looking values, and
- *  `_source` — the AI's link to the request (AU10), which the gateway strips
- *  before execution: it is never sent, so it never appears under "What will
- *  be sent" (the Request box shows what it points to). */
-export const HIDDEN_ARG_KEYS = new Set([
-  'ticket_id', 'apiKey', 'api_key', 'accessToken', 'access_token', 'password', 'secret', 'signature',
-  '_imagePreview', '_source', '_attachmentsSealed',
-]);
+/** Never shown: the gateway's OWN arguments, never a connector's. `ticket_id` is the gateway's ticket reference (it
+ *  writes the real id itself); `_source` is the AI's link to the request (AU10; the Request box shows what it points
+ *  to); `_attachmentsSealed` is the gateway's local summary of sealed attachments. The gateway strips or overwrites all
+ *  three before the connector runs, so none is ever sent as the AI wrote it. Every other argument is shown, whatever its
+ *  name: the card used to hide `password`, `secret`, `signature`, `apiKey`, … while their values still reached the
+ *  connector (security review 2026-12, 5a). The gateway now refuses those names for a tool that acts (mcp-server
+ *  connector-limits.ts `REFUSED_ACTION_ARG_NAMES`). */
+export const HIDDEN_ARG_KEYS: ReadonlySet<string> = new Set(['ticket_id', '_source', '_attachmentsSealed']);
 
 export function humanizeKey(key: string): string {
   const words = key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim().toLowerCase();

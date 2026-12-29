@@ -61,6 +61,12 @@ const AS_KEY_MISMATCH = 'as-key-mismatch';
  */
 const AS_TLS_MISMATCH = 'as-tls-mismatch';
 
+/**
+ * Another command: the MCP server just started and holds no session and no vault key. While this process is open it
+ * hands both over again (lib/mcp-restart-handover.ts; row 34, the MCP server restarted on its own).
+ */
+const MCP_STARTED = 'mcp-started';
+
 function secretMatches(provided: string | undefined, expected: string): boolean {
   if (!expected) return false; // never accept when no secret is configured
   if (!provided) return false;
@@ -77,6 +83,7 @@ export function createInternalEventsRouter(
   onSessionExpired?: () => void,
   onAsKeyMismatch?: () => void,
   onAsTlsMismatch?: () => void,
+  onMcpStarted?: () => void,
 ): Router {
   const router = Router();
 
@@ -102,6 +109,12 @@ export function createInternalEventsRouter(
 
     if (type === AS_TLS_MISMATCH) {
       onAsTlsMismatch?.();
+      res.json({ ok: true });
+      return;
+    }
+
+    if (type === MCP_STARTED) {
+      onMcpStarted?.();
       res.json({ ok: true });
       return;
     }

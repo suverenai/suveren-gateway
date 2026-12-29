@@ -524,7 +524,7 @@ export function textForCode(code: string | undefined, ctx: TextContext = {}): st
     // Recovery, decisions, Touch ID settings
     default:
       if (code && Object.prototype.hasOwnProperty.call(DRAFT_CODES, code)) return DRAFT_CODES[code];
-      // No text: no button, no message (item "no_biometry, helper_unavailable", "already_unlocked")
+      // No text: no button, no message (item "no_biometry, helper_unavailable", "already_unlocked"; and "touch_not_here")
       return T.generic;
   }
 }
@@ -555,7 +555,8 @@ export function touchScreenReason(code: string, retryAfterSeconds?: number): str
  * (no Touch ID on this computer, no helper, the vault is already open).
  */
 export function isSilentCode(code: string | undefined): boolean {
-  return code === 'no_biometry' || code === 'helper_unavailable' || code === 'already_unlocked';
+  // touch_not_here: this browser has not signed in here with the password yet (finding 1b); no prompt was shown.
+  return code === 'no_biometry' || code === 'helper_unavailable' || code === 'already_unlocked' || code === 'touch_not_here';
 }
 
 /** Hours until a request for a new identity takes effect, from epoch seconds; never below 0. */
