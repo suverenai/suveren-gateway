@@ -18,7 +18,8 @@ import { mapExecutionArgs, type MappingValue } from '@hap/core/execution-mapping
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 export type VerifiedContext =
-  | { status: 'verified'; executionContext: Record<string, string | number> }
+  /** `rebuilt`: every value the mapping gives (statics included), for a bound value the server left out. */
+  | { status: 'verified'; executionContext: Record<string, string | number>; rebuilt: Record<string, string | number> }
   | { status: 'mismatch'; field: string }
   /** No card context to rebuild from: the server's values are all there is. */
   | { status: 'unverifiable' };
@@ -40,6 +41,9 @@ export function verifyExecutionContext(
   carried: Record<string, unknown> | undefined,
   args: Record<string, unknown>,
   context: unknown,
+  /** 'refuse' (sealed card context): a contradiction is a mismatch. 'drop' (the gateway's own manifest mapping, without the
+   *  sealed clock and completed arguments): a value that does not match is left out, never shown. */
+  onDifference: 'refuse' | 'drop' = 'refuse',
 ): VerifiedContext {
   if (!isObj(context) || !isObj(context.execution_mapping)) return { status: 'unverifiable' };
   let rebuilt: Record<string, string | number>;
@@ -59,8 +63,49 @@ export function verifyExecutionContext(
     if (v === null || v === undefined) continue;
     const expected = k in rebuilt ? rebuilt[k] : k in statics ? statics[k] : undefined;
     if (expected === undefined) continue; // cannot be rebuilt here: neither shown nor checked
-    if (!same(v, expected)) return { status: 'mismatch', field: k };
+    if (!same(v, expected)) {
+      if (onDifference === 'drop') continue;
+      return { status: 'mismatch', field: k };
+    }
     out[k] = typeof expected === 'number' || typeof expected === 'string' ? expected : String(expected);
   }
-  return { status: 'verified', executionContext: out };
+  const all: Record<string, string | number> = {};
+  for (const [k, v] of Object.entries(statics)) if (typeof v === 'string' || typeof v === 'number') all[k] = v;
+  Object.assign(all, rebuilt);
+  return { status: 'verified', executionContext: out, rebuilt: all };
+}
+
+/**
+ * What the card shows and checks (A3-2): the values verified against the sealed card context; without one (a server that
+ * dropped or broke it, an older gateway, a v0.7 mandate, a row without sealed content) the values that match the gateway's
+ * OWN manifest mapping; with neither, nothing. The server's unverified values are never shown. A bound value (a field a
+ * per-transaction bound reads) the server left out is taken from the rebuilt context, so a dropped amount is still checked.
+ */
+export function shownExecutionContext(p: {
+  verified: { executionContext: Record<string, string | number>; rebuilt: Record<string, string | number> } | null;
+  carried: Record<string, unknown> | undefined;
+  args: Record<string, unknown> | null;
+  localMapping: Record<string, unknown> | undefined;
+  boundFields: string[];
+}): Record<string, string | number> {
+  let base = p.verified;
+  if (!base && p.args && p.localMapping) {
+    const r = verifyExecutionContext(p.carried, p.args, { execution_mapping: p.localMapping }, 'drop');
+    base = r.status === 'verified' ? r : null;
+  }
+  if (!base) return {};
+  const out = { ...base.executionContext };
+  for (const f of p.boundFields) if (!(f in out) && f in base.rebuilt) out[f] = base.rebuilt[f];
+  return out;
+}
+
+/** The execution-context fields a per-transaction bound of the profile reads (the values the limit checks compare). */
+export function perTransactionFields(profile: unknown): string[] {
+  const fields = isObj(profile) && isObj(profile.boundsSchema) && isObj(profile.boundsSchema.fields) ? profile.boundsSchema.fields : {};
+  const out: string[] = [];
+  for (const def of Object.values(fields)) {
+    const bt = isObj(def) && isObj(def.boundType) ? def.boundType : null;
+    if (bt && bt.kind === 'per_transaction' && typeof bt.of === 'string') out.push(bt.of);
+  }
+  return out;
 }

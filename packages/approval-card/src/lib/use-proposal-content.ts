@@ -44,6 +44,8 @@ export interface ProposalContentState {
    * (`contextUnverified` then says the server's values are all there is).
    */
   executionContext: Record<string, string | number> | null;
+  /** Every value the sealed mapping gives, with `executionContext`; null otherwise. */
+  rebuiltContext: Record<string, string | number> | null;
   contextUnverified: boolean;
 }
 
@@ -70,6 +72,7 @@ export interface OpenedArgs {
   addedLine?: AddedLine | null;
   /** The execution context verified against the opened content (A3-2); absent when there is no card context to verify against. */
   executionContext?: Record<string, string | number>;
+  rebuiltContext?: Record<string, string | number>;
   /** No card context: the server's execution context could not be verified here. */
   contextUnverified?: boolean;
 }
@@ -104,7 +107,7 @@ export async function openProposalArgs(
   if (verified.status === 'mismatch') return { args: null, mismatch: true };
   return {
     args: opened, mismatch: false, addedLine: addedLineOf(context, opened),
-    ...(verified.status === 'verified' ? { executionContext: verified.executionContext } : { contextUnverified: true }),
+    ...(verified.status === 'verified' ? { executionContext: verified.executionContext, rebuiltContext: verified.rebuilt } : { contextUnverified: true }),
   };
 }
 
@@ -239,7 +242,7 @@ export async function resolveAddedLine(
   }
 }
 
-const INITIAL: ProposalContentState = { toolArgs: null, loading: false, sealed: false, undecryptable: false, mismatch: false, addedLine: null, executionContext: null, contextUnverified: false };
+const INITIAL: ProposalContentState = { toolArgs: null, loading: false, sealed: false, undecryptable: false, mismatch: false, addedLine: null, executionContext: null, rebuiltContext: null, contextUnverified: false };
 
 /** `askForAddedLine`: ask the gateway for the added line when the sealed context has none. Only the full card shows it; lists and headlines do not ask. */
 export function useProposalContent(proposal: ProposalForContent, opts: { askForAddedLine?: boolean } = {}): ProposalContentState {
@@ -248,15 +251,15 @@ export function useProposalContent(proposal: ProposalForContent, opts: { askForA
   useEffect(() => {
     let live = true;
     if (!proposal.content) {
-      setState({ toolArgs: proposal.toolArgs ?? null, loading: false, sealed: false, undecryptable: false, mismatch: false, addedLine: null, executionContext: null, contextUnverified: true });
+      setState({ toolArgs: proposal.toolArgs ?? null, loading: false, sealed: false, undecryptable: false, mismatch: false, addedLine: null, executionContext: null, rebuiltContext: null, contextUnverified: true });
       if (proposal.toolArgs && opts.askForAddedLine) void resolveAddedLine(proposal, null).then(l => { if (live && l) setState(st => ({ ...st, addedLine: l })); });
       return () => { live = false; };
     }
-    setState({ toolArgs: null, loading: true, sealed: true, undecryptable: false, mismatch: false, addedLine: null, executionContext: null, contextUnverified: false });
+    setState({ toolArgs: null, loading: true, sealed: true, undecryptable: false, mismatch: false, addedLine: null, executionContext: null, rebuiltContext: null, contextUnverified: false });
     (async () => {
-      const { args, mismatch, addedLine, executionContext, contextUnverified } = await openProposalArgs(proposal);
+      const { args, mismatch, addedLine, executionContext, rebuiltContext, contextUnverified } = await openProposalArgs(proposal);
       if (!live) return;
-      setState({ toolArgs: args, loading: false, sealed: true, undecryptable: args === null && !mismatch, mismatch, addedLine: addedLine ?? null, executionContext: executionContext ?? null, contextUnverified: contextUnverified === true });
+      setState({ toolArgs: args, loading: false, sealed: true, undecryptable: args === null && !mismatch, mismatch, addedLine: addedLine ?? null, executionContext: executionContext ?? null, rebuiltContext: rebuiltContext ?? null, contextUnverified: contextUnverified === true });
       if (args && !addedLine && opts.askForAddedLine) {
         const l = await resolveAddedLine(proposal, null);
         if (live && l) setState(st => ({ ...st, addedLine: l }));

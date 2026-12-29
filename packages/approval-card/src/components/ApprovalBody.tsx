@@ -50,6 +50,7 @@ import { useMandateBounds } from '../lib/mandate-bounds-cache';
 import { useProposalIntent } from '../lib/use-proposal-intent';
 import { useProposalContent, missingRecipients } from '../lib/use-proposal-content';
 import { limitChecks } from '../lib/receipt-summary';
+import { shownExecutionContext, perTransactionFields } from '../lib/verified-context';
 import { checkLines } from '../lib/checks-view';
 import { ChecksLines } from './ChecksLines';
 import { summaryPreviewFrom, setProposalPreview } from '../lib/preview-store';
@@ -132,6 +133,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
   const { group, groupId, domain } = host.useSession();
 
   const profile = useProfile(proposal.profileId);
+  // The shown values are computed below, once the content is open (A3-2).
   const mandateBounds = useMandateBounds(proposal.authorizationId);
   const headline = toolHeadline(proposal.tool);
   const { integrationId } = splitTool(proposal.tool);
@@ -145,8 +147,13 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
   const readable = content.toolArgs !== null;
   // Security review A3-2: only values verified against the sealed content are shown and checked. Without a card context to
   // verify against (an older gateway, a v0.7 mandate) the server's values are all there is (a stated limit).
-  const shownContext: Record<string, string | number> = content.executionContext
-    ?? (content.contextUnverified ? proposal.executionContext : {});
+  const shownContext: Record<string, string | number> = shownExecutionContext({
+    verified: content.executionContext && content.rebuiltContext ? { executionContext: content.executionContext, rebuilt: content.rebuiltContext } : null,
+    carried: proposal.executionContext,
+    args: content.toolArgs,
+    localMapping: toolDisplay?.executionMapping as Record<string, unknown> | undefined,
+    boundFields: perTransactionFields(profile),
+  });
   const boundsEntries = Object.entries(shownContext);
   // UI spec §15.2 — "attachment from an allowed source" (computed, always
   // true once a card exists at all — see attachmentCheckEntries' doc
