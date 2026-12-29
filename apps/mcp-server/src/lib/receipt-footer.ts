@@ -126,19 +126,87 @@ export function findOwnTrailingFooter(value: string): { start: number; ticketId:
 }
 
 /**
- * A line that starts like the gateway's mark, at the start of a line:
- * optionally any whitespace or invisible format characters (NBSP, ZWSP, BOM,
- * …), then a run of any dash (-, --, ---, hyphen, figure/en/em dash,
- * horizontal bar, minus sign, small and full-width forms), then "Sent by" or
- * "Published by" and, later on that line, "AI agent" — case-insensitive. A
- * quoted line ("> -- Sent by …") does not match. Ordinary text with a dash
- * ("-- see below", "— Anna") does not either.
- *
- * The leading class excludes the line break, so one line is examined at a
- * time (no scan across a run of blank lines).
+ * Look-alike Latin letters the mark's phrase could be spelt with (Cyrillic, Greek, small
+ * capitals), folded to the Latin letter. Not a full confusables table: it covers the letters
+ * of "sent", "published", "by", "AI", "agent". Compatibility forms (full-width letters) and
+ * combining marks are folded before this map is read (foldForMark).
  */
-const MARK_LIKE_LINE_RE =
-  /^[\p{Z}\p{Cf}\t\v\f\r]*[-\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]+[\p{Z}\p{Cf}\t\v\f\r]*(?:sent|published)[\p{Z}\p{Cf}\t\v\f\r]+by\b[^\n]*?\bAI[\p{Z}\p{Cf}\t\v\f\r]+agent[^\n]*$/imu;
+const MARK_LOOKALIKE_LETTERS: Record<string, string> = {
+  // Cyrillic
+  '\u0430': 'a', '\u0410': 'a', '\u0432': 'b', '\u0412': 'b', '\u0435': 'e', '\u0415': 'e', '\u0451': 'e', '\u0401': 'e',
+  '\u0456': 'i', '\u0406': 'i', '\u04CF': 'i', '\u04C0': 'i', '\u0458': 'j', '\u043A': 'k', '\u041A': 'k', '\u043C': 'm',
+  '\u041C': 'm', '\u043D': 'h', '\u041D': 'h', '\u043E': 'o', '\u041E': 'o', '\u0440': 'p', '\u0420': 'p', '\u0441': 'c',
+  '\u0421': 'c', '\u0455': 's', '\u0405': 's', '\u0442': 't', '\u0422': 't', '\u0443': 'y', '\u0423': 'y', '\u0445': 'x',
+  '\u0425': 'x', '\u0501': 'd', '\u050C': 'g', '\u0578': 'n', '\u057C': 'n', '\u0574': 'u', '\u057D': 'u',
+  // Greek
+  '\u0391': 'a', '\u03B1': 'a', '\u0392': 'b', '\u0395': 'e', '\u03B5': 'e', '\u0397': 'h', '\u0399': 'i', '\u03B9': 'i',
+  '\u039A': 'k', '\u039C': 'm', '\u039D': 'n', '\u039F': 'o', '\u03BF': 'o', '\u03A1': 'p', '\u03C1': 'p', '\u03A4': 't',
+  '\u03C4': 't', '\u03A5': 'y', '\u03C5': 'u', '\u03A7': 'x', '\u0396': 'z',
+  // Latin small capitals and other look-alikes NFKC leaves alone
+  '\u1D00': 'a', '\u0299': 'b', '\u1D05': 'd', '\u1D07': 'e', '\u0262': 'g', '\u029C': 'h', '\u026A': 'i', '\u029F': 'l',
+  '\u0274': 'n', '\u1D18': 'p', '\uA731': 's', '\u1D1B': 't', '\u1D1C': 'u', '\u028F': 'y', '\u0131': 'i', '\u0261': 'g',
+  '\u0269': 'i',
+};
+
+/** The most of a line read for the mark's phrase: the phrase is near the start of a line. */
+const MARK_LINE_HEAD = 512;
+
+/**
+ * A copy of a line as the eye reads it, for the mark test only (the text itself is never
+ * changed): compatibility forms folded (NFKC: full-width letters, ligatures), combining marks
+ * dropped, look-alike letters folded to Latin, lower case, and every run of anything that is
+ * not a Latin letter or a digit made one space.
+ */
+function foldForMark(line: string): string {
+  const folded = line.normalize('NFKC').normalize('NFD').replace(/\p{M}+/gu, '');
+  let out = '';
+  for (const ch of folded) {
+    const c = (MARK_LOOKALIKE_LETTERS[ch] ?? ch).toLowerCase();
+    out += /[a-z0-9]/.test(c) ? c : ' ';
+  }
+  return out.replace(/ +/g, ' ').trim();
+}
+
+/**
+ * The mark's phrase on a folded line (foldForMark): after any leading non-letters (a dash of
+ * any kind, box drawing, a bullet, "~~", a number, or nothing at all), "sent by" or
+ * "published by" and, later on that line, "AI agent" ("A.I. agent", "AI-agent" fold to the
+ * same). Keyed on the phrase, not on the dash: the review found the same forged line passing
+ * with a dash outside the old dash class, with no dash, with "~~" and with a bullet.
+ */
+const MARK_PHRASE_RE = /^(?:\d+ )*(?:sent|published) by\b.*\ba ?i agent\b/;
+
+/** A quoted line (an earlier mail: ">" after only blank characters) is not the AI's mark. */
+function isQuotedLine(line: string): boolean {
+  const head = line.slice(0, MARK_LINE_HEAD).normalize('NFKC');
+  for (const ch of head) {
+    if (RENDERS_BLANK_RE.test(ch)) continue;
+    return ch === '>';
+  }
+  return false;
+}
+
+/**
+ * The first line of `value` that reads like the gateway's mark (MARK_PHRASE_RE on the folded
+ * line), or null. One line at a time, each read up to MARK_LINE_HEAD characters: linear in the
+ * text. A quoted line ("> -- Sent by ...") and a mention inside a sentence ("He wrote -- Sent
+ * by an AI agent") do not match; ordinary text with a dash ("-- see below", "\u2014 Anna",
+ * "-- Sent by courier") does not either.
+ */
+function markPhraseLine(value: string): string | null {
+  let from = 0;
+  while (from <= value.length) {
+    const nl = value.indexOf('\n', from);
+    const end = nl === -1 ? value.length : nl;
+    const line = value.slice(from, Math.min(end, from + MARK_LINE_HEAD));
+    if (/[a-z]/i.test(line) || /[^\x00-\x7f]/.test(line)) {
+      if (MARK_PHRASE_RE.test(foldForMark(line)) && !isQuotedLine(line)) return value.slice(from, end).trim();
+    }
+    if (nl === -1) break;
+    from = nl + 1;
+  }
+  return null;
+}
 
 /**
  * Remove the gateway's own trailing footer (findOwnTrailingFooter) and the
@@ -161,9 +229,7 @@ export function stripOwnTrailingFooter(value: string): string {
  * that holds the link.
  */
 export function markLikeLine(value: string): string | null {
-  const m = MARK_LIKE_LINE_RE.exec(value);
-  if (m) return m[0].trim();
-  return ticketLinkLine(value)?.line ?? null;
+  return markPhraseLine(value) ?? ticketLinkLine(value)?.line ?? null;
 }
 
 /** The AI-facing refusal for a link to a ticket page in the message text (Wording approved, 2026-12-05). */
@@ -209,13 +275,25 @@ export function addedLineText(ticketRef: string, verb: string, subject?: Subject
   return `-- ${identity}. Ticket: ${receiptUrl(ticketRef)}`;
 }
 
-/** Characters that read as blank at the end of a text: any whitespace, separators, invisible format characters. */
-const BLANK_CHAR_RE = /[\s\p{Z}\p{Cf}]/u;
+/**
+ * Characters that render blank: any whitespace, separators, invisible format and control
+ * characters, combining marks with nothing to sit on, and the letters and symbols that are
+ * drawn empty (U+2800 braille blank, the Hangul fillers U+115F, U+1160, U+3164, U+FFA0, the
+ * Khmer and Mongolian invisible vowels). The review (A4-1) hid the mark below 200 lines of
+ * U+2800, which the old whitespace-only class did not count.
+ */
+const RENDERS_BLANK_RE = /[\s\p{Z}\p{Cf}\p{Cc}\p{M}\u2800\u115F\u1160\u3164\uFFA0\u17B4\u17B5\u180E]/u;
+const COMBINING_RE = /\p{M}/u;
 
-/** End of `value` with every trailing blank character (incl. invisible ones) walked back. */
+/**
+ * End of `value` with every trailing blank-rendering character walked back, one code unit at
+ * a time (a blank-rendering character is never a surrogate pair). Combining marks that sit on
+ * the last visible character stay with it ("Cafe\u0301" keeps its accent).
+ */
 function endWithoutBlankTail(value: string): number {
   let end = value.length;
-  while (end > 0 && BLANK_CHAR_RE.test(value[end - 1])) end--;
+  while (end > 0 && RENDERS_BLANK_RE.test(value[end - 1])) end--;
+  while (end < value.length && COMBINING_RE.test(value[end])) end++;
   return end;
 }
 
@@ -227,7 +305,7 @@ export function trimMessageText(value: string): string {
 /** The most blank lines a body may end in. More is refused: the added line would sit far below the text, out of sight. */
 export const MAX_TRAILING_BLANK_LINES = 3;
 
-/** Number of blank lines at the end of `value` (a text ending "x\n\n\n" has 2). */
+/** Number of blank lines at the end of `value` (a text ending "x\n\n\n" has 2); a line of blank-rendering characters is blank. */
 export function trailingBlankLines(value: string): number {
   const tail = value.slice(endWithoutBlankTail(value));
   const breaks = (tail.match(/\n/g) ?? []).length;

@@ -32,6 +32,7 @@ import { getContextForBrief } from './context-loader';
 import { agentVisibleAuthorizations } from './agent-visibility';
 import { areaName } from './tool-proxy';
 import { CALL_TOOL } from './guidance';
+import { cleanMetadataText, cutChars, escapeSpoofedTag } from './connector-limits';
 
 export interface MandateSeen {
   id: string;
@@ -88,8 +89,23 @@ function sameTools(a: string[] | undefined, b: string[] | undefined): boolean {
 export type SinceWhen = 'chat' | 'app';
 const since = (w: SinceWhen): string => (w === 'chat' ? 'since this chat started' : 'since this app last connected');
 
+/** The most characters of a title the note repeats. */
+const MAX_TITLE_IN_NOTE = 80;
+
+/**
+ * A mandate title as one quoted token. The title is the AI's text (setup__create_mandate), signed
+ * by the person but not written by them: a quote in it must not end the quoting and a line break
+ * must not start a paragraph that reads as the gateway's own (security review A4-2). Hidden
+ * characters go, blank runs become one space, the gateway's own tag is escaped, the length is
+ * cut, and the quoting is JSON's, so an inner quote stays \".
+ */
+function quotedTitle(title: string): string {
+  const flat = cleanMetadataText(title).replace(/\s+/g, ' ').trim();
+  return JSON.stringify(cutChars(escapeSpoofedTag(flat), MAX_TITLE_IN_NOTE));
+}
+
 function quoted(mandates: MandateSeen[]): string {
-  return [...new Set(mandates.map(m => `"${m.title}"`))].join(', ');
+  return [...new Set(mandates.map(m => quotedTitle(m.title)))].join(', ');
 }
 
 /**
