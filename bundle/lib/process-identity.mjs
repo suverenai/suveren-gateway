@@ -53,13 +53,19 @@ export function isPidAlive(pid) {
   }
 }
 
-const winCache = new Map();
-/** Windows: start time and command line in one PowerShell call (each call costs about a second). */
+/**
+ * Windows: start time and command line in one PowerShell call (each call costs about a second). The start time is
+ * Get-Process's StartTime as a UTC file time (100 ns ticks): no local-time text in between, so a time-zone or DST
+ * change while the gateway runs cannot change it. Never cached: after `restart`, Windows may give the new gateway the
+ * old one's number, and a cached answer would record the old start time for it.
+ */
 function windowsInfo(pid) {
-  if (winCache.has(pid)) return winCache.get(pid);
+  const n = Number(pid);
   const script =
-    `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}"; ` +
-    `if ($p) { $p.CreationDate.ToUniversalTime().ToString('o'); [string]$p.CommandLine }`;
+    `$g = Get-Process -Id ${n} -ErrorAction SilentlyContinue; ` +
+    `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${n}"; ` +
+    `if ($g -and $g.StartTime) { [string]$g.StartTime.ToFileTimeUtc() } else { '' }; ` +
+    `if ($p) { [string]$p.CommandLine } else { '' }`;
   const res = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], {
     encoding: 'utf8', windowsHide: true, timeout: 20_000,
   });
@@ -68,9 +74,8 @@ function windowsInfo(pid) {
     const lines = res.stdout.split(/\r?\n/);
     const start = (lines[0] ?? '').trim();
     const cmd = (lines[1] ?? '').trim();
-    info = { startTime: start ? `win:${start}` : null, commandLine: cmd || null };
+    info = { startTime: /^\d+$/.test(start) ? `win:${start}` : null, commandLine: cmd || null };
   }
-  winCache.set(pid, info);
   return info;
 }
 
@@ -122,6 +127,17 @@ export function looksLikeGatewayCommand(commandLine) {
   return /(^|[\s"'\\/])server\.js(?=["'\s]|$)/.test(commandLine);
 }
 
+const kindOf = (startTime) => startTime.slice(0, startTime.indexOf(':') + 1);
+
+/** A pid as gateway.pid holds it: the whole trimmed text is a positive integer, else null (never 0 or -1: signalling
+ *  those reaches a whole process group or every process of the user). */
+export function parsePid(raw) {
+  const text = String(raw ?? '').trim();
+  if (!/^\d+$/.test(text)) return null;
+  const pid = Number(text);
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+}
+
 /**
  * 'gone' (no such process), 'ours' (the gateway, or the system cannot tell) or 'other' (definitely another program:
  * its start time differs from the recorded one, or, with no recorded time, its command line is not the gateway's).
@@ -130,7 +146,9 @@ export function judgePid(pid, recordedStartTime) {
   if (!isPidAlive(pid)) return 'gone';
   if (recordedStartTime) {
     const now = processStartTime(pid);
-    if (now) return now === recordedStartTime ? 'ours' : 'other';
+    // Only a reading of the same kind compares ("proc:", "ps:", "win:"); another kind means the system answered
+    // differently, not that another program is there, so the command line decides.
+    if (now && kindOf(now) === kindOf(recordedStartTime)) return now === recordedStartTime ? 'ours' : 'other';
   }
   const cmd = processCommandLine(pid);
   if (cmd === null) return 'ours';

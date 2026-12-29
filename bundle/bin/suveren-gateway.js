@@ -29,7 +29,7 @@ import { unsupportedNodeReason } from '../lib/node-version.mjs';
 import { readPolicy, isPolicyLocked, judgePolicyFileByAccessList, PolicyUnreadableError, policyUnreadableLine } from '../lib/policy.mjs';
 import { claimFragment, openerFragment } from '../lib/claim-fragment.mjs';
 import { openLogForAppend } from '../lib/log-file.mjs';
-import { isPidAlive, judgePid, parseStartRecord, processStartTime, startRecordText } from '../lib/process-identity.mjs';
+import { isPidAlive, judgePid, parsePid, parseStartRecord, processStartTime, startRecordText } from '../lib/process-identity.mjs';
 import { keepSettingsAfterMove, SETTINGS_FILE } from '../lib/reset-pending.mjs';
 import { resolveInstallSettings, describeSource, installSettingsLocation, validatePort, validateDataDir, writeInstallSettings } from '../lib/install-settings.mjs';
 
@@ -1665,9 +1665,7 @@ function ensureDataDir() {
 
 function readPid() {
   if (!existsSync(PID_FILE)) return null;
-  const raw = readFileSync(PID_FILE, 'utf8').trim();
-  const pid = parseInt(raw, 10);
-  return Number.isFinite(pid) ? pid : null;
+  return parsePid(readFileSync(PID_FILE, 'utf8'));
 }
 
 /** The start time recorded for `pid` at `start --detach`; null when there is none (a PID file from an older CLI). */
@@ -1893,7 +1891,7 @@ default: without one the gateway starts but cannot sign in.
 // reset keeps it in place (lib/reset-pending.mjs): it says which server this gateway uses, not whose data it holds.
 async function resetData(args) {
   const pid = readPid();
-  if (pid && isPidAlive(pid)) {
+  if (pid && judgePid(pid, readPidStartTime(pid)) === 'ours') {
     console.error(`The gateway is running (pid ${pid}). Stop it first: suveren-gateway stop`);
     process.exit(1);
   }

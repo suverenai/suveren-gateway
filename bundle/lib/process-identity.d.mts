@@ -5,3 +5,4 @@ export function processStartTime(pid: number): string | null;
 export function processCommandLine(pid: number): string | null;
 export function looksLikeGatewayCommand(commandLine: string): boolean;
 export function judgePid(pid: number, recordedStartTime: string | null): 'gone' | 'ours' | 'other';
+export function parsePid(raw: string | null | undefined): number | null;

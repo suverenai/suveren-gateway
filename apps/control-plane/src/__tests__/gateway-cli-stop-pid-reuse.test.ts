@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { processStartTime, parseStartRecord, startRecordText, looksLikeGatewayCommand } from '../../../../bundle/lib/process-identity.mjs';
+import { processStartTime, parseStartRecord, startRecordText, looksLikeGatewayCommand, parsePid, judgePid } from '../../../../bundle/lib/process-identity.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '../../../../bundle/bin/suveren-gateway.js');
@@ -145,7 +145,25 @@ describe('process identity helpers', () => {
     expect(ta).not.toBeNull();
     expect(processStartTime(a)).toBe(ta);
     expect(processStartTime(b)).not.toBe(ta);
-  }, 30_000);
+  }, 90_000);
+
+  it('a recorded start time of another kind (another way of reading it) is not proof of another program', async () => {
+    const r = root();
+    const gw = longRunning(r, 'server.js');
+    const other = longRunning(r, 'other-program.js');
+    await new Promise((res) => setTimeout(res, 300));
+    // "x:" is no kind this OS reads, so the command line decides.
+    expect(judgePid(gw, 'x:1')).toBe('ours');
+    expect(judgePid(other, 'x:1')).toBe('other');
+  }, 90_000);
+
+  it('gateway.pid must hold a positive integer: 0, -1 or text are no pid', () => {
+    expect(parsePid('4242\n')).toBe(4242);
+    expect(parsePid('-1')).toBeNull();
+    expect(parsePid('0')).toBeNull();
+    expect(parsePid('123abc')).toBeNull();
+    expect(parsePid('')).toBeNull();
+  });
 
   it('gateway.pid stays a bare number; the start-time record applies only to the pid it names', () => {
     expect(startRecordText(4242, 'proc:123456')).toBe('4242 proc:123456\n');
