@@ -32,7 +32,9 @@ import { DeviceChainStore } from '../../control-plane/src/lib/device-chain-store
 import { DevicePinStore } from '../../control-plane/src/lib/device-pin-store';
 import { MandateGrantStore } from '../../control-plane/src/lib/mandate-grant-store';
 import { pinChainStub } from './helpers/cp-pin-stub';
-import { person, headOf, addDevice, removeDevice, blob, mandatePayload, grantFor, now, MANDATE_ID, AUTHZ, type Person, type GrantRow, type GrantOpts } from './helpers/device-people';
+import { asKey } from './helpers/signed-mandate';
+import { decodeMandateBlob, encodeMandateBlob, signMandate } from '@hap/core';
+import { person, headOf, addDevice, removeDevice, blob, mandatePayload, grantFor, now, MANDATE_ID, AUTHZ, TEST_PAY_PROFILE, TEST_PAY_BOUNDS, type Person, type GrantRow, type GrantOpts } from './helpers/device-people';
 
 const open: Array<() => Promise<void>> = [];
 
@@ -57,6 +59,18 @@ class FakeAs {
   /** What `GET /api/mandates?authorization_id=` answers as `authorization_id` (a mix-up) */
   answerAuthz: string | null = null;
   revokedIds = new Set<string>();
+  /** The plain limits served with every mandate (a lying server changes them; the signed bounds_hash stays). */
+  bounds: Record<string, string | number> = { ...TEST_PAY_BOUNDS };
+  /** The server's own signing key: every blob it serves is signed with it (a gateway without a device grant checks that). */
+  readonly key = asKey();
+  private signedBlobs = new Map<string, string>();
+  private async signed(b: string): Promise<string> {
+    let out = this.signedBlobs.get(b);
+    if (out) return out;
+    try { out = encodeMandateBlob(await signMandate({ ...decodeMandateBlob(b).payload, issuer: this.key.issuer }, this.key.privateKeyRaw)); } catch { out = b; }
+    this.signedBlobs.set(b, out);
+    return out;
+  }
   private server!: Server;
   url = '';
 
@@ -82,6 +96,7 @@ class FakeAs {
     // NOTE: the real Authority Server has NO `GET /api/auth/session` (POST only, 405 otherwise); the gateway must not depend on one.
     if (req.method === 'GET' && url.pathname === '/api/auth/session') return json(405, { error: 'method not allowed' });
     if (req.method === 'GET' && (m = /^\/api\/authorizations\/([^/]+)$/.exec(url.pathname))) return this.noSummary ? json(404, { error: 'no' }) : json(200, { authorization_id: decodeURIComponent(m[1]), profile_id: 'test-pay@1', group_id: 'g1' });
+    if (req.method === 'GET' && url.pathname === '/api/as/pubkey') return json(200, { publicKey: this.key.publicKeyHex });
     if (req.method === 'GET' && url.pathname === '/api/devices/chain') {
       const did = url.searchParams.get('did') ?? '';
       if (this.failChain) return json(500, { error: 'boom' });
@@ -117,9 +132,9 @@ class FakeAs {
       const list = this.blobs.get(id);
       if (!list) return json(200, { authorization_id: id, mandates: [], complete: false });
       return json(200, {
-        authorization_id: this.answerAuthz ?? id, profile_id: 'test-pay@1', bounds: { profile: 'test-pay@1' }, scope_hash: 'sha256:s', complete: true, revoked: this.revokedIds.has(id),
+        authorization_id: this.answerAuthz ?? id, profile_id: 'test-pay@1', bounds: this.bounds, scope_hash: 'sha256:s', complete: true, revoked: this.revokedIds.has(id),
         required_domains: ['owner'], attested_domains: ['owner'], deferred_commitment_domains: ['owner'],
-        mandates: list.map(b => ({ domain: 'owner', blob: b, expires_at: now() + 3600 })),
+        mandates: await Promise.all(list.map(async b => ({ domain: 'owner', blob: await this.signed(b), expires_at: now() + 3600 }))),
       });
     }
     if (req.method === 'GET' && (m = /^\/api\/proposals\/([^/]+)$/.exec(url.pathname))) {
@@ -249,7 +264,7 @@ async function world(o: { as?: 'owner' | 'approver'; approvers?: Person[]; extra
   return w;
 }
 
-beforeEach(() => { process.env.SUVEREN_DEVICE_KEYS = 'on'; });
+beforeEach(() => { process.env.SUVEREN_DEVICE_KEYS = 'on'; registerProfile('test-pay@1', TEST_PAY_PROFILE); });
 afterEach(async () => {
   for (const c of open.splice(0).reverse()) await c();
   delete process.env.SUVEREN_DEVICE_KEYS;
@@ -385,7 +400,7 @@ describe('a grant that does not hold is not honoured', () => {
 describe('the sealed body on a computer that did not create the mandate: opened, compared with the grant, only then used', () => {
   const PROFILE = {
     id: 'test-pay@1', version: '1', description: 'test',
-    boundsSchema: { keyOrder: ['value_max'], actionTypes: ['pay'], fields: { value_max: { type: 'number', required: true } } },
+    boundsSchema: { keyOrder: ['profile'], actionTypes: ['pay'], fields: { profile: { type: 'string', required: true } } },
     scopeSchema: { keyOrder: ['currency'], fields: { currency: { type: 'string', required: true } } },
     executionContextSchema: { fields: {} }, requiredGates: [], ttl: { default: 1, max: 1 }, retention_minimum: 1,
   } as unknown as AgentProfile;
@@ -648,6 +663,20 @@ describe('the resync of stored gates (bin/http.ts)', () => {
     // an authorization the Authority Server no longer serves is an orphan (the existing rule)
     const none = await w.cache.syncAuthorization('authz_33333333-3333-3333-3333-333333333333');
     expect(resyncVerdict(w.cache, 'authz_33333333-3333-3333-3333-333333333333', !!none)).toBe('orphan');
+  });
+});
+
+describe('the limits are the owner-signed ones (recheck R4 F1)', () => {
+  it('with a verified grant, plain limits that do not hash to the granted bounds_hash: not honoured; honest again: honoured', async () => {
+    const w = await world();
+    expect((await w.cache.syncAuthorization(AUTHZ))?.bounds).toEqual(TEST_PAY_BOUNDS);
+    w.as.bounds = { ...TEST_PAY_BOUNDS, read_access: 'unlimited' };
+    expect(await w.cache.syncAuthorization(AUTHZ)).toBeNull();
+    expect(w.cache.getAllAuthorizations()).toEqual([]);
+    expect(w.cache.withheldReason(AUTHZ)?.code).toBe('bounds_mismatch');
+    w.as.bounds = { ...TEST_PAY_BOUNDS };
+    expect((await w.cache.syncAuthorization(AUTHZ))?.bounds).toEqual(TEST_PAY_BOUNDS);
+    expect(w.cache.withheldReason(AUTHZ)).toBeUndefined();
   });
 });
 

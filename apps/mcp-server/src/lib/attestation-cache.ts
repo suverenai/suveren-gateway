@@ -4,7 +4,7 @@
  * Fetches from SP on-demand and caches with TTL awareness.
  */
 
-import { decodeMandateBlob, type Subject } from '@hap/core';
+import { computeBoundsHash, decodeMandateBlob, getProfile, verifyMandateSignature, type Subject } from '@hap/core';
 import { SPClient, type SPAttestationsResult, type SPPendingItem } from './sp-client';
 import { readPairing, fingerprintOf } from './as-pairing';
 import { issuerFromPublicKeyHex } from './issuer-from-hex';
@@ -428,6 +428,40 @@ export class AttestationCache {
   }
 
   /**
+   * The Authority Server's plain limits, accepted only when they are the signed ones. The hash is computed with this gateway's own
+   * copy of the profile (its key order) and must equal the `bounds_hash` of every mandate blob used. That hash is the owner's own
+   * statement when a device grant verified it (`grantVerified`); otherwise it is trusted only with the signature of the Authority
+   * Server this gateway is paired with, checked here. A key that cannot be fetched (or does not match the pin) throws: no verdict.
+   */
+  private async signedBounds(
+    profileId: string, plain: unknown, attestations: Array<{ blob: string }>, grantVerified: boolean,
+  ): Promise<{ ok: true; bounds: Record<string, string | number>; boundsHash: string } | { ok: false; code: string; text: string }> {
+    const no = (code: string, text: string) => ({ ok: false as const, code, text });
+    if (!plain || typeof plain !== 'object' || Array.isArray(plain)) return no('bounds_missing', 'the Authority Server sent no limits for this mandate.');
+    const profile = getProfile(profileId);
+    if (!profile) return no('bounds_unverifiable', 'this gateway does not hold the profile this mandate names, so it cannot check its limits.');
+    let hash: string;
+    try { hash = computeBoundsHash(plain as Record<string, string | number>, profile); } catch { return no('bounds_mismatch', 'the limits the Authority Server sent are not the ones signed into this mandate.'); }
+    if (attestations.length === 0) return no('bounds_unverifiable', 'no signed mandate was sent with these limits.');
+    let issuer: string | undefined;
+    for (const a of attestations) {
+      let m: ReturnType<typeof decodeMandateBlob>;
+      try { m = decodeMandateBlob(a.blob); } catch { return no('bounds_unverifiable', 'the signed mandate cannot be read.'); }
+      if (m.payload.bounds_hash !== hash) return no('bounds_mismatch', 'the limits the Authority Server sent are not the ones signed into this mandate.');
+      if (!grantVerified) {
+        issuer ??= await this.getTrustedIssuer();
+        try { await verifyMandateSignature(m, { trustedIssuers: [issuer] }); } catch {
+          return no('mandate_signature_invalid', 'this mandate is not signed by the Authority Server this gateway is paired with.');
+        }
+      }
+    }
+    // Only the keys the hash covers (the profile's key order): an extra key the server adds is not signed, so it is not kept.
+    const src = plain as Record<string, string | number>;
+    const signed = Object.fromEntries((profile.boundsSchema?.keyOrder ?? []).filter(k => k in src).map(k => [k, src[k]]));
+    return { ok: true, bounds: signed, boundsHash: hash };
+  }
+
+  /**
    * Fetch attestation data from SP for a frame hash and cache it.
    */
   async syncAuthorization(authorizationId: string): Promise<CachedAuthorization | null> {
@@ -459,7 +493,6 @@ export class AttestationCache {
         'per-ceremony identity. Update the Authority Server (lockstep deploy).',
       );
     }
-    const bounds = result.bounds ?? result.frame ?? {};
 
     // WS3 defence-in-depth: learn which group this authorization belongs
     // to from the SAME per-id summary Phase 6's above-cap routing already
@@ -491,6 +524,7 @@ export class AttestationCache {
 
     // Device keys: only the blobs whose owner-signed grant verifies are used below. None: not honoured, not cached.
     let attestations = result.attestations;
+    let grantVerified = false;
     if (this.grantGate) {
       const g = await this.grantGate({ authorizationId: result.authorization_id, attestations, groupId });
       if (!g.ok) {
@@ -508,12 +542,23 @@ export class AttestationCache {
       }
       this.withheld.delete(result.authorization_id);
       if (!g.skipped) {
+        grantVerified = true;
         const granted = new Set(g.granted.map(x => x.blob));
         attestations = attestations.filter(a => granted.has(a.blob));
         // The group is what the owner SIGNED into the grant, not what the Authority Server's summary said.
         groupId = g.granted[0]?.groupId ?? groupId;
       }
     }
+
+    // The limits this gateway enforces and tells the AI are the SIGNED ones only (recheck R4 F1): the Authority Server's plain copy
+    // counts only when it hashes to the bounds_hash of every mandate used here. A mismatch is not honoured at all.
+    const checked = await this.signedBounds(result.profile_id, result.bounds ?? result.frame, attestations, grantVerified);
+    if (!checked.ok) {
+      this.authorizations.delete(result.authorization_id);
+      this.withheld.set(result.authorization_id, { code: checked.code, text: checked.text, profileId: result.profile_id });
+      return null;
+    }
+    const bounds = checked.bounds;
 
     // Read the commitment mode from the SIGNED payload (all of an authorization's
     // attestations share it). This — not the AS's unsigned deferred_commitment_domains
@@ -574,12 +619,12 @@ export class AttestationCache {
     const auth: CachedAuthorization = {
       authorizationId: result.authorization_id,
       title: typeof result.title === 'string' && result.title.trim() ? result.title.trim() : undefined,
-      boundsHash: result.bounds_hash,  // content fingerprint (undefined for pre-v0.4 records)
+      boundsHash: checked.boundsHash,  // the signed one (the server's plain bounds_hash is not used)
       contextHash: result.scope_hash,  // v0.7: wire field renamed context_hash -> scope_hash
       profileId: result.profile_id,
       path: result.profile_id,
       frame: bounds,                   // compat alias
-      bounds: result.bounds,           // v0.4 (undefined for v0.3)
+      bounds,                          // verified against the signed bounds_hash
       attestations: attestations.map(a => ({
         domain: a.domain,
         blob: a.blob,
