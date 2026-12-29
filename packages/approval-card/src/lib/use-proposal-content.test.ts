@@ -199,7 +199,7 @@ describe('plain toolArgs beside sealed content (H1: a server that shows one thin
 
   it('sealed content wins: the server\'s plain copy is never what is shown or hashed when it is the same, and never returned when it differs', async () => {
     open({ to: 'anna@example.com', amount: 10 });
-    expect(await openProposalArgs({ toolArgs: { to: 'anna@example.com', amount: 10 }, content: sealed })).toEqual({ args: { to: 'anna@example.com', amount: 10 }, mismatch: false, addedLine: null });
+    expect(await openProposalArgs({ toolArgs: { to: 'anna@example.com', amount: 10 }, content: sealed })).toEqual({ args: { to: 'anna@example.com', amount: 10 }, mismatch: false, addedLine: null, contextUnverified: true });
     // key order does not matter (the fingerprint is over the canonical form)
     expect((await openProposalArgs({ toolArgs: { amount: 10, to: 'anna@example.com' }, content: sealed })).mismatch).toBe(false);
     // the server shows "10 EUR to Anna" while the sealed content says another amount to another person
@@ -245,5 +245,25 @@ describe('resolveAddedLine: the card shows the line for every mandate version', 
     expect(await resolveAddedLine({ id: 'p' }, null, async () => { throw new Error('down'); })).toBeNull();
     expect(await resolveAddedLine({ id: 'p' }, null, async () => ({ field: '', text: 'x' }))).toBeNull();
     expect(await resolveAddedLine({}, null, async () => LINE)).toBeNull();
+  });
+});
+
+describe('security review A3-2 (re-run): the server\'s execution context against the sealed content', () => {
+  const sealedWire = { ciphertext: 'x', keys: { me: { ct: 'a', enc: 'b' } } } as never;
+  const context = { display: null, linked_record: null, gateway_version: 't', execution_mapping: { amount: 'amount' } };
+  const open = (real: object) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ plaintext: JSON.stringify(real), context }), { status: 200 })));
+
+  it('a server that carries amount 50 beside sealed 5000 gets nothing approved', async () => {
+    open({ amount: 5000 });
+    const r = await openProposalArgs({ content: sealedWire, executionContext: { amount: 50 } });
+    expect(r.args).toBeNull();
+    expect(r.mismatch).toBe(true);
+  });
+
+  it('matching values are returned verified', async () => {
+    open({ amount: 5000 });
+    const r = await openProposalArgs({ content: sealedWire, executionContext: { amount: 5000 } });
+    expect(r.executionContext).toEqual({ amount: 5000 });
+    expect(r.mismatch).toBe(false);
   });
 });

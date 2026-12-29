@@ -157,6 +157,8 @@ export interface Issued {
   request: Record<string, unknown>;
   /** The approvers' identities shown for the grant (user id, DID, identity code). */
   approvers: Array<{ userId: string; did: string; identityCode: string }>;
+  /** A new mandate in place of one from before this chain (`replaces` names it): the ceremony ends the old one after delivery. */
+  retiresReplaced?: true;
 }
 
 /** The version a change continues, as this computer holds it (plaintext); the phone checks it against that version's grant. */
@@ -180,6 +182,8 @@ export interface PhoneGive {
   members: Record<string, unknown>;
   request: Record<string, unknown>;
   approvers: Array<{ userId: string; did: string; identityCode: string }>;
+  /** As {@link Issued.retiresReplaced}. */
+  retiresReplaced?: true;
 }
 
 export interface GrantDeps {
@@ -450,12 +454,18 @@ export class MandateGrants {
     const r = await this.call('GET', `/api/mandates?authorization_id=${encodeURIComponent(authorizationId)}`, s.credential);
     const list = isObj(r.body) && Array.isArray(r.body.mandates) ? r.body.mandates : [];
     let mandateId = '';
+    let readable = 0;
     for (const m of list) {
       try {
         const p = decodeMandateBlob((m as { blob: string }).blob).payload;
-        if (p.mandate_owners?.[0]?.did === s.stored.rootDid && typeof p.mandate_id === 'string' && MANDATE_ID.test(p.mandate_id)) { mandateId = p.mandate_id; break; }
+        readable += 1;
+        // Only a 0.8 mandate can carry a device grant (the MCP server's gate refuses any other for an account with a chain).
+        if (p.version === '0.8' && p.mandate_owners?.[0]?.did === s.stored.rootDid && typeof p.mandate_id === 'string' && MANDATE_ID.test(p.mandate_id)) { mandateId = p.mandate_id; break; }
       } catch { /* not a mandate this gateway can read */ }
     }
+    // The Authority Server lists the mandate, but none of it names this person's device chain: it was given before this account had
+    // device keys (or under protocol 0.7), so no device of this chain ever granted it and there is nothing to continue (`beforeChain`).
+    if (r.status === 200 && !mandateId && readable > 0) return refuse('mandate_unknown', 'The mandate could not be found.', { beforeChain: true });
     if (r.status !== 200 || !mandateId) return refuse('mandate_unknown', 'The mandate could not be found.');
     const g = await this.call('GET', `/api/mandates/${encodeURIComponent(mandateId)}/grants`, s.credential);
     if (g.status !== 200 || !isObj(g.body) || !Array.isArray(g.body.grants)) return refuse('as_answer_invalid', 'The Authority Server answered with something unexpected.');
@@ -527,6 +537,12 @@ export class MandateGrants {
     }
   }
 
+  /** Did this person create the authorization, in this workspace, as the Authority Server records it? Any doubt: no. */
+  private async ownInWorkspace(authorizationId: string, i: IssueInput, s: Session): Promise<boolean> {
+    const r = await this.call('GET', `/api/authorizations/${encodeURIComponent(authorizationId)}`, s.credential).catch(() => null);
+    return !!r && r.status === 200 && isObj(r.body) && r.body.created_by === i.ownUserId && r.body.group_id === i.groupId;
+  }
+
   /**
    * Steps 1 to 3 of a give: who the mandate is for, the mandate it continues, the team's part, the members of the grant. Reads only.
    * `dry`: an approver outside the team's verified list is not a refusal here (the caller lists it).
@@ -545,8 +561,24 @@ export class MandateGrants {
     let prevGrant: Record<string, unknown> | undefined;
     let intentDisclosureHash = i.intentDisclosureHash;
     let subjectsDisclosed = i.subjectsDisclosed;
+    // Give again of the person's own mandate from before this chain (On hold, "given without your touch"): there is no grant to continue,
+    // so it is a NEW mandate (version 1, its own mandate id) that names the old one in `replaces`. Only for a mandate the Authority Server
+    // says this person created in this workspace (asked here, before the touch; the AS checks it again when it issues). The ceremony ends
+    // the old one once the new one is delivered.
+    let retiresReplaced = false;
+    let held: Awaited<ReturnType<MandateGrants['held']>> | null = null;
     if (i.replaces || i.renewal) {
-      const prev = await this.held(i.replaces ?? i.authorizationId, s);
+      try {
+        held = await this.held(i.replaces ?? i.authorizationId, s);
+      } catch (e) {
+        if (!(i.replaces && !i.renewal && e instanceof GrantRefusal && e.code === 'mandate_unknown' && e.extra.beforeChain === true)) throw e;
+        if (!(await this.ownInWorkspace(i.replaces, i, s))) throw new GrantRefusal('mandate_unknown', e.message);
+        retiresReplaced = true;
+        replaces = i.replaces;
+      }
+    }
+    if (held) {
+      const prev = held;
       const was = prev.grant as Record<string, unknown>;
       prevGrant = was;
       // The mandate the AS named must be the one the owner granted for THIS authorization.
@@ -605,7 +637,7 @@ export class MandateGrants {
       }
     }
 
-    return { mandateId, version, op, replaces, authorizationId, team, members, expiresAt, now, carries, notListed, listCode, listed, payload };
+    return { mandateId, version, op, replaces, retiresReplaced, authorizationId, team, members, expiresAt, now, carries, notListed, listCode, listed, payload };
   }
 
   /**
@@ -619,7 +651,7 @@ export class MandateGrants {
     if (!d.checks || !d.checkStore) return refuse('no_check_key', 'This computer has no check key, so it cannot grant a mandate.');
 
     const plan = await this.planGrant(i, s, dk, false);
-    const { mandateId, version, op, team, members, expiresAt, now, carries, replaces } = plan;
+    const { mandateId, version, op, team, members, expiresAt, now, carries, replaces, retiresReplaced } = plan;
 
     // 4. this computer's check key must be the one its chain names, BEFORE anything is asked of the person
     let checkKey;
@@ -670,7 +702,7 @@ export class MandateGrants {
 
     // 8. what the ceremony adds to its request (a renewal names `replaces` as the grant before it did: the AS checks the grant against it)
     const request = this.requestOf(i, { mandateId, version, expiresAt, team, carries, replaces });
-    return { mandateId, mandateVersion: version, expiresAt, request, approvers: team.identities };
+    return { mandateId, mandateVersion: version, expiresAt, request, approvers: team.identities, ...(retiresReplaced ? { retiresReplaced: true as const } : {}) };
   }
 
   /** What the ceremony adds to its mandate request for a planned give (step 8 of `issue`). */
@@ -727,7 +759,7 @@ export class MandateGrants {
     return {
       mandateId: plan.mandateId, mandateVersion: plan.version, expiresAt: plan.expiresAt, op: plan.op, members: plan.members,
       ...(typeof kept === 'number' && Number.isFinite(kept) ? { preparedUntil: kept } : {}),
-      request: this.requestOf(i, plan), approvers: plan.team.identities,
+      request: this.requestOf(i, plan), approvers: plan.team.identities, ...(plan.retiresReplaced ? { retiresReplaced: true as const } : {}),
     };
   }
 
@@ -759,7 +791,7 @@ export class MandateGrants {
     }
     const hash = await dk.grantHash(grant);
     try { d.grants.observe(p.mandateId, p.mandateVersion, hash, p.op); } catch { return refuse('grant_not_recorded', 'This computer could not record the grant.'); }
-    return { mandateId: p.mandateId, mandateVersion: p.mandateVersion, expiresAt: p.expiresAt, request: p.request, approvers: p.approvers };
+    return { mandateId: p.mandateId, mandateVersion: p.mandateVersion, expiresAt: p.expiresAt, request: p.request, approvers: p.approvers, ...(p.retiresReplaced ? { retiresReplaced: true as const } : {}) };
   }
 
   // ─── revoke: device-signed and final ─────────────────────────────────────

@@ -20,6 +20,7 @@
 import { Router, type Request, type Response } from 'express';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { writeFileAtomic } from '../lib/atomic-write.js';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Vault, EncryptedBlob } from '../lib/vault';
@@ -37,8 +38,11 @@ function readFile(): ApprovedIntentsFile {
     return { version: 1, entries: {} };
   }
   try {
-    return JSON.parse(readFileSync(FILE_PATH, 'utf-8')) as ApprovedIntentsFile;
-  } catch {
+    const parsed: unknown = JSON.parse(readFileSync(FILE_PATH, 'utf-8'));
+    checkDataFormat(FILE_PATH, parsed);
+    return parsed as ApprovedIntentsFile;
+  } catch (err) {
+    if (isDataFileFormatError(err)) throw err; // a newer gateway's file: refused, never started over
     return { version: 1, entries: {} };
   }
 }

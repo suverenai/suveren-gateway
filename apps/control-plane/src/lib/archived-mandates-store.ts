@@ -18,6 +18,7 @@
  */
 
 import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 
@@ -36,9 +37,11 @@ function storePath(dataDir?: string): string {
 export function readArchived(dataDir?: string): string[] {
   try {
     const raw = JSON.parse(readFileSync(storePath(dataDir), 'utf8')) as { archived?: unknown };
+    checkDataFormat(storePath(dataDir), raw);
     if (!Array.isArray(raw.archived)) return [];
     return [...new Set(raw.archived.filter(isValidMandateId))];
-  } catch {
+  } catch (err) {
+    if (isDataFileFormatError(err)) throw err; // a newer gateway's list: refused, never read as "nothing archived" and overwritten
     return [];
   }
 }
@@ -49,7 +52,7 @@ function writeArchived(ids: string[], dataDir?: string): string[] {
   mkdirSync(dirname(path), { recursive: true });
   // Write-then-rename so a crash mid-write never leaves a truncated file.
   const tmp = `${path}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ archived: next }, null, 2) + '\n', 'utf8');
+  writeFileSync(tmp, JSON.stringify({ version: 1, archived: next }, null, 2) + '\n', 'utf8');
   renameSync(tmp, path);
   return next;
 }

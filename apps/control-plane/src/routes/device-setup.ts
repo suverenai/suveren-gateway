@@ -28,6 +28,7 @@ import type { DeviceSignin } from '../lib/device-signin';
 import type { IdentityResetAlarm } from '../lib/identity-reset-alarm';
 import type { DeviceRecovery } from '../lib/device-recovery';
 import { checkAuthFrom } from '../lib/platform-checks';
+import { requestLocalAddress } from '../lib/loopback-listen';
 
 /** Placeholder messages, by code. Wording is the maintainer's (O19, O26). */
 export const DEVICE_MESSAGES: Record<string, string> = {
@@ -168,7 +169,7 @@ export function createDeviceSetupRouter(deps: DeviceSetupRouterDeps): Router {
 
   api.post('/setup/connect', run((req, res) => {
     const port = req.socket.localPort;
-    const out = setup.connectStart((req.body as { setupId?: unknown } | undefined)?.setupId, port ?? 0, sessionIdOf(req), req.socket.localAddress);
+    const out = setup.connectStart((req.body as { setupId?: unknown } | undefined)?.setupId, port ?? 0, sessionIdOf(req), requestLocalAddress(req));
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, ...out });
   }));

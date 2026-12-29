@@ -421,7 +421,7 @@ describe('a gateway without Touch ID: set-up, give, and what can never sign', ()
     expect(way.body).toEqual({ chain: true, touch: false, phone: false, password: true });
   });
 
-  it('one limiter for the unlock and the check: five wrong unlock passwords make the next signing request answer too_many_attempts', async () => {
+  it('A2-2: the check has its own limiter: wrong unlock passwords from any local program do not block an approval in an open session', async () => {
     const w = await world();
     await setUp(w);
     for (let i = 0; i < FREE_ATTEMPTS; i++) {
@@ -431,10 +431,17 @@ describe('a gateway without Touch ID: set-up, give, and what can never sign', ()
     const sign = vi.spyOn(PlatformChecks.prototype, 'sign');
     const p = await w.post('/api/mandate/prepare', REQ);
     const r = await w.post('/api/mandate/sign', { planHash: p.body.planHash, ...REQ, password: PW });
-    expect(r.status).toBe(422);
-    expect(r.body).toMatchObject({ grantCode: 'too_many_attempts', retryAfterSeconds: expect.any(Number) });
+    expect(r.body).not.toMatchObject({ grantCode: 'too_many_attempts' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(sign).toHaveBeenCalledTimes(1);
-    expect(w.mandates.rows).toHaveLength(0);
+    // ... and the check's own budget still holds: wrong check passwords lock the check, not the unlock
+    for (let i = 0; i < FREE_ATTEMPTS; i++) {
+      const p2 = await w.post('/api/mandate/prepare', REQ);
+      await w.post('/api/mandate/sign', { planHash: p2.body.planHash, ...REQ, password: `wrong ${i}` });
+    }
+    const p3 = await w.post('/api/mandate/prepare', REQ);
+    const locked = await w.post('/api/mandate/sign', { planHash: p3.body.planHash, ...REQ, password: PW });
+    expect(locked.body).toMatchObject({ grantCode: 'too_many_attempts' });
   });
 
   it('a connector-login change on this computer is confirmed with the unlock password (as before); the Touch ID route refuses', async () => {

@@ -14,17 +14,23 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, w
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
+
 const POINTER = 'current-tree.json';
 
 /** The folder whose `node_modules` is in use now. */
 export function activeTreeRoot(integrationsDir: string): string {
   try {
     const p = JSON.parse(readFileSync(join(integrationsDir, POINTER), 'utf8')) as { name?: unknown };
+    checkDataFormat(join(integrationsDir, POINTER), p);
     if (typeof p.name === 'string' && /^[A-Za-z0-9_-]{6,64}$/.test(p.name)) {
       const root = join(integrationsDir, 'trees', p.name);
       if (existsSync(join(root, 'node_modules'))) return root;
     }
-  } catch { /* no pointer, or unreadable: the folder itself */ }
+  } catch (err) {
+    if (isDataFileFormatError(err)) throw err; // a newer gateway's pointer: refused, never another tree
+    /* no pointer, or unreadable: the folder itself */
+  }
   return integrationsDir;
 }
 
@@ -39,7 +45,7 @@ export function newTree(integrationsDir: string): { name: string; root: string }
 /** Make `name` the active tree, atomically. */
 export function switchTo(integrationsDir: string, name: string): void {
   const tmp = join(integrationsDir, `${POINTER}.${process.pid}.tmp`);
-  writeFileSync(tmp, JSON.stringify({ name }));
+  writeFileSync(tmp, JSON.stringify({ version: 1, name }));
   renameSync(tmp, join(integrationsDir, POINTER));
 }
 

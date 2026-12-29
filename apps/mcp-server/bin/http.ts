@@ -15,7 +15,10 @@
  * - SUVEREN_MCP_TOKEN — when set, required to open an agent session
  */
 
+// First, before any other module: SIGUSR1 must not open this process's debugger (bundle/lib/no-debug-signal.mjs).
+import '../../../bundle/lib/no-debug-signal.mjs';
 import { policyFileNotice } from '../src/lib/policy-file-notice';
+import { checkDataDir } from '../../../bundle/lib/data-format.mjs';
 import { loadGuides, builtinGuidesDir } from '../src/lib/guides';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { internalSecret, loadInternalSecret, requireInternalSecret } from '../src/lib/internal-secret';
@@ -30,13 +33,16 @@ import { verifyGateContentHashes } from '../src/lib/gate-content';
 import type { GateContent } from '../src/lib/gate-store';
 import { IntegrationRegistry, type IntegrationConfig } from '../src/lib/integration-registry';
 import { IntegrationManager, getIntegrationsBinDir, removeOldConnectorTrees } from '../src/lib/integration-manager';
+import { isReservedCredentialName } from '../src/lib/reserved-credentials';
 import { createConnectorExportRunner, renderReportHtml, glossaryUsage, sanitizeReport, buildTicketDetails, buildExportBundle, buildExportDocument, suggestedFilename } from '../src/lib/report';
 import type { ReportSources, ReceiptArchiveReader } from '../src/lib/report';
 import { scopeReportSources, scopeReportSourcesToStoredWindow } from '../src/lib/report/window';
 import type { StoredReport } from '../src/lib/report/report-store';
 import { isSimulationMode } from '../src/lib/simulation-mode';
 import { agentAccess, bindRefusal, isLocalHost, resolveAgentToken, resolveBindHost } from '../src/lib/agent-access';
+import { holdOtherLoopback, LoopbackTaken, mainListenHost, otherLoopback } from '../src/lib/loopback-listen';
 import { readPairing } from '../src/lib/as-pairing';
+import { isGatewayOwnCredential } from '../src/lib/gateway-own-credentials';
 import { loadProfiles } from '../src/lib/profile-loader';
 import { loadManifests, getAllManifests, getManifest, getSignInGroups, isCompanyManifest } from '../src/lib/manifest-loader';
 import { loadCompanyConnectors, companyLoadResult, dropUntrustedSourceEnv } from '../src/lib/company-connectors';
@@ -81,6 +87,16 @@ try {
 // Same default every stateful module in this codebase uses (GateStore,
 // ReceiptArchive, …) — see as-config.ts's doc comment.
 const dataDir = process.env.SUVEREN_DATA_DIR ?? join(homedir(), '.suveren');
+
+// A data file saved by a newer gateway (or in a format this one does not know) stops the start, before any store opens
+// it: nothing is read as empty, overwritten or set aside (V10, bundle/lib/data-format.mjs).
+{
+  const refused = checkDataDir(dataDir, [join(process.env.SUVEREN_INTEGRATIONS_DIR ?? join(dataDir, 'integrations'), 'current-tree.json')]);
+  if (refused.length > 0) {
+    for (const r of refused) console.error(`[Suveren MCP] Refusing to start: ${r.message}`);
+    process.exit(1);
+  }
+}
 
 // Resolution order: IT policy > env SUVEREN_AS_URL > saved <dataDir>/config.json
 // > NOT SET (there is no default Authority Server). Throws (refusing to start)
@@ -238,6 +254,15 @@ function sameSecret(provided: string | undefined, expected: string): boolean {
   const a = Buffer.from(provided);
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** Does this request pass {@link internalOnly}'s checks (loopback, Host, internal secret)? Answers nothing itself. */
+function isInternalCaller(req: Request): boolean {
+  const ip = req.ip ?? req.socket.remoteAddress ?? '';
+  if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') return false;
+  if (!isLocalHost(req.headers.host)) return false;
+  const expected = internalSecret();
+  return !!expected && sameSecret(req.headers['x-internal-secret'] as string | undefined, expected);
 }
 
 function internalOnly(req: Request, res: Response, next: NextFunction): void {
@@ -438,8 +463,20 @@ app.post('/internal/service-credentials', internalOnly, (req: Request, res: Resp
     serviceId?: string;
     credentials?: Record<string, string>;
   };
-  if (!serviceId || !credentials) {
+  if (typeof serviceId !== 'string' || !serviceId || !credentials) {
     res.status(400).json({ error: 'Missing serviceId or credentials' });
+    return;
+  }
+  // A1-1: the gateway's own credentials are never held here, whoever sends them.
+  if (isGatewayOwnCredential(serviceId)) {
+    res.status(400).json({ error: `"${serviceId}" is the gateway's own credential, not a connector's` });
+    return;
+  }
+  // A5-4: any other gateway-internal slot (deviceSigningKey, ...) is not kept here either: the MCP server never needs
+  // it, and no connector may receive it (reserved-credentials.ts).
+  if (isReservedCredentialName(serviceId)) {
+    console.error(`[Suveren MCP] Not storing ${serviceId}: reserved for the gateway itself, never a connector credential`);
+    res.json({ ok: true, stored: false });
     return;
   }
   serviceCredentials.set(serviceId, credentials);
@@ -1066,22 +1103,32 @@ app.all('/mcp', guardAgent, async (req: Request, res: Response) => {
 let profilesLoaded = 0;
 
 app.get('/health', async (req: Request, res: Response) => {
-  // The UI's status read (control plane, `?check=connectors`) first asks every
-  // connector that declares a status check whether it can work, so a card
-  // shows the connector's own current words. Other callers (the bundle's
-  // readiness probe, with a 3 s timeout) never wait on a connector.
-  if (req.query.check === 'connectors') await integrationManager.refreshStatusChecks();
-  res.json({
+  // A4-5. Anyone on this computer may ask whether the server is up. The details below (which Authority Server, which
+  // connectors and their state, how many gates) only for a Host that names this machine: a web page that rebinds its own
+  // name to 127.0.0.1 gets the short answer. The credential names, and making every connector run its status check, only
+  // for the control plane (the internal secret). The connector list stays readable by local programs: the Windows
+  // installer's checks and the e2e suite read it, and it holds names and states, no secret.
+  const basic = {
     status: 'ok',
     transports: ['sse', 'streamable-http'],
-    sp: spUrlSet ?? null,
     asConfigured,
     // B1: whether the Authority Server's protocol versions are confirmed (checking | compatible | incompatible | unreachable).
     ...(asConfigured ? { asVersions: { state: state.asVersions.state } } : {}),
     profilesLoaded,
+  };
+  if (!isLocalHost(req.headers.host)) { res.json(basic); return; }
+  const internal = isInternalCaller(req);
+  // The UI's status read (control plane, `?check=connectors`) first asks every
+  // connector that declares a status check whether it can work, so a card
+  // shows the connector's own current words. Other callers (the bundle's
+  // readiness probe, with a 3 s timeout) never wait on a connector.
+  if (internal && req.query.check === 'connectors') await integrationManager.refreshStatusChecks();
+  res.json({
+    ...basic,
+    sp: spUrlSet ?? null,
     activeSessions: activeSessions.size,
     storedGates: state.gateStore.getAll().length,
-    serviceCredentials: Array.from(serviceCredentials.keys()),
+    ...(internal ? { serviceCredentials: Array.from(serviceCredentials.keys()) } : {}),
     integrations: integrationManager.getStatus(integrationRegistry.getAll()),
     // The gateway's own tool groups (built-ins) — not connectors; the mandate
     // picker offers them so a person can give a mandate for them.
@@ -1749,8 +1796,10 @@ async function startupChecks(): Promise<void> {
 }
 
 
-startupChecks().then(() => app.listen(port, bindHost, () => {
-  console.error(`[Suveren MCP] HTTP server listening on http://${bindHost}:${port}`);
+// The other loopback address first (src/lib/loopback-listen.ts, A7-1): an assistant set up with `localhost` must not
+// reach another program on [::1]. Taken by someone else: do not start.
+startupChecks().then(() => holdOtherLoopback(app, port, bindHost)).then((held) => app.listen(port, mainListenHost(bindHost), () => {
+  console.error(`[Suveren MCP] HTTP server listening on http://${bindHost}:${port}${held ? ` (also holds ${otherLoopback(bindHost)} on the same port)` : ''}`);
   console.error(`[Suveren MCP]   SSE:        http://${bindHost}:${port}/sse`);
   console.error(`[Suveren MCP]   Streamable: http://${bindHost}:${port}/mcp`);
   console.error(`[Suveren MCP]   Agent token: ${agentToken ? 'required' : 'not set (this machine only)'}`);
@@ -1912,6 +1961,7 @@ startupChecks().then(() => app.listen(port, bindHost, () => {
   // Expose the executor for the control-plane's post-resolve nudge (fire-and-forget).
   triggerCommittedExecution = () => { void executeCommittedProposals(); };
 })).catch((err) => {
-  console.error('[Suveren MCP] Start-up checks failed, so the server does not start:', err);
+  if (err instanceof LoopbackTaken) console.error(`[Suveren MCP] Refusing to start: ${err.message}`);
+  else console.error('[Suveren MCP] Start-up checks failed, so the server does not start:', err);
   process.exit(1);
 });

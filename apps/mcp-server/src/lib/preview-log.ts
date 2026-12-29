@@ -8,6 +8,7 @@
  * reason to require the vault key to read it back.
  */
 import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -63,8 +64,10 @@ export class PreviewLog {
     if (!existsSync(this.filePath)) return { version: 1, entries: [] };
     try {
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf-8')) as LogFile;
+      checkDataFormat(this.filePath, parsed);
       return { version: 1, entries: parsed.entries ?? [] };
-    } catch {
+    } catch (err) {
+      if (isDataFileFormatError(err)) throw err; // a newer gateway's file: refused, never started over
       return { version: 1, entries: [] };
     }
   }

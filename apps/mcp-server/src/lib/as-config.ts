@@ -27,6 +27,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { dirname, join } from 'node:path';
 import { readPolicy } from './policy';
 
@@ -78,6 +79,7 @@ function readAsConfigStrict(dataDir: string): AsConfig {
       `Could not parse ${path}: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
+  checkDataFormat(path, data);
   const out: AsConfig = {};
   if (typeof data.asUrl === 'string') out.asUrl = data.asUrl;
   if (typeof data.caFile === 'string') out.caFile = data.caFile;
@@ -93,13 +95,15 @@ export function readAsConfig(dataDir: string): AsConfig {
   if (!existsSync(path)) return {};
   try {
     const data = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>;
+    checkDataFormat(path, data);
     const out: AsConfig = {};
     if (typeof data.asUrl === 'string') out.asUrl = data.asUrl;
     if (typeof data.caFile === 'string') out.caFile = data.caFile;
     if (typeof data.pinTls === 'boolean') out.pinTls = data.pinTls;
     if (typeof data.pinTlsExpectedFingerprint === 'string') out.pinTlsExpectedFingerprint = data.pinTlsExpectedFingerprint;
     return out;
-  } catch {
+  } catch (err) {
+    if (isDataFileFormatError(err)) throw err; // a newer gateway's settings: refused, never read as "nothing saved"
     return {};
   }
 }
@@ -118,7 +122,7 @@ export function writeAsConfig(dataDir: string, patch: AsConfig): AsConfig {
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) others = raw as Record<string, unknown>;
   } catch { others = {}; }
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, JSON.stringify({ ...others, ...merged }, null, 2), { encoding: 'utf-8', mode: 0o600 });
+  writeFileSync(path, JSON.stringify({ version: 1, ...others, ...merged }, null, 2), { encoding: 'utf-8', mode: 0o600 });
   return merged;
 }
 

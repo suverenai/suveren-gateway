@@ -172,7 +172,8 @@ async function checkResponsiveDuringInstall() {
 
 async function integrationStatus() {
   try {
-    const res = await fetch(`${BASE}/health`, { signal: AbortSignal.timeout(HEALTH_BUDGET_MS) });
+    // The connector list is the control plane's to read (A4-5): it needs the internal secret, which bundle-smoke names.
+    const res = await fetch(`${BASE}/health`, { signal: AbortSignal.timeout(HEALTH_BUDGET_MS), headers: { 'X-Internal-Secret': SECRET } });
     if (!res.ok) return null;
     const body = await res.json();
     return body.integrations ?? null;

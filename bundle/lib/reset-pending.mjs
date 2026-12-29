@@ -27,7 +27,7 @@ export const SETTINGS_FILE = 'config.json';
 const STAY = new Set([SETTINGS_FILE, 'gateway.pid', 'gateway.pid-start', 'gateway.log', 'integrations', 'install-method.json', RESET_MARKER]);
 
 export function writeResetMarker(dataDir, now = () => new Date()) {
-  writeFileSync(join(dataDir, RESET_MARKER), JSON.stringify({ at: now().toISOString() }), { mode: 0o600 });
+  writeFileSync(join(dataDir, RESET_MARKER), JSON.stringify({ version: 1, at: now().toISOString() }), { mode: 0o600 });
 }
 
 /**

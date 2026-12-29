@@ -10,6 +10,7 @@
  */
 
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 
@@ -37,6 +38,7 @@ function settingsPath(dataDir?: string): string {
 export function readSettings(dataDir?: string): GatewaySettings {
   try {
     const raw = JSON.parse(readFileSync(settingsPath(dataDir), 'utf8')) as Record<string, unknown>;
+    checkDataFormat(settingsPath(dataDir), raw);
     return {
       desktopNotifications:
         typeof raw.desktopNotifications === 'boolean'
@@ -47,7 +49,9 @@ export function readSettings(dataDir?: string): GatewaySettings {
           ? raw.openApprovalsAutomatically
           : DEFAULT_SETTINGS.openApprovalsAutomatically,
     };
-  } catch {
+  } catch (err) {
+    // A newer gateway's file is refused (the next write would replace it with this version's two settings).
+    if (isDataFileFormatError(err)) throw err;
     // Missing, unreadable, or malformed — defaults, silently. A preferences
     // file is not worth failing a startup over.
     return { ...DEFAULT_SETTINGS };
@@ -67,6 +71,6 @@ export function writeSettings(patch: Partial<GatewaySettings>, dataDir?: string)
   };
   const path = settingsPath(dataDir);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(next, null, 2) + '\n', 'utf8');
+  writeFileSync(path, JSON.stringify({ version: 1, ...next }, null, 2) + '\n', 'utf8');
   return next;
 }

@@ -897,6 +897,44 @@ export function mandateEndedProposalText(proposalId: string, ended: MandateEnded
   return `Proposal ${proposalId} can no longer be approved: ${fact}, so it will never run. Nothing ran. A new mandate is needed; tell the person so, and do not ask them to approve this proposal again.`;
 }
 
+/**
+ * A proposal the Authority Server CLOSED because too few people who may approve it are left (APPROVAL_IMPOSSIBLE, AS 0.6.1: someone who
+ * could approve it left the team, or the approvers changed since the mandate was given). It never runs. The Authority Server's own reason
+ * is passed on as it said it; the gateway adds only the one next step. Never "was approved" (it may never have been), never "a higher limit".
+ */
+export function approvalImpossibleText(proposalId: string, reason: string | undefined): string {
+  const why = reason?.trim() ? ` The Authority Server's reason: ${reason.trim()}` : '';
+  return `Proposal ${proposalId} is CLOSED and will never run.${why} ` +
+    // DRAFT (0.59 text round): the next step for a request closed because too few people who may approve it are left. True for every
+    // message the AS sends with this code (someone left; give the mandate again; the team admin adds an approver), so it names none.
+    'Do not wait for it. Tell the person the reason above; a new request can only be approved once what it names is done.';
+}
+
+/**
+ * The AI's line for a proposal the Authority Server closed because of who may approve it, or undefined for any other refusal:
+ * APPROVAL_IMPOSSIBLE (too few left), or an approval from someone who left the team. One place for every path that reads a refusal.
+ */
+export function approvalClosedText(proposalId: string, refusal: { code?: string; message?: string } | undefined): string | undefined {
+  if (!refusal) return undefined;
+  if (refusal.code === 'APPROVAL_IMPOSSIBLE') return approvalImpossibleText(proposalId, refusal.message);
+  if (isApproverLeftRefusal(refusal.code, refusal.message)) return approverLeftText(proposalId, refusal.message ?? '');
+  return undefined;
+}
+
+/** How long the listing (no id) keeps telling a closed request: a day after it was closed, never past the time it would have waited. */
+export const CLOSED_LISTED_FOR_S = 24 * 60 * 60;
+
+/** An approval that came from someone who left the team (AS: APPROVAL_REQUIRED, "no longer in the team"). */
+export function isApproverLeftRefusal(code: string | undefined, message: string | undefined): boolean {
+  return code === 'APPROVAL_REQUIRED' && /no longer in the team/.test(message ?? '');
+}
+
+/** approved by the owner (2026-12-23): the Authority Server states the fact; this is the one next step. */
+export function approverLeftText(proposalId: string, message: string): string {
+  return `Proposal ${proposalId}: the Authority Server refused its ticket — ${message} ` +
+    'Tell the person that an approver left the team; they decide who approves it now.';
+}
+
 /** The ending of a refusal about one attachment: what the person does, and that the AI stops. */
 export function attachmentFailureStep(opts: {
   code?: string;

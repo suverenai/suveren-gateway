@@ -13,6 +13,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
 import { writeFileAtomic } from './atomic-write.js';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
@@ -67,6 +68,16 @@ export class GateStore {
     this.loadPlaintext();
   }
 
+  /** Set when the sealed file is in a format this gateway does not know (V10): every write is refused from then on. */
+  private refused: Error | null = null;
+
+  private loadRefusing(): void {
+    try { this.loadEncrypted(); } catch (err) {
+      if (isDataFileFormatError(err)) this.refused = err as Error;
+      throw err;
+    }
+  }
+
   /**
    * Set the vault key for encryption. Triggers migration from plaintext if needed.
    */
@@ -75,7 +86,7 @@ export class GateStore {
 
     // If encrypted file exists, load from it
     if (existsSync(this.encryptedFilePath)) {
-      this.loadEncrypted();
+      this.loadRefusing();
     } else if (this.entries.size > 0) {
       // Migrate existing plaintext entries to encrypted
       this.persistEncrypted();
@@ -173,8 +184,10 @@ export class GateStore {
     try {
       const raw = readFileSync(this.plaintextFilePath, 'utf-8');
       const data: GateFile = JSON.parse(raw);
+      checkDataFormat(this.plaintextFilePath, data);
       this.entries = new Map(Object.entries(data.entries));
-    } catch {
+    } catch (err) {
+      if (isDataFileFormatError(err)) throw err; // a newer gateway's file: refused, never started over
       console.error(`[GateStore] Could not parse ${this.plaintextFilePath}, starting fresh`);
       this.entries = new Map();
     }
@@ -185,18 +198,21 @@ export class GateStore {
     try {
       const raw = readFileSync(this.encryptedFilePath, 'utf-8');
       const data: EncryptedGateFile = JSON.parse(raw);
+      checkDataFormat(this.encryptedFilePath, data);
       this.entries = new Map();
       for (const [key, blob] of Object.entries(data.entries)) {
         const entry: GateEntry = JSON.parse(this.decrypt(blob));
         this.entries.set(key, entry);
       }
     } catch (err) {
+      if (isDataFileFormatError(err)) throw err;
       console.error(`[GateStore] Could not decrypt ${this.encryptedFilePath}:`, err);
       this.entries = new Map();
     }
   }
 
   private persist(): void {
+    if (this.refused) throw this.refused; // a newer gateway's file stays exactly as it is
     if (this.vaultKey) {
       this.persistEncrypted();
     } else {

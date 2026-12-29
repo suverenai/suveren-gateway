@@ -18,6 +18,7 @@
 
 import { createHash } from 'node:crypto';
 import { rekeyDirectory, sealedWith, CONTROL_PLANE_FILES, type SealedWith } from './rekey';
+import { isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 
 export interface KeyedStore { setVaultKey(key: Buffer): void }
 
@@ -33,7 +34,16 @@ export class VaultKeyControl {
   constructor(private readonly dataDir: string, private readonly stores: readonly KeyedStore[]) {}
 
   setKey(key: Buffer): void {
-    for (const s of this.stores) s.setVaultKey(key);
+    // Every store gets the key, also after one refused its file (V10: a newer gateway's file): a store left without a key
+    // would go on writing its plaintext file. The refusing store refuses every write; the first refusal is passed on.
+    let refusal: unknown = null;
+    for (const s of this.stores) {
+      try { s.setVaultKey(key); } catch (err) {
+        if (!isDataFileFormatError(err)) throw err;
+        refusal ??= err;
+      }
+    }
+    if (refusal) throw refusal;
     this.fingerprint = keyFingerprint(key);
   }
 

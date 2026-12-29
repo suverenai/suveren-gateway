@@ -8,6 +8,7 @@
 import { createHash, pbkdf2Sync, scrypt, randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync, readdirSync, renameSync, statSync, lstatSync } from 'node:fs';
 import { writeFileAtomic, sweepStaleTmp } from './atomic-write';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { homedir } from 'node:os';
 import { rekeyDirectory, CONTROL_PLANE_FILES, MAX_BLOB_DEPTH } from './rekey';
 import { dirname, join } from 'node:path';
@@ -421,6 +422,7 @@ export class Vault {
     } catch {
       return this.deviceKeys; // unreadable: refuse, but only where this feature is on
     }
+    checkDataFormat(this.vaultFilePath, parsed); // a newer gateway's vault: refused, never guessed at
     if (!parsed || typeof parsed !== 'object') return this.deviceKeys;
     return 'password' in (parsed as Record<string, unknown>);
   }
@@ -1288,6 +1290,7 @@ export class Vault {
   private readVaultFileStrict(): VaultFile {
     if (!existsSync(this.vaultFilePath)) return { version: 1, credentials: {} };
     const parsed = JSON.parse(readFileSync(this.vaultFilePath, 'utf-8')) as VaultFile;
+    checkDataFormat(this.vaultFilePath, parsed);
     if (!parsed || typeof parsed !== 'object' || typeof parsed.credentials !== 'object') throw new Error('The vault file cannot be read');
     return parsed;
   }
@@ -1370,11 +1373,14 @@ export class Vault {
     }
     try {
       const parsed = JSON.parse(readFileSync(this.vaultFilePath, 'utf-8'));
+      checkDataFormat(this.vaultFilePath, parsed);
       // Valid JSON that is not an object (null, 123, [], "x") is not a vault header.
       // scanStores() counts such a file as unreadable, so the sign-in check refuses.
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { version: 1, credentials: {} };
       return parsed;
-    } catch {
+    } catch (err) {
+      // A newer gateway's vault is refused, never read as an empty one (the next write would drop every credential).
+      if (isDataFileFormatError(err)) throw err;
       return { version: 1, credentials: {} };
     }
   }
@@ -1389,8 +1395,11 @@ export class Vault {
       return { version: 1, services: {} };
     }
     try {
-      return JSON.parse(readFileSync(this.servicesFilePath, 'utf-8'));
-    } catch {
+      const parsed: unknown = JSON.parse(readFileSync(this.servicesFilePath, 'utf-8'));
+      checkDataFormat(this.servicesFilePath, parsed);
+      return parsed as ServicesFile;
+    } catch (err) {
+      if (isDataFileFormatError(err)) throw err;
       return { version: 1, services: {} };
     }
   }

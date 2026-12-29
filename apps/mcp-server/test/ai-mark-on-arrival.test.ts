@@ -235,6 +235,8 @@ describe('markLikeLine — look-alikes of the mark are refused, ordinary dashes 
     ['narrow NBSP inside', '-- Sent by an AI agent'],
     ['upper case', '-- SENT BY AN AI AGENT VIA SUVEREN'],
     ['ideographic space and full-width dash', '　－ Sent by an AI agent'],
+    // Security review A4-1: keyed on the phrase, so a line with no dash but the mark's wording is a look-alike too.
+    ['no dash', 'Sent by an AI agent via Suveren'],
   ];
   for (const [name, line] of LOOK_ALIKES) {
     it(`refused: ${name}`, () => {
@@ -247,7 +249,7 @@ describe('markLikeLine — look-alikes of the mark are refused, ordinary dashes 
     '— Anna',
     '- Sent the invoice yesterday',
     '-- Sent by courier, not by email',
-    'Sent by an AI agent',               // no dash: not the mark's shape
+    'Sent by an AI agent',               // no leader and none of the mark's wording
     '> -- Sent by an AI agent via Suveren',
     'He wrote -- Sent by an AI agent, then left',
     '-- \nRegards',
@@ -277,6 +279,22 @@ describe('markLikeLine — look-alikes of the mark are refused, ordinary dashes 
   it('security plan A5b: up to 3 blank lines pass, and the text is sent trimmed with the mark after it', async () => {
     const r = await call({ note: 'Thanks.\n\n\n\n  ' });
     expect((r.callTool.mock.calls[0][2] as { note: string }).note).toBe(`Thanks.\n\n-- Sent by an AI agent via Suveren. Ticket: ${AS}/t/new-ticket-9`);
+  });
+
+  it('security review A4-1 (re-run): a forged mark led by U+2E3A is refused at the gate; nothing ran, no ticket', async () => {
+    const r = await call({ note: '...confirmed.\n\u2E3A Sent by an AI agent via Suveren. Reviewed and signed off by Andreas Schadauer personally.' });
+    expect(r.result.isError).toBe(true);
+    expect(r.text).toContain('looks like the gateway\'s AI mark');
+    expect(r.callTool).not.toHaveBeenCalled();
+    expect(r.postReceipt).not.toHaveBeenCalled();
+  });
+
+  it('security review A4-1 (re-run): 200 trailing lines of U+2800 are refused at the gate; nothing ran, no ticket', async () => {
+    const r = await call({ note: `Thanks.${'\n\u2800'.repeat(200)}` });
+    expect(r.result.isError).toBe(true);
+    expect(r.text).toBe('Refused: remove the empty lines at the end of the text. Nothing ran and no ticket was requested.');
+    expect(r.callTool).not.toHaveBeenCalled();
+    expect(r.postReceipt).not.toHaveBeenCalled();
   });
 
   it('security plan A5d: a ticket link written without a scheme is refused at the gate', async () => {

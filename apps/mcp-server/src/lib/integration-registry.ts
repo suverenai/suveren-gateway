@@ -5,6 +5,7 @@
  */
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { ExecutionMappingValue, ProfileToolGating, MessageGatingDeclaration } from './tool-gating-types';
@@ -443,6 +444,7 @@ export class IntegrationRegistry {
     try {
       const raw = readFileSync(this.filePath, 'utf-8');
       const data: IntegrationsFile = JSON.parse(raw);
+      checkDataFormat(this.filePath, data);
       // Migrate old format: toolGating.profile → profile
       const migrated = data.integrations.map(i => {
         if ('toolGating' in i && !('profile' in i)) {
@@ -467,7 +469,8 @@ export class IntegrationRegistry {
         return i;
       });
       this.integrations = new Map(migrated.map(i => [i.id, i]));
-    } catch {
+    } catch (err) {
+      if (isDataFileFormatError(err)) throw err; // a newer gateway's file: refused, never started over
       console.error(`[IntegrationRegistry] Could not parse ${this.filePath}, starting fresh`);
       this.integrations = new Map();
     }
