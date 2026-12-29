@@ -70,7 +70,7 @@ export function StartPage() {
       setSt({ step: 'connect', busy: true });
       const o = viaOpener ? await openStart('') : await openStart(carried);
       if (!live) return;
-      if (!o.ok) { setSt({ step: 'connect', busy: false, error: textForCode(o.code, { screen: 'connect' }) }); return; }
+      if (!o.ok) { setSt({ step: 'connect', busy: false, error: textForCode(o.code, { screen: 'connect', retryAfterSeconds: o.retryAfterSeconds }) }); return; }
       token.current = o.data.startToken;
       if (o.data.resumed) await afterResume(o.data.startToken);
       else setSt({ step: 'connect', busy: false });
@@ -84,7 +84,7 @@ export function StartPage() {
     setSt({ step: 'connect', busy: true });
     if (!token.current) {
       const o = await openStart(claim);
-      if (!o.ok) { setSt({ step: 'connect', busy: false, error: textForCode(o.code, { screen: 'connect' }) }); return; }
+      if (!o.ok) { setSt({ step: 'connect', busy: false, error: textForCode(o.code, { screen: 'connect', retryAfterSeconds: o.retryAfterSeconds }) }); return; }
       token.current = o.data.startToken;
       if (o.data.resumed) { await afterResume(o.data.startToken); return; }
     }

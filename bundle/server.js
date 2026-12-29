@@ -119,8 +119,10 @@ if (IT_POLICY_SET && (process.env.NODE_OPTIONS ?? '').trim() !== '') {
 // Where connectors, profiles and guides are read from, and whether an unshipped connector may run. Under IT policy the
 // environment does not decide these: the children never receive them (removed here) and the folders below are this
 // install's own. Without IT policy they stay the person's (development, tests, Docker). SUVEREN_INTEGRATIONS_DIR (the
-// writable install target, not a source) is not in the list: it only says where connector programs are installed, and what
-// runs from there is still compared with the shipped manifests and lock at every start.
+// writable install target, not a source) is not in the list: it only says where connector programs are installed. What
+// runs from there is compared at every start with npm's record of the installed tree against the shipped lock, not with
+// the files themselves (and with SUVEREN_OFFLINE=1 only the version is compared). Other variables that stay the person's
+// under a policy are listed in docs/managed-settings.md (security review A7-4).
 const POLICY_IGNORED_SOURCE_ENV = {
   SUVEREN_MANIFESTS_DIR: undefined,
   SUVEREN_PROFILES_DIR: undefined,
