@@ -1152,6 +1152,57 @@ export function invalidManifestExecutionMappingReason(manifest: Pick<Integration
   return null;
 }
 
+/** An executionMapping value that copies the argument itself into the ticket (`"allowed_repos"`, `{ field }`, a list of them). */
+function copiesValue(m: unknown): boolean {
+  if (typeof m === 'string') return m.length > 0;
+  if (Array.isArray(m)) return m.length > 0 && m.every(copiesValue);
+  return !!m && typeof m === 'object' && Object.keys(m).every(k => k === 'field') && typeof (m as { field?: unknown }).field === 'string';
+}
+
+/**
+ * The manifest's `proposalLinks` (inspection links on the approval card). The AI may never choose where a link on the approver's
+ * card goes (security review 2026-12, finding 5b), so each template MUST start with a fixed http(s) origin written out in the
+ * manifest, and each `{placeholder}` (path or query only) MUST name an argument some tool maps into the ticket
+ * (`executionMapping`): a bound value, checked against the mandate. The card applies the same rule per tool when it fills a
+ * link (approval-card lib/proposal-links.ts) and drops a link that breaks it; this refuses the manifest that declares one.
+ */
+export function invalidProposalLinksReason(manifest: Pick<IntegrationManifest, 'toolGating'> & { proposalLinks?: unknown }): string | null {
+  const links = manifest.proposalLinks;
+  if (links === undefined) return null;
+  if (!Array.isArray(links)) return 'proposalLinks must be a list';
+  const entries = [manifest.toolGating?.default, ...Object.values(manifest.toolGating?.overrides ?? {})];
+  const mapped = new Set<string>();
+  for (const e of entries) {
+    const m = (e as { executionMapping?: unknown } | null | undefined)?.executionMapping;
+    // Only a mapping that copies the value itself into the ticket; a transform or divisor checks a derived number.
+    if (m && typeof m === 'object') for (const [a, v] of Object.entries(m)) if (copiesValue(v)) mapped.add(a);
+  }
+  for (const [i, link] of links.entries()) {
+    const at = `proposalLinks[${i}]`;
+    const l = link as { label?: unknown; template?: unknown; description?: unknown } | null;
+    if (!l || typeof l !== 'object') return `${at} must be an object`;
+    if (typeof l.label !== 'string' || !l.label.trim()) return `${at}.label must be a non-empty string`;
+    if (l.description !== undefined && typeof l.description !== 'string') return `${at}.description must be a string`;
+    if (typeof l.template !== 'string') return `${at}.template must be a string`;
+    const m = /^https?:\/\/([^/?#]*)/i.exec(l.template);
+    if (!m || !m[1] || /[{}@\\\s]/.test(m[1])) {
+      return `${at}.template must start with a fixed http(s) origin (scheme and host written out, no placeholder before the path)`;
+    }
+    try {
+      new URL(`${l.template.slice(0, l.template.indexOf('://') + 3)}${m[1]}`);
+    } catch {
+      return `${at}.template must start with a fixed http(s) origin (its host or port does not parse)`;
+    }
+    const names: string[] = [];
+    const rest = l.template.replace(/\{(\w+)\}/g, (_x, name: string) => { names.push(name); return ''; });
+    if (/[{}]/.test(rest)) return `${at}.template has a malformed placeholder or a stray brace`;
+    for (const name of names) {
+      if (!mapped.has(name)) return `${at}.template fills "{${name}}", which no tool copies into the ticket (executionMapping)`;
+    }
+  }
+  return null;
+}
+
 /** Shared control type, exported so callers can narrow a validated entry. */
 export type ValidatedPreviewConfig = ToolPreviewConfig;
 
@@ -2230,6 +2281,10 @@ export function manifestRefusalReason(manifest: IntegrationManifest, loaded: Int
   const mappingReason = invalidManifestExecutionMappingReason(manifest);
   if (mappingReason) {
     return mappingReason;
+  }
+  const linksReason = invalidProposalLinksReason(manifest as IntegrationManifest & { proposalLinks?: unknown });
+  if (linksReason) {
+    return linksReason;
   }
   const settingArgsReason = invalidManifestSettingArgsReason(manifest);
   if (settingArgsReason) {

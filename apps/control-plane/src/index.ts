@@ -9,6 +9,7 @@
  * 7. Proxies GitHub API requests (PAT never sent to browser)
  */
 
+import { TouchBrowsers } from './lib/touch-browsers';
 import { noForeignFraming } from './lib/no-foreign-framing';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
@@ -55,6 +56,7 @@ import { RekeyRetrier } from './lib/rekey-retry';
 import { mountDeviceKeyRoutes, deviceKeysHealth } from './routes/device-keys-mount';
 import { signedProfileIdFor } from './lib/signed-profile';
 import { asProxyRequestHandler } from './lib/as-proxy-request';
+import { asProxyAllowed } from './lib/as-proxy-allowlist';
 import { legacyDecisionRefused, legacyDecisionNeedsBody } from './lib/legacy-decision-guard';
 import { PlatformHelper, locateHelper } from './lib/platform-helper';
 import { CheckKeyStore } from './lib/platform-checks';
@@ -68,6 +70,9 @@ import { getToolFacts, getToolDisplay, mcpRekeyClient, pushGateContent, pushServ
 import { createEstablish } from './lib/device-session-establish';
 import { createSignInSweep } from './lib/device-signin-sweep';
 import { createAsKeyCheck, asPinning } from './lib/device-as-trust';
+import { AsVersionsCheck, compatNotServed, COMPAT_NOT_SERVED } from '@hap/core/as-versions';
+import { SUPPORTED_VERSIONS } from '@hap/core';
+import { refuseGrantsUntilAsVersionsConfirmed, judgeProxyChange, mandateRequestRefused } from './lib/as-versions-gate';
 import { startReplacedRevokeRetry, type RetryDeps } from './lib/replaced-revoke-retry';
 import { createReplacedMandatesRouter } from './routes/replaced-mandates';
 import { backfillReadPolicyDefaults } from './lib/read-policy-defaults';
@@ -94,6 +99,7 @@ import { createBlockedSeenRouter } from './routes/blocked-seen';
 import { createTicketsSeenRouter } from './routes/tickets-seen';
 import { createReportSeenRouter } from './routes/report-seen';
 import { createInternalEventsRouter } from './routes/internal-events';
+import { createMcpRestartHandover } from './lib/mcp-restart-handover';
 import { createInternalMandateRouter } from './routes/internal-mandate';
 import { createMandateRouter } from './routes/mandate';
 import { createTeamJoinRouter } from './routes/team-join';
@@ -144,6 +150,24 @@ const SP_URL = AS_URL_SET ?? AS_NOT_CONFIGURED_URL;
 // Refuses to start (throws) when pinTls is on for a non-https AS URL — not
 // just a CLI-flag-time check, so a hand-edited config.json is caught too.
 validatePinTlsForUrl(resolvePinTls(DATA_DIR), AS_URL_SET);
+// B1 (gate G5): does the Authority Server speak a protocol version this gateway speaks? Checked at start, retried while it does
+// not answer; until it answered with a version in common, nothing that hands out authority is let through (as-versions-gate.ts).
+// The MCP server runs the same check for gated tool calls. No server set: no check (everything is refused anyway).
+const asVersions = new AsVersionsCheck({
+  fetchCompat: async () => {
+    const { res } = await fetchAsForMandate(`${SP_URL}/api/as/compat`, { signal: AbortSignal.timeout(10_000) }, asPinning(SP_URL, DATA_DIR));
+    if (res.status === 404) throw compatNotServed(404); // no endpoint: older than every version we speak (incompatible)
+    if (!res.ok) throw new Error(`GET /api/as/compat answered ${res.status}`);
+    return res.json();
+  },
+  ours: SUPPORTED_VERSIONS,
+  onChange: (state, verdict) => {
+    if (state === 'incompatible' && verdict && !verdict.compatible && verdict.answered === COMPAT_NOT_SERVED) console.error('[Control Plane] The Authority Server has no /api/as/compat (404): too old for this gateway. No change can be made until it is updated (asked again every 10 minutes).');
+    else if (state === 'incompatible') console.error(`[Control Plane] The Authority Server speaks protocol [${verdict?.supported.join(', ') ?? ''}], none of [${SUPPORTED_VERSIONS.join(', ')}]: no change can be made until one side is updated (asked again every 10 minutes).`);
+    else if (state === 'unreachable') console.error('[Control Plane] Authority Server versions not confirmed yet (no answer from /api/as/compat); retrying.');
+  },
+});
+if (AS_CONFIGURED) asVersions.start();
 // Keys IT policy has locked (see lib/policy.ts) — reported on /health and
 // /as-pairing so the UI can show "set by your IT" instead of controls that
 // would silently do nothing. readPolicy() is memoized, so this is cheap —
@@ -175,6 +199,8 @@ const bindHost = process.env.SUVEREN_BIND_HOST?.trim() || '127.0.0.1';
 const pageSessionDeps: PageSessionDeps = {
   sessions: new PageSessions(),
   listensOnLoopbackOnly: bindHost === '127.0.0.1' || bindHost === 'localhost' || bindHost === '::1',
+  // Browsers that signed in with the password; only they may ask for a touch (lib/touch-browsers.ts, finding 1b).
+  touchBrowsers: new TouchBrowsers(DATA_DIR),
 };
 vault.onLocked(() => pageSessionDeps.sessions.endAll());
 // Was the vault locked while this process ran (Logout, an ended session, ...)? The unlock page then says "the gateway is
@@ -244,6 +270,8 @@ app.use(refuseAmbiguousPath);
 app.use(requireAllowedHost);
 // No Authority Server set: only /health and the page answer; everything else is refused with `as_not_configured`.
 if (!AS_CONFIGURED) app.use(refuseWithoutAuthorityServer(UI_DIST));
+// B1: before every route — giving, approving, team list changes and device pairing wait for a confirmed common version.
+app.use(refuseGrantsUntilAsVersionsConfirmed({ check: asVersions }));
 
 // Only parse JSON on routes we handle directly — NOT on /api/* which is proxied.
 // express.json() consumes the request body stream, which prevents
@@ -277,6 +305,10 @@ function loginRateLimit(req: Request, res: Response, next: NextFunction): void {
 // logout — when the AS session ends (30-day expiry, or revoked earlier on
 // suspension/deletion/key change), not just when nobody ever logged in.
 // See lib/session-lock.ts and lib/session-expiry-scheduler.ts. ────────────
+
+// The background work after a sign-in (credentials, connectors, gate re-sync): a device sign-in, and an MCP server that
+// restarted on its own (row 34, below).
+const signInSweep = createSignInSweep(vault, { getManifests, replaceIntegration, pushServiceCredentials, startPendingIntegrations, resyncGates });
 
 // A device session's end (a bearer token) is answered by a new sign-in, never a lock: bound after the device routes exist.
 let deviceSessionEnded: () => void = () => {};
@@ -316,7 +348,7 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
       onSessionEstablished: () => sessionExpiryScheduler.reschedule(),
       // IT policy `Team`: the account's team is checked when the session is established (Connect, unlock), not only every 5 minutes.
       ...(POLICY_LOCKED_TEAM ? { managedTeam: { teamId: POLICY_LOCKED_TEAM, activeTeam: (credential: string) => activeTeamId(SP_URL, credential, asPinning(SP_URL, DATA_DIR)), lock: lockManagedWrongTeam } } : {}),
-      sweep: createSignInSweep(vault, { getManifests, replaceIntegration, pushServiceCredentials, startPendingIntegrations, resyncGates }),
+      sweep: signInSweep,
     }),
     onTlsMismatch: lockAsTlsMismatch,
     // While the vault stays open the gateway signs in again by itself: the AI is told it is reconnecting, never to unlock.
@@ -595,7 +627,10 @@ app.get('/events', requireAuthQueryOrHeader(vault, pageSessionDeps), closeStream
 // Sibling-process events (MCP server → control plane). Authenticated by the
 // shared internal secret, NOT by a user session: the MCP server has none.
 // Carries an event type and nothing else.
-app.use('/internal', jsonParser, createInternalEventsRouter(() => internalSecret, lockExpiredSession, lockAsKeyMismatch, lockAsTlsMismatch));
+// Row 34: the MCP server restarted on its own while this process stayed open; it gets the session and the vault key again.
+const handOverToRestartedMcp = createMcpRestartHandover({ vault, configure: configureMcp, sweep: signInSweep, undo: () => unconfigureSession(discardReason(vault)) });
+app.use('/internal', jsonParser, createInternalEventsRouter(() => internalSecret, lockExpiredSession, lockAsKeyMismatch, lockAsTlsMismatch,
+  () => { void handOverToRestartedMcp().catch(err => console.error('[Control Plane] Handing over to the restarted MCP server failed:', err instanceof Error ? err.message : err)); }));
 
 // The gateway creating a mandate for the signed-in person after a person
 // approved the AI's proposal (simulation setup S8) — the sign page's steps, run
@@ -603,6 +638,10 @@ app.use('/internal', jsonParser, createInternalEventsRouter(() => internalSecret
 const mandateCeremonyDeps = (): Omit<CeremonyDeps, 'newAuthorizationId'> => ({
   user: vault.getSessionUser(),
   as: async (method, path, body) => {
+    // B1: the one place a mandate is requested at the Authority Server, also for the callers no route gate sees (a give finished
+    // from the phone in the background, or by the give page's GET). Thrown like a server that does not answer: a give waiting on the
+    // phone stays waiting (RetryLater) and is requested once the versions are confirmed.
+    if (mandateRequestRefused(method, path, asVersions.state)) throw new Error(`as_versions_${asVersions.state}: no mandate is requested until the Authority Server's protocol versions are confirmed`);
     const cookie = vault.getSpCookie();
     if (!cookie) return { status: 401, body: { error: 'not signed in' } };
     const pin = readPairing(DATA_DIR);
@@ -1355,22 +1394,30 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   if (!isApiPath(req.path)) { next(); return; }
   // The session check comes first: an unauthenticated request is answered 401 and learns nothing about a chain.
   authGuard(req, res, () => {
-    // B3: with a device chain, approvals are made on /device-decision (a device check); the plain approve route is closed here,
-    // and so is a resolve that is not an explicit reject (its body is read for that, then handed on to the proxy as it was).
-    const chain = chainNow();
-    const refuse = (): void => { res.status(409).json({ error: 'device_decision_required', code: 'device_decision_required', message: 'Approvals on this computer need the device check.' }); };
-    // Judged on both spellings of the path (the proxy and Express read it differently); an approve is refused on either.
-    const needsBody = legacyDecisionNeedsBody(req.method, req.originalUrl, chain) || legacyDecisionNeedsBody(req.method, req.path, chain);
-    if (!needsBody && (legacyDecisionRefused(req.method, req.originalUrl, chain) || legacyDecisionRefused(req.method, req.path, chain))) { refuse(); return; }
-    if (needsBody) {
-      express.json({ limit: '1mb' })(req, res, (err?: unknown) => {
-        if (err || legacyDecisionRefused(req.method, req.originalUrl, chain, req.body) || legacyDecisionRefused(req.method, req.path, chain, req.body)) { refuse(); return; }
-        (req as Request & { bodyParsedForProxy?: boolean }).bodyParsedForProxy = true;
-        void asProxy(req, res, next);
-      });
+    // Only the Authority Server routes the page itself uses are forwarded with the person's session (lib/as-proxy-allowlist.ts);
+    // any other /api path is answered here and never reaches the Authority Server (security review 2026-12, finding 1a').
+    if (!asProxyAllowed(req.method, req.originalUrl ?? req.url)) {
+      res.status(404).json({ error: 'not_found', code: 'not_proxied' });
       return;
     }
-    void asProxy(req, res, next);
+    judgeProxyChange({ check: asVersions }, req, res, () => {
+      // B3: with a device chain, approvals are made on /device-decision (a device check); the plain approve route is closed here,
+      // and so is a resolve that is not an explicit reject (its body is read for that, then handed on to the proxy as it was).
+      const chain = chainNow();
+      const refuse = (): void => { res.status(409).json({ error: 'device_decision_required', code: 'device_decision_required', message: 'Approvals on this computer need the device check.' }); };
+      // Judged on both spellings of the path (the proxy and Express read it differently); an approve is refused on either.
+      const needsBody = legacyDecisionNeedsBody(req.method, req.originalUrl, chain) || legacyDecisionNeedsBody(req.method, req.path, chain);
+      if (!needsBody && (legacyDecisionRefused(req.method, req.originalUrl, chain) || legacyDecisionRefused(req.method, req.path, chain))) { refuse(); return; }
+      if (needsBody) {
+        express.json({ limit: '1mb' })(req, res, (err?: unknown) => {
+          if (err || legacyDecisionRefused(req.method, req.originalUrl, chain, req.body) || legacyDecisionRefused(req.method, req.path, chain, req.body)) { refuse(); return; }
+          (req as Request & { bodyParsedForProxy?: boolean }).bodyParsedForProxy = true;
+          void asProxy(req, res, next);
+        });
+        return;
+      }
+      void asProxy(req, res, next);
+    });
   });
 });
 
@@ -1460,6 +1507,9 @@ app.get('/health', async (req: Request, res: Response) => {
     // null when no Authority Server is set; `asConfigured` says the same for a page that checks it first.
     spUrl: AS_URL_SET ?? null,
     asConfigured: AS_CONFIGURED,
+    // B1: whether the Authority Server's protocol versions are confirmed (checking | compatible | incompatible | unreachable).
+    // Absent when no server is set. Additive: older pages ignore it.
+    ...(AS_CONFIGURED ? { asVersions: { state: asVersions.state } } : {}),
     // Purely local — the Authority Server never learns this. UI reads it to
     // show a gateway-wide banner ("real systems are blocked").
     simulation: isSimulationMode(),

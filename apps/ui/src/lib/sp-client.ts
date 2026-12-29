@@ -852,68 +852,6 @@ class SPClient {
     return res.json();
   }
 
-  async attest(body: {
-    /** Per-ceremony identity, minted by the caller at ceremony start. */
-    authorization_id: string;
-    /** Renew an existing grant: same id, same content, extended expiry. */
-    renew?: boolean;
-    /** Edit lineage: the authorization_id this ceremony supersedes (provenance only). */
-    replaces?: string;
-    profile_id: string;
-    /** v0.7 — the content address of the AS's own provisioned bytes for
-     *  this profile_id (protocol.md -> Profile hash); required. */
-    profile_hash: string;
-    /** Version negotiation (protocol.md -> Version negotiation); required.
-     *  Send {@link SUPPORTED_PROTOCOL_VERSIONS}. A gateway/UI speaking only an
-     *  older version gets VERSION_UNSUPPORTED, "grant this mandate again". */
-    supported_versions: string[];
-    // v0.4
-    bounds?: Record<string, string | number>;
-    bounds_hash?: string;
-    /** v0.7 (was `context_hash`). */
-    scope_hash?: string;
-    // common
-    domain: string;
-    did: string;
-    /** v0.7 — exactly one entry today (no owner cosigning from this UI
-     *  yet); the AS falls back to `{ did }` alone when omitted, but this
-     *  states it explicitly rather than relying on that default. */
-    mandate_owners?: Array<{ did: string }>;
-    gate_content_hashes: Record<string, string>;
-    execution_context_hash: string;
-    group_id: string;
-    ttl?: number;
-    commitment_mode: 'automatic' | 'review' | 'review_above_cap';
-    title?: string;
-    // Phase 5 — E2EE intent (all optional; if any present, all three required)
-    intent_ciphertext?: string;
-    encrypted_keys?: Record<string, { ct: string; enc: string }>;
-    approvers_frozen?: string[];
-    // v0.5 — intent disclosure cross-check (defense-in-depth; AS recomputes and rejects mismatch)
-    intent_disclosure_hash?: string;
-    // v0.6 — Identity Assurance: disclose the owner's verified name on this
-    // authority's actions. The AS stamps a signed `subjects` block only when this
-    // is true AND the account is `high`-verified; the name then shows in the footer.
-    disclose_identity?: boolean;
-  }): Promise<AttestResponse> {
-    const res = await this.fetch('/api/as/mandate', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: 'Unknown error' }));
-      throw new Error(asErrorMessage(err, `Signing failed: ${res.status}`));
-    }
-    return res.json();
-  }
-
-  async getPending(domain: string): Promise<PendingItem[]> {
-    const res = await this.fetch(`/api/mandates/pending?domain=${encodeURIComponent(domain)}`);
-    if (!res.ok) throw new Error(`Failed to fetch pending: ${res.status}`);
-    const data = await res.json();
-    return data.pending ?? data;
-  }
-
   async getMyAttestations(status?: string): Promise<PendingItem[]> {
     const qs = status ? `?status=${encodeURIComponent(status)}` : '';
     const res = await this.fetch(`/api/mandates/mine${qs}`);
@@ -1357,17 +1295,6 @@ class SPClient {
     }
   }
 
-  async inviteToGroup(groupId: string): Promise<{ inviteCode?: string; code?: string }> {
-    const res = await this.fetch(`/api/groups/${encodeURIComponent(groupId)}/invite`, {
-      method: 'POST',
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: 'Unknown error' }));
-      throw new Error(asErrorMessage(err, `Invite failed: ${res.status}`));
-    }
-    return res.json();
-  }
-
   /**
    * The caller's active team group + membership (null for personal-only
    * users) PLUS their own pending join request, if any (work-plan "Added
@@ -1401,25 +1328,6 @@ class SPClient {
     if (!res.ok) return [];
     const data = await res.json();
     return data.users ?? [];
-  }
-
-  async setPubkey(pubkey: string): Promise<void> {
-    const res = await this.fetch('/api/users/me/pubkey', {
-      method: 'PUT',
-      body: JSON.stringify({ pubkey }),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: 'Failed to set pubkey' }));
-      throw new Error(asErrorMessage(err, `setPubkey failed: ${res.status}`));
-    }
-  }
-
-  async getPubkey(userId: string): Promise<string | null> {
-    const res = await this.fetch(`/api/users/${encodeURIComponent(userId)}/pubkey`);
-    if (res.status === 404) return null;
-    if (!res.ok) return null;
-    const data = await res.json();
-    return data.pubkey ?? null;
   }
 
   async leaveTeam(groupId: string): Promise<void> {
@@ -1777,24 +1685,6 @@ class SPClient {
   }
 
   /**
-   * Set (or replace) profile-level caps + approvers. Admin-only on the SP side.
-   * Endpoint: PUT /api/groups/:id/profile-config/:profileId
-   */
-  async setTeamProfileConfig(groupId: string, profileId: string, config: ProfileConfig): Promise<void> {
-    const res = await this.fetch(
-      `/api/groups/${encodeURIComponent(groupId)}/profile-config/${encodeURIComponent(profileId)}`,
-      {
-        method: 'PUT',
-        body: JSON.stringify(config),
-      },
-    );
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: 'Failed to set profile config' }));
-      throw new Error(asErrorMessage(err, `setTeamProfileConfig failed: ${res.status}`));
-    }
-  }
-
-  /**
    * Encrypt an intent for a set of recipients via the control-plane.
    * Calls POST /api/encrypt-intent (does not touch the SP; handled by CP).
    */
@@ -1838,21 +1728,6 @@ class SPClient {
     );
     if (!res.ok) return [];
     return parseApproverPubkeys(await res.json());
-  }
-
-  /**
-   * Delete the profile config for a team profile. Admin-only on the SP side.
-   * Endpoint: DELETE /api/groups/:id/profile-config/:profileId
-   */
-  async deleteTeamProfileConfig(groupId: string, profileId: string): Promise<void> {
-    const res = await this.fetch(
-      `/api/groups/${encodeURIComponent(groupId)}/profile-config/${encodeURIComponent(profileId)}`,
-      { method: 'DELETE' },
-    );
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: 'Failed to delete profile config' }));
-      throw new Error(asErrorMessage(err, `deleteTeamProfileConfig failed: ${res.status}`));
-    }
   }
 
   // ─── Identity disclosure (standing choice) ──────────────────────────────

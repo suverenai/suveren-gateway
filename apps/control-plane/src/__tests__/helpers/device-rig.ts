@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Vault } from '../../lib/vault';
 import { PageSessions, SESSION_COOKIE, SESSION_HEADER } from '../../lib/page-session';
+import { TouchBrowsers, TOUCH_BROWSER_HEADER, touchCookieName } from '../../lib/touch-browsers';
 import { UnlockLimiter } from '../../lib/unlock-limiter';
 import { ChangeConfirmations } from '../../lib/change-confirmation';
 import { requireAuth, type PageSessionDeps } from '../../middleware/auth';
@@ -72,10 +73,32 @@ export function call(
 
 export const sessionHeaders = (s: { token: string; cookie: string }): Record<string, string> => ({ cookie: `${SESSION_COOKIE}=${s.cookie}`, [SESSION_HEADER]: s.token });
 
-export function sessionOf(r: Reply): { token: string; cookie: string } {
-  const setCookie = String(r.headers['set-cookie']?.[0] ?? '');
+/** What a browser keeps after a password sign-in so that a touch may open the page there (lib/touch-browsers.ts). */
+export interface TouchBrowser { cookie: string; key: string }
+
+/** The headers a browser holding `b` sends to the gateway on `port` (its cookie is named by the port). */
+export const browserHeaders = (b: TouchBrowser | undefined, port: number): Record<string, string> =>
+  b ? { cookie: `${touchCookieName(port)}=${b.cookie}`, [TOUCH_BROWSER_HEADER]: b.key } : {};
+
+/** `headers` (a page session's, say) plus a browser's touch secrets: the two cookies in one Cookie header. */
+export function withBrowser(headers: Record<string, string>, b: TouchBrowser | undefined, port: number): Record<string, string> {
+  const t = browserHeaders(b, port);
+  if (!t.cookie) return headers;
+  return { ...headers, ...t, cookie: headers.cookie ? `${headers.cookie}; ${t.cookie}` : t.cookie };
+}
+
+/** The browser secrets an answer handed over (a password sign-in, the password at turning Touch ID on), if any. */
+export function touchBrowserOf(r: Reply): TouchBrowser | undefined {
+  const key = r.body.touchBrowserKey;
+  const cookie = (r.headers['set-cookie'] ?? []).map(String).map(c => c.match(/^suveren_touch_\d+=([^;]+)/)?.[1]).find(Boolean);
+  return typeof key === 'string' && cookie ? { cookie, key } : undefined;
+}
+
+export function sessionOf(r: Reply): { token: string; cookie: string; touch?: TouchBrowser } {
+  const setCookie = (r.headers['set-cookie'] ?? []).map(String).find(c => c.startsWith(`${SESSION_COOKIE}=`)) ?? '';
   const cookie = setCookie.match(new RegExp(`${SESSION_COOKIE}=([^;]+)`))?.[1] ?? '';
-  return { token: String(r.body.sessionToken ?? ''), cookie };
+  const touch = touchBrowserOf(r);
+  return { token: String(r.body.sessionToken ?? ''), cookie, ...(touch ? { touch } : {}) };
 }
 
 export interface FakeTimers {
@@ -138,7 +161,7 @@ export interface GatewayRig {
   resynced: { count: number };
   ceremony: (() => Omit<CeremonyDeps, 'newAuthorizationId'>) | undefined;
   /** Unlock with the password and return the page session. */
-  unlock: () => Promise<{ token: string; cookie: string }>;
+  unlock: (browser?: TouchBrowser) => Promise<{ token: string; cookie: string; touch?: TouchBrowser }>;
   close: () => Promise<void>;
 }
 
@@ -177,7 +200,8 @@ export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
   const vault = new Vault(dir, { ...FAST, deviceKeys: enabled });
   if (o.fresh !== false && !existsSync(join(dir, 'vault.enc.json'))) await vault.createWithPassword(PW, 'u1');
   const sessions = new PageSessions();
-  const deps: PageSessionDeps = { sessions, listensOnLoopbackOnly: true };
+  // As index.ts wires it: the browsers that signed in with the password are kept in the data folder.
+  const deps: PageSessionDeps = { sessions, listensOnLoopbackOnly: true, touchBrowsers: new TouchBrowsers(dir) };
   vault.onLocked(() => sessions.endAll());
   const configured: GatewayRig['configured'] = [];
   const sweeps = { count: 0 };
@@ -262,8 +286,8 @@ export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
     settled: () => rewrap?.settled() ?? Promise.resolve(), confirmations, checkStore, grants, delivered, resynced,
     /** The ceremony's deps as the routers get them (undefined without `mandate`): what index.ts's background completion runs with. */
     ceremony,
-    unlock: async () => {
-      const r = await call(port, 'POST', '/auth/unlock', { body: { password: PW }, connectTo: o.listenHost });
+    unlock: async (browser?: TouchBrowser) => {
+      const r = await call(port, 'POST', '/auth/unlock', { body: { password: PW }, connectTo: o.listenHost, headers: browserHeaders(browser, port) });
       if (r.status !== 200) throw new Error(`unlock failed: ${r.status} ${r.text}`);
       return sessionOf(r);
     },

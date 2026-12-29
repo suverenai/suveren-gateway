@@ -16,6 +16,7 @@ import { fakeClient } from './lib/device-test-kit';
 vi.mock('./components/TopNav', () => ({ TopNav: () => <nav data-stub="top-nav" /> }));
 vi.mock('./components/UpdateBanner', () => ({ UpdateBanner: () => null }));
 vi.mock('./components/SimulationBanner', () => ({ SimulationBanner: () => null }));
+vi.mock('./components/AsVersionsBanner', () => ({ AsVersionsBanner: () => null }));
 vi.mock('./hooks/useUpdateCheck', () => ({ useUpdateCheck: () => ({ serverRestarted: false, updateAvailable: false, installMethod: 'dev', version: '', latestVersion: null, startFastPolling: () => {}, dismiss: () => {} }) }));
 
 // The other pages are not under test here and are heavy to load: the routes only need them to exist.

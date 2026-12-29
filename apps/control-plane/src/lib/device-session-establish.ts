@@ -13,7 +13,9 @@
  *   - the MCP server gets the token and the vault key it can read its stores with,
  *   - in the background: connector replacements, credentials, pending connectors,
  *     gate re-sync (as after a login).
- * A renewal only swaps the token, here and in the MCP server.
+ * A renewal swaps the token, here and in the MCP server, and hands the MCP server the vault key again (when no move to a
+ * fresh key is unfinished): an MCP server that restarted on its own lost the key it held, and without it every store it
+ * reads answers "Vault locked" while the page shows the gateway open (row 34). Giving it the same key again changes nothing.
  *
  * A gateway locked to one team by IT policy (`Team`) checks, before anything is stored, that this account's active
  * team is that one: the same strict check as the account-key sign-in (routes/auth.ts). A wrong team locks the gateway
@@ -81,10 +83,17 @@ export function createEstablish(d: EstablishDeps): (s: DeviceSession, first: boo
     if (!first) {
       // The MCP server gets the new token first; the vault keeps the one it holds until that worked, so a failed
       // renewal never leaves a token in the vault that the caller then ends. Retried on a closed connection.
-      const handed = await handOffToMcp(d.configure, credential, undefined, { delaysMs: d.handoffDelaysMs });
+      // The key goes along unless a move to a fresh key is unfinished: then which key fits its stores is the move's to decide.
+      const keyHex = vault.hasPendingRekey() ? undefined : vault.getVaultKeyHex();
+      const handed = await handOffToMcp(d.configure, credential, keyHex, { delaysMs: d.handoffDelaysMs });
       if (!handed.ok) {
         log(`[Control Plane] Could not give the renewed session to the MCP server: ${handed.error instanceof Error ? handed.error.message : 'error'}`);
         throw new Error('mcp_handoff_failed');
+      }
+      // A move to a fresh key that finished while this was on its way: the MCP server must hold the new key, not the one sent.
+      if (keyHex && vault.isUnlocked() && !vault.hasPendingRekey() && vault.getVaultKeyHex() !== keyHex) {
+        const again = await handOffToMcp(d.configure, credential, vault.getVaultKeyHex(), { delaysMs: d.handoffDelaysMs });
+        if (!again.ok) throw new Error('mcp_handoff_failed');
       }
       vault.setSpCookie(credential);
       // The token's end must never lock the vault: it only means "sign in again" (lib/device-signin.ts).

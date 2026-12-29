@@ -1123,7 +1123,7 @@ function targetChanges(
   const same: string[] = [];
   const versionArg = section.versionArg ?? section.version?.field;
   for (const [key, value] of Object.entries(toolArgs)) {
-    if (key === section.attach || key === versionArg || HIDDEN_ARG_KEYS.has(key) || key.startsWith('_') || isHidden(hints, key)) continue;
+    if (key === section.attach || key === versionArg || HIDDEN_ARG_KEYS.has(key) || isHidden(hints, key)) continue;
     if (!(key in record) || !isLineValue(value) || !isLineValue(record[key])) continue;
     // 5 and "5" are the same to a person; null and "" both empty.
     const equal = Array.isArray(value) || Array.isArray(record[key])

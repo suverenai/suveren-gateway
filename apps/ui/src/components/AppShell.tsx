@@ -11,6 +11,7 @@ import { DockBadgePrompt } from './DockBadgePrompt';
 import { ApprovalQueueProvider } from '../contexts/ApprovalQueueContext';
 import { ApprovalPanelHost } from './ApprovalPanelHost';
 import { ConnectionNotice } from './ConnectionNotice';
+import { AsVersionsBanner } from './AsVersionsBanner';
 
 import { IdentityResetBanner } from './device/IdentityResetBanner';
 import { FlowWaitingBanner } from './device/FlowWaitingBanner';
@@ -30,6 +31,7 @@ export function AppShell() {
         <MobileMenu open={mobileMenuOpen} onClose={() => setMobileMenuOpen(false)} />
         <div className="main-content">
           <div className="page-inner">
+            <AsVersionsBanner />
             <IdentityResetBanner />
             <FlowWaitingBanner />
             <DockBadgePrompt />

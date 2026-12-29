@@ -1239,6 +1239,13 @@ export class IntegrationManager {
         ...(gating?.internal || tool.name === statusTool ? { internal: true } : {}),
         gating,
       };
+    }).filter(tool => {
+      // Now that the gating is known: a tool that acts and offers an argument name the gateway does not accept for one
+      // is left out too (connector-limits.ts `refuseTool`, security review 2026-12, 5a). The AI never calls an internal tool.
+      if (tool.internal) return true;
+      const why = refuseTool(tool);
+      if (why) console.error(`[IntegrationManager] Not offering ${config.id} tool: ${why}`);
+      return !why;
     });
 
     console.error(`[IntegrationManager] Discovered ${tools.length} tools from ${config.id}`);
