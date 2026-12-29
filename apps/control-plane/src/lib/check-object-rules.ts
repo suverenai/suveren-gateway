@@ -76,11 +76,19 @@ export function checkReasonFor(bytes: Uint8Array, focus?: string, previous?: Uin
     // Team approval S1, approved 2026-12-23: names nobody; the team's name is not in the signed object.
     text = 'start the member list of your team';
   } else if (o.typ === 'suveren-mandate-grant' && GRANT_FIXED.every(k => k in o) && typeof o.profile_id === 'string' && o.profile_id && (o.op === 'grant' || o.op === 'change')) {
-    text = `${o.op === 'grant' ? 'grant' : 'change'} the mandate for ${quoted(o.profile_id)}`;
+    text = `${o.op === 'grant' ? 'grant' : 'change'} the mandate for ${quoted(grantAreaName(o.profile_id))}`;
   } else {
     return no('object is of a kind that has no check text.');
   }
   return finish(text);
+}
+
+/** The area a profile id names, as the page says it (text round 2026-12-31, item 78; the helpers' `areaName`). A name that is not plain keeps the whole id. */
+export function grantAreaName(profileId: string): string {
+  const seg = profileId.slice(profileId.lastIndexOf('/') + 1);
+  const raw = seg.includes('@') ? seg.slice(0, seg.indexOf('@')) : seg;
+  const area = raw.charAt(0).toUpperCase() + raw.slice(1);
+  return APPROVE_NAME.test(area) ? area : profileId;
 }
 
 function finish(text: string): string {

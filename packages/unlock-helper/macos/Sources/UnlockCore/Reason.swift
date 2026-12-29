@@ -65,8 +65,18 @@ public enum ReasonText {
     /// Approved 2026-12-23 (team approval S1): version 1 of a member list, the admin alone. Names no member: nobody is added.
     public static let startList = "start the member list of your team"
     public static func addMember(_ name: String, _ code: String) -> String { "add \(quoted(name)) to your team (code \(code))" }
-    public static func grantMandate(_ profile: String) -> String { "grant the mandate for \(quoted(profile))" }
-    public static func changeMandate(_ profile: String) -> String { "change the mandate for \(quoted(profile))" }
+    public static func grantMandate(_ profile: String) -> String { "grant the mandate for \(quoted(areaName(profile)))" }
+    public static func changeMandate(_ profile: String) -> String { "change the mandate for \(quoted(areaName(profile)))" }
+    /// The area a profile id names, as the gateway page says it (text round 2026-12-31, item 78): the name before `@version` in the
+    /// id's last path segment, first letter upper case ("…/hap-profiles/sales@0.4" -> "Sales"; the gateway's `nameFromId` and the
+    /// approval prompt's `approveLabel` use the same rule). Built from the signed object only. An id whose name is not plain keeps the
+    /// whole id, quoted as before.
+    static func areaName(_ profileId: String) -> String {
+        let seg = profileId.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? profileId
+        let raw = seg.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? seg
+        let area = raw.prefix(1).uppercased() + raw.dropFirst()
+        return isPlainName(area) ? area : profileId
+    }
 
     static let changeRequestMembers: Set<String> = ["request_id", "kind", "name", "change_hash", "gateway_key_id", "expires_at"]
     static let unlockSwitchMembers: Set<String> = ["typ", "v", "action", "nonce", "issued_at"]

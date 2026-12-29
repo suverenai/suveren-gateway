@@ -161,8 +161,8 @@ from the object (at most 64 characters, so the whole text stays within 120):
 | chain entry `set` with a check key | `give a device a check key` |
 | chain entry `set` removing the check key | `remove the check key of a device` |
 | chain entry `rotate-root` | `replace the recovery code` |
-| mandate grant, `op` `grant` (typ `suveren-mandate-grant`, the fixed members and a `profile_id`) | `grant the mandate for "<profile_id>"` |
-| mandate grant, `op` `change` | `change the mandate for "<profile_id>"` (a `revoke` is signed without a check: no text, no prompt) |
+| mandate grant, `op` `grant` (typ `suveren-mandate-grant`, the fixed members and a `profile_id`) | `grant the mandate for "<area>"`: the area is the name before `@` in the last segment of `profile_id`, first letter upper case (`…/sales@0.4` → `Sales`); a name that is not plain keeps the whole `profile_id` |
+| mandate grant, `op` `change` | `change the mandate for "<area>"` (same area; a `revoke` is signed without a check: no text, no prompt) |
 | change request, `kind` replace | `replace the login of "<name>"` |
 | change request, `kind` remove | `remove the login of "<name>"` |
 | Touch ID unlock switch, `action` enable | `turn on Touch ID unlock for Suveren` |

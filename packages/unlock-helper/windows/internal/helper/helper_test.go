@@ -119,6 +119,10 @@ func TestReasonTexts(t *testing.T) {
 		b, _ := json.Marshal(map[string]any{"typ": "suveren-chain-entry", "op": op, "seq": 2, "device": map[string]any{"label": "Work Mac"}, "check": check})
 		return b
 	}
+	grant := func(op, profile string) []byte {
+		b, _ := json.Marshal(map[string]any{"typ": "suveren-mandate-grant", "v": 1, "op": op, "owner_did": "d", "key_id": "k", "chain_seq": 1, "chain_head": "h", "mandate_id": "m", "mandate_version": 1, "granted_at": 1, "nonce": "n", "profile_id": profile, "bounds_hash": "x"})
+		return b
+	}
 	cases := map[string][]byte{
 		`set up the device "Work Mac" with its own key`: entry("genesis", nil),
 		`add the device "Work Mac"`:                     entry("add", nil),
@@ -130,6 +134,11 @@ func TestReasonTexts(t *testing.T) {
 		`add the device "x\" and approve \"y"`:          []byte(`{"typ":"suveren-chain-entry","op":"add","device":{"label":"x\" and approve \"y"},"check":null}`),
 		"add a passkey for your Suveren dashboard":      []byte(`{"typ":"suveren-passkey-register","v":1,"root_did":"d","key_id":"k","chain_seq":1,"chain_head":"h","request_id":"r","cred_id":"c","rp_id":"suveren.ai","issued_at":1}`),
 		"turn on Windows Hello unlock for Suveren":      []byte(`{"typ":"suveren-platform-unlock","v":1,"action":"enable","nonce":"n","issued_at":1}`),
+		// item 78: the window names the area as the page does, not the profile's full id
+		`grant the mandate for "Sales"`:        grant("grant", "github.com/humanagencyprotocol/hap-profiles/sales@0.4"),
+		`change the mandate for "Email"`:       grant("change", "email@0.9"),
+		`grant the mandate for "Master-data"`:  grant("grant", "github.com/humanagencyprotocol/hap-profiles/master-data@0.1"),
+		`grant the mandate for "x/s a\"les@1"`: grant("grant", `x/s a"les@1`),
 	}
 	for want, obj := range cases {
 		got, err := ReasonForObject(obj, nil, nil)

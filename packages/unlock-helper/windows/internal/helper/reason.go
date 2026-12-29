@@ -46,8 +46,26 @@ func reasonHandOver(n string) string     { return "hand the team over to " + quo
 // Approved 2026-12-23 (team approval S1): version 1 of a member list, the admin alone.
 const reasonStartList = "start the member list of your team"
 func reasonAddMember(n, c string) string { return "add " + quoted(n) + " to your team (code " + c + ")" }
-func reasonGrant(p string) string        { return "grant the mandate for " + quoted(p) }
-func reasonChange(p string) string       { return "change the mandate for " + quoted(p) }
+func reasonGrant(p string) string        { return "grant the mandate for " + quoted(areaName(p)) }
+func reasonChange(p string) string       { return "change the mandate for " + quoted(areaName(p)) }
+
+// areaName: the area a profile id names, as the gateway page says it (text round 2026-12-31, item 78): the name before `@version`
+// in the id's last path segment, first letter upper case ("…/hap-profiles/sales@0.4" -> "Sales"). Same rule as the macOS helper's
+// `areaName`, the gateway's `nameFromId` and the approval prompt's `approveLabel`. A name that is not plain keeps the whole id.
+func areaName(profileID string) string {
+	seg := profileID[strings.LastIndex(profileID, "/")+1:]
+	if i := strings.Index(seg, "@"); i >= 0 {
+		seg = seg[:i]
+	}
+	area := seg
+	if area != "" {
+		area = strings.ToUpper(area[:1]) + area[1:]
+	}
+	if !plainNameRe.MatchString(area) {
+		return profileID
+	}
+	return area
+}
 func reasonReplaceMember(n, c string) string {
 	return "new identity for " + quoted(n) + ", code " + c
 }
