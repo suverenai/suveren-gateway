@@ -361,6 +361,15 @@ jobs:
             node scripts/loopback-squat-smoke.mjs
           fi
 
+      # Re-check R1 F3: another program on the MCP port at start. server.js keeps the page open, says why, and starts
+      # the MCP server by itself once the port is free (before: a silent restart loop of both halves).
+      - name: Another program on the MCP port is named, not a restart loop
+        shell: bash
+        env:
+          SUVEREN_CP_PORT: 3574
+          SUVEREN_MCP_PORT: 3575
+        run: node scripts/mcp-port-held-smoke.mjs
+
       # B1 (gate G5): the shipped gateway refuses changes and gated calls until the Authority Server's protocol versions are
       # confirmed — before the first answer, while there is none (retried), and for good when there is no common version.
       # Starts its own gateways (own data folders) against a stand-in server on 127.0.0.1.

@@ -399,21 +399,47 @@ function spawnWithSecret(script) {
   return child;
 }
 
+const MCP_SCRIPT = join(__dirname, 'dist', 'mcp-server', 'http.mjs');
 const cp = spawnWithSecret(join(__dirname, 'dist', 'control-plane', 'index.mjs'));
-const mcp = spawnWithSecret(join(__dirname, 'dist', 'mcp-server', 'http.mjs'));
+const mcp = spawnWithSecret(MCP_SCRIPT);
 
 const children = [
   { name: 'control-plane', proc: cp },
   { name: 'mcp-server', proc: mcp },
 ];
 
-// If either child dies, take down the other one and exit. Docker / launchd
-// will then decide whether to restart us.
-for (const { name, proc } of children) {
-  proc.on('exit', (code, signal) => {
-    console.error(`[suveren-gateway] ${name} exited (code=${code} signal=${signal}); shutting down`);
+/**
+ * The MCP server exits with this code when another program holds its port (apps/mcp-server/bin/http.ts PORT_HELD_EXIT;
+ * keep the two equal). Then the control plane stays open, so the page can say what is wrong, and the MCP server is
+ * tried again later: no restart loop of both halves that hides the reason (re-check R1 F3).
+ */
+const MCP_PORT_HELD_EXIT = 78;
+const PORT_RETRY_MS = [15_000, 30_000, 60_000, 120_000, 300_000];
+let portRetries = 0;
+let portRetryTimer = null;
+let stopping = false;
+
+function watchChild(entry) {
+  entry.proc.on('exit', (code, signal) => {
+    const cpEntry = children.find((c) => c.name === 'control-plane');
+    if (!stopping && entry.name === 'mcp-server' && code === MCP_PORT_HELD_EXIT && cpEntry.proc.exitCode === null) {
+      const wait = PORT_RETRY_MS[Math.min(portRetries, PORT_RETRY_MS.length - 1)];
+      portRetries += 1;
+      console.error(`[suveren-gateway] Port ${MCP_PORT} is used by another program, so the AI connection is not running. ` +
+        `The page stays open and says so. Trying again in ${wait / 1000} s.`);
+      portRetryTimer = setTimeout(() => {
+        portRetryTimer = null;
+        if (stopping) return;
+        entry.proc = spawnWithSecret(MCP_SCRIPT);
+        watchChild(entry);
+      }, wait);
+      return;
+    }
+    stopping = true;
+    if (portRetryTimer) clearTimeout(portRetryTimer);
+    console.error(`[suveren-gateway] ${entry.name} exited (code=${code} signal=${signal}); shutting down`);
     for (const other of children) {
-      if (other.proc !== proc && other.proc.exitCode === null) {
+      if (other !== entry && other.proc.exitCode === null && other.proc.signalCode === null) {
         other.proc.kill('SIGTERM');
       }
     }
@@ -421,11 +447,17 @@ for (const { name, proc } of children) {
   });
 }
 
+// If either child dies, take down the other one and exit. Docker / launchd
+// will then decide whether to restart us. One exception: the MCP server's port held by another program (above).
+for (const entry of children) watchChild(entry);
+
 // Forward graceful-shutdown signals to children so they get a chance to
 // flush state. Windows doesn't deliver SIGTERM the same way; SIGINT works.
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
-    for (const { proc } of children) proc.kill(sig);
+    stopping = true;
+    if (portRetryTimer) { clearTimeout(portRetryTimer); portRetryTimer = null; }
+    for (const { proc } of children) if (proc.exitCode === null && proc.signalCode === null) proc.kill(sig);
   });
 }
 

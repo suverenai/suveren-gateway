@@ -60,7 +60,7 @@ function PausedRow({ entry }: { entry: IntegrationEntry }) {
 }
 
 export function IntegrationsPage() {
-  const { loading, mcpServerUp, manifestsError, entries, companyConnectors, policyFileNotice, refresh } = useIntegrationStatus();
+  const { loading, mcpServerUp, mcpPortHeldBy, manifestsError, entries, companyConnectors, policyFileNotice, refresh } = useIntegrationStatus();
   const simulationOn = useSimulationMode();
   const [successMsg, setSuccessMsg] = useState('');
   const catalog = useAreaCatalog();
@@ -103,7 +103,10 @@ export function IntegrationsPage() {
         <div className="status-banner status-banner-error">
           <span className="status-banner-icon">!</span>
           <span className="status-banner-text">
-            The gateway can't reach its connectors. Restart the gateway.
+            {mcpPortHeldBy !== null
+              // DRAFT (re-check R1 F3, text-round addendum 2): wording is the owner's.
+              ? `DRAFT: Another program is using the port of the gateway's AI connection${typeof mcpPortHeldBy === 'number' ? ` (${mcpPortHeldBy})` : ''}, so your AI cannot reach the gateway. Close that program; the gateway tries again by itself.`
+              : 'The gateway can\'t reach its connectors. Restart the gateway.'}
           </span>
         </div>
       ) : grouped.grouped ? (

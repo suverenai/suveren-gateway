@@ -130,7 +130,7 @@ import { applyPendingReset } from './lib/reset-data';
 import { firstStartFragment, touchUnlockFragment, NOTIFY_OPENER_TTL_MS } from './lib/first-start-claim';
 import { handoffUrl } from '../../../bundle/lib/handoff.mjs';
 import { loadInternalSecret, internalSecret as internalSecretValue } from './lib/internal-secret';
-import { mountInternalAuth } from './lib/internal-auth';
+import { InternalPeerUnproven, mountInternalAuth } from './lib/internal-auth';
 import { formatPinFingerprint, buildPinnedHttpsAgent, isPinCheckError, type AsFetchPinning } from './lib/as-tls-pin';
 import { asAuthHeaders } from './lib/as-credential';
 import { checkDataDir } from '../../../bundle/lib/data-format.mjs';
@@ -1651,6 +1651,10 @@ holdOtherLoopback(app, port, bindHost).then((held) => app.listen(port, mainListe
         lastErr = err;
         await new Promise(r => setTimeout(r, delay));
       }
+    }
+    if (lastErr instanceof InternalPeerUnproven) {
+      console.error(`[Control Plane] ⚠ Another program answers at ${MCP_BASE}: it is not this gateway's MCP server, so the AI connection is not running and nothing is sent there. Find and stop that program, or choose another port (suveren-gateway config set mcp-port <number>).`);
+      return;
     }
     console.error(`[Control Plane] ⚠ Could not reach MCP server at ${MCP_BASE} for manifests within 60 s — wrong SUVEREN_MCP_INTERNAL_URL? (dev=:3431, npm=:3430). ${lastErr instanceof Error ? lastErr.message : lastErr}`);
   })();

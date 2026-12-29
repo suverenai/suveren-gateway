@@ -25,9 +25,18 @@ export interface IntegrationEntry {
   authError?: string;
 }
 
+/** The control plane's 502 `mcp_port_other_program` (routes/mcp.ts), as sp-client's getMcpHealth throws it. */
+function mcpPortHeldFrom(err: unknown): number | 'unknown' | null {
+  const e = err as { code?: unknown; port?: unknown } | null;
+  if (!e || e.code !== 'mcp_port_other_program') return null;
+  return typeof e.port === 'number' ? e.port : 'unknown';
+}
+
 interface ContextValue {
   loading: boolean;
   mcpServerUp: boolean | null;
+  /** Another program answers on the MCP server's port (its number), or null. */
+  mcpPortHeldBy: number | 'unknown' | null;
   /** True when the manifests fetch itself failed (vs. genuinely zero manifests). */
   manifestsError: boolean;
   entries: IntegrationEntry[];
@@ -91,6 +100,7 @@ interface RawState {
   integrations: McpIntegrationStatus[];
   activeSessions: number;
   mcpServerUp: boolean | null;
+  mcpPortHeldBy: number | 'unknown' | null;
   manifestsError: boolean;
   fetchCount: number;
   authHealth: Record<string, AuthHealth>;
@@ -113,6 +123,7 @@ export function IntegrationStatusProvider({ children }: { children: ReactNode })
     integrations: [],
     activeSessions: 0,
     mcpServerUp: null,
+    mcpPortHeldBy: null,
     manifestsError: false,
     fetchCount: 0,
     authHealth: {},
@@ -123,9 +134,10 @@ export function IntegrationStatusProvider({ children }: { children: ReactNode })
 
   const refresh = useCallback(async () => {
     let manifestsError = false;
+    let portHeld: number | 'unknown' | null = null;
     const [manifestsData, healthData] = await Promise.all([
       spClient.getIntegrationManifests().catch(() => { manifestsError = true; return { manifests: [] }; }),
-      spClient.getMcpHealth().catch(() => null),
+      spClient.getMcpHealth().catch((err: unknown) => { portHeld = mcpPortHeldFrom(err); return null; }),
     ]);
     setRaw(prev => ({
       ...prev,
@@ -133,6 +145,7 @@ export function IntegrationStatusProvider({ children }: { children: ReactNode })
       integrations: healthData?.integrations ?? prev.integrations,
       activeSessions: healthData?.activeSessions ?? prev.activeSessions,
       mcpServerUp: healthData ? true : false,
+      mcpPortHeldBy: healthData ? null : portHeld,
       manifestsError,
       fetchCount: prev.fetchCount + 1,
     }));
@@ -221,6 +234,7 @@ export function IntegrationStatusProvider({ children }: { children: ReactNode })
   const value: ContextValue = {
     loading: raw.fetchCount === 0,
     mcpServerUp: raw.mcpServerUp,
+    mcpPortHeldBy: raw.mcpPortHeldBy,
     manifestsError: raw.manifestsError,
     entries,
     companyConnectors: raw.companyConnectors,

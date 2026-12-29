@@ -1722,6 +1722,27 @@ process.on('SIGINT', async () => {
 // ─── Start server ───────────────────────────────────────────────────────────
 
 /**
+ * Exit code for "another program holds this server's port" (re-check R1 F3). bundle/server.js reads it: it keeps the
+ * control plane open, which tells the page, and tries again later instead of restarting both halves in a loop.
+ * Keep equal to MCP_PORT_HELD_EXIT in bundle/server.js.
+ */
+const PORT_HELD_EXIT = 78;
+
+/** The main listener could not take its port: say so plainly (not a stack trace) and exit with {@link PORT_HELD_EXIT}. */
+function sayIfPortHeld(server: import('node:http').Server): import('node:http').Server {
+  server.once('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`[Suveren MCP] Port ${port} is already used by another program, so the gateway's AI connection cannot start. ` +
+        'Find and stop that program, or choose another port (suveren-gateway config set mcp-port <number>).');
+      process.exit(PORT_HELD_EXIT);
+    }
+    console.error('[Suveren MCP] The server could not listen:', err);
+    process.exit(1);
+  });
+  return server;
+}
+
+/**
  * Everything that decides what may start, finished BEFORE the port opens: the source folders the environment names, the
  * profiles and manifests (the company's own on top), the built-in tool groups, the personal defaults, and the check of
  * integrations.json against the manifests. A request cannot arrive while it runs, so nothing is started on a half-ready
@@ -1797,7 +1818,7 @@ async function startupChecks(): Promise<void> {
 
 // The other loopback address first (src/lib/loopback-listen.ts, A7-1): an assistant set up with `localhost` must not
 // reach another program on [::1]. Taken by someone else: do not start.
-startupChecks().then(() => holdOtherLoopback(app, port, bindHost)).then((held) => app.listen(port, mainListenHost(bindHost), () => {
+startupChecks().then(() => holdOtherLoopback(app, port, bindHost)).then((held) => sayIfPortHeld(app.listen(port, mainListenHost(bindHost), () => {
   console.error(`[Suveren MCP] HTTP server listening on http://${bindHost}:${port}${held ? ` (also holds ${otherLoopback(bindHost)} on the same port)` : ''}`);
   console.error(`[Suveren MCP]   SSE:        http://${bindHost}:${port}/sse`);
   console.error(`[Suveren MCP]   Streamable: http://${bindHost}:${port}/mcp`);
@@ -1959,8 +1980,11 @@ startupChecks().then(() => holdOtherLoopback(app, port, bindHost)).then((held) =
   scheduleProposalPoll();
   // Expose the executor for the control-plane's post-resolve nudge (fire-and-forget).
   triggerCommittedExecution = () => { void executeCommittedProposals(); };
-})).catch((err) => {
-  if (err instanceof LoopbackTaken) console.error(`[Suveren MCP] Refusing to start: ${err.message}`);
-  else console.error('[Suveren MCP] Start-up checks failed, so the server does not start:', err);
+}))).catch((err) => {
+  if (err instanceof LoopbackTaken) {
+    console.error(`[Suveren MCP] Refusing to start: ${err.message}`);
+    process.exit(PORT_HELD_EXIT);
+  }
+  console.error('[Suveren MCP] Start-up checks failed, so the server does not start:', err);
   process.exit(1);
 });
