@@ -980,8 +980,9 @@ export async function recoverInterruptedProposals(
       log(`[Suveren MCP] Proposal ${id}: resuming failed (${err instanceof Error ? err.name : 'error'})`);
     }
     // B1: held back because the Authority Server's protocol versions are not confirmed. Nothing was asked and nothing ran;
-    // like an unreachable server this spends no try, so the proposal still runs once the versions are confirmed.
-    if (result?.skipped && state.asVersionRefusal) continue;
+    // like an unreachable server this spends no try, so the proposal still runs once the versions are confirmed. The time
+    // is kept, so it is still tried at most once a minute.
+    if (result?.skipped && state.asVersionRefusal) { memo.tries.set(id, { n: tried?.n ?? 0, at: now() }); continue; }
     // A fixed label only, from the journal (the result's text can carry what the connector answered).
     const after = journal.findByProposal?.(id)?.state;
     if (after !== 'requested') {

@@ -247,13 +247,20 @@ describe('the crash window: the gateway dies after the ticket was issued and bef
     const memo = newRecoveryMemo();
     const t0 = Date.now();
     // longer than RESUME_TRIES minutes without confirmed versions
-    for (let i = 0; i < 8; i++) await recoverInterruptedProposals(gw.state, run, memo, () => {}, () => t0 + i * RESUME_TRY_EVERY_MS);
+    const lines: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      await recoverInterruptedProposals(gw.state, run, memo, l => lines.push(l), () => t0 + i * RESUME_TRY_EVERY_MS);
+      // still once a minute while held: a second sweep within the minute does not try again
+      await recoverInterruptedProposals(gw.state, run, memo, l => lines.push(l), () => t0 + i * RESUME_TRY_EVERY_MS + 5_000);
+    }
+    expect(lines.filter(l => /resuming\.$/.test(l))).toHaveLength(8);
     expect(as.ticketRequests).toBe(1); // only the original
     expect(gw.callTool).not.toHaveBeenCalled();
     expect(memo.done.has(PROPOSAL.id)).toBe(false);
     refusal = null;
     await recoverInterruptedProposals(gw.state, run, memo, () => {}, () => t0 + 8 * RESUME_TRY_EVERY_MS);
     expect(gw.callTool).toHaveBeenCalledTimes(1);
+    expect(as.ticketRequests).toBe(2); // the original, then the replay
     expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)?.state).toBe('done');
   }, 60_000);
 
