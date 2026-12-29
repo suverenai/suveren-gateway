@@ -21,7 +21,7 @@ import express from 'express';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Vault } from '../lib/vault';
-import { internalAuth, sealedBodyParser } from '../lib/internal-auth';
+import { mountInternalAuth } from '../lib/internal-auth';
 
 const MCP_PORT = Number(execFileSync(process.execPath, ['-e', "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})"]).toString().trim());
 const SECRET = 'r1-squatter-internal-secret-0123456789abcdef';
@@ -60,7 +60,7 @@ beforeAll(async () => {
   });
   // The control plane's own wiring (src/index.ts): signed calls checked under /internal, then the events router.
   const app = express();
-  app.use('/internal', sealedBodyParser, internalAuth(() => SECRET, 'cp'));
+  mountInternalAuth(app, () => SECRET, 'cp'); // as src/index.ts mounts it
   app.use('/internal', express.json(), createInternalEventsRouter(() => SECRET, undefined, undefined, undefined, () => {
     void handOver().then(o => { handed.push(`outcome:${o}`); });
   }));

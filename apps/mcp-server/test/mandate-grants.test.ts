@@ -33,7 +33,7 @@ import { DevicePinStore } from '../../control-plane/src/lib/device-pin-store';
 import { MandateGrantStore } from '../../control-plane/src/lib/mandate-grant-store';
 import { pinChainStub } from './helpers/cp-pin-stub';
 import { person, headOf, addDevice, removeDevice, blob, mandatePayload, grantFor, now, MANDATE_ID, AUTHZ, type Person, type GrantRow, type GrantOpts } from './helpers/device-people';
-import { internalAuth, sealedBodyParser } from '../../control-plane/src/lib/internal-auth';
+import { mountInternalAuth } from '../../control-plane/src/lib/internal-auth';
 
 const open: Array<() => Promise<void>> = [];
 
@@ -181,7 +181,7 @@ async function world(o: { as?: 'owner' | 'approver'; approvers?: Person[]; extra
   const cpHits: string[] = [];
   const app = express();
   app.use(express.json());
-  app.use((req, _res, next) => { cpHits.push(`${req.method} ${req.path}`); next(); });
+  app.use((req, _res, next) => { if (req.path !== '/internal/peer-challenge') cpHits.push(`${req.method} ${req.path}`); next(); });
   // The control plane's receipt: built and signed from ITS OWN record (key, chain position), sent to the Authority Server.
   const confirmed = new Set<string>();
   const readKey = await generateReaderKeyPair();
@@ -216,7 +216,7 @@ async function world(o: { as?: 'owner' | 'approver'; approvers?: Person[]; extra
   };
   const pinStore = new DevicePinStore(vault as never, store);
   (receiptSigner as Record<string, unknown>).pinChain = pinChainStub(as.chains, pinStore, own.did);
-  app.use('/internal', sealedBodyParser, internalAuth(() => 'sekret', 'cp'));
+  mountInternalAuth(app, () => 'sekret', 'cp'); // as the control plane mounts it
   app.use('/internal', createInternalDeviceRouter(() => 'sekret', store, pinStore, { store: grantStore, grants: receiptSigner as never, account: () => account }));
   const cp: Server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   open.push(() => new Promise<void>(r => cp.close(() => r())));

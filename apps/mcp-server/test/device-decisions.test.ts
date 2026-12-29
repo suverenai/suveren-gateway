@@ -36,7 +36,7 @@ import { DeviceChainStore } from '../../control-plane/src/lib/device-chain-store
 import { DevicePinStore } from '../../control-plane/src/lib/device-pin-store';
 import { pinChainStub } from './helpers/cp-pin-stub';
 import { MandateGrantStore } from '../../control-plane/src/lib/mandate-grant-store';
-import { internalAuth, sealedBodyParser } from '../../control-plane/src/lib/internal-auth';
+import { mountInternalAuth } from '../../control-plane/src/lib/internal-auth';
 
 // ─── people with real device chains ──────────────────────────────────────
 
@@ -284,14 +284,14 @@ async function world(o: {
   const listed: World['listed'] = { dids: new Set((o.deciders ?? []).map(d => d.did)), locked: false };
   const app = express();
   app.use(express.json());
-  app.use((req, _res, next) => { cpHits.push(`${req.method} ${req.path}`); next(); });
+  app.use((req, _res, next) => { if (req.path !== '/internal/peer-challenge') cpHits.push(`${req.method} ${req.path}`); next(); });
   const realStateFn = store.state.bind(store);
   store.state = () => (own.state === 'present' ? realStateFn() : own.state);
   // the grant memory is the real one too; the receipt signer is the real route's job (tested in the control plane), a recorder here
   const receipts: Array<{ mandateId: string; version: number }> = [];
   const grantStore = new MandateGrantStore(vault as never);
   const pinStore = new DevicePinStore(vault as never, store);
-  app.use('/internal', sealedBodyParser, internalAuth(() => 'sekret', 'cp'));
+  mountInternalAuth(app, () => 'sekret', 'cp'); // as the control plane mounts it
   app.use('/internal', createInternalDeviceRouter(() => 'sekret', store, pinStore, {
     store: grantStore, grants: { receipt: async (r: { mandateId: string; version: number }) => { receipts.push(r); return { sent: true }; }, ownerStandingFresh: async (d: string, team?: string) => { standingTeams.push(team); if (d === owner.did) return { known: true, verified: true }; if (listed.locked) throw new Error('locked'); if (!listed.dids) return { known: false, verified: false }; return { known: listed.dids.has(d), verified: true }; }, verifyHeld: async () => ({}), pinChain: pinChainStub(as.chains, pinStore, owner.did) } as never,
   }));

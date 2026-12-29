@@ -63,7 +63,7 @@ export function asMcpPeer<F>(stand: F): F {
       plain = openBody(secret, 'mcp', path, nonce, Buffer.from(init.body as Uint8Array)).toString('utf8');
     }
     let r: unknown;
-    if (u.pathname === PEER_CHALLENGE_PATH) r = new Response(JSON.stringify({ ok: true }), { status: 200 });
+    if (u.pathname === PEER_CHALLENGE_PATH) r = new Response(JSON.stringify({ ok: true, boot: 'b'.repeat(32) }), { status: 200 });
     else {
       r = await fake(url, {
         ...init,

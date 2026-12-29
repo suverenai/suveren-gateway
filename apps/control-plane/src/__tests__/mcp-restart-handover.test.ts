@@ -20,7 +20,7 @@ import express from 'express';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Vault } from '../lib/vault';
-import { internalAuth, sealedBodyParser } from '../lib/internal-auth';
+import { mountInternalAuth } from '../lib/internal-auth';
 
 import { execFileSync } from 'node:child_process';
 /** A port nobody listens on now, found before the bridge reads its address (no fixed port to collide with a parallel run). */
@@ -116,7 +116,7 @@ beforeAll(async () => {
 
   const handOver = createMcpRestartHandover({ vault, configure, log: () => {}, handoffDelaysMs: [100, 300, 600] });
   const app = express();
-  app.use('/internal', sealedBodyParser, internalAuth(() => SECRET, 'cp')); // as src/index.ts mounts it
+  mountInternalAuth(app, () => SECRET, 'cp'); // as src/index.ts mounts it
   app.use('/internal', express.json(), createInternalEventsRouter(() => SECRET, undefined, undefined, undefined, () => { void handOver(); }));
   cp = await new Promise<Server>(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   cpUrl = `http://127.0.0.1:${(cp.address() as AddressInfo).port}`;

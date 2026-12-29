@@ -7,9 +7,14 @@
  * needs no rights, so any local program that took the port while the MCP server was down got all three.
  *
  * Now the secret never leaves the process:
- * - **Every request is signed.** HMAC-SHA256 under a key derived from the secret, over the direction, method, path
- *   with query, a timestamp, a random nonce and the SHA-256 of the body as sent. The receiver accepts a timestamp
- *   within {@link SKEW_MS} and each nonce once. A listener learns nothing it can replay or reuse.
+ * - **A peer proves itself before anything is signed for it.** The first call to an address is a challenge
+ *   ({@link PEER_CHALLENGE_PATH}); the peer answers it, signed, with a random value it makes at every start (its
+ *   boot id). Every later request is bound to that boot id, so a request a listener captured is refused by the real
+ *   peer (another start, another boot id) and by any other listener. A listener on an address the caller never
+ *   proved only ever sees the challenge.
+ * - **Every request is signed.** HMAC-SHA256 under a key derived from the secret, over the direction, the peer's boot
+ *   id, method, path with query, a timestamp, a random nonce and the SHA-256 of the body as sent. The receiver
+ *   accepts a timestamp within {@link SKEW_MS} and each nonce once. Redirects are not followed.
  * - **Every body is sealed.** AES-256-GCM under a second derived key, bound to the direction, path and nonce. A
  *   listener that is not the peer cannot read what was sent.
  * - **Every answer is signed.** The receiver signs its status and body together with the request's nonce. The caller
@@ -35,6 +40,7 @@ export const SEALED_TYPE = 'application/x-suveren-sealed';
 export const H_TS = 'x-suveren-ts';
 export const H_NONCE = 'x-suveren-nonce';
 export const H_SIG = 'x-suveren-sig';
+export const H_BOOT = 'x-suveren-boot';
 export const H_REPLY = 'x-suveren-reply-sig';
 export const LEGACY_HEADER = 'x-internal-secret';
 export const PEER_CHALLENGE_PATH = '/internal/peer-challenge';
@@ -56,12 +62,15 @@ function keysFor(secret: string): Keys {
 const sha256 = (b: Buffer): string => createHash('sha256').update(b).digest('hex');
 const mac = (secret: string, parts: string[]): string => createHmac('sha256', keysFor(secret).mac).update(parts.join('\n')).digest('hex');
 function sameHex(a: string | undefined, b: string): boolean {
-  if (typeof a !== 'string' || a.length !== b.length) return false;
-  return timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  if (typeof a !== 'string') return false;
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
 }
 
-function requestMac(secret: string, to: InternalPeer, method: string, path: string, ts: string, nonce: string, body: Buffer): string {
-  return mac(secret, [V, 'req', to, method.toUpperCase(), path, ts, nonce, sha256(body)]);
+/** The signature a request carries (exported for tests that build one by hand). */
+export function requestMac(secret: string, to: InternalPeer, boot: string, method: string, path: string, ts: string, nonce: string, body: Buffer): string {
+  return mac(secret, [V, 'req', to, boot, method.toUpperCase(), path, ts, nonce, sha256(body)]);
 }
 /** The signature {@link internalAuth} puts on an answer (exported for test stand-ins of the other half). */
 export function replyMac(secret: string, from: InternalPeer, nonce: string, status: number, body: Buffer): string {
@@ -111,12 +120,31 @@ export interface InternalInit {
   signal?: AbortSignal;
 }
 
-/**
- * `fetch` to the other half: signed, body sealed, answer checked. Resolves with a Response whose body is the verified
- * one; rejects with {@link InternalPeerUnproven} when the answer is not the peer's, and as `fetch` does otherwise.
- */
-export async function internalFetch(url: string, to: InternalPeer, secret: string, init: InternalInit = {}): Promise<globalThis.Response> {
-  if (!secret) throw new Error('no internal secret');
+/** The most an answer may carry (an attachment preview is about 24 MB of base64); read no further. */
+export const MAX_ANSWER_BYTES = 64 * 1024 * 1024;
+
+/** Boot ids of the peers this process has proven, by direction and address. */
+const proven = new Map<string, string>();
+
+async function readCapped(res: globalThis.Response, url: string): Promise<Buffer> {
+  if (!res.body) return Buffer.alloc(0);
+  const reader = res.body.getReader();
+  const parts: Buffer[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_ANSWER_BYTES) {
+      await reader.cancel().catch(() => {});
+      throw new InternalPeerUnproven(url, res.status);
+    }
+    parts.push(Buffer.from(value));
+  }
+  return Buffer.concat(parts);
+}
+
+async function send(url: string, to: InternalPeer, secret: string, boot: string, init: InternalInit): Promise<globalThis.Response> {
   const method = (init.method ?? 'GET').toUpperCase();
   const u = new URL(url);
   const path = u.pathname + u.search;
@@ -126,11 +154,13 @@ export async function internalFetch(url: string, to: InternalPeer, secret: strin
   const headers: Record<string, string> = {
     [H_TS]: ts,
     [H_NONCE]: nonce,
-    [H_SIG]: requestMac(secret, to, method, path, ts, nonce, body),
+    [H_BOOT]: boot,
+    [H_SIG]: requestMac(secret, to, boot, method, path, ts, nonce, body),
   };
   if (init.body !== undefined) headers['Content-Type'] = SEALED_TYPE;
-  const res = await fetch(url, { method, headers, ...(init.body !== undefined ? { body } : {}), ...(init.signal ? { signal: init.signal } : {}) });
-  const answer = Buffer.from(await res.arrayBuffer());
+  // redirect 'error': a listener must not bounce our signed request on to the real peer and pass its answer back.
+  const res = await fetch(url, { method, headers, redirect: 'error', ...(init.body !== undefined ? { body } : {}), ...(init.signal ? { signal: init.signal } : {}) });
+  const answer = await readCapped(res, url);
   if (!sameHex(res.headers.get(H_REPLY) ?? undefined, replyMac(secret, to, nonce, res.status, answer))) {
     unprovenSince ??= Date.now();
     throw new InternalPeerUnproven(url, res.status);
@@ -140,19 +170,58 @@ export async function internalFetch(url: string, to: InternalPeer, secret: strin
   return new Response(noBody ? null : answer, { status: res.status, statusText: res.statusText, headers: res.headers });
 }
 
+/** Challenge the peer at `origin`; resolves with its boot id once it answered under the secret. */
+async function challenge(origin: string, to: InternalPeer, secret: string, signal?: AbortSignal): Promise<string> {
+  const url = `${origin}${PEER_CHALLENGE_PATH}`;
+  const res = await send(url, to, secret, '', { method: 'POST', body: '{}', signal: signal ?? AbortSignal.timeout(5_000) });
+  const b = (await res.json().catch(() => ({}))) as { boot?: unknown };
+  if (!res.ok || typeof b.boot !== 'string' || !/^[0-9a-f]{32}$/.test(b.boot)) throw new InternalPeerUnproven(url, res.status);
+  proven.set(`${to} ${origin}`, b.boot);
+  return b.boot;
+}
+
 /**
- * A fresh challenge the peer must answer with a signature under the secret. Call right before sending the session or
- * a vault key; resolves only when the program on the peer's address is the peer.
+ * `fetch` to the other half: the peer proven first (once per start of the peer), the request signed and bound to the
+ * peer's boot id, the body sealed, the answer checked. Resolves with a Response whose body is the verified one; rejects
+ * with {@link InternalPeerUnproven} when the program at the address is not the peer, and as `fetch` does otherwise.
+ * A refused request (the peer restarted: another boot id) is sent again once, after a fresh challenge succeeded.
+ */
+export async function internalFetch(url: string, to: InternalPeer, secret: string, init: InternalInit = {}): Promise<globalThis.Response> {
+  if (!secret) throw new Error('no internal secret');
+  const origin = new URL(url).origin;
+  const key = `${to} ${origin}`;
+  const known = proven.get(key);
+  if (known === undefined) return send(url, to, secret, await challenge(origin, to, secret, init.signal), init);
+  try {
+    return await send(url, to, secret, known, init);
+  } catch (err) {
+    if (!(err instanceof InternalPeerUnproven)) throw err;
+    proven.delete(key);
+    return send(url, to, secret, await challenge(origin, to, secret, init.signal), init);
+  }
+}
+
+/**
+ * A fresh challenge the peer must answer under the secret. Call right before sending the session or a vault key;
+ * resolves only when the program on the peer's address is the peer (and binds the calls after it to this start).
  */
 export async function provePeer(base: string, to: InternalPeer, secret: string, timeoutMs = 5_000): Promise<void> {
-  const res = await internalFetch(`${base}${PEER_CHALLENGE_PATH}`, to, secret, { method: 'POST', body: '{}', signal: AbortSignal.timeout(timeoutMs) });
-  if (!res.ok) throw new InternalPeerUnproven(`${base}${PEER_CHALLENGE_PATH}`, res.status);
+  if (!secret) throw new Error('no internal secret');
+  const origin = new URL(base).origin;
+  proven.delete(`${to} ${origin}`);
+  await challenge(origin, to, secret, AbortSignal.timeout(timeoutMs));
 }
+
+/** Test hook: forget every proven peer. */
+export function forgetPeersForTest(): void { proven.clear(); }
 
 // ─── Receiver side (Express) ─────────────────────────────────────────────────
 
 /** Leaves a sealed body as a Buffer for {@link internalAuth}. A JSON body is the JSON parser's, as before. */
 export const sealedBodyParser = express.raw({ type: SEALED_TYPE, limit: '1mb' });
+
+/** This process's boot id: made at every start, given only in answer to a signed challenge. */
+const BOOT = randomBytes(16).toString('hex');
 
 const AUTHED = Symbol.for('suveren.internalAuthed');
 type Marked = Request & { [AUTHED]?: true };
@@ -171,7 +240,7 @@ export function forgetNoncesForTest(): void { seen.clear(); }
 
 function legacySecretMatches(req: Request, secret: string): boolean {
   const provided = req.headers[LEGACY_HEADER];
-  return !!secret && typeof provided === 'string' && provided.length === secret.length && timingSafeEqual(Buffer.from(provided), Buffer.from(secret));
+  return !!secret && sameHex(typeof provided === 'string' ? provided : undefined, secret);
 }
 
 /** Did this request prove it knows the secret (signed, or the secret itself from a caller that has it)? */
@@ -191,13 +260,16 @@ export function internalAuth(getSecret: () => string, self: InternalPeer) {
     const secret = getSecret();
     const ts = req.headers[H_TS];
     const nonce = req.headers[H_NONCE];
+    const boot = req.headers[H_BOOT] ?? '';
     const now = Date.now();
+    // Bound to this start; only the challenge itself is signed without (the caller does not know the boot id yet).
+    if (typeof boot !== 'string' || (boot !== BOOT && !(boot === '' && req.originalUrl === PEER_CHALLENGE_PATH))) { next(); return; }
     if (!secret || typeof ts !== 'string' || typeof nonce !== 'string' || !NONCE_RE.test(nonce)) { next(); return; }
     const t = Number(ts);
     if (!Number.isFinite(t) || Math.abs(now - t) > SKEW_MS) { next(); return; }
     const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
     const sealed = (req.headers['content-type'] ?? '').toLowerCase().startsWith(SEALED_TYPE);
-    if (!sameHex(sig, requestMac(secret, self, req.method, req.originalUrl, ts, nonce, sealed ? raw : Buffer.alloc(0)))) { next(); return; }
+    if (!sameHex(sig, requestMac(secret, self, boot, req.method, req.originalUrl, ts, nonce, sealed ? raw : Buffer.alloc(0)))) { next(); return; }
     if (sealed) {
       try {
         const plain = openBody(secret, self, req.originalUrl, nonce, raw).toString('utf8');
@@ -224,10 +296,19 @@ export function internalAuth(getSecret: () => string, self: InternalPeer) {
   };
 }
 
-/** Answers {@link provePeer}: a signed request gets a signed 200; anything else a 401. */
+/** Answers {@link provePeer}: a signed challenge gets this start's boot id, signed; anything else a 401. */
 export function peerChallengeHandler(getSecret: () => string) {
   return (req: Request, res: Response): void => {
     if ((req as Marked)[AUTHED] !== true || !getSecret()) { res.status(401).json({ error: 'unauthorized' }); return; }
-    res.json({ ok: true });
+    res.json({ ok: true, boot: BOOT });
   };
+}
+
+/**
+ * The control plane's wiring in one call (src/index.ts and the tests that stand in for it): signed calls checked under
+ * `/internal`, and the challenge answered, before any other route can refuse them.
+ */
+export function mountInternalAuth(app: express.Express, getSecret: () => string, self: InternalPeer): void {
+  app.use('/internal', sealedBodyParser, internalAuth(getSecret, self));
+  app.post(PEER_CHALLENGE_PATH, peerChallengeHandler(getSecret));
 }

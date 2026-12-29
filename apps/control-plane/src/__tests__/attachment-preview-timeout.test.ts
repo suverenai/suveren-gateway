@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SealedAttachmentRef } from '../lib/attachment-preview-types';
 import express from 'express';
-import { internalAuth, sealedBodyParser } from '../lib/internal-auth';
+import { internalAuth, peerChallengeHandler, sealedBodyParser, PEER_CHALLENGE_PATH } from '../lib/internal-auth';
 
 // Read from the MCP server's source (another app: outside this package's rootDir, so not imported).
 const LIMITS_SRC = readFileSync(join(__dirname, '../../../mcp-server/src/lib/attachment-limits.ts'), 'utf-8');
@@ -34,6 +34,7 @@ beforeAll(async () => {
   // Speaks the signed calls as bin/http.ts does (lib/internal-auth.ts): the bridge refuses an unsigned answer.
   const app = express();
   app.use(sealedBodyParser, internalAuth(() => SECRET, 'mcp'));
+  app.post(PEER_CHALLENGE_PATH, peerChallengeHandler(() => SECRET));
   app.use((_req, res) => {
     setTimeout(() => {
       res.json({ status: 'ok', filename: 'largest.pdf', contentType: 'application/pdf', contentBase64: 'AA==', sha256: SHA, bytes: 1 });
