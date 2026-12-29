@@ -1884,9 +1884,10 @@ export class IntegrationManager {
   }
 
   /**
-   * Gracefully shut down all running integrations.
+   * Gracefully shut down all running integrations and end every install in flight. `final`: the process is ending; no
+   * install may start afterwards.
    */
-  async shutdown(): Promise<void> {
+  async shutdown(opts: { final?: boolean } = {}): Promise<void> {
     this.shuttingDown = true;
     try {
       const ids = Array.from(this.running.keys());
@@ -1895,7 +1896,9 @@ export class IntegrationManager {
         this.endInstalls(),
       ]);
     } finally {
-      this.shuttingDown = false;
+      // The gateway process is ending (a signal): installs still queued behind the one that was ended must never start npm
+      // afterwards, so the refusal stays. Any other shutdown (/internal/stop-all-running) is followed by more starts.
+      if (!opts.final) this.shuttingDown = false;
     }
     console.error(`[IntegrationManager] All integrations shut down`);
   }

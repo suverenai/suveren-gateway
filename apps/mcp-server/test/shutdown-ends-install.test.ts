@@ -47,6 +47,8 @@ beforeAll(async () => {
   im = new m.IntegrationManager(new Map());
 });
 afterAll(() => {
+  // A failing run must not leave the hanging fake npm behind.
+  try { process.kill(Number(readFileSync(hangFile, 'utf8')), 'SIGKILL'); } catch { /* not started, or already gone */ }
   for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   rmSync(work, { recursive: true, force: true });
 });
@@ -68,10 +70,31 @@ describe('shutdown while a connector install is running', () => {
     expect(err?.message).toMatch(/shutting down/);
     expect(im.isRunning('alpha')).toBe(false);
     expect(existsSync(join(integrations, 'current-tree.json'))).toBe(false);
+    // The half-written tree was discarded by the gateway itself, before the test removes anything.
+    const trees = join(integrations, 'trees');
+    expect(existsSync(trees) ? readdirSync(trees) : []).toEqual([]);
     // The folder can be removed right away, and stays removed: no late write from npm recreates it.
     rmSync(integrations, { recursive: true, force: true });
     await sleep(200);
     expect(existsSync(integrations)).toBe(false);
     expect(readdirSync(work)).not.toContain('integrations');
+  }, 60_000);
+
+  it('a final shutdown (the process is ending) refuses installs that were queued behind the one it ended', async () => {
+    rmSync(hangFile, { force: true });
+    const cfg = { id: 'alpha', name: 'alpha', command: 'alpha-mcp', args: [] as string[], envKeys: {}, profile: null, npmPackage: '@example/alpha-mcp', enabled: true };
+    const outcomes = Array.from({ length: 6 }, () => im.startIntegration(cfg).then(() => null, (e: Error) => e));
+    for (let i = 0; i < 200 && !existsSync(hangFile); i++) await sleep(50);
+    expect(existsSync(hangFile), 'the fake npm never started').toBe(true);
+    const pid = Number(readFileSync(hangFile, 'utf8'));
+
+    await im.shutdown({ final: true });
+    const results = await Promise.all(outcomes);
+    expect(results.every((e) => e !== null && /shutting down/.test(e.message))).toBe(true);
+    expect(alive(pid)).toBe(false);
+    expect((im as unknown as { installs: Set<unknown> }).installs.size).toBe(0);
+    // Nothing started npm after shutdown returned: the pid file is still the one from the first install.
+    await sleep(300);
+    expect(Number(readFileSync(hangFile, 'utf8'))).toBe(pid);
   }, 60_000);
 });

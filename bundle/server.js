@@ -412,12 +412,19 @@ const children = [
 for (const { name, proc } of children) {
   proc.on('exit', (code, signal) => {
     console.error(`[suveren-gateway] ${name} exited (code=${code} signal=${signal}); shutting down`);
+    const exitCode = code ?? (signal ? 1 : 0);
+    const waiting = [];
     for (const other of children) {
-      if (other.proc !== proc && other.proc.exitCode === null) {
+      if (other.proc !== proc && other.proc.exitCode === null && other.proc.signalCode === null) {
+        waiting.push(new Promise((resolve) => other.proc.once('exit', resolve)));
         other.proc.kill('SIGTERM');
       }
     }
-    process.exit(code ?? (signal ? 1 : 0));
+    // Wait (at most 10 s) for the other child to finish its own shutdown: the MCP server ends a running connector install
+    // before it exits, and `suveren-gateway stop` waits only for this process.
+    if (waiting.length === 0) process.exit(exitCode);
+    const bound = setTimeout(() => process.exit(exitCode), 10_000);
+    Promise.all(waiting).then(() => { clearTimeout(bound); process.exit(exitCode); });
   });
 }
 
