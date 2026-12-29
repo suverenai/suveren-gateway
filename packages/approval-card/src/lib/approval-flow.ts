@@ -2,16 +2,17 @@
  * Approval card v3 — the pure parts of the flow (UI spec §17). No React, no
  * fetching: the words of a decision, the ticket line, which card comes next.
  */
-import { shortTicketId } from './core-objects';
 import { S8 } from '../proposal-readers/texts';
 
 /** What the person chose on the card. */
 export type DecisionKind = 'approve' | 'reject' | 'change';
 
-/** What the gateway answered once a decision went through. Nothing here is a guess. */
+/**
+ * What the gateway answered once a decision went through. Nothing here is a guess. It never names a ticket: no decision
+ * answer carries one. An approver's `approve` answers with their own signed approval record (another id); the one ticket
+ * is issued later, when the owner's gateway runs the proposal, and is seen on Tickets.
+ */
 export interface DecisionResult {
-  /** The ticket's id, when the answer carried one. */
-  ticketId?: string;
   /** A plain extra line instead of the ticket (e.g. "1 more approval needed"). */
   detail?: string;
   /** The detail is the line that the note could not be sealed for the person whose AI asked: it stands in place of the stamp's word. */
@@ -30,11 +31,9 @@ export function stampWord(kind: DecisionKind, isMandate: boolean): string {
   return kind === 'reject' ? 'Rejected' : 'Sent back to the AI';
 }
 
-/** The line under the stamp: "Ticket 3fa9c1d2", an extra detail, or "Recorded". */
-export function stampLine(kind: DecisionKind, result: DecisionResult | undefined): string {
-  if (result?.detail) return result.detail;
-  if (kind === 'approve' && result?.ticketId) return `Ticket ${shortTicketId(result.ticketId)}`;
-  return 'Recorded';
+/** The line under the stamp: an extra detail, or "Recorded". Never a ticket id (see {@link DecisionResult}). */
+export function stampLine(_kind: DecisionKind, result: DecisionResult | undefined): string {
+  return result?.detail ?? 'Recorded';
 }
 
 /**
@@ -59,14 +58,6 @@ export function unreadableNoteLine(
     lines.add(!name || name === label ? S8.noteNotReadableNoName : S8.noteNotReadable(name));
   }
   return lines.size === 0 ? undefined : [...lines].join(' ');
-}
-
-/** The id a response's `receipt` object carries, when it has one. */
-export function ticketIdOf(receipt: unknown): string | undefined {
-  if (!receipt || typeof receipt !== 'object') return undefined;
-  const r = receipt as Record<string, unknown>;
-  const id = r.id ?? r.receiptId ?? r.ticketId;
-  return typeof id === 'string' && id.length > 0 ? id : undefined;
 }
 
 /**

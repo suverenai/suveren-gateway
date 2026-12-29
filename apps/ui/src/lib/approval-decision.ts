@@ -8,7 +8,7 @@ import { spClient, type Proposal } from './sp-client';
 import { resolveDomainFor } from './my-queue';
 import { rejectOutcomeArgs } from '@suveren/approval-card/lib/reject-outcome';
 import { contentHashForDecision, noteRecipients } from '@suveren/approval-card/lib/use-proposal-content';
-import { ticketIdOf, unreadableNoteLine, type DecisionKind, type DecisionResult } from '@suveren/approval-card/lib/approval-flow';
+import { unreadableNoteLine, type DecisionKind, type DecisionResult } from '@suveren/approval-card/lib/approval-flow';
 
 interface Args {
   kind: DecisionKind;
@@ -46,8 +46,9 @@ export async function decideInQueue(
   // PE1 — the fingerprint of what THIS device decrypted and showed.
   const contentHash = await contentHashForDecision(proposal);
   if (kind === 'approve') {
-    const res = await spClient.resolveProposal(proposal.id, 'commit', domain, { contentHash, shownHash, checkProof });
-    return { ticketId: ticketIdOf(res.receipt) };
+    // The answer carries no ticket (DecisionResult): the ticket is issued when the owner's gateway runs the proposal.
+    await spClient.resolveProposal(proposal.id, 'commit', domain, { contentHash, shownHash, checkProof });
+    return {};
   }
   if (kind === 'reject') {
     await spClient.resolveProposal(proposal.id, 'reject', domain, { ...rejectOutcomeArgs(), contentHash, shownHash });
@@ -97,7 +98,6 @@ export async function decideAsApprover(
       const { requiredApprovals, approvedCount } = result;
       const stillNeeded = requiredApprovals !== undefined && approvedCount !== undefined ? requiredApprovals - approvedCount : undefined;
       return {
-        ticketId: ticketIdOf(result.receipt),
         ...(stillNeeded !== undefined && stillNeeded > 0
           ? { detail: `${stillNeeded} more approval${stillNeeded === 1 ? '' : 's'} still needed` }
           : {}),

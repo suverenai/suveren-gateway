@@ -13,6 +13,12 @@ vi.mock('./sp-client', () => ({
     encryptProposalNote: vi.fn(async () => ({ noteEncrypted: { ciphertext: 'c', keys: {} }, unreadableFor: unreadable })),
     resolveProposal: vi.fn(async (...a: unknown[]) => { calls.resolve.push(a); return {}; }),
     rejectProposal: vi.fn(async (...a: unknown[]) => { calls.reject.push(a); return {}; }),
+    // The Authority Server's real approve answer: the approver's own signed approval record, never a ticket.
+    approveProposal: vi.fn(async () => ({
+      receipt: { id: '2f1e5a40-0000-4000-8000-000000000000', type: 'action-approval', approver: 'ub', actionId: 'p1', signature: 's' },
+      status: 'committed', approvedBy: { ub: { receiptId: '2f1e5a40-0000-4000-8000-000000000000', at: 1 } }, requiredApprovals: 1, approvedCount: 1,
+    })),
+    getAttestationIntent: vi.fn(async () => null),
   },
 }));
 vi.mock('./my-queue', () => ({ resolveDomainFor: () => 'owner' }));
@@ -84,5 +90,12 @@ describe.each([
     unreadable = ['uo'];
     expect(await run(prop('uo'), 'uo', names(D.olga))).toEqual({});
     expect(sent()).toBe(1);
+  });
+});
+
+describe('Approve as an above-cap approver', () => {
+  it("names no ticket: the answer is the approver's own approval record; the one ticket comes when the owner's gateway runs it", async () => {
+    // 0.59 kit walk: Ben's stamp said "Ticket 2f1e5a40" (his approval record) while Anna's Tickets page showed the real ticket.
+    expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub' })).toEqual({});
   });
 });
