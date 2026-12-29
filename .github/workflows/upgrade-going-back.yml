@@ -50,9 +50,10 @@ on:
         required: false
         default: ''
       e2e_ref:
-        description: 'suveren-e2e ref the test comes from.'
+        description: 'suveren-e2e ref the test comes from. Empty: the default below (E2E_REF).'
         required: false
-        default: 'main'
+        # Empty, so a dispatch takes the same default as a pull request (a non-empty default here would always win).
+        default: ''
       as_ref:
         description: 'suveren-authority-server ref the Authority Server is built from.'
         required: false
