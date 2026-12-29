@@ -2,7 +2,7 @@
  * check-pending-commitments for a request the Authority Server CLOSED because too few people who may approve it are left
  * (AS 0.6.1, APPROVAL_IMPOSSIBLE: someone who could approve it left the team; the request may never have been approved). Before the
  * fix the AI was told "was approved, but the Authority Server refused its ticket … ask the person (e.g. for a higher limit)", which is
- * wrong twice. The AS's own reason is passed on; the gateway adds one next step (DRAFT). The listing (no id) says it is closed.
+ * wrong twice. The AS's own reason is passed on; the gateway adds one next step (approved 2026-12-29, text round item 36). The listing (no id) says it is closed.
  */
 import { describe, it, expect, vi } from 'vitest';
 import { checkPendingCommitmentsHandler } from '../src/tools/commitments';
@@ -59,7 +59,7 @@ describe('a request closed because too few people who may approve it are left (A
   it('an approval from someone who left (closed after approval): the owner-approved next step, not "a higher limit"', async () => {
     const left = { ...CLOSED, refusal: { code: 'APPROVAL_REQUIRED', message: 'An approval on this action came from someone who is no longer in the team, so it no longer counts. Nothing ran.', at: now } };
     const { text } = await ask(stateFor(async () => left), { proposal_id: CLOSED.id });
-    expect(text).toBe(`Proposal ${CLOSED.id}: the Authority Server refused its ticket — ${left.refusal.message} Tell the person that an approver left the team; they decide who approves it now.`);
+    expect(text).toBe(`Proposal ${CLOSED.id} is CLOSED and will never run. The Authority Server's reason: ${left.refusal.message} Tell the person that an approver left the team; they decide who approves it now.`);
     expect(text).not.toMatch(/higher limit/);
   });
 

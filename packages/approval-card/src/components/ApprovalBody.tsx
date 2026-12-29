@@ -34,7 +34,7 @@ import { useMandateUsage, COVERED_UNAVAILABLE } from '../lib/mandate-usage';
 import { limitWordsForTool } from '../lib/limit-words';
 import { previewBoxView, sealedTileHeading } from '../lib/approval-preview-view';
 import { SystemBoxes } from './RenderedCreationView';
-import { MandateProposalBody, MandateFold } from './MandateProposalCard';
+import { MandateProposalBody, MandateFold, MANDATE_TITLE_BY_AI } from './MandateProposalCard';
 import { cardFacts } from '../lib/mandate-card-model';
 import type { FactSchema } from '../lib/mandate-facts';
 import { isTestSetupAction, profileIdentity, shortProfileId } from '../lib/profile-identity';
@@ -590,7 +590,8 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
         {isMandate && (parts.workspace || parts.title) && (
           <dl className="av3-mandate-rows" data-testid="mandate-applies-to">
             {parts.workspace && <><dt>Applies to</dt><dd>{parts.workspace}</dd></>}
-            {parts.title && <><dt>Title</dt><dd>{parts.title}</dd></>}
+            {/* The AI proposed the title: labelled like the intent (text round item 26 A, approved 2026-12-29). */}
+            {parts.title && <><dt>{MANDATE_TITLE_BY_AI}</dt><dd>{parts.title}</dd></>}
           </dl>
         )}
       </section>

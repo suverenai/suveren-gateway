@@ -43,10 +43,8 @@ describe('ProposalRate', () => {
 
   it('the refusal names the limit and the wait', () => {
     const t = proposalRateRefusalText({ ok: false, scope: 'mandate', max: 20, windowMs: 600_000, retryAfterMs: 90_000 });
-    expect(t).toContain('20 approvals under this mandate in the last 10 minutes');
-    expect(t).toContain('Nothing was asked and no ticket was requested');
-    expect(t).toContain('2 minutes');
-    expect(proposalRateRefusalText({ ok: false, scope: 'gateway', max: 300, windowMs: 86_400_000, retryAfterMs: 1 })).toContain('on this gateway in the last 24 hours');
+    expect(t).toBe('Refused: 20 approval requests under this mandate in 10 minutes is the limit. Nothing was asked. Tell the person; the waiting ones are under **Approvals**. You can ask again in 2 minutes.');
+    expect(proposalRateRefusalText({ ok: false, scope: 'gateway', max: 300, windowMs: 86_400_000, retryAfterMs: 1 })).toBe('Refused: 300 approval requests on this gateway in 24 hours is the limit. Nothing was asked. Tell the person; the waiting ones are under **Approvals**. You can ask again in 1 minute.');
   });
 });
 
@@ -108,7 +106,7 @@ describe('A4-3 (re-run): 400 parallel review requests', () => {
     expect(h.submitProposal).toHaveBeenCalledTimes(limit);
     const refused = results.filter(r => r.isError);
     expect(refused).toHaveLength(400 - limit);
-    expect((refused[0].content[0] as { text: string }).text).toContain(`you already asked for ${limit} approvals under this mandate`);
+    expect((refused[0].content[0] as { text: string }).text).toContain(`Refused: ${limit} approval requests under this mandate in 10 minutes is the limit.`);
     // One blocked record for the flood, not 380: the person's list of blocked calls is kept.
     expect(h.recorded.filter(r => r.code === 'PROPOSAL_RATE_LIMITED')).toHaveLength(1);
   });

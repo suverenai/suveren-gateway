@@ -367,14 +367,21 @@ describe('unlock (screen 4)', () => {
       } finally { vi.unstubAllGlobals(); }
     });
 
-    it('a browser the gateway does not know here (touchHere false): no Touch ID button, the password form', async () => {
+    it('a browser the gateway does not know here (touchHere false): no Touch ID button, the password form, and the hint (text round item 23)', async () => {
       const { client } = fakeClient({ '/auth/platform/status': { body: { unlockEnabled: true, touchHere: false } } });
       const u = new UnlockDriver(deps(client).d);
       await u.init();
-      expect(u.get()).toMatchObject({ touchAvailable: false, ready: true });
+      expect(u.get()).toMatchObject({ touchAvailable: false, ready: true, touchNotHere: true });
     });
 
-    it('refused before any prompt (touch_not_here): the button goes, no message, nothing opened', async () => {
+    it('Touch ID not on for this gateway: no hint', async () => {
+      const { client } = fakeClient({ '/auth/platform/status': { body: { unlockEnabled: false, touchHere: false } } });
+      const u = new UnlockDriver(deps(client).d);
+      await u.init();
+      expect(u.get().touchNotHere).toBeUndefined();
+    });
+
+    it('refused before any prompt (touch_not_here): the button goes, no error, the hint instead (item 23), nothing opened', async () => {
       const { client } = fakeClient({ '/auth/platform/status': { body: { unlockEnabled: true } }, '/auth/unlock/platform': refuse(403, 'touch_not_here') });
       const { d, log } = deps(client);
       const u = new UnlockDriver(d);
@@ -383,7 +390,7 @@ describe('unlock (screen 4)', () => {
       await u.withTouch();
       expect(log).toEqual([]);
       expect(u.get().error).toBeUndefined();
-      expect(u.get()).toMatchObject({ touchAvailable: false, touchBusy: false });
+      expect(u.get()).toMatchObject({ touchAvailable: false, touchBusy: false, touchNotHere: true });
     });
 
     // After the update to 0.59 no browser is known; a person who only used Touch ID (and forgot the password) gets in

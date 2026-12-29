@@ -86,14 +86,17 @@ export class DataFileFormatError extends Error {
   }
 }
 
-/** The line the person reads (DRAFT wording, text round). */
+/** For someone who went back on purpose (approved 2026-12-29, text round item 42, open question B). */
+const WENT_BACK = ' If you went back on purpose, ask IT: the data stays as it is until a newer gateway opens it.';
+
+/** The line the person reads (approved 2026-12-29, text round items 42.1 A and 42.2 A, plus the open question's B). */
 export function dataFileFormatLine(path, found, supported) {
   const newer = typeof found === 'number' && Number.isInteger(found) && found > supported;
   return newer
     ? `${path} was saved by a newer version of the Suveren gateway (data format ${found}; this version reads format ${supported}). `
-      + 'This version does not open it, so nothing in it is changed. Update the gateway to the newest version.'
+      + 'This version does not open it, so nothing in it is changed. Update the gateway to the newest version.' + WENT_BACK
     : `${path} has a data format this version of the Suveren gateway does not know (${JSON.stringify(found)}; it reads format ${supported}). `
-      + 'This version does not open it, so nothing in it is changed. Update the gateway to the newest version.';
+      + 'This version does not open it, so nothing in it is changed. Update the gateway to the newest version.' + WENT_BACK;
 }
 
 /**

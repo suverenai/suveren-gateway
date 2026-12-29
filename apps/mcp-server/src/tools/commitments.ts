@@ -251,8 +251,8 @@ export async function executeCommitted(
     // cannot reach the connector. Nothing is asked and nothing is written; the next tick or check tries again.
     if (!discovered) {
       return {
-        // DRAFT (row 33, 2026-12-28): new AI-facing text, for the owner to approve.
-        text: `Proposal ${proposal.id} was approved; its connector is not running yet, so this gateway runs it once it is. Do not call the tool again.`,
+        // Approved 2026-12-29 (text round item 29.2 B).
+        text: `Proposal ${proposal.id} was approved and will run as soon as its connector is running. Do not call the tool again.`,
         isError: true,
       };
     }
@@ -315,7 +315,8 @@ export async function executeCommitted(
   // Nothing is requested, so the proposal stays committed and runs once the tool is offered again.
   if (!discovered) {
     return {
-      text: `Proposal ${proposal.id}: not run — "${proposal.tool}" is not available on this gateway right now. Nothing ran and no ticket was requested.`, // DRAFT
+      // Approved 2026-12-29 (text round item 30.2).
+      text: `Proposal ${proposal.id}: not run — "${proposal.tool}" is not available on this gateway right now. Nothing ran and no ticket was requested.`,
       isError: true,
     };
   }
@@ -336,8 +337,9 @@ export async function executeCommitted(
     const refusedNow = refusedArgNames(Object.keys(toolArgs).filter(k => !fromSettings.has(k)));
     if (refusedNow.length > 0) {
       return {
+        // Approved 2026-12-29 (text round item 30.3 B): the AI reads it, so it makes the new request itself.
         text: `Proposal ${proposal.id}: blocked — the request carries ${refusedNow.map(x => `"${x}"`).join(', ')}, a name the gateway does not accept for a tool that changes something. ` +
-          `Nothing ran and no ticket was requested. Ask the AI for a new request without it.`, // DRAFT
+          `Nothing ran and no ticket was requested. Make a new request without it.`,
         isError: true,
       };
     }
@@ -475,7 +477,7 @@ export async function executeCommitted(
       if (code === 'PROPOSAL_ALREADY_EXECUTED') {
         // This gateway asked for the ticket and never started (row 33), and the Authority Server will not give it back.
         if (interruptedBeforeStart(state, proposal.id)) {
-          return { text: stoppedBeforeRunningText(proposal.id), isError: true };
+          return { text: notHandedBackText(proposal.id), isError: true };
         }
         const local = localOutcomeOfExecuted(proposal, state);
         if (local) return local;
@@ -924,8 +926,17 @@ function resumable(state: SharedState, proposalId: string, now = Math.floor(Date
   return row?.state === 'requested' && now - row.startedAt <= RESUME_MAX_AGE_SECONDS;
 }
 
-/** DRAFT (row 33, 2026-12-28): new AI-facing text, for the owner to approve. */
-function stoppedBeforeRunningText(proposalId: string): string {
+/** Too old to run after a stop (RESUME_MAX_AGE_SECONDS). Approved 2026-12-29 (text round item 29.1 B). Exported for its test. */
+export function stoppedBeforeRunningText(proposalId: string): string {
+  return `Proposal ${proposalId} was approved, but this gateway stopped before running it, and it is now too old to run. Nothing ran. ` +
+    'Tell the person; a new attempt needs a new request and approval.';
+}
+
+/**
+ * After a stop, the Authority Server does not hand the issued ticket back (a different request): not "too old", so not item
+ * 29.1's text. DRAFT (row 33, 2026-12-28): the earlier wording, which no text-round item covers.
+ */
+function notHandedBackText(proposalId: string): string {
   return `Proposal ${proposalId} was approved and its ticket was issued, but this gateway stopped before running it — nothing ran. ` +
     'A new attempt needs a new request and approval.';
 }
@@ -1306,7 +1317,8 @@ export function checkPendingCommitmentsHandler(
             return {
               content: [{
                 type: 'text' as const,
-                text: `Proposal ${match.id} was SENT BACK FOR A CHANGE by ${who}: "${note ?? ''}". ` +
+                // [Suveren gateway]: the gateway's own line, so a connector cannot pass the same sentence off as it (text round item 40 A).
+                text: `[Suveren gateway] Proposal ${match.id} was SENT BACK FOR A CHANGE by ${who}: "${note ?? ''}". ` +
                   `The action did not run. You may adjust it and propose again — a new proposal the ` +
                   `person approves again. Do not resend the same values.`,
               }],

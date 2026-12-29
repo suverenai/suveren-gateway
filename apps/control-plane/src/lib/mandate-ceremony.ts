@@ -204,7 +204,7 @@ function durationWords(seconds: number): string {
 
 /**
  * The refusal of a duration above the profile's `ttl.max`, for the AI to pass on: what was asked, the longest
- * possible, in days and in `duration_hours`. DRAFT (2026-12-29, "Duration" in the text round). Exported for its test.
+ * possible, in days and in `duration_hours`. Approved 2026-12-29 (text round item 34 A). Exported for its test.
  */
 export function durationTooLongText(askedSeconds: number, maxSeconds: number, profileId: string): string {
   // duration_hours is a number of hours, so a maximum under an hour is said as a fraction (never "duration_hours 0").

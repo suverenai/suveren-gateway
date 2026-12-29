@@ -84,6 +84,8 @@ export function MandateTechnicalBody({ proposal, version, legendNote }: { propos
 
 /** The label over the intent of a proposal an AI wrote. */
 export const INTENT_BY_AI = 'Intent — written by the AI, becomes your words when you sign';
+/** The mandate's title on a proposal card: the AI wrote it (approved 2026-12-29, text round item 26 A). */
+export const MANDATE_TITLE_BY_AI = 'Title, written by the AI';
 
 // ─── The card ─────────────────────────────────────────────────────────────────
 
