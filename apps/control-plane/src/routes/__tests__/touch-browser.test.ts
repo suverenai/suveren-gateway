@@ -9,13 +9,14 @@
  * fake helper process (a real touch cannot be automated). A spy on the vault's two touch calls counts the prompts.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { StubAs } from '../../__tests__/helpers/stub-as';
 import { bootGateway, call, sessionHeaders, sessionOf, browserHeaders, withBrowser, touchBrowserOf, tmpDir, PW, type GatewayRig, type TouchBrowser } from '../../__tests__/helpers/device-rig';
 import { PlatformHelper } from '../../lib/platform-helper';
 import { TouchBrowsers, TOUCH_BROWSER_IDLE_MS, TOUCH_BROWSER_MAX } from '../../lib/touch-browsers';
+import { writeOpener, OPENER_TTL_MS, TOUCH_OPENER_DIR } from '../../../../../bundle/lib/first-start-opener.mjs';
 
 const FAKE = fileURLToPath(new URL('../../../../../packages/unlock-helper/test/fake-helper.mjs', import.meta.url));
 
@@ -275,5 +276,68 @@ describe('the store of browsers (lib/touch-browsers.ts)', () => {
     } finally { chmodSync(dir, 0o700); }
     const b = pair(tb.issue(4000));
     expect(tb.knows(b)).toBe(true);
+  });
+});
+
+// After the update to 0.59 no browser is known yet (touch-browsers.json does not exist): every browser needs the password
+// once. A person who only ever used Touch ID and forgot the password had no way back in: the touch was refused before a
+// prompt, the master-code recovery and the password change need a page session, reset-data needs the password. The way
+// back: a single-use opener that only this OS user can make (a file in the owner-only data folder), carried in the
+// address by `suveren-gateway open` and the "unlock me" notification. Another OS user (the case of finding 1b) cannot
+// make one, so it still gets no prompt.
+describe('after the update: Touch ID still opens the page from `suveren-gateway open` or the notification (no password)', () => {
+  /** Touch ID on, then the update: the gateway restarts and knows no browser. */
+  async function afterUpdate() {
+    const t = await touchOn();
+    rmSync(join(t.dir, 'touch-browsers.json'), { force: true });
+    await t.gw.close();
+    open.splice(open.indexOf(t.gw), 1);
+    const gw = await boot(t.as, t.dir, fakeHost());
+    expect(gw.vault.isUnlocked()).toBe(false);
+    return { ...t, gw, prompts: promptCounter(gw) };
+  }
+
+  it('locked out before the fix: a fresh browser gets no Touch ID, and nothing else opens the page without the password', async () => {
+    const { gw, prompts } = await afterUpdate();
+    expect((await call(gw.port, 'GET', '/auth/platform/status')).body).toMatchObject({ unlockEnabled: true, touchHere: false });
+    expect((await call(gw.port, 'POST', '/auth/unlock/platform', { body: {} })).body).toMatchObject({ code: 'touch_not_here' });
+    expect((await call(gw.port, 'POST', '/auth/device/recover/start', { body: { code: 'x' } })).status).toBe(401);
+    expect(prompts()).toBe(0);
+  });
+
+  it('an opener made in the data folder lets this browser touch once: the page opens and the browser is known from then on', async () => {
+    const { gw, dir, prompts } = await afterUpdate();
+    const opener = writeOpener(dir, OPENER_TTL_MS, Date.now(), TOUCH_OPENER_DIR);
+    const r = await call(gw.port, 'POST', '/auth/unlock/platform', { body: { opener } });
+    expect(r.status, r.text).toBe(200);
+    expect(r.body).toMatchObject({ ok: true, unlocked: true, sessionOpened: true });
+    expect(prompts()).toBe(1);
+    const session = sessionOf(r);
+    expect((await call(gw.port, 'GET', '/auth/platform/capabilities', { headers: sessionHeaders(session) })).status).toBe(200);
+    // The browser got its two secrets: the next touch needs no opener.
+    const b = session.touch!;
+    expect(b).toBeTruthy();
+    expect((await call(gw.port, 'GET', '/auth/platform/status', { headers: browserHeaders(b, gw.port) })).body).toMatchObject({ touchHere: true });
+    const again = await call(gw.port, 'POST', '/auth/unlock/platform', { body: {}, headers: browserHeaders(b, gw.port) });
+    expect(again.body).toMatchObject({ ok: true, sessionOpened: true });
+  });
+
+  it('the opener is single-use, checked before any prompt, and a made-up or expired one gets no prompt', async () => {
+    const { gw, dir, prompts } = await afterUpdate();
+    const opener = writeOpener(dir, OPENER_TTL_MS, Date.now(), TOUCH_OPENER_DIR);
+    expect((await call(gw.port, 'POST', '/auth/unlock/platform', { body: { opener } })).status).toBe(200);
+    const used = prompts();
+    // Used up: a second caller with the same opener (one that read the address) gets nothing.
+    const replay = await call(gw.port, 'POST', '/auth/unlock/platform', { body: { opener } });
+    expect(replay.body).toMatchObject({ code: 'touch_not_here' });
+    expect(replay.body.sessionToken).toBeUndefined();
+    // Made up (any program can send a string), or expired.
+    expect((await call(gw.port, 'POST', '/auth/unlock/platform', { body: { opener: 'A'.repeat(32) } })).body).toMatchObject({ code: 'touch_not_here' });
+    const old = writeOpener(dir, 1_000, Date.now() - 60_000, TOUCH_OPENER_DIR);
+    expect((await call(gw.port, 'POST', '/auth/unlock/platform', { body: { opener: old } })).body).toMatchObject({ code: 'touch_not_here' });
+    // A first-start opener (another folder, another purpose) is not a touch opener.
+    const start = writeOpener(dir);
+    expect((await call(gw.port, 'POST', '/auth/unlock/platform', { body: { opener: start } })).body).toMatchObject({ code: 'touch_not_here' });
+    expect(prompts()).toBe(used);
   });
 });

@@ -162,7 +162,8 @@ export class DeviceClient {
   }
   /** With this browser's touch key, so a browser that already has one keeps it (lib/touch-browser-key.ts). */
   unlock(password: string) { return this.go<UnlockAnswer>('/auth/unlock', { ...json({ password }), headers: touchBrowserHeaders() }); }
-  unlockPlatform() { return this.go<PlatformUnlockAnswer>('/auth/unlock/platform', { ...json({}), headers: touchBrowserHeaders() }); }
+  /** `opener`: the single-use touch opener from the address, for a browser the gateway does not know yet (start-claim.ts). */
+  unlockPlatform(opener?: string) { return this.go<PlatformUnlockAnswer>('/auth/unlock/platform', { ...json(opener ? { opener } : {}), headers: touchBrowserHeaders() }); }
   platformCapabilities() { return this.go<PlatformCapabilities>('/auth/platform/capabilities'); }
   /** Turn unlock by Touch ID on (page session; the unlock password, and the touches the helper asks for). */
   enablePlatform(password: string) { return this.go<{ backend: string; policy: string }>('/auth/platform/enable', { ...json({ password }), headers: touchBrowserHeaders() }); }

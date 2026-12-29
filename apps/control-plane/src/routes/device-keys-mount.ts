@@ -30,6 +30,7 @@ import type { AsFetchPinning } from '../lib/as-tls-pin';
 import { PlatformHelper, unlockKeyService } from '../lib/platform-helper';
 import { CheckKeyStore, PlatformChecks, platformGate, platformPresence } from '../lib/platform-checks';
 import { createPlatformRouter } from './platform';
+import { consumeOpener, TOUCH_OPENER_DIR } from '../../../../bundle/lib/first-start-opener.mjs';
 import { createDeviceRecoveryRouter, createRecoveryCallbackRouter } from './device-recovery';
 import { DeviceRecovery } from '../lib/device-recovery';
 import { IdentityResetAlarm } from '../lib/identity-reset-alarm';
@@ -268,6 +269,7 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
       chain: new DeviceChainStore(o.vault),
       mcp: o.mcp,
       opensPageSession: o.platform.opensPageSession,
+      consumeTouchOpener: (token) => consumeOpener(o.vault.directory(), token, Date.now(), TOUCH_OPENER_DIR),
       afterUnlock: device ? () => signInAfterUnlock(device!) : undefined,
     }));
   }

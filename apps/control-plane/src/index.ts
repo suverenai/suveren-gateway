@@ -125,7 +125,7 @@ import { isSimulationMode } from './lib/simulation-mode';
 import { readPolicy } from './lib/policy';
 import { readPairing, clearPairing, fingerprintOf } from './lib/as-pairing';
 import { applyPendingReset } from './lib/reset-data';
-import { firstStartFragment } from './lib/first-start-claim';
+import { firstStartFragment, touchUnlockFragment } from './lib/first-start-claim';
 import { loadInternalSecret, internalSecret as internalSecretValue } from './lib/internal-secret';
 import { formatPinFingerprint, buildPinnedHttpsAgent, isPinCheckError, type AsFetchPinning } from './lib/as-tls-pin';
 import { asAuthHeaders } from './lib/as-credential';
@@ -1577,7 +1577,9 @@ app.listen(port, bindHost, () => {
     const { title, message, url } = lockedNotification(port, process.env, vault.hasPassword());
     // Pass the URL so the notification is clickable where the platform allows
     // it — otherwise clicking the "unlock me" notice opens Finder.
-    notify(title, message, process.platform, url + firstStartFragment(DATA_DIR));
+    // A first start: its opener. A gateway with Touch ID / Windows Hello unlock on: an opener for one touch, so the
+    // notification opens the page also in a browser that never typed the password there (routes/platform.ts).
+    notify(title, message, process.platform, url + (firstStartFragment(DATA_DIR) || (vault.hasPlatformUnlock() ? touchUnlockFragment(DATA_DIR) : '')));
   }
 
   // Doorbell for pending reviews. Content-free and action-free by design — see

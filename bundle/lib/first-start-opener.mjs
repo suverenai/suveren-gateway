@@ -13,6 +13,14 @@ import { join } from 'node:path';
  * A used opener's file is gone, so it can never come back. The control plane removes the folder with the code.
  */
 export const OPENER_DIR = 'first-start-openers';
+/**
+ * Openers for a TOUCH in a browser the gateway does not know yet (security review 1b: a touch opens the page only for a
+ * browser that signed in with the password, routes/platform.ts). Only this OS user can make one (the data folder is
+ * owner-only); another OS user, the case 1b closes, cannot. So after the update, or after 30 days away, a person who only
+ * ever used Touch ID is not locked out: `suveren-gateway open` and the "unlock me" notification carry one. Their own
+ * folder: a touch opener never opens a first start, and a first-start opener never asks for a touch.
+ */
+export const TOUCH_OPENER_DIR = 'touch-openers';
 /** `suveren-gateway open` launches the browser at once. */
 export const OPENER_TTL_MS = 2 * 60_000;
 
@@ -38,8 +46,8 @@ function prune(dir, now) {
 }
 
 /** Make an opener valid for `ttlMs`; returns the token (for the address only). */
-export function writeOpener(dataDir, ttlMs = OPENER_TTL_MS, now = Date.now()) {
-  const dir = join(dataDir, OPENER_DIR);
+export function writeOpener(dataDir, ttlMs = OPENER_TTL_MS, now = Date.now(), folder = OPENER_DIR) {
+  const dir = join(dataDir, folder);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   prune(dir, now);
   const token = randomBytes(24).toString('base64url');
@@ -48,9 +56,9 @@ export function writeOpener(dataDir, ttlMs = OPENER_TTL_MS, now = Date.now()) {
 }
 
 /** Is `token` a valid opener? Used up by the first caller that asks, whether or not it is still in time. */
-export function consumeOpener(dataDir, token, now = Date.now()) {
+export function consumeOpener(dataDir, token, now = Date.now(), folder = OPENER_DIR) {
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{16,64}$/.test(token)) return false;
-  const dir = join(dataDir, OPENER_DIR);
+  const dir = join(dataDir, folder);
   const file = join(dir, `${sha(token)}.json`);
   const taken = `${file}.used-${process.pid}-${randomBytes(4).toString('hex')}`;
   try { renameSync(file, taken); } catch { return false; } // not there, or another caller took it first
