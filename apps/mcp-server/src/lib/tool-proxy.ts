@@ -25,7 +25,7 @@ import { appendVerificationFooter, shouldAttachFooter, stripOwnTrailingFooter, m
 import { computeContentBinding, attachTicketId } from './content-binding';
 import { unclassifiedArgs, sealedArgsRefusalText } from './sealed-args';
 import { applySettingArgs, settingArgsRefusalText } from './setting-args';
-import { hashToolArgs } from './execution-journal';
+import { completeAfterRun, hashToolArgs } from './execution-journal';
 import { computeSubmissionPreviewHash, failedBlockingChecks, getToolDisplayHints } from './preview';
 import { GATEWAY_VERSION } from './client-version';
 import { blockingRefusalReason } from './checks';
@@ -2896,8 +2896,8 @@ function createGatedToolHandlerInner(
           try {
             const result = actionRunUnknown(await integrationManager.callTool(tool.integrationId, tool.originalName, outgoingArgs));
             const created = createdRecordsOf(tool.integrationId, tool.originalName, result);
-            if (created.length > 0) state.executionJournal.complete(receiptId, 'done', undefined, undefined, created);
-            else state.executionJournal.complete(receiptId, 'done');
+            // The tool ran: a journal write failure from here on never turns this into "failed".
+            completeAfterRun(state.executionJournal, receiptId, created);
             recordAutomaticOutcome(state, receiptId, result);
             return result;
           } catch (err) {

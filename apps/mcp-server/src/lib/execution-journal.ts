@@ -28,7 +28,7 @@
  * reach. Every read goes back to disk for the same reason.
  */
 
-import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
+import * as nodeFs from 'node:fs';
 import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -134,12 +134,31 @@ function stableStringify(value: unknown): string {
   return '{' + keys.map(k => JSON.stringify(k) + ':' + stableStringify(obj[k])).join(',') + '}';
 }
 
+/**
+ * The file operations the journal uses. The real one is node:fs; a test passes a simulated disk
+ * that loses what was not flushed when it "crashes" (test/execution-journal-crash.test.ts).
+ */
+export interface JournalDisk {
+  existsSync(path: string): boolean;
+  readFileSync(path: string, encoding: 'utf8'): string;
+  mkdirSync(path: string, opts: { recursive: true; mode: number }): unknown;
+  openSync(path: string, flags: 'w' | 'r' | 'r+', mode?: number): number;
+  writeFileSync(fd: number, data: string, encoding: 'utf8'): void;
+  fsyncSync(fd: number): void;
+  closeSync(fd: number): void;
+  renameSync(from: string, to: string): void;
+}
+
+const NODE_DISK: JournalDisk = nodeFs as unknown as JournalDisk;
+
 export class ExecutionJournal {
   private readonly filePath: string;
+  private readonly disk: JournalDisk;
 
-  constructor(filePath?: string) {
+  constructor(filePath?: string, opts: { disk?: JournalDisk } = {}) {
     const baseDir = filePath && filePath.endsWith('.json') ? dirname(filePath) : (filePath ?? DEFAULT_DIR);
     this.filePath = join(baseDir, FILE_NAME);
+    this.disk = opts.disk ?? NODE_DISK;
   }
 
   /** Look a ticket up. Always reads from disk — another process may have written. */
@@ -268,9 +287,9 @@ export class ExecutionJournal {
   // ─── Persistence ────────────────────────────────────────────────────────
 
   private load(): JournalFile {
-    if (!existsSync(this.filePath)) return { version: 1, entries: [] };
+    if (!this.disk.existsSync(this.filePath)) return { version: 1, entries: [] };
     try {
-      const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as JournalFile;
+      const parsed = JSON.parse(this.disk.readFileSync(this.filePath, 'utf8')) as JournalFile;
       checkDataFormat(this.filePath, parsed);
       if (parsed?.version !== 1 || !Array.isArray(parsed.entries)) {
         throw new Error('unexpected shape');
@@ -290,12 +309,73 @@ export class ExecutionJournal {
   private persist(file: JournalFile): void {
     const cutoff = nowSec() - MAX_AGE_SECONDS;
     file.entries = file.entries.filter(e => e.startedAt >= cutoff);
-    mkdirSync(dirname(this.filePath), { recursive: true, mode: 0o700 });
+    this.disk.mkdirSync(dirname(this.filePath), { recursive: true, mode: 0o700 });
     // Write-then-rename so a crash mid-write cannot leave a truncated file
     // that the next start reads as "nothing executed".
-    const tmp = this.filePath + '.tmp';
-    writeFileSync(tmp, JSON.stringify(file, null, 2), { mode: 0o600 });
-    renameSync(tmp, this.filePath);
+    //
+    // Flushed to the disk before this returns (security review A3-3): the file before the
+    // rename, the folder after it. Recovery reads `requested` as "the action cannot have
+    // started" and may run it; a `intent` row that was only in the OS cache when the power
+    // went would come back as `requested` and the action would run twice. On macOS Node's
+    // fsync is F_FULLFSYNC (libuv; measured 2026-12-29: 3.7 ms, as F_FULLFSYNC, against
+    // 0.02 ms for a plain fsync).
+    // One temp name per process: a second process on the same data folder must not truncate
+    // the temp file this one is about to rename.
+    const tmp = `${this.filePath}.tmp.${process.pid}`;
+    const fd = this.disk.openSync(tmp, 'w', 0o600);
+    try {
+      this.disk.writeFileSync(fd, JSON.stringify(file, null, 2), 'utf8');
+      flush(() => this.disk.fsyncSync(fd));
+    } finally {
+      this.disk.closeSync(fd);
+    }
+    this.disk.renameSync(tmp, this.filePath);
+    this.flushFolder(dirname(this.filePath));
+  }
+
+  /**
+   * Make the rename durable. POSIX: fsync the folder. Windows cannot open a folder for this;
+   * there the renamed file itself is flushed (FlushFileBuffers through fsync), which on NTFS
+   * writes the file's metadata, its new name included. Not verified by a real power loss on
+   * Windows.
+   */
+  private flushFolder(dir: string): void {
+    const fd = process.platform === 'win32' ? this.disk.openSync(this.filePath, 'r+') : this.disk.openSync(dir, 'r');
+    try { flush(() => this.disk.fsyncSync(fd)); } finally { this.disk.closeSync(fd); }
+  }
+}
+
+/**
+ * `complete(…, 'done')` once the tool has RUN and answered. A journal write that fails here
+ * (a full disk, an I/O error from the flush) must not change what is reported: the action ran.
+ * The row stays `intent` ("started, outcome unknown"), which never runs again, and the failure
+ * is logged (security review A3-3, review of the fix).
+ */
+export function completeAfterRun(
+  journal: Pick<ExecutionJournal, 'complete'>,
+  ticketId: string,
+  createdRecords?: Array<{ kind: string; id: string }>,
+): void {
+  try {
+    if (createdRecords && createdRecords.length > 0) journal.complete(ticketId, 'done', undefined, undefined, createdRecords);
+    else journal.complete(ticketId, 'done');
+  } catch (err) {
+    console.error(`[ExecutionJournal] ticket ${ticketId} ran, but its row could not be closed; it stays "started":`, err);
+  }
+}
+
+/**
+ * Run an fsync. A file system that cannot flush at all (EINVAL, ENOTSUP) is accepted as it is;
+ * any other failure (EIO, ENOSPC) throws, so the caller refuses to run the action rather than
+ * run it on a record that may not survive.
+ */
+function flush(fsync: () => void): void {
+  try {
+    fsync();
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'EINVAL' || code === 'ENOTSUP') return;
+    throw err;
   }
 }
 
