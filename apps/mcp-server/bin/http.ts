@@ -50,6 +50,7 @@ import { buildMandateBrief } from '../src/lib/mandate-brief';
 import { decodeMandateBlob } from '@hap/core';
 import { executeCommitted, installCommittedExecutor, buildSkippedProposalNote } from '../src/tools/commitments';
 import { CommittedExecutor, ExecutorLock, describeAutoExecutionLog } from '../src/lib/committed-executor';
+import { notifyControlPlane } from '../src/lib/cp-notify';
 import type { SPProposal } from '../src/lib/sp-client';
 import { resolveWhoLabel } from '../src/lib/who-label';
 import { outcomeEntryFor } from '../src/lib/outcome-outbox';
@@ -1758,6 +1759,10 @@ startupChecks().then(() => app.listen(port, bindHost, () => {
 
   // Nothing runs yet: connector trees an earlier install replaced can go now (see connector-tree.ts).
   removeOldConnectorTrees();
+
+  // Row 34: this server holds no session and no vault key yet. A control plane that is already open (this server
+  // restarted on its own) gives both again, with the credentials; one that is locked or not up yet does nothing.
+  void notifyControlPlane('mcp-started');
 
   // Restore integrations from registry on startup
   startPendingIntegrations().then(() => {
