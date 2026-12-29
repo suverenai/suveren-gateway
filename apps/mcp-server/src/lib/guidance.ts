@@ -905,9 +905,24 @@ export function mandateEndedProposalText(proposalId: string, ended: MandateEnded
 export function approvalImpossibleText(proposalId: string, reason: string | undefined): string {
   const why = reason?.trim() ? ` The Authority Server's reason: ${reason.trim()}` : '';
   return `Proposal ${proposalId} is CLOSED and will never run.${why} ` +
-    // DRAFT (0.59 text round): the next step for a request closed because too few people who may approve it are left
-    'Do not wait for it and do not file it again with the same values. Tell the person; they decide who approves it now.';
+    // DRAFT (0.59 text round): the next step for a request closed because too few people who may approve it are left. True for every
+    // message the AS sends with this code (someone left; give the mandate again; the team admin adds an approver), so it names none.
+    'Do not wait for it. Tell the person the reason above; a new request can only be approved once what it names is done.';
 }
+
+/**
+ * The AI's line for a proposal the Authority Server closed because of who may approve it, or undefined for any other refusal:
+ * APPROVAL_IMPOSSIBLE (too few left), or an approval from someone who left the team. One place for every path that reads a refusal.
+ */
+export function approvalClosedText(proposalId: string, refusal: { code?: string; message?: string } | undefined): string | undefined {
+  if (!refusal) return undefined;
+  if (refusal.code === 'APPROVAL_IMPOSSIBLE') return approvalImpossibleText(proposalId, refusal.message);
+  if (isApproverLeftRefusal(refusal.code, refusal.message)) return approverLeftText(proposalId, refusal.message ?? '');
+  return undefined;
+}
+
+/** How long the listing (no id) keeps telling a closed request: a day after it was closed, never past the time it would have waited. */
+export const CLOSED_LISTED_FOR_S = 24 * 60 * 60;
 
 /** An approval that came from someone who left the team (AS: APPROVAL_REQUIRED, "no longer in the team"). */
 export function isApproverLeftRefusal(code: string | undefined, message: string | undefined): boolean {

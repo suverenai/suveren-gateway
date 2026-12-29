@@ -35,7 +35,7 @@ describe('a request closed because too few people who may approve it are left (A
     expect(isError).toBe(true);
     expect(text).toBe(
       `Proposal ${CLOSED.id} is CLOSED and will never run. The Authority Server's reason: ${REASON} ` +
-      'Do not wait for it and do not file it again with the same values. Tell the person; they decide who approves it now.',
+      'Do not wait for it. Tell the person the reason above; a new request can only be approved once what it names is done.',
     );
     expect(text).not.toMatch(/was approved|higher limit|refused its ticket|PENDING/);
   });
@@ -47,9 +47,11 @@ describe('a request closed because too few people who may approve it are left (A
     expect(text).not.toMatch(/PENDING|No pending commitments/);
   });
 
-  it('the listing stops telling it once the time it would have waited is over; other refusals stay out of the listing', async () => {
+  it('the listing stops telling it a day after the close, or once the time it would have waited is over; other refusals stay out', async () => {
     const old = { ...CLOSED, expiresAt: now - 1 };
     expect((await ask(stateFor(async () => old, [CLOSED.id]), {})).text).toContain('No pending commitments');
+    const dayOld = { ...CLOSED, refusal: { ...CLOSED.refusal!, at: now - 24 * 60 * 60 - 1 } };
+    expect((await ask(stateFor(async () => dayOld, [CLOSED.id]), {})).text).toContain('No pending commitments');
     const bound = { ...CLOSED, refusal: { code: 'BOUND_EXCEEDED', message: 'Over the limit.', at: now } };
     expect((await ask(stateFor(async () => bound, [CLOSED.id]), {})).text).toContain('No pending commitments');
   });
@@ -59,6 +61,13 @@ describe('a request closed because too few people who may approve it are left (A
     const { text } = await ask(stateFor(async () => left), { proposal_id: CLOSED.id });
     expect(text).toBe(`Proposal ${CLOSED.id}: the Authority Server refused its ticket — ${left.refusal.message} Tell the person that an approver left the team; they decide who approves it now.`);
     expect(text).not.toMatch(/higher limit/);
+  });
+
+  it('the listing tells an approved request closed because its approval came from someone who left, too', async () => {
+    const left = { ...CLOSED, refusal: { code: 'APPROVAL_REQUIRED', message: 'An approval on this action came from someone who is no longer in the team, so it no longer counts. Nothing ran.', at: now } };
+    const { text } = await ask(stateFor(async () => left, [CLOSED.id]), {});
+    expect(text).toContain('Tell the person that an approver left the team; they decide who approves it now.');
+    expect(text).not.toContain('No pending commitments');
   });
 
   it('any other refusal of an approved request keeps today\'s answer', async () => {

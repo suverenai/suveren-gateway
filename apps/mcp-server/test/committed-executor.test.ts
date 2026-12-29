@@ -546,4 +546,22 @@ describe('executeCommitted: the Authority Server refuses the ticket (bound excee
     expect(row?.outcome).toBe('as_refused');
     expect(state.executionJournal.get(`as_refused:${PROPOSAL.id}`)).toBeUndefined();
   });
+
+  it('PROPOSAL_REFUSED because a removal closed it meanwhile (approval from someone who left, AS 0.6.1): that line, never "a higher limit"', async () => {
+    const postReceipt = vi.fn().mockRejectedValue(
+      new SPReceiptError('This proposal was refused by the Authority Server and can never be executed. Submit a new proposal.', 409, {
+        approved: false,
+        errors: [{ code: 'PROPOSAL_REFUSED', message: 'This proposal was refused by the Authority Server and can never be executed. Submit a new proposal.' }],
+      }),
+    );
+    const { state } = buildState(dir, postReceipt);
+    const left = 'An approval on this action came from someone who is no longer in the team, so it no longer counts. Nothing ran.';
+    (state.spClient.getProposalById as ReturnType<typeof vi.fn>).mockResolvedValue({ ...PROPOSAL, status: 'refused', refusal: { code: 'APPROVAL_REQUIRED', message: left, at: 1 } });
+    const { im, callTool } = buildIntegrationManager();
+    const r = await executeCommitted(PROPOSAL, state, im);
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('Tell the person that an approver left the team; they decide who approves it now.');
+    expect(r.text).not.toMatch(/higher limit/);
+    expect(callTool).not.toHaveBeenCalled();
+  });
 });
