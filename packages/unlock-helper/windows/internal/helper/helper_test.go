@@ -140,6 +140,10 @@ func TestReasonTexts(t *testing.T) {
 		`grant the mandate for "Master-data"`:  grant("grant", "github.com/humanagencyprotocol/hap-profiles/master-data@0.1"),
 		`grant the mandate for "x/s a\"les@1"`: grant("grant", `x/s a"les@1`),
 	}
+	// the raw name must be plain ASCII before any case change: every mirror agrees (Fable review)
+	for _, id := range []string{"\u017fales@1", "x/\u0131tem@1", "\u00dfales@1", "\ufb01nance@1", "sales@1/\u0301x"} {
+		cases["grant the mandate for "+quoted(id)] = grant("grant", id)
+	}
 	for want, obj := range cases {
 		got, err := ReasonForObject(obj, nil, nil)
 		if err != nil || got != want {

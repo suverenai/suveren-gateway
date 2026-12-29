@@ -64,11 +64,12 @@ const PASSKEY_MEMBERS = ['typ', 'v', 'root_did', 'key_id', 'chain_seq', 'chain_h
 const GRANT_FIXED = ['typ', 'v', 'op', 'owner_did', 'key_id', 'chain_seq', 'chain_head', 'mandate_id', 'mandate_version', 'granted_at', 'nonce'];
 const quoted = (x) => `"${x.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
 // The area a profile id names, as the page says it (item 78); the real helpers' `areaName`. A name that is not plain keeps the whole id.
+// The area a profile id names (item 78); the real helpers' `areaName`: the raw name must be plain ASCII before any case change.
 const areaName = (id) => {
   const seg = id.slice(id.lastIndexOf('/') + 1);
   const raw = seg.includes('@') ? seg.slice(0, seg.indexOf('@')) : seg;
-  const area = raw.charAt(0).toUpperCase() + raw.slice(1);
-  return /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}$/.test(area) ? area : id;
+  if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}$/.test(raw)) return id;
+  return /^[a-z]/.test(raw) ? String.fromCharCode(raw.charCodeAt(0) - 32) + raw.slice(1) : raw;
 };
 const ANCHOR_MEMBERS = ['typ', 'v', 'member_did', 'team_id', 'admin_did', 'version', 'prev', 'key_id', 'chain_seq', 'chain_head', 'created_at', 'nonce'].sort().join(',');
 const LIST_MEMBERS = ['typ', 'v', 'team_id', 'version', 'prev', 'admin_did', 'members', 'handover', 'key_id', 'chain_seq', 'chain_head', 'created_at', 'nonce'].sort().join(',');

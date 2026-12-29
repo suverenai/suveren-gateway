@@ -169,6 +169,11 @@ func sha256hex(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: 
         #expect(reason(grant("grant", "github.com/humanagencyprotocol/hap-profiles/master-data@0.1")) == "grant the mandate for \"Master-data\"")
         // a name that is not plain keeps the whole id, quoted and escaped as before
         #expect(reason(grant("grant", "x/sa les!@1")) == "grant the mandate for \"x/sa les!@1\"")
+        // the raw name must be plain ASCII before any case change, split on Unicode scalars: every mirror agrees (Fable review)
+        for id in ["\u{17F}ales@1", "x/\u{131}tem@1", "\u{DF}ales@1", "\u{FB01}nance@1", "sales@1/\u{301}x"] {
+            #expect(reason(grant("grant", id)) == "grant the mandate for \"\(id)\"")
+        }
+        #expect(reason(grant("grant", "x/sales@\u{301}1")) == "grant the mandate for \"Sales\"")
         // a revoke is signed without a check: it has no text, so no prompt can be raised for it
         #expect(code(sign(k, grant("revoke"))) == "bad_request")
     }

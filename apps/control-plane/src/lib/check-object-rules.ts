@@ -83,12 +83,12 @@ export function checkReasonFor(bytes: Uint8Array, focus?: string, previous?: Uin
   return finish(text);
 }
 
-/** The area a profile id names, as the page says it (text round 2026-12-31, item 78; the helpers' `areaName`). A name that is not plain keeps the whole id. */
+/** The area a profile id names, derived from the id (text round 2026-12-31, item 78; the helpers' `areaName`): the raw name must be plain ASCII before any case change; anything else keeps the whole id. */
 export function grantAreaName(profileId: string): string {
   const seg = profileId.slice(profileId.lastIndexOf('/') + 1);
   const raw = seg.includes('@') ? seg.slice(0, seg.indexOf('@')) : seg;
-  const area = raw.charAt(0).toUpperCase() + raw.slice(1);
-  return APPROVE_NAME.test(area) ? area : profileId;
+  if (!APPROVE_NAME.test(raw)) return profileId;
+  return /^[a-z]/.test(raw) ? String.fromCharCode(raw.charCodeAt(0) - 32) + raw.slice(1) : raw;
 }
 
 function finish(text: string): string {

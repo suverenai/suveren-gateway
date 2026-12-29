@@ -304,7 +304,7 @@ the login-password fallback of `user-presence` shows the reason too.
 **Who writes the reason.** The helper, from the object (3.3). A caller cannot supply text. A caller that
 gives a different object than the one it hashes is refused (`digest_mismatch`); a caller that gives a true object
 gets a true text. What the person reads is what the signature covers, as long as the template is faithful.
-The template for the mandate grant (step 13) is in 3.3: placeholder wording naming the profile id; the grant has no title, so the text cannot say "offers by email".
+The template for the mandate grant (step 13) is in 3.3: the area derived from the profile id ("Sales" for `…/sales@0.4`, text round item 78), not the profile's display name, which is not in the signed grant; the grant has no title, so the text cannot say "offers by email".
 
 A touch to open a session and a touch for a change look different because the reasons differ.
 (Under DEC-47 an approval needs no check; only the unlock and *grant* touch.)

@@ -67,15 +67,21 @@ public enum ReasonText {
     public static func addMember(_ name: String, _ code: String) -> String { "add \(quoted(name)) to your team (code \(code))" }
     public static func grantMandate(_ profile: String) -> String { "grant the mandate for \(quoted(areaName(profile)))" }
     public static func changeMandate(_ profile: String) -> String { "change the mandate for \(quoted(areaName(profile)))" }
-    /// The area a profile id names, as the gateway page says it (text round 2026-12-31, item 78): the name before `@version` in the
-    /// id's last path segment, first letter upper case ("…/hap-profiles/sales@0.4" -> "Sales"; the gateway's `nameFromId` and the
-    /// approval prompt's `approveLabel` use the same rule). Built from the signed object only. An id whose name is not plain keeps the
-    /// whole id, quoted as before.
+    /// The area a profile id names, derived from the id (text round 2026-12-31, item 78): the name before `@` in the id's last
+    /// path segment, first letter upper case ("…/hap-profiles/sales@0.4" -> "Sales"; the rule of the approval prompt's `approveLabel`).
+    /// Built from the signed object only. The raw name must be plain ASCII (checked BEFORE any case change, split on Unicode scalars,
+    /// so every mirror agrees byte for byte); anything else keeps the whole id, quoted as before.
     static func areaName(_ profileId: String) -> String {
-        let seg = profileId.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? profileId
-        let raw = seg.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? seg
-        let area = raw.prefix(1).uppercased() + raw.dropFirst()
-        return isPlainName(area) ? area : profileId
+        let scalars = Array(profileId.unicodeScalars)
+        let start = (scalars.lastIndex(of: "/").map { $0 + 1 }) ?? 0
+        var seg = Array(scalars[start...])
+        if let at = seg.firstIndex(of: "@") { seg = Array(seg[..<at]) }
+        var view = String.UnicodeScalarView(); view.append(contentsOf: seg)
+        let raw = String(view)
+        guard isPlainName(raw), let first = seg.first else { return profileId }
+        guard first.value >= 0x61 && first.value <= 0x7A, let upper = Unicode.Scalar(first.value - 0x20) else { return raw }
+        var out = String.UnicodeScalarView(); out.append(upper); out.append(contentsOf: seg.dropFirst())
+        return String(out)
     }
 
     static let changeRequestMembers: Set<String> = ["request_id", "kind", "name", "change_hash", "gateway_key_id", "expires_at"]
