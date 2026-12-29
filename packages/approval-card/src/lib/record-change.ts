@@ -47,7 +47,7 @@ export function recordChange(
   const lines: CompareLine[] = [];
   const also: RecordChange['also'] = [];
   for (const [key, value] of Object.entries(toolArgs)) {
-    if (value === undefined || HIDDEN_ARG_KEYS.has(key) || key.startsWith('_') || exclude.has(key)) continue;
+    if (value === undefined || HIDDEN_ARG_KEYS.has(key) || exclude.has(key)) continue;
     const label = labels.get(key) ?? humanizeKey(key);
     if (key in record) {
       if (stable(record[key]) !== stable(value)) lines.push({ key, label, now: plainText(record[key]), next: plainText(value) });

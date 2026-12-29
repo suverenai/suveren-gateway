@@ -1,0 +1,324 @@
+/**
+ * Row 33 (gateway 1.0, G5): the crash window on the review path.
+ *
+ * The Authority Server marks a proposal `executed` when it issues the ticket. A gateway that dies after that and before
+ * it writes its `intent` (or `not_run`) row leaves only a `requested` row. Before the fix a later by-id check said
+ * "has already been EXECUTED" (nothing had run) and nothing ever ran it. Now the gateway asks for the ticket again, the
+ * Authority Server gives back the original (its replay rule, modelled here as the real one in
+ * suveren-authority-server apps/as/src/app/api/as/ticket/route.ts `alreadyExecutedResponse`), and it runs once.
+ *
+ * The crash is real: the review path runs in its own process, and the Authority Server kills that process after it
+ * marked the proposal executed and before its answer leaves. The data folder is then read by a fresh process state.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { spawn } from 'node:child_process';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { ExecutionJournal, hashToolArgs } from '../src/lib/execution-journal';
+import { checkPendingCommitmentsHandler, executeCommitted, recoverInterruptedProposals, newRecoveryMemo, RESUME_MAX_AGE_SECONDS, RESUME_TRY_EVERY_MS } from '../src/tools/commitments';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { SPClient, type SPProposal } from '../src/lib/sp-client';
+import type { SharedState } from '../src/lib/shared-state';
+import type { IntegrationManager, DiscoveredTool } from '../src/lib/integration-manager';
+import { testReceiptKeypair, makeSignedReceipt } from './helpers/real-receipt';
+
+const kp = testReceiptKeypair();
+
+const PROPOSAL: SPProposal = {
+  id: 'prop-crash-1',
+  authorizationId: 'authz_1',
+  profileId: 'test-deploy@1', // unregistered: no content binding
+  path: 'deploy@0.9',
+  pendingDomains: [],
+  committedBy: { owner: { userId: 'maria', at: 0 } },
+  rejectedBy: null,
+  tool: 'deploy-github__release',
+  toolArgs: { repo: 'o/r', commit: 'abc' },
+  executionContext: { action_type: 'release' },
+  status: 'committed',
+  executionResult: null,
+  createdAt: 0,
+  expiresAt: 0,
+};
+
+const TOOL: DiscoveredTool = {
+  originalName: 'release',
+  namespacedName: 'deploy-github__release',
+  integrationId: 'deploy-github',
+  description: '',
+  inputSchema: { type: 'object', properties: {} },
+  gating: { profile: 'deploy', executionMapping: {}, staticExecution: {} } as unknown as DiscoveredTool['gating'],
+};
+
+/** An Authority Server with the review path's real rules: committed → executed on the first ticket; afterwards the
+ *  original ticket again for the same request, PROPOSAL_ALREADY_EXECUTED for any other. */
+class ReviewAs {
+  proposals = new Map<string, SPProposal>();
+  original = new Map<string, { request: Record<string, unknown>; ticket: Record<string, unknown> }>();
+  ticketRequests = 0;
+  /** Called after the proposal is marked executed and before the answer is sent; may kill the caller. */
+  beforeAnswer: (() => Promise<void>) | null = null;
+  url = '';
+  private server!: Server;
+
+  async listen(): Promise<this> {
+    this.server = createServer((req, res) => { void this.handle(req, res); });
+    await new Promise<void>(r => this.server.listen(0, '127.0.0.1', r));
+    this.url = `http://127.0.0.1:${(this.server.address() as { port: number }).port}`;
+    return this;
+  }
+  close(): Promise<void> { return new Promise(r => { this.server.closeAllConnections?.(); this.server.close(() => r()); }); }
+
+  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const raw = await new Promise<string>(r => { let d = ''; req.on('data', c => (d += c)); req.on('end', () => r(d)); });
+    const url = new URL(req.url ?? '/', 'http://x');
+    const json = (status: number, body: unknown): void => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+    let m: RegExpExecArray | null;
+    if (req.method === 'GET' && (m = /^\/api\/proposals\/([^/]+)$/.exec(url.pathname))) {
+      const p = this.proposals.get(decodeURIComponent(m[1]));
+      return p ? json(200, { proposal: p }) : json(404, { error: 'Proposal not found' });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/as/ticket') {
+      this.ticketRequests++;
+      const body = JSON.parse(raw) as Record<string, unknown>;
+      const id = String(body.proposalId);
+      const p = this.proposals.get(id);
+      if (!p) return json(404, { approved: false, errors: [{ code: 'PROPOSAL_NOT_FOUND', message: 'not found' }] });
+      const same = (a: Record<string, unknown>) =>
+        a.action === body.action && a.actionType === body.actionType &&
+        JSON.stringify(a.executionContext) === JSON.stringify(body.executionContext) &&
+        a.proposalContentHash === body.proposalContentHash && a.contentHash === body.contentHash;
+      if (p.status === 'executed') {
+        const o = this.original.get(id);
+        if (o && same(o.request)) return json(200, { approved: true, ticket: o.ticket, idempotent: true });
+        return json(409, { approved: false, errors: [{ code: 'PROPOSAL_ALREADY_EXECUTED', message: 'This proposal has already been executed', field: 'proposalId' }] });
+      }
+      if (p.status !== 'committed') return json(403, { approved: false, errors: [{ code: 'PROPOSAL_NOT_APPROVED', message: `Proposal is in state ${p.status}` }] });
+      const ticket = makeSignedReceipt(kp, {
+        id: `ticket-${this.original.size + 1}`,
+        action: p.tool,
+        actionType: p.executionContext.action_type,
+        executionContext: p.executionContext,
+        authorizationId: p.authorizationId,
+        profileId: p.profileId,
+        proposalId: p.id,
+      });
+      this.proposals.set(id, { ...p, status: 'executed' });
+      this.original.set(id, { request: body, ticket });
+      if (this.beforeAnswer) {
+        await this.beforeAnswer();
+        res.destroy(); // the caller is gone: nothing to answer
+        return;
+      }
+      return json(200, { approved: true, ticket });
+    }
+    return json(404, { error: 'not found' });
+  }
+}
+
+/** Run the review path in its own process; the Authority Server kills it after it issued the ticket. */
+async function runAndCrash(as: ReviewAs, dir: string): Promise<{ killed: boolean; out: string }> {
+  const child = spawn(process.execPath, ['--import', 'tsx', join('test', 'helpers', 'crash-window-child.ts')], {
+    cwd: resolve(__dirname, '..'),
+    env: {
+      ...process.env,
+      CRASH_AS_URL: as.url, CRASH_DATA_DIR: dir, CRASH_PROPOSAL: JSON.stringify(PROPOSAL), CRASH_TOOL: JSON.stringify(TOOL),
+      CRASH_AS_KEY: kp.publicKeyHex, CRASH_AS_ISSUER: kp.issuer,
+      SUVEREN_DATA_DIR: dir, SUVEREN_DEVICE_KEYS: '', SUVEREN_INTERNAL_SECRET: '',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let out = '';
+  child.stdout!.on('data', c => { out += c; });
+  child.stderr!.on('data', c => { out += c; });
+  const exited = new Promise<NodeJS.Signals | null>(r => child.on('exit', (_code, signal) => r(signal)));
+  as.beforeAnswer = async () => { child.kill('SIGKILL'); await exited; };
+  const signal = await exited;
+  as.beforeAnswer = null;
+  return { killed: signal === 'SIGKILL', out };
+}
+
+/** The gateway after its restart: a fresh state over the same data folder. */
+function restartedGateway(as: ReviewAs, dir: string) {
+  const sp = new SPClient(as.url, { maxAttempts: 1, delaysMs: [0] });
+  sp.setSessionCookie('Bearer after-restart');
+  const callTool = vi.fn().mockResolvedValue({ content: [{ type: 'text', text: 'dispatched' }] });
+  const im = { getAllTools: () => [TOOL], callTool } as unknown as IntegrationManager;
+  const state = {
+    spClient: sp,
+    cache: { getAllAuthorizations: () => [], getPublicKey: async () => kp.publicKeyHex, getTrustedIssuer: async () => kp.issuer },
+    proposalSubmissions: {
+      get: (id: string) => (id === PROPOSAL.id ? {
+        proposalId: PROPOSAL.id, tool: PROPOSAL.tool, toolArgsHash: hashToolArgs(PROPOSAL.toolArgs),
+        executionContextHash: hashToolArgs(PROPOSAL.executionContext), authorizationId: PROPOSAL.authorizationId,
+        profileId: PROPOSAL.profileId, submittedAt: Math.floor(Date.now() / 1000),
+      } : undefined),
+      record: vi.fn(),
+    },
+    executionLog: { record: vi.fn() },
+    executionJournal: new ExecutionJournal(dir),
+    archiveReceipt: vi.fn().mockResolvedValue(undefined),
+  } as unknown as SharedState;
+  return { state, im, callTool };
+}
+
+const textOf = (r: { content: Array<{ type: string; text?: string }> }) => (r.content[0] as { text: string }).text;
+
+describe('the crash window: the gateway dies after the ticket was issued and before it wrote its next row', () => {
+  let dir: string;
+  let as: ReviewAs;
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'hap-crash-window-'));
+    as = await new ReviewAs().listen();
+    as.proposals.set(PROPOSAL.id, { ...PROPOSAL });
+  });
+  afterEach(async () => { await as.close(); rmSync(dir, { recursive: true, force: true }); });
+
+  it('a later by-id check runs it once under the original ticket, and never says "executed" for an action that did not run', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    // what the crash left: the Authority Server says executed, the journal only "requested"
+    expect(as.proposals.get(PROPOSAL.id)!.status).toBe('executed');
+    expect(new ExecutionJournal(dir).findByProposal(PROPOSAL.id)).toMatchObject({ state: 'requested', ticketId: '' });
+
+    const gw = restartedGateway(as, dir);
+    const first = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+    expect(textOf(first)).not.toMatch(/has already been EXECUTED/);
+    expect(first.isError, textOf(first)).toBeUndefined();
+    expect(textOf(first)).toMatch(/committed and executed/);
+    expect(gw.callTool).toHaveBeenCalledTimes(1);
+    expect(as.ticketRequests).toBe(2); // the original, then the replay
+    expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)).toMatchObject({ state: 'done', ticketId: 'ticket-1' });
+
+    // asked again: it ran once, and it stays that way
+    const second = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+    expect(second.isError).toBeUndefined();
+    expect(gw.callTool).toHaveBeenCalledTimes(1);
+    expect(as.ticketRequests).toBe(2);
+  }, 60_000);
+
+  it('the poll tick after the restart runs it once, without anyone asking', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    const gw = restartedGateway(as, dir);
+    const run = (p: SPProposal) => executeCommitted(p, gw.state, gw.im);
+    const memo = newRecoveryMemo();
+    await recoverInterruptedProposals(gw.state, run, memo);
+    expect(gw.callTool).toHaveBeenCalledTimes(1);
+    expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)?.state).toBe('done');
+    // the next tick does not ask again
+    await recoverInterruptedProposals(gw.state, run, memo);
+    expect(gw.callTool).toHaveBeenCalledTimes(1);
+    expect(as.ticketRequests).toBe(2);
+  }, 60_000);
+
+  it('the connector is not running yet after the restart: no ticket is asked and nothing is closed; once it runs, the next tick runs it once', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    const gw = restartedGateway(as, dir);
+    let up = false;
+    const im = { getAllTools: () => (up ? [TOOL] : []), callTool: gw.callTool } as unknown as IntegrationManager;
+    const run = (p: SPProposal) => executeCommitted(p, gw.state, im);
+    const memo = newRecoveryMemo();
+    await recoverInterruptedProposals(gw.state, run, memo);
+    expect(as.ticketRequests).toBe(1); // only the original
+    expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)?.state).toBe('requested');
+    const asked = await checkPendingCommitmentsHandler(gw.state, im)({ proposal_id: PROPOSAL.id });
+    expect(textOf(asked)).toMatch(/not running yet/);
+    expect(textOf(asked)).not.toMatch(/EXECUTED/);
+    up = true;
+    await recoverInterruptedProposals(gw.state, run, memo); // within the minute: not tried again yet
+    expect(gw.callTool).not.toHaveBeenCalled();
+    await recoverInterruptedProposals(gw.state, run, memo, () => {}, () => Date.now() + RESUME_TRY_EVERY_MS);
+    expect(gw.callTool).toHaveBeenCalledTimes(1);
+    expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)?.state).toBe('done');
+  }, 60_000);
+
+  it('the Authority Server\'s versions are not confirmed (B1): the sweep asks nothing and spends no try; once confirmed, it runs once', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    const gw = restartedGateway(as, dir);
+    let refusal: string | null = 'versions not confirmed';
+    Object.defineProperty(gw.state, 'asVersionRefusal', { get: () => refusal });
+    Object.defineProperty(gw.state, 'asVersions', { value: { ensure: async () => {} } });
+    const run = (p: SPProposal) => executeCommitted(p, gw.state, gw.im);
+    const memo = newRecoveryMemo();
+    const t0 = Date.now();
+    // longer than RESUME_TRIES minutes without confirmed versions
+    const lines: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      await recoverInterruptedProposals(gw.state, run, memo, l => lines.push(l), () => t0 + i * RESUME_TRY_EVERY_MS);
+      // still once a minute while held: a second sweep within the minute does not try again
+      await recoverInterruptedProposals(gw.state, run, memo, l => lines.push(l), () => t0 + i * RESUME_TRY_EVERY_MS + 5_000);
+    }
+    expect(lines.filter(l => /resuming\.$/.test(l))).toHaveLength(8);
+    expect(as.ticketRequests).toBe(1); // only the original
+    expect(gw.callTool).not.toHaveBeenCalled();
+    expect(memo.done.has(PROPOSAL.id)).toBe(false);
+    refusal = null;
+    await recoverInterruptedProposals(gw.state, run, memo, () => {}, () => t0 + 8 * RESUME_TRY_EVERY_MS);
+    expect(gw.callTool).toHaveBeenCalledTimes(1);
+    expect(as.ticketRequests).toBe(2); // the original, then the replay
+    expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)?.state).toBe('done');
+  }, 60_000);
+
+  it('a ticket request from longer ago than the resume limit is not run by itself: the person is told nothing ran', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    const file = join(dir, 'execution-journal.json');
+    const j = JSON.parse(readFileSync(file, 'utf8'));
+    j.entries[0].startedAt -= RESUME_MAX_AGE_SECONDS + 60;
+    writeFileSync(file, JSON.stringify(j));
+    const gw = restartedGateway(as, dir);
+    await recoverInterruptedProposals(gw.state, (p) => executeCommitted(p, gw.state, gw.im), newRecoveryMemo());
+    const r = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+    expect(gw.callTool).not.toHaveBeenCalled();
+    expect(as.ticketRequests).toBe(1);
+    expect(textOf(r)).toMatch(/stopped before running it — nothing ran/);
+  }, 60_000);
+
+  it('the Authority Server will not replay (a different request): nothing runs, and the answer says the ticket was issued and nothing ran', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    as.original.get(PROPOSAL.id)!.request.action = 'something-else'; // the replay rule no longer matches
+    const gw = restartedGateway(as, dir);
+    const r = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+    expect(gw.callTool).not.toHaveBeenCalled();
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toMatch(/nothing ran/);
+    expect(textOf(r)).not.toMatch(/already been executed|EXECUTED/);
+  }, 60_000);
+});
+
+describe('recovery runs only what this gateway asked a ticket for and never started', () => {
+  let dir: string;
+  let as: ReviewAs;
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'hap-crash-window-'));
+    as = await new ReviewAs().listen();
+  });
+  afterEach(async () => { await as.close(); rmSync(dir, { recursive: true, force: true }); });
+
+  it('executed with no local row at all: nothing runs (a replay that is not ours)', async () => {
+    as.proposals.set(PROPOSAL.id, { ...PROPOSAL, status: 'executed' });
+    const gw = restartedGateway(as, dir);
+    const r = await executeCommitted({ ...PROPOSAL, status: 'executed' }, gw.state, gw.im);
+    expect(gw.callTool).not.toHaveBeenCalled();
+    expect(as.ticketRequests).toBe(0);
+    expect(r.text).not.toMatch(/committed and executed/);
+  });
+
+  it('the poll tick leaves a requested row alone while its proposal is committed, refused or gone', async () => {
+    const gw = restartedGateway(as, dir);
+    for (const [id, status] of [['p-committed', 'committed'], ['p-refused', 'refused'], ['p-gone', null]] as const) {
+      gw.state.executionJournal.requested({ requestKey: id, proposalId: id, tool: PROPOSAL.tool, argsHash: 'x' });
+      if (status) as.proposals.set(id, { ...PROPOSAL, id, status });
+    }
+    const run = vi.fn();
+    await recoverInterruptedProposals(gw.state, run, newRecoveryMemo());
+    expect(run).not.toHaveBeenCalled();
+    expect(as.ticketRequests).toBe(0);
+  });
+});

@@ -347,6 +347,55 @@ describe('unlock (screen 4)', () => {
     expect(log).toEqual(['session:TT', 'in']);
   });
 
+  describe('only a browser that signed in here with the password may ask for a touch (security review 2026-12, finding 1b)', () => {
+    const KEY = 'k'.repeat(43);
+    const memory = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); } }; };
+    const headerOf = (init?: RequestInit): string | undefined => (init?.headers as Record<string, string> | undefined)?.['X-Suveren-Touch-Browser'];
+
+    it('the key a password sign-in hands over is kept, and sent on the two touch calls (and nowhere else)', async () => {
+      vi.stubGlobal('localStorage', memory());
+      try {
+        const { client, calls } = fakeClient({ '/auth/unlock': { body: { sessionToken: 'T', touchBrowserKey: KEY } }, '/auth/platform/status': { body: { unlockEnabled: true, touchHere: true } }, '/auth/unlock/platform': { body: { ok: true, unlocked: true, sessionOpened: true, sessionToken: 'TT' } }, '/auth/device/status': status(true, true) });
+        await client.unlock('x'.repeat(10));
+        await client.platformStatus();
+        await client.unlockPlatform();
+        expect(headerOf(calls.find(c => c.path === '/auth/unlock')?.init)).toBeUndefined();
+        expect(headerOf(calls.find(c => c.path === '/auth/platform/status')?.init)).toBe(KEY);
+        expect(headerOf(calls.find(c => c.path === '/auth/unlock/platform')?.init)).toBe(KEY);
+        expect(calls.find(c => c.path === '/auth/unlock/platform')?.init?.method).toBe('POST');
+      } finally { vi.unstubAllGlobals(); }
+    });
+
+    it('a browser the gateway does not know here (touchHere false): no Touch ID button, the password form', async () => {
+      const { client } = fakeClient({ '/auth/platform/status': { body: { unlockEnabled: true, touchHere: false } } });
+      const u = new UnlockDriver(deps(client).d);
+      await u.init();
+      expect(u.get()).toMatchObject({ touchAvailable: false, ready: true });
+    });
+
+    it('refused before any prompt (touch_not_here): the button goes, no message, nothing opened', async () => {
+      const { client } = fakeClient({ '/auth/platform/status': { body: { unlockEnabled: true } }, '/auth/unlock/platform': refuse(403, 'touch_not_here') });
+      const { d, log } = deps(client);
+      const u = new UnlockDriver(d);
+      await u.init();
+      expect(u.get().touchAvailable).toBe(true);    // an older gateway (no touchHere): the button as before
+      await u.withTouch();
+      expect(log).toEqual([]);
+      expect(u.get().error).toBeUndefined();
+      expect(u.get()).toMatchObject({ touchAvailable: false, touchBusy: false });
+    });
+
+    it('no storage (a private window, storage refused): nothing is sent and nothing breaks', async () => {
+      vi.stubGlobal('localStorage', { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } });
+      try {
+        const { client, calls } = fakeClient({ '/auth/unlock': { body: { sessionToken: 'T', touchBrowserKey: KEY } }, '/auth/unlock/platform': refuse(403, 'touch_not_here') });
+        expect((await client.unlock('x'.repeat(10))).ok).toBe(true);
+        await client.unlockPlatform();
+        expect(headerOf(calls.find(c => c.path === '/auth/unlock/platform')?.init)).toBeUndefined();
+      } finally { vi.unstubAllGlobals(); }
+    });
+  });
+
   it('a control plane with PLATFORM_UNLOCK_OPENS_PAGE_SESSION off (tests only since DEC-92): the vault opens, the page asks for the password', async () => {
     const { client } = fakeClient({ '/auth/platform/status': { body: { unlockEnabled: true } }, '/auth/unlock/platform': { body: { ok: true, unlocked: true, sessionOpened: false } } });
     const { d, log } = deps(client);

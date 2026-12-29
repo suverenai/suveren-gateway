@@ -38,6 +38,9 @@ export type NotifiableEvent =
   | 'proposal-added'
   | 'action-approval-needed'
   | 'session-expired'
+  // A command, not a bus event (like 'session-expired'): this server just started and holds no session and no vault
+  // key. An open control plane hands both over again (row 34: the MCP server restarted on its own).
+  | 'mcp-started'
   | 'as-key-mismatch'
   | 'as-tls-mismatch'
   // An approved proposal's downstream tool call failed (isError or thrown)

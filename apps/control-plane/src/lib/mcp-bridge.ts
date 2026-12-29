@@ -743,6 +743,15 @@ export async function getAddedLinePreview(data: {
 }
 
 /**
+ * How long the card's attachment preview waits for the MCP server. It must be longer than the time the MCP
+ * server itself allows a connector to hand over one document (DOCUMENT_READ_TIMEOUT_MS in
+ * apps/mcp-server/src/lib/attachment-limits.ts, 60 s: an 18 MB file is about 24 MB of base64 over stdio),
+ * plus its decoding, hashing and answer. With the former 12 s the card gave up while that read was still
+ * allowed to run, and showed "MCP server unavailable" for a large file on a busy computer.
+ */
+export const ATTACHMENT_PREVIEW_TIMEOUT_MS = 75_000;
+
+/**
  * UI spec §15.2 — the approval/ticket card's attachment preview. `ref` is
  * the connector/kind/id/sha256 ALREADY found on the proposal/ticket's own
  * sealed meta (see attachment-preview-types.ts's `findSealedAttachment`) —
@@ -750,7 +759,7 @@ export async function getAddedLinePreview(data: {
  */
 export async function getAttachmentPreview(ref: SealedAttachmentRef): Promise<AttachmentPreviewResult> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12_000);
+  const timeout = setTimeout(() => controller.abort(), ATTACHMENT_PREVIEW_TIMEOUT_MS);
   try {
     const res = await fetch(`${MCP_BASE}/internal/document-preview`, {
       method: 'POST',
