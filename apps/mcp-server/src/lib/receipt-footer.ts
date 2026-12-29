@@ -163,6 +163,8 @@ const MARK_LINE_HEAD = 512;
  * letters and symbols drawn empty.
  */
 const INVISIBLE_RE = /[\p{Cf}\p{Cc}\p{M}\p{Cn}\p{Cs}\u115F\u1160\u17B4\u17B5\u180E\u2800\u3164\uFFA0\uFFFC\u{1D159}]/gu;
+/** Spaces too narrow to read as a gap between letters (hair space, six-per-em space): deleted like the invisible ones. */
+const HAIR_SPACES_RE = /[\u200A\u2006]/g;
 /** A bidi control can make a reversed text display as the mark. */
 const BIDI_CONTROL_RE = /[\u202A-\u202E\u2066-\u2069]/u;
 /** Every character after which a client starts a new displayed line, not only "\n". */
@@ -241,12 +243,25 @@ function bidiDisplayed(line: string): string {
 function lineReadsAsMark(raw: string): boolean {
   // Fast path: a plain-ASCII line without the phrase's verbs cannot read as the mark.
   if (!/[^\x00-\x7f]/.test(raw) && !/sent|publi/i.test(raw.replace(/[\x00-\x1f\x7f]/g, ''))) return false;
+  if (BIDI_CONTROL_RE.test(raw) && bidiWordsReadAsMark(raw)) return true;
   const candidates = BIDI_CONTROL_RE.test(raw) ? [raw, bidiDisplayed(raw), Array.from(raw).reverse().join('')] : [raw];
   return candidates.some(c => readsAsMark(c, raw));
 }
 
+/**
+ * Bidi controls can reorder a line in ways no single reversal covers (nested runs). On a line
+ * that carries one, the words count in any order and either direction: the mark's words
+ * ("sent"/"published", "by", "AI", "agent") all on the line is enough.
+ */
+function bidiWordsReadAsMark(raw: string): boolean {
+  const visible = raw.replace(/[\s\p{Z}]/gu, ' ').replace(INVISIBLE_RE, '');
+  const words = new Set([...foldForMark(visible).split(' '), ...foldForMark(Array.from(visible).reverse().join('')).split(' ')]);
+  return (words.has('sent') || words.has('published')) && words.has('by') && words.has('agent') && (words.has('ai') || words.has('al'));
+}
+
 function readsAsMark(text: string, raw: string): boolean {
-  const visible = text.replace(INVISIBLE_RE, '').replace(/^[\s\p{Z}]+/u, '');
+  // Blank characters are a space (a tab between words keeps them apart); only then the invisible ones go.
+  const visible = text.replace(HAIR_SPACES_RE, '').replace(/[\s\p{Z}]/gu, ' ').replace(INVISIBLE_RE, '').replace(/^ +/, '');
   if (visible === '') return false;
   const first = foldChars(String.fromCodePoint(visible.codePointAt(0)!));
   if (first.startsWith('>')) return false;
@@ -276,41 +291,67 @@ function displayedLines(value: string): Array<[number, number]> {
   return out;
 }
 
+/**
+ * Named character references a mark could hide in: the ones that draw a dash, a space or
+ * nothing. Other names are read twice (as nothing and as a space), see asRenderedHtml.
+ */
 const HTML_NAMED: Record<string, string> = {
   nbsp: '\u00A0', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", mdash: '\u2014', ndash: '\u2013', minus: '\u2212', horbar: '\u2015',
-  shy: '\u00AD', zwnj: '\u200C', zwj: '\u200D', zerowidthspace: '\u200B', lrm: '\u200E', rlm: '\u200F', wj: '\u2060', hyphen: '\u2010',
-  dash: '\u2010', bull: '\u2022', bullet: '\u2022', sdot: '\u22C5', middot: '\u00B7',
+  hyphen: '\u2010', dash: '\u2010', bull: '\u2022', bullet: '\u2022', sdot: '\u22C5', middot: '\u00B7',
+  tab: ' ', newline: '\n', ensp: ' ', emsp: ' ', emsp13: ' ', emsp14: ' ', numsp: ' ', puncsp: ' ', thinsp: '\u2009', hairsp: '', mediumspace: ' ', thickspace: ' ', thinspace: '\u2009', verythinspace: '',
+  shy: '', zwnj: '', zwj: '', zerowidthspace: '', lrm: '', rlm: '', wj: '', nobreak: '', ic: '', it: '', af: '',
+  invisibletimes: '', invisiblecomma: '', applyfunction: '', negativethinspace: '', negativemediumspace: '',
+  negativethickspace: '', negativeverythinspace: '',
 };
+/** Names a browser decodes without a semicolon (the HTML legacy list, the ones that matter here). */
+const HTML_LEGACY = ['nbsp', 'shy', 'amp', 'lt', 'gt', 'quot', 'middot'];
 function safeCodePoint(n: number): string {
   return n > 0 && n <= 0x10FFFF && (n < 0xD800 || n > 0xDFFF) ? String.fromCodePoint(n) : '';
 }
-/** The longest tag the HTML reading looks for; a "<" without a ">" this close is text. Keeps the pass linear. */
-const MAX_TAG = 256;
+/** Tags a browser draws inline: in the "inline" reading they join the text around them. */
+const INLINE_TAGS = new Set(['a', 'abbr', 'b', 'bdi', 'bdo', 'big', 'cite', 'code', 'del', 'dfn', 'em', 'font', 'i', 'ins', 'kbd', 'mark',
+  'q', 's', 'samp', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'time', 'tt', 'u', 'var', 'wbr', 'label', 'nobr']);
+
+type HtmlReading = { tags: 'break' | 'inline'; newline: '\n' | ' '; unknown: '' | ' ' };
 
 /**
- * A message text as an HTML-rendering client shows it (a calendar description is HTML): runs of
- * whitespace one space (a newline is no break in HTML), every tag a line break (a hidden element
- * then stands on a line of its own), character references decoded. One pass, linear (tags and
- * references are bounded in length). Used only to look for the mark; the text is never changed.
+ * A message text as an HTML-rendering client may show it (a calendar description is HTML).
+ * The rendering is not known exactly, so the text is read several ways and every reading is
+ * checked: every tag as a line break, and inline tags (<b>, <a>, <span>) as nothing, a plain
+ * newline as a break and as a space, an unknown named reference as nothing and as a space. A
+ * "<" followed by a letter, "/" or "!" starts a tag up to the next ">" (a tag that never closes
+ * counts as one at the "<"). Character references decode with
+ * any number of leading zeros; the legacy names decode without a semicolon. One pass per
+ * reading, linear. Used only to look for the mark; the text is never changed.
  */
-function asRenderedHtml(value: string): string {
-  const v = value.replace(/\s+/g, ' ');
+function asRenderedHtml(value: string, r: HtmlReading): string {
+  const v = value.replace(/\r\n?|\n/g, r.newline).replace(/[ \t\f]+/g, ' ');
   let out = '';
   let i = 0;
+  let nextClose = -2; // the next ">" at or after the current position; -1: none left (searched once, so linear)
   while (i < v.length) {
     const c = v[i];
     if (c === '<' && /[A-Za-z/!]/.test(v[i + 1] ?? '')) {
-      let j = i + 1;
-      const stop = Math.min(v.length, i + MAX_TAG);
-      while (j < stop && v[j] !== '>' && v[j] !== '<') j++;
-      if (j < stop && v[j] === '>') { out += '\n'; i = j + 1; continue; }
+      if (nextClose !== -1 && nextClose <= i) nextClose = v.indexOf('>', i + 1);
+      const name = /^<\/?([A-Za-z][A-Za-z0-9]{0,15})/.exec(v.slice(i, i + 20))?.[1]?.toLowerCase();
+      out += r.tags === 'inline' && name !== undefined && INLINE_TAGS.has(name) ? '' : '\n';
+      i = nextClose !== -1 ? nextClose + 1 : i + 1; // a tag runs to its ">", however long; with none left, only the "<" is read as one
+      continue;
     }
     if (c === '&') {
-      const m = /^&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|([a-z]{2,32}));?/i.exec(v.slice(i, i + 40));
-      if (m) {
-        const decoded = m[1] ? safeCodePoint(parseInt(m[1], 16)) : m[2] ? safeCodePoint(parseInt(m[2], 10)) : HTML_NAMED[m[3].toLowerCase()];
-        if (decoded !== undefined) { out += decoded; i += m[0].length; continue; }
+      const head = v.slice(i, i + 48);
+      // (thin spaces read as a space or as nothing, like an unknown name)
+      const num = /^&#(?:[xX]0*([0-9a-fA-F]{1,6})|0*(\d{1,7}))(?![0-9a-fA-F]);?/.exec(head);
+      if (num) { out += num[1] ? safeCodePoint(parseInt(num[1], 16)) : safeCodePoint(parseInt(num[2], 10)); i += num[0].length; continue; }
+      const named = /^&([A-Za-z][A-Za-z0-9]{1,31});/.exec(head);
+      if (named) {
+        const known = HTML_NAMED[named[1].toLowerCase()];
+        out += known === '\u2009' ? r.unknown : (known ?? r.unknown);
+        i += named[0].length;
+        continue;
       }
+      const legacy = HTML_LEGACY.find(n => head.slice(1, 1 + n.length).toLowerCase() === n);
+      if (legacy) { out += HTML_NAMED[legacy]; i += 1 + legacy.length; continue; }
     }
     out += c;
     i++;
@@ -318,12 +359,16 @@ function asRenderedHtml(value: string): string {
   return out;
 }
 
+/** Every combination of the readings asRenderedHtml makes. */
+const HTML_READINGS: HtmlReading[] = (['break', 'inline'] as const).flatMap(tags =>
+  (['\n', ' '] as const).flatMap(newline => (['', ' '] as const).map(unknown => ({ tags, newline, unknown }))));
+
 /**
  * The first displayed line of `value` that reads like the gateway's mark (lineReadsAsMark), or
  * null; a text with HTML is also read as rendered (asRenderedHtml). Linear in the text.
  */
 function markPhraseLine(value: string): string | null {
-  for (const text of /[<&]/.test(value) ? [value, asRenderedHtml(value)] : [value]) {
+  for (const text of /[<&]/.test(value) ? [value, ...HTML_READINGS.map(r => asRenderedHtml(value, r))] : [value]) {
     for (const [start, end] of displayedLines(text)) {
       const line = text.slice(start, end);
       if (lineReadsAsMark(line)) return line.trim();
@@ -406,7 +451,7 @@ export function addedLineText(ticketRef: string, verb: string, subject?: Subject
  * Khmer and Mongolian invisible vowels). The review (A4-1) hid the mark below 200 lines of
  * U+2800, which the old whitespace-only class did not count.
  */
-const RENDERS_BLANK_RE = /[\s\p{Z}\p{Cf}\p{Cc}\p{M}\p{Cn}\p{Cs}\u2800\u115F\u1160\u3164\uFFA0\u17B4\u17B5\u180E\uFFFC\u{1D159}]/u;
+const RENDERS_BLANK_RE = /[\s\p{Z}\p{Cf}\p{Cc}\p{M}\p{Cs}\u2800\u115F\u1160\u3164\uFFA0\u17B4\u17B5\u180E\uFFFC\u{1D159}]/u;
 const COMBINING_RE = /\p{M}/u;
 
 /** The code point that ends at `end` in `value`, and where it starts (a surrogate pair is one character). */

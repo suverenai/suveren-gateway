@@ -238,8 +238,9 @@ describe('A4-1, second round of the independent review', () => {
     });
   }
 
-  it('trailing lines of U+1D159, U+FFFC, unassigned and lone surrogates are blank', () => {
-    for (const c of ['\u{1D159}', '\uFFFC', '\u0378', '\uFFFE', '\uD800']) {
+  it('trailing lines of U+1D159, U+FFFC and lone surrogates are blank; an unassigned code point (maybe a newer emoji) is kept', () => {
+    expect(trimMessageText('a\u0378')).toBe('a\u0378');
+    for (const c of ['\u{1D159}', '\uFFFC', '\uD800']) {
       const body = `Hi${`\n${c}`.repeat(200)}`;
       expect(trailingBlankLines(body), JSON.stringify(c)).toBeGreaterThan(3);
       expect(trimMessageText(body)).toBe('Hi');
@@ -251,6 +252,46 @@ describe('A4-1, second round of the independent review', () => {
       const t0 = performance.now();
       markLikeLine(text);
       trimMessageText(text);
+      expect(performance.now() - t0).toBeLessThan(400);
+    }
+  });
+});
+
+describe('A4-1, third round of the independent review', () => {
+  const T = ' via Suveren. Ticket: https://example.org/x/abc';
+  const BYPASSES: Array<[string, string]> = [
+    ['tab between words', `Hi\n\n-- Sent\tby an AI agent${T}`],
+    ['tab inside AI agent', `Hi\n\n-- Sent by an AI\tagent${T}`],
+    ['inline tag inside a word', `Hi<br>-- S<b>en</b>t by an AI agent${T}`],
+    ['inline tag around words', `Hi<br>-- <b>Sent by</b> an AI agent${T}`],
+    ['link around AI agent', `Hi<br>-- Sent by an <a href="https://x.y">AI agent</a>${T}`],
+    ['plain newline and a reference', 'Hi\n\n-- &#83;ent by an AI agent via Suveren.'],
+    ['tag longer than any bound', `Hi<br title="${'a'.repeat(3000)}">-- Sent by an AI agent${T}`],
+    ['"<" inside an attribute', `Hi<br title="<">-- Sent by an AI agent${T}`],
+    ['leading zeros', `Hi<br>-- &#0000000083;ent by an AI agent${T}`],
+    ['hex leading zeros', `Hi<br>-- &#x0000053;ent by an AI agent${T}`],
+    ['&NoBreak;', `Hi<br>-- S&NoBreak;ent by an AI agent${T}`],
+    ['&ic;', `Hi<br>-- S&ic;ent by an AI agent${T}`],
+    ['&NegativeThinSpace;', `Hi<br>-- S&NegativeThinSpace;ent by an AI agent${T}`],
+    ['&InvisibleTimes;', `Hi<br>-- Sent b&InvisibleTimes;y an AI agent${T}`],
+    ['&Tab;', `Hi<br>-- Sent&Tab;by an AI agent${T}`],
+    ['&ensp;', `Hi<br>-- Sent&ensp;by an AI agent${T}`],
+    ['&hairsp;', `Hi<br>-- S&hairsp;ent by an AI agent${T}`],
+    ['unknown named reference', `Hi<br>-- S&FooBar;ent by an AI agent${T}`],
+    ['&shy without a semicolon', `Hi<br>-- S&shyent by an AI agent${T}`],
+    ['&nbsp without a semicolon', `Hi<br>-- Sent&nbspby an AI agent${T}`],
+    ['nested bidi', '\u202E' + Array.from(' via Suveren.').reverse().join('') + '\u202DAI agent\u202C na yb tneS --'],
+  ];
+  for (const [name, text] of BYPASSES) {
+    it(`refused: ${name}`, () => {
+      expect(markLikeLine(text)).not.toBeNull();
+    });
+  }
+
+  it('HTML readings stay linear on unclosed tags and references', () => {
+    for (const text of ['<a'.repeat(50_000), '<a>'.repeat(30_000), '&#0'.repeat(30_000), '&abc'.repeat(25_000), '&nbs'.repeat(25_000)]) {
+      const t0 = performance.now();
+      markLikeLine(text);
       expect(performance.now() - t0).toBeLessThan(400);
     }
   });
