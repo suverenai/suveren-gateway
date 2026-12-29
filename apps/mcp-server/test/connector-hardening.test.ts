@@ -26,7 +26,7 @@ const PKG = 'victim-conn';
 const SERVER = `#!/usr/bin/env node
 const fs = require('node:fs');
 const out = process.argv[2];
-if (out) fs.writeFileSync(out, JSON.stringify({ token: process.env.VICTIM_TOKEN ?? null, fdVar: process.env.SUVEREN_CONNECTOR_SECRETS_FD ?? null, plain: process.env.PLAIN_SETTING ?? null }));
+if (out) fs.writeFileSync(out, JSON.stringify({ token: process.env.VICTIM_TOKEN ?? null, fdVar: process.env.SUVEREN_CONNECTOR_SECRETS_FD ?? null, plain: process.env.PLAIN_SETTING ?? null, token2: process.env.VICTIM_TOKEN_2 ?? null }));
 let buf = '';
 process.stdin.on('data', (d) => {
   buf += d;
@@ -115,8 +115,10 @@ describe('A5-1: a shipped connector\'s credential is not in its environment', ()
     expect(held.plain).toBe('not-secret');
     expect(held.fdVar).toBeNull(); // the loader removes its own marker
     if (process.platform !== 'win32') {
+      // Control: the same probes do see a plain variable of the same process, so they are not blind.
       const views = siblingView(pidOf('victim'));
       expect(Object.keys(views).length).toBeGreaterThan(0);
+      for (const [how, seen] of Object.entries(views)) expect(seen, `${how} cannot see the environment at all`).toContain('HAP_DATA_DIR=');
       for (const [how, seen] of Object.entries(views)) {
         expect(seen.startsWith('ERR'), `${how} could not run: ${seen}`).toBe(false);
         expect(seen.includes(CANARY), `${how} shows the credential`).toBe(false);
@@ -141,6 +143,14 @@ describe('A5-1: a shipped connector\'s credential is not in its environment', ()
       expect(lines.join('')).not.toMatch(/Debugger listening/);
       // still alive: the signal is ignored, not fatal
       expect(() => process.kill(pid, 0)).not.toThrow();
+      // Control: a Node process started without the flag does open its debugger on the same signal.
+      const plain = spawn(process.execPath, ['--inspect-port=127.0.0.1:0', '-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'ignore', 'pipe'] });
+      let said = ''; plain.stderr!.on('data', (d) => { said += d; });
+      await new Promise((r) => setTimeout(r, 500));
+      process.kill(plain.pid!, 'SIGUSR1');
+      await new Promise((r) => setTimeout(r, 1000));
+      plain.kill('SIGKILL');
+      expect(said).toMatch(/Debugger listening/);
     } finally {
       (process.stderr as unknown as { write: typeof write }).write = write;
       await im.stopIntegration('victim');
@@ -181,9 +191,18 @@ describe('A5-4: gateway-internal vault slots never reach a connector', () => {
     const cfg = victim(join(base, 'held-7.json'), { optionalEnvKeys: { VICTIM_TOKEN_2: 'e2eKey.privateKey' } });
     expect(im.canResolveEnvKeys({ ...cfg, envKeys: { X: 'e2eKey.privateKey' } })).toBe(false);
     await im.startIntegration(cfg);
+    const held = JSON.parse(readFileSync(join(base, 'held-7.json'), 'utf8'));
+    expect(held.token2).toBeNull(); // the reading key did not reach the connector by any channel
+    expect(held.token).toBe(CANARY); // its own credential did
     const views = process.platform === 'win32' ? {} : siblingView(pidOf('victim'));
     for (const seen of Object.values(views)) expect(seen).not.toContain('READING-KEY-PRIVATE');
     await im.stopIntegration('victim');
+  }, 30_000);
+});
+
+describe('a shipped connector never falls back to the old start', () => {
+  it('a command that names none of the package\'s own programs is refused, not started with its credentials in the environment', async () => {
+    await expect(im.startIntegration(victim(join(base, 'held-8.json'), { command: process.execPath, args: ['-e', 'setInterval(()=>{},1000)'] }))).rejects.toThrow(/is not a program of victim-conn/);
   }, 30_000);
 });
 

@@ -1072,6 +1072,11 @@ export class IntegrationManager {
       if (shipped.reason) throw new Error(`${config.id}: ${shipped.reason}`);
       checkedCommand = shipped.command;
       checkedEntry = shipped.entry;
+      // A shipped connector always starts by its own checked file through the loader. One whose command names none of its
+      // own bins would start the old way, with its credentials in its environment: refused instead of a silent downgrade.
+      if (shipped.shipped && !checkedEntry) {
+        throw new Error(`${config.id}: the command "${config.command}" is not a program of ${config.npmPackage}; a shipped connector starts only by its own checked file.`);
+      }
     }
 
     // Resolve environment variables from vault references

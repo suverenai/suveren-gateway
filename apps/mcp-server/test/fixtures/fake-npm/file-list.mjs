@@ -2,12 +2,16 @@
 // test that installs with the fake npm runs with the file check enforced, as the gateway does.
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, symlinkSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// The package's bin file starts the shared test server, so a fake package runs like a shipped connector: by its own bin.
+const SERVER = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '..', 'delayable-mcp-server.mjs')).href;
 
 export function fakePackageFiles(pkg, version) {
   const name = pkg.split('/').pop();
   return {
-    'index.js': '// fake-npm fixture package entry\n',
+    'index.js': `// fake-npm fixture package entry\nimport(${JSON.stringify(SERVER)});\n`,
     'package.json': JSON.stringify({ name: pkg, version, bin: { [name]: 'index.js' }, main: 'index.js' }),
   };
 }

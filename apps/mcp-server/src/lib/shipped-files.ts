@@ -55,19 +55,37 @@ export function markOldFlatInstallRemoved(): void { flatInstallRemoved = true; }
 /** Tests only. */
 export function resetOldFlatInstallRemovedForTests(): void { flatInstallRemoved = false; }
 
-/** node_modules folders that hold the running gateway's own code (each node_modules above this module's file). */
-function gatewayOwnNodeModules(here: string = import.meta.dirname ?? __dirname): Set<string> {
+/** Package names the gateway's own package root has (the npm bundle, the source tree's MCP server, the workspace root). */
+const GATEWAY_PACKAGE_NAMES = new Set(['@suveren/gateway', '@suveren/mcp-server', 'suveren-gateway']);
+
+let ownDirs: Set<string> | undefined;
+/**
+ * The node_modules folders that hold the running gateway's own code, found once: the package root of the gateway (the
+ * first folder above this module whose package.json names the gateway) gives `<root>/node_modules`, and every node_modules
+ * folder the root itself sits in (an npm install puts the gateway inside one). Nothing else: an ancestor's node_modules
+ * that holds no gateway code (a planted `~/node_modules` while the gateway lives under the home folder) is not exempt.
+ */
+export function gatewayOwnNodeModules(here: string = import.meta.dirname ?? __dirname): Set<string> {
+  if (ownDirs && here === (import.meta.dirname ?? __dirname)) return ownDirs;
   const out = new Set<string>();
   let p: string;
   try { p = realpathSync(here); } catch { p = resolve(here); }
-  for (;;) {
-    const nm = join(p, 'node_modules');
-    if (existsSync(nm)) { try { out.add(realpathSync(nm)); } catch { out.add(nm); } }
-    if (basename(p) === 'node_modules') { try { out.add(realpathSync(p)); } catch { out.add(p); } }
-    const up = dirname(p);
-    if (up === p) break;
-    p = up;
+  let root: string | undefined;
+  for (let d = p; ; d = dirname(d)) {
+    try {
+      const name = (JSON.parse(readFileSync(join(d, 'package.json'), 'utf8')) as { name?: string }).name;
+      if (name && GATEWAY_PACKAGE_NAMES.has(name)) { root = d; break; }
+    } catch { /* no package.json here */ }
+    if (dirname(d) === d) break;
   }
+  if (root) {
+    out.add(join(root, 'node_modules'));
+    for (let d = dirname(root); ; d = dirname(d)) {
+      if (basename(d) === 'node_modules') out.add(d);
+      if (dirname(d) === d) break;
+    }
+  }
+  if (here === (import.meta.dirname ?? __dirname)) ownDirs = out;
   return out;
 }
 
@@ -198,6 +216,8 @@ export interface ShippedCheck {
   reason: string | null;
   /** The one file to start: the absolute path of the shim in the checked tree's `.bin` (absent when there is none to name). */
   command?: string;
+  /** True when the package is on the shipped list (so it was checked, and must start through `entry`). */
+  shipped?: boolean;
   /** The connector's own file the shim points to (absolute, in the checked package, listed and hash-checked): what the
    *  loader starts (connector-runner.ts). Only when enforced. */
   entry?: string;
@@ -437,5 +457,5 @@ async function shippedProgramReason(
     const mine = packages[rootKey] ? binNamesOf(rootKey, packages[rootKey]) : [];
     if (mine.includes(target.binName)) return refuse(T.SHIPPED_FILE_MISSING('.bin', target.binName));
   }
-  return { reason: null, command, entry: entryFile };
+  return { reason: null, command, entry: entryFile, shipped: true };
 }

@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync,
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { checkShippedProgram, checkShippedProgramForStart, dependencyClosure, loadShippedList, shippedProgramRefusal as realRefusal, ENFORCE_SHIPPED_FILE_CHECK, markOldFlatInstallRemoved, resetOldFlatInstallRemovedForTests } from '../src/lib/shipped-files';
+import { checkShippedProgram, checkShippedProgramForStart, dependencyClosure, loadShippedList, shippedProgramRefusal as realRefusal, ENFORCE_SHIPPED_FILE_CHECK, markOldFlatInstallRemoved, resetOldFlatInstallRemovedForTests, gatewayOwnNodeModules } from '../src/lib/shipped-files';
 import { execFileSync } from 'node:child_process';
 
 // A home folder of its own: the real one may hold a ~/.node_modules.
@@ -284,6 +284,24 @@ describe('what the lock does not explain', () => {
     const r = await checkShippedProgram({ npmPackage: 'conn' }, a.tree, { lockDir: a.lockDir, enforce: true, log: (l) => lines.push(l), home: HOME, gatewayDirs: new Set([await import('node:fs').then((f) => f.realpathSync(above))]) });
     expect(r.reason).toBeNull();
     expect(lines.join('\n')).toMatch(/holds the gateway's own code/);
+  });
+
+  it('only node_modules folders that hold the gateway count as its own; a planted one in a folder above the gateway does not', () => {
+    const base = mkdtempSync(join(tmpdir(), 'shipped-files-own-'));
+    dirs.push(base);
+    // the gateway under the home folder, a planted ~/node_modules beside it
+    const home = join(base, 'home');
+    mkdirSync(join(home, 'node_modules', 'supports-color'), { recursive: true });
+    mkdirSync(join(home, 'Suveren', 'gw', 'dist', 'mcp-server'), { recursive: true });
+    writeFileSync(join(home, 'Suveren', 'gw', 'package.json'), JSON.stringify({ name: '@suveren/gateway' }));
+    const own = gatewayOwnNodeModules(join(home, 'Suveren', 'gw', 'dist', 'mcp-server'));
+    expect([...own].some((d) => d.endsWith(join('Suveren', 'gw', 'node_modules')))).toBe(true); // real paths (/var is /private/var on macOS)
+    expect([...own].some((d) => d.endsWith(join('home', 'node_modules')))).toBe(false);
+    // an npm install: the gateway sits inside a node_modules folder, which holds its dependencies
+    const lib = join(base, 'prefix', 'lib', 'node_modules');
+    mkdirSync(join(lib, '@suveren', 'gateway', 'dist'), { recursive: true });
+    writeFileSync(join(lib, '@suveren', 'gateway', 'package.json'), JSON.stringify({ name: '@suveren/gateway' }));
+    expect([...gatewayOwnNodeModules(join(lib, '@suveren', 'gateway', 'dist'))].some((d) => d.endsWith(join('prefix', 'lib', 'node_modules')))).toBe(true);
   });
 
   it('a listed file the Windows installer prunes (.d.ts, .map, .md) may be missing; a missing .js or licence file may not', async () => {

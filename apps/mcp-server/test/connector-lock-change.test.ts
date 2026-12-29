@@ -22,17 +22,17 @@ import { join, delimiter } from 'node:path';
 const FAKE_NPM_DIR = join(import.meta.dirname, 'fixtures', 'fake-npm');
 // @ts-expect-error a plain .mjs fixture without types
 import { writeFakeFileList } from './fixtures/fake-npm/file-list.mjs';
-const SERVER_FIXTURE = join(import.meta.dirname, 'fixtures', 'delayable-mcp-server.mjs');
 
 let work: string; let integrations: string; let manifests: string; let locks: string; let npmLog: string;
 let im: InstanceType<typeof import('../src/lib/integration-manager').IntegrationManager>;
 const saved: Record<string, string | undefined> = {};
 
 function manifest(id: string, pkg: string, version: string) {
-  return { id, name: id, version: '1', description: 'x', icon: 'x', profile: 'test-profile', mcp: { command: process.execPath, args: [SERVER_FIXTURE] },
+  return { id, name: id, version: '1', description: 'x', icon: 'x', profile: 'test-profile', mcp: { command: pkg.split('/').pop()!, args: [] },
     credentials: { fields: [], envMapping: {} }, oauth: null, npmPackage: pkg, npmVersion: version, toolGating: { default: { executionMapping: {} }, overrides: {} } };
 }
-const cfg = (id: string, pkg: string) => ({ id, name: id, command: process.execPath, args: [SERVER_FIXTURE], envKeys: {}, profile: null, npmPackage: pkg, enabled: true });
+// Started by the package's own bin, as a shipped connector is (through the loader, connector-runner.ts).
+const cfg = (id: string, pkg: string) => ({ id, name: id, command: pkg.split('/').pop()!, args: [] as string[], envKeys: {}, profile: null, npmPackage: pkg, enabled: true });
 
 /** The shipped lock, with `@example/dep` at `depVersion`; the connectors' own versions never change. */
 function shipLock(depVersion: string) {

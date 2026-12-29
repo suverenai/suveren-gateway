@@ -15,7 +15,6 @@ import { join, delimiter } from 'node:path';
 const FAKE_NPM_DIR = join(import.meta.dirname, 'fixtures', 'fake-npm');
 // @ts-expect-error a plain .mjs fixture without types
 import { writeFakeFileList, writeFakePackage } from './fixtures/fake-npm/file-list.mjs';
-const SERVER_FIXTURE = join(import.meta.dirname, 'fixtures', 'delayable-mcp-server.mjs');
 
 let work: string; let integrations: string; let manifests: string; let locks: string;
 let im: InstanceType<typeof import('../src/lib/integration-manager').IntegrationManager>;
@@ -23,7 +22,7 @@ let mods: { removeOldConnectorTrees: () => void; loadManifests: (d: string) => n
 const saved: Record<string, string | undefined> = {};
 
 function manifest(id: string, pkg: string, version: string) {
-  return { id, name: id, version: '1', description: 'x', icon: 'x', profile: 'test-profile', mcp: { command: process.execPath, args: [SERVER_FIXTURE] },
+  return { id, name: id, version: '1', description: 'x', icon: 'x', profile: 'test-profile', mcp: { command: pkg.split('/').pop()!, args: [] },
     credentials: { fields: [], envMapping: {} }, oauth: null, npmPackage: pkg, npmVersion: version, toolGating: { default: { executionMapping: {} }, overrides: {} } };
 }
 function writeManifests(e: Record<string, unknown>) {
@@ -42,7 +41,8 @@ function preInstall(pkg: string, version: string) {
   record.packages[`node_modules/${pkg}`] = lockEntry(version);
   writeFileSync(recordPath, JSON.stringify(record));
 }
-const cfg = (id: string, pkg: string) => ({ id, name: id, command: process.execPath, args: [SERVER_FIXTURE], envKeys: {}, profile: null, npmPackage: pkg, enabled: true });
+// Started by the package's own bin, as a shipped connector is (through the loader, connector-runner.ts).
+const cfg = (id: string, pkg: string) => ({ id, name: id, command: pkg.split('/').pop()!, args: [] as string[], envKeys: {}, profile: null, npmPackage: pkg, enabled: true });
 const lockEntry = (version: string) => ({ version, integrity: 'sha512-fixture' });
 
 beforeAll(async () => {
