@@ -1,0 +1,108 @@
+/**
+ * The give page's Duration field: preset buttons up to the profile's maximum, a custom number, the longest possible
+ * duration, and the duration that will really be signed. Never cuts silently (lib/duration-choice.ts).
+ */
+import { S13, durationText, endDateText } from '@suveren/approval-card/mandate-screens';
+import { durationPresets, customSeconds, exceedsMax } from '../lib/duration-choice';
+
+/** Person-facing words of this field. DRAFT (2026-12-29, "Duration" in the text round). */
+export const DURATION_TEXT = {
+  /** Always under the buttons once the profile's maximum is known. DRAFT */
+  longest: (max: string): string => `Longest possible: ${max}.`,
+  /** The person typed more than the maximum: nothing is signed until they choose less. DRAFT */
+  tooLong: (asked: string, max: string): string => `${asked} is too long. This mandate can last at most ${max}. Choose ${max} or less.`,
+  /** A duration from a template, a copied mandate or the AI was longer than the maximum and was cut. DRAFT */
+  cut: (asked: string, max: string): string => `${asked} was asked for, but this mandate can last at most ${max}. It is set to ${max}. Change it if you want less.`,
+};
+
+export interface DurationFieldProps {
+  /** The duration the person chose or that was prefilled, in seconds; 0 = not chosen. May be above `max` (then refused). */
+  seconds: number;
+  /** The profile's `ttl.max` in seconds, or null when unknown. */
+  max: number | null;
+  customText: string;
+  customUnit: 'hours' | 'days';
+  /** A prefilled duration that was cut to the maximum: the asked one, in seconds. Shown until the person changes it. */
+  cutFrom?: number;
+  /** Now, for the end date (tests pass a fixed one). */
+  nowMs?: number;
+  onPreset: (seconds: number) => void;
+  onCustom: (text: string, unit: 'hours' | 'days', seconds: number) => void;
+}
+
+export function DurationField({ seconds, max, customText, customUnit, cutFrom, nowMs, onPreset, onCustom }: DurationFieldProps) {
+  const presets = durationPresets(max);
+  const tooLong = exceedsMax(seconds, max);
+  const now = nowMs ?? Date.now();
+  return (
+    <div className="field-editable" data-testid="duration-field">
+      <div className="field-label"><span className="pen">✎</span> Duration</div>
+      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+        {presets.map(preset => (
+          <button
+            key={preset.seconds}
+            type="button"
+            aria-pressed={seconds === preset.seconds}
+            onClick={() => onPreset(preset.seconds)}
+            style={{
+              padding: '0.5rem 0.85rem',
+              border: seconds === preset.seconds ? '2px solid var(--accent)' : '1px solid var(--border)',
+              borderRadius: '0.375rem',
+              background: seconds === preset.seconds ? 'var(--accent-subtle)' : 'var(--bg-elevated)',
+              cursor: 'pointer', fontSize: '0.85rem', fontFamily: 'inherit',
+              color: 'var(--text-primary)',
+            }}
+          >
+            {preset.label}
+          </button>
+        ))}
+        <div style={{ display: 'flex', gap: '0.375rem', alignItems: 'center' }}>
+          <input
+            type="number"
+            min={1}
+            className="form-input"
+            aria-label="Custom duration"
+            style={{ width: '5rem', padding: '0.45rem 0.6rem', fontSize: '0.85rem' }}
+            placeholder="Custom"
+            value={customText}
+            onChange={e => onCustom(e.target.value, customUnit, customSeconds(e.target.value, customUnit))}
+          />
+          <select
+            className="form-input"
+            aria-label="Custom duration unit"
+            style={{ padding: '0.45rem 0.5rem', fontSize: '0.85rem' }}
+            value={customUnit}
+            onChange={e => {
+              const unit = e.target.value as 'hours' | 'days';
+              onCustom(customText, unit, customSeconds(customText, unit));
+            }}
+          >
+            <option value="hours">hours</option>
+            <option value="days">days</option>
+          </select>
+        </div>
+        {max !== null && (
+          <p className="cta-helper" data-testid="duration-longest" style={{ width: '100%', margin: 0 }}>{DURATION_TEXT.longest(durationText(max))}</p>
+        )}
+        {seconds <= 0 && (
+          <p className="cta-helper" data-testid="duration-needed" style={{ width: '100%', margin: 0 }}>Choose how long this mandate should last.</p>
+        )}
+        {tooLong && max !== null && (
+          <p className="msg-error" role="alert" data-testid="duration-too-long" style={{ width: '100%', margin: 0, fontSize: '0.8rem' }}>
+            {DURATION_TEXT.tooLong(durationText(seconds), durationText(max))}
+          </p>
+        )}
+        {!tooLong && cutFrom !== undefined && max !== null && seconds === max && (
+          <p className="hint-box" role="note" data-testid="duration-cut" style={{ width: '100%', margin: 0, fontSize: '0.8rem' }}>
+            {DURATION_TEXT.cut(durationText(cutFrom), durationText(max))}
+          </p>
+        )}
+        {seconds > 0 && !tooLong && (
+          <span data-testid="give-end" style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+            {S13.giveUntil(durationText(seconds), endDateText(now, seconds))}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}

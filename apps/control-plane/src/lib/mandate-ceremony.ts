@@ -178,7 +178,7 @@ export interface MandatePlan {
 
 export class MandateRefused extends Error {
   /** Why, in a form a caller can act on without reading the sentence. */
-  constructor(message: string, readonly code?: 'profile_not_enabled' | 'not_a_grantor' | 'not_your_mandate' | 'mandate_not_active' | 'no_change' | 'changed_since_proposal' | 'scope_at_least_one' | 'grant_refused' | 'delivery_failed' | 'approval_not_ready' | 'team_limit_exceeded', readonly detail?: Record<string, unknown>) { super(message); }
+  constructor(message: string, readonly code?: 'profile_not_enabled' | 'not_a_grantor' | 'not_your_mandate' | 'mandate_not_active' | 'no_change' | 'changed_since_proposal' | 'scope_at_least_one' | 'grant_refused' | 'delivery_failed' | 'approval_not_ready' | 'team_limit_exceeded' | 'duration_too_long', readonly detail?: Record<string, unknown>) { super(message); }
 }
 
 /**
@@ -193,6 +193,24 @@ const INTENT_MAX = 2000; // the mandate screen's limit
 const T = (v: unknown): string => allowlisted(v) ?? 'the team';
 const shortOf = (id: string): string => id.replace(/@.*$/, '').split('/').pop() ?? id;
 const versionOf = (id: string): string => id.split('@')[1] ?? '';
+
+/** "30 days" / "12 hours" / "90 minutes" — whole days when it is whole days. */
+function durationWords(seconds: number): string {
+  if (seconds % 86400 === 0) { const d = seconds / 86400; return `${d} ${d === 1 ? 'day' : 'days'}`; }
+  if (seconds % 3600 === 0) { const h = seconds / 3600; return `${h} ${h === 1 ? 'hour' : 'hours'}`; }
+  const m = Math.round(seconds / 60);
+  return `${m} ${m === 1 ? 'minute' : 'minutes'}`;
+}
+
+/**
+ * The refusal of a duration above the profile's `ttl.max`, for the AI to pass on: what was asked, the longest
+ * possible, in days and in `duration_hours`. DRAFT (2026-12-29, "Duration" in the text round). Exported for its test.
+ */
+export function durationTooLongText(askedSeconds: number, maxSeconds: number, profileId: string): string {
+  const hours = Math.floor(maxSeconds / 3600);
+  return `${durationWords(askedSeconds)} is too long: a mandate under ${profileId} can last at most ${durationWords(maxSeconds)} ` +
+    `(duration_hours ${hours}). Nothing was created. Ask the person for ${durationWords(maxSeconds)} or less.`;
+}
 
 function refuse(msg: string, code?: MandateRefused['code']): never {
   throw new MandateRefused(msg, code);
@@ -396,7 +414,8 @@ export async function planMandate(req: MandateRequest, deps: CeremonyDeps): Prom
     ? req.ttlSeconds
     : req.durationHours === undefined ? profile.ttl.default : Math.round(req.durationHours * 3600);
   if (!(ttlSeconds > 0)) refuse('`duration_hours` must be positive.');
-  if (ttlSeconds > profile.ttl.max) refuse(`At most ${profile.ttl.max / 3600} hours for profile ${safeId(profile.id)}.`);
+  // Never cut: a duration above the profile's maximum is refused with the longest possible (owner decision 2026-12-29).
+  if (ttlSeconds > profile.ttl.max) refuse(durationTooLongText(ttlSeconds, profile.ttl.max, safeId(profile.id)), 'duration_too_long');
 
   const intent = typeof req.intent === 'string' ? req.intent.trim() : '';
   if (!intent) refuse('`intent` is required — the why, goal and watch-outs, in the person\'s words.');

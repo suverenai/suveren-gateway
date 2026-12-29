@@ -1,0 +1,124 @@
+// @vitest-environment jsdom
+/**
+ * The give page's Duration (owner's live gateway 0.58.0, 2026-12-29): a Setup mandate (delegation@0.6, ttl.max 30 days) was
+ * given with "365 days" typed by hand and was signed for 30 days without a word — the custom field cut every value to the
+ * profile's maximum. The page must never offer more than the maximum, say the longest, refuse a longer typed value with the
+ * reason (and not sign it), show a cut of a prefilled value (copied mandate, template, AI), and sign exactly what it shows.
+ * Generic: driven by the profile's `ttl.max` only.
+ */
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const DAY = 86400;
+const PROFILE_ID = 'github.com/humanagencyprotocol/hap-profiles/example@0.3';
+const PROFILE = {
+  id: PROFILE_ID, name: 'Example', version: '0.3',
+  commitment_modes: ['review', 'automatic'],
+  boundsSchema: { keyOrder: ['profile'], fields: { profile: { type: 'string', required: true } } },
+  scopeSchema: { keyOrder: [], fields: {} },
+  ttl: { default: DAY, max: 30 * DAY },
+};
+
+const signMandate = vi.fn(async (_req: { ttlSeconds: number }) => ({ authorizationId: 'auth-1' }));
+
+vi.mock('../lib/sp-client', () => ({
+  spClient: {
+    getIdentityDisclosure: async () => ({ always: false }),
+    getProfile: async () => PROFILE,
+    getEnrichedAuthorizations: async () => [],
+    getTeamProfileConfig: async () => null,
+    getGroupById: async () => null,
+    listUsers: async () => [],
+    signMandate: (req: { ttlSeconds: number }) => signMandate(req),
+  },
+  effectiveGrantors: () => 'all',
+  MandateSignError: class extends Error {},
+}));
+vi.mock('../contexts/AuthContext', () => ({
+  useAuth: () => ({ user: { id: 'u1', did: 'did:key:u1', name: 'Owner' }, activeMembership: null, activeTeam: null }),
+}));
+vi.mock('../lib/use-device-chain', () => ({ useDeviceChain: () => false }));
+vi.mock('../lib/use-check-modes', () => ({ useCheckModes: () => null }));
+vi.mock('../lib/use-sp-url', () => ({ useSpUrl: () => '', teamSettingsHref: () => '', ENABLE_IN_TEAM_SETTINGS: '' }));
+vi.mock('../hooks/useSimulationMode', () => ({ useSimulationMode: () => ({ enabled: false, loading: false }) }));
+vi.mock('@suveren/approval-card/lib/source-manifests', () => ({ useSourceManifests: () => [] }));
+vi.mock('../components/StepIndicator', () => ({ StepIndicator: () => null }));
+
+const { AgentReviewPage } = await import('./AgentReviewPage');
+
+function open(gate: Record<string, unknown> = {}) {
+  sessionStorage.setItem('agentAuth', JSON.stringify({ profileId: PROFILE_ID, groupId: 'g-personal', domain: 'owner', isPersonal: true }));
+  sessionStorage.setItem('agentGate', JSON.stringify({ bounds: { profile: PROFILE_ID }, context: {}, gateContent: { intent: 'Do the example work.' }, ttlConfig: PROFILE.ttl, ...gate }));
+  render(<MemoryRouter><AgentReviewPage /></MemoryRouter>);
+}
+
+/** The custom field by what the person sees (placeholder), so this test also runs against the page before the fix. */
+async function typeCustom(value: string, unit: 'hours' | 'days') {
+  const input = await screen.findByPlaceholderText('Custom') as HTMLInputElement;
+  const select = input.parentElement!.querySelector('select')!;
+  fireEvent.change(select, { target: { value: unit } });
+  fireEvent.change(input, { target: { value } });
+}
+
+const signButton = () => screen.getAllByRole('button').find(b => /sign|commit|give/i.test(b.textContent ?? '') && !/hour|day|year/.test(b.textContent ?? '')) as HTMLButtonElement;
+
+beforeEach(() => { sessionStorage.clear(); signMandate.mockClear(); });
+afterEach(() => cleanup());
+
+describe('give page: duration never cut silently', () => {
+  it('offers nothing above the maximum and says the longest possible', async () => {
+    open();
+    await screen.findByPlaceholderText('Custom');
+    expect(screen.queryByRole('button', { name: '1 year' })).toBeNull();
+    expect(screen.getByRole('button', { name: '30 days' })).toBeTruthy();
+    expect(screen.getByTestId('duration-longest').textContent).toContain('30 days');
+  });
+
+  it('refuses 365 days typed by hand, with the reason, and does not sign it', async () => {
+    open();
+    await typeCustom('365', 'days');
+    const refusal = await screen.findByTestId('duration-too-long');
+    expect(refusal.textContent).toContain('365 days');
+    expect(refusal.textContent).toContain('30 days');
+    // The page does not claim a duration it will not sign.
+    expect(screen.queryByTestId('give-end')).toBeNull();
+    const sign = signButton();
+    expect(sign.disabled).toBe(true);
+    fireEvent.click(sign);
+    expect(signMandate).not.toHaveBeenCalled();
+  });
+
+  it('signs exactly the duration it shows', async () => {
+    open();
+    await typeCustom('20', 'days');
+    expect((await screen.findByTestId('give-end')).textContent).toMatch(/^20 days \(until /);
+    fireEvent.click(signButton());
+    await waitFor(() => expect(signMandate).toHaveBeenCalledTimes(1));
+    expect(signMandate.mock.calls[0][0].ttlSeconds).toBe(20 * DAY);
+  });
+
+  it('shows the cut of a prefilled duration above the maximum before signing', async () => {
+    open({ templateTtl: 365 * DAY, templateMode: 'review' });
+    const cut = await screen.findByTestId('duration-cut');
+    expect(cut.textContent).toContain('365 days');
+    expect(cut.textContent).toContain('30 days');
+    expect(screen.getByTestId('give-end').textContent).toMatch(/^30 days \(until /);
+    fireEvent.click(signButton());
+    await waitFor(() => expect(signMandate).toHaveBeenCalledTimes(1));
+    expect(signMandate.mock.calls[0][0].ttlSeconds).toBe(30 * DAY);
+  });
+
+  it('offers the maximum itself when it is not one of the usual buttons (generic, from ttl.max)', async () => {
+    PROFILE.ttl = { default: DAY, max: 2 * DAY };
+    try {
+      open({ ttlConfig: { default: DAY, max: 2 * DAY } });
+      expect(await screen.findByRole('button', { name: '2 days' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: '7 days' })).toBeNull();
+    } finally {
+      PROFILE.ttl = { default: DAY, max: 30 * DAY };
+    }
+  });
+});

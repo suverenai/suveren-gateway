@@ -137,7 +137,7 @@ describe('planMandate — every refusal comes before anything is created', () =>
     ['an enum value the profile does not offer', { limits: { ...LIMITS, read_access: 'some' } }, {}, /must be one of unlimited, none/],
     ['a scope the profile does not define', { scope: { colour: 'red' } }, {}, /does not fit/],
     ['a mode the profile does not allow', { profile: DELEGATION.id, limits: { read_access: 'unlimited', brief_daily_max: 1, mandate_daily_max: 0 }, scope: {}, mode: 'automatic' }, {}, /allows mode review/],
-    ['a duration over the profile maximum', { durationHours: 24 * 365 }, {}, /At most/],
+    ['a duration over the profile maximum', { durationHours: 24 * 365 }, {}, /365 days is too long: .* can last at most/],
     ['a limit above the profile\'s declared maximum', { profile: REPORTING.id, limits: { read_access: 'unlimited', read_max_age_days: 367, report_daily_max: 5 }, scope: {} }, {}, /"read_max_age_days" may be at most 366/],
     ['an empty intent', { intent: '  ' }, {}, /`intent` is required/],
     ['an intent over 2000 characters', { intent: 'x'.repeat(2001) }, {}, /limit is 2000/],
