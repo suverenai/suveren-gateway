@@ -471,6 +471,68 @@ describe('change, renewal and revoke', () => {
     expect(sealedTitle('Quotes')).toEqual({});   // the shipped default: off
   });
 
+  /** A 0.8 mandate the Authority Server issued to this account BEFORE it moved to device keys: it names the old identity, no grant. */
+  async function preChainMandate(w: W, authorizationId: string, ownerDid: string, version = '0.8'): Promise<void> {
+    const { signMandate, encodeMandateBlob } = await import('@hap/core');
+    const now = Math.floor(Date.now() / 1000);
+    const payload = {
+      mandate_id: `old_${authorizationId.slice(6, 18)}`, version, profile_id: SALES.id, bounds_hash: 'sha256:old', scope_hash: 'sha256:old', execution_context_hash: 'sha256:old',
+      profile_hash: computeProfileHash(SALES), issuer: w.as.issuerDid, mandate_owners: [{ did: ownerDid }], gate_content_hashes: { intent: 'sha256:old' },
+      commitment_mode: 'review', issued_at: now - 600, expires_at: now + 3600,
+    } as unknown as Parameters<typeof signMandate>[0];
+    const blob = encodeMandateBlob(await signMandate(payload, w.as.signingSeed));
+    w.mandates.issued.push({ authorizationId, mandateId: (payload as { mandate_id: string }).mandate_id, version: 1, blob, payload, groupId: 'g_personal', revoked: false } as never);
+  }
+  const OLD = 'authz_0b6d64df-0000-4000-8000-000000000001';
+
+  it('Give again of a mandate from before device keys: a NEW mandate that replaces it, then the old one is revoked (held-diagnosis 2026-12-28)', async () => {
+    const w = await world();
+    await preChainMandate(w, OLD, (await person()).did);
+    const p = await w.post('/api/mandate/prepare', { ...REQ, replaces: OLD });
+    expect(p.status, p.text).toBe(200);
+    expect(p.body.blocked ?? null).toBeNull();
+    const r = await w.sign({ replaces: OLD });
+    expect(r.status, r.text).toBe(200);
+    expect(r.body.revokeError ?? null).toBeNull();
+    // one grant, of a new mandate (version 1), that names the old authorization; nothing was continued
+    expect(w.mandates.rows).toHaveLength(1);
+    const g = w.mandates.rows[0];
+    expect([g.op, g.version]).toEqual(['grant', 1]);
+    expect(g.mandateId).not.toBe(`old_${OLD.slice(6, 18)}`);
+    expect((g.grant as Record<string, unknown>).replaces).toBe(OLD);
+    expect(w.mandates.posts.find(x => x.path === '/api/as/mandate')?.body.replaces).toBe(OLD);
+    // the new one is live and delivered; the old one is ended with the revoke a give without device keys uses
+    expect(w.mandates.issued.find(i => i.authorizationId === authzOf(r))!.revoked).toBe(false);
+    expect(w.mandates.issued.find(i => i.authorizationId === OLD)!.revoked).toBe(true);
+    expect(w.mandates.posts.some(x => x.path === `/api/authorizations/${OLD}/revoke`)).toBe(true);
+    expect(w.delivered).toHaveLength(1);
+    expect(w.touches).toHaveBeenCalledTimes(1);
+  });
+
+  it('the same for a 0.7 mandate of this account (no device ever granted it)', async () => {
+    const w = await world();
+    await preChainMandate(w, OLD, w.rootDid, '0.7');
+    const r = await w.sign({ replaces: OLD });
+    expect(r.status, r.text).toBe(200);
+    expect([w.mandates.rows[0].op, w.mandates.rows[0].version]).toEqual(['grant', 1]);
+    expect(w.mandates.issued.find(i => i.authorizationId === OLD)!.revoked).toBe(true);
+  });
+
+  it('a change still continues a mandate of this chain, and a mandate the Authority Server does not list is still refused before the touch', async () => {
+    const w = await world();
+    const first = await w.sign();
+    const second = await w.sign({ replaces: authzOf(first) });
+    expect([w.mandates.rows[1].op, w.mandates.rows[1].version]).toEqual(['change', 2]);
+    expect(w.mandates.posts.some(x => /\/api\/authorizations\/.*\/revoke/.test(x.path))).toBe(false);
+    expect(second.status).toBe(200);
+    const touched = w.touches.mock.calls.length;
+    const p = await w.post('/api/mandate/prepare', { ...REQ, replaces: 'authz_99999999-9999-4999-8999-999999999999' });
+    expect(p.body.blocked).toMatchObject({ code: 'mandate_unknown' });
+    const r = await w.sign({ replaces: 'authz_99999999-9999-4999-8999-999999999999' });
+    expect(r.status).toBe(422);
+    expect(w.touches.mock.calls.length).toBe(touched);
+  });
+
   it('a change of a mandate that someone else already replaced is refused before the touch', async () => {
     const w = await world();
     const first = await w.sign();

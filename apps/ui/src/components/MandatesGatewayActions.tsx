@@ -8,7 +8,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { MandateActions, MandateActionsContext, MandateRow } from '@suveren/approval-card/pages-host/mandates/host';
 import type { GateContentEntry } from '@suveren/approval-card/types';
-import { heldReason } from '@suveren/approval-card/mandate-screens';
 import { newestProfileOf, carryBoundsForward, carryContextForward } from '@suveren/approval-card/lib/profile-upgrade';
 import { spClient } from '../lib/sp-client';
 import { useAuth } from '../contexts/AuthContext';
@@ -18,7 +17,7 @@ import { AuthorizePicker } from './AuthorizePicker';
 import { ExtendAuthModal } from './ExtendAuthModal';
 import { EndMandateHost } from './device/EndMandateHost';
 import { ChangeMandateHost } from './device/ChangeMandateHost';
-import { HeldBackHost, isHeldShown, type HeldRaw } from './device/HeldBackHost';
+import { HeldBackHost, hostHeldReason, isHeldShown, type HeldRaw } from './device/HeldBackHost';
 
 export function useGatewayMandateActions(ctx: MandateActionsContext): MandateActions {
   const { items } = ctx;
@@ -45,7 +44,7 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
     void spClient.getHeldBack().then(r => setHeldRaw(r ?? []));
   }, [deviceEnd]);
   useEffect(() => { fetchHeld(); }, [fetchHeld, items]);
-  const heldIds = useMemo(() => new Set(heldRaw.filter(h => isHeldShown(heldReason(h.code))).map(h => h.authorizationId)), [heldRaw]);
+  const heldIds = useMemo(() => new Set(heldRaw.filter(h => isHeldShown(hostHeldReason(h))).map(h => h.authorizationId)), [heldRaw]);
   const [changeTarget, setChangeTarget] = useState<{ id: string; changes: Record<string, unknown> } | null>(null);
   const [endTarget, setEndTarget] = useState<{ id: string; name: string; until: string | null } | null>(null);
   // Only a gateway with the switch on, a password session and a set-up device ends mandates by device key; every other gateway keeps today's Revoke.
