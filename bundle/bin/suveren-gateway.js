@@ -32,6 +32,7 @@ import { claimFragment, openerFragment, touchOpenerFragment } from '../lib/claim
 import { handoffUrl } from '../lib/handoff.mjs';
 import { OPENER_TTL_MS } from '../lib/first-start-opener.mjs';
 import { openLogForAppend } from '../lib/log-file.mjs';
+import { isPidAlive, judgePid, parsePid, parseStartRecord, processStartTime, startRecordText } from '../lib/process-identity.mjs';
 import { keepSettingsAfterMove, SETTINGS_FILE } from '../lib/reset-pending.mjs';
 import { resolveInstallSettings, describeSource, installSettingsLocation, validatePort, validateDataDir, writeInstallSettings } from '../lib/install-settings.mjs';
 import { checkDataDir, isDataFileFormatError } from '../lib/data-format.mjs';
@@ -81,6 +82,9 @@ for (const warning of INSTALL.errors) console.error(`Warning: ${warning}`);
 
 const DATA_DIR = INSTALL.dataDir;
 const PID_FILE = join(DATA_DIR, 'gateway.pid');
+// The gateway's start time, beside the PID file (lib/process-identity.mjs): `stop` must recognise a pid the system has
+// since given to another program.
+const PID_START_FILE = join(DATA_DIR, 'gateway.pid-start');
 const LOG_FILE = join(DATA_DIR, 'gateway.log');
 
 const SUVEREN_PORT = String(INSTALL.cpPort);
@@ -417,6 +421,9 @@ async function start(args) {
       windowsHide: true,
     });
     writeFileSync(PID_FILE, String(child.pid), 'utf8');
+    const startTime = processStartTime(child.pid);
+    if (startTime) writeFileSync(PID_START_FILE, startRecordText(child.pid, startTime), 'utf8');
+    else safeUnlink(PID_START_FILE);
     child.unref();
 
     // "started" must mean SERVING. A detached child that dies on startup takes
@@ -424,7 +431,7 @@ async function start(args) {
     // a pid that no longer exists and a browser tab that will not connect.
     const serving = await waitForListening(SUVEREN_PORT, 20_000);
     if (!serving) {
-      safeUnlink(PID_FILE);
+      removePidFile();
       console.error(`suveren-gateway failed to start — nothing is listening on ${SUVEREN_PORT}.`);
       console.error(``);
       console.error(`  Log:  ${LOG_FILE}`);
@@ -472,10 +479,12 @@ function startTestServerNote() {
 
 async function stop() {
   let pid = readPid();
-  // A PID file left from before a reboot names no running process. Ignore it
-  // here, so a gateway the login service started since is still found below.
-  const stalePid = pid && !isPidAlive(pid) ? pid : null;
-  if (stalePid) { safeUnlink(PID_FILE); pid = null; }
+  // A PID file that names no gateway: left from before a reboot (no process), or the gateway ended without removing
+  // it and the system has given the number to another program. Ignore it here, so a gateway the login service started
+  // since is still found below; the other program is never signalled.
+  const staleState = pid ? judgePid(pid, readPidStartTime(pid)) : null;
+  const stalePid = pid && staleState !== 'ours' ? pid : null;
+  if (stalePid) { removePidFile(); pid = null; }
   // A service-managed gateway writes no PID file. Reporting "not running" while
   // it serves requests is the most misleading thing this CLI can say, and it is
   // what sent an upgrade into a port conflict it could not explain.
@@ -501,17 +510,14 @@ async function stop() {
     process.exit(1);
   }
   if (!pid && stalePid) {
-    console.error(`Stale PID file (process ${stalePid} not running) — cleaning up.`);
+    console.error(staleState === 'other'
+      ? `Stale PID file (process ${stalePid} is another program now, not the gateway) — left it alone, cleaning up.`
+      : `Stale PID file (process ${stalePid} not running) — cleaning up.`);
     process.exit(0);
   }
   if (!pid) {
     console.error('suveren-gateway is not running (no PID file).');
     process.exit(1);
-  }
-  if (!isPidAlive(pid)) {
-    console.error(`Stale PID file (process ${pid} not running) — cleaning up.`);
-    safeUnlink(PID_FILE);
-    process.exit(0);
   }
   try {
     if (platform() === 'win32') {
@@ -561,7 +567,7 @@ async function stop() {
         }
       }
     }
-    safeUnlink(PID_FILE);
+    removePidFile();
     console.log(`suveren-gateway stopped (pid ${pid}).`);
   } catch (err) {
     console.error(`Failed to stop pid ${pid}:`, err.message);
@@ -596,8 +602,11 @@ async function status() {
     console.log('suveren-gateway: not running (no PID file).');
     process.exit(3);
   }
-  if (!isPidAlive(pid)) {
-    console.log(`suveren-gateway: stale PID file (process ${pid} not running).`);
+  const state = judgePid(pid, readPidStartTime(pid));
+  if (state !== 'ours') {
+    console.log(state === 'gone'
+      ? `suveren-gateway: stale PID file (process ${pid} not running).`
+      : `suveren-gateway: stale PID file (process ${pid} is another program now, not the gateway).`);
     process.exit(3);
   }
   // Probe the health endpoint to confirm it's actually serving.
@@ -636,8 +645,10 @@ async function restart() {
   // can no longer restart it (Linux: the unit is gone; Windows: the task is
   // gone), so end it and start it the manual way.
   const pid = readPid();
-  if (pid && !isPidAlive(pid)) safeUnlink(PID_FILE); // left from before a reboot
-  if (!(pid && isPidAlive(pid)) && uninstalledServiceInstanceRunning()) {
+  const ours = pid ? judgePid(pid, readPidStartTime(pid)) === 'ours' : false;
+  // Left from before a reboot, or the number now belongs to another program: not a gateway to stop.
+  if (pid && !ours) removePidFile();
+  if (!ours && uninstalledServiceInstanceRunning()) {
     if (!await stopUninstalledServiceInstance()) {
       console.error('suveren-gateway is still running after 30 s.');
       process.exit(1);
@@ -652,9 +663,7 @@ async function restart() {
     console.log(`  The vault is locked after a restart — unlock at http://localhost:${SUVEREN_PORT}`);
     return;
   }
-  if (readPid() && isPidAlive(readPid())) {
-    await stop();
-  }
+  if (ours) await stop();
   await start(['--detach']);
 }
 
@@ -1841,29 +1850,25 @@ function ensureDataDir() {
 
 function readPid() {
   if (!existsSync(PID_FILE)) return null;
-  const raw = readFileSync(PID_FILE, 'utf8').trim();
-  const pid = parseInt(raw, 10);
-  return Number.isFinite(pid) ? pid : null;
+  return parsePid(readFileSync(PID_FILE, 'utf8'));
 }
 
-function isPidAlive(pid) {
-  if (!pid) return false;
-  try {
-    // Signal 0 doesn't kill, just probes existence + permissions.
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    // EPERM means it exists but we can't signal it; ESRCH means gone.
-    return err.code === 'EPERM';
-  }
+/** The start time recorded for `pid` at `start --detach`; null when there is none (a PID file from an older CLI). */
+function readPidStartTime(pid) {
+  try { return parseStartRecord(readFileSync(PID_START_FILE, 'utf8'), pid); } catch { return null; }
+}
+
+function removePidFile() {
+  safeUnlink(PID_FILE);
+  safeUnlink(PID_START_FILE);
 }
 
 async function isAlreadyRunning() {
   const pid = readPid();
   if (!pid) return false;
-  if (!isPidAlive(pid)) {
+  if (judgePid(pid, readPidStartTime(pid)) !== 'ours') {
     // Clean up stale PID file silently.
-    safeUnlink(PID_FILE);
+    removePidFile();
     return false;
   }
   return true;
@@ -2089,7 +2094,7 @@ default: without one the gateway starts but cannot sign in.
 // reset keeps it in place (lib/reset-pending.mjs): it says which server this gateway uses, not whose data it holds.
 async function resetData(args) {
   const pid = readPid();
-  if (pid && isPidAlive(pid)) {
+  if (pid && judgePid(pid, readPidStartTime(pid)) === 'ours') {
     console.error(`The gateway is running (pid ${pid}). Stop it first: suveren-gateway stop`);
     process.exit(1);
   }
