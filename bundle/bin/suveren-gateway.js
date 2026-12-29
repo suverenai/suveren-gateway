@@ -442,6 +442,17 @@ async function stop() {
   // A service-managed gateway writes no PID file. Reporting "not running" while
   // it serves requests is the most misleading thing this CLI can say, and it is
   // what sent an upgrade into a port conflict it could not explain.
+  // Autostart was removed while the gateway it started kept serving (by
+  // design: `service uninstall` never stops it). Nothing will restart it now,
+  // so `stop` is the only way left to end it, and the one the uninstall
+  // message points to. Without this, Linux and macOS answered "To stop it for
+  // good: suveren-gateway service uninstall" (already done, so a loop), and
+  // Windows answered "not running (no PID file)" while it served.
+  if (!pid && uninstalledServiceInstanceRunning()) {
+    await stopUninstalledServiceInstance();
+    console.log('suveren-gateway stopped (it was started by autostart, which is already off).');
+    return;
+  }
   if (!pid && serviceRunning()) {
     console.error('suveren-gateway is running under the login service, which this command does not manage.');
     console.error('');
@@ -577,6 +588,14 @@ async function restart() {
   // The service manager owns the process when autostart is installed, and it
   // leaves no PID file — so this must be asked FIRST or the checks below all
   // conclude, wrongly, that nothing is running.
+  // Started by an autostart that has since been removed: the service manager
+  // can no longer restart it (Linux: the unit is gone; Windows: the task is
+  // gone), so end it and start it the manual way.
+  if (!readPid() && uninstalledServiceInstanceRunning()) {
+    await stopUninstalledServiceInstance();
+    await start(['--detach']);
+    return;
+  }
   if (serviceRestart()) {
     console.log('suveren-gateway: restarted via the login service.');
     const inUse = asInUseNow();
@@ -1178,6 +1197,52 @@ function serviceRunning() {
 }
 
 /**
+ * Is autostart registered (the definition file, or on Windows the task)?
+ * `serviceRunning` alone cannot tell: a launchd job and a systemd unit stay
+ * loaded and running after their file is removed, and on Windows the process
+ * outlives its task.
+ */
+function serviceInstalled() {
+  if (platform() === 'win32') return runQuiet('schtasks', ['/Query', '/TN', WIN_TASK_NAME]).status === 0;
+  return serviceDefinitionText() != null;
+}
+
+/** node.exe processes of THIS installation that a logon task started (`--autostart`). Windows only. */
+function windowsAutostartPids() {
+  const like = SERVER_ENTRY.replace(/'/g, "''").replace(/([\[\]*?])/g, '`$1');
+  const p = runQuiet('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+    `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | ` +
+    `Where-Object { $_.CommandLine -like '*${like}*--autostart*' } | ` +
+    `ForEach-Object { $_.ProcessId }`]);
+  if (p.status !== 0) return [];
+  return (p.stdout || '').split(/\s+/).filter((x) => /^\d+$/.test(x)).map(Number);
+}
+
+/** A gateway the login service started is still running, but autostart has been removed since. */
+function uninstalledServiceInstanceRunning() {
+  if (serviceInstalled() || !serviceIsOurs()) return false;
+  if (platform() === 'win32') return windowsAutostartPids().length > 0;
+  // launchd/systemd keep a removed job/unit loaded while it runs, so their
+  // own state still answers.
+  return serviceRunning();
+}
+
+/** End that instance, the whole process tree, and wait until its port is free. */
+async function stopUninstalledServiceInstance() {
+  const os = platform();
+  if (os === 'darwin') {
+    // The plist is gone and the job disabled; bootout unloads it and ends the gateway.
+    runQuiet('launchctl', ['bootout', `gui/${process.getuid()}/${LAUNCH_AGENT_LABEL}`]);
+  } else if (os === 'win32') {
+    // Tree kill, for the reason given in serviceRestart.
+    for (const pid of windowsAutostartPids()) runQuiet('taskkill', ['/PID', String(pid), '/T', '/F']);
+  } else {
+    runQuiet('systemctl', ['--user', 'stop', SYSTEMD_UNIT]);
+  }
+  for (let i = 0; i < 100 && await isPortListening(SUVEREN_PORT); i++) await sleep(100);
+}
+
+/**
  * Restart through whichever service manager owns the process.
  *
  * Returns false when no service is running, so callers fall back to the manual
@@ -1186,7 +1251,7 @@ function serviceRunning() {
  * code until it is replaced.
  */
 function serviceRestart() {
-  if (!serviceRunning()) return false;
+  if (!serviceRunning() || !serviceInstalled()) return false;
   const os = platform();
   if (os === 'darwin') {
     runQuiet('launchctl', ['kickstart', '-k', `gui/${process.getuid()}/${LAUNCH_AGENT_LABEL}`]);

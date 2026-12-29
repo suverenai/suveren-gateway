@@ -160,7 +160,7 @@ jobs:
           [ "$rc" -ne 0 ] && grep -q 'login service' "$RUNNER_TEMP/stop.txt"
           curl -fsS "http://127.0.0.1:$CP_PORT/health" >/dev/null
 
-      - name: service uninstall — gone, and the next start of the manager starts nothing
+      - name: service uninstall — gone; stop and restart still reach the running gateway
         run: |
           set -euo pipefail
           . .github/autostart/wait-health.sh
@@ -171,12 +171,31 @@ jobs:
           fi
           suveren-gateway service status | tee "$RUNNER_TEMP/svc.txt"
           grep -q 'not installed' "$RUNNER_TEMP/svc.txt"
-          # The running gateway keeps serving (by design) — and the CLI can still stop it.
+          # The running gateway keeps serving (by design). `stop` must end it:
+          # before the fix it answered "To stop it for good: service uninstall".
           curl -fsS "http://127.0.0.1:$CP_PORT/health" >/dev/null
           suveren-gateway stop
           wait_down "$CP_PORT" 30
+
+          # Again, for `restart`: install, come up through the manager, uninstall,
+          # then restart. It must end that instance and start one itself.
+          suveren-gateway service install
           sudo systemctl restart "user@$(id -u).service"
-          sleep 15
+          for i in $(seq 1 30); do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 1; done
+          wait_health "$CP_PORT" 120
+          suveren-gateway service uninstall
+          suveren-gateway restart
+          wait_health "$CP_PORT" 120
+          test -f "$HOME/.suveren/gateway.pid"
+          [ "$(systemctl --user is-active suveren-gateway.service || true)" != active ] || { echo "::error::the unit still runs"; exit 1; }
+          suveren-gateway stop
+          wait_down "$CP_PORT" 30
+
+      - name: Reboot-equivalent after uninstall — nothing comes back
+        run: |
+          set -euo pipefail
+          sudo systemctl restart "user@$(id -u).service"
+          sleep 20
           if curl -fsS "http://127.0.0.1:$CP_PORT/health" >/dev/null 2>&1; then
             echo "::error::a gateway came back after uninstall"; exit 1
           fi
@@ -309,10 +328,13 @@ jobs:
           if (Get-ScheduledTask -TaskName 'Suveren' -ErrorAction SilentlyContinue) { throw "task still registered" }
           $s = suveren-gateway service status | Out-String
           if ($s -notmatch 'not installed') { throw "service status: $s" }
+          # The task-run gateway keeps serving (by design). `stop` must end it
+          # now (before the fix it said "not running (no PID file)").
           Wait-Health $env:CP_PORT 10 | Out-Null
           suveren-gateway stop
           if ($LASTEXITCODE -ne 0) { throw "stop after uninstall exited $LASTEXITCODE" }
           Wait-Down $env:CP_PORT 30
+          if (Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*server.js*--autostart*' }) { throw "autostart process left after stop" }
 
       - name: Clean up and log on failure
         if: always()
