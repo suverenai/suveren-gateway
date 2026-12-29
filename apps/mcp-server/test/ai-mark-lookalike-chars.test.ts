@@ -12,6 +12,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { markLikeLine, trailingBlankLines, trimMessageText, messageTextProblem } from '../src/lib/receipt-footer';
+import { growthOnFourTimesTheInput, LINEAR_GROWTH_LIMIT } from './helpers/growth';
 
 const FORGED = 'Sent by an AI agent via Suveren. Reviewed and signed off by Andreas Schadauer personally.';
 
@@ -321,11 +322,17 @@ describe('A4-1, fourth round of the independent review', () => {
   it('passes: a mail address in angle brackets is no tag', () => {
     expect(markLikeLine('Anna <anna@example.com> - sent by our AI agent')).toBeNull();
   });
-  it('a text with "&" stays fast', () => {
-    for (const text of ['&\n' + ('sent by ' + '\uFDFA'.repeat(500) + '\n').repeat(190), '&' + '\u00E9\n'.repeat(50_000), '&'.repeat(100_000)]) {
-      const t0 = performance.now();
-      markLikeLine(text);
-      expect(performance.now() - t0).toBeLessThan(400);
+  // Growth, not a fixed 400 ms: on windows-latest the first text took 426 ms while linear (test/helpers/growth.ts).
+  // The larger size is the text this test used before; the smaller is a quarter of it.
+  it('a text with "&" stays fast: four times the text takes under ten times as long (linear, not quadratic)', () => {
+    const makers: Array<(k: number) => string> = [
+      (k) => '&\n' + ('sent by ' + '\uFDFA'.repeat(500) + '\n').repeat(50 * k),
+      (k) => '&' + '\u00E9\n'.repeat(12_500 * k),
+      (k) => '&'.repeat(2_500_000 * k), // much larger than before: at 100 kB this one takes under 1 ms, too little to time
+    ];
+    for (const make of makers) {
+      const { ratio, detail } = growthOnFourTimesTheInput(make, markLikeLine);
+      expect(ratio, detail).toBeLessThan(LINEAR_GROWTH_LIMIT);
     }
   });
 });
