@@ -7,6 +7,7 @@
  * Each request includes an X-Internal-Secret header for authentication.
  */
 
+import { isGatewayOwnCredential } from './gateway-own-credentials';
 import type { McpSessionReason } from './session-reasons';
 import type { InternalPreviewResult } from './preview-types';
 import type { RequestContextResult } from './request-context-types';
@@ -136,6 +137,8 @@ export async function pushServiceCredentials(
   serviceId: string,
   credentials: Record<string, string>,
 ): Promise<void> {
+  // The gateway's own credentials (reading key, AI provider key, group sign-ins) never go to the MCP server (A1-1).
+  if (isGatewayOwnCredential(serviceId)) return;
   const res = await fetch(`${MCP_BASE}/internal/service-credentials`, {
     method: 'POST',
     headers: internalHeaders(),
@@ -789,9 +792,12 @@ export async function getAgentContact(): Promise<unknown> {
 export async function getMcpHealth(): Promise<unknown> {
   // `check=connectors`: the MCP server first runs each connector's own status
   // check, so the integration status carries what the connector says now.
-  const res = await fetch(`${MCP_BASE}/health?check=connectors`);
+  const res = await fetch(`${MCP_BASE}/health?check=connectors`, { headers: internalHeaders() });
   if (!res.ok) throw new Error('MCP server unreachable');
-  return res.json();
+  const body = await res.json() as Record<string, unknown>;
+  // Only the control plane's own request carries the credential names: without them the secret was not taken (A4-5).
+  if (!Array.isArray(body.serviceCredentials)) throw new Error('MCP server did not accept the internal secret');
+  return body;
 }
 
 /**

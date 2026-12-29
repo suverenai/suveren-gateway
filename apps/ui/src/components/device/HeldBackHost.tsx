@@ -5,6 +5,17 @@ import type { spClient } from '../../lib/sp-client';
 /** One verdict of this gateway, as GET /api/mandate/held-back sends it. */
 export type HeldRaw = NonNullable<Awaited<ReturnType<typeof spClient.getHeldBack>>>[number];
 
+/**
+ * Where the page files one verdict. The gate's "owner not confirmed" codes mean "waiting for the admin to confirm someone" only for a
+ * colleague's mandate. The person's OWN mandate with that verdict names an identity that is not this computer's chain: it was given before
+ * this account moved to device keys, so no device ever granted it. That is "given without your touch" (Give again), never a wait for
+ * someone else (held-diagnosis 2026-12-28). The gate's decision is unchanged: the mandate stays unusable either way.
+ */
+export function hostHeldReason(h: Pick<HeldRaw, 'code' | 'ownerIsYou'>): HeldReason {
+  const r = heldReason(h.code);
+  return h.ownerIsYou && r === 'waiting_confirm' ? 'touch_missing' : r;
+}
+
 /** The reasons the page shows as a card or in "Waiting for someone else" — and therefore never as Active in the list. */
 export function isHeldShown(r: HeldReason): boolean {
   return r !== 'not_received' && r !== 'ended';
@@ -23,7 +34,7 @@ export function HeldBackHost({ held, titles, onGiveAgain, onEnd }: {
 }) {
   const mandates = useMemo<HeldBackMandate[]>(() => held.map(h => ({
     mandateId: h.authorizationId, profileName: h.profileName, title: titles?.get(h.authorizationId) ?? h.title ?? null,
-    ownerName: h.ownerName, ownerIsYou: h.ownerIsYou, reason: heldReason(h.code), adminName: h.adminName, workspace: h.workspace,
+    ownerName: h.ownerName, ownerIsYou: h.ownerIsYou, reason: hostHeldReason(h), adminName: h.adminName, workspace: h.workspace,
   })), [held, titles]);
   return <HeldBackList mandates={mandates} host="gateway" onGiveAgain={onGiveAgain} onEnd={onEnd} />;
 }

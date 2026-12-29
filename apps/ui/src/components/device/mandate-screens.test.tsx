@@ -438,6 +438,47 @@ describe('on hold is never also Active (one source for the list and the cards)',
   });
 });
 
+describe('the person\'s own mandate from before device keys (held-diagnosis 2026-12-28)', () => {
+  // The gate's verdict for a 0.8 mandate that names the person's identity from before the move to device keys (mandate-grants.ts step 0).
+  const raw = (over: Record<string, unknown> = {}) => ({
+    authorizationId: 'authz_b6d64df0-0000-4000-8000-000000000000', mandateId: 'mid_customer_care', code: 'owner_unknown', ownerIsYou: true, ownerName: null,
+    adminName: 'Anna', workspace: 'team' as const, profileName: 'Customers', title: 'Customer care', ...over,
+  });
+  const render = async (held: ReturnType<typeof raw>[]) => {
+    const { HeldBackHost } = await import('./HeldBackHost');
+    return renderToStaticMarkup(<HeldBackHost held={held} onGiveAgain={noop} onEnd={noop} />);
+  };
+
+  it('is "given without your touch" with Give again, never "Waiting for <you> to confirm someone"', async () => {
+    for (const code of ['owner_unknown', 'owner_not_this_person']) {
+      const html = await render([raw({ code })]);
+      expect(html).not.toContain('held-waiting-card');
+      expect(html).toContain('data-testid="held-card"');
+      expect(html).toContain('data-reason="touch_missing"');
+      expect(html).toContain('data-testid="held-give-again"');
+      expect(html).toContain('Customer care');
+      expect(html).not.toContain('Waiting for Anna');
+    }
+  });
+
+  it('a colleague\'s mandate with the same verdict still waits for the admin, with no button', async () => {
+    const html = await render([raw({ ownerIsYou: false, ownerName: 'Ben' })]);
+    expect(html).toContain('held-waiting-card');
+    expect(html).not.toContain('data-testid="held-card"');
+    expect(html).not.toContain('held-give-again');
+  });
+
+  it('the list and the cards file it the same way (on hold, so never also Active)', async () => {
+    const { hostHeldReason, isHeldShown } = await import('./HeldBackHost');
+    expect(hostHeldReason(raw())).toBe('touch_missing');
+    expect(isHeldShown(hostHeldReason(raw()))).toBe(true);
+    expect(hostHeldReason(raw({ ownerIsYou: false }))).toBe('waiting_confirm');
+    // every other verdict of the person's own mandate keeps its place
+    expect(hostHeldReason(raw({ code: 'grant_invalid' }))).toBe('alarm');
+    expect(hostHeldReason(raw({ code: 'mandate_body_not_received' }))).toBe('not_received');
+  });
+});
+
 describe('removing someone from the team (team approval S2)', () => {
   const admin = { role: 'admin' as const, version: 3, yourCode: '1', remove: [], replace: [], resign: false, handover: null, candidates: [{ did: 'did:key:zBen', name: 'Ben Colleague' }, { did: 'did:key:zCora', name: 'Cora Colleague' }] };
   const props = (over: Partial<Parameters<typeof TeamChangesPanel>[0]> = {}) => ({

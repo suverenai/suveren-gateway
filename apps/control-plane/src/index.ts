@@ -9,6 +9,8 @@
  * 7. Proxies GitHub API requests (PAT never sent to browser)
  */
 
+// First, before any other module: SIGUSR1 must not open this process's debugger (bundle/lib/no-debug-signal.mjs).
+import '../../../bundle/lib/no-debug-signal.mjs';
 import { TouchBrowsers } from './lib/touch-browsers';
 import { noForeignFraming } from './lib/no-foreign-framing';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -125,15 +127,27 @@ import { isSimulationMode } from './lib/simulation-mode';
 import { readPolicy } from './lib/policy';
 import { readPairing, clearPairing, fingerprintOf } from './lib/as-pairing';
 import { applyPendingReset } from './lib/reset-data';
-import { firstStartFragment } from './lib/first-start-claim';
+import { firstStartFragment, touchUnlockFragment, NOTIFY_OPENER_TTL_MS } from './lib/first-start-claim';
+import { handoffUrl } from '../../../bundle/lib/handoff.mjs';
 import { loadInternalSecret, internalSecret as internalSecretValue } from './lib/internal-secret';
 import { formatPinFingerprint, buildPinnedHttpsAgent, isPinCheckError, type AsFetchPinning } from './lib/as-tls-pin';
 import { asAuthHeaders } from './lib/as-credential';
+import { checkDataDir } from '../../../bundle/lib/data-format.mjs';
+import { holdOtherLoopback, mainListenHost, otherLoopback } from './lib/loopback-listen';
 
 // Same default every stateful module in this codebase uses (Vault, GateStore,
 // …) — see as-config.ts's doc comment on why `resolveAsUrl` takes it
 // explicitly rather than reading the env var itself.
 const DATA_DIR = process.env.SUVEREN_DATA_DIR ?? join(homedir(), '.suveren');
+// A data file saved by a newer gateway (or in a format this one does not know) stops the start, before anything opens or
+// moves a file: nothing is read as empty, overwritten or set aside (V10, bundle/lib/data-format.mjs).
+{
+  const refused = checkDataDir(DATA_DIR);
+  if (refused.length > 0) {
+    for (const r of refused) console.error(`[Control Plane] Refusing to start: ${r.message}`);
+    process.exit(1);
+  }
+}
 // A reset the person confirmed waits as a marker; the supervisor applies it before anything starts. Started on its own (a test or dev stack), this does it, before any file is opened.
 applyPendingReset(DATA_DIR);
 
@@ -285,7 +299,9 @@ const LOGIN_WINDOW_MS = 60_000; // 1 minute
 const LOGIN_MAX_ATTEMPTS = 10;
 
 function loginRateLimit(req: Request, res: Response, next: NextFunction): void {
-  const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
+  const raw = req.ip ?? req.socket.remoteAddress ?? 'unknown';
+  // Both loopback addresses are this computer: one budget, not one per address (the gateway holds [::1] too, A7-1).
+  const ip = raw === '::1' || raw === '::ffff:127.0.0.1' ? '127.0.0.1' : raw;
   const now = Date.now();
   const entry = loginAttempts.get(ip);
 
@@ -1565,8 +1581,10 @@ if (existsSync(UI_DIST)) {
 // Default: this machine only. The Docker image sets SUVEREN_BIND_HOST=0.0.0.0
 // (a container must listen on its own interface). Same variable as the MCP
 // server's — see apps/mcp-server/src/lib/agent-access.ts.
-app.listen(port, bindHost, () => {
-  console.error(`[Control Plane] Listening on http://${bindHost}:${port}`);
+// The other loopback address first (lib/loopback-listen.ts, A7-1): the page's address says `localhost`, which browsers
+// try on [::1] too, so another program must not be able to answer there. Taken by someone else: do not start.
+holdOtherLoopback(app, port, bindHost).then((held) => app.listen(port, mainListenHost(bindHost), () => {
+  console.error(`[Control Plane] Listening on http://${bindHost}:${port}${held ? ` (also holds ${otherLoopback(bindHost)} on the same port)` : ''}`);
 
   // Started by the login service ⇒ nobody is watching a terminal. The gateway
   // is up and answering but the vault is locked, so the agent has no authority
@@ -1577,7 +1595,12 @@ app.listen(port, bindHost, () => {
     const { title, message, url } = lockedNotification(port, process.env, vault.hasPassword());
     // Pass the URL so the notification is clickable where the platform allows
     // it — otherwise clicking the "unlock me" notice opens Finder.
-    notify(title, message, process.platform, url + firstStartFragment(DATA_DIR));
+    // A first start: its opener. A gateway with Touch ID / Windows Hello unlock on: an opener for one touch, so the
+    // notification opens the page also in a browser that never typed the password there (routes/platform.ts).
+    // The opener never goes on the notifier's command line (another OS user can read it there): a hand-off page in the
+    // owner-only data folder carries it (bundle/lib/handoff.mjs).
+    const fragment = firstStartFragment(DATA_DIR) || (vault.hasPlatformUnlock() ? touchUnlockFragment(DATA_DIR) : '');
+    notify(title, message, process.platform, (fragment && handoffUrl(DATA_DIR, `${url}/${fragment}`, NOTIFY_OPENER_TTL_MS)) || url);
   }
 
   // Doorbell for pending reviews. Content-free and action-free by design — see
@@ -1626,4 +1649,7 @@ app.listen(port, bindHost, () => {
     console.error(`[Control Plane] ⚠ Could not reach MCP server at ${MCP_BASE} for manifests within 60 s — wrong SUVEREN_MCP_INTERNAL_URL? (dev=:3431, npm=:3430). ${lastErr instanceof Error ? lastErr.message : lastErr}`);
   })();
   startUpdateChecker(INSTALL_METHOD, RUNNING_VERSION);
+}), (err: unknown) => {
+  console.error(`[Control Plane] Refusing to start: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
 });

@@ -18,6 +18,7 @@
  *                   test can exercise the "update failed" path.
  */
 import { writeFileSync, mkdirSync, appendFileSync, chmodSync, readFileSync } from 'node:fs';
+import { writeFakePackage } from './file-list.mjs';
 import { join } from 'node:path';
 
 const args = process.argv.slice(2);
@@ -39,17 +40,7 @@ if (control.fail === true) {
   process.exit(1);
 }
 
-function writePackage(root, pkg, version) {
-  const dir = join(root, 'node_modules', ...pkg.split('/'));
-  const bins = join(root, 'node_modules', '.bin');
-  mkdirSync(dir, { recursive: true }); mkdirSync(bins, { recursive: true });
-  const name = pkg.split('/').pop();
-  writeFileSync(join(dir, 'index.js'), '// fake-npm fixture package entry\n');
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: pkg, version, bin: { [name]: 'index.js' }, main: 'index.js' }));
-  const shim = join(bins, name);
-  writeFileSync(shim, '#!/usr/bin/env node\n');
-  try { chmodSync(shim, 0o755); } catch { /* ignore */ }
-}
+function writePackage(root, pkg, version) { writeFakePackage(root, pkg, version); }
 
 // `npm ci`: install exactly what the package-lock.json in the working directory lists, and write npm's own record of it.
 if (args[0] === 'ci') {

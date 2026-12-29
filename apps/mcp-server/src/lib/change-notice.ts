@@ -24,6 +24,7 @@
 import { createHash, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { writeFileAtomic } from './atomic-write.js';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { EnrichedAuthorization } from './shared-state';
@@ -32,6 +33,7 @@ import { getContextForBrief } from './context-loader';
 import { agentVisibleAuthorizations } from './agent-visibility';
 import { areaName } from './tool-proxy';
 import { CALL_TOOL } from './guidance';
+import { cleanMetadataText, cutChars, escapeSpoofedTag } from './connector-limits';
 
 export interface MandateSeen {
   id: string;
@@ -88,8 +90,23 @@ function sameTools(a: string[] | undefined, b: string[] | undefined): boolean {
 export type SinceWhen = 'chat' | 'app';
 const since = (w: SinceWhen): string => (w === 'chat' ? 'since this chat started' : 'since this app last connected');
 
+/** The most characters of a title the note repeats. */
+const MAX_TITLE_IN_NOTE = 80;
+
+/**
+ * A mandate title as one quoted token. The title is the AI's text (setup__create_mandate), signed
+ * by the person but not written by them: a quote in it must not end the quoting and a line break
+ * must not start a paragraph that reads as the gateway's own (security review A4-2). Hidden
+ * characters go, blank runs become one space, the gateway's own tag is escaped, the length is
+ * cut, and the quoting is JSON's, so an inner quote stays \".
+ */
+function quotedTitle(title: string): string {
+  const flat = cleanMetadataText(title).replace(/\s+/g, ' ').trim();
+  return JSON.stringify(cutChars(escapeSpoofedTag(flat), MAX_TITLE_IN_NOTE));
+}
+
 function quoted(mandates: MandateSeen[]): string {
-  return [...new Set(mandates.map(m => `"${m.title}"`))].join(', ');
+  return [...new Set(mandates.map(m => quotedTitle(m.title)))].join(', ');
 }
 
 /**
@@ -160,10 +177,20 @@ export class ChangeLedger {
     this.loadPlaintext();
   }
 
+  /** Set when the sealed file is in a format this gateway does not know (V10): every write is refused from then on. */
+  private refused: Error | null = null;
+
+  private loadRefusing(): void {
+    try { this.loadEncrypted(); } catch (err) {
+      if (isDataFileFormatError(err)) this.refused = err as Error;
+      throw err;
+    }
+  }
+
   setVaultKey(key: Buffer): void {
     this.vaultKey = key;
     if (existsSync(this.encPath)) {
-      this.loadEncrypted();
+      this.loadRefusing();
     } else if (Object.keys(this.apps).length > 0) {
       this.persist();
       if (existsSync(this.plainPath)) { try { unlinkSync(this.plainPath); } catch { /* ignore */ } }
@@ -190,23 +217,36 @@ export class ChangeLedger {
 
   private loadPlaintext(): void {
     if (!existsSync(this.plainPath)) return;
-    try { this.apps = (JSON.parse(readFileSync(this.plainPath, 'utf-8')) as LedgerFile).apps ?? {}; } catch { this.apps = {}; }
+    try {
+      const data = JSON.parse(readFileSync(this.plainPath, 'utf-8')) as LedgerFile;
+      checkDataFormat(this.plainPath, data);
+      this.apps = data.apps ?? {};
+    } catch (err) {
+      if (isDataFileFormatError(err)) throw err; // a newer gateway's file: refused, never started over
+      this.apps = {};
+    }
   }
 
   private loadEncrypted(): void {
     try {
-      const blob = (JSON.parse(readFileSync(this.encPath, 'utf-8')) as { blob: EncryptedBlob }).blob;
+      const outer = JSON.parse(readFileSync(this.encPath, 'utf-8')) as { blob: EncryptedBlob };
+      checkDataFormat(this.encPath, outer);
+      const blob = outer.blob;
       const d = createDecipheriv('aes-256-gcm', this.vaultKey!, Buffer.from(blob.iv, 'hex'));
       d.setAuthTag(Buffer.from(blob.tag, 'hex'));
       const text = Buffer.concat([d.update(Buffer.from(blob.ciphertext, 'hex')), d.final()]).toString('utf8');
-      this.apps = (JSON.parse(text) as LedgerFile).apps ?? {};
+      const inner = JSON.parse(text) as LedgerFile;
+      checkDataFormat(this.encPath, inner);
+      this.apps = inner.apps ?? {};
     } catch (err) {
+      if (isDataFileFormatError(err)) throw err;
       console.error('[ChangeLedger] Could not read the encrypted file, starting fresh:', err);
       this.apps = {};
     }
   }
 
   private persist(): void {
+    if (this.refused) throw this.refused; // a newer gateway's file stays exactly as it is
     const data: LedgerFile = { version: 1, apps: this.apps };
     mkdirSync(this.baseDir, { recursive: true, mode: 0o700 });
     if (!this.vaultKey) {

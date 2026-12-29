@@ -9,45 +9,85 @@
  * `node_modules` folder above the tree or in the home folders Node looks in. The command that is checked is the file that is
  * started: callers get its absolute path and spawn that, never a name looked up on a search path.
  *
- * Not covered: the contents of the `.bin` shims on Windows (cmd files npm writes at install), the files npm keeps in node_modules itself
- * (`.package-lock.json`, which `installedDiffersFromLock` compares), and the node program that runs the script.
+ * Not covered: the contents of the `.bin` shims on Windows (cmd files npm writes at install; a shipped connector is no longer
+ * started through its shim, see connector-runner.ts), the files npm keeps in node_modules itself (`.package-lock.json`,
+ * which `installedDiffersFromLock` compares), the node program that runs the script, packages outside the connector's own
+ * dependency closure (checked when their own connector starts), and the list itself: it sits in the gateway's own folder,
+ * which on an npm install the person (and so any program running as the person) can usually write, like the gateway's code.
  *
- * BEFORE ENFORCEMENT (open): a `.node_modules` or `.node_libraries` folder in the person's home makes the check refuse. Giving
- * shipped connectors another HOME, as company connectors get, is not an option as it stands: connectors read the real home for
- * paths people type with a leading "~" (the ERP connector's settings). Decide first: keep the refusal, only log it, or
- * give the connector its own HOME and a real path for "~".
- *
- * ALSO OPEN BEFORE ENFORCEMENT (found by review; each makes the check refuse a normal install or miss a case):
- *  - a link in the path ABOVE the tree (for example `integrations/trees` itself) is not followed: the search for node_modules
- *    folders above the tree must start from the real path of the tree;
- *  - `<integrations>/node_modules` is accepted as "the flat install of an earlier gateway" at every start, although it is
- *    removed only once at start: after that clean-up has run in this process it must count like any other folder above;
- *  - in the Docker image the gateway's own packages sit in `/app/node_modules`, above `/app/integrations`, so every shipped
- *    connector would be refused there (a `~/node_modules` from a stray install does the same): decide what counts above the tree;
- *  - the Windows installer removes `.d.ts`, `.map` and `.md` files and other platforms' binaries after install, which the list
- *    names: the installer needs its own list made after that, or the check must accept exactly those;
- *  - on the report export path only the bin name is passed, so a package without a shim has no command to refuse; and the
- *    start path checks before the command is replaced by the manifest's own;
- *  - only the connector's own dependency closure is hashed: other top-level packages of the lock are accepted by name;
- *  - a package the person pinned to another version than the lock is reported (see the version rule below): decide what is
- *    allowed for connectors the manifest pins differently;
- *  - the check has to run with enforcement forced on on npm (macOS, Linux), Docker and the Windows installer as CI jobs.
- *
- * ENFORCEMENT IS OFF. The check has to run on clean npm, Docker and Windows-installer trees before it may refuse anything (an
- * unexpected file would stop a shipped connector for every customer; it has run on one macOS npm install only). Until then a
- * difference is only logged as "[ShippedFiles] report-only: would refuse ...", and the connector starts exactly as before
- * (same command, same lookup). The one switch is `ENFORCE_SHIPPED_FILE_CHECK` below.
+ * ENFORCED (security review A5-3, decision 2026-12-29). A difference stops that connector at every start. Decided for the
+ * cases that used to be open (temp/1.0/connector-hardening-design.md (d)):
+ *  - `~/.node_modules` / `~/.node_libraries` are logged, not refused: the loader a shipped connector starts with takes them
+ *    out of its module lookup (connector-runner.ts), and ES modules never look there;
+ *  - the search for node_modules above the tree starts from the tree's real path (a link above the tree is followed);
+ *  - `<integrations>/node_modules` counts as the old flat install only until this process has run its start clean-up
+ *    (`markOldFlatInstallRemoved`); after that it is refused like any other folder above;
+ *  - a node_modules folder above the tree that holds the running gateway's own code (Docker's /app/node_modules) is accepted
+ *    and logged: whoever can write there can change the gateway itself;
+ *  - a listed file that the Windows installer prunes (`.d.ts`, `.d.mts`, `.d.cts`, `.map`, `.md`, `.markdown`, not licence
+ *    files) may be missing: a missing file adds no code. Added or changed files are refused as before;
+ *  - a version other than the lock's is refused.
+ * `ENFORCE_SHIPPED_FILE_CHECK` stays the one switch (tests pass `enforce` explicitly).
  */
 import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { basename, dirname, join, relative, isAbsolute, resolve, sep } from 'node:path';
+import { realpathSync } from 'node:fs';
 import { connectorLockDir } from './connector-install';
 import * as T from './connector-fingerprint-texts';
 
-/** Internal switch. false: a difference is logged and nothing is refused. Flip only after the check is proven on clean installs. */
-export const ENFORCE_SHIPPED_FILE_CHECK = false;
+/** Internal switch. true: a difference stops the connector. false: it is only logged (report-only, before 1.0). */
+export const ENFORCE_SHIPPED_FILE_CHECK = true;
+
+/** Files the Windows installer removes after install (bundle/windows/build-payload.mjs PRUNE_FILE / KEEP_FILE). */
+const PRUNED_BY_INSTALLER = /(\.d\.(c|m)?ts|\.map|\.md|\.markdown)$/i;
+const KEPT_BY_INSTALLER = /^(licen[cs]e|copying|notice)/i;
+function prunedByInstaller(rel: string): boolean {
+  const name = rel.split('/').pop() ?? rel;
+  return PRUNED_BY_INSTALLER.test(name) && !KEPT_BY_INSTALLER.test(name);
+}
+
+let flatInstallRemoved = false;
+/** Called once the start clean-up (removeOldTrees) has run in this process: an old flat install cannot be left after it. */
+export function markOldFlatInstallRemoved(): void { flatInstallRemoved = true; }
+/** Tests only. */
+export function resetOldFlatInstallRemovedForTests(): void { flatInstallRemoved = false; }
+
+/** Package names the gateway's own package root has (the npm bundle, the source tree's MCP server, the workspace root). */
+const GATEWAY_PACKAGE_NAMES = new Set(['@suveren/gateway', '@suveren/mcp-server', 'suveren-gateway']);
+
+let ownDirs: Set<string> | undefined;
+/**
+ * The node_modules folders that hold the running gateway's own code, found once: the package root of the gateway (the
+ * first folder above this module whose package.json names the gateway) gives `<root>/node_modules`, and every node_modules
+ * folder the root itself sits in (an npm install puts the gateway inside one). Nothing else: an ancestor's node_modules
+ * that holds no gateway code (a planted `~/node_modules` while the gateway lives under the home folder) is not exempt.
+ */
+export function gatewayOwnNodeModules(here: string = import.meta.dirname ?? __dirname): Set<string> {
+  if (ownDirs && here === (import.meta.dirname ?? __dirname)) return ownDirs;
+  const out = new Set<string>();
+  let p: string;
+  try { p = realpathSync.native(here); } catch { p = resolve(here); }
+  let root: string | undefined;
+  for (let d = p; ; d = dirname(d)) {
+    try {
+      const name = (JSON.parse(readFileSync(join(d, 'package.json'), 'utf8')) as { name?: string }).name;
+      if (name && GATEWAY_PACKAGE_NAMES.has(name)) { root = d; break; }
+    } catch { /* no package.json here */ }
+    if (dirname(d) === d) break;
+  }
+  if (root) {
+    out.add(join(root, 'node_modules'));
+    for (let d = dirname(root); ; d = dirname(d)) {
+      if (basename(d) === 'node_modules') out.add(d);
+      if (dirname(d) === d) break;
+    }
+  }
+  if (here === (import.meta.dirname ?? __dirname)) ownDirs = out;
+  return out;
+}
 
 /** Files the operating system adds to a folder that are never loaded as code. */
 const SYSTEM_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
@@ -176,6 +216,11 @@ export interface ShippedCheck {
   reason: string | null;
   /** The one file to start: the absolute path of the shim in the checked tree's `.bin` (absent when there is none to name). */
   command?: string;
+  /** True when the package is on the shipped list (so it was checked, and must start through `entry`). */
+  shipped?: boolean;
+  /** The connector's own file the shim points to (absolute, in the checked package, listed and hash-checked): what the
+   *  loader starts (connector-runner.ts). Only when enforced. */
+  entry?: string;
 }
 
 /**
@@ -186,11 +231,11 @@ export interface ShippedCheck {
 export async function checkShippedProgram(
   target: { npmPackage?: string; binName?: string },
   treeRoot: string,
-  opts: { lockDir?: string; enforce?: boolean; log?: (line: string) => void; home?: string } = {},
+  opts: { lockDir?: string; enforce?: boolean; log?: (line: string) => void; home?: string; gatewayDirs?: Set<string> } = {},
 ): Promise<ShippedCheck> {
   const enforce = opts.enforce ?? ENFORCE_SHIPPED_FILE_CHECK;
   const log = opts.log ?? ((l: string) => console.error(l));
-  const r = await shippedProgramReason(target, treeRoot, opts.lockDir ?? connectorLockDir(), log, opts.home ?? homedir());
+  const r = await shippedProgramReason(target, treeRoot, opts.lockDir ?? connectorLockDir(), log, opts.home ?? homedir(), opts.gatewayDirs ?? gatewayOwnNodeModules());
   if (enforce) return r;
   // Report-only: nothing changes for the caller. No resolved command either, so the connector starts by the same command and
   // lookup as before the check existed.
@@ -265,6 +310,7 @@ async function shippedProgramReason(
   lockDir: string,
   log: (line: string) => void,
   home: string,
+  gatewayDirs: Set<string>,
 ): Promise<ShippedCheck> {
   const refuse = (reason: string): ShippedCheck => ({ reason });
   const loaded = loadShippedList(lockDir);
@@ -311,23 +357,31 @@ async function shippedProgramReason(
   // Folders Node also looks in: node_modules above the tree, and the home folder's two.
   // The flat install an older gateway made sits at <integrations>/node_modules, above trees/<name>. The gateway removes it at
   // start (removeOldTrees, once a tree is active), so it is the old layout and not a planted folder: it is logged, not refused.
-  const resolvedRoot = resolve(treeRoot);
+  // From the tree's real path: Node resolves through a link above the tree and then looks above its target.
+  let resolvedRoot: string;
+  try { resolvedRoot = await realpath(treeRoot); } catch { resolvedRoot = resolve(treeRoot); }
   const flatHome = basename(dirname(resolvedRoot)) === 'trees' ? dirname(dirname(resolvedRoot)) : null;
   for (let p = dirname(resolvedRoot); ; p = dirname(p)) {
-    if (p === flatHome && await isLink(join(p, 'node_modules')).catch(() => 'absent') !== 'absent') {
-      log(`[ShippedFiles] ${join(p, 'node_modules')} is the flat install of an earlier gateway; it is removed at start and not counted`);
-      if (dirname(p) === p) break;
-      continue;
+    const nm = join(p, 'node_modules');
+    if (await isLink(nm).catch(() => 'absent') !== 'absent') {
+      let nmReal = nm;
+      try { nmReal = await realpath(nm); } catch { /* as found */ }
+      if (p === flatHome && !flatInstallRemoved) {
+        log(`[ShippedFiles] ${nm} is the flat install of an earlier gateway; it is removed at start and not counted`);
+      } else if (gatewayDirs.has(nmReal)) {
+        log(`[ShippedFiles] ${nm} above the connector tree holds the gateway's own code: accepted`);
+      } else return refuse(T.SHIPPED_ABOVE(nm));
     }
-    if (await isLink(join(p, 'node_modules')).catch(() => 'absent') !== 'absent') return refuse(T.SHIPPED_ABOVE(join(p, 'node_modules')));
     if (dirname(p) === p) break;
   }
   for (const name of ['.node_modules', '.node_libraries']) {
-    if (await isLink(join(home, name)).catch(() => 'absent') !== 'absent') return refuse(T.SHIPPED_ABOVE(join(home, name)));
+    // Not loadable by a shipped connector: the loader takes both out of its module lookup (connector-runner.ts).
+    if (await isLink(join(home, name)).catch(() => 'absent') !== 'absent') log(`[ShippedFiles] ${join(home, name)} exists; shipped connectors do not look there`);
   }
 
   const budget = { left: BYTES_LIMIT };
   let command: string | undefined;
+  let entryFile: string | undefined;
   const closure = dependencyClosure(lock, rootKey);
   for (const key of closure) {
     const want = list.packages[key];
@@ -366,7 +420,7 @@ async function shippedProgramReason(
       if (expected !== got.files.get(rel)) return refuse(T.SHIPPED_FILE_DIFFERS(key, rel));
     }
     for (const rel of Object.keys(want.files).sort()) {
-      if (!got.files.has(rel)) return refuse(T.SHIPPED_FILE_MISSING(key, rel));
+      if (!got.files.has(rel) && !prunedByInstaller(rel)) return refuse(T.SHIPPED_FILE_MISSING(key, rel));
     }
     for (const name of got.nested.sort()) {
       if (!packages[`${key}/node_modules/${name}`]) return refuse(T.SHIPPED_FILE_EXTRA(key, `node_modules/${name}`));
@@ -386,7 +440,15 @@ async function shippedProgramReason(
           const rel = relative(pkgReal, real);
           if (rel.startsWith('..') || isAbsolute(rel) || !(rel.split(sep).join('/') in want.files)) return refuse(T.SHIPPED_FILE_DIFFERS('.bin', name));
         } else if (st.isSymbolicLink() || !st.isFile()) return refuse(T.SHIPPED_FILE_DIFFERS('.bin', name));
-        if (target.binName === undefined || target.binName === name) command ??= shim;
+        if (target.binName === undefined || target.binName === name) {
+          if (command === undefined) {
+            command = shim;
+            // The file the lock's bin record names, inside the checked package: listed and hashed above.
+            const rel = typeof entry.bin === 'string' ? entry.bin : entry.bin?.[name];
+            const relNorm = rel?.replace(/^\.\//, '');
+            if (relNorm && relNorm in want.files && got.files.has(relNorm)) entryFile = join(dir, ...relNorm.split('/'));
+          }
+        }
       }
     }
   }
@@ -395,5 +457,5 @@ async function shippedProgramReason(
     const mine = packages[rootKey] ? binNamesOf(rootKey, packages[rootKey]) : [];
     if (mine.includes(target.binName)) return refuse(T.SHIPPED_FILE_MISSING('.bin', target.binName));
   }
-  return { reason: null, command };
+  return { reason: null, command, entry: entryFile, shipped: true };
 }
