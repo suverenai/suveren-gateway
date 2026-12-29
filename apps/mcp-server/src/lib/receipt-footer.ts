@@ -303,19 +303,6 @@ function readsAsMark(text: string, raw: string): boolean {
   return led || wording;
 }
 
-/** Each displayed line of `value` as [start, end) (linear: one pass). */
-function displayedLines(value: string): Array<[number, number]> {
-  const out: Array<[number, number]> = [];
-  const re = new RegExp(LINE_BREAK_RE.source, 'g');
-  let from = 0;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(value)) !== null) {
-    out.push([from, m.index]);
-    from = m.index + m[0].length;
-  }
-  out.push([from, value.length]);
-  return out;
-}
 
 /**
  * Named character references a mark could hide in: the ones that draw a dash, a space or
@@ -408,19 +395,38 @@ const HTML_READINGS: HtmlReading[] = (['break', 'inline'] as const).flatMap(tags
  * The first displayed line of `value` that reads like the gateway's mark (lineReadsAsMark), or
  * null; a text with HTML is also read as rendered (asRenderedHtml). Linear in the text.
  */
+/** "sent" or "publi", with control characters allowed between the letters (they are deleted before a line is read). */
+const ASCII_VERB_RE = /s[\x00-\x1f\x7f]*e[\x00-\x1f\x7f]*n[\x00-\x1f\x7f]*t|p[\x00-\x1f\x7f]*u[\x00-\x1f\x7f]*b[\x00-\x1f\x7f]*l[\x00-\x1f\x7f]*i/i;
+
 function markPhraseLine(value: string): string | null {
-  const readings = new Set([value]);
-  if (looksLikeHtml(value) || /&(?:#|[A-Za-z]{2})/.test(value)) for (const r of HTML_READINGS) readings.add(asRenderedHtml(value, r));
-  const rawLines = new Set(displayedLines(value).map(([a, b]) => value.slice(a, b)));
-  let first = true;
-  for (const text of readings) {
-    const skipKnown = !first; // a line already read in the raw text is not read again
-    first = false;
-    for (const [start, end] of displayedLines(text)) {
-      const line = text.slice(start, end);
-      if (skipKnown && rawLines.has(line)) continue;
-      if (lineReadsAsMark(line)) return line.trim();
+  // Fast path over the whole text: plain ASCII, no markup and none of the verbs cannot hold the mark.
+  if (!/[^\x00-\x7f]/.test(value) && !/[<&]/.test(value) && !ASCII_VERB_RE.test(value)) return null;
+  const htmlReadings = looksLikeHtml(value) || /&(?:#|[A-Za-z]{2})/.test(value)
+    ? [...new Set(HTML_READINGS.map(r => asRenderedHtml(value, r)))].filter(t => t !== value)
+    : [];
+  const rawLines = htmlReadings.length > 0 ? new Set<string>() : undefined;
+  const scan = (text: string, skip?: Set<string>): string | null => {
+    const re = new RegExp(LINE_BREAK_RE.source, 'g');
+    let from = 0;
+    for (;;) {
+      const m = re.exec(text);
+      const end = m ? m.index : text.length;
+      if (end > from) {
+        const line = text.slice(from, end);
+        if (!skip?.has(line)) {
+          rawLines?.add(line);
+          if (lineReadsAsMark(line)) return line.trim();
+        }
+      }
+      if (!m) return null;
+      from = m.index + m[0].length;
     }
+  };
+  const found = scan(value);
+  if (found !== null) return found;
+  for (const text of htmlReadings) {
+    const hit = scan(text, rawLines);
+    if (hit !== null) return hit;
   }
   return null;
 }
