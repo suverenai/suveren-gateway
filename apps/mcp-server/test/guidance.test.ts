@@ -44,6 +44,7 @@ import { invalidManifestDocumentsReason, loadManifests, getManifest } from '../s
 import { createMcpServer } from '../src/index';
 import type { IntegrationManager, DiscoveredTool } from '../src/lib/integration-manager';
 import type { SharedState, EnrichedAuthorization } from '../src/lib/shared-state';
+import { asCpPeer } from './helpers/internal-peer';
 
 const ROOT = join(import.meta.dirname, '..', '..', '..');
 const PROFILES_DIR = process.env.SUVEREN_PROFILES_DIR ?? join(ROOT, '..', 'hap-profiles');
@@ -721,11 +722,11 @@ describe('through the gateway\'s own entry points', () => {
   it('2. in a team that has not enabled the area: the overview says so, from the control plane\'s own check', async () => {
     process.env.SUVEREN_INTERNAL_SECRET = 'secret';
     const calls: Array<{ dryRun: boolean; request: Record<string, unknown> }> = [];
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(asCpPeer(async (_url, init) => {
       const body = JSON.parse(String((init as RequestInit).body));
       calls.push(body);
       return new Response(JSON.stringify({ error: 'mandate_refused', code: 'profile_not_enabled', message: 'Files 0.1 is not enabled in "Sales Vienna". Ask an admin of "Sales Vienna" to enable Files 0.1 and name who may give its mandates.' }), { status: 422 });
-    });
+    }));
     try {
       const st = state([]);
       (st.spClient as unknown as { getActiveTeamGroupId: () => Promise<string> }).getActiveTeamGroupId = async () => 'g_team';
@@ -750,11 +751,11 @@ describe('through the gateway\'s own entry points', () => {
       limits: [{ field: 'save_daily_max', value: 50 }], hardLimits: [],
       colleagues: [{ ready: false, why: 'no_device' }],
     };
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(asCpPeer(async (_url, init) => {
       const body = JSON.parse(String((init as RequestInit).body));
       calls.push(body);
       return new Response(JSON.stringify(body.request.approvalFacts ? { ok: true, groupName: 'Sales Vienna', profileId: 'files@0.1', approval } : { ok: true, groupName: 'Sales Vienna', profileId: 'files@0.1' }), { status: 200 });
-    });
+    }));
     try {
       const st = state([]);
       (st.spClient as unknown as { getActiveTeamGroupId: () => Promise<string> }).getActiveTeamGroupId = async () => 'g_team';
@@ -1007,10 +1008,10 @@ describe('through the gateway\'s own entry points', () => {
     it('through the real wiring: a team check is made for the first mandate only, and reaches the AI', async () => {
       process.env.SUVEREN_INTERNAL_SECRET = 'secret';
       const calls: Array<{ request: Record<string, unknown> }> = [];
-      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(asCpPeer(async (_url, init) => {
         calls.push(JSON.parse(String((init as RequestInit).body)));
         return new Response(JSON.stringify({ error: 'mandate_refused', code: 'not_a_grantor', message: 'Setup is enabled in "Sales Vienna"' }), { status: 422 });
-      });
+      }));
       try {
         const st = state([]);
         (st.spClient as unknown as { getActiveTeamGroupId: () => Promise<string> }).getActiveTeamGroupId = async () => 'g_team';
@@ -1060,7 +1061,7 @@ describe('through the gateway\'s own entry points', () => {
 
     it('a team block still reaches the AI for that area, with "nothing else helps"', async () => {
       process.env.SUVEREN_INTERNAL_SECRET = 'secret';
-      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ error: 'mandate_refused', code: 'profile_not_enabled', message: 'Files is not enabled in "Sales Vienna".' }), { status: 422 }));
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(asCpPeer(async () => new Response(JSON.stringify({ error: 'mandate_refused', code: 'profile_not_enabled', message: 'Files is not enabled in "Sales Vienna".' }), { status: 422 })));
       try {
         const st = state([mandate(EMAIL_PROFILE.id)]);
         (st.spClient as unknown as { getActiveTeamGroupId: () => Promise<string> }).getActiveTeamGroupId = async () => 'g_team';
