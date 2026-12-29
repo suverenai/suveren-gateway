@@ -131,7 +131,6 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
   const openMandateScreen = host.useOpenMandateScreen();
   const { group, groupId, domain } = host.useSession();
 
-  const boundsEntries = Object.entries(proposal.executionContext);
   const profile = useProfile(proposal.profileId);
   const mandateBounds = useMandateBounds(proposal.authorizationId);
   const headline = toolHeadline(proposal.tool);
@@ -144,6 +143,11 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
   // this device has no key wrap for it — the two are told apart by `loading`.
   const content = useProposalContent(proposal, { askForAddedLine: true });
   const readable = content.toolArgs !== null;
+  // Security review A3-2: only values verified against the sealed content are shown and checked. Without a card context to
+  // verify against (an older gateway, a v0.7 mandate) the server's values are all there is (a stated limit).
+  const shownContext: Record<string, string | number> = content.executionContext
+    ?? (content.contextUnverified ? proposal.executionContext : {});
+  const boundsEntries = Object.entries(shownContext);
   // UI spec §15.2 — "attachment from an allowed source" (computed, always
   // true once a card exists at all — see attachmentCheckEntries' doc
   // comment) plus "same file as <label>" (dynamic — comes back only
@@ -151,7 +155,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
   // onChecks below), alongside the ordinary per-call bound checks.
   const [attachmentChecks, setAttachmentChecks] = useState<LimitCheckLike[]>([]);
   const checks = [
-    ...limitChecks(proposal.executionContext, mandateBounds, profile),
+    ...limitChecks(shownContext, mandateBounds, profile),
     ...attachmentCheckEntries(content.toolArgs),
     ...attachmentChecks,
   ];
@@ -617,7 +621,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
           authorizationId={proposal.authorizationId}
           bounds={shownBounds}
           profile={profile}
-          actionType={typeof proposal.executionContext?.action_type === 'string' ? proposal.executionContext.action_type : undefined}
+          actionType={typeof shownContext.action_type === 'string' ? shownContext.action_type : undefined}
           words={limitWordsForTool(manifests, proposal.tool)}
           style={{ order: 8 }}
         />

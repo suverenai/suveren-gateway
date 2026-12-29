@@ -19,11 +19,12 @@ import type { Proposal } from '../types';
 import { hostData, type SealedWire } from '../host';
 import { computeContentHashBrowser } from './content-hash';
 import { addedLineOf, type AddedLine } from './added-line';
+import { verifyExecutionContext } from './verified-context';
 
 /** Opens a sealed payload with this device's own key; rejects when this device has no wrap for it. */
 export type SealedDecryptor = (wire: SealedWire) => Promise<{ plaintext: string; context?: unknown }>;
 
-export type ProposalForContent = Pick<Proposal, 'toolArgs' | 'content'> & { id?: string };
+export type ProposalForContent = Pick<Proposal, 'toolArgs' | 'content'> & { id?: string; executionContext?: Record<string, unknown> };
 
 export interface ProposalContentState {
   /** Resolved toolArgs, or null while loading or when this device cannot decrypt it. */
@@ -37,6 +38,13 @@ export interface ProposalContentState {
   undecryptable: boolean;
   /** The line the gateway adds at the end of the message text, from the sealed card context (null: none, or not readable). */
   addedLine: AddedLine | null;
+  /**
+   * The execution context to show and check (security review A3-2): verified against the sealed content and the card
+   * context's mapping. Null while loading, when unreadable, and when the proposal has no card context to verify against
+   * (`contextUnverified` then says the server's values are all there is).
+   */
+  executionContext: Record<string, string | number> | null;
+  contextUnverified: boolean;
 }
 
 /**
@@ -60,6 +68,10 @@ export interface OpenedArgs {
   mismatch: boolean;
   /** The added line from the opened card context, only when it names a text field these arguments carry. */
   addedLine?: AddedLine | null;
+  /** The execution context verified against the opened content (A3-2); absent when there is no card context to verify against. */
+  executionContext?: Record<string, string | number>;
+  /** No card context: the server's execution context could not be verified here. */
+  contextUnverified?: boolean;
 }
 
 /**
@@ -87,7 +99,13 @@ export async function openProposalArgs(
   if (proposal.toolArgs && (await computeContentHashBrowser('jcs', proposal.toolArgs)) !== (await computeContentHashBrowser('jcs', opened))) {
     return { args: null, mismatch: true };
   }
-  return { args: opened, mismatch: false, addedLine: addedLineOf(context, opened) };
+  // A3-2: the values the card shows and checks are rebuilt from the sealed content; a contradiction is a mismatch.
+  const verified = verifyExecutionContext(proposal.executionContext, opened, context);
+  if (verified.status === 'mismatch') return { args: null, mismatch: true };
+  return {
+    args: opened, mismatch: false, addedLine: addedLineOf(context, opened),
+    ...(verified.status === 'verified' ? { executionContext: verified.executionContext } : { contextUnverified: true }),
+  };
 }
 
 /**
@@ -221,7 +239,7 @@ export async function resolveAddedLine(
   }
 }
 
-const INITIAL: ProposalContentState = { toolArgs: null, loading: false, sealed: false, undecryptable: false, mismatch: false, addedLine: null };
+const INITIAL: ProposalContentState = { toolArgs: null, loading: false, sealed: false, undecryptable: false, mismatch: false, addedLine: null, executionContext: null, contextUnverified: false };
 
 /** `askForAddedLine`: ask the gateway for the added line when the sealed context has none. Only the full card shows it; lists and headlines do not ask. */
 export function useProposalContent(proposal: ProposalForContent, opts: { askForAddedLine?: boolean } = {}): ProposalContentState {
@@ -230,15 +248,15 @@ export function useProposalContent(proposal: ProposalForContent, opts: { askForA
   useEffect(() => {
     let live = true;
     if (!proposal.content) {
-      setState({ toolArgs: proposal.toolArgs ?? null, loading: false, sealed: false, undecryptable: false, mismatch: false, addedLine: null });
+      setState({ toolArgs: proposal.toolArgs ?? null, loading: false, sealed: false, undecryptable: false, mismatch: false, addedLine: null, executionContext: null, contextUnverified: true });
       if (proposal.toolArgs && opts.askForAddedLine) void resolveAddedLine(proposal, null).then(l => { if (live && l) setState(st => ({ ...st, addedLine: l })); });
       return () => { live = false; };
     }
-    setState({ toolArgs: null, loading: true, sealed: true, undecryptable: false, mismatch: false, addedLine: null });
+    setState({ toolArgs: null, loading: true, sealed: true, undecryptable: false, mismatch: false, addedLine: null, executionContext: null, contextUnverified: false });
     (async () => {
-      const { args, mismatch, addedLine } = await openProposalArgs(proposal);
+      const { args, mismatch, addedLine, executionContext, contextUnverified } = await openProposalArgs(proposal);
       if (!live) return;
-      setState({ toolArgs: args, loading: false, sealed: true, undecryptable: args === null && !mismatch, mismatch, addedLine: addedLine ?? null });
+      setState({ toolArgs: args, loading: false, sealed: true, undecryptable: args === null && !mismatch, mismatch, addedLine: addedLine ?? null, executionContext: executionContext ?? null, contextUnverified: contextUnverified === true });
       if (args && !addedLine && opts.askForAddedLine) {
         const l = await resolveAddedLine(proposal, null);
         if (live && l) setState(st => ({ ...st, addedLine: l }));
@@ -248,7 +266,7 @@ export function useProposalContent(proposal: ProposalForContent, opts: { askForA
     // Re-run exactly when the sealed payload (or the legacy field) actually
     // changes — not on every re-render of the card.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [proposal.content?.ciphertext, proposal.toolArgs]);
+  }, [proposal.content?.ciphertext, proposal.toolArgs, JSON.stringify(proposal.executionContext ?? null)]);
 
   return state;
 }
