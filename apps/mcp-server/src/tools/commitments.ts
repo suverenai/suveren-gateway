@@ -228,6 +228,27 @@ export async function executeCommitted(
     // must not be logged as "Auto-executed" — see describeAutoExecutionLog.
     return { text: buildSkippedProposalNote(proposal.id), skipped: true };
   }
+  // Row 33, the crash window: the Authority Server marks a proposal `executed` when it issues the ticket. A proposal it
+  // already reports as executed is run here only when this gateway's newest record of it is `requested` (the ticket was
+  // asked for, nothing started: the gateway stopped in between). Then the ticket request below gets the original ticket
+  // back, and the run continues as it would have (v0.8, One execution per ticket, rule 2). Any other record, or none
+  // (a replay that is not ours), is never run: its outcome is reported as it stands.
+  if (proposal.status === 'executed') {
+    if (!interruptedBeforeStart(state, proposal.id)) {
+      return localOutcomeOfExecuted(proposal, state) ?? { text: `Proposal ${proposal.id} has already been executed by another request.` };
+    }
+    // Too long ago to run now without the person: an action approved long before should not happen silently later.
+    if (!resumable(state, proposal.id)) return { text: stoppedBeforeRunningText(proposal.id), isError: true };
+    // The connector is not running yet (right after a restart): asking for the ticket now would spend it on a call that
+    // cannot reach the connector. Nothing is asked and nothing is written; the next tick or check tries again.
+    if (!discovered) {
+      return {
+        // DRAFT (row 33, 2026-12-28): new AI-facing text, for the owner to approve.
+        text: `Proposal ${proposal.id} was approved; its connector is not running yet, so this gateway runs it once it is. Do not call the tool again.`,
+        isError: true,
+      };
+    }
+  }
   // `actionType` — from the manifest's staticExecution, captured at
   // submission. v0.8: it travels once, as the proposal's own `actionType`,
   // and is no longer repeated inside executionContext (Ticket Request Schema,
@@ -420,6 +441,10 @@ export async function executeCommitted(
     if (err instanceof SPReceiptError) {
       const code = readRefusal(err.body).code;
       if (code === 'PROPOSAL_ALREADY_EXECUTED') {
+        // This gateway asked for the ticket and never started (row 33), and the Authority Server will not give it back.
+        if (interruptedBeforeStart(state, proposal.id)) {
+          return { text: stoppedBeforeRunningText(proposal.id), isError: true };
+        }
         const local = localOutcomeOfExecuted(proposal, state);
         if (local) return local;
         return {
@@ -845,6 +870,99 @@ export async function executeCommitted(
 }
 
 /**
+ * Row 33: did this gateway ask for the proposal's ticket and stop before anything started? True when its newest journal
+ * row for the proposal is `requested`. That row proves the tool was never called here: `intent` is written to disk
+ * before every downstream call.
+ */
+function interruptedBeforeStart(state: SharedState, proposalId: string): boolean {
+  return state.executionJournal?.findByProposal?.(proposalId)?.state === 'requested';
+}
+
+/**
+ * How long after its ticket request an interrupted proposal is still run by itself. Older: the person is told it did
+ * not run and asks again; an action approved long ago must not happen silently later. OWNER DECISION (row 33): 24 hours
+ * is a proposal, not a decided number.
+ */
+export const RESUME_MAX_AGE_SECONDS = 24 * 60 * 60;
+
+function resumable(state: SharedState, proposalId: string, now = Math.floor(Date.now() / 1000)): boolean {
+  const row = state.executionJournal?.findByProposal?.(proposalId);
+  return row?.state === 'requested' && now - row.startedAt <= RESUME_MAX_AGE_SECONDS;
+}
+
+/** DRAFT (row 33, 2026-12-28): new AI-facing text, for the owner to approve. */
+function stoppedBeforeRunningText(proposalId: string): string {
+  return `Proposal ${proposalId} was approved and its ticket was issued, but this gateway stopped before running it — nothing ran. ` +
+    'A new attempt needs a new request and approval.';
+}
+
+/** What the poll sweep remembers in one process: proposals it is done with, and how often it tried the others. */
+export interface RecoveryMemo { done: Set<string>; tries: Map<string, { n: number; at: number }> }
+export const newRecoveryMemo = (): RecoveryMemo => ({ done: new Set(), tries: new Map() });
+/** A proposal whose resumption keeps failing (the Authority Server will not replay, a connector stays down) is left after this many tries per process. */
+const RESUME_TRIES = 5;
+/** Between two tries: a connector that is still starting (a first install, credentials arriving) gets minutes, not seconds. */
+export const RESUME_TRY_EVERY_MS = 60_000;
+
+/**
+ * Row 33, the poll tick: proposals this gateway asked a ticket for and never started (a `requested` row, younger than
+ * RESUME_MAX_AGE_SECONDS) whose Authority Server status is now `executed` are run through `run` (the one executor).
+ * A proposal still `committed` is the normal loop's; one that is refused, rejected, expired or gone is left alone. One
+ * that is still `requested` after a try (not reachable, connector not up, no replay) is tried again once a minute, at
+ * most RESUME_TRIES times in this process.
+ */
+export async function recoverInterruptedProposals(
+  state: SharedState,
+  run: (proposal: SPProposal) => Promise<ExecutionResult>,
+  memo: RecoveryMemo,
+  log: (line: string) => void = (l) => console.error(l),
+  now: () => number = Date.now,
+): Promise<void> {
+  const journal = state.executionJournal;
+  if (!journal?.getAll) return;
+  const ids = new Set<string>();
+  for (const row of journal.getAll()) {
+    if (row.state === 'requested' && row.proposalId && !memo.done.has(row.proposalId)) ids.add(row.proposalId);
+  }
+  for (const id of ids) {
+    if (!resumable(state, id)) {
+      memo.done.add(id);
+      log(`[Suveren MCP] Proposal ${id}: its ticket was asked for too long ago to run it now; a check by id says it did not run.`);
+      continue;
+    }
+    const tried = memo.tries.get(id);
+    if (tried && now() - tried.at < RESUME_TRY_EVERY_MS) continue;
+    let proposal: SPProposal | null;
+    try {
+      proposal = await state.spClient.getProposalById(id);
+    } catch {
+      continue; // not reachable now: the next tick asks again
+    }
+    if (proposal?.status === 'committed') continue;
+    if (proposal?.status !== 'executed') { memo.done.add(id); continue; }
+    log(`[Suveren MCP] Proposal ${id}: its ticket was issued but this gateway stopped before running it; resuming.`);
+    try {
+      await run(proposal);
+    } catch (err) {
+      log(`[Suveren MCP] Proposal ${id}: resuming failed (${err instanceof Error ? err.name : 'error'})`);
+    }
+    // A fixed label only, from the journal (the result's text can carry what the connector answered).
+    const after = journal.findByProposal?.(id)?.state;
+    if (after !== 'requested') {
+      memo.done.add(id);
+      log(`[Suveren MCP] Proposal ${id}: resumed — ${after === 'done' ? 'ran' : `not run (${after ?? 'no record'})`}`);
+      continue;
+    }
+    const tries = (tried?.n ?? 0) + 1;
+    memo.tries.set(id, { n: tries, at: now() });
+    if (tries >= RESUME_TRIES) {
+      memo.done.add(id);
+      log(`[Suveren MCP] Proposal ${id}: not resumed after ${tries} tries; a check by id still says it did not run.`);
+    }
+  }
+}
+
+/**
  * What really happened to a proposal the AS reports as executed. The AS marks
  * "executed" when it issues the ticket — before the action runs — so the
  * gateway's own execution journal decides what to say. Null when this
@@ -1070,6 +1188,15 @@ export function checkPendingCommitmentsHandler(
         }
 
         if (match.status === 'executed') {
+          // Row 33: this gateway asked for the ticket and stopped before anything started. It runs now, under the
+          // original ticket the Authority Server gives back (see executeCommitted).
+          if (interruptedBeforeStart(state, match.id)) {
+            const { text, isError } = await runCommitted(match, state, integrationManager);
+            return {
+              content: [{ type: 'text' as const, text }],
+              ...(isError ? { isError: true } : {}),
+            };
+          }
           const local = localOutcomeOfExecuted(match, state);
           if (local) {
             return {

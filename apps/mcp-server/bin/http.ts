@@ -48,7 +48,7 @@ import { resolveAttachmentPreview } from '../src/lib/document-source';
 import { registerBuiltins } from '../src/lib/builtins';
 import { buildMandateBrief } from '../src/lib/mandate-brief';
 import { decodeMandateBlob } from '@hap/core';
-import { executeCommitted, installCommittedExecutor, buildSkippedProposalNote } from '../src/tools/commitments';
+import { executeCommitted, installCommittedExecutor, buildSkippedProposalNote, recoverInterruptedProposals, newRecoveryMemo } from '../src/tools/commitments';
 import { CommittedExecutor, ExecutorLock, describeAutoExecutionLog } from '../src/lib/committed-executor';
 import type { SPProposal } from '../src/lib/sp-client';
 import { resolveWhoLabel } from '../src/lib/who-label';
@@ -1858,6 +1858,8 @@ startupChecks().then(() => app.listen(port, bindHost, () => {
   }
 
   let draining = false;
+  /** Interrupted proposals this process is done with, and how often it tried the others (row 33). */
+  const recoveryMemo = newRecoveryMemo();
   async function executeCommittedProposals(): Promise<void> {
     void pollRejectedOutcomes();
     if (!executorLock.isHeld()) return;
@@ -1880,6 +1882,13 @@ startupChecks().then(() => app.listen(port, bindHost, () => {
       }
     } catch {
       // SP unreachable or no session — skip this cycle
+    }
+    // Row 33: a proposal whose ticket was issued while this gateway stopped before running it (a crash, a restart)
+    // runs now, under the original ticket, through the same executor.
+    try {
+      await recoverInterruptedProposals(state, p => committedExecutor.execute(p), recoveryMemo);
+    } catch (err) {
+      console.error('[Suveren MCP] Could not look for interrupted proposals:', err instanceof Error ? err.message : err);
     } finally {
       draining = false;
     }
