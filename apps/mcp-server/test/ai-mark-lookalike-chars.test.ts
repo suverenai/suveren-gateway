@@ -323,12 +323,14 @@ describe('A4-1, fourth round of the independent review', () => {
     expect(markLikeLine('Anna <anna@example.com> - sent by our AI agent')).toBeNull();
   });
   // Growth, not a fixed 400 ms: on windows-latest the first text took 426 ms while linear (test/helpers/growth.ts).
-  // The larger size is the text this test used before; the smaller is a quarter of it.
+  // The larger sizes are about the texts this test used before (200 lines instead of 190); the smaller are a quarter.
+  // The last text enters the HTML readings (an entity), which the others do not.
   it('a text with "&" stays fast: four times the text takes under ten times as long (linear, not quadratic)', () => {
     const makers: Array<(k: number) => string> = [
       (k) => '&\n' + ('sent by ' + '\uFDFA'.repeat(500) + '\n').repeat(50 * k),
       (k) => '&' + '\u00E9\n'.repeat(12_500 * k),
       (k) => '&'.repeat(2_500_000 * k), // much larger than before: at 100 kB this one takes under 1 ms, too little to time
+      (k) => '&amp; x\n'.repeat(6_250 * k),
     ];
     for (const make of makers) {
       const { ratio, detail } = growthOnFourTimesTheInput(make, markLikeLine);

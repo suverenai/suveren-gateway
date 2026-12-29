@@ -5,7 +5,7 @@
  * times slower than a developer Mac) while the code is linear; the growth does not depend on the runner's speed. The
  * two sizes are measured in turn, best of `runs`, so a busy machine slows both alike.
  */
-export function growthOnFourTimesTheInput(make: (scale: 1 | 4) => string, fn: (text: string) => unknown, runs = 7): { ratio: number; detail: string } {
+export function growthOnFourTimesTheInput(make: (scale: 1 | 4) => string, fn: (text: string) => unknown, runs = 11): { ratio: number; detail: string } {
   const small = make(1);
   const large = make(4);
   const time = (text: string) => { const t = performance.now(); fn(text); return performance.now() - t; };
