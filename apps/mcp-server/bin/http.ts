@@ -169,11 +169,11 @@ const reportSources: ReportSources = {
   // holds it) on the first boot after upgrading, even when the Authority
   // Server never changed. That is a strictly worse outcome than the gap it
   // tried to close: an upgrade that ALSO switches the AS in the same restart
-  // is still caught — not here, but by the existing post-sign-in resync
-  // (mcp-bridge.ts's resyncGates / the /internal/resync-gates handler), which
-  // already drops any gate whose authorizationId the new AS doesn't
-  // recognize. Only a KNOWN prior URL that disagrees with the current one is
-  // grounds to clear at boot.
+  // is still caught — not here, but by the post-sign-in resync: a gate the new
+  // AS does not know is no longer honoured (it is kept on disk, unused, since a
+  // server's "unknown" alone never deletes it: gate-resync.ts, recheck R4 F2).
+  // Only a KNOWN prior URL that disagrees with the current one is grounds to
+  // clear at boot.
   if (lastKnown !== null && lastKnown !== spUrl) {
     console.error(
       `[Suveren MCP] Authority Server changed (${lastKnown} → ${spUrl}) — ` +

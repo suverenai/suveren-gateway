@@ -6,19 +6,25 @@
  * own filtering (decision 6, WS2), for the window a stale/buggy cache
  * entry could otherwise slip through in.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll } from 'vitest';
 import { AttestationCache } from '../attestation-cache';
 import type { SPClient, SPAttestationsResult, SPAuthorizationSummary } from '../sp-client';
+import { asKey, boundsProfile, signedBlob } from '../../../test/helpers/signed-mandate';
 
 const now = Math.floor(Date.now() / 1000);
+// A mandate the Authority Server really signed: the cache takes limits only when they are the signed ones (recheck R4 F1).
+const KEY = asKey();
+const PROFILE = boundsProfile('sales@1.0', { profile: 'sales@1.0' });
+let BLOB = '';
+beforeAll(async () => { BLOB = await signedBlob(KEY, PROFILE, { profile: 'sales@1.0' }); });
 
 function attestationsResult(authorizationId: string, profileId = 'sales@1.0'): SPAttestationsResult {
   return {
     authorization_id: authorizationId,
-    attestations: [{ domain: 'owner', blob: '', expires_at: now + 3600 }],
+    attestations: [{ domain: 'owner', blob: BLOB, expires_at: now + 3600 }],
     complete: true,
     profile_id: profileId,
-    bounds: {},
+    bounds: { profile: 'sales@1.0' },
     required_domains: ['owner'],
     attested_domains: ['owner'],
   };
@@ -36,6 +42,7 @@ function fakeSpClient(opts: {
     async getAttestations(authorizationId: string) {
       return attestationsResult(authorizationId);
     },
+    async getPublicKey() { return KEY.publicKeyHex; },
     async getAuthorizationSummary(authorizationId: string): Promise<SPAuthorizationSummary | null> {
       if (opts.summaryFails) throw new Error('network blip');
       const groupId = opts.groupIdByAuthz?.[authorizationId];

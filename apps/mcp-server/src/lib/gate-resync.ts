@@ -38,7 +38,9 @@ export async function resyncStoredGates(d: GateResyncDeps): Promise<{ synced: nu
       const transient = TRANSIENT.has(d.cache.withheldReason(authzId)?.code ?? '');
       const signedEndPassed = !transient && typeof gate.expiresAt === 'number' && gate.expiresAt <= nowSec;
       if (auth) {
-        d.setGateContent(gate, auth);
+        // The signed end date only ever moves later (a renewal); an answer cannot shorten what was stored before.
+        d.setGateContent(gate, auth.signedExpiresAt !== undefined && typeof gate.expiresAt === 'number' && gate.expiresAt > auth.signedExpiresAt
+          ? { ...auth, signedExpiresAt: gate.expiresAt } : auth);
         synced++;
         d.log(`Re-synced gate: ${gate.path}`);
       } else if (signedEndPassed || ending === 'revoked_verified' || ending === 'replaced' || d.cache.withheldReason(authzId)?.code === 'mandate_revoked') {
@@ -47,7 +49,8 @@ export async function resyncStoredGates(d: GateResyncDeps): Promise<{ synced: nu
         d.gates.delete(authzId);
         orphaned++;
         d.log(`Ended mandate's gate removed (${signedEndPassed ? 'signed end date passed' : ending ?? 'revoked with a device signature'}): ${gate.path}`);
-      } else if (verdict === 'withheld') {
+      } else if (verdict === 'withheld' && ending === undefined) {
+        // A check refused it (the grant, the body, the limits...): its own verdict stands, the gate stays.
         d.log(`Mandate not honoured (${d.cache.withheldReason(authzId)!.code}): ${gate.path}`);
       } else {
         // The server's word alone: not honoured, kept (see the file comment).

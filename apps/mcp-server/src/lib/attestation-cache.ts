@@ -4,7 +4,7 @@
  * Fetches from SP on-demand and caches with TTL awareness.
  */
 
-import { decodeMandateBlob, type Subject } from '@hap/core';
+import { computeBoundsHash, decodeMandateBlob, getProfile, verifyMandateSignature, type Subject } from '@hap/core';
 import { SPClient, type SPAttestationsResult, type SPPendingItem } from './sp-client';
 import { readPairing, fingerprintOf } from './as-pairing';
 import { issuerFromPublicKeyHex } from './issuer-from-hex';
@@ -162,6 +162,8 @@ export class AttestationCache {
    * (`replaced`). Only a verified ending lets the re-sync delete the stored gate (gate-resync.ts).
    */
   private ending = new Map<string, 'unknown' | 'revoked' | 'revoked_verified' | 'expired' | 'replaced'>();
+  /** Owner and mandate id of the last successful sync of each id, for the held-back entry of a gate the server stops serving. */
+  private lastKnown = new Map<string, { ownerDid?: string; mandateId?: string }>();
 
   /**
    * An entry is only as old as its last successful check. Rechecked every GRANT_RECHECK_MS (the owner's revoke,
@@ -233,12 +235,24 @@ export class AttestationCache {
    */
   holdNotServed(authorizationId: string, profileId: string): void {
     const e = this.ending.get(authorizationId);
+    // who owns it and which mandate it is, from what this gateway knew of it (the page names the person's own mandate as theirs)
+    const prev = this.withheld.get(authorizationId);
+    const known = this.lastKnown.get(authorizationId);
+    const ownerDid = prev?.ownerDid ?? known?.ownerDid;
+    const mandateId = prev?.mandateId ?? known?.mandateId;
+    const who = { ...(ownerDid ? { ownerDid } : {}), ...(mandateId ? { mandateId } : {}) };
     this.authorizations.delete(authorizationId);
     if (e === 'revoked' || e === 'expired') {
-      this.withheld.set(authorizationId, { code: 'mandate_ended_at_server', profileId, text: 'the Authority Server says this mandate has ended, but this gateway has no proof of that (no signed revocation, and its signed end date has not passed). It is not used; it is kept on this computer.' });
+      this.withheld.set(authorizationId, { code: 'mandate_ended_at_server', profileId, ...who, text: 'the Authority Server says this mandate has ended, but this gateway has no proof of that (no signed revocation, and its signed end date has not passed). It is not used; it is kept on this computer.' });
     } else {
-      this.withheld.set(authorizationId, { code: 'mandate_unknown_at_server', profileId, text: 'the Authority Server does not know this mandate. It is not used until the server knows it again; it is kept on this computer.' });
+      this.withheld.set(authorizationId, { code: 'mandate_unknown_at_server', profileId, ...who, text: 'the Authority Server does not know this mandate. It is not used until the server knows it again; it is kept on this computer.' });
     }
+  }
+
+  /** Whether the verdict on file is the re-sync's own hold of a kept gate (see {@link holdNotServed}). */
+  isNotServedHold(authorizationId: string): boolean {
+    const c = this.withheld.get(authorizationId)?.code;
+    return c === 'mandate_unknown_at_server' || c === 'mandate_ended_at_server';
   }
 
   /** Why an authorization is not honoured on this gateway (the last check refused it), or undefined. */
@@ -475,21 +489,57 @@ export class AttestationCache {
   }
 
   /**
+   * The Authority Server's plain limits, accepted only when they are the signed ones. The hash is computed with this gateway's own
+   * copy of the profile (its key order) and must equal the `bounds_hash` of every mandate blob used. That hash is the owner's own
+   * statement when a device grant verified it (`grantVerified`); otherwise it is trusted only with the signature of the Authority
+   * Server this gateway is paired with, checked here. A key that cannot be fetched (or does not match the pin) throws: no verdict.
+   */
+  private async signedBounds(
+    profileId: string, plain: unknown, attestations: Array<{ blob: string }>, grantVerified: boolean,
+  ): Promise<{ ok: true; bounds: Record<string, string | number>; boundsHash: string } | { ok: false; code: string; text: string }> {
+    const no = (code: string, text: string) => ({ ok: false as const, code, text });
+    if (!plain || typeof plain !== 'object' || Array.isArray(plain)) return no('bounds_missing', 'the Authority Server sent no limits for this mandate.');
+    const profile = getProfile(profileId);
+    if (!profile) return no('bounds_unverifiable', 'this gateway does not hold the profile this mandate names, so it cannot check its limits.');
+    let hash: string;
+    try { hash = computeBoundsHash(plain as Record<string, string | number>, profile); } catch { return no('bounds_mismatch', 'the limits the Authority Server sent are not the ones signed into this mandate.'); }
+    if (attestations.length === 0) return no('bounds_unverifiable', 'no signed mandate was sent with these limits.');
+    let issuer: string | undefined;
+    for (const a of attestations) {
+      let m: ReturnType<typeof decodeMandateBlob>;
+      try { m = decodeMandateBlob(a.blob); } catch { return no('bounds_unverifiable', 'the signed mandate cannot be read.'); }
+      if (m.payload.bounds_hash !== hash) return no('bounds_mismatch', 'the limits the Authority Server sent are not the ones signed into this mandate.');
+      if (!grantVerified) {
+        issuer ??= await this.getTrustedIssuer();
+        try { await verifyMandateSignature(m, { trustedIssuers: [issuer] }); } catch {
+          return no('mandate_signature_invalid', 'this mandate is not signed by the Authority Server this gateway is paired with.');
+        }
+      }
+    }
+    // Only the keys the hash covers (the profile's key order): an extra key the server adds is not signed, so it is not kept.
+    const src = plain as Record<string, string | number>;
+    const signed = Object.fromEntries((profile.boundsSchema?.keyOrder ?? []).filter(k => k in src).map(k => [k, src[k]]));
+    return { ok: true, bounds: signed, boundsHash: hash };
+  }
+
+  /**
    * Fetch attestation data from SP for a frame hash and cache it.
    */
   async syncAuthorization(authorizationId: string): Promise<CachedAuthorization | null> {
     const result = await this.spClient.getAttestations(authorizationId);
     this.ending.delete(authorizationId);
-    if (!result.profile_id) { this.ending.set(authorizationId, 'unknown'); return null; }
+    // Not served: nothing of it is honoured from now on (not even until it would be stale).
+    if (!result.profile_id) { this.ending.set(authorizationId, 'unknown'); this.authorizations.delete(authorizationId); return null; }
     // An answer for another authorization than the one asked for is no answer (a mix-up here would honour the wrong grant).
-    if (result.authorization_id !== undefined && result.authorization_id !== authorizationId) { this.ending.set(authorizationId, 'unknown'); return null; }
+    if (result.authorization_id !== undefined && result.authorization_id !== authorizationId) { this.ending.set(authorizationId, 'unknown'); this.authorizations.delete(authorizationId); return null; }
 
     // v0.6 — drop a REVOKED authorization so it is never listed or matched. A
     // revoked-but-unexpired attestation can't issue a receipt, so matching it for
     // a new action only produces dead proposals. Remove any cached copy too.
     if (result.revoked) {
       this.authorizations.delete(authorizationId);
-      this.withheld.delete(authorizationId); // an ended mandate is not "held back"
+      // an ended mandate is not "held back"; but the re-sync's own hold of a kept gate stays until the gate is resolved
+      if (!this.isNotServedHold(authorizationId)) this.withheld.delete(authorizationId);
       this.ending.set(authorizationId, await this.revokeVerified(authorizationId, result.attestations) ? 'revoked_verified' : 'revoked');
       return null;
     }
@@ -509,7 +559,6 @@ export class AttestationCache {
         'per-ceremony identity. Update the Authority Server (lockstep deploy).',
       );
     }
-    const bounds = result.bounds ?? result.frame ?? {};
 
     // WS3 defence-in-depth: learn which group this authorization belongs
     // to from the SAME per-id summary Phase 6's above-cap routing already
@@ -535,13 +584,14 @@ export class AttestationCache {
     const nowSec0 = Math.floor(Date.now() / 1000);
     if (!result.attestations.some(a => a.expires_at > nowSec0)) {
       this.authorizations.delete(result.authorization_id);
-      this.withheld.delete(result.authorization_id);
+      if (!this.isNotServedHold(result.authorization_id)) this.withheld.delete(result.authorization_id);
       this.ending.set(authorizationId, 'expired');
       return null;
     }
 
     // Device keys: only the blobs whose owner-signed grant verifies are used below. None: not honoured, not cached.
     let attestations = result.attestations;
+    let grantVerified = false;
     if (this.grantGate) {
       const g = await this.grantGate({ authorizationId: result.authorization_id, attestations, groupId });
       if (!g.ok) {
@@ -559,12 +609,23 @@ export class AttestationCache {
       }
       this.withheld.delete(result.authorization_id);
       if (!g.skipped) {
+        grantVerified = true;
         const granted = new Set(g.granted.map(x => x.blob));
         attestations = attestations.filter(a => granted.has(a.blob));
         // The group is what the owner SIGNED into the grant, not what the Authority Server's summary said.
         groupId = g.granted[0]?.groupId ?? groupId;
       }
     }
+
+    // The limits this gateway enforces and tells the AI are the SIGNED ones only (recheck R4 F1): the Authority Server's plain copy
+    // counts only when it hashes to the bounds_hash of every mandate used here. A mismatch is not honoured at all.
+    const checked = await this.signedBounds(result.profile_id, result.bounds ?? result.frame, attestations, grantVerified);
+    if (!checked.ok) {
+      this.authorizations.delete(result.authorization_id);
+      this.withheld.set(result.authorization_id, { code: checked.code, text: checked.text, profileId: result.profile_id });
+      return null;
+    }
+    const bounds = checked.bounds;
 
     // Read the commitment mode from the SIGNED payload (all of an authorization's
     // attestations share it). This — not the AS's unsigned deferred_commitment_domains
@@ -632,12 +693,12 @@ export class AttestationCache {
     const auth: CachedAuthorization = {
       authorizationId: result.authorization_id,
       title: typeof result.title === 'string' && result.title.trim() ? result.title.trim() : undefined,
-      boundsHash: result.bounds_hash,  // content fingerprint (undefined for pre-v0.4 records)
+      boundsHash: checked.boundsHash,  // the signed one (the server's plain bounds_hash is not used)
       contextHash: result.scope_hash,  // v0.7: wire field renamed context_hash -> scope_hash
       profileId: result.profile_id,
       path: result.profile_id,
       frame: bounds,                   // compat alias
-      bounds: result.bounds,           // v0.4 (undefined for v0.3)
+      bounds,                          // verified against the signed bounds_hash
       attestations: attestations.map(a => ({
         domain: a.domain,
         blob: a.blob,
@@ -660,6 +721,7 @@ export class AttestationCache {
     // Key by the per-ceremony id — grants can never merge or overwrite.
     this.authorizations.set(auth.authorizationId, auth);
     this.verifiedAt.set(auth.authorizationId, Date.now());
+    this.lastKnown.set(auth.authorizationId, { ownerDid: auth.proposalReaders?.ownerDid, mandateId: auth.mandateId });
     // Served and checked again: whatever kept it back before (held by the re-sync as not served) no longer holds.
     this.withheld.delete(auth.authorizationId);
     return auth;
