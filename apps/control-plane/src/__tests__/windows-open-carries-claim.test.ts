@@ -27,7 +27,7 @@ describe('Windows: every way of opening the gateway goes through `open`, which c
   it('the CLI `open` builds the address with a single-use opener, never the code itself (it goes on the browser\'s command line)', () => {
     const cli = read('bundle/bin/suveren-gateway.js');
     const open = cli.slice(cli.indexOf('async function openUi'), cli.indexOf('function printHelp'));
-    expect(open).toContain('const fragment = openerFragment(DATA_DIR) || touchOpenerFragment(DATA_DIR);');
+    expect(open).toContain("const fragment = openerFragment(DATA_DIR) || (os === 'linux' ? '' : touchOpenerFragment(DATA_DIR));");
     expect(open).not.toMatch(/url = base \+ claimFragment/);
     expect(cli).toMatch(/case 'open':\s+await openUi\(\)/);
   });

@@ -14,6 +14,8 @@ import { pathToFileURL } from 'node:url';
  */
 export const HANDOFF_DIR = 'handoff';
 const NAME = /^[0-9a-f]{32}\.html$/;
+/** The longest an opener lives (the notification's); no page is removed sooner. */
+const PRUNE_AFTER_MS = 10 * 60_000;
 
 function prune(dir, maxAgeMs, now) {
   let names = [];
@@ -30,7 +32,8 @@ export function handoffUrl(dataDir, target, ttlMs, now = Date.now()) {
   try {
     const dir = join(dataDir, HANDOFF_DIR);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    prune(dir, ttlMs, now);
+    // One age for every caller: the notification's page (10 min) must not go when `open` (2 min) writes one.
+    prune(dir, Math.max(ttlMs, PRUNE_AFTER_MS), now);
     const file = join(dir, `${randomBytes(16).toString('hex')}.html`);
     const t = JSON.stringify(target);
     writeFileSync(file, `<!DOCTYPE html><meta charset="utf-8"><title>Suveren</title><meta name="referrer" content="no-referrer"><script>location.replace(${t})</script>`, { mode: 0o600, flag: 'wx' });

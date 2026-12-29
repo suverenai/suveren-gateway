@@ -36,19 +36,28 @@ describe('hand-off page: the opener stays off every command line', () => {
     expect(handoffUrl(dir, `http://localhost:3400/#open=${'a'.repeat(32)}"</script>`, 60_000)).toBeNull();
   });
 
-  it('pages older than their time go at the next write', () => {
+  it('pages go at the next write once older than the longest opener (10 min), never sooner', () => {
     const dir = mkdtempSync(join(tmpdir(), 'handoff-'));
+    const kept = fileURLToPath(handoffUrl(dir, TARGET, 600_000)!);
+    const nine = new Date(Date.now() - 9 * 60_000);
+    utimesSync(kept, nine, nine);
+    handoffUrl(dir, TARGET, 120_000);   // `open` (2 min) does not remove the notification's page (10 min)
+    expect(readdirSync(join(dir, HANDOFF_DIR))).toHaveLength(2);
     const old = fileURLToPath(handoffUrl(dir, TARGET, 60_000)!);
-    const past = new Date(Date.now() - 120_000);
+    const past = new Date(Date.now() - 11 * 60_000);
+    utimesSync(kept, past, past);
     utimesSync(old, past, past);
     handoffUrl(dir, TARGET, 60_000);
-    expect(readdirSync(join(dir, HANDOFF_DIR))).toHaveLength(1);
+    expect(readdirSync(join(dir, HANDOFF_DIR))).toHaveLength(2);   // the 2 min page left from above, and the new one
   });
 
   it('`suveren-gateway open` and the notification hand over the page, never the opener itself', () => {
     const cli = read('bundle/bin/suveren-gateway.js');
     const open = cli.slice(cli.indexOf('async function openUi'), cli.indexOf('function printHelp'));
-    expect(open).toMatch(/const url = \(fragment && handoffUrl\(DATA_DIR, base \+ '\/' \+ fragment, OPENER_TTL_MS\)\) \|\| base;/);
+    // macOS: the address goes to AppleScript on stdin, never on argv; Windows: the hand-off page's path.
+    expect(open).toMatch(/spawn\('osascript', \['-'\]/);
+    expect(open).toContain("child.stdin.end(`open location ${JSON.stringify(base + '/' + fragment)}\\n`);");
+    expect(open).toContain("os === 'win32' ? (handoffUrl(DATA_DIR, base + '/' + fragment, OPENER_TTL_MS) || base)");
     const cp = read('apps/control-plane/src/index.ts');
     expect(cp).toMatch(/notify\(title, message, process\.platform, \(fragment && handoffUrl\(DATA_DIR, `\$\{url\}\/\$\{fragment\}`, NOTIFY_OPENER_TTL_MS\)\) \|\| url\);/);
   });
