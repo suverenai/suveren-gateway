@@ -98,6 +98,15 @@ async function health(host, port) {
   try { const r = await fetch(`http://${host}:${port}/health`, { signal: AbortSignal.timeout(3000) }); return r.ok ? await r.json() : null; } catch { return null; }
 }
 
+/**
+ * Remove a test data folder. On Windows a connector that `stop` just ended may still hold a file in its tree
+ * (integrations/trees, since #383) for a moment after its exit, and rmdir then fails with EBUSY: retried for up to 5 s.
+ * A process that survives longer still fails it (and the orphan check in bundle-smoke.yml names survivors).
+ */
+function removeDir(dir) {
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+}
+
 function freshDir() {
   const d = mkdtempSync(join(tmpdir(), 'suveren-loopback-smoke-'));
   chmodSync(d, 0o700);
@@ -125,7 +134,7 @@ async function main() {
       } else {
         console.log(`  ${what} port: start refused beside a program on [::1]:${port}: ${(r.stderr || r.stdout).trim().split('\n')[0]}`);
       }
-    } finally { await sq.stop(); rmSync(dir, { recursive: true, force: true }); }
+    } finally { await sq.stop(); removeDir(dir); }
   }
 
   // 3: the login-service path has no CLI check: each server itself must refuse (page port: control plane; MCP port: MCP server).
@@ -157,7 +166,7 @@ async function main() {
     } finally {
       if (!exited) proc.kill();
       await sq.stop();
-      rmSync(dir, { recursive: true, force: true });
+      removeDir(dir);
     }
   }
 
@@ -178,7 +187,7 @@ async function main() {
     } finally {
       cli(dir, 'stop');
       try { if (failed) console.error(readFileSync(join(dir, 'gateway.log'), 'utf8').slice(-2000)); } catch { /* no log */ }
-      rmSync(dir, { recursive: true, force: true });
+      removeDir(dir);
     }
   }
 }
