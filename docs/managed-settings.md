@@ -179,16 +179,19 @@ when `Proxy` is locked (unless IT sets `NoProxy`), an own
 `NODE_EXTRA_CA_CERTS` when `CaFile` is locked, and
 `NODE_TLS_REJECT_UNAUTHORIZED` whenever any key is locked.
 
-What IT policy does not take from the environment: variables the person (or
-a program running as the person) sets before the gateway starts still apply
-under a policy unless a key above locks them. Among them: the internal secret
+What IT policy does not take from the environment: some settings stay the
+person's even under IT policy, because they come from the environment the
+gateway starts in. They are the variables the person (or a program running as
+the person) sets before the gateway starts, unless a key above locks them. Among
+them: the internal secret
 (`SUVEREN_INTERNAL_SECRET`, which then opens the gateway's `/internal` routes
 to any program that knows it), a named first-start code
 (`SUVEREN_FIRST_START_CLAIM`), device keys switched off
 (`SUVEREN_DEVICE_KEYS=off`), the listen address (`SUVEREN_BIND_HOST`), the
 accepted host names (`SUVEREN_ALLOWED_HOSTS`), the connector install folder
 (`SUVEREN_INTEGRATIONS_DIR`, with `SUVEREN_OFFLINE`), and a CA file or proxy
-when `CaFile` or `Proxy` is not locked. The gateway's processes carry them in
+when `CaFile` or `Proxy` is not locked. IT that needs them fixed should
+control how the gateway is started. The gateway's processes carry them in
 their environment (the internal secret only the supervising process; its two
 halves get it over a pipe), and other programs of the same user can read a
 process's environment.

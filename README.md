@@ -122,7 +122,7 @@ docker run -d --name suveren-gateway \
 
 `SUVEREN_AS_URL` is the address of the Authority Server the gateway uses. There is no default.
 
-Open `http://localhost:7400`. The MCP server is at `http://localhost:7430`. The container does not run without `SUVEREN_MCP_TOKEN`: your AI sends the same value as `Authorization: Bearer <token>` (read it back with `docker inspect suveren-gateway`).
+Open `http://127.0.0.1:7400`. The MCP server is at `http://127.0.0.1:7430`. The container does not run without `SUVEREN_MCP_TOKEN`: your AI sends the same value as `Authorization: Bearer <token>` (read it back with `docker inspect suveren-gateway`).
 
 ### Option B — npm
 
