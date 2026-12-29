@@ -69,4 +69,4 @@ export function ranNothing(o: ProposalOutcomeRead): boolean {
 export const NOT_RUN_MARK = ' \u2014 not run'; // approved 2026-12-28
 
 /** The mark after the headline of a ticket whose run started and never reported how it ended (re-check R2 F2). */
-export const OUTCOME_UNKNOWN_MARK = ' \u2014 outcome unknown'; // DRAFT (addendum 2, A2-7)
+export const OUTCOME_UNKNOWN_MARK = ' \u2014 outcome unknown'; // DRAFT (addendum 2, A9)
