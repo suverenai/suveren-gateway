@@ -145,9 +145,8 @@ export class PhoneDecider {
     // No ticket id: an approver's answer carries their own approval record, not a ticket (DecisionResult). A colleague's
     // approval that needs no further one: the owner's gateway runs it now (its name from the team's signed member list).
     if (what !== 'approve' || route.kind !== 'approver') return {};
-    const data = reply.data as { requiredApprovals?: unknown; approvedCount?: unknown };
-    const stillNeeded = typeof data.requiredApprovals === 'number' && typeof data.approvedCount === 'number' ? data.requiredApprovals - data.approvedCount : 0;
-    return stillNeeded > 0 ? {} : { line: ownerRunsItLine(ready.colleague?.name) };
+    // Only the server's own word that the proposal is now committed (no further approval needed) says so.
+    return (reply.data as { status?: unknown }).status === 'committed' ? { line: ownerRunsItLine(ready.colleague?.name) } : {};
   }
 }
 

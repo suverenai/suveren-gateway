@@ -108,7 +108,9 @@ export async function decideAsApprover(
       if (stillNeeded !== undefined && stillNeeded > 0) {
         return { detail: `${stillNeeded} more approval${stillNeeded === 1 ? '' : 's'} still needed` };
       }
-      return { line: ownerRunsItLine(ownerNameOf(ctx.names)) };
+      // Only the server's own word that the proposal is now committed says the owner's gateway runs it (v0.8 decides on the
+      // signed count, which the counts above need not show).
+      return result.status === 'committed' ? { line: ownerRunsItLine(ownerNameOf(ctx.names)) } : {};
     }
     if (kind === 'reject') {
       await spClient.rejectProposal(proposal.id, rejectOutcomeArgs(), contentHash, shownHash);
