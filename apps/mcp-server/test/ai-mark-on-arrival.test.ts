@@ -222,7 +222,7 @@ describe('linear time on hostile input (a regex over the whole text was quadrati
     expect(markLikeLine(make(4))).toBeNull();
     const { ratio, detail } = growthOnFourTimesTheInput(make, markLikeLine);
     expect(ratio, detail).toBeLessThan(LINEAR_GROWTH_LIMIT);
-  });
+  }, 60_000); // the timed runs take several seconds on windows-latest
 });
 
 describe('markLikeLine — look-alikes of the mark are refused, ordinary dashes are not', () => {
