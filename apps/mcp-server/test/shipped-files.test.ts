@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync,
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { checkShippedProgram, checkShippedProgramForStart, dependencyClosure, loadShippedList, shippedProgramRefusal as realRefusal, ENFORCE_SHIPPED_FILE_CHECK } from '../src/lib/shipped-files';
+import { checkShippedProgram, checkShippedProgramForStart, dependencyClosure, loadShippedList, shippedProgramRefusal as realRefusal, ENFORCE_SHIPPED_FILE_CHECK, markOldFlatInstallRemoved, resetOldFlatInstallRemovedForTests } from '../src/lib/shipped-files';
 import { execFileSync } from 'node:child_process';
 
 // A home folder of its own: the real one may hold a ~/.node_modules.
@@ -64,8 +64,8 @@ function make(over: { lockOverride?: (l: any) => void; listOverride?: (l: any) =
 const check = (lockDir: string, tree: string, target = { npmPackage: 'conn' }) => shippedProgramRefusal(target, tree, { lockDir, enforce: true, log: () => {} });
 
 describe('shipped connector file check', () => {
-  it('enforcement is off until the check is proven on clean installs', () => {
-    expect(ENFORCE_SHIPPED_FILE_CHECK).toBe(false);
+  it('enforcement is on (security review A5-3, 2026-12-29)', () => {
+    expect(ENFORCE_SHIPPED_FILE_CHECK).toBe(true);
   });
 
   it('a clean tree passes (the optional package for another platform may be absent)', async () => {
@@ -216,8 +216,8 @@ describe('shipped connector file check', () => {
     const lines: string[] = [];
     expect(await shippedProgramRefusal({ npmPackage: 'conn' }, tree, { lockDir, enforce: false, log: (l) => lines.push(l) })).toBeNull();
     expect(lines.join('\n')).toMatch(/report-only: would refuse conn/);
-    // and the default of the module is report-only
-    expect(await shippedProgramRefusal({ npmPackage: 'conn' }, tree, { lockDir, log: () => {} })).toBeNull();
+    // and the default of the module refuses
+    expect(await shippedProgramRefusal({ npmPackage: 'conn' }, tree, { lockDir, log: () => {} })).toMatch(/not the one shipped/);
   });
 });
 
@@ -251,13 +251,52 @@ describe('what the lock does not explain', () => {
     expect(await check(lockDir, tree)).toMatch(/\.bin has a file the shipped list does not name \(node\)/);
   });
 
-  it('a node_modules folder above the tree, and one in the home folder, are refused', async () => {
+  it('a node_modules folder above the tree is refused; one in the home folder is only logged (the loader does not look there)', async () => {
     const a = make();
     mkdirSync(join(dirname(a.tree), 'node_modules'));
     expect(await check(a.lockDir, a.tree)).toMatch(/Node looks in it for libraries/);
     const b = make();
     mkdirSync(join(HOME, '.node_modules'), { recursive: true });
-    try { expect(await check(b.lockDir, b.tree)).toMatch(/\.node_modules/); } finally { rmSync(join(HOME, '.node_modules'), { recursive: true }); }
+    const lines: string[] = [];
+    try {
+      expect(await shippedProgramRefusal({ npmPackage: 'conn' }, b.tree, { lockDir: b.lockDir, enforce: true, log: (l) => lines.push(l) })).toBeNull();
+      expect(lines.join('\n')).toMatch(/\.node_modules exists; shipped connectors do not look there/);
+    } finally { rmSync(join(HOME, '.node_modules'), { recursive: true }); }
+  });
+
+  it.skipIf(process.platform === 'win32')('the search above the tree starts from its real path: a node_modules beside the target of a link is refused', async () => {
+    const a = make();
+    const elsewhere = mkdtempSync(join(tmpdir(), 'shipped-files-link-'));
+    dirs.push(elsewhere);
+    renameSync(a.tree, join(elsewhere, 'tree'));
+    mkdirSync(join(elsewhere, 'node_modules'));
+    const linkParent = mkdtempSync(join(tmpdir(), 'shipped-files-linkparent-'));
+    dirs.push(linkParent);
+    symlinkSync(elsewhere, join(linkParent, 'via'));
+    expect(await check(a.lockDir, join(linkParent, 'via', 'tree'))).toMatch(/Node looks in it for libraries/);
+  });
+
+  it('a node_modules above the tree that holds the gateway\'s own code is accepted', async () => {
+    const a = make();
+    const above = join(dirname(a.tree), 'node_modules');
+    mkdirSync(above);
+    const lines: string[] = [];
+    const r = await checkShippedProgram({ npmPackage: 'conn' }, a.tree, { lockDir: a.lockDir, enforce: true, log: (l) => lines.push(l), home: HOME, gatewayDirs: new Set([await import('node:fs').then((f) => f.realpathSync(above))]) });
+    expect(r.reason).toBeNull();
+    expect(lines.join('\n')).toMatch(/holds the gateway's own code/);
+  });
+
+  it('a listed file the Windows installer prunes (.d.ts, .map, .md) may be missing; a missing .js or licence file may not', async () => {
+    const extra = { 'index.d.ts': 'types', 'dist/index.js.map': 'map', 'README.md': 'readme', 'LICENSE.md': 'licence' };
+    const sha2 = (c: string) => createHash('sha256').update(c).digest('hex');
+    const a = make({ listOverride: (l) => { for (const [p, c] of Object.entries(extra)) l.packages['node_modules/conn'].files[p] = sha2(c); } });
+    writeFileSync(join(a.tree, 'node_modules', 'conn', 'LICENSE.md'), 'licence');
+    expect(await check(a.lockDir, a.tree)).toBeNull();
+    rmSync(join(a.tree, 'node_modules', 'conn', 'LICENSE.md'));
+    expect(await check(a.lockDir, a.tree)).toMatch(/LICENSE\.md/);
+    writeFileSync(join(a.tree, 'node_modules', 'conn', 'LICENSE.md'), 'licence');
+    rmSync(join(a.tree, 'node_modules', 'conn', 'dist', 'index.js'));
+    expect(await check(a.lockDir, a.tree)).toMatch(/dist\/index\.js/);
   });
 
   it('the flat install of an earlier gateway (integrations/node_modules above trees/<name>) is not a refusal; one elsewhere above still is', async () => {
@@ -271,6 +310,9 @@ describe('what the lock does not explain', () => {
     const r = await checkShippedProgram({ npmPackage: 'conn', binName: 'conn' }, tree, { lockDir: a.lockDir, enforce: true, log: (l) => lines.push(l), home: HOME });
     expect(r.reason).toBeNull();
     expect(lines.join('\n')).toMatch(/flat install of an earlier gateway/);
+    // once this process has run its start clean-up, the flat install cannot be left: it was placed there, and is refused
+    markOldFlatInstallRemoved();
+    try { expect(await check(a.lockDir, tree)).toMatch(/Node looks in it for libraries/); } finally { resetOldFlatInstallRemovedForTests(); }
     mkdirSync(join(dirname(integrations), 'node_modules'));
     expect(await check(a.lockDir, tree)).toMatch(/Node looks in it for libraries/);
   });
@@ -293,6 +335,7 @@ describe('what the lock does not explain', () => {
     const r = await checkShippedProgram({ npmPackage: 'conn', binName: 'conn' }, tree, { lockDir, enforce: true, log: () => {}, home: HOME });
     expect(r.reason).toBeNull();
     expect(r.command).toBe(join(tree, 'node_modules', '.bin', 'conn'));
+    expect(r.entry).toBe(join(tree, 'node_modules', 'conn', 'dist', 'index.js'));
     // a bin the package does not have names no shim: refused when it is a bare name of one of its bins that is missing
     rmSync(join(tree, 'node_modules', '.bin', 'conn'));
     expect((await checkShippedProgram({ npmPackage: 'conn', binName: 'conn' }, tree, { lockDir, enforce: true, log: () => {}, home: HOME })).reason).toMatch(/\.bin is missing/);

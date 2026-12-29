@@ -13,6 +13,8 @@ import { tmpdir } from 'node:os';
 import { join, delimiter } from 'node:path';
 
 const FAKE_NPM_DIR = join(import.meta.dirname, 'fixtures', 'fake-npm');
+// @ts-expect-error a plain .mjs fixture without types
+import { writeFakeFileList, writeFakePackage } from './fixtures/fake-npm/file-list.mjs';
 const SERVER_FIXTURE = join(import.meta.dirname, 'fixtures', 'delayable-mcp-server.mjs');
 
 let work: string; let integrations: string; let manifests: string; let locks: string;
@@ -32,9 +34,8 @@ function writeManifests(e: Record<string, unknown>) {
 function preInstall(pkg: string, version: string) {
   const dir = join(integrations, 'node_modules', ...pkg.split('/')); const bin = join(integrations, 'node_modules', '.bin');
   mkdirSync(dir, { recursive: true }); mkdirSync(bin, { recursive: true });
-  writeFileSync(join(dir, 'index.js'), '// old tree file\n');
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: pkg, version, bin: { [pkg.split('/').pop()!]: 'index.js' }, main: 'index.js' }));
-  writeFileSync(join(bin, pkg.split('/').pop()!), '#!/usr/bin/env node\n');
+  // As the fake npm installs it, so the enforced file check (shipped-files.ts) passes on the tree in use.
+  writeFakePackage(integrations, pkg, version);
   // npm's record of what it installed, as every npm install writes it.
   const recordPath = join(integrations, 'node_modules', '.package-lock.json');
   const record = existsSync(recordPath) ? JSON.parse(readFileSync(recordPath, 'utf8')) as { packages: Record<string, unknown> } : { packages: {} };
@@ -57,6 +58,7 @@ beforeAll(async () => {
   writeFileSync(join(locks, 'package.json'), '{}');
   writeFileSync(join(locks, 'package-lock.json'), JSON.stringify({ packages: {
     '': {}, 'node_modules/@example/alpha-mcp': lockEntry('1.0.0'), 'node_modules/@example/beta-mcp': lockEntry('1.0.0') } }));
+  writeFakeFileList(locks);
   // Connectors in use today (an older install, no pointer file): alpha 1.0.0, beta 1.0.0.
   preInstall('@example/alpha-mcp', '1.0.0'); preInstall('@example/beta-mcp', '1.0.0');
   writeManifests({ alpha: manifest('alpha', '@example/alpha-mcp', '1.0.0'), beta: manifest('beta', '@example/beta-mcp', '1.0.0'), gamma: manifest('gamma', '@example/gamma-mcp', '1.0.0') });
@@ -83,6 +85,7 @@ describe('an install switches to a new tree under running connectors', () => {
     // starting gamma (not installed) installs a new tree.
     writeFileSync(join(locks, 'package-lock.json'), JSON.stringify({ packages: {
       '': {}, 'node_modules/@example/alpha-mcp': lockEntry('2.0.0'), 'node_modules/@example/beta-mcp': lockEntry('1.0.0'), 'node_modules/@example/gamma-mcp': lockEntry('1.0.0') } }));
+  writeFakeFileList(locks);
     writeManifests({ alpha: manifest('alpha', '@example/alpha-mcp', '2.0.0'), beta: manifest('beta', '@example/beta-mcp', '1.0.0'), gamma: manifest('gamma', '@example/gamma-mcp', '1.0.0') });
     mods.loadManifests(manifests);
     await im.startIntegration(cfg('gamma', '@example/gamma-mcp'));

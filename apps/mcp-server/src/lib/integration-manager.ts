@@ -7,7 +7,10 @@
 
 import { refuseTool, refuseToolCount } from './connector-limits';
 import { companyHomeFor, companyStartRefusal } from './company-connectors';
-import { checkShippedProgramForStart, dependencyClosure, ENFORCE_SHIPPED_FILE_CHECK } from './shipped-files';
+import { checkShippedProgramForStart, dependencyClosure, ENFORCE_SHIPPED_FILE_CHECK, markOldFlatInstallRemoved } from './shipped-files';
+import { connectorRunnerCommand } from './connector-runner';
+import { PipedStdioTransport, type ConnectorTransport } from './connector-transport';
+import { isReservedCredentialName } from './reserved-credentials';
 import { homedir } from 'node:os';
 import { join, delimiter } from 'node:path';
 import { existsSync, writeFileSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -125,6 +128,7 @@ function integrationsBin(): string { return join(treeRoot(), 'node_modules', '.b
 /** Remove connector trees an earlier install replaced. Call at start, before any connector runs. */
 export function removeOldConnectorTrees(): void {
   removeOldTrees(INTEGRATIONS_DIR, (m) => console.error(`[IntegrationManager] ${m}`));
+  markOldFlatInstallRemoved(); // from now on a node_modules at <integrations>/ can only have been placed there
 }
 
 export function getIntegrationsBinDir(): string {
@@ -289,7 +293,7 @@ export function withoutBlockedArgs(
 interface RunningIntegration {
   config: IntegrationConfig;
   client: Client;
-  transport: StdioClientTransport;
+  transport: ConnectorTransport;
   tools: DiscoveredTool[];
   respawnAttempts: number;
   /** The vault-resolved env this process was started with (see `credentialsChangedSinceStart`). */
@@ -888,7 +892,7 @@ export class IntegrationManager {
    */
   private async connectWithGuard(
     client: Client,
-    transport: StdioClientTransport,
+    transport: ConnectorTransport,
     config: IntegrationConfig,
   ): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -960,6 +964,8 @@ export class IntegrationManager {
     config: IntegrationConfig,
     opts: StartIntegrationOptions,
   ): Promise<DiscoveredTool[]> {
+    // A gateway-internal vault slot (the reading key 'e2eKey', ...) is never a connector (reserved-credentials.ts).
+    if (isReservedCredentialName(config.id)) throw new Error(`${config.id}: this name is reserved for the gateway itself and cannot be a connector.`);
     // A company's connector: the folder is checked again right before every start (company-connectors.ts).
     const companyRefusal = await companyStartRefusal(config.id);
     if (companyRefusal) {
@@ -999,14 +1005,9 @@ export class IntegrationManager {
     // The tree is read ONCE here, after the install may have switched it, and used for the file check, the PATH and the
     // command that is spawned: reading the pointer again could name another tree than the one that was checked.
     let startRoot = treeRoot();
-    let checkedCommand: string | undefined;
     if (config.npmPackage) {
       await this.ensureInstalled(config);
       startRoot = treeRoot();
-      // The shipped connector's files must be the shipped ones (shipped-files.ts; report-only until proven on clean installs).
-      const shipped = await checkShippedProgramForStart({ npmPackage: config.npmPackage, binName: config.command }, startRoot);
-      if (shipped.reason) throw new Error(`${config.id}: ${shipped.reason}`);
-      checkedCommand = shipped.command;
     }
 
     // A pinned connector's spawn command must come from the CURRENT manifest,
@@ -1061,6 +1062,18 @@ export class IntegrationManager {
       );
     }
 
+    // The shipped connector's files must be the shipped ones, checked at every start and enforced (shipped-files.ts). Run
+    // after the command migration above, so the command that is checked is the one that starts. `entry` is the connector's
+    // own file in the checked tree: it is started through the loader (connector-runner.ts), credentials on a pipe.
+    let checkedCommand: string | undefined;
+    let checkedEntry: string | undefined;
+    if (config.npmPackage) {
+      const shipped = await checkShippedProgramForStart({ npmPackage: config.npmPackage, binName: config.command }, startRoot);
+      if (shipped.reason) throw new Error(`${config.id}: ${shipped.reason}`);
+      checkedCommand = shipped.command;
+      checkedEntry = shipped.entry;
+    }
+
     // Resolve environment variables from vault references
     const env = this.resolveEnvKeys(config);
     const credentialEnv = stableEnvKey(env);
@@ -1111,33 +1124,48 @@ export class IntegrationManager {
     // our internal SUVEREN_DATA_DIR to HAP_DATA_DIR here so all sub-MCPs write their
     // SQLite DBs to the same directory the gateway uses — critical in docker where
     // HOME=/root but the mounted volume is /app/data.
-    const transport = new StdioClientTransport({
-      // The file that was checked, by its full path: never a name looked up on PATH or in the current folder.
-      command: checkedCommand ?? config.command,
-      args: config.args,
-      // The SDK default (10 MiB) closes the connection on a document reply of
-      // about 5 MiB or more — see attachment-limits.ts.
-      maxBufferSize: CONNECTOR_STDIO_MAX_BUFFER_BYTES,
-      // Piped, not inherited: the gateway keeps the tail to show the
-      // connector's own last words if it stops (forwarded to the gateway's
-      // error output unchanged below, so the logs read as before).
-      stderr: 'pipe',
-      // Only an allowlist of the gateway's environment — never its own
-      // secrets (connector-env.ts). The allowlist includes
-      // NODE_EXTRA_CA_CERTS, which is how a saved `--ca-file` reaches an
-      // integration: bundle/server.js sets it on THIS process before the MCP
-      // server starts, and Node reads it only at process start.
-      env: {
-        ...inherited,
-        PATH: buildPath(startRoot),
-        HAP_DATA_DIR: DEFAULT_DATA_DIR,
-        ...config.env,
-        ...env,
-        // A company connector's home is its own folder (IT's, and covered by its fingerprint): Node looks for modules in
-        // ~/.node_modules and ~/.node_libraries, which must not be the person's.
-        ...(companyHomeFor(config.id) ? { HOME: companyHomeFor(config.id)!, USERPROFILE: companyHomeFor(config.id)! } : {}),
-      } as Record<string, string>,
-    });
+    // Only an allowlist of the gateway's environment — never its own
+    // secrets (connector-env.ts). The allowlist includes
+    // NODE_EXTRA_CA_CERTS, which is how a saved `--ca-file` reaches an
+    // integration: bundle/server.js sets it on THIS process before the MCP
+    // server starts, and Node reads it only at process start.
+    const baseEnv: Record<string, string> = {
+      ...inherited,
+      PATH: buildPath(startRoot),
+      HAP_DATA_DIR: DEFAULT_DATA_DIR,
+      ...(config.env ?? {}),
+      // A company connector's home is its own folder (IT's, and covered by its fingerprint): Node looks for modules in
+      // ~/.node_modules and ~/.node_libraries, which must not be the person's.
+      ...(companyHomeFor(config.id) ? { HOME: companyHomeFor(config.id)!, USERPROFILE: companyHomeFor(config.id)! } : {}),
+    };
+    // A shipped connector (its file checked above) gets its credentials over a pipe, never in its environment, which any
+    // same-user process can read with `ps eww` or /proc/<pid>/environ (connector-runner.ts). Every other connector (a
+    // custom or company one, not necessarily a Node program) still gets them in its environment: stated in docs/security.md.
+    let transport: ConnectorTransport;
+    if (checkedEntry) {
+      const run = connectorRunnerCommand(checkedEntry, config.args);
+      transport = new PipedStdioTransport({
+        command: run.command,
+        args: run.args,
+        // Nothing of `env` here: a credential name the manifest also sets statically must not sit in the environment.
+        env: Object.fromEntries(Object.entries(baseEnv).filter(([k]) => !(k in env))),
+        secrets: env,
+        // The SDK default (10 MiB) closes the connection on a document reply of about 5 MiB or more — see attachment-limits.ts.
+        maxBufferSize: CONNECTOR_STDIO_MAX_BUFFER_BYTES,
+      });
+    } else {
+      transport = new StdioClientTransport({
+        // The file that was checked, by its full path: never a name looked up on PATH or in the current folder.
+        command: checkedCommand ?? config.command,
+        args: config.args,
+        maxBufferSize: CONNECTOR_STDIO_MAX_BUFFER_BYTES,
+        // Piped, not inherited: the gateway keeps the tail to show the
+        // connector's own last words if it stops (forwarded to the gateway's
+        // error output unchanged below, so the logs read as before).
+        stderr: 'pipe',
+        env: { ...baseEnv, ...env },
+      });
+    }
 
     const stderrTail = new StderrTail();
     const stderr = transport.stderr;
@@ -1791,6 +1819,7 @@ export class IntegrationManager {
   canResolveEnvKeys(config: IntegrationConfig): boolean {
     for (const vaultRef of Object.values(config.envKeys)) {
       const [serviceId, key] = vaultRef.split('.', 2);
+      if (isReservedCredentialName(serviceId)) return false;
       const creds = this.serviceCredentials.get(serviceId);
       if (!creds || !(key in creds)) return false;
     }
@@ -1834,6 +1863,7 @@ export class IntegrationManager {
     // Resolve required keys
     for (const [envVar, vaultRef] of Object.entries(config.envKeys)) {
       const [serviceId, key] = vaultRef.split('.', 2);
+      if (isReservedCredentialName(serviceId)) continue; // a gateway-internal slot never reaches a connector
       const creds = this.serviceCredentials.get(serviceId);
       if (creds && key in creds) {
         env[envVar] = creds[key];
@@ -1842,6 +1872,7 @@ export class IntegrationManager {
     // Resolve optional keys (best-effort, won't block startup)
     for (const [envVar, vaultRef] of Object.entries(config.optionalEnvKeys ?? {})) {
       const [serviceId, key] = vaultRef.split('.', 2);
+      if (isReservedCredentialName(serviceId)) continue;
       const creds = this.serviceCredentials.get(serviceId);
       if (creds && key in creds) {
         env[envVar] = creds[key];

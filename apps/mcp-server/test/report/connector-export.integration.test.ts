@@ -24,7 +24,7 @@
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -39,14 +39,17 @@ let installFailedReason: string | undefined;
 
 beforeAll(async () => {
   const dir = mkdtempSync(join(tmpdir(), 'suveren-report-verifier-real-connector-'));
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'report-verifier-test-fixture', private: true }));
+  // Installed the way the gateway installs connectors: from the lock that ships with it, no install scripts. The file
+  // check before `<bin> export` is enforced (shipped-files.ts), so a tree that is not the shipped lock's is refused.
+  const locks = join(import.meta.dirname, '..', '..', '..', '..', 'content', 'connector-locks');
+  for (const f of ['package.json', 'package-lock.json']) copyFileSync(join(locks, f), join(dir, f));
   try {
-    await execFileAsync('npm', ['install', PACKAGE, '--no-audit', '--no-fund'], { cwd: dir, timeout: 60_000 });
+    await execFileAsync('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: dir, timeout: 150_000 });
     installDir = dir;
   } catch (err) {
     installFailedReason = err instanceof Error ? err.message : String(err);
   }
-}, 90_000);
+}, 180_000);
 
 describe('createConnectorExportRunner — real @humanagencyp/email-mcp', () => {
   it('runs the real published export CLI against a temp data dir and returns the real shape', async () => {

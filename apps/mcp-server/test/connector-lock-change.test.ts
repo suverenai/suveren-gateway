@@ -20,6 +20,8 @@ import { tmpdir } from 'node:os';
 import { join, delimiter } from 'node:path';
 
 const FAKE_NPM_DIR = join(import.meta.dirname, 'fixtures', 'fake-npm');
+// @ts-expect-error a plain .mjs fixture without types
+import { writeFakeFileList } from './fixtures/fake-npm/file-list.mjs';
 const SERVER_FIXTURE = join(import.meta.dirname, 'fixtures', 'delayable-mcp-server.mjs');
 
 let work: string; let integrations: string; let manifests: string; let locks: string; let npmLog: string;
@@ -40,7 +42,7 @@ function shipLock(depVersion: string) {
     'node_modules/@example/beta-mcp': { version: '1.0.0', integrity: 'sha512-beta' },
     'node_modules/@example/gamma-mcp': { version: '1.0.0', integrity: 'sha512-gamma', dependencies: { '@example/dep': '*' } },
     'node_modules/@example/dep': { version: depVersion, integrity: `sha512-dep-${depVersion}` },
-  } }));
+  } }));  writeFakeFileList(locks); // the file check is enforced (shipped-files.ts): the list matches what the fake npm installs
 }
 const installs = (): number => (existsSync(npmLog) ? readFileSync(npmLog, 'utf8').split('\n').filter((l) => l === 'ci').length : 0);
 const activeTree = (): string => join(integrations, 'trees', (JSON.parse(readFileSync(join(integrations, 'current-tree.json'), 'utf8')) as { name: string }).name);
@@ -86,13 +88,15 @@ describe('a change in the shipped lock below a connector reaches installs that a
     expect(im.isRunning('alpha') && im.isRunning('beta')).toBe(true);
   }, 60_000);
 
-  it('no network after an update to dep 2.0.0: the reinstall fails, the connector still starts from the tree in use', async () => {
+  it('no network after an update to dep 2.0.0: the reinstall fails and the connector does not start (the tree in use is not the shipped lock any more)', async () => {
     await im.shutdown();
     shipLock('2.0.0');
     writeFileSync(join(work, 'fake-npm-control.json'), JSON.stringify({ log: npmLog, fail: true }));
     try {
-      await im.startIntegration(cfg('alpha', '@example/alpha-mcp'));
-      expect(im.isRunning('alpha')).toBe(true);
+      // Enforced file check (shipped-files.ts): dep 1.0.0 is no longer what this gateway ships, so the old tree would be
+      // refused anyway; the failed install is the reason given. The tree in use is left as it was.
+      await expect(im.startIntegration(cfg('alpha', '@example/alpha-mcp'))).rejects.toThrow(/Failed to install/);
+      expect(im.isRunning('alpha')).toBe(false);
       expect(installedDep()).toBe('1.0.0');
     } finally {
       writeFileSync(join(work, 'fake-npm-control.json'), JSON.stringify({ log: npmLog }));
