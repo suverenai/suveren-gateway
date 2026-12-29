@@ -21,7 +21,7 @@ import { closedByPersonText } from '../lib/outcome-outbox';
 import type { SharedState } from '../lib/shared-state';
 import { AS_VERSIONS_WAIT_MS } from '../lib/shared-state';
 import { lockedNoticeNow } from '../lib/locked-notice-now';
-import { endedFromRefusal, mandateEndedProposalText } from '../lib/guidance';
+import { endedFromRefusal, mandateEndedProposalText, approvalImpossibleText, isApproverLeftRefusal, approverLeftText, approvalClosedText, CLOSED_LISTED_FOR_S } from '../lib/guidance';
 import type { IntegrationManager } from '../lib/integration-manager';
 import { SPReceiptError, asRetryLaterMessage, type SPProposal } from '../lib/sp-client';
 import { appendVerificationFooter, shouldAttachFooter } from '../lib/receipt-footer';
@@ -490,6 +490,12 @@ export async function executeCommitted(
       if (code === 'PROPOSAL_REFUSED') {
         // Close this attempt's `requested` row: the ticket never came.
         state.executionJournal?.refusedBeforeTicket?.(proposal.id, 'as_refused', `${code}: ${err.message}`);
+        // Closed meanwhile because of who may approve it (a removal, a leave, another gateway's ticket request): its own line, read
+        // from the proposal itself, never "a higher limit".
+        let now: SPProposal | null = null;
+        try { now = (await state.spClient.getProposalById?.(proposal.id)) ?? null; } catch { now = null; }
+        const closed = now?.status === 'refused' ? approvalClosedText(proposal.id, now.refusal) : undefined;
+        if (closed) return { text: closed, isError: true };
         return {
           text: `Proposal ${proposal.id}: the Authority Server refused this proposal's ticket earlier — ${err.message} ` +
             `Nothing ran. Do not retry the same values; ask the person (e.g. for a higher limit).`,
@@ -537,13 +543,9 @@ export async function executeCommitted(
       }
       // approved by the owner (2026-12-23): an approval that came from someone who left the team. The Authority Server states the fact; this
       // is the one next step. (The generic text below, "ask for a higher limit", would send the person the wrong way.)
-      if (code === 'APPROVAL_REQUIRED' && /no longer in the team/.test(err.message)) {
-        return {
-          text: `Proposal ${proposal.id}: the Authority Server refused its ticket — ${err.message} ` +
-            `Tell the person that an approver left the team; they decide who approves it now.`,
-          isError: true,
-        };
-      }
+      if (isApproverLeftRefusal(code, err.message)) return { text: approverLeftText(proposal.id, err.message), isError: true };
+      // Too few people who may approve it are left: closed, never "ask for a higher limit".
+      if (code === 'APPROVAL_IMPOSSIBLE') return { text: approvalImpossibleText(proposal.id, err.message), isError: true };
       return {
         text: `Proposal ${proposal.id}: the Authority Server refused its ticket — ${err.message} Nothing ran. ` +
           `Do not retry the same values; ask the person (e.g. for a higher limit).`,
@@ -1266,6 +1268,10 @@ export function checkPendingCommitmentsHandler(
           if (ended) {
             return { content: [{ type: 'text' as const, text: mandateEndedProposalText(match.id, ended) }], isError: true };
           }
+          // Closed because too few people who may approve it are left (AS 0.6.1: also a request that was still WAITING, so never
+          // "was approved"), or an approval came from someone who left the team: the Authority Server's reason and the one next step.
+          const closed = approvalClosedText(match.id, match.refusal);
+          if (closed) return { content: [{ type: 'text' as const, text: closed }], isError: true };
           const detail = match.refusal ? match.refusal.message : 'a bound was exceeded';
           return {
             content: [{
@@ -1368,11 +1374,20 @@ export function checkPendingCommitmentsHandler(
       const committedIds = new Set(committed.map(p => p.id));
       const waiting: string[] = [];
       const submitted = [...new Set((state.proposalSubmissions?.list?.() ?? []).map(x => x.proposalId))].slice(-20);
+      const nowSec = Math.floor(Date.now() / 1000);
       for (const id of submitted) {
         if (committedIds.has(id)) continue;
         let p: SPProposal | null = null;
         try { p = await state.spClient.getProposalById(id); } catch { continue; }
-        // one read each; finished ones (executed, refused, rejected, expired) are skipped, and nothing here runs a proposal
+        // A request the Authority Server closed because of who may approve it (too few left, or an approval from someone who left): told
+        // as closed (the AI was told it waits, or it waited to run), for a day after the close and never past the time it would have waited.
+        const closed = p && p.status === 'refused' ? approvalClosedText(p.id, p.refusal) : undefined;
+        if (p && closed) {
+          const closedAt = typeof p.refusal?.at === 'number' ? p.refusal.at : nowSec;
+          if (!(p.expiresAt > 0 && p.expiresAt <= nowSec) && nowSec - closedAt < CLOSED_LISTED_FOR_S) waiting.push(closed);
+          continue;
+        }
+        // one read each; other finished ones (executed, refused, rejected, expired) are skipped, and nothing here runs a proposal
         if (!p || p.status !== 'pending') continue;
         if (p.mandateEnded) continue;
         const t = (await pendingProposalText(state, p)).content[0]?.text;
