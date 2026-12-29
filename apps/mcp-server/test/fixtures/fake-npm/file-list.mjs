@@ -25,8 +25,11 @@ export function writeFakePackage(root, pkg, version) {
   const name = pkg.split('/').pop();
   const shim = join(bins, name);
   rmSync(shim, { force: true });
-  if (process.platform === 'win32') writeFileSync(shim, '#!/usr/bin/env node\n');
-  else symlinkSync(join('..', ...pkg.split('/'), 'index.js'), shim);
+  // Windows: npm writes <name>, <name>.cmd and <name>.ps1; the .cmd is the one that runs.
+  if (process.platform === 'win32') {
+    rmSync(`${shim}.cmd`, { force: true });
+    writeFileSync(`${shim}.cmd`, `@echo off\r\nnode "%~dp0\\..\\${pkg.split('/').join('\\')}\\index.js" %*\r\n`);
+  } else symlinkSync(join('..', ...pkg.split('/'), 'index.js'), shim);
 }
 
 /** The file list beside the lock in `locksDir`, for packages as fake-npm.mjs installs them. Call after every lock write. */

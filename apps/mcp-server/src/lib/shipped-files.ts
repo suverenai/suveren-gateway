@@ -69,7 +69,7 @@ export function gatewayOwnNodeModules(here: string = import.meta.dirname ?? __di
   if (ownDirs && here === (import.meta.dirname ?? __dirname)) return ownDirs;
   const out = new Set<string>();
   let p: string;
-  try { p = realpathSync(here); } catch { p = resolve(here); }
+  try { p = realpathSync.native(here); } catch { p = resolve(here); }
   let root: string | undefined;
   for (let d = p; ; d = dirname(d)) {
     try {

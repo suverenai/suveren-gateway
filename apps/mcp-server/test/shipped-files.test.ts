@@ -281,7 +281,7 @@ describe('what the lock does not explain', () => {
     const above = join(dirname(a.tree), 'node_modules');
     mkdirSync(above);
     const lines: string[] = [];
-    const r = await checkShippedProgram({ npmPackage: 'conn' }, a.tree, { lockDir: a.lockDir, enforce: true, log: (l) => lines.push(l), home: HOME, gatewayDirs: new Set([await import('node:fs').then((f) => f.realpathSync(above))]) });
+    const r = await checkShippedProgram({ npmPackage: 'conn' }, a.tree, { lockDir: a.lockDir, enforce: true, log: (l) => lines.push(l), home: HOME, gatewayDirs: new Set([await import('node:fs').then((f) => f.realpathSync.native(above))]) });
     expect(r.reason).toBeNull();
     expect(lines.join('\n')).toMatch(/holds the gateway's own code/);
   });
