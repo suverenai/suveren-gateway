@@ -1,7 +1,7 @@
 {
   "integration": "linkedin",
   "npmPackage": "@humanagencyp/linkedin-mcp",
-  "npmVersion": "1.0.7",
+  "npmVersion": "1.0.8",
   "tools": {
     "create_article_post": {
       "type": "object",
