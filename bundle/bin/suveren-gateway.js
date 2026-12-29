@@ -1227,7 +1227,7 @@ function uninstalledServiceInstanceRunning() {
   return serviceRunning();
 }
 
-/** End that instance, the whole process tree, and wait until its port is free. */
+/** End that instance, the whole process tree, and wait until both its ports are free. */
 async function stopUninstalledServiceInstance() {
   const os = platform();
   if (os === 'darwin') {
@@ -1239,7 +1239,10 @@ async function stopUninstalledServiceInstance() {
   } else {
     runQuiet('systemctl', ['--user', 'stop', SYSTEMD_UNIT]);
   }
-  for (let i = 0; i < 100 && await isPortListening(SUVEREN_PORT); i++) await sleep(100);
+  // Both ports: the MCP server shuts down after the page's server, and a
+  // `restart` that starts again before it has let go of its port is refused
+  // ("Port … (for AI assistants, MCP) is already in use", seen in CI).
+  for (let i = 0; i < 150 && (await isPortListening(SUVEREN_PORT) || await isPortListening(MCP_PORT)); i++) await sleep(100);
 }
 
 /**
