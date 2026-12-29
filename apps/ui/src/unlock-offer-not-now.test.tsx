@@ -72,15 +72,24 @@ describe('item 5: "Not now" on the unlock-password offer', () => {
       expect(screen.queryByRole('heading', { name: T.passwordTitle })).toBeNull();
 
       // Still signed in with the account key: a re-render with the same sign-in does not bring the offer back.
-      view.rerender(<MemoryRouter initialEntries={['/']}>{app({ ...over })}</MemoryRouter>);
+      // (MemoryRouter keeps its first history on a re-render: the path is where the page went, not set here.)
+      view.rerender(<MemoryRouter>{app({ ...over })}</MemoryRouter>);
       expect(screen.queryByRole('heading', { name: T.passwordTitle })).toBeNull();
 
       // Sign out, sign in again: the offer is back.
-      await act(async () => { view.rerender(<MemoryRouter initialEntries={['/login']}>{app({ ...over, user: null })}</MemoryRouter>); });
-      view.rerender(<MemoryRouter initialEntries={['/']}>{app(over)}</MemoryRouter>);
+      await act(async () => { view.rerender(<MemoryRouter>{app({ ...over, user: null })}</MemoryRouter>); });
+      view.rerender(<MemoryRouter>{app(over)}</MemoryRouter>);
       expect(await screen.findByRole('heading', { name: T.passwordTitle })).toBeTruthy();
     });
   }
+
+  it('after "Not now" the password can still be set later: /device-password opens (the link on Settings)', async () => {
+    const { declineSetUpOffer, resetSetUpOffer } = await import('./lib/access');
+    declineSetUpOffer();
+    render(<MemoryRouter initialEntries={['/device-password']}>{app({})}</MemoryRouter>);
+    expect(await screen.findByRole('heading', { name: T.passwordTitle })).toBeTruthy();
+    resetSetUpOffer();
+  });
 
   it('the button is not there once the password is set (nothing to leave)', async () => {
     const { PasswordScreen } = await import('./components/device/PasswordScreen');
