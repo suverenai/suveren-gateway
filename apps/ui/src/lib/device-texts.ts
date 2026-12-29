@@ -21,6 +21,7 @@ const T_BASE = liveTexts({
   passwordHint: 'At least 10 characters.', // 3
   passwordAgainLabel: 'Password again', // 4
   passwordButton: 'Set password', // 5
+  passwordNotNow: 'Not now', // text round 2026-12-31 item 5: leave the offer, keep the account-key sign-in
   passwordTooShort: 'Too short. Use at least 10 characters.', // 6
   passwordMismatch: 'The two passwords are different.', // 7
   passwordExists: 'A password is already set. Use it to unlock.', // 8
