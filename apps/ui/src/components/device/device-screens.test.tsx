@@ -55,8 +55,9 @@ describe('screen 4: unlock', () => {
   const render = (s: Partial<UnlockState>) => html(<UnlockScreen state={{ ...base, ...s }} onPassword={noop} onTouch={noop} onRetry={noop} />);
 
   it('text round item 23: Touch ID on but not offered in this browser — the approved hint, above the password form', () => {
-    const t = text(render({ touchNotHere: true }));
-    expect(t).toContain('Touch ID is not offered in this browser yet. To use it here, type your unlock password once, or run `suveren-gateway open` in a terminal.');
+    const h = render({ touchNotHere: true });
+    expect(h).toContain('Touch ID is not offered in this browser yet. To use it here, type your unlock password once, or run <code>suveren-gateway open</code> in a terminal.');
+    const t = text(h);
     expect(t).not.toContain(T.unlockTouchButton);
     expect(text(render({}))).not.toContain('not offered in this browser');
   });
