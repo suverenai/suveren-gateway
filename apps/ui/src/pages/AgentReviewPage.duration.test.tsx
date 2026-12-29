@@ -132,3 +132,16 @@ describe('give page: duration never cut silently', () => {
     }
   });
 });
+
+describe('item 77: Give again on the give page', () => {
+  it('starts from the old title, says which carried limits were cut and why', async () => {
+    open({ bounds: { profile: PROFILE_ID, read_max_age_days: 366 }, templateTitle: 'Board numbers (weekly)', templateMode: 'review', boundsCut: [{ field: 'read_max_age_days', from: 400, to: 366, why: 'maximum' }] });
+    const title = await screen.findByDisplayValue('Board numbers (weekly)');
+    expect(title).toBeTruthy();
+    const cut = await screen.findByTestId('bounds-cut');
+    expect(cut.textContent).toContain('400');
+    expect(cut.textContent).toContain('at most 366');
+    // the profile's auto title arrives later and does not replace it
+    await waitFor(() => expect((screen.getByDisplayValue('Board numbers (weekly)') as HTMLInputElement).value).toBe('Board numbers (weekly)'));
+  });
+});
