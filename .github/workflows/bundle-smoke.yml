@@ -332,6 +332,24 @@ jobs:
           fi
           echo "clean: no gateway or integration processes survived stop"
 
+      # A7-1: the page's address says localhost, which browsers try on [::1] first. Another program (on Linux: another OS
+      # user, made here on the throwaway runner) listening on [::1] with the page or MCP port must stop the start, on the
+      # CLI path and on the login-service path; a running gateway holds [::1] on both ports itself.
+      - name: Another program on [::1] cannot take the gateway's page
+        shell: bash
+        env:
+          SUVEREN_CP_PORT: 3570
+          SUVEREN_MCP_PORT: 3571
+          SMOKE_REQUIRE_IPV6: '1'
+        run: |
+          set -e
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo useradd --no-create-home --shell /usr/sbin/nologin suveren-squatter
+            SQUAT_USER=suveren-squatter node scripts/loopback-squat-smoke.mjs
+          else
+            node scripts/loopback-squat-smoke.mjs
+          fi
+
       # B1 (gate G5): the shipped gateway refuses changes and gated calls until the Authority Server's protocol versions are
       # confirmed — before the first answer, while there is none (retried), and for good when there is no common version.
       # Starts its own gateways (own data folders) against a stand-in server on 127.0.0.1.

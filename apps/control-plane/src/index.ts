@@ -130,6 +130,7 @@ import { loadInternalSecret, internalSecret as internalSecretValue } from './lib
 import { formatPinFingerprint, buildPinnedHttpsAgent, isPinCheckError, type AsFetchPinning } from './lib/as-tls-pin';
 import { asAuthHeaders } from './lib/as-credential';
 import { checkDataDir } from '../../../bundle/lib/data-format.mjs';
+import { holdOtherLoopback, mainListenHost, otherLoopback } from './lib/loopback-listen';
 
 // Same default every stateful module in this codebase uses (Vault, GateStore,
 // …) — see as-config.ts's doc comment on why `resolveAsUrl` takes it
@@ -295,7 +296,9 @@ const LOGIN_WINDOW_MS = 60_000; // 1 minute
 const LOGIN_MAX_ATTEMPTS = 10;
 
 function loginRateLimit(req: Request, res: Response, next: NextFunction): void {
-  const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
+  const raw = req.ip ?? req.socket.remoteAddress ?? 'unknown';
+  // Both loopback addresses are this computer: one budget, not one per address (the gateway holds [::1] too, A7-1).
+  const ip = raw === '::1' || raw === '::ffff:127.0.0.1' ? '127.0.0.1' : raw;
   const now = Date.now();
   const entry = loginAttempts.get(ip);
 
@@ -1575,8 +1578,10 @@ if (existsSync(UI_DIST)) {
 // Default: this machine only. The Docker image sets SUVEREN_BIND_HOST=0.0.0.0
 // (a container must listen on its own interface). Same variable as the MCP
 // server's — see apps/mcp-server/src/lib/agent-access.ts.
-app.listen(port, bindHost, () => {
-  console.error(`[Control Plane] Listening on http://${bindHost}:${port}`);
+// The other loopback address first (lib/loopback-listen.ts, A7-1): the page's address says `localhost`, which browsers
+// try on [::1] too, so another program must not be able to answer there. Taken by someone else: do not start.
+holdOtherLoopback(app, port, bindHost).then((held) => app.listen(port, mainListenHost(bindHost), () => {
+  console.error(`[Control Plane] Listening on http://${bindHost}:${port}${held ? ` (also holds ${otherLoopback(bindHost)} on the same port)` : ''}`);
 
   // Started by the login service ⇒ nobody is watching a terminal. The gateway
   // is up and answering but the vault is locked, so the agent has no authority
@@ -1636,4 +1641,7 @@ app.listen(port, bindHost, () => {
     console.error(`[Control Plane] ⚠ Could not reach MCP server at ${MCP_BASE} for manifests within 60 s — wrong SUVEREN_MCP_INTERNAL_URL? (dev=:3431, npm=:3430). ${lastErr instanceof Error ? lastErr.message : lastErr}`);
   })();
   startUpdateChecker(INSTALL_METHOD, RUNNING_VERSION);
+}), (err: unknown) => {
+  console.error(`[Control Plane] Refusing to start: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
 });

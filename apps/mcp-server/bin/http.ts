@@ -37,6 +37,7 @@ import { scopeReportSources, scopeReportSourcesToStoredWindow } from '../src/lib
 import type { StoredReport } from '../src/lib/report/report-store';
 import { isSimulationMode } from '../src/lib/simulation-mode';
 import { agentAccess, bindRefusal, isLocalHost, resolveAgentToken, resolveBindHost } from '../src/lib/agent-access';
+import { holdOtherLoopback, LoopbackTaken, mainListenHost, otherLoopback } from '../src/lib/loopback-listen';
 import { readPairing } from '../src/lib/as-pairing';
 import { loadProfiles } from '../src/lib/profile-loader';
 import { loadManifests, getAllManifests, getManifest, getSignInGroups, isCompanyManifest } from '../src/lib/manifest-loader';
@@ -1760,8 +1761,10 @@ async function startupChecks(): Promise<void> {
 }
 
 
-startupChecks().then(() => app.listen(port, bindHost, () => {
-  console.error(`[Suveren MCP] HTTP server listening on http://${bindHost}:${port}`);
+// The other loopback address first (src/lib/loopback-listen.ts, A7-1): an assistant set up with `localhost` must not
+// reach another program on [::1]. Taken by someone else: do not start.
+startupChecks().then(() => holdOtherLoopback(app, port, bindHost)).then((held) => app.listen(port, mainListenHost(bindHost), () => {
+  console.error(`[Suveren MCP] HTTP server listening on http://${bindHost}:${port}${held ? ` (also holds ${otherLoopback(bindHost)} on the same port)` : ''}`);
   console.error(`[Suveren MCP]   SSE:        http://${bindHost}:${port}/sse`);
   console.error(`[Suveren MCP]   Streamable: http://${bindHost}:${port}/mcp`);
   console.error(`[Suveren MCP]   Agent token: ${agentToken ? 'required' : 'not set (this machine only)'}`);
@@ -1923,6 +1926,7 @@ startupChecks().then(() => app.listen(port, bindHost, () => {
   // Expose the executor for the control-plane's post-resolve nudge (fire-and-forget).
   triggerCommittedExecution = () => { void executeCommittedProposals(); };
 })).catch((err) => {
-  console.error('[Suveren MCP] Start-up checks failed, so the server does not start:', err);
+  if (err instanceof LoopbackTaken) console.error(`[Suveren MCP] Refusing to start: ${err.message}`);
+  else console.error('[Suveren MCP] Start-up checks failed, so the server does not start:', err);
   process.exit(1);
 });

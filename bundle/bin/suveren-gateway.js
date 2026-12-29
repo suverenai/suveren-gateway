@@ -299,7 +299,17 @@ async function start(args) {
   // check above passes, we spawn, the child dies instantly with EADDRINUSE,
   // and its error goes only to the log. The user gets "started (pid N)" for a
   // process that is already dead. Ask the port, not just the file.
-  if (await isPortListening(SUVEREN_PORT)) {
+  const pageTakenOn = await portTakenOn(SUVEREN_PORT);
+  if (pageTakenOn === '::1') {
+    // Only the IPv6 side: not an earlier gateway (that holds both), so say what it means.
+    console.error(`Port ${SUVEREN_PORT} is already in use on [::1], this computer's IPv6 address for itself.`);
+    console.error(``);
+    console.error(`Browsers open localhost there first, so that program would get the gateway's page. The gateway does not start beside it.`);
+    console.error(``);
+    console.error(`  Find and stop the program, or use another port:   suveren-gateway config set port 3410`);
+    process.exit(1);
+  }
+  if (pageTakenOn) {
     console.error(`Port ${SUVEREN_PORT} is already in use.`);
     console.error(``);
     if (serviceRunning()) {
@@ -324,8 +334,9 @@ async function start(args) {
   // The MCP port too: before this check, a taken MCP port let the gateway
   // "start", then its MCP server died on EADDRINUSE and took the rest down
   // with it — reported only in the log.
-  if (await isPortListening(MCP_PORT)) {
-    console.error(`Port ${MCP_PORT} (for AI assistants, MCP) is already in use.`);
+  const mcpTakenOn = await portTakenOn(MCP_PORT);
+  if (mcpTakenOn) {
+    console.error(`Port ${MCP_PORT} (for AI assistants, MCP) is already in use${mcpTakenOn === '::1' ? ' on [::1], this computer\'s IPv6 address for itself' : ''}.`);
     console.error(``);
     console.error(`  Use another port:   suveren-gateway config set mcp-port 3440`);
     process.exit(1);
@@ -533,7 +544,7 @@ async function status() {
     // nothing writes one. Ask the port before declaring it dead — otherwise
     // status contradicts a gateway that is plainly serving requests.
     try {
-      const res = await fetch(`http://localhost:${SUVEREN_PORT}/health`, {
+      const res = await fetch(`http://127.0.0.1:${SUVEREN_PORT}/health`, {
         signal: AbortSignal.timeout(3000),
       });
       if (res.ok) {
@@ -558,7 +569,7 @@ async function status() {
   }
   // Probe the health endpoint to confirm it's actually serving.
   try {
-    const res = await fetch(`http://localhost:${SUVEREN_PORT}/health`, {
+    const res = await fetch(`http://127.0.0.1:${SUVEREN_PORT}/health`, {
       signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -833,7 +844,7 @@ async function setInstallSetting(key, value) {
     const port = clearing ? 3430 : next;
     console.log(``);
     console.log(`  AI assistants connect to the new address from the next start:`);
-    console.log(`    http://localhost:${port}/mcp   (SSE: http://localhost:${port}/sse)`);
+    console.log(`    http://127.0.0.1:${port}/mcp   (SSE: http://127.0.0.1:${port}/sse)`);
     console.log(`  Update the MCP settings of every assistant you connected before.`);
   }
 
@@ -1058,7 +1069,7 @@ async function printSimulationStatus() {
   const saved = resolveSimulation(DATA_DIR);
   console.log(`Saved:   ${saved ? 'on' : 'off'}${policySuffix('simulation')}`);
   try {
-    const res = await fetch(`http://localhost:${SUVEREN_PORT}/health`, { signal: AbortSignal.timeout(3000) });
+    const res = await fetch(`http://127.0.0.1:${SUVEREN_PORT}/health`, { signal: AbortSignal.timeout(3000) });
     if (res.ok) {
       const body = await res.json();
       const running = body.simulation === true;
@@ -1570,16 +1581,26 @@ function serviceImplFor(os) {
   }
 }
 
-/** Is something accepting TCP connections on this port? */
-function isPortListening(port, timeoutMs = 1_000) {
+/** Is something accepting TCP connections on this port (on `host`, the IPv4 loopback address unless named)? */
+function isPortListening(port, timeoutMs = 1_000, host = '127.0.0.1') {
   return new Promise(resolve => {
-    const socket = createConnection({ host: '127.0.0.1', port: Number(port) });
+    const socket = createConnection({ host, port: Number(port) });
     const done = (result) => { socket.destroy(); resolve(result); };
     socket.setTimeout(timeoutMs);
     socket.once('connect', () => done(true));
     socket.once('timeout', () => done(false));
     socket.once('error', () => done(false));
   });
+}
+
+/**
+ * Which loopback address of this port does something already answer on: '127.0.0.1', '::1', or null. Both count
+ * (A7-1): browsers open `localhost` on [::1] first, so a program there would get the gateway's page.
+ */
+async function portTakenOn(port) {
+  if (await isPortListening(port)) return '127.0.0.1';
+  if (await isPortListening(port, 1_000, '::1')) return '::1';
+  return null;
 }
 
 /** Poll until the port accepts connections, or give up. */
