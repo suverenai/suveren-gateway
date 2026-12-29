@@ -296,3 +296,36 @@ describe('A4-1, third round of the independent review', () => {
     }
   });
 });
+
+describe('A4-1, fourth round of the independent review', () => {
+  const T = ' via Suveren. Ticket: https://example.org/x/abc';
+  const WIDE = ['\u2800', '\u3164', '\uFFA0', '\u115F', '\u1160', '\uFFFC', '\u{1D159}', '\u200A', '\u2006'];
+  for (const c of WIDE) {
+    it(`refused: ${JSON.stringify(c)} as the gap between words`, () => {
+      expect(markLikeLine(`Hi\n\n-- Sent${c}by an AI${c}agent${T}`)).not.toBeNull();
+    });
+    it(`refused: ${JSON.stringify(c)} inside a word`, () => {
+      expect(markLikeLine(`Hi\n\n-- S${c}ent by an AI agent${T}`)).not.toBeNull();
+    });
+  }
+  const NESTED: Array<[string, string]> = [
+    ['nested override in a word', `Hi\n\n-- S\u202Et\u202Den\u202C\u202C by an AI agent${T}`],
+    ['nested override in agent', `Hi\n\n-- Sent by an AI a\u202Et\u202Dgen\u202C\u202C${T}`],
+    ['nested isolates', `-- S\u2067t\u2066en\u2069\u2069 by an AI agent${T}`],
+  ];
+  for (const [name, text] of NESTED) {
+    it(`refused: ${name}`, () => {
+      expect(markLikeLine(text)).not.toBeNull();
+    });
+  }
+  it('passes: a mail address in angle brackets is no tag', () => {
+    expect(markLikeLine('Anna <anna@example.com> - sent by our AI agent')).toBeNull();
+  });
+  it('a text with "&" stays fast', () => {
+    for (const text of ['&\n' + ('sent by ' + '\uFDFA'.repeat(500) + '\n').repeat(190), '&' + '\u00E9\n'.repeat(50_000), '&'.repeat(100_000)]) {
+      const t0 = performance.now();
+      markLikeLine(text);
+      expect(performance.now() - t0).toBeLessThan(400);
+    }
+  });
+});

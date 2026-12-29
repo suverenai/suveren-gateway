@@ -162,9 +162,14 @@ const MARK_LINE_HEAD = 512;
  * selectors (the fold drops them anyway), unassigned code points, lone surrogates, and the
  * letters and symbols drawn empty.
  */
-const INVISIBLE_RE = /[\p{Cf}\p{Cc}\p{M}\p{Cn}\p{Cs}\u115F\u1160\u17B4\u17B5\u180E\u2800\u3164\uFFA0\uFFFC\u{1D159}]/gu;
-/** Spaces too narrow to read as a gap between letters (hair space, six-per-em space): deleted like the invisible ones. */
-const HAIR_SPACES_RE = /[\u200A\u2006]/g;
+const INVISIBLE_RE = /[\p{Cf}\p{Cc}\p{M}\p{Cn}\p{Cs}\u17B4\u17B5\u180E]/gu;
+/**
+ * Characters drawn empty but with a width (braille blank, the Hangul fillers, the object
+ * replacement character, a musical null, hair and six-per-em spaces): between two words they read
+ * as a space, inside a word as nothing. A line is read both ways.
+ */
+const WIDE_BLANK_RE = /[\u2800\u3164\uFFA0\u115F\u1160\uFFFC\u{1D159}\u200A\u2006]/gu;
+const HAS_WIDE_BLANK_RE = new RegExp(WIDE_BLANK_RE.source, 'u');
 /** A bidi control can make a reversed text display as the mark. */
 const BIDI_CONTROL_RE = /[\u202A-\u202E\u2066-\u2069]/u;
 /** Every character after which a client starts a new displayed line, not only "\n". */
@@ -243,8 +248,11 @@ function bidiDisplayed(line: string): string {
 function lineReadsAsMark(raw: string): boolean {
   // Fast path: a plain-ASCII line without the phrase's verbs cannot read as the mark.
   if (!/[^\x00-\x7f]/.test(raw) && !/sent|publi/i.test(raw.replace(/[\x00-\x1f\x7f]/g, ''))) return false;
-  if (BIDI_CONTROL_RE.test(raw) && bidiWordsReadAsMark(raw)) return true;
-  const candidates = BIDI_CONTROL_RE.test(raw) ? [raw, bidiDisplayed(raw), Array.from(raw).reverse().join('')] : [raw];
+  if (BIDI_CONTROL_RE.test(raw) && (bidiWordsReadAsMark(raw) || bidiLettersReadAsMark(raw))) return true;
+  const bidi = BIDI_CONTROL_RE.test(raw) ? [raw, bidiDisplayed(raw), Array.from(raw).reverse().join('')] : [raw];
+  const candidates = HAS_WIDE_BLANK_RE.test(raw)
+    ? bidi.flatMap(c => [c.replace(WIDE_BLANK_RE, ''), c.replace(WIDE_BLANK_RE, ' ')])
+    : bidi;
   return candidates.some(c => readsAsMark(c, raw));
 }
 
@@ -253,6 +261,24 @@ function lineReadsAsMark(raw: string): boolean {
  * that carries one, the words count in any order and either direction: the mark's words
  * ("sent"/"published", "by", "AI", "agent") all on the line is enough.
  */
+/** The letters of "sent by AI agent", counted. */
+const MARK_LETTERS = (() => { const m = new Map<string, number>(); for (const c of 'sentbyaiagent') m.set(c, (m.get(c) ?? 0) + 1); return m; })();
+
+/**
+ * Nested bidi controls can reorder letters inside a word ("S\u202Et\u202Den\u202C\u202C" displays
+ * "Sent"). On a short line (200 characters) that carries one, the letters count without order:
+ * every letter of "sent by AI agent" on it is enough. Lines with bidi controls are rare in mail.
+ */
+function bidiLettersReadAsMark(raw: string): boolean {
+  const visible = raw.replace(INVISIBLE_RE, '').replace(WIDE_BLANK_RE, '');
+  if (visible.length > 200) return false;
+  const letters = foldForMark(visible).replace(/ /g, '');
+  const have = new Map<string, number>();
+  for (const c of letters) have.set(c, (have.get(c) ?? 0) + 1);
+  for (const [c, n] of MARK_LETTERS) if ((have.get(c) ?? 0) < n) return false;
+  return true;
+}
+
 function bidiWordsReadAsMark(raw: string): boolean {
   const visible = raw.replace(/[\s\p{Z}]/gu, ' ').replace(INVISIBLE_RE, '');
   const words = new Set([...foldForMark(visible).split(' '), ...foldForMark(Array.from(visible).reverse().join('')).split(' ')]);
@@ -261,7 +287,7 @@ function bidiWordsReadAsMark(raw: string): boolean {
 
 function readsAsMark(text: string, raw: string): boolean {
   // Blank characters are a space (a tab between words keeps them apart); only then the invisible ones go.
-  const visible = text.replace(HAIR_SPACES_RE, '').replace(/[\s\p{Z}]/gu, ' ').replace(INVISIBLE_RE, '').replace(/^ +/, '');
+  const visible = text.replace(/[\s\p{Z}]/gu, ' ').replace(INVISIBLE_RE, '').replace(/^ +/, '');
   if (visible === '') return false;
   const first = foldChars(String.fromCodePoint(visible.codePointAt(0)!));
   if (first.startsWith('>')) return false;
@@ -359,6 +385,21 @@ function asRenderedHtml(value: string, r: HtmlReading): string {
   return out;
 }
 
+/**
+ * A text is read as HTML when it has a tag ("<b>", "</div>", "<br/>", "<a href=...>") or a
+ * character reference. "<anna@example.com>" is no tag, so a mail address does not make a text
+ * HTML.
+ */
+function looksLikeHtml(v: string): boolean {
+  if (v.includes('<!--')) return true;
+  const lastClose = v.lastIndexOf('>');
+  const tagStart = /<\/?[A-Za-z][A-Za-z0-9-]{0,31}[\s/>]/g;
+  let m: RegExpExecArray | null;
+  // A tag start with a ">" anywhere after it (one search for the last ">": linear).
+  while ((m = tagStart.exec(v)) !== null) if (m.index < lastClose) return true;
+  return false;
+}
+
 /** Every combination of the readings asRenderedHtml makes. */
 const HTML_READINGS: HtmlReading[] = (['break', 'inline'] as const).flatMap(tags =>
   (['\n', ' '] as const).flatMap(newline => (['', ' '] as const).map(unknown => ({ tags, newline, unknown }))));
@@ -368,9 +409,16 @@ const HTML_READINGS: HtmlReading[] = (['break', 'inline'] as const).flatMap(tags
  * null; a text with HTML is also read as rendered (asRenderedHtml). Linear in the text.
  */
 function markPhraseLine(value: string): string | null {
-  for (const text of /[<&]/.test(value) ? [value, ...HTML_READINGS.map(r => asRenderedHtml(value, r))] : [value]) {
+  const readings = new Set([value]);
+  if (looksLikeHtml(value) || /&(?:#|[A-Za-z]{2})/.test(value)) for (const r of HTML_READINGS) readings.add(asRenderedHtml(value, r));
+  const rawLines = new Set(displayedLines(value).map(([a, b]) => value.slice(a, b)));
+  let first = true;
+  for (const text of readings) {
+    const skipKnown = !first; // a line already read in the raw text is not read again
+    first = false;
     for (const [start, end] of displayedLines(text)) {
       const line = text.slice(start, end);
+      if (skipKnown && rawLines.has(line)) continue;
       if (lineReadsAsMark(line)) return line.trim();
     }
   }
