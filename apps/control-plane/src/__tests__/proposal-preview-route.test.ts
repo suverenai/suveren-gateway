@@ -591,3 +591,73 @@ describe('GET /proposal-status/:id/attachment-preview/:sha256', () => {
     }
   });
 });
+
+// R3-1 (re-check 2026-12-29): on a colleague's request the card's reads must not run against THIS computer's connectors — they hold
+// the approver's records, not the ones the action runs on. Before the fix Ben's card showed Ben's own quote under "Now (from ERP)".
+describe('a colleague\'s request: no read on this computer (R3-1)', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const BEN = { id: 'u-ben', did: 'did:key:zBen' };
+  const sealedSha = 'c'.repeat(64);
+  const args = {
+    quote_id: 'A-2026-002',
+    _attachmentsSealed: { attachments: [{ connector: 'erp', kind: 'invoice-pdf', id: 'inv-1', filename: 'R.pdf', contentType: 'application/pdf', sha256: sealedSha, bytes: 1 }], inserts: [] },
+  };
+
+  function stub(createdBy: string | undefined, mcp: (url: string) => void) {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('/api/proposals/')) {
+        return new Response(JSON.stringify({ proposal: { tool: 'erp__create_invoice', toolArgs: args, ...(createdBy ? { createdBy } : {}) } }), { status: 200 });
+      }
+      mcp(url);
+      if (url.includes('/internal/request-context')) return new Response(JSON.stringify({ request: { status: 'none' }, history: { status: 'no_customer_link' } }), { status: 200 });
+      if (url.includes('/internal/document-preview')) return new Response(JSON.stringify({ status: 'ok', filename: 'R.pdf', contentType: 'application/pdf', contentBase64: 'AA==', sha256: sealedSha, bytes: 1 }), { status: 200 });
+      return new Response(JSON.stringify({ status: 'ok', integration: 'erp', tool: 'get_quote', body: { structured: { total: 90 } } }), { status: 200 });
+    }));
+  }
+
+  it('another account\'s request: preview, request context and attachment answer not_this_computer and the MCP server is never asked', async () => {
+    const mcp = vi.fn((_url: string) => {});
+    stub('u-anna', mcp);
+    const dir = mkdtempSync(join(tmpdir(), 'preview-route-colleague-'));
+    try {
+      await withServer(dir, 'cookie', async (base) => {
+        expect(await (await realFetch(`${base}/prop-1/preview`)).json()).toEqual({ status: 'unavailable', reason: 'not_this_computer' });
+        expect(await (await realFetch(`${base}/prop-1/request-context`)).json()).toEqual({ request: { status: 'not_this_computer' }, history: { status: 'not_this_computer' } });
+        const att = await (await realFetch(`${base}/prop-1/attachment-preview/${sealedSha}`)).json() as { status: string; reason?: string };
+        expect(att.status).toBe('unavailable');
+        expect(att.reason).toBe('not_this_computer');
+        expect(mcp).not.toHaveBeenCalled();
+      }, fakeVault('cookie', BEN));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('this person\'s own request (createdBy is this session, or absent on a review request): the reads run here as before', async () => {
+    for (const createdBy of ['u-ben', undefined]) {
+      const mcp = vi.fn((_url: string) => {});
+      stub(createdBy, mcp);
+      const dir = mkdtempSync(join(tmpdir(), 'preview-route-own-'));
+      try {
+        await withServer(dir, 'cookie', async (base) => {
+          const p = await (await realFetch(`${base}/prop-1/preview`)).json() as { status: string };
+          expect(p.status).toBe('ok');
+          await realFetch(`${base}/prop-1/request-context`);
+          await realFetch(`${base}/prop-1/attachment-preview/${sealedSha}`);
+          expect(mcp).toHaveBeenCalledTimes(3);
+        }, fakeVault('cookie', BEN));
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('a request filed for another account is never "own", also when this gateway has no session user', async () => {
+    const { isOwnRequest } = await import('../routes/proposal-preview');
+    expect(isOwnRequest('u-anna', undefined)).toBe(false);
+    expect(isOwnRequest('u-anna', 'u-ben')).toBe(false);
+    expect(isOwnRequest('u-ben', 'u-ben')).toBe(true);
+    expect(isOwnRequest(undefined, 'u-ben')).toBe(true);
+  });
+});
