@@ -394,6 +394,10 @@ describe('re-check R2 F1: an Authority Server that deletes the content when it i
     expect(as.ticketRequests).toBe(1);
     expect(textOf(r)).toMatch(/stopped before running it — nothing ran/);
     expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)).toMatchObject({ state: 'failed', outcome: 'not_run' });
+    // asked again: the same sentence, never the team-list cause of the other not-run row
+    const again = textOf(await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id }));
+    expect(again).toMatch(/stopped before running it — nothing ran/);
+    expect(again).not.toMatch(/member list/);
     // and the sweep does not try it again
     const run = vi.fn();
     await recoverInterruptedProposals(gw.state, run, newRecoveryMemo());

@@ -1074,6 +1074,9 @@ function localOutcomeOfExecuted(proposal: SPProposal, state: SharedState): { tex
         ? `Proposal ${proposal.id} was approved, but the Authority Server refused its ticket — nothing ran. ` +
           `Do not retry the same values; ask the person (e.g. for a higher limit).${reasonSuffix}`
         // this gateway's own last guard refused to use a ticket the Authority Server issued: nothing ran, and it is closed
+        // the gateway stopped between the ticket and the run, and did not resume it (no kept copy, or too old)
+        : entry.outcome === 'not_run' && entry.detail === STOPPED_BEFORE_RUN
+        ? stoppedBeforeRunningText(proposal.id)
         : entry.outcome === 'not_run'
         ? `Proposal ${proposal.id} was approved, but this gateway did not run it — nothing ran in ${integration}. ` +
           `A new attempt needs a new request and approval. ${NOT_RUN_TELL}` // approved 2026-12-23
