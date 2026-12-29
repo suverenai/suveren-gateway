@@ -5,6 +5,7 @@
  * via the internal /internal/configure endpoint. All SP requests include this cookie.
  */
 
+import { compatNotServed } from '@hap/core/as-versions';
 import type { ContentBinding } from '@hap/core';
 import { readRefusal } from '@hap/core/refusal';
 import { notifyControlPlane } from './cp-notify';
@@ -406,6 +407,8 @@ export class SPClient {
    */
   async getCompat(): Promise<{ protocolVersion?: unknown; supportedVersions?: unknown }> {
     const res = await this.fetch('/api/as/compat');
+    // B1: no endpoint at all is an answer — a server older than every version this gateway speaks (as-versions.ts).
+    if (res.status === 404) throw compatNotServed(404);
     if (!res.ok) throw new Error(`SP compat request failed: ${res.status}`);
     // A pre-v0.7 AS answers this path too, but without `supportedVersions`
     // at all — the caller (shared-state.ts#checkAsCompat) reads this

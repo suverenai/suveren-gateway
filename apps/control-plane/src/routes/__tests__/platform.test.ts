@@ -17,7 +17,14 @@ import { fileURLToPath } from 'node:url';
 import { verifyChain, entryHash, type ChainEntry } from '@hap/core/device-keys';
 import { UnlockHelperClient } from '@suveren/unlock-helper';
 import { StubAs } from '../../__tests__/helpers/stub-as';
-import { bootGateway, call, sessionHeaders, sessionOf, tmpDir, FAST, PW, type Reply, type GatewayRig } from '../../__tests__/helpers/device-rig';
+import { bootGateway, call, browserHeaders, sessionHeaders, sessionOf, tmpDir, FAST, PW, type Reply, type GatewayRig, type TouchBrowser } from '../../__tests__/helpers/device-rig';
+
+/**
+ * The person's browser: it signed in with the password in world(), so a touch may open the page there (finding 1b,
+ * lib/touch-browsers.ts). A touch asked for by any other caller is refused before a prompt (touch-browser.test.ts).
+ */
+let browser: TouchBrowser | undefined;
+const personBrowser = (port: number): Record<string, string> => browserHeaders(browser, port);
 import { PlatformHelper, locateHelper, sha256File, unlockKeyService, type HelperSpec, type Located } from '../../lib/platform-helper';
 import { PlatformChecks, CheckKeyStore } from '../../lib/platform-checks';
 import { ChangeConfirmations, CONFIRMATION_HEADER, canonicalJson } from '../../lib/change-confirmation';
@@ -61,6 +68,7 @@ async function world(o: { platform?: PlatformHelper; enabled?: boolean; dir?: st
   const gw = await bootGateway({ as, ...(o.platform ? { platform: o.platform } : {}), enabled: o.enabled, dir: o.dir, fresh: o.fresh });
   open.push(gw);
   const session = await gw.unlock();
+  browser = session.touch;
   const h = sessionHeaders(session);
   const post = (path: string, body: unknown = {}, headers = h) => call(gw.port, 'POST', path, { headers, body });
   const get = (path: string, headers = h) => call(gw.port, 'GET', path, { headers });
@@ -114,7 +122,7 @@ soft('unlock by Touch ID: the second wrap of the vault key (SOFT helper)', () =>
     const gw2 = await restart(w, softHost());
     expect(gw2.vault.isUnlocked()).toBe(false);
     expect((await call(gw2.port, 'GET', '/auth/platform/status')).body).toMatchObject({ unlockEnabled: true });
-    const un = await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {} });
+    const un = await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw2.port) });
     expect(un.status).toBe(200);
     // the vault is open (the agents continue) AND the page has its session (PLATFORM_UNLOCK_OPENS_PAGE_SESSION, DEC-92)
     expect(un.body).toMatchObject({ ok: true, unlocked: true, sessionOpened: true });
@@ -163,7 +171,7 @@ soft('unlock by Touch ID: the second wrap of the vault key (SOFT helper)', () =>
     expect(file.password).toBeTruthy();
     expect((await w.post('/auth/platform/disable', { password: PW })).body).toMatchObject({ code: 'not_enabled' });
     const gw2 = await restart(w, softHost());
-    expect((await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {} })).body).toMatchObject({ code: 'not_enabled' });
+    expect((await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw2.port) })).body).toMatchObject({ code: 'not_enabled' });
     expect(gw2.vault.isUnlocked()).toBe(false);
     await gw2.unlock();
     expect(gw2.vault.getCredential('gmail')).toEqual({ token: 't' });
@@ -178,7 +186,7 @@ soft('unlock by Touch ID: the second wrap of the vault key (SOFT helper)', () =>
     file.platform.wrapped = stale;
     writeFileSync(join(w.gw.dir, 'vault.enc.json'), JSON.stringify(file));
     const gw2 = await restart(w, softHost());
-    const r = await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {} });
+    const r = await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw2.port) });
     expect(r.status).toBe(409);
     expect(r.body).toMatchObject({ code: 'wrap_mismatch' });
     expect(gw2.vault.isUnlocked()).toBe(false);
@@ -201,7 +209,7 @@ soft('unlock by Touch ID: the second wrap of the vault key (SOFT helper)', () =>
       edit(f);
       writeFileSync(join(cur.gw.dir, 'vault.enc.json'), JSON.stringify(f));
       const gw = await restart(cur, softHost());
-      const r = await call(gw.port, 'POST', '/auth/unlock/platform', { body: {} });
+      const r = await call(gw.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw.port) });
       expect(r.status, JSON.stringify(r.body)).toBeGreaterThanOrEqual(409);
       expect(gw.vault.isUnlocked()).toBe(false);
       cur = { gw, as: w.as };
@@ -288,10 +296,10 @@ describe('unlock by Touch ID: a touch that does not happen (FAKE helper)', () =>
     await w.post('/auth/platform/enable', { password: PW });
     const gw2 = await restart(w, fakeHost({ FAKE_TOUCH: 'cancel' }));
     for (let i = 0; i < 5; i++) {
-      const r = await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {} });
+      const r = await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw2.port) });
       expect(r.body).toMatchObject({ code: 'cancelled' });
     }
-    const limited = await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {} });
+    const limited = await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw2.port) });
     expect(limited.status).toBe(429);
     expect(gw2.vault.isUnlocked()).toBe(false);
     expect((await gw2.unlock()).token).toBeTruthy();   // the password has its own limiter
@@ -301,11 +309,11 @@ describe('unlock by Touch ID: a touch that does not happen (FAKE helper)', () =>
     const w = await world({ platform: fakeHost() });
     await w.post('/auth/platform/enable', { password: PW });
     const gw2 = await restart(w, fakeHost({ FAKE_TOUCH: 'locked' }));
-    expect((await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {} })).body).toMatchObject({ code: 'biometry_locked' });
+    expect((await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw2.port) })).body).toMatchObject({ code: 'biometry_locked' });
     expect(gw2.vault.isUnlocked()).toBe(false);
     // no helper at all on this computer (copied to an Intel Mac, say)
     const gw3 = await restart({ gw: gw2, as: w.as }, noHelper('unsupported_arch'));
-    const r = await call(gw3.port, 'POST', '/auth/unlock/platform', { body: {} });
+    const r = await call(gw3.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw3.port) });
     expect(r.status).toBe(409);
     expect(r.body).toMatchObject({ code: 'helper_unavailable', reason: 'unsupported_arch' });
     expect((await gw3.unlock()).token).toBeTruthy();
@@ -356,7 +364,7 @@ describe('unlock by Touch ID: races (FAKE helper, slow touch)', () => {
     const w = await world({ platform: fakeHost() });
     await w.post('/auth/platform/enable', { password: PW });
     const gw2 = await restart(w, fakeHost({ FAKE_TOUCH: 'slow' }));
-    const a = call(gw2.port, 'POST', '/auth/unlock/platform', { body: {} });
+    const a = call(gw2.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw2.port) });
     await until(() => (gw2.vault as unknown as { platformBusy: boolean }).platformBusy);
     gw2.vault.wipe();                     // what the login's wipe-and-claim does
     const r = await a;
@@ -430,8 +438,8 @@ describe('a vault that never turned it on is untouched by step 5a', () => {
     await w.post('/auth/platform/enable', { password: PW });
     const gw2 = await restart(w, fakeHost({ FAKE_TOUCH: 'slow' }));
     const [a, b] = await Promise.all([
-      call(gw2.port, 'POST', '/auth/unlock/platform', { body: {} }),
-      call(gw2.port, 'POST', '/auth/unlock/platform', { body: {} }),
+      call(gw2.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw2.port) }),
+      call(gw2.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw2.port) }),
     ]);
     expect([a.status, b.status].sort()).toEqual([200, 409]);
     expect([a.body.code, b.body.code]).toContain('busy');
@@ -866,8 +874,8 @@ soft('no secret leaves: responses and logs carry no vault key, wrap or key blob 
     replies.push(await w.get('/auth/platform/status'));
     const secrets = [...secretsOf(w), key.keyBlob];
     const gw2 = await restart(w, softHost());
-    replies.push(await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {} }));
-    replies.push(await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {} }));
+    replies.push(await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw2.port) }));
+    replies.push(await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw2.port) }));
     replies.push(await w.post('/auth/platform/disable', { password: PW }).catch(() => ({ text: '' }) as Reply));
     const all = [...replies.map(r => r.text + JSON.stringify(r.headers)), ...logs].join('\n');
     for (const s of secrets) expect(all, 'a secret leaked').not.toContain(s);
@@ -891,7 +899,7 @@ describe('item 2 / DEC-92: Touch ID opens the vault and the page (constant PLATF
     open.splice(open.indexOf(w.gw), 1);
     const gw2 = await bootGateway({ as: w.as, dir: w.gw.dir, fresh: false, platform: fakeHost(), opensPageSession: false });
     open.push(gw2);
-    const un = await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {} });
+    const un = await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw2.port) });
     expect(un.body).toMatchObject({ ok: true, unlocked: true, sessionOpened: false });
     expect(gw2.vault.isUnlocked()).toBe(true);
     expect(gw2.vault.getCredential('gmail')).toEqual({ token: 't' });
@@ -899,7 +907,7 @@ describe('item 2 / DEC-92: Touch ID opens the vault and the page (constant PLATF
     expect((await call(gw2.port, 'GET', '/api/x')).status).toBe(401);
     expect((await call(gw2.port, 'GET', '/auth/platform/capabilities')).status).toBe(401);
     // a second touch on the unlocked vault is not a way to a session
-    const again = await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {} });
+    const again = await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw2.port) });
     expect(again.status).toBe(409);
     expect(again.body).toMatchObject({ code: 'already_unlocked' });
     expect(again.headers['set-cookie']).toBeUndefined();
@@ -913,7 +921,9 @@ describe('item 2 / DEC-92: Touch ID opens the vault and the page (constant PLATF
     open.push(as);
     const gw = await bootGateway({ as, platform: fakeHost() });
     open.push(gw);
-    const s = sessionHeaders(await gw.unlock());
+    const signedIn = await gw.unlock();
+    browser = signedIn.touch;   // this test's own browser
+    const s = sessionHeaders(signedIn);
     await call(gw.port, 'POST', '/auth/platform/enable', { headers: s, body: { password: PW } });
     const gw2 = await restart({ gw, as }, fakeHost());
     // (the rig was booted with the default for the restart: set it on the new one through a fresh boot)
@@ -921,18 +931,18 @@ describe('item 2 / DEC-92: Touch ID opens the vault and the page (constant PLATF
     open.splice(open.indexOf(gw2), 1);
     const gw3 = await bootGateway({ as, dir: gw.dir, fresh: false, platform: fakeHost() });
     open.push(gw3);
-    const un = await call(gw3.port, 'POST', '/auth/unlock/platform', { body: {} });
+    const un = await call(gw3.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw3.port) });
     expect(un.body).toMatchObject({ ok: true, unlocked: true, sessionOpened: true });
     expect(un.headers['set-cookie']?.[0]).toMatch(/HttpOnly/);
     expect(un.body.sessionToken).toBeTruthy();
-    const again = await call(gw3.port, 'POST', '/auth/unlock/platform', { body: {} });
+    const again = await call(gw3.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw3.port) });
     expect(again.status).toBe(200);
     expect(again.body).toMatchObject({ sessionOpened: true });
     // a touch that opens another key does not
     const file = JSON.parse(vaultFile(gw3.dir));
     file.platform.wrapped = wrapKey(Buffer.from(file.platform.publicKey, 'base64url'), randomBytes(32), platformAad('u1')).toString('base64url');
     writeFileSync(join(gw3.dir, 'vault.enc.json'), JSON.stringify(file));
-    const bad = await call(gw3.port, 'POST', '/auth/unlock/platform', { body: {} });
+    const bad = await call(gw3.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw3.port) });
     expect(bad.status).toBe(409);
     expect(bad.headers['set-cookie']).toBeUndefined();
   });
@@ -943,7 +953,7 @@ describe('DEC-92: a session opened by a touch has the limits of a password sessi
     const w = await world({ platform: fakeHost() });
     await w.post('/auth/platform/enable', { password: PW });
     const gw2 = await restart(w, fakeHost());
-    const un = await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {} });
+    const un = await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw2.port) });
     expect(un.body).toMatchObject({ sessionOpened: true });
     const s = sessionHeaders(sessionOf(un));
     expect((await call(gw2.port, 'GET', '/api/x', { headers: s })).status).toBe(200);
@@ -1072,7 +1082,7 @@ describe('item 4: turning it off re-keys the vault key (and says what that does 
     expect(decryptsWith(oldHex, JSON.parse(vaultFile(gw.dir)).credentials.late)).toBe(false);
     // the password opens it after a restart; the touch is gone
     const gw2 = await restart(w, softHost());
-    expect((await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {} })).body).toMatchObject({ code: 'not_enabled' });
+    expect((await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw2.port) })).body).toMatchObject({ code: 'not_enabled' });
     await gw2.unlock();
     expect(gw2.vault.getVaultKeyHex()).toBe(newHex);
     // What it does NOT do: the old copy still holds its own key blob and opens what was in it, with a touch.
@@ -1251,7 +1261,7 @@ describe('item 9: the vault key is wrapped in Node; the helper never receives it
     await w.post('/auth/platform/enable', { password: PW });
     const keyHex = w.gw.vault.getVaultKeyHex();
     const gw2 = await restart(w, h);
-    await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {} });
+    await call(gw2.port, 'POST', '/auth/unlock/platform', { body: {}, headers: personBrowser(gw2.port) });
     expect(gw2.vault.getVaultKeyHex()).toBe(keyHex);
     const sent = lines.join('');
     expect(sent).toContain('"op":"unwrap"');

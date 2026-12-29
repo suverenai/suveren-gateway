@@ -48,8 +48,9 @@ import { resolveAttachmentPreview } from '../src/lib/document-source';
 import { registerBuiltins } from '../src/lib/builtins';
 import { buildMandateBrief } from '../src/lib/mandate-brief';
 import { decodeMandateBlob } from '@hap/core';
-import { executeCommitted, installCommittedExecutor, buildSkippedProposalNote } from '../src/tools/commitments';
+import { executeCommitted, installCommittedExecutor, buildSkippedProposalNote, recoverInterruptedProposals, newRecoveryMemo } from '../src/tools/commitments';
 import { CommittedExecutor, ExecutorLock, describeAutoExecutionLog } from '../src/lib/committed-executor';
+import { notifyControlPlane } from '../src/lib/cp-notify';
 import type { SPProposal } from '../src/lib/sp-client';
 import { resolveWhoLabel } from '../src/lib/who-label';
 import { outcomeEntryFor } from '../src/lib/outcome-outbox';
@@ -166,13 +167,10 @@ const reportSources: ReportSources = {
   writeMcpPairedAsUrl(dataDir, spUrl);
 })();
 
-// V7 — check the Authority Server's protocol compat once at startup (GET
-// /api/as/compat, unauthenticated). Fire-and-forget at module scope: this
-// file is a flat top-level script (no async main), and gated tool calls
-// already read `state.asVersionRefusal` lazily, so nothing here needs to
-// block the server from starting — it only needs to have RUN before the
-// first gated call could plausibly arrive, which this easily beats.
-if (asConfigured) void state.checkAsCompat();
+// V7 + B1 — check the Authority Server's protocol versions at start (GET /api/as/compat, unauthenticated), retried while it
+// does not answer. Until it answered with a version in common, every gated call refuses (state.asVersionRefusal, read on every
+// call in tool-proxy.ts). Not configured: no check, and every tool already says so (locked-notice.ts).
+if (asConfigured) state.startAsVersionsCheck();
 
 const spApiKey = process.env.SUVEREN_AS_API_KEY ?? '';
 if (spApiKey) {
@@ -1078,6 +1076,8 @@ app.get('/health', async (req: Request, res: Response) => {
     transports: ['sse', 'streamable-http'],
     sp: spUrlSet ?? null,
     asConfigured,
+    // B1: whether the Authority Server's protocol versions are confirmed (checking | compatible | incompatible | unreachable).
+    ...(asConfigured ? { asVersions: { state: state.asVersions.state } } : {}),
     profilesLoaded,
     activeSessions: activeSessions.size,
     storedGates: state.gateStore.getAll().length,
@@ -1546,7 +1546,7 @@ app.get('/internal/brief', internalOnly, (_req: Request, res: Response) => {
       authorizations: enriched,
       executionLog: state.executionLog,
       integrationManager,
-      asVersionRefusal: state.asVersionRefusal,
+      asVersionRefusal: state.asIncompatibleRefusal,
     });
     res.json({ brief });
   } catch (err) {
@@ -1759,6 +1759,10 @@ startupChecks().then(() => app.listen(port, bindHost, () => {
   // Nothing runs yet: connector trees an earlier install replaced can go now (see connector-tree.ts).
   removeOldConnectorTrees();
 
+  // Row 34: this server holds no session and no vault key yet. A control plane that is already open (this server
+  // restarted on its own) gives both again, with the credentials; one that is locked or not up yet does nothing.
+  void notifyControlPlane('mcp-started');
+
   // Restore integrations from registry on startup
   startPendingIntegrations().then(() => {
     const running = integrationManager.getStatus().filter(s => s.running);
@@ -1858,6 +1862,8 @@ startupChecks().then(() => app.listen(port, bindHost, () => {
   }
 
   let draining = false;
+  /** Interrupted proposals this process is done with, and how often it tried the others (row 33). */
+  const recoveryMemo = newRecoveryMemo();
   async function executeCommittedProposals(): Promise<void> {
     void pollRejectedOutcomes();
     if (!executorLock.isHeld()) return;
@@ -1880,6 +1886,13 @@ startupChecks().then(() => app.listen(port, bindHost, () => {
       }
     } catch {
       // SP unreachable or no session — skip this cycle
+    }
+    // Row 33: a proposal whose ticket was issued while this gateway stopped before running it (a crash, a restart)
+    // runs now, under the original ticket, through the same executor.
+    try {
+      await recoverInterruptedProposals(state, p => committedExecutor.execute(p), recoveryMemo);
+    } catch (err) {
+      console.error('[Suveren MCP] Could not look for interrupted proposals:', err instanceof Error ? err.message : err);
     } finally {
       draining = false;
     }

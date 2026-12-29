@@ -115,9 +115,9 @@ describe('sentRows — manifest labels/order, hidden keys, "in the ticket"', () 
     expect(rows.map((r) => r.label)).toEqual(['Amount', 'Description', 'Currency', 'Testmode']);
   });
 
-  it('hides the same keys as the approval card (_source, ticket_id, secrets)', () => {
+  it('hides the same keys as the approval card: only the gateway\'s own (_source, ticket_id); every other name is shown (security review 2026-12, 5a)', () => {
     const rows = sentRows({ amount: '0.10', _source: { id: 'm-1' }, ticket_id: 't', apiKey: 'k', _imagePreview: 'data:' }, display, {});
-    expect(rows.map((r) => r.key)).toEqual(['amount']);
+    expect(rows.map((r) => r.key)).toEqual(['amount', 'apiKey', '_imagePreview']);
   });
 
   it('tags a value the signed ticket also carries — "0.10" sent, 0.1 signed', () => {

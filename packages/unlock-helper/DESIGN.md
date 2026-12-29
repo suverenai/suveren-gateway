@@ -770,6 +770,10 @@ wrapped key, account id; nothing secret). The password header is never touched b
   verifier (`wrap_mismatch` otherwise: a stale wrap, another vault), the header must be unchanged, and the vault
   must still be locked; only then it is adopted. **Since DEC-92 (2026-11-20, the maintainer) it also opens a page session**
   (`PLATFORM_UNLOCK_OPENS_PAGE_SESSION = true`), with the limits of a password session; the risk below was accepted.
+  **Since 0.59 (security review 2026-12, finding 1b) only for a browser that signed in there with the password
+  before** (an HttpOnly cookie plus a key in the page's local storage, `apps/control-plane/src/lib/touch-browsers.ts`);
+  any other caller (any program on the computer, also another OS user's) is refused with `touch_not_here` before
+  the helper is asked, so no prompt appears.
   Until then: **it opened the vault, not a page session**
   (`PLATFORM_UNLOCK_OPENS_PAGE_SESSION = false`, `routes/platform.ts`): after a restart the agents continue, and the
   page needs the unlock password. Why: a session is what an AI that drives the page uses, and "unlock the Suveren
