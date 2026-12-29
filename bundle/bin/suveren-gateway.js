@@ -28,7 +28,9 @@ import { createInterface } from 'node:readline/promises';
 import { readPairing as readAsPairing, recordTlsPin, formatFingerprint, normalizeFingerprint } from '../lib/as-pairing.mjs';
 import { unsupportedNodeReason } from '../lib/node-version.mjs';
 import { readPolicy, isPolicyLocked, judgePolicyFileByAccessList, PolicyUnreadableError, policyUnreadableLine } from '../lib/policy.mjs';
-import { claimFragment, openerFragment } from '../lib/claim-fragment.mjs';
+import { claimFragment, openerFragment, touchOpenerFragment } from '../lib/claim-fragment.mjs';
+import { handoffUrl } from '../lib/handoff.mjs';
+import { OPENER_TTL_MS } from '../lib/first-start-opener.mjs';
 import { openLogForAppend } from '../lib/log-file.mjs';
 import { keepSettingsAfterMove, SETTINGS_FILE } from '../lib/reset-pending.mjs';
 import { resolveInstallSettings, describeSource, installSettingsLocation, validatePort, validateDataDir, writeInstallSettings } from '../lib/install-settings.mjs';
@@ -1832,9 +1834,27 @@ async function openUi() {
   await waitForGateway();
   const base = `http://localhost:${SUVEREN_PORT}`;
   // The browser gets a single-use opener (#open=), never the setup code: this address goes on another program's command line.
-  const url = base + openerFragment(DATA_DIR);
+  // A gateway that is set up: an opener for one touch in this browser, so Touch ID works also where the password was never
+  // typed (after the update to 0.59, after 30 days away). Only this OS user can make one (lib/first-start-opener.mjs).
   const os = platform();
+  // Linux has no touch unlock: only the first-start opener, as before.
+  const fragment = openerFragment(DATA_DIR) || (os === 'linux' ? '' : touchOpenerFragment(DATA_DIR));
+  // Never the opener itself on a command line: every user of the computer can read the arguments of another user's
+  // processes (`ps` on macOS, /proc on Linux) and would use the opener first.
+  // macOS: the default browser gets the address through AppleScript on stdin (`open location`), nothing on argv.
+  // Windows: a hand-off page in the owner-only data folder carries it; only the page's path is passed on (lib/handoff.mjs).
+  // Linux: as before (snap and Flatpak browsers cannot read a hidden folder; the first-start opener is short-lived).
   let child;
+  if (os === 'darwin' && fragment) {
+    child = spawn('osascript', ['-'], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+    child.stdin.on('error', () => {});
+    child.stdin.end(`open location ${JSON.stringify(base + '/' + fragment)}\n`);
+    child.on('error', () => { console.log(`Open ${base} in your browser.`); });
+    child.unref();
+    console.log(`Opening ${base}`);
+    return;
+  }
+  const url = !fragment ? base : os === 'win32' ? (handoffUrl(DATA_DIR, base + '/' + fragment, OPENER_TTL_MS) || base) : base + fragment;
   if (os === 'win32') {
     // `start ""` — the empty title is required before a quoted target.
     // Verbatim, or Node escapes those quotes into something cmd misreads.
