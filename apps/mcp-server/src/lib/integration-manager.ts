@@ -452,6 +452,8 @@ export class IntegrationManager {
    */
   private installs = new Set<InstallInFlight>();
   private shuttingDown = false;
+  /** Set by a final shutdown (the process is ending); never reset. */
+  private finalShutdown = false;
   /** In-process tool groups (see builtin-integration.ts) — kept apart from `running` on purpose. */
   private builtins = new Map<string, { def: BuiltinIntegration; tools: DiscoveredTool[] }>();
   private onToolsChanged: (() => void) | null = null;
@@ -748,7 +750,7 @@ export class IntegrationManager {
    * nothing at all.
    */
   private async installNow(npmPackage: string, exactVersion?: string, cleanFirst = true): Promise<void> {
-    if (this.shuttingDown) throw new Error(`Not installing ${npmPackage}: the gateway is shutting down.`);
+    if (this.shuttingDown || this.finalShutdown) throw new Error(`Not installing ${npmPackage}: the gateway is shutting down.`);
     const willUseLock = exactVersion !== undefined && lockRefusal(npmPackage, exactVersion) === null;
     // An install from the lock goes into a fresh tree and never touches the one in use (connector-tree.ts).
     const pkgDir = join(treeRoot(), 'node_modules', ...npmPackage.split('/'));
@@ -1889,6 +1891,7 @@ export class IntegrationManager {
    */
   async shutdown(opts: { final?: boolean } = {}): Promise<void> {
     this.shuttingDown = true;
+    if (opts.final) this.finalShutdown = true;
     try {
       const ids = Array.from(this.running.keys());
       await Promise.allSettled([
@@ -1898,7 +1901,7 @@ export class IntegrationManager {
     } finally {
       // The gateway process is ending (a signal): installs still queued behind the one that was ended must never start npm
       // afterwards, so the refusal stays. Any other shutdown (/internal/stop-all-running) is followed by more starts.
-      if (!opts.final) this.shuttingDown = false;
+      this.shuttingDown = false;
     }
     console.error(`[IntegrationManager] All integrations shut down`);
   }

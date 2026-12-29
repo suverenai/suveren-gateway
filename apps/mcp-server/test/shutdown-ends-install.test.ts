@@ -83,7 +83,8 @@ describe('shutdown while a connector install is running', () => {
   it('a final shutdown (the process is ending) refuses installs that were queued behind the one it ended', async () => {
     rmSync(hangFile, { force: true });
     const cfg = { id: 'alpha', name: 'alpha', command: 'alpha-mcp', args: [] as string[], envKeys: {}, profile: null, npmPackage: '@example/alpha-mcp', enabled: true };
-    const outcomes = Array.from({ length: 6 }, () => im.startIntegration(cfg).then(() => null, (e: Error) => e));
+    // Different ids (and one repeated): the shape that queues several installs behind the install lock.
+    const outcomes = ['alpha', 'a2', 'a3', 'a4', 'a5', 'alpha'].map((id) => im.startIntegration({ ...cfg, id }).then(() => null, (e: Error) => e));
     for (let i = 0; i < 200 && !existsSync(hangFile); i++) await sleep(50);
     expect(existsSync(hangFile), 'the fake npm never started').toBe(true);
     const pid = Number(readFileSync(hangFile, 'utf8'));

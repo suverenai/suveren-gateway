@@ -409,10 +409,13 @@ const children = [
 
 // If either child dies, take down the other one and exit. Docker / launchd
 // will then decide whether to restart us.
+let firstExitCode = null; // the first child's exit decides this process's exit code; the later exit (the one we asked for) must not change it
 for (const { name, proc } of children) {
   proc.on('exit', (code, signal) => {
     console.error(`[suveren-gateway] ${name} exited (code=${code} signal=${signal}); shutting down`);
+    if (firstExitCode !== null) return;
     const exitCode = code ?? (signal ? 1 : 0);
+    firstExitCode = exitCode;
     const waiting = [];
     for (const other of children) {
       if (other.proc !== proc && other.proc.exitCode === null && other.proc.signalCode === null) {
