@@ -128,7 +128,9 @@ function integrationsBin(): string { return join(treeRoot(), 'node_modules', '.b
 /** Remove connector trees an earlier install replaced. Call at start, before any connector runs. */
 export function removeOldConnectorTrees(): void {
   removeOldTrees(INTEGRATIONS_DIR, (m) => console.error(`[IntegrationManager] ${m}`));
-  markOldFlatInstallRemoved(); // from now on a node_modules at <integrations>/ can only have been placed there
+  // Only when the old flat install is really gone: then a node_modules at <integrations>/ can only have been placed there
+  // later. Still there (the folder in use because no tree exists yet, or the removal failed): it stays the old install.
+  if (!existsSync(join(INTEGRATIONS_DIR, 'node_modules'))) markOldFlatInstallRemoved();
 }
 
 export function getIntegrationsBinDir(): string {
