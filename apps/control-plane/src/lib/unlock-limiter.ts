@@ -1,7 +1,14 @@
 /**
- * Rate limit for every place the unlock password is tried (unlock, change,
- * confirmation). One limiter for the whole gateway, not one per address: every
- * caller arrives from this machine, so an address means nothing.
+ * Rate limit for the places the unlock password is tried. One instance for the
+ * unlock, change and confirmation; the password check that signs approvals has
+ * its own (device-keys-mount.ts, A2-2). Not one per address: every caller
+ * arrives from this machine, so an address means nothing.
+ *
+ * What it cannot stop: POST /unlock needs no page session, so any local program
+ * can keep this limiter locked (one wrong try at each expiry renews the wait and
+ * the fade never starts). It then blocks unlock by password, password changes,
+ * password confirmations, the Touch ID / Windows Hello switch and starting over;
+ * never Touch ID unlock or an approval in a session already open.
  *
  * An attempt is counted BEFORE the password is checked (scrypt is slow, and
  * parallel guesses must not all be free), and forgiven on success. After

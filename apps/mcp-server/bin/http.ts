@@ -40,6 +40,7 @@ import { isSimulationMode } from '../src/lib/simulation-mode';
 import { agentAccess, bindRefusal, isLocalHost, resolveAgentToken, resolveBindHost } from '../src/lib/agent-access';
 import { holdOtherLoopback, LoopbackTaken, mainListenHost, otherLoopback } from '../src/lib/loopback-listen';
 import { readPairing } from '../src/lib/as-pairing';
+import { isGatewayOwnCredential } from '../src/lib/gateway-own-credentials';
 import { loadProfiles } from '../src/lib/profile-loader';
 import { loadManifests, getAllManifests, getManifest, getSignInGroups, isCompanyManifest } from '../src/lib/manifest-loader';
 import { loadCompanyConnectors, companyLoadResult, dropUntrustedSourceEnv } from '../src/lib/company-connectors';
@@ -253,6 +254,15 @@ function sameSecret(provided: string | undefined, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/** Does this request pass {@link internalOnly}'s checks (loopback, Host, internal secret)? Answers nothing itself. */
+function isInternalCaller(req: Request): boolean {
+  const ip = req.ip ?? req.socket.remoteAddress ?? '';
+  if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') return false;
+  if (!isLocalHost(req.headers.host)) return false;
+  const expected = internalSecret();
+  return !!expected && sameSecret(req.headers['x-internal-secret'] as string | undefined, expected);
+}
+
 function internalOnly(req: Request, res: Response, next: NextFunction): void {
   const ip = req.ip ?? req.socket.remoteAddress ?? '';
   const isLoopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
@@ -451,12 +461,17 @@ app.post('/internal/service-credentials', internalOnly, (req: Request, res: Resp
     serviceId?: string;
     credentials?: Record<string, string>;
   };
-  if (!serviceId || !credentials) {
+  if (typeof serviceId !== 'string' || !serviceId || !credentials) {
     res.status(400).json({ error: 'Missing serviceId or credentials' });
     return;
   }
-  // A gateway-internal slot (the reading key 'e2eKey', ...) is not kept here: the MCP server never needs it, and no
-  // connector may receive it (reserved-credentials.ts).
+  // A1-1: the gateway's own credentials are never held here, whoever sends them.
+  if (isGatewayOwnCredential(serviceId)) {
+    res.status(400).json({ error: `"${serviceId}" is the gateway's own credential, not a connector's` });
+    return;
+  }
+  // A5-4: any other gateway-internal slot (deviceSigningKey, ...) is not kept here either: the MCP server never needs
+  // it, and no connector may receive it (reserved-credentials.ts).
   if (isReservedCredentialName(serviceId)) {
     console.error(`[Suveren MCP] Not storing ${serviceId}: reserved for the gateway itself, never a connector credential`);
     res.json({ ok: true, stored: false });
@@ -1086,22 +1101,32 @@ app.all('/mcp', guardAgent, async (req: Request, res: Response) => {
 let profilesLoaded = 0;
 
 app.get('/health', async (req: Request, res: Response) => {
-  // The UI's status read (control plane, `?check=connectors`) first asks every
-  // connector that declares a status check whether it can work, so a card
-  // shows the connector's own current words. Other callers (the bundle's
-  // readiness probe, with a 3 s timeout) never wait on a connector.
-  if (req.query.check === 'connectors') await integrationManager.refreshStatusChecks();
-  res.json({
+  // A4-5. Anyone on this computer may ask whether the server is up. The details below (which Authority Server, which
+  // connectors and their state, how many gates) only for a Host that names this machine: a web page that rebinds its own
+  // name to 127.0.0.1 gets the short answer. The credential names, and making every connector run its status check, only
+  // for the control plane (the internal secret). The connector list stays readable by local programs: the Windows
+  // installer's checks and the e2e suite read it, and it holds names and states, no secret.
+  const basic = {
     status: 'ok',
     transports: ['sse', 'streamable-http'],
-    sp: spUrlSet ?? null,
     asConfigured,
     // B1: whether the Authority Server's protocol versions are confirmed (checking | compatible | incompatible | unreachable).
     ...(asConfigured ? { asVersions: { state: state.asVersions.state } } : {}),
     profilesLoaded,
+  };
+  if (!isLocalHost(req.headers.host)) { res.json(basic); return; }
+  const internal = isInternalCaller(req);
+  // The UI's status read (control plane, `?check=connectors`) first asks every
+  // connector that declares a status check whether it can work, so a card
+  // shows the connector's own current words. Other callers (the bundle's
+  // readiness probe, with a 3 s timeout) never wait on a connector.
+  if (internal && req.query.check === 'connectors') await integrationManager.refreshStatusChecks();
+  res.json({
+    ...basic,
+    sp: spUrlSet ?? null,
     activeSessions: activeSessions.size,
     storedGates: state.gateStore.getAll().length,
-    serviceCredentials: Array.from(serviceCredentials.keys()),
+    ...(internal ? { serviceCredentials: Array.from(serviceCredentials.keys()) } : {}),
     integrations: integrationManager.getStatus(integrationRegistry.getAll()),
     // The gateway's own tool groups (built-ins) — not connectors; the mandate
     // picker offers them so a person can give a mandate for them.
