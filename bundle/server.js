@@ -392,7 +392,9 @@ function spawnWithSecret(script) {
     // windowsHide: on Windows 11 ARM (x64 emulation) these children otherwise got
     // their own visible console windows even under a hidden parent — seen in CI
     // and in a real ARM VM. No effect on macOS/Linux; output still goes to stdio.
-    { env, stdio: ['inherit', 'inherit', 'inherit', 'pipe'], windowsHide: true },
+    // fd 4: an IPC channel the child only watches. The operating system closes it when this process dies, also by
+    // kill -9, and the child then stops (lib/supervisor-watch.ts): no half outlives its supervisor (re-check R1 F2).
+    { env, stdio: ['inherit', 'inherit', 'inherit', 'pipe', 'ipc'], windowsHide: true },
   );
   child.stdio[3].on('error', () => {}); // a child that died before reading is handled by its exit event
   child.stdio[3].end(INTERNAL_SECRET);

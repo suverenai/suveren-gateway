@@ -22,6 +22,7 @@ import { checkDataDir } from '../../../bundle/lib/data-format.mjs';
 import { loadGuides, builtinGuidesDir } from '../src/lib/guides';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { internalSecret, loadInternalSecret, requireInternalSecret } from '../src/lib/internal-secret';
+import { watchSupervisor } from '../src/lib/supervisor-watch';
 import express, { Request, Response, NextFunction } from 'express';
 // eslint-disable-next-line @typescript-eslint/no-deprecated
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
@@ -76,6 +77,7 @@ import { VaultKeyControl } from '../src/lib/vault-key-control';
 
 // The secret for /internal/* arrives on a pipe from the supervisor (bundle/server.js), never in the environment.
 loadInternalSecret();
+watchSupervisor('[Suveren MCP]'); // stop when bundle/server.js is gone (src/lib/supervisor-watch.ts)
 // No secret, no start: /internal/* is never served without one.
 try {
   requireInternalSecret();
