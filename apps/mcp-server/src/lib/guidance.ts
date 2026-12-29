@@ -897,6 +897,29 @@ export function mandateEndedProposalText(proposalId: string, ended: MandateEnded
   return `Proposal ${proposalId} can no longer be approved: ${fact}, so it will never run. Nothing ran. A new mandate is needed; tell the person so, and do not ask them to approve this proposal again.`;
 }
 
+/**
+ * A proposal the Authority Server CLOSED because too few people who may approve it are left (APPROVAL_IMPOSSIBLE, AS 0.6.1: someone who
+ * could approve it left the team, or the approvers changed since the mandate was given). It never runs. The Authority Server's own reason
+ * is passed on as it said it; the gateway adds only the one next step. Never "was approved" (it may never have been), never "a higher limit".
+ */
+export function approvalImpossibleText(proposalId: string, reason: string | undefined): string {
+  const why = reason?.trim() ? ` The Authority Server's reason: ${reason.trim()}` : '';
+  return `Proposal ${proposalId} is CLOSED and will never run.${why} ` +
+    // DRAFT (0.59 text round): the next step for a request closed because too few people who may approve it are left
+    'Do not wait for it and do not file it again with the same values. Tell the person; they decide who approves it now.';
+}
+
+/** An approval that came from someone who left the team (AS: APPROVAL_REQUIRED, "no longer in the team"). */
+export function isApproverLeftRefusal(code: string | undefined, message: string | undefined): boolean {
+  return code === 'APPROVAL_REQUIRED' && /no longer in the team/.test(message ?? '');
+}
+
+/** approved by the owner (2026-12-23): the Authority Server states the fact; this is the one next step. */
+export function approverLeftText(proposalId: string, message: string): string {
+  return `Proposal ${proposalId}: the Authority Server refused its ticket — ${message} ` +
+    'Tell the person that an approver left the team; they decide who approves it now.';
+}
+
 /** The ending of a refusal about one attachment: what the person does, and that the AI stops. */
 export function attachmentFailureStep(opts: {
   code?: string;
