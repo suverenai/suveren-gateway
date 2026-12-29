@@ -214,14 +214,14 @@ describe('bundle/lib/config.mjs — saving the new gateway\'s device keys (bundl
   it('no config.json: saves deviceKeys "on", and the next start reads it back', () => {
     const d = dir();
     expect(saveFreshDeviceKeys(d)).toBe(true);
-    expect(JSON.parse(readFileSync(join(d, 'config.json'), 'utf8'))).toEqual({ deviceKeys: 'on' });
+    expect(JSON.parse(readFileSync(join(d, 'config.json'), 'utf8'))).toEqual({ version: 1, deviceKeys: 'on' }); // V10: the format stamp
     expect(resolveDeviceKeysWithReason(d, {})).toEqual({ value: 'on', fresh: false });
   });
   it('a good config.json: adds deviceKeys and keeps every other field', () => {
     const d = dir();
     writeFileSync(join(d, 'config.json'), JSON.stringify({ asUrl: 'https://as.example.com', somethingNew: 1 }));
     expect(saveFreshDeviceKeys(d)).toBe(true);
-    expect(JSON.parse(readFileSync(join(d, 'config.json'), 'utf8'))).toEqual({ asUrl: 'https://as.example.com', somethingNew: 1, deviceKeys: 'on' });
+    expect(JSON.parse(readFileSync(join(d, 'config.json'), 'utf8'))).toEqual({ version: 1, asUrl: 'https://as.example.com', somethingNew: 1, deviceKeys: 'on' }); // V10: the format stamp
   });
   it('a hand-broken config.json is left exactly as it is (the start refuses it as before)', () => {
     for (const broken of ['{ "asUrl": ', '[1,2]', 'null']) {
@@ -235,7 +235,7 @@ describe('bundle/lib/config.mjs — saving the new gateway\'s device keys (bundl
     const d = dir();
     writeFileSync(join(d, 'config.json'), JSON.stringify({ somethingNew: 1, simulation: true }));
     writeConfig(d, { asUrl: 'https://as.example.com' });
-    expect(JSON.parse(readFileSync(join(d, 'config.json'), 'utf8'))).toEqual({ somethingNew: 1, simulation: true, asUrl: 'https://as.example.com' });
+    expect(JSON.parse(readFileSync(join(d, 'config.json'), 'utf8'))).toEqual({ version: 1, somethingNew: 1, simulation: true, asUrl: 'https://as.example.com' }); // V10: the format stamp
   });
 });
 

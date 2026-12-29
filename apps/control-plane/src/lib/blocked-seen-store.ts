@@ -16,6 +16,7 @@
  */
 
 import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 
@@ -28,10 +29,12 @@ function storePath(dataDir?: string): string {
 export function readLastSeenBlockedAt(dataDir?: string): number {
   try {
     const raw = JSON.parse(readFileSync(storePath(dataDir), 'utf8')) as { lastSeenBlockedAt?: unknown };
+    checkDataFormat(storePath(dataDir), raw);
     return typeof raw.lastSeenBlockedAt === 'number' && Number.isFinite(raw.lastSeenBlockedAt)
       ? raw.lastSeenBlockedAt
       : 0;
-  } catch {
+  } catch (err) {
+    if (isDataFileFormatError(err)) throw err;
     return 0;
   }
 }
@@ -39,12 +42,13 @@ export function readLastSeenBlockedAt(dataDir?: string): number {
 /** Persists `ts` as the new cutoff and returns it (so the route echoes
  * persisted truth, not the request). Invalid input falls back to now. */
 export function markBlockedSeen(ts: number, dataDir?: string): number {
+  readLastSeenBlockedAt(dataDir); // throws for a newer gateway's file: never overwritten
   const safeTs = typeof ts === 'number' && Number.isFinite(ts) ? ts : Date.now();
   const path = storePath(dataDir);
   mkdirSync(dirname(path), { recursive: true });
   // Write-then-rename so a crash mid-write never leaves a truncated file.
   const tmp = `${path}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ lastSeenBlockedAt: safeTs }, null, 2) + '\n', 'utf8');
+  writeFileSync(tmp, JSON.stringify({ version: 1, lastSeenBlockedAt: safeTs }, null, 2) + '\n', 'utf8');
   renameSync(tmp, path);
   return safeTs;
 }

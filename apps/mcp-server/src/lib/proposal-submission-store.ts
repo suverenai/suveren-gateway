@@ -9,6 +9,7 @@
  * vault key, no content — a hash of the arguments, not the arguments).
  */
 import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { hashToolArgs } from './execution-journal';
@@ -113,10 +114,12 @@ export class ProposalSubmissionStore {
     if (!existsSync(this.filePath)) return { version: 1, entries: [] };
     try {
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf-8')) as StoreFile;
+      checkDataFormat(this.filePath, parsed);
       const cutoff = nowSec() - MAX_AGE_SECONDS;
       parsed.entries = (parsed.entries ?? []).filter(e => e.submittedAt >= cutoff);
       return parsed;
-    } catch {
+    } catch (err) {
+      if (isDataFileFormatError(err)) throw err; // a newer gateway's file: refused, never started over
       return { version: 1, entries: [] };
     }
   }

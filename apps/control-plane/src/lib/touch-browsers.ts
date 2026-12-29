@@ -25,6 +25,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomic } from './atomic-write';
 import { parseCookie } from './page-session';
+import { removeOpeners, TOUCH_OPENER_DIR } from '../../../../bundle/lib/first-start-opener.mjs';
+import { removeHandoffs } from '../../../../bundle/lib/handoff.mjs';
 
 /** The header that carries the page's key. */
 export const TOUCH_BROWSER_HEADER = 'x-suveren-touch-browser';
@@ -129,6 +131,9 @@ export class TouchBrowsers {
     // In memory first: even if the file cannot be written, no browser known so far counts again until a restart.
     // The `at` of a later entry is strictly greater.
     this.clearedAt = this.now();
+    // Openers for one touch and their hand-off pages made before this stand for the old state: they go too.
+    removeOpeners(this.dir, TOUCH_OPENER_DIR);
+    removeHandoffs(this.dir);
     try {
       this.write([]);
     } catch (err) {

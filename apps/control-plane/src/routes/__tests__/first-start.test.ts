@@ -377,15 +377,20 @@ describe('Second review: openers instead of the code in addresses, the window fo
 });
 
 describe('Third review: openers die with their code; the window is read from the enrolment code; a failed password keeps the window', () => {
-  it('after five wrong codes the new code comes without the openers made for the old one', async () => {
+  it('A7-7: wrong codes from any local program slow the code down; they never replace it or throw the openers away', async () => {
     delete process.env.SUVEREN_FIRST_START_CLAIM;
     try {
       const w = await pristine();
       const before = readFileSync(join(w.dir, 'first-start-claim'), 'utf8');
       const t = writeOpener(w.dir, 120_000);
-      for (let i = 0; i < 5; i++) await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: 'WRONG-CODE0' } });
-      expect(readFileSync(join(w.dir, 'first-start-claim'), 'utf8')).not.toBe(before);
-      expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { opener: t } })).status).toBe(403);
+      for (let i = 0; i < 7; i++) await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: 'WRONG-CODE0' } });
+      expect(readFileSync(join(w.dir, 'first-start-claim'), 'utf8')).toBe(before);
+      // during the wait even the right code is not compared
+      const locked = await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: before.trim() } });
+      expect(locked.status).toBe(429);
+      expect(locked.body).toMatchObject({ code: 'too_many_attempts', retryAfterSeconds: expect.any(Number) });
+      // the person's opener still opens the start
+      expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { opener: t } })).status).toBe(200);
     } finally { process.env.SUVEREN_FIRST_START_CLAIM = CLAIM; }
   });
 

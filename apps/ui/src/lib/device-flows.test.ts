@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { fakeClient, refuse } from './device-test-kit';
 import { SetupDriver } from './setup-driver';
 import { UnlockDriver } from './unlock-driver';
+import { readClaimFromAddress, hasOpener, takeOpener } from './start-claim';
 import { ConfirmDriver } from './confirm-driver';
 import { RecoverDriver } from './recover-driver';
 import { ResetDriver } from './reset-driver';
@@ -383,6 +384,53 @@ describe('unlock (screen 4)', () => {
       expect(log).toEqual([]);
       expect(u.get().error).toBeUndefined();
       expect(u.get()).toMatchObject({ touchAvailable: false, touchBusy: false });
+    });
+
+    // After the update to 0.59 no browser is known; a person who only used Touch ID (and forgot the password) gets in
+    // with the single-use opener `suveren-gateway open` or the "unlock me" notification put in the address.
+    it('an opener in the address, in a browser not known here: the Touch ID button, and the touch carries the opener once', async () => {
+      vi.stubGlobal('localStorage', memory());
+      try {
+        readClaimFromAddress({ hash: '#open=' + 'o'.repeat(32), pathname: '/', search: '' }, { replaceState: () => undefined, state: null });
+        const { client, calls } = fakeClient({ '/auth/platform/status': { body: { unlockEnabled: true, touchHere: false } }, '/auth/unlock/platform': { body: { ok: true, unlocked: true, sessionOpened: true, sessionToken: 'TT', touchBrowserKey: KEY } }, '/auth/device/status': status(true, true) });
+        const { d } = deps(client);
+        const u = new UnlockDriver(d);
+        await u.init();
+        expect(u.get()).toMatchObject({ touchAvailable: true, ready: true });
+        await u.withTouch();
+        const sent = calls.filter(c => c.path === '/auth/unlock/platform');
+        expect(JSON.parse(String(sent[0]?.init?.body))).toEqual({ opener: 'o'.repeat(32) });
+        expect(hasOpener()).toBe(false);                                   // used once, never again
+        // The browser is known from now on: its key is kept and sent on the next touch.
+        await client.unlockPlatform();
+        expect(headerOf(calls.filter(c => c.path === '/auth/unlock/platform')[1]?.init)).toBe(KEY);
+      } finally { vi.unstubAllGlobals(); takeOpener(); }
+    });
+
+    it('a browser forgotten after the screen was drawn: the touch is tried once more with the opener', async () => {
+      readClaimFromAddress({ hash: '#open=' + 'q'.repeat(32), pathname: '/', search: '' }, { replaceState: () => undefined, state: null });
+      try {
+        let n = 0;
+        const { client, calls } = fakeClient({ '/auth/platform/status': { body: { unlockEnabled: true, touchHere: true } }, '/auth/unlock/platform': () => (++n === 1 ? refuse(403, 'touch_not_here') : { body: { ok: true, unlocked: true, sessionOpened: true, sessionToken: 'TT' } }), '/auth/device/status': status(true, true) });
+        const u = new UnlockDriver(deps(client).d);
+        await u.init();
+        await u.withTouch();
+        const sent = calls.filter(c => c.path === '/auth/unlock/platform').map(c => JSON.parse(String(c.init?.body)));
+        expect(sent).toEqual([{}, { opener: 'q'.repeat(32) }]);
+        expect(hasOpener()).toBe(false);
+      } finally { takeOpener(); }
+    });
+
+    it('an opener in the address, in a browser known here: the touch does not use it up', async () => {
+      readClaimFromAddress({ hash: '#open=' + 'p'.repeat(32), pathname: '/', search: '' }, { replaceState: () => undefined, state: null });
+      try {
+        const { client, calls } = fakeClient({ '/auth/platform/status': { body: { unlockEnabled: true, touchHere: true } }, '/auth/unlock/platform': { body: { ok: true, unlocked: true, sessionOpened: true, sessionToken: 'TT' } }, '/auth/device/status': status(true, true) });
+        const u = new UnlockDriver(deps(client).d);
+        await u.init();
+        await u.withTouch();
+        expect(JSON.parse(String(calls.find(c => c.path === '/auth/unlock/platform')?.init?.body))).toEqual({});
+        expect(hasOpener()).toBe(true);
+      } finally { takeOpener(); }
     });
 
     it('no storage (a private window, storage refused): nothing is sent and nothing breaks', async () => {

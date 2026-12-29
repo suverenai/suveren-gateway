@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { LoadGate, Gated, SkelLine, SkelBlock, SkelButton, SkelArea } from '@suveren/approval-card/components/LoadGate';
 import { autoTitleUnlessTyped } from '../lib/auto-title';
 import { COMMITMENT_LABEL, COMMITMENT_REVIEW, COMMITMENT_AUTOMATIC } from '@suveren/approval-card/lib/commitment-words';
@@ -34,6 +34,8 @@ import {
   GivePhoneFooter, giveSummaryLine, GiveTouchFooter,
 } from '@suveren/approval-card/mandate-screens';
 import { useGive, closeReplacedProposal } from '../lib/use-give';
+import { DurationField, DURATION_TEXT } from '../components/DurationField';
+import { ttlMaxOf, prefillDuration, customFieldFor, exceedsMax, durationLabel } from '../lib/duration-choice';
 import { useSpUrl, teamSettingsHref, ENABLE_IN_TEAM_SETTINGS } from '../lib/use-sp-url';
 
 /** An existing active grant under the same profile, with its local scope. */
@@ -97,7 +99,12 @@ export function AgentReviewPage() {
   const [commitMode, setCommitMode] = useState<'immediate' | 'per-action'>('per-action');
   // 0 = not chosen yet: the person decides how long, unless a template or an AI proposal already says.
   const [ttlSeconds, setTtlSeconds] = useState(0);
-  const [ttlMax, setTtlMax] = useState(86400);
+  // The profile's ttl.max as the wizard passed it; the loaded profile's own value wins (ttlMaxOf below).
+  const [gateTtlMax, setGateTtlMax] = useState<number | null>(null);
+  // A prefilled duration (template, copied mandate, AI proposal) above the maximum: the asked one, shown as cut.
+  const [ttlCutFrom, setTtlCutFrom] = useState<number | undefined>(undefined);
+  // Set once the person picks or types a duration: a late profile load must not replace their choice.
+  const durationTouched = useRef(false);
   const [customTtl, setCustomTtl] = useState('');
   const [customTtlUnit, setCustomTtlUnit] = useState<'hours' | 'days'>('hours');
   const [authTitle, setAuthTitle] = useState('');
@@ -132,6 +139,16 @@ export function AgentReviewPage() {
   // user usually meant to Extend the existing grant, not mint a twin.
   const [duplicateBoundsCount, setDuplicateBoundsCount] = useState(0);
 
+  /** Start from a duration that came from elsewhere; above `max` it is cut to `max` and the cut is shown. */
+  const applyPrefill = (asked: number, max: number | null) => {
+    const { seconds, cutFrom } = prefillDuration(asked, max);
+    setTtlSeconds(seconds);
+    setTtlCutFrom(cutFrom);
+    const custom = customFieldFor(seconds);
+    setCustomTtl(custom?.text ?? '');
+    if (custom) setCustomTtlUnit(custom.unit);
+  };
+
   useEffect(() => {
     const authStored = sessionStorage.getItem('agentAuth');
     const gateStored = sessionStorage.getItem('agentGate');
@@ -150,10 +167,9 @@ export function AgentReviewPage() {
     setAuthData(auth);
     setGateData(normalizedGate);
 
-    // Set TTL from profile config
-    if (gate.ttlConfig) {
-      setTtlMax(gate.ttlConfig.max ?? 86400);
-    }
+    // The profile's maximum as the wizard read it (the loaded profile's own value wins).
+    const gateMax = ttlMaxOf(null, gate.ttlConfig);
+    setGateTtlMax(gateMax);
 
     // Commitment mode chosen upstream — by a template (template.mode) or by
     // the grant being copied/edited (its deferred-commitment state). Review
@@ -166,28 +182,21 @@ export function AgentReviewPage() {
       setCommitMode('per-action');
     }
 
-    // Duration chosen upstream — the template's ttl or the copied/edited
-    // grant's original lifetime. Clamped to the profile max; reflected in the
-    // custom input when it isn't one of the preset buttons.
-    const maxTtl = gate.ttlConfig?.max ?? 86400;
+    // Duration chosen upstream — the template's ttl, the copied/edited grant's
+    // original lifetime or the AI's proposal. Above the profile max it is cut to
+    // the max and the cut is SHOWN (never silently); reflected in the custom
+    // input when it isn't one of the preset buttons. The profile's own max is
+    // applied again once it loads (applyProfileMax below).
     if (typeof gate.templateTtl === 'number' && gate.templateTtl > 0) {
-      const secs = Math.min(gate.templateTtl, maxTtl);
-      setTtlSeconds(secs);
-      const PRESETS = [3600, 86400, 604800, 2592000, 31536000];
-      if (!PRESETS.includes(secs)) {
-        if (secs % 86400 === 0) {
-          setCustomTtl(String(secs / 86400));
-          setCustomTtlUnit('days');
-        } else {
-          setCustomTtl(String(Math.max(1, Math.round(secs / 3600))));
-          setCustomTtlUnit('hours');
-        }
-      }
+      applyPrefill(gate.templateTtl, gateMax);
     }
 
     spClient.getProfile(auth.profileId)
       .then(p => {
         setProfile(p);
+        // The loaded profile is the authority on its maximum: re-apply a prefilled duration against it.
+        // Only while the person has not chosen a duration themselves: their choice is never overwritten.
+        if (typeof gate.templateTtl === 'number' && gate.templateTtl > 0 && !durationTouched.current) applyPrefill(gate.templateTtl, ttlMaxOf(p, gate.ttlConfig));
 
         // Auto-generate title from profile name + context scope
         if (!authTitle) {
@@ -332,7 +341,7 @@ export function AgentReviewPage() {
   }, [gateData, profile, existingSameProfile]);
 
   // The request the give would send, as one object: prepared here (chain gateways) and given from here, so they cannot differ.
-  const giveRequest = authData && gateData && authData.groupId && authTitle.trim() && ttlSeconds > 0 ? {
+  const giveRequest = authData && gateData && authData.groupId && authTitle.trim() && ttlSeconds > 0 && !exceedsMax(ttlSeconds, ttlMaxOf(profile, gateTtlMax === null ? null : { max: gateTtlMax })) ? {
     team: authData.isPersonal ? 'personal' : authData.groupId,
     profile: authData.profileId,
     limits: gateData.bounds as Record<string, string | number>,
@@ -354,6 +363,8 @@ export function AgentReviewPage() {
 
   const handleCommit = async (password?: CheckSecret) => {
     if (!authData || !gateData || !profile || !user) return;
+    // Never sign a duration the profile does not allow (the Authority Server would refuse it anyway).
+    if (exceedsMax(ttlSeconds, ttlMaxOf(profile, gateTtlMax === null ? null : { max: gateTtlMax }))) return;
     if (!authData.groupId) {
       setError('No active group; cannot create mandate.');
       return;
@@ -427,6 +438,12 @@ export function AgentReviewPage() {
       }
       navigate(`/mandates?highlight=${encodeURIComponent(authorizationId)}`);
     } catch (e) {
+      // The refusal is worded for the AI ("duration_hours …, ask the person"); the person gets the page's own sentence.
+      if (e instanceof MandateSignError && e.code === 'duration_too_long') {
+        const max = ttlMaxOf(profile, gateTtlMax === null ? null : { max: gateTtlMax });
+        setError(max !== null ? DURATION_TEXT.tooLong(durationText(ttlSeconds), durationLabel(max)) : DURATION_TEXT.tooLongUnknown(durationText(ttlSeconds)));
+        return;
+      }
       if (chain && e instanceof MandateSignError) {
         if (e.code === 'approver_identity_unconfirmed' || e.code === 'changed_since_prepare' || e.code === 'prepare_required') setPrepareTick(0);   // look at the plan again
         if (e.code !== 'approver_identity_unconfirmed') setError(giveErrorText({ code: e.code, reason: e.reason, approverNames: (e.approverIds ?? []).map(id => approverNames[approverIds.indexOf(id)] ?? '').filter(Boolean) }));
@@ -518,7 +535,9 @@ export function AgentReviewPage() {
   // The profile's `scopeSchema.atLeastOne`: while the limits allow a listed action,
   // one of the group's fields must be filled — the gateway refuses to sign otherwise.
   const atLeastOneUnmet = profile ? unmetForMandate(profile, gateData.context, gateData.bounds) : [];
-  const ttlExceedsMax = ttlSeconds > ttlMax;
+  // The longest this profile signs; a duration above it is refused on this page, never cut silently.
+  const ttlMax = ttlMaxOf(profile, gateTtlMax === null ? null : { max: gateTtlMax });
+  const ttlExceedsMax = exceedsMax(ttlSeconds, ttlMax);
   const commitStyleImmediate = {
     flex: 1,
     padding: '0.75rem',
@@ -572,7 +591,7 @@ export function AgentReviewPage() {
   const giveSummary = giveSummaryLine({ limits: gateData.bounds as Record<string, string | number>, scope: gateData.context, durationSeconds: ttlSeconds, boundsSchema: profile?.boundsSchema as never, scopeSchema: profile?.scopeSchema as never, hidden: hiddenLimits });
   const overlapWarningText = `This grant's scope overlaps an existing grant on ${overlapProfileName} (scoped to: ${overlapScopes}). The agent may act under either. Per-action limits take the more permissive value, and daily limits add together — two grants of 10/day allow 20/day. Approval is not weakened: if either grant requires review, review still applies. Confirm this is intended before authorizing.`;
 
-  const giveDisabled = submitting || approverBlocked || (chain && (!prepared || !!prepared.blocked)) || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || atLeastOneUnmet.length > 0;
+  const giveDisabled = submitting || approverBlocked || (chain && (!prepared || !!prepared.blocked)) || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || ttlExceedsMax || atLeastOneUnmet.length > 0;
 
   return (
     <>
@@ -664,80 +683,17 @@ export function AgentReviewPage() {
           )}
         </div>
 
-        {/* Duration selector */}
-        <div className="field-editable">
-        <div className="field-label"><span className="pen">✎</span> Duration</div>
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
-          {[
-            { label: '1 hour', seconds: 3600 },
-            { label: '24 hours', seconds: 86400 },
-            { label: '7 days', seconds: 604800 },
-            { label: '30 days', seconds: 2592000 },
-            { label: '1 year', seconds: 31536000 },
-          ].filter(p => p.seconds <= ttlMax).map(preset => (
-            <button
-              key={preset.seconds}
-              onClick={() => { setTtlSeconds(preset.seconds); setCustomTtl(''); }}
-              style={{
-                padding: '0.5rem 0.85rem',
-                border: ttlSeconds === preset.seconds ? '2px solid var(--accent)' : '1px solid var(--border)',
-                borderRadius: '0.375rem',
-                background: ttlSeconds === preset.seconds ? 'var(--accent-subtle)' : 'var(--bg-elevated)',
-                cursor: 'pointer', fontSize: '0.85rem', fontFamily: 'inherit',
-                color: 'var(--text-primary)',
-              }}
-            >
-              {preset.label}
-            </button>
-          ))}
-          <div style={{ display: 'flex', gap: '0.375rem', alignItems: 'center' }}>
-            <input
-              type="number"
-              className="form-input"
-              style={{ width: '5rem', padding: '0.45rem 0.6rem', fontSize: '0.85rem' }}
-              placeholder="Custom"
-              value={customTtl}
-              onChange={e => {
-                setCustomTtl(e.target.value);
-                const num = parseInt(e.target.value, 10);
-                if (num > 0) {
-                  const secs = customTtlUnit === 'days' ? num * 86400 : num * 3600;
-                  setTtlSeconds(Math.min(secs, ttlMax));
-                }
-              }}
-            />
-            <select
-              className="form-input"
-              style={{ padding: '0.45rem 0.5rem', fontSize: '0.85rem' }}
-              value={customTtlUnit}
-              onChange={e => {
-                setCustomTtlUnit(e.target.value as 'hours' | 'days');
-                const num = parseInt(customTtl, 10);
-                if (num > 0) {
-                  const secs = e.target.value === 'days' ? num * 86400 : num * 3600;
-                  setTtlSeconds(Math.min(secs, ttlMax));
-                }
-              }}
-            >
-              <option value="hours">hours</option>
-              <option value="days">days</option>
-            </select>
-          </div>
-          {ttlSeconds <= 0 && (
-            <p className="cta-helper" data-testid="duration-needed" style={{ width: '100%', margin: 0 }}>Choose how long this mandate should last.</p>
-          )}
-          {ttlExceedsMax && (
-            <span className="msg-error" style={{ fontSize: '0.75rem' }}>
-              Maximum: {ttlMax >= 86400 ? `${Math.floor(ttlMax / 86400)} days` : `${Math.floor(ttlMax / 3600)} hours`}
-            </span>
-          )}
-          {chain && ttlSeconds > 0 && !ttlExceedsMax && (
-            <span data-testid="give-end" style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-              {S13.giveUntil(durationText(ttlSeconds), endDateText(Date.now(), ttlSeconds))}
-            </span>
-          )}
-        </div>
-        </div>
+        {/* Duration: never more than the profile's maximum, never cut silently (lib/duration-choice.ts). */}
+        <DurationField
+          seconds={ttlSeconds}
+          max={ttlMax}
+          customText={customTtl}
+          customUnit={customTtlUnit}
+          cutFrom={ttlCutFrom}
+          onPreset={secs => { durationTouched.current = true; setTtlSeconds(secs); setCustomTtl(''); setTtlCutFrom(undefined); }}
+          // What the field says is what is signed: an empty or unreadable field is "not chosen" (Sign stays off).
+          onCustom={(text, unit, secs) => { durationTouched.current = true; setCustomTtl(text); setCustomTtlUnit(unit); setTtlSeconds(secs); setTtlCutFrom(undefined); }}
+        />
 
         <div className="field-editable">
           <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem', cursor: 'pointer' }}>
@@ -931,7 +887,7 @@ export function AgentReviewPage() {
           <div className={phoneGive.s === 'given' ? 'card av3-card av3-given-alone' : 'card av3-card'} data-testid="give-phone-card" style={{ position: 'relative' }}>
             <GivePhoneFooter
               view={phoneGive.s === 'refused' ? { s: 'refused', message: phoneGive.message } : { s: phoneGive.s }}
-              disabled={!giveRequest || !prepared || approverBlocked || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || atLeastOneUnmet.length > 0}
+              disabled={!giveRequest || !prepared || approverBlocked || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || ttlExceedsMax || atLeastOneUnmet.length > 0}
               onGive={() => { void handleGiveOnPhone(); }}
               onStop={handleStopPhone}
               onClose={() => {
@@ -955,7 +911,7 @@ export function AgentReviewPage() {
           <div className="card av3-card" style={{ position: 'relative' }}>
             <GivePasswordFooter
               view={touchView}
-              disabled={submitting || approverBlocked || !prepared || !!prepared.blocked || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || atLeastOneUnmet.length > 0}
+              disabled={submitting || approverBlocked || !prepared || !!prepared.blocked || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || ttlExceedsMax || atLeastOneUnmet.length > 0}
               // A refusal (a wrong password too) shows in the page's error line above, and the footer stays at its offer.
               onGive={pw => { void handleCommit(pw); }}
               onBack={() => navigate('/mandates/new/intent')}
@@ -967,7 +923,7 @@ export function AgentReviewPage() {
           <div className="card av3-card" style={{ position: 'relative' }}>
             <GiveTouchFooter
               view={touchView}
-              disabled={submitting || approverBlocked || !prepared || !!prepared.blocked || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || atLeastOneUnmet.length > 0}
+              disabled={submitting || approverBlocked || !prepared || !!prepared.blocked || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || ttlExceedsMax || atLeastOneUnmet.length > 0}
               onGive={() => { void handleCommit(); }}
               onBack={() => navigate('/mandates/new/intent')}
               onClose={() => {}}

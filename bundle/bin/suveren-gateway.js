@@ -12,6 +12,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createConnection } from 'node:net';
+import { secureDataDir, DataDirRefused } from '../lib/data-dir-secure.mjs';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, unlinkSync, statSync, renameSync } from 'node:fs';
 import { homedir, platform, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -27,10 +28,13 @@ import { createInterface } from 'node:readline/promises';
 import { readPairing as readAsPairing, recordTlsPin, formatFingerprint, normalizeFingerprint } from '../lib/as-pairing.mjs';
 import { unsupportedNodeReason } from '../lib/node-version.mjs';
 import { readPolicy, isPolicyLocked, judgePolicyFileByAccessList, PolicyUnreadableError, policyUnreadableLine } from '../lib/policy.mjs';
-import { claimFragment, openerFragment } from '../lib/claim-fragment.mjs';
+import { claimFragment, openerFragment, touchOpenerFragment } from '../lib/claim-fragment.mjs';
+import { handoffUrl } from '../lib/handoff.mjs';
+import { OPENER_TTL_MS } from '../lib/first-start-opener.mjs';
 import { openLogForAppend } from '../lib/log-file.mjs';
 import { keepSettingsAfterMove, SETTINGS_FILE } from '../lib/reset-pending.mjs';
 import { resolveInstallSettings, describeSource, installSettingsLocation, validatePort, validateDataDir, writeInstallSettings } from '../lib/install-settings.mjs';
+import { checkDataDir, isDataFileFormatError } from '../lib/data-format.mjs';
 
 // Before any command: on an unsupported Node the connectors cannot run (see
 // lib/node-version.mjs), so refuse with the reason instead of starting.
@@ -64,6 +68,9 @@ try {
   if (err instanceof PolicyUnreadableError) {
     // IT's file: the person cannot change it, so no `config set` advice.
     console.error(policyUnreadableLine(err));
+  } else if (isDataFileFormatError(err)) {
+    // Saved by a newer gateway: `config set` is refused for it too, so no `config set` advice.
+    console.error(err.message);
   } else {
     console.error(err instanceof Error ? err.message : String(err));
     console.error('Fix it with `suveren-gateway config set …` — see `suveren-gateway config help`.');
@@ -208,6 +215,13 @@ function commitConfirmedFingerprint(dataDir, asUrl, hex) {
 
 async function start(args) {
   const detach = args.includes('--detach') || args.includes('-d');
+  // A data file saved by a newer gateway: refuse before this command writes anything into the folder (flags into config.json,
+  // the kept Authority Server, the pid and the log). server.js checks again (V10, lib/data-format.mjs).
+  const refused = checkDataDir(DATA_DIR, [join(process.env.SUVEREN_INTEGRATIONS_DIR ?? join(DATA_DIR, 'integrations'), 'current-tree.json')]);
+  if (refused.length > 0) {
+    for (const r of refused) console.error(r.message);
+    process.exit(1);
+  }
 
   // --as-url / --ca-file: VALIDATE now (fail fast on bad input regardless of
   // whether a start would even be possible), but do not SAVE yet — see below,
@@ -288,7 +302,17 @@ async function start(args) {
   // check above passes, we spawn, the child dies instantly with EADDRINUSE,
   // and its error goes only to the log. The user gets "started (pid N)" for a
   // process that is already dead. Ask the port, not just the file.
-  if (await isPortListening(SUVEREN_PORT)) {
+  const pageTakenOn = await portTakenOn(SUVEREN_PORT);
+  if (pageTakenOn === '::1') {
+    // Only the IPv6 side: not an earlier gateway (that holds both), so say what it means.
+    console.error(`Port ${SUVEREN_PORT} is already in use on [::1], this computer's IPv6 address for itself.`);
+    console.error(``);
+    console.error(`Browsers open localhost there first, so that program would get the gateway's page. The gateway does not start beside it.`);
+    console.error(``);
+    console.error(`  Find and stop the program, or use another port:   suveren-gateway config set port 3410`);
+    process.exit(1);
+  }
+  if (pageTakenOn) {
     console.error(`Port ${SUVEREN_PORT} is already in use.`);
     console.error(``);
     if (serviceRunning()) {
@@ -313,8 +337,9 @@ async function start(args) {
   // The MCP port too: before this check, a taken MCP port let the gateway
   // "start", then its MCP server died on EADDRINUSE and took the rest down
   // with it — reported only in the log.
-  if (await isPortListening(MCP_PORT)) {
-    console.error(`Port ${MCP_PORT} (for AI assistants, MCP) is already in use.`);
+  const mcpTakenOn = await portTakenOn(MCP_PORT);
+  if (mcpTakenOn) {
+    console.error(`Port ${MCP_PORT} (for AI assistants, MCP) is already in use${mcpTakenOn === '::1' ? ' on [::1], this computer\'s IPv6 address for itself' : ''}.`);
     console.error(``);
     console.error(`  Use another port:   suveren-gateway config set mcp-port 3440`);
     process.exit(1);
@@ -372,7 +397,15 @@ async function start(args) {
   }
 
   if (detach) {
-    const out = openLogForAppend(DATA_DIR); // owner-only (0600)
+    let out;
+    try {
+      out = openLogForAppend(DATA_DIR); // owner-only (0600), never through a link
+    } catch (err) {
+      console.error(err?.code === 'ELOOP'
+        ? `${LOG_FILE} is a link. The gateway writes its log only to a file of its own there: remove the link and start again.`
+        : `Cannot open the log ${LOG_FILE}: ${err?.message ?? err}`);
+      process.exit(1);
+    }
     const child = spawn(process.execPath, [SERVER_ENTRY], {
       detached: true,
       stdio: ['ignore', out, out],
@@ -438,16 +471,38 @@ function startTestServerNote() {
 }
 
 async function stop() {
-  const pid = readPid();
+  let pid = readPid();
+  // A PID file left from before a reboot names no running process. Ignore it
+  // here, so a gateway the login service started since is still found below.
+  const stalePid = pid && !isPidAlive(pid) ? pid : null;
+  if (stalePid) { safeUnlink(PID_FILE); pid = null; }
   // A service-managed gateway writes no PID file. Reporting "not running" while
   // it serves requests is the most misleading thing this CLI can say, and it is
   // what sent an upgrade into a port conflict it could not explain.
+  // Autostart was removed while the gateway it started kept serving (by
+  // design: `service uninstall` never stops it). Nothing will restart it now,
+  // so `stop` is the only way left to end it, and the one the uninstall
+  // message points to. Without this, Linux and macOS answered "To stop it for
+  // good: suveren-gateway service uninstall" (already done, so a loop), and
+  // Windows answered "not running (no PID file)" while it served.
+  if (!pid && uninstalledServiceInstanceRunning()) {
+    if (!await stopUninstalledServiceInstance()) {
+      console.error('suveren-gateway is still running after 30 s.');
+      process.exit(1);
+    }
+    console.log('suveren-gateway stopped (it was started by autostart, which is already off).');
+    return;
+  }
   if (!pid && serviceRunning()) {
     console.error('suveren-gateway is running under the login service, which this command does not manage.');
     console.error('');
     console.error('  To pick up an update:   suveren-gateway restart');
     console.error('  To stop it for good:    suveren-gateway service uninstall');
     process.exit(1);
+  }
+  if (!pid && stalePid) {
+    console.error(`Stale PID file (process ${stalePid} not running) — cleaning up.`);
+    process.exit(0);
   }
   if (!pid) {
     console.error('suveren-gateway is not running (no PID file).');
@@ -522,7 +577,7 @@ async function status() {
     // nothing writes one. Ask the port before declaring it dead — otherwise
     // status contradicts a gateway that is plainly serving requests.
     try {
-      const res = await fetch(`http://localhost:${SUVEREN_PORT}/health`, {
+      const res = await fetch(`http://127.0.0.1:${SUVEREN_PORT}/health`, {
         signal: AbortSignal.timeout(3000),
       });
       if (res.ok) {
@@ -547,7 +602,7 @@ async function status() {
   }
   // Probe the health endpoint to confirm it's actually serving.
   try {
-    const res = await fetch(`http://localhost:${SUVEREN_PORT}/health`, {
+    const res = await fetch(`http://127.0.0.1:${SUVEREN_PORT}/health`, {
       signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -577,6 +632,19 @@ async function restart() {
   // The service manager owns the process when autostart is installed, and it
   // leaves no PID file — so this must be asked FIRST or the checks below all
   // conclude, wrongly, that nothing is running.
+  // Started by an autostart that has since been removed: the service manager
+  // can no longer restart it (Linux: the unit is gone; Windows: the task is
+  // gone), so end it and start it the manual way.
+  const pid = readPid();
+  if (pid && !isPidAlive(pid)) safeUnlink(PID_FILE); // left from before a reboot
+  if (!(pid && isPidAlive(pid)) && uninstalledServiceInstanceRunning()) {
+    if (!await stopUninstalledServiceInstance()) {
+      console.error('suveren-gateway is still running after 30 s.');
+      process.exit(1);
+    }
+    await start(['--detach']);
+    return;
+  }
   if (serviceRestart()) {
     console.log('suveren-gateway: restarted via the login service.');
     const inUse = asInUseNow();
@@ -822,7 +890,7 @@ async function setInstallSetting(key, value) {
     const port = clearing ? 3430 : next;
     console.log(``);
     console.log(`  AI assistants connect to the new address from the next start:`);
-    console.log(`    http://localhost:${port}/mcp   (SSE: http://localhost:${port}/sse)`);
+    console.log(`    http://127.0.0.1:${port}/mcp   (SSE: http://127.0.0.1:${port}/sse)`);
     console.log(`  Update the MCP settings of every assistant you connected before.`);
   }
 
@@ -1047,7 +1115,7 @@ async function printSimulationStatus() {
   const saved = resolveSimulation(DATA_DIR);
   console.log(`Saved:   ${saved ? 'on' : 'off'}${policySuffix('simulation')}`);
   try {
-    const res = await fetch(`http://localhost:${SUVEREN_PORT}/health`, { signal: AbortSignal.timeout(3000) });
+    const res = await fetch(`http://127.0.0.1:${SUVEREN_PORT}/health`, { signal: AbortSignal.timeout(3000) });
     if (res.ok) {
       const body = await res.json();
       const running = body.simulation === true;
@@ -1171,10 +1239,105 @@ function serviceRunning() {
     // English on every locale.
     const p = runQuiet('powershell', ['-NoProfile', '-NonInteractive', '-Command',
       `(Get-ScheduledTask -TaskName '${WIN_TASK_NAME}' -ErrorAction Stop).State`]);
-    return p.status === 0 && /^Running/m.test((p.stdout || '').trim());
+    if (p.status === 0 && /^Running/m.test((p.stdout || '').trim())) return true;
+    // Installed again while the instance of the earlier task still runs: the
+    // new task is "Ready", the gateway it will replace is serving.
+    return p.status === 0 && windowsAutostartPids().length > 0;
   }
   const p = runQuiet('systemctl', ['--user', 'is-active', SYSTEMD_UNIT]);
   return (p.stdout || '').trim() === 'active';
+}
+
+/**
+ * Is autostart registered (the definition file, or on Windows the task)?
+ * `serviceRunning` alone cannot tell: a launchd job and a systemd unit stay
+ * loaded and running after their file is removed, and on Windows the process
+ * outlives its task.
+ */
+function serviceInstalled() {
+  if (platform() === 'win32') return runQuiet('schtasks', ['/Query', '/TN', WIN_TASK_NAME]).status === 0;
+  return serviceDefinitionText() != null;
+}
+
+/** node.exe processes of THIS installation that a logon task started (`--autostart`). Windows only. */
+function windowsAutostartPids() {
+  const like = SERVER_ENTRY.replace(/'/g, "''").replace(/([\[\]*?])/g, '`$1');
+  const p = runQuiet('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+    `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | ` +
+    `Where-Object { $_.CommandLine -like '*${like}*--autostart*' } | ` +
+    `ForEach-Object { $_.ProcessId }`]);
+  if (p.status !== 0) return [];
+  return (p.stdout || '').split(/\s+/).filter((x) => /^\d+$/.test(x)).map(Number);
+}
+
+/**
+ * The processes the login service runs for this user right now: the unit's
+ * MainPID (systemd), the job's pid (launchd), the `--autostart` node.exe
+ * processes of this installation (Windows). Empty when none runs.
+ */
+function serviceInstancePids() {
+  const os = platform();
+  if (os === 'win32') return windowsAutostartPids();
+  if (os === 'darwin') {
+    const p = runQuiet('launchctl', ['print', `gui/${process.getuid()}/${LAUNCH_AGENT_LABEL}`]);
+    const m = p.status === 0 ? /^\s*pid = (\d+)/m.exec(p.stdout || '') : null;
+    return m ? [Number(m[1])] : [];
+  }
+  const p = runQuiet('systemctl', ['--user', 'show', '-p', 'MainPID', '--value', SYSTEMD_UNIT]);
+  const pid = Number((p.stdout || '').trim());
+  return Number.isInteger(pid) && pid > 0 ? [pid] : [];
+}
+
+/**
+ * Written by `service uninstall` in THIS installation's data folder: the
+ * processes autostart was running when it was removed. Only those count as
+ * "left running by our uninstall" — not a gateway of another data folder that
+ * uses the same unit or task name, and not a later instance.
+ */
+const AUTOSTART_REMOVED_FILE = join(DATA_DIR, 'autostart-removed.json');
+
+function recordUninstalledInstance(pids) {
+  if (pids.length) writeFileSync(AUTOSTART_REMOVED_FILE, JSON.stringify({ pids }) + '\n', { encoding: 'utf8', mode: 0o600 });
+  else safeUnlink(AUTOSTART_REMOVED_FILE);
+}
+
+/** The pids recorded at uninstall that the service manager still runs; empty when none. */
+function uninstalledInstancePids() {
+  if (serviceInstalled()) return [];
+  let recorded = [];
+  try { recorded = JSON.parse(readFileSync(AUTOSTART_REMOVED_FILE, 'utf8')).pids ?? []; } catch { return []; }
+  return serviceInstancePids().filter((pid) => recorded.includes(pid));
+}
+
+/** A gateway the login service started is still running, but this installation's autostart has been removed since. */
+function uninstalledServiceInstanceRunning() {
+  return uninstalledInstancePids().length > 0;
+}
+
+/**
+ * End that instance, the whole process tree, and wait until both its ports
+ * are free. False when it still listens after 30 s.
+ */
+async function stopUninstalledServiceInstance() {
+  const os = platform();
+  if (os === 'darwin') {
+    // The plist is gone and the job disabled; bootout unloads it and ends the gateway.
+    runQuiet('launchctl', ['bootout', `gui/${process.getuid()}/${LAUNCH_AGENT_LABEL}`]);
+  } else if (os === 'win32') {
+    // Tree kill, for the reason given in serviceRestart; only the recorded processes.
+    for (const pid of uninstalledInstancePids()) runQuiet('taskkill', ['/PID', String(pid), '/T', '/F']);
+  } else {
+    runQuiet('systemctl', ['--user', 'stop', SYSTEMD_UNIT]);
+  }
+  // Both ports: the MCP server shuts down after the page's server, and a
+  // `restart` that starts again before it has let go of its port is refused
+  // ("Port … (for AI assistants, MCP) is already in use", seen in CI).
+  // The exit codes above are not trusted; the ports are the answer.
+  const listening = async () => await isPortListening(SUVEREN_PORT) || await isPortListening(MCP_PORT);
+  for (let i = 0; i < 300 && await listening(); i++) await sleep(100);
+  if (await listening()) return false;
+  safeUnlink(AUTOSTART_REMOVED_FILE);
+  return true;
 }
 
 /**
@@ -1186,7 +1349,7 @@ function serviceRunning() {
  * code until it is replaced.
  */
 function serviceRestart() {
-  if (!serviceRunning()) return false;
+  if (!serviceRunning() || !serviceInstalled()) return false;
   const os = platform();
   if (os === 'darwin') {
     runQuiet('launchctl', ['kickstart', '-k', `gui/${process.getuid()}/${LAUNCH_AGENT_LABEL}`]);
@@ -1252,6 +1415,7 @@ function macLauncherPath() {
 
 async function serviceInstallMac() {
   ensureDataDir();
+  safeUnlink(AUTOSTART_REMOVED_FILE);
   const plistPath = launchAgentPath();
   mkdirSync(dirname(plistPath), { recursive: true });
 
@@ -1327,6 +1491,7 @@ async function serviceUninstallMac() {
   // there is nothing left to start it again. Removing the plist is enough to
   // stop it coming back at login; `disable` stops launchd resurrecting it via
   // KeepAlive in the meantime. The instance you have keeps serving.
+  recordUninstalledInstance(serviceInstancePids());
   runQuiet('launchctl', ['disable', `gui/${uid}/${LAUNCH_AGENT_LABEL}`]);
   if (existsSync(plistPath)) safeUnlink(plistPath);
   if (existsSync(macLauncherPath())) safeUnlink(macLauncherPath());
@@ -1380,6 +1545,7 @@ function windowsUserId() {
 
 async function serviceInstallWindows() {
   ensureDataDir();
+  safeUnlink(AUTOSTART_REMOVED_FILE);
 
   // Deliberately does NOT stop the running gateway — see the macOS note.
   // Registering is enough; Task Scheduler starts it at the next logon.
@@ -1432,6 +1598,7 @@ async function serviceInstallWindows() {
 }
 
 async function serviceUninstallWindows() {
+  recordUninstalledInstance(windowsAutostartPids());
   const r = runQuiet('schtasks', ['/Delete', '/TN', WIN_TASK_NAME, '/F']);
   if (r.status !== 0 && !/cannot find/i.test(r.stderr + r.stdout)) {
     console.error('Could not remove the scheduled task.');
@@ -1472,6 +1639,7 @@ function hasSystemd() {
 
 async function serviceInstallLinux() {
   ensureDataDir();
+  safeUnlink(AUTOSTART_REMOVED_FILE);
 
   if (!hasSystemd()) {
     console.error('systemd --user is not available on this system.');
@@ -1482,14 +1650,21 @@ async function serviceInstallLinux() {
   // Deliberately does NOT stop the running gateway — see the macOS note.
   const unitPath = systemdUnitPath();
   mkdirSync(dirname(unitPath), { recursive: true });
-  writeFileSync(unitPath, buildSystemdUnit({
-    nodePath: process.execPath,
-    serverEntry: SERVER_ENTRY,
-    logFile: LOG_FILE,
-    dataDir: process.env.SUVEREN_DATA_DIR ?? '',
-    // See the macOS note: a systemd user unit inherits no usable PATH either.
-    path: process.env.PATH ?? '',
-  }), { encoding: 'utf8', mode: 0o644 });
+  let unit;
+  try {
+    unit = buildSystemdUnit({
+      nodePath: process.execPath,
+      serverEntry: SERVER_ENTRY,
+      logFile: LOG_FILE,
+      dataDir: process.env.SUVEREN_DATA_DIR ?? '',
+      // See the macOS note: a systemd user unit inherits no usable PATH either.
+      path: process.env.PATH ?? '',
+    });
+  } catch (err) {
+    console.error(`Autostart was not set up. ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+  writeFileSync(unitPath, unit, { encoding: 'utf8', mode: 0o644 });
 
   runQuiet('systemctl', ['--user', 'daemon-reload']);
   // `enable` WITHOUT --now: registered for the next login, running instance
@@ -1522,6 +1697,7 @@ async function serviceUninstallLinux() {
   // `disable` WITHOUT --now: stop it starting at login, but leave the running
   // instance alone. --now would stop it, and from the UI that kills the page
   // making the request with nothing left to restart it.
+  recordUninstalledInstance(serviceInstancePids());
   runQuiet('systemctl', ['--user', 'disable', SYSTEMD_UNIT]);
   if (existsSync(unitPath)) safeUnlink(unitPath);
   runQuiet('systemctl', ['--user', 'daemon-reload']);
@@ -1559,16 +1735,26 @@ function serviceImplFor(os) {
   }
 }
 
-/** Is something accepting TCP connections on this port? */
-function isPortListening(port, timeoutMs = 1_000) {
+/** Is something accepting TCP connections on this port (on `host`, the IPv4 loopback address unless named)? */
+function isPortListening(port, timeoutMs = 1_000, host = '127.0.0.1') {
   return new Promise(resolve => {
-    const socket = createConnection({ host: '127.0.0.1', port: Number(port) });
+    const socket = createConnection({ host, port: Number(port) });
     const done = (result) => { socket.destroy(); resolve(result); };
     socket.setTimeout(timeoutMs);
     socket.once('connect', () => done(true));
     socket.once('timeout', () => done(false));
     socket.once('error', () => done(false));
   });
+}
+
+/**
+ * Which loopback address of this port does something already answer on: '127.0.0.1', '::1', or null. Both count
+ * (A7-1): browsers open `localhost` on [::1] first, so a program there would get the gateway's page.
+ */
+async function portTakenOn(port) {
+  if (await isPortListening(port)) return '127.0.0.1';
+  if (await isPortListening(port, 1_000, '::1')) return '::1';
+  return null;
 }
 
 /** Poll until the port accepts connections, or give up. */
@@ -1641,8 +1827,16 @@ enable lingering once:  loginctl enable-linger $USER
 
 // ─── Helpers ────────────────────────────────────────────────────────────
 
+/** The data folder exists and is the person's alone (lib/data-dir-secure.mjs, A7-2/A7-6); refused: stop here. */
 function ensureDataDir() {
-  if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
+  try {
+    const changed = secureDataDir(DATA_DIR);
+    if (changed) console.log(changed);
+  } catch (err) {
+    if (!(err instanceof DataDirRefused)) throw err;
+    console.error(err.message);
+    process.exit(1);
+  }
 }
 
 function readPid() {
@@ -1776,9 +1970,27 @@ async function openUi() {
   await waitForGateway();
   const base = `http://localhost:${SUVEREN_PORT}`;
   // The browser gets a single-use opener (#open=), never the setup code: this address goes on another program's command line.
-  const url = base + openerFragment(DATA_DIR);
+  // A gateway that is set up: an opener for one touch in this browser, so Touch ID works also where the password was never
+  // typed (after the update to 0.59, after 30 days away). Only this OS user can make one (lib/first-start-opener.mjs).
   const os = platform();
+  // Linux has no touch unlock: only the first-start opener, as before.
+  const fragment = openerFragment(DATA_DIR) || (os === 'linux' ? '' : touchOpenerFragment(DATA_DIR));
+  // Never the opener itself on a command line: every user of the computer can read the arguments of another user's
+  // processes (`ps` on macOS, /proc on Linux) and would use the opener first.
+  // macOS: the default browser gets the address through AppleScript on stdin (`open location`), nothing on argv.
+  // Windows: a hand-off page in the owner-only data folder carries it; only the page's path is passed on (lib/handoff.mjs).
+  // Linux: as before (snap and Flatpak browsers cannot read a hidden folder; the first-start opener is short-lived).
   let child;
+  if (os === 'darwin' && fragment) {
+    child = spawn('osascript', ['-'], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+    child.stdin.on('error', () => {});
+    child.stdin.end(`open location ${JSON.stringify(base + '/' + fragment)}\n`);
+    child.on('error', () => { console.log(`Open ${base} in your browser.`); });
+    child.unref();
+    console.log(`Opening ${base}`);
+    return;
+  }
+  const url = !fragment ? base : os === 'win32' ? (handoffUrl(DATA_DIR, base + '/' + fragment, OPENER_TTL_MS) || base) : base + fragment;
   if (os === 'win32') {
     // `start ""` — the empty title is required before a quoted target.
     // Verbatim, or Node escapes those quotes into something cmd misreads.
@@ -1879,6 +2091,13 @@ async function resetData(args) {
   const pid = readPid();
   if (pid && isPidAlive(pid)) {
     console.error(`The gateway is running (pid ${pid}). Stop it first: suveren-gateway stop`);
+    process.exit(1);
+  }
+  // A gateway the login service started leaves no PID file: ask the port too, as `start` does (A7-5). Moving the folder
+  // under a running gateway would leave its vault key, mandates and connectors live while this says they are gone.
+  if (await isPortListening(SUVEREN_PORT)) {
+    console.error(`A gateway is running on port ${SUVEREN_PORT}${serviceRunning() ? ' (started by the login service)' : ''}. Stop it first, then reset.`);
+    console.error(serviceRunning() ? '  Remove autostart for now:   suveren-gateway service uninstall' : '  Stop it:   suveren-gateway stop');
     process.exit(1);
   }
   if (!existsSync(DATA_DIR)) { console.log(`Nothing to reset: ${DATA_DIR} does not exist.`); return; }

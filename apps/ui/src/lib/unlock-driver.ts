@@ -9,6 +9,7 @@
 import { Driver } from './driver';
 import type { DeviceClient } from './device-client';
 import { afterUnlock } from './access';
+import { hasOpener, takeOpener } from './start-claim';
 import { T, textForCode, isSilentCode } from './device-texts';
 import { setHelperPlatform } from '@suveren/approval-card/lib/platform-words';
 
@@ -43,6 +44,8 @@ export interface UnlockDeps {
 }
 
 export class UnlockDriver extends Driver<UnlockState> {
+  /** The gateway's `touchHere`: false where this browser never signed in here with the password (an older gateway: unknown). */
+  private touchHere: boolean | undefined;
   constructor(private readonly d: UnlockDeps, notice?: string) {
     super({ phase: 'form', busy: false, touchBusy: false, touchAvailable: false, passwordOnly: false, ready: false, ...(notice ? { notice } : {}) });
   }
@@ -57,7 +60,11 @@ export class UnlockDriver extends Driver<UnlockState> {
     const lockedThisRun = v.ok && v.data?.vaultUnlocked === false && v.data.lockedThisRun === true;
     // The gateway's own OS names the button ("Unlock with Touch ID" or "with Windows Hello"), never the browser's user agent.
     if (r.ok) setHelperPlatform((r.data as { platform?: unknown }).platform);
-    this.set({ ...this.state, ready: true, touchAvailable: r.ok && r.data.unlockEnabled === true && r.data.touchHere !== false, ...(pageOnly ? { notice: T.pageNeedsUnlock } : {}), ...(lockedThisRun ? { lockedThisRun } : {}) });
+    this.touchHere = r.ok ? r.data.touchHere : undefined;
+    // A browser not known here may still ask for ONE touch with the single-use opener `suveren-gateway open` or the
+    // "unlock me" notification put in the address: after the update to 0.59 no browser is known, and a person who only
+    // ever used Touch ID must not be locked out of their own page.
+    this.set({ ...this.state, ready: true, touchAvailable: r.ok && r.data.unlockEnabled === true && (r.data.touchHere !== false || hasOpener()), ...(pageOnly ? { notice: T.pageNeedsUnlock } : {}), ...(lockedThisRun ? { lockedThisRun } : {}) });
   }
 
   async withPassword(password: string): Promise<void> {
@@ -76,7 +83,11 @@ export class UnlockDriver extends Driver<UnlockState> {
   async withTouch(): Promise<void> {
     if (this.state.touchBusy || this.state.busy) return;
     this.set({ ...this.state, touchBusy: true, error: undefined });
-    const r = await this.d.client.unlockPlatform();
+    // The opener only where the browser is not known (it is used up by the gateway, whether or not the touch happens).
+    const opener = this.touchHere === false ? takeOpener() ?? undefined : undefined;
+    let r = await this.d.client.unlockPlatform(opener);
+    // Forgotten here since the screen was drawn (the password changed elsewhere, 30 days passed): the opener, once.
+    if (!r.ok && r.code === 'touch_not_here' && !opener && hasOpener()) r = await this.d.client.unlockPlatform(takeOpener() ?? undefined);
     if (!r.ok) {
       // Not a browser that signed in here with the password (finding 1b): no prompt was shown; the password is the way in.
       if (r.code === 'touch_not_here') { this.set({ ...this.state, touchBusy: false, touchAvailable: false }); return; }

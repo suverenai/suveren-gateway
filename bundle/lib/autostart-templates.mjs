@@ -110,13 +110,27 @@ export function shellQuote(value) {
  * Environment values are quoted because systemd splits unquoted values on
  * whitespace — a data directory with a space would otherwise be truncated.
  */
+/**
+ * One value for a unit line (security review A7-9): a newline would start a line of its own (an extra ExecStartPre=), a
+ * quote or backslash would end or change the quoting, and systemd expands `%` specifiers. Such a value is refused; every
+ * `%` is doubled so it stays a literal.
+ */
+function unitValue(name, value) {
+  const v = String(value);
+  if (/[\n\r"\\]/.test(v)) throw new Error(`${name} contains a newline, a quote or a backslash, which a systemd unit cannot hold safely: ${JSON.stringify(v)}`);
+  return v.replace(/%/g, '%%');
+}
+
 export function buildSystemdUnit({ nodePath, serverEntry, logFile, dataDir, path }) {
   // Same problem as launchd: a systemd user unit does not inherit the shell's
   // PATH, so npx and the integration shims go missing and every integration
   // fails to start.
   const envLines = [];
-  if (dataDir) envLines.push(`Environment="SUVEREN_DATA_DIR=${dataDir}"`);
-  if (path) envLines.push(`Environment="PATH=${path}"`);
+  if (dataDir) envLines.push(`Environment="SUVEREN_DATA_DIR=${unitValue('The data folder', dataDir)}"`);
+  if (path) envLines.push(`Environment="PATH=${unitValue('PATH', path)}"`);
+  // Quoted, so a space in the Node.js or package path does not split the command.
+  const exec = `"${unitValue('The Node.js path', nodePath)}" "${unitValue('The gateway path', serverEntry)}" --autostart`;
+  const log = unitValue('The log path', logFile);
   const envLine = envLines.length ? envLines.join('\n') + '\n' : '';
   return `[Unit]
 Description=Suveren gateway (Human Agency Protocol)
@@ -125,13 +139,13 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=${nodePath} ${serverEntry} --autostart
+ExecStart=${exec}
 ${envLine}Restart=always
 RestartSec=5
 # The gateway boots LOCKED. Nothing in this unit can unlock the vault, so a
 # restart brings the process back but never the credentials.
-StandardOutput=append:${logFile}
-StandardError=append:${logFile}
+StandardOutput=append:${log}
+StandardError=append:${log}
 
 [Install]
 WantedBy=default.target

@@ -7,6 +7,8 @@
  * Lives next to the bundled `dist/` produced by bundle/build.ts.
  */
 
+// First, before any other module: SIGUSR1 must not open this process's debugger (lib/no-debug-signal.mjs).
+import './lib/no-debug-signal.mjs';
 import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +24,9 @@ import { applyPendingReset } from './lib/reset-pending.mjs';
 import { resolveInstallSettings } from './lib/install-settings.mjs';
 import { childEnv } from './lib/child-env.mjs';
 import { tightenLogFile } from './lib/log-file.mjs';
+import { childNodeFlags } from './lib/child-node-flags.mjs';
+import { checkDataDir, isDataFileFormatError } from './lib/data-format.mjs';
+import { secureDataDir, DataDirRefused } from './lib/data-dir-secure.mjs';
 
 // Docker and the login service start this file directly, not through the CLI,
 // so it checks the Node version too (see lib/node-version.mjs).
@@ -81,6 +86,9 @@ try {
   if (err instanceof PolicyUnreadableError) {
     // IT's file: the person cannot change it, so no `config set` advice.
     console.error(`[suveren-gateway] ${policyUnreadableLine(err)}`);
+  } else if (isDataFileFormatError(err)) {
+    // Saved by a newer gateway: `config set` would not help, the line says what does.
+    console.error(`[suveren-gateway] ${err.message}`);
   } else {
     console.error(`[suveren-gateway] ${err instanceof Error ? err.message : String(err)}`);
     console.error('[suveren-gateway] Fix it with `suveren-gateway config set …` (see `suveren-gateway config help`).');
@@ -88,6 +96,28 @@ try {
   process.exit(1);
 }
 const DATA_DIR = INSTALL.dataDir;
+
+// The data folder is the person's alone (lib/data-dir-secure.mjs, A7-2/A7-6): owner-only, never another user's or one
+// others can write to. This is the login-service path too, which never runs the CLI's check. First: nothing below
+// reads a file in a folder another user owns or every user can write to (a planted file there could hang the start).
+try {
+  const changed = secureDataDir(DATA_DIR);
+  if (changed) console.error(`[suveren-gateway] ${changed}`);
+} catch (err) {
+  if (!(err instanceof DataDirRefused)) throw err;
+  console.error(`[suveren-gateway] ${err.message}`);
+  process.exit(1);
+}
+// A data file saved by a newer gateway (or in a format this one does not know) stops the start here, before anything
+// below opens, moves or writes a file in the data folder (the reset, the log, config.json): nothing is read as empty,
+// overwritten or set aside (V10, lib/data-format.mjs). The control plane and the MCP server check again when started alone.
+{
+  const refused = checkDataDir(DATA_DIR, [join(process.env.SUVEREN_INTEGRATIONS_DIR ?? join(DATA_DIR, 'integrations'), 'current-tree.json')]);
+  if (refused.length > 0) {
+    for (const r of refused) console.error(`[suveren-gateway] ${r.message}`);
+    process.exit(1);
+  }
+}
 
 // Wherever IT has set a policy, the gateway does not start with NODE_OPTIONS set. Node applied it to this process
 // before any gateway code ran, so `--use-openssl-ca` with SSL_CERT_FILE, `--use-system-ca` or `--require` would
@@ -103,8 +133,10 @@ if (IT_POLICY_SET && (process.env.NODE_OPTIONS ?? '').trim() !== '') {
 // Where connectors, profiles and guides are read from, and whether an unshipped connector may run. Under IT policy the
 // environment does not decide these: the children never receive them (removed here) and the folders below are this
 // install's own. Without IT policy they stay the person's (development, tests, Docker). SUVEREN_INTEGRATIONS_DIR (the
-// writable install target, not a source) is not in the list: it only says where connector programs are installed, and what
-// runs from there is still compared with the shipped manifests and lock at every start.
+// writable install target, not a source) is not in the list: it only says where connector programs are installed. What
+// runs from there is compared at every start with npm's record of the installed tree against the shipped lock, not with
+// the files themselves (and with SUVEREN_OFFLINE=1 only the version is compared). Other variables that stay the person's
+// under a policy are listed in docs/managed-settings.md (security review A7-4).
 const POLICY_IGNORED_SOURCE_ENV = {
   SUVEREN_MANIFESTS_DIR: undefined,
   SUVEREN_PROFILES_DIR: undefined,
@@ -219,7 +251,7 @@ if (caReexecNeeded) {
 
   const child = spawn(
     process.execPath,
-    [THIS_FILE, ...process.argv.slice(2)],
+    [...childNodeFlags(), THIS_FILE, ...process.argv.slice(2)],
     { env: childEnv(process.env, { ...POLICY_REMOVED_ENV, NODE_EXTRA_CA_CERTS: effectiveCaFile, SUVEREN_CA_REEXEC_DONE: '1' }), stdio: 'inherit', windowsHide: true },
   );
   child.on('exit', (code, signal) => {
@@ -355,7 +387,8 @@ const INTERNAL_SECRET = process.env.SUVEREN_INTERNAL_SECRET || randomHex(32);
 function spawnWithSecret(script) {
   const child = spawn(
     process.execPath,
-    [script],
+    // No debugger on SIGUSR1: the control plane holds the unlocked vault, the MCP server every connector login.
+    [...childNodeFlags(), script],
     // windowsHide: on Windows 11 ARM (x64 emulation) these children otherwise got
     // their own visible console windows even under a hidden parent — seen in CI
     // and in a real ARM VM. No effect on macOS/Linux; output still goes to stdio.

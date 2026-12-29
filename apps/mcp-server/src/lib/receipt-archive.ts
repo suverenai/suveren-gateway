@@ -28,6 +28,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
 import { writeFileAtomic } from './atomic-write.js';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
@@ -227,6 +228,16 @@ export class ReceiptArchive {
     this.loadPlaintext();
   }
 
+  /** Set when the sealed file is in a format this gateway does not know (V10): every write is refused from then on. */
+  private refused: Error | null = null;
+
+  private loadRefusing(): void {
+    try { this.loadEncrypted(); } catch (err) {
+      if (isDataFileFormatError(err)) this.refused = err as Error;
+      throw err;
+    }
+  }
+
   /**
    * Set the vault key for encryption. Triggers migration from plaintext if needed.
    */
@@ -234,7 +245,7 @@ export class ReceiptArchive {
     this.vaultKey = key;
 
     if (existsSync(this.encryptedFilePath)) {
-      this.loadEncrypted();
+      this.loadRefusing();
     } else if (this.data.receipts.length > 0 || Object.keys(this.data.authorizations).length > 0) {
       this.persistEncrypted();
       if (existsSync(this.plaintextFilePath)) {
@@ -386,12 +397,14 @@ export class ReceiptArchive {
     try {
       const raw = readFileSync(this.plaintextFilePath, 'utf-8');
       const parsed: ArchiveFile = JSON.parse(raw);
+      checkDataFormat(this.plaintextFilePath, parsed);
       this.data = {
         version: 1,
         authorizations: parsed.authorizations ?? {},
         receipts: parsed.receipts ?? [],
       };
-    } catch {
+    } catch (err) {
+      if (isDataFileFormatError(err)) throw err; // a newer gateway's file: refused, left exactly as it is
       // Evidence store: NEVER start fresh over a file we can't read — that
       // would overwrite the archive on the next record(). Move it aside.
       console.error(`[ReceiptArchive] Could not parse ${this.plaintextFilePath} — preserving as .corrupt`);
@@ -409,14 +422,17 @@ export class ReceiptArchive {
     try {
       const raw = readFileSync(this.encryptedFilePath, 'utf-8');
       const data: EncryptedArchiveFile = JSON.parse(raw);
+      checkDataFormat(this.encryptedFilePath, data);
       const decrypted = this.decrypt(data.blob);
       const parsed: ArchiveFile = JSON.parse(decrypted);
+      checkDataFormat(this.encryptedFilePath, parsed);
       this.data = {
         version: 1,
         authorizations: parsed.authorizations ?? {},
         receipts: parsed.receipts ?? [],
       };
     } catch (err) {
+      if (isDataFileFormatError(err)) throw err;
       // Same rule: a decrypt failure must not lead to overwriting history.
       console.error(`[ReceiptArchive] Could not decrypt ${this.encryptedFilePath} — preserving as .corrupt:`, err);
       try {
@@ -429,6 +445,7 @@ export class ReceiptArchive {
   }
 
   private persist(): void {
+    if (this.refused) throw this.refused; // a newer gateway's file stays exactly as it is
     if (this.vaultKey) {
       this.persistEncrypted();
     } else {

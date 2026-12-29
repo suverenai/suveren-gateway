@@ -278,6 +278,9 @@ describe('what a company manifest may not bring', () => {
   it.each(['setup', 'report'])('the id of the built-in tool group "%s"', async (id) => {
     expect(await reasonOf(company(id).root)).toMatch(/already used by a connector or tool group Suveren ships/);
   });
+  it('A1-1: the id "ai-config", the name of the person\'s AI provider key in the vault', async () => {
+    expect(await reasonOf(company('ai-config').root)).toMatch(/a credential the gateway keeps for itself/);
+  });
   it('a sign-in of its own or one shared with a shipped connector', async () => {
     const oauth = { signInGroup: { id: 'google', scopes: ['https://www.googleapis.com/auth/gmail.readonly'] }, tokenStorage: 'token' };
     expect(await reasonOf(company('acme-notes', { oauth }).root)).toMatch(/"oauth" is not allowed/);

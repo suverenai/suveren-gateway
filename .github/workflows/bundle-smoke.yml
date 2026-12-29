@@ -107,8 +107,10 @@ jobs:
     env:
       SUVEREN_CP_PORT: 3500
       SUVEREN_MCP_PORT: 3530
-      # runner.temp is not available in a job-level env block; workspace is.
-      SUVEREN_DATA_DIR: ${{ github.workspace }}/.suveren-smoke
+      # runner.temp is not available in a job-level env block; workspace is. Beside the checkout, not in it: the
+      # checkout's own node_modules (pnpm) would sit above the connector tree, and the enforced shipped-file check
+      # refuses a node_modules folder above the tree that is not the gateway's own (Node would load from it).
+      SUVEREN_DATA_DIR: ${{ github.workspace }}/../.suveren-smoke
       # Pre-set so the integration smoke test can call the MCP server's
       # /internal API without an Authority Server account. server.js passes
       # this through to both children instead of generating a random one.
@@ -183,6 +185,15 @@ jobs:
       - name: Start gateway
         shell: bash
         run: node bundle/dist/bin/suveren-gateway.js start --detach
+
+      # A7-2: `start` made the data folder 0755, so other OS users read the connectors' databases. Owner-only now.
+      - name: The data folder is the person's alone
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mode=$(stat -c %a "$SUVEREN_DATA_DIR" 2>/dev/null || stat -f %Lp "$SUVEREN_DATA_DIR")
+          echo "data folder mode: $mode"
+          test "$mode" = "700" || { echo "::error::data folder is $mode, not 700"; exit 1; }
 
       # `start` used to key only off the PID file, which knows about instances
       # THIS CLI started. A gateway started by the login service leaves none, so
@@ -331,6 +342,24 @@ jobs:
             exit 1
           fi
           echo "clean: no gateway or integration processes survived stop"
+
+      # A7-1: the page's address says localhost, which browsers try on [::1] first. Another program (on Linux: another OS
+      # user, made here on the throwaway runner) listening on [::1] with the page or MCP port must stop the start, on the
+      # CLI path and on the login-service path; a running gateway holds [::1] on both ports itself.
+      - name: Another program on [::1] cannot take the gateway's page
+        shell: bash
+        env:
+          SUVEREN_CP_PORT: 3570
+          SUVEREN_MCP_PORT: 3571
+          SMOKE_REQUIRE_IPV6: '1'
+        run: |
+          set -e
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo useradd --no-create-home --shell /usr/sbin/nologin suveren-squatter
+            SQUAT_USER=suveren-squatter node scripts/loopback-squat-smoke.mjs
+          else
+            node scripts/loopback-squat-smoke.mjs
+          fi
 
       # B1 (gate G5): the shipped gateway refuses changes and gated calls until the Authority Server's protocol versions are
       # confirmed — before the first answer, while there is none (retried), and for good when there is no common version.

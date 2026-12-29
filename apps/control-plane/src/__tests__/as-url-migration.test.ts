@@ -73,7 +73,7 @@ describe('keepUsedAuthorityServer', () => {
     writeFileSync(join(d, 'config.json'), JSON.stringify({ deviceKeys: 'on', simulation: true, somethingNew: 1 }));
     pairing(d, 'https://www.suveren.ai');
     keepUsedAuthorityServer(d, { env: noEnv });
-    expect(config(d)).toEqual({ deviceKeys: 'on', simulation: true, somethingNew: 1, asUrl: 'https://www.suveren.ai' });
+    expect(config(d)).toEqual({ version: 1, deviceKeys: 'on', simulation: true, somethingNew: 1, asUrl: 'https://www.suveren.ai' }); // V10: the format stamp
   });
 
   it('env SUVEREN_AS_URL set: nothing written', () => {

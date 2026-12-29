@@ -1,4 +1,4 @@
-import { useState, useEffect, type ReactNode } from 'react';
+import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { spClient, type ProfileConfig } from '../lib/sp-client';
 import { StepIndicator } from '../components/StepIndicator';
@@ -11,7 +11,7 @@ import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
 import { resolveAdvisoryLinks, type AdvisoryGrant } from '../lib/advisory-links';
 import type { AgentProfile, AgentBoundsParams, AgentScopeParams } from '@hap/core';
 
-import { intentPlaceholder } from '../lib/intent-placeholder';
+import { intentPlaceholder, intentReady, START_FROM_STARTER_LABEL, STARTER_UNCHANGED_HINT } from '../lib/intent-placeholder';
 
 interface AuthData {
   profileId: string;
@@ -68,6 +68,7 @@ export function GateWizardPage() {
   // stored with the local gate entry so IDs render as names everywhere.
   const [contextLabels, setContextLabels] = useState<Record<string, Record<string, string>>>({});
   const [intent, setIntent] = useState('');
+  const intentRef = useRef<HTMLTextAreaElement>(null);
   const [chatOpenMobile, setChatOpenMobile] = useState(false);
   // The AI helper beside the intent only exists with an AI assistant set up
   // (Settings) — without one it is an empty box. null until known.
@@ -166,9 +167,12 @@ export function GateWizardPage() {
     setStep(3);
   };
 
-  /** True when the person has written something. The starter text is only a
-   *  placeholder and never counts as, or becomes, the intent. Gates Continue. */
-  const intentChanged = intent.trim() !== '';
+  /** The integration's starter text: the placeholder, and what "Start from this text" copies in to edit. */
+  const starter = intentPlaceholder(authData?.intentHint);
+  /** True when the person has written something of their own. The starter text alone never counts as the intent
+   *  (it is signed as the person's words); copied in, it has to be changed first. Gates Continue. */
+  const intentChanged = intentReady(intent, starter);
+  const starterUnchanged = intent.trim() !== '' && !intentChanged;
 
   const handleApplyDraft = (text: string) => {
     if (intentChanged && !confirm('Replace your current intent with the AI draft?')) return;
@@ -304,12 +308,29 @@ export function GateWizardPage() {
             <div className="field-editable" style={{ marginBottom: 0 }}>
               <div className="field-label"><span className="pen">✎</span> Intent — your words, signed with the grant</div>
               <textarea
+                ref={intentRef}
                 className="intent-textarea"
+                aria-label="Intent"
                 value={intent}
-                placeholder={intentPlaceholder(authData?.intentHint)}
+                placeholder={starter}
                 onChange={e => handleIntentChange(e.target.value)}
               />
-              <div className="char-counter">{intent.length} / 2000</div>
+              <div className="intent-field-foot">
+                {intent.trim() === '' ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost intent-start-btn"
+                    data-testid="intent-start-from-starter"
+                    onClick={() => { handleIntentChange(starter); intentRef.current?.focus(); }}
+                  >
+                    {START_FROM_STARTER_LABEL}
+                  </button>
+                ) : <span />}
+                <div className="char-counter">{intent.length} / 2000</div>
+              </div>
+              {starterUnchanged && (
+                <p className="intent-ai-hint" id="intent-starter-unchanged" role="status" data-testid="intent-starter-unchanged">{STARTER_UNCHANGED_HINT}</p>
+              )}
             </div>
             {aiConfigured === false && (
               <p className="intent-ai-hint">
@@ -362,6 +383,7 @@ export function GateWizardPage() {
                 className="btn btn-primary intent-continue-btn"
                 onClick={handleIntentNext}
                 disabled={!intentChanged}
+                aria-describedby={starterUnchanged ? 'intent-starter-unchanged' : undefined}
               >
                 Continue to Review
               </button>
