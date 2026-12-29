@@ -4,8 +4,9 @@ name: Upgrade and going back
 # goes back one release on the same data folder gets what we designed. On Linux, Windows and macOS.
 #
 # What runs is suveren-e2e's test/going-back.test.ts, unchanged in what it asserts. In one job per system:
-#   OLD = the release before this candidate, installed from npm (the newest published version lower than the candidate's;
-#         a dispatch can name another one);
+#   OLD = the release people have, installed from npm: the candidate's own version if it is already published (main
+#         between releases still carries the last release's number), else the newest published version below it (a
+#         release branch with a new number); a dispatch can name another one;
 #   NEW = this checkout, built and packed with `npm pack` as publish-npm.yml packs it, installed from the tarball.
 # Two legs, each on its own data folder:
 #   old  set up on OLD → update to NEW → use it → back to OLD   (the update people make)
@@ -20,12 +21,15 @@ name: Upgrade and going back
 # Each gateway is started as the login service starts it: the installed server.js, with its own HOME and data folder.
 #
 # macOS: one job (Apple silicon, the Touch ID path with the unlock helper's DEBUG build, because runners have no
-# Secure Enclave). macOS runners are scarce, so on a pull request it runs only when the packaging, the helper or this
-# workflow changes; it always runs on release branches and by hand.
+# Secure Enclave). macOS runners are scarce: on a pull request it runs only when product code, packaging or this
+# workflow changes (apps/, packages/, bundle/, the root package.json, the lockfile), not for content/ alone; it always
+# runs on release branches and by hand. A skipped macOS job says so in its name and its summary.
 #
 # Not covered: the Windows MSI path (publish-windows.yml has its own upgrade job), Windows Hello, a real Touch ID, a
 # phone, a team, connectors other than records. Linux and Windows pack the candidate without the Touch ID helper (the
-# published package carries only the Mac helper, which those systems never use).
+# published package carries only the Mac helper, which those systems never use). On Windows every gateway stop is a
+# hard stop (taskkill /T /F: no signals there), never the graceful stop a person's sign-out or the login service may
+# give, and the harness sees only a process tree's leader there.
 
 on:
   pull_request:
@@ -89,14 +93,14 @@ jobs:
           if [ "$EVENT" != "pull_request" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; echo "not a pull request: macOS runs"; exit 0; fi
           changed=$(git diff --name-only "$BASE...$HEAD")
           echo "$changed"
-          if echo "$changed" | grep -qE '^(bundle/|packages/unlock-helper/|\.github/workflows/upgrade-going-back\.yml$|package\.json$|pnpm-lock\.yaml$)'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "packaging, helper or workflow changed: macOS runs"
+          if echo "$changed" | grep -qE '^(apps/|packages/|bundle/|\.github/workflows/upgrade-going-back\.yml$|package\.json$|pnpm-lock\.yaml$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "product code, packaging or workflow changed: macOS runs"
           else
-            echo "run=false" >> "$GITHUB_OUTPUT"; echo "no packaging change: macOS is skipped on this pull request"
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "only content/ changed: macOS is skipped on this pull request"
           fi
 
   going-back:
-    name: upgrade and going back (${{ matrix.os }})
+    name: upgrade and going back (${{ matrix.os }})${{ startsWith(matrix.os, 'macos') && needs.plan.outputs.macos != 'true' && ' — skipped' || '' }}
     needs: plan
     strategy:
       fail-fast: false
@@ -121,7 +125,8 @@ jobs:
       - name: macOS skipped on this pull request
         if: env.RUN_HERE != 'true'
         run: |
-          echo "::notice::macOS skipped. This pull request changes no packaging, helper or workflow file, and macOS runners are scarce. It runs on release branches and by hand."
+          echo "::notice::macOS skipped. This pull request changes only content/, and macOS runners are scarce. It runs on release branches and by hand."
+          echo "**macOS skipped**: this pull request changes only \`content/\`. Nothing was installed or tested on macOS." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check out the gateway (the candidate)
         if: env.RUN_HERE == 'true'
@@ -222,7 +227,10 @@ jobs:
           TARBALL=$(npm pack --silent --pack-destination ../../../packed)
           cd ../../../packed
           echo "HAP_E2E_GOING_BACK_NEW=$(pwd -W 2>/dev/null || pwd)/$TARBALL" >> "$GITHUB_ENV"
-          echo "CANDIDATE_VERSION=$(node -p "require('../suveren-gateway/bundle/dist/package.json').version")" >> "$GITHUB_ENV"
+          V=$(node -p "require('../suveren-gateway/bundle/dist/package.json').version")
+          echo "CANDIDATE_VERSION=$V" >> "$GITHUB_ENV"
+          # The test checks that the installed NEW is this build's version.
+          echo "HAP_E2E_GOING_BACK_NEW_VERSION=$V" >> "$GITHUB_ENV"
           ls -l
       - name: The helper the test uses on macOS (DEBUG build, software backend; never shipped)
         if: env.RUN_HERE == 'true' && runner.os == 'macOS'
@@ -236,8 +244,13 @@ jobs:
           OLD_INPUT: ${{ github.event.inputs.old_version || '' }}
         run: |
           set -euo pipefail
-          if [ -n "$OLD_INPUT" ]; then OLD="$OLD_INPUT"; else
-            OLD=$(npm view @suveren/gateway versions --json | node -e '
+          VERSIONS=$(npm view @suveren/gateway versions --json)
+          if [ -n "$OLD_INPUT" ]; then OLD="$OLD_INPUT"; WHY="named by hand"
+          elif echo "$VERSIONS" | node -e 'process.exit(JSON.parse(require("fs").readFileSync(0, "utf8")).includes(process.env.CANDIDATE_VERSION) ? 0 : 1)'; then
+            # Between releases main still carries the last release's number: that release is what people have.
+            OLD="$CANDIDATE_VERSION"; WHY="the candidate's version $CANDIDATE_VERSION is already published, so OLD is that release"
+          else
+            OLD=$(echo "$VERSIONS" | node -e '
               const c = process.env.CANDIDATE_VERSION.split(/[.-]/).slice(0, 3).map(Number);
               const lower = (v) => { for (let i = 0; i < 3; i++) if (v[i] !== c[i]) return v[i] < c[i]; return false; };
               const vs = JSON.parse(require("fs").readFileSync(0, "utf8")).filter((v) => /^\d+\.\d+\.\d+$/.test(v));
@@ -245,9 +258,11 @@ jobs:
               ok.sort((a, b) => a[1][0] - b[1][0] || a[1][1] - b[1][1] || a[1][2] - b[1][2]);
               if (!ok.length) { console.error("no published version is lower than " + process.env.CANDIDATE_VERSION); process.exit(1); }
               console.log(ok[ok.length - 1][0]);')
+            WHY="the candidate's version $CANDIDATE_VERSION is not published yet, so OLD is the newest release below it"
           fi
           echo "HAP_E2E_GOING_BACK_OLD=@suveren/gateway@$OLD" >> "$GITHUB_ENV"
-          echo "::notice::candidate $CANDIDATE_VERSION (packed from this checkout) → going back to $OLD (npm)"
+          echo "HAP_E2E_GOING_BACK_OLD_VERSION=$OLD" >> "$GITHUB_ENV"
+          echo "::notice::candidate $CANDIDATE_VERSION (packed from this checkout) → going back to $OLD (npm): $WHY"
 
       # ── The Authority Server, from source ──
       - name: Build the Authority Server
