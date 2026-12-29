@@ -155,12 +155,22 @@ describe('MCP Gateway', () => {
     expect(data.integrations).toEqual([]);
   });
 
-  it('A4-5: without the internal secret /health says only that it is up: no Authority Server, connectors or credential names', async () => {
+  it('A4-5: without the internal secret /health names no credentials; a foreign Host gets only "up"', async () => {
     const res = await fetch(`${BASE_URL}/health?check=connectors`);
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.status).toBe('ok');
-    for (const k of ['sp', 'serviceCredentials', 'integrations', 'builtins', 'activeSessions', 'storedGates']) expect(data).not.toHaveProperty(k);
+    expect(data).not.toHaveProperty('serviceCredentials');
+    expect(data.integrations).toEqual(expect.any(Array));
+    const { request } = await import('node:http');
+    const rebound = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      const u = new URL(`${BASE_URL}/health`);
+      request({ host: u.hostname, port: u.port, path: '/health', headers: { host: 'evil.example' } }, (r) => {
+        let b = ''; r.on('data', (d) => { b += d; }); r.on('end', () => resolve(JSON.parse(b)));
+      }).on('error', reject).end();
+    });
+    expect(rebound.status).toBe('ok');
+    for (const k of ['sp', 'serviceCredentials', 'integrations', 'builtins']) expect(rebound).not.toHaveProperty(k);
   });
 
   it('A1-1: the gateway\'s own credentials are refused, never held for connectors', async () => {

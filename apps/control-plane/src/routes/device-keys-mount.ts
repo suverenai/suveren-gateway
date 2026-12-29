@@ -157,7 +157,8 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
   // A computer without Touch ID gets the password check key: it signs only with the unlock password, checked by the vault under
   // its OWN limiter (security review A2-2): POST /unlock needs no page session, so any local program could keep the unlock's
   // limiter locked; with one shared limiter that also blocked every approval in a session already open. The check is reached
-  // only with a page session, so its own budget gives no one without the password more guesses at it.
+  // only with a page session: someone without one gains no guesses; someone holding a session without knowing the password
+  // (a page left open) gets this budget beside the unlock's.
   // Windows (owner decision 2026-11-30): where unlock by Windows Hello is on, a fresh Windows Hello unwrap may stand in for the
   // typed password at a check (lib/platform-checks.ts platformPresence), under the platform unlock's own limiter.
   const platformLimiter = new UnlockLimiter();

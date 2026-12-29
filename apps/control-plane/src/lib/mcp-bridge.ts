@@ -794,7 +794,10 @@ export async function getMcpHealth(): Promise<unknown> {
   // check, so the integration status carries what the connector says now.
   const res = await fetch(`${MCP_BASE}/health?check=connectors`, { headers: internalHeaders() });
   if (!res.ok) throw new Error('MCP server unreachable');
-  return res.json();
+  const body = await res.json() as Record<string, unknown>;
+  // Only the control plane's own request carries the credential names: without them the secret was not taken (A4-5).
+  if (!Array.isArray(body.serviceCredentials)) throw new Error('MCP server did not accept the internal secret');
+  return body;
 }
 
 /**

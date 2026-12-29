@@ -6,8 +6,9 @@
  *
  * What it cannot stop: POST /unlock needs no page session, so any local program
  * can keep this limiter locked (one wrong try at each expiry renews the wait and
- * the fade never starts). It then blocks unlock by password and password
- * changes, never Touch ID or an approval in a session already open.
+ * the fade never starts). It then blocks unlock by password, password changes,
+ * password confirmations, the Touch ID / Windows Hello switch and starting over;
+ * never Touch ID unlock or an approval in a session already open.
  *
  * An attempt is counted BEFORE the password is checked (scrypt is slow, and
  * parallel guesses must not all be free), and forgiven on success. After
