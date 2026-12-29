@@ -9,7 +9,8 @@
  * dies, on every platform, and Node reports that as `disconnect`. On that event this half stops the way a SIGTERM
  * stops it (its own handlers run: connectors are shut down), and exits after a few seconds at the latest.
  *
- * A half started without a supervisor (test stacks, development scripts) has no channel: nothing to watch.
+ * A half started without a supervisor (test stacks, plain `tsx`) has no channel: nothing to watch. Under `tsx --watch`
+ * (the dev scripts) tsx holds the channel, so a half also stops when tsx is killed.
  *
  * Kept identical in apps/control-plane/src/lib and apps/mcp-server/src/lib.
  */
@@ -20,7 +21,7 @@ export function watchSupervisor(label: string, proc: NodeJS.Process = process): 
   // The channel must not keep this process alive by itself (a clean shutdown ends the event loop).
   proc.channel.unref();
   proc.once('disconnect', () => {
-    console.error(`${label} The supervising process is gone; stopping.`);
+    console.error(`${label} The process that started this one is gone; stopping.`);
     setTimeout(() => proc.exit(1), HARD_EXIT_MS).unref();
     if (proc.listenerCount('SIGTERM') > 0) proc.emit('SIGTERM', 'SIGTERM');
     else proc.exit(0);

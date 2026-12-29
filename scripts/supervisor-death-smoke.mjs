@@ -5,14 +5,19 @@
  * Runs the assembled gateway the way the login service does (`node server.js`, the secret over fd 3), with a
  * throwaway data folder, waits until the page port and the MCP port answer, then kills ONLY the supervising process
  * (SIGKILL; on Windows TerminateProcess), as a crash or `kill -9` would. Both ports must stop answering within
- * 20 seconds. Before the fix both halves kept serving with no parent (R1: parent pid 1, page fully working).
+ * 20 seconds. Before the fix both halves kept serving with no parent (R1: parent pid 1, page fully working). A second
+ * round starts with a saved CA file, where server.js runs itself twice; the outer process is the one killed.
+ *
+ * On Windows Node may already end a child together with its parent (a job object), so a pass there shows the end
+ * state, not that the channel did it.
  *
  * SMOKE_SERVER=<path to server.js> runs another assembled bundle (to see it fail on an older one).
  * Usage: node scripts/supervisor-death-smoke.mjs  (after `pnpm build && node bundle/build.mjs` and the bundle's
  * `npm install`). Needs SUVEREN_CP_PORT / SUVEREN_MCP_PORT free.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, chmodSync } from 'node:fs';
+import { connect } from 'node:net';
+import { mkdtempSync, rmSync, chmodSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,8 +29,15 @@ const MCP = Number(process.env.SUVEREN_MCP_PORT ?? 3965);
 const WIN = process.platform === 'win32';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function answers(port) {
-  try { await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(2000) }); return true; } catch { return false; }
+/** Does anything still accept connections on the port? Only a refused connection counts as closed (a slow answer is not). */
+function answers(port) {
+  return new Promise((resolve) => {
+    const sock = connect({ port, host: '127.0.0.1' });
+    sock.setTimeout(5000);
+    sock.once('connect', () => { sock.destroy(); resolve(true); });
+    sock.once('timeout', () => { sock.destroy(); resolve(true); });
+    sock.once('error', (err) => resolve(err.code !== 'ECONNREFUSED'));
+  });
 }
 
 /** Stop whatever still listens on the two ports (only after a failure: the orphans this test is about). */
@@ -41,9 +53,14 @@ function killListeners() {
   }
 }
 
-async function main() {
+async function round(label, withCaFile) {
   const dir = mkdtempSync(join(tmpdir(), 'suveren-supervisor-smoke-'));
   chmodSync(dir, 0o700);
+  // A saved CA file makes server.js start itself a second time (one more supervisor layer); the outer one is killed.
+  if (withCaFile) {
+    writeFileSync(join(dir, 'ca.pem'), '-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n');
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ caFile: join(dir, 'ca.pem') }));
+  }
   const env = { ...process.env, SUVEREN_DATA_DIR: dir, SUVEREN_CP_PORT: String(CP), SUVEREN_MCP_PORT: String(MCP) };
   const sup = spawn(process.execPath, [SERVER], { env, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true });
   let failed = false;
@@ -54,7 +71,7 @@ async function main() {
       if (Date.now() - t0 > 120_000) throw new Error('the gateway did not answer on both ports within 120 s');
       await sleep(500);
     }
-    console.log(`supervisor smoke: gateway up (page ${CP}, MCP ${MCP}); killing only the supervisor (pid ${sup.pid})`);
+    console.log(`supervisor smoke (${label}): gateway up (page ${CP}, MCP ${MCP}); killing only the supervisor (pid ${sup.pid})`);
     process.kill(sup.pid, 'SIGKILL');
     const t1 = Date.now();
     let cpUp = true;
@@ -67,17 +84,26 @@ async function main() {
     }
     if (cpUp || mcpUp) {
       failed = true;
-      console.error(`::error::supervisor smoke: 20 s after the supervisor died, still answering: ${[cpUp && `page port ${CP}`, mcpUp && `MCP port ${MCP}`].filter(Boolean).join(', ')}`);
+      console.error(`::error::supervisor smoke (${label}): 20 s after the supervisor died, still answering: ${[cpUp && `page port ${CP}`, mcpUp && `MCP port ${MCP}`].filter(Boolean).join(', ')}`);
     } else {
-      console.log(`supervisor smoke: both halves stopped ${((Date.now() - t1) / 1000).toFixed(1)} s after the supervisor died`);
+      console.log(`supervisor smoke (${label}): both halves stopped ${((Date.now() - t1) / 1000).toFixed(1)} s after the supervisor died`);
     }
+  } catch (err) {
+    failed = true;
+    throw err;
   } finally {
     if (sup.exitCode === null && sup.signalCode === null) { try { process.kill(sup.pid, 'SIGKILL'); } catch { /* gone */ } }
-    killListeners();
+    if (failed) killListeners(); // only the orphans this test is about
     await sleep(1000);
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
   }
-  if (failed) process.exit(1);
+  return !failed;
 }
 
-main().catch((err) => { console.error(`::error::supervisor smoke: ${err.message}`); killListeners(); process.exit(1); });
+async function main() {
+  const plain = await round('plain start', false);
+  const withCa = await round('saved CA file, two supervisor layers', true);
+  if (!plain || !withCa) process.exit(1);
+}
+
+main().catch((err) => { console.error(`::error::supervisor smoke: ${err.message}`); process.exit(1); });

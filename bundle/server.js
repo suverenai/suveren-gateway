@@ -252,7 +252,9 @@ if (caReexecNeeded) {
   const child = spawn(
     process.execPath,
     [...childNodeFlags(), THIS_FILE, ...process.argv.slice(2)],
-    { env: childEnv(process.env, { ...POLICY_REMOVED_ENV, NODE_EXTRA_CA_CERTS: effectiveCaFile, SUVEREN_CA_REEXEC_DONE: '1' }), stdio: 'inherit', windowsHide: true },
+    { env: childEnv(process.env, { ...POLICY_REMOVED_ENV, NODE_EXTRA_CA_CERTS: effectiveCaFile, SUVEREN_CA_REEXEC_DONE: '1' }),
+      // 'ipc': the re-executed supervisor stops its halves when this process dies (below, re-check R1 F2).
+      stdio: ['inherit', 'inherit', 'inherit', 'ipc'], windowsHide: true },
   );
   child.on('exit', (code, signal) => {
     if (combinedDirToClean) {
@@ -408,6 +410,17 @@ const children = [
   { name: 'control-plane', proc: cp },
   { name: 'mcp-server', proc: mcp },
 ];
+
+// Re-executed for a saved --ca-file (above): this process is itself a child. When the outer one dies (kill -9 of the pid
+// the login service knows), stop both halves and exit, as the halves do when this process dies (supervisor-watch.ts).
+if (process.channel) {
+  process.channel.unref();
+  process.once('disconnect', () => {
+    console.error('[suveren-gateway] The outer process is gone; stopping.');
+    for (const { proc } of children) if (proc.exitCode === null) proc.kill('SIGTERM');
+    setTimeout(() => process.exit(1), 10_000).unref();
+  });
+}
 
 // If either child dies, take down the other one and exit. Docker / launchd
 // will then decide whether to restart us.
