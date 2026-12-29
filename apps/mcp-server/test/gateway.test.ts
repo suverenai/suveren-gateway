@@ -155,6 +155,23 @@ describe('MCP Gateway', () => {
     expect(data.integrations).toEqual([]);
   });
 
+  it('A4-5: without the internal secret /health says only that it is up: no Authority Server, connectors or credential names', async () => {
+    const res = await fetch(`${BASE_URL}/health?check=connectors`);
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.status).toBe('ok');
+    for (const k of ['sp', 'serviceCredentials', 'integrations', 'builtins', 'activeSessions', 'storedGates']) expect(data).not.toHaveProperty(k);
+  });
+
+  it('A1-1: the gateway\'s own credentials are refused, never held for connectors', async () => {
+    for (const serviceId of ['e2eKey', 'ai-config', 'sign-in:google']) {
+      const { status } = await post('/internal/service-credentials', { serviceId, credentials: { privateKey: 'x' } });
+      expect(status, serviceId).toBe(400);
+    }
+    const { data } = await get('/health');
+    expect(data.serviceCredentials).not.toContain('e2eKey');
+  });
+
   it('can add a test integration', async () => {
     const { status, data } = await post('/internal/add-integration', {
       id: 'test-tools',

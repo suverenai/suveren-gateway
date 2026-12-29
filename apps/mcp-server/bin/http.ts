@@ -37,6 +37,7 @@ import type { StoredReport } from '../src/lib/report/report-store';
 import { isSimulationMode } from '../src/lib/simulation-mode';
 import { agentAccess, bindRefusal, isLocalHost, resolveAgentToken, resolveBindHost } from '../src/lib/agent-access';
 import { readPairing } from '../src/lib/as-pairing';
+import { isGatewayOwnCredential } from '../src/lib/gateway-own-credentials';
 import { loadProfiles } from '../src/lib/profile-loader';
 import { loadManifests, getAllManifests, getManifest, getSignInGroups, isCompanyManifest } from '../src/lib/manifest-loader';
 import { loadCompanyConnectors, companyLoadResult, dropUntrustedSourceEnv } from '../src/lib/company-connectors';
@@ -240,6 +241,15 @@ function sameSecret(provided: string | undefined, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/** Does this request pass {@link internalOnly}'s checks (loopback, Host, internal secret)? Answers nothing itself. */
+function isInternalCaller(req: Request): boolean {
+  const ip = req.ip ?? req.socket.remoteAddress ?? '';
+  if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') return false;
+  if (!isLocalHost(req.headers.host)) return false;
+  const expected = internalSecret();
+  return !!expected && sameSecret(req.headers['x-internal-secret'] as string | undefined, expected);
+}
+
 function internalOnly(req: Request, res: Response, next: NextFunction): void {
   const ip = req.ip ?? req.socket.remoteAddress ?? '';
   const isLoopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
@@ -440,6 +450,11 @@ app.post('/internal/service-credentials', internalOnly, (req: Request, res: Resp
   };
   if (!serviceId || !credentials) {
     res.status(400).json({ error: 'Missing serviceId or credentials' });
+    return;
+  }
+  // A1-1: the gateway's own credentials are never held here, whoever sends them.
+  if (isGatewayOwnCredential(serviceId)) {
+    res.status(400).json({ error: `"${serviceId}" is the gateway's own credential, not a connector's` });
     return;
   }
   serviceCredentials.set(serviceId, credentials);
@@ -1066,19 +1081,26 @@ app.all('/mcp', guardAgent, async (req: Request, res: Response) => {
 let profilesLoaded = 0;
 
 app.get('/health', async (req: Request, res: Response) => {
+  const basic = {
+    status: 'ok',
+    transports: ['sse', 'streamable-http'],
+    asConfigured,
+    // B1: whether the Authority Server's protocol versions are confirmed (checking | compatible | incompatible | unreachable).
+    ...(asConfigured ? { asVersions: { state: state.asVersions.state } } : {}),
+    profilesLoaded,
+  };
+  // A4-5: any local program (and a rebinding web page) may ask whether the server is up; only the control plane (the
+  // internal secret, which also checks Host) learns which Authority Server, which connectors and which credentials, and may
+  // make every connector run its status check.
+  if (!isInternalCaller(req)) { res.json(basic); return; }
   // The UI's status read (control plane, `?check=connectors`) first asks every
   // connector that declares a status check whether it can work, so a card
   // shows the connector's own current words. Other callers (the bundle's
   // readiness probe, with a 3 s timeout) never wait on a connector.
   if (req.query.check === 'connectors') await integrationManager.refreshStatusChecks();
   res.json({
-    status: 'ok',
-    transports: ['sse', 'streamable-http'],
+    ...basic,
     sp: spUrlSet ?? null,
-    asConfigured,
-    // B1: whether the Authority Server's protocol versions are confirmed (checking | compatible | incompatible | unreachable).
-    ...(asConfigured ? { asVersions: { state: state.asVersions.state } } : {}),
-    profilesLoaded,
     activeSessions: activeSessions.size,
     storedGates: state.gateStore.getAll().length,
     serviceCredentials: Array.from(serviceCredentials.keys()),

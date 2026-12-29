@@ -28,6 +28,7 @@
  * What this does not do: check that the manifest is right (a change marked read under a reading name runs without a ticket),
  * or that the program is honest. The fingerprint detects drift, not an attacker (see connector-fingerprint-texts.ts).
  */
+import { isGatewayOwnCredential } from './gateway-own-credentials';
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { lstat, open, readdir, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
@@ -467,6 +468,9 @@ export function companyManifestReason(manifest: IntegrationManifest, ctx: Compan
   }
   if (id !== basename(ctx.folder)) {
     return `the id "${id}" must be the name of the connector's folder, which is "${basename(ctx.folder)}"`;
+  }
+  if (isGatewayOwnCredential(id)) {
+    return `the id "${id}" is the name of a credential the gateway keeps for itself. Choose another id`;
   }
   if (ctx.bundledIds.has(id) || BUILTIN_IDS.includes(id)) {
     return `the id "${id}" is already used by a connector or tool group Suveren ships. Choose another id`;

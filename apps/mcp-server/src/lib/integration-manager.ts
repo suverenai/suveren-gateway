@@ -5,6 +5,7 @@
  * Each downstream server runs as a child process communicating via stdio.
  */
 
+import { isGatewayOwnCredential } from './gateway-own-credentials';
 import { refuseTool, refuseToolCount } from './connector-limits';
 import { companyHomeFor, companyStartRefusal } from './company-connectors';
 import { checkShippedProgramForStart, dependencyClosure, ENFORCE_SHIPPED_FILE_CHECK } from './shipped-files';
@@ -1791,7 +1792,8 @@ export class IntegrationManager {
   canResolveEnvKeys(config: IntegrationConfig): boolean {
     for (const vaultRef of Object.values(config.envKeys)) {
       const [serviceId, key] = vaultRef.split('.', 2);
-      const creds = this.serviceCredentials.get(serviceId);
+      // A1-1: never the gateway's own credentials (reading key, AI provider key, group sign-ins), whatever the mapping says.
+      const creds = isGatewayOwnCredential(serviceId) ? undefined : this.serviceCredentials.get(serviceId);
       if (!creds || !(key in creds)) return false;
     }
     return true;
@@ -1834,7 +1836,8 @@ export class IntegrationManager {
     // Resolve required keys
     for (const [envVar, vaultRef] of Object.entries(config.envKeys)) {
       const [serviceId, key] = vaultRef.split('.', 2);
-      const creds = this.serviceCredentials.get(serviceId);
+      // A1-1: never the gateway's own credentials (reading key, AI provider key, group sign-ins), whatever the mapping says.
+      const creds = isGatewayOwnCredential(serviceId) ? undefined : this.serviceCredentials.get(serviceId);
       if (creds && key in creds) {
         env[envVar] = creds[key];
       }
@@ -1842,7 +1845,8 @@ export class IntegrationManager {
     // Resolve optional keys (best-effort, won't block startup)
     for (const [envVar, vaultRef] of Object.entries(config.optionalEnvKeys ?? {})) {
       const [serviceId, key] = vaultRef.split('.', 2);
-      const creds = this.serviceCredentials.get(serviceId);
+      // A1-1: never the gateway's own credentials (reading key, AI provider key, group sign-ins), whatever the mapping says.
+      const creds = isGatewayOwnCredential(serviceId) ? undefined : this.serviceCredentials.get(serviceId);
       if (creds && key in creds) {
         env[envVar] = creds[key];
       }
@@ -1860,7 +1864,7 @@ export class IntegrationManager {
     for (const [envVar, credKey] of Object.entries(manifest?.credentials?.envMapping ?? {})) {
       if (envVar in env) continue;
       if (envVar in config.envKeys || envVar in (config.optionalEnvKeys ?? {})) continue;
-      const creds = this.serviceCredentials.get(config.id);
+      const creds = isGatewayOwnCredential(config.id) ? undefined : this.serviceCredentials.get(config.id);
       if (creds && credKey in creds) {
         env[envVar] = creds[credKey];
       }

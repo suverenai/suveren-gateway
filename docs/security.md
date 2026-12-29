@@ -83,7 +83,11 @@ How the vault key is protected depends on how the person opens the gateway (see 
 - **The check key on a computer without Touch ID** (Windows, Linux, a Mac without the sensor): giving a mandate, approving, adding a device and the other signed steps need this computer's check key. Where there is no Touch ID it is a software P-256 key whose private half is sealed in the vault. The gateway signs with it only inside a page request that carries the unlock password, checked against the vault with scrypt under the unlock's attempt limit (`apps/control-plane/src/lib/password-check.ts`). This protects against an AI that works through tools (MCP): it never has the password. It does not protect against an AI or program that controls the computer (screen, keyboard, terminal); that is the responsibility of the customer's IT. On a Mac with Touch ID the check key stays in the Secure Enclave.
 - **Older gateways** (device keys off): the vault key is derived from the person's Authority Server API key via PBKDF2 (100,000 iterations, SHA-256).
 
-Either way the vault key exists in memory only while the gateway is unlocked.
+The control plane holds the vault key in memory only while the gateway is unlocked. The MCP server, which seals the gateway's records, keeps its copy of the key after a lock until it stops, and the connectors keep the logins they were started with; locking stops new decisions, it does not wipe those processes' memory. A program running as the person can read that memory.
+
+**A password change is not a new key.** Changing the unlock password re-wraps the same vault key. Someone who kept an earlier copy of `vault.enc.json` and knows the old password can still open it, and with it what is sealed later. Switching unlock by Touch ID off makes a new key.
+
+**Wrong passwords.** After five wrong unlock passwords in a row the gateway waits before it checks the next one, doubling up to 15 minutes. Any program on this computer can send wrong passwords to the unlock and keep that wait going: unlock by password and password changes are then blocked, unlock by Touch ID is not. The password check that signs an approval has its own count, so this never blocks approving in a session that is already open.
 
 ## Encryption at Rest
 
