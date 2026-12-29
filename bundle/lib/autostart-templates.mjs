@@ -100,6 +100,32 @@ export function shellQuote(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
 
+function noLineBreak(value) {
+  const v = String(value);
+  if (/[\r\n]/.test(v)) throw new Error(`A path for the login service cannot contain a line break: ${JSON.stringify(v)}`);
+  return v;
+}
+
+/** A value systemd reads unquoted to the end of the line (StandardOutput=append:…): specifiers doubled. */
+export function systemdPathValue(value) {
+  return noLineBreak(value).replace(/%/g, '%%');
+}
+
+/**
+ * One double-quoted word for a systemd unit (ExecStart=, Environment=): `\` and `"` escaped, `%` doubled, and with
+ * `exec` (an ExecStart= argument after the executable) `$` doubled.
+ */
+export function systemdQuote(value, { exec = false } = {}) {
+  let v = noLineBreak(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%');
+  if (exec) v = v.replace(/\$/g, () => '$$');
+  return `"${v}"`;
+}
+
+/** The value of one double-quoted systemd word, as systemd reads it (the inverse of systemdQuote without exec). */
+export function systemdUnquote(word) {
+  return word.replace(/\\(.)/g, '$1').replace(/%%/g, '%');
+}
+
 /**
  * Linux systemd USER unit.
  *
@@ -107,16 +133,30 @@ export function shellQuote(value) {
  * with the user session; `loginctl enable-linger` (offered separately) extends
  * that to boot, before any login.
  *
- * Environment values are quoted because systemd splits unquoted values on
- * whitespace — a data directory with a space would otherwise be truncated.
+ * Every path is written the way systemd reads it back (systemd.unit(5), systemd.service(5), systemd.exec(5)):
+ *  - `%` starts a specifier ("%h" = home) in ExecStart=, Environment= and StandardOutput=, so it is doubled;
+ *  - ExecStart= and Environment= split unquoted values on whitespace, so each value is one double-quoted word with
+ *    `\` and `"` escaped (C-style escapes are read inside quotes); in ExecStart= arguments `$` starts a variable,
+ *    so it is doubled there; the executable path is not expanded, and `$$` there stays `$$` (checked with
+ *    systemd-analyze verify, systemd 252); Environment= does not expand variables;
+ *  - StandardOutput=append: takes the rest of the line as the path, unquoted, so only `%` is doubled there;
+ *  - a line break cannot be written into a unit at all: such a path is refused;
+ *  - systemd refuses an executable path with `"`, `'` or `\\`: such a Node path is refused with the reason.
+ * Before this, a Node or home path with a space or `%` broke the unit (ci-gates-v15, latent).
  */
 export function buildSystemdUnit({ nodePath, serverEntry, logFile, dataDir, path }) {
+  // systemd refuses an executable path with a quote, an apostrophe or a backslash ("Executable name contains special
+  // characters", systemd 252, run for real): say so instead of writing a unit that never starts. In arguments,
+  // Environment= and the log path they are fine.
+  if (/["'\\]/.test(String(nodePath))) {
+    throw new Error(`Autostart cannot be set up: systemd cannot start a program whose path contains ", ' or \\ (${nodePath}). Install Node in a folder without these characters, then run \`suveren-gateway service install\` again.`);
+  }
   // Same problem as launchd: a systemd user unit does not inherit the shell's
   // PATH, so npx and the integration shims go missing and every integration
   // fails to start.
   const envLines = [];
-  if (dataDir) envLines.push(`Environment="SUVEREN_DATA_DIR=${dataDir}"`);
-  if (path) envLines.push(`Environment="PATH=${path}"`);
+  if (dataDir) envLines.push(`Environment=${systemdQuote(`SUVEREN_DATA_DIR=${dataDir}`)}`);
+  if (path) envLines.push(`Environment=${systemdQuote(`PATH=${path}`)}`);
   const envLine = envLines.length ? envLines.join('\n') + '\n' : '';
   return `[Unit]
 Description=Suveren gateway (Human Agency Protocol)
@@ -125,13 +165,13 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=${nodePath} ${serverEntry} --autostart
+ExecStart=${systemdQuote(nodePath)} ${systemdQuote(serverEntry, { exec: true })} --autostart
 ${envLine}Restart=always
 RestartSec=5
 # The gateway boots LOCKED. Nothing in this unit can unlock the vault, so a
 # restart brings the process back but never the credentials.
-StandardOutput=append:${logFile}
-StandardError=append:${logFile}
+StandardOutput=append:${systemdPathValue(logFile)}
+StandardError=append:${systemdPathValue(logFile)}
 
 [Install]
 WantedBy=default.target
@@ -253,8 +293,8 @@ ${principalUser}      <LogonType>InteractiveToken</LogonType>
 export function declaredDataDir(definitionText) {
   const plist = /<key>SUVEREN_DATA_DIR<\/key>\s*<string>([^<]*)<\/string>/.exec(definitionText);
   if (plist) return plist[1];
-  const unit = /Environment="SUVEREN_DATA_DIR=([^"]*)"/.exec(definitionText);
-  return unit ? unit[1] : null;
+  const unit = /Environment="SUVEREN_DATA_DIR=((?:[^"\\]|\\.)*)"/.exec(definitionText);
+  return unit ? systemdUnquote(unit[1]) : null;
 }
 
 /**

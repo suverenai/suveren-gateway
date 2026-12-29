@@ -1481,15 +1481,23 @@ async function serviceInstallLinux() {
 
   // Deliberately does NOT stop the running gateway — see the macOS note.
   const unitPath = systemdUnitPath();
+  let unitText;
+  try {
+    unitText = buildSystemdUnit({
+      nodePath: process.execPath,
+      serverEntry: SERVER_ENTRY,
+      logFile: LOG_FILE,
+      dataDir: process.env.SUVEREN_DATA_DIR ?? '',
+      // See the macOS note: a systemd user unit inherits no usable PATH either.
+      path: process.env.PATH ?? '',
+    });
+  } catch (err) {
+    // A path systemd cannot read back (lib/autostart-templates.mjs): nothing is written.
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
   mkdirSync(dirname(unitPath), { recursive: true });
-  writeFileSync(unitPath, buildSystemdUnit({
-    nodePath: process.execPath,
-    serverEntry: SERVER_ENTRY,
-    logFile: LOG_FILE,
-    dataDir: process.env.SUVEREN_DATA_DIR ?? '',
-    // See the macOS note: a systemd user unit inherits no usable PATH either.
-    path: process.env.PATH ?? '',
-  }), { encoding: 'utf8', mode: 0o644 });
+  writeFileSync(unitPath, unitText, { encoding: 'utf8', mode: 0o644 });
 
   runQuiet('systemctl', ['--user', 'daemon-reload']);
   // `enable` WITHOUT --now: registered for the next login, running instance
