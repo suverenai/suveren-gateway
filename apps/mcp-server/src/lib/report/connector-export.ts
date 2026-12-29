@@ -25,6 +25,7 @@ import { delimiter, dirname } from 'node:path';
 import type { ExportSystem, RunConnectorExport } from './types';
 import { reportSystem } from './systems';
 import { checkShippedProgramForStart } from '../shipped-files';
+import { connectorRunnerCommand } from '../connector-runner';
 
 export interface ConnectorExportConfig {
   /** `SUVEREN_INTEGRATIONS_DIR/node_modules/.bin` — where the connector's
@@ -98,12 +99,15 @@ export function createConnectorExportRunner(config: ConnectorExportConfig): RunC
       // using a shell when arguments ARE externally influenced).
       // A shipped connector runs by the full path of the file that was checked (never a name found in the current folder or on
       // PATH). On Windows that is quoted for the shell; the path comes from the tree's own folder, not from outside.
-      const command = shipped.command ? (process.platform === 'win32' ? `"${shipped.command}"` : shipped.command) : bin;
-      const result = await execFileAsync(command, ['export'], {
+      // A checked shipped connector runs its own file through the same loader as an MCP start (connector-runner.ts; no
+      // credentials, so no pipe): by the Node running the gateway, no shell, no shim.
+      const run = shipped.entry ? connectorRunnerCommand(shipped.entry, ['export']) : null;
+      const command = run ? run.command : shipped.command ? (process.platform === 'win32' ? `"${shipped.command}"` : shipped.command) : bin;
+      const result = await execFileAsync(command, run ? run.args : ['export'], {
         env,
         timeout: config.timeoutMs ?? 15_000,
         maxBuffer: 64 * 1024 * 1024,
-        shell: process.platform === 'win32',
+        shell: !run && process.platform === 'win32',
       });
       stdout = result.stdout;
     } catch (err) {

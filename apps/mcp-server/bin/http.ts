@@ -31,6 +31,7 @@ import { verifyGateContentHashes } from '../src/lib/gate-content';
 import type { GateContent } from '../src/lib/gate-store';
 import { IntegrationRegistry, type IntegrationConfig } from '../src/lib/integration-registry';
 import { IntegrationManager, getIntegrationsBinDir, removeOldConnectorTrees } from '../src/lib/integration-manager';
+import { isReservedCredentialName } from '../src/lib/reserved-credentials';
 import { createConnectorExportRunner, renderReportHtml, glossaryUsage, sanitizeReport, buildTicketDetails, buildExportBundle, buildExportDocument, suggestedFilename } from '../src/lib/report';
 import type { ReportSources, ReceiptArchiveReader } from '../src/lib/report';
 import { scopeReportSources, scopeReportSourcesToStoredWindow } from '../src/lib/report/window';
@@ -452,6 +453,13 @@ app.post('/internal/service-credentials', internalOnly, (req: Request, res: Resp
   };
   if (!serviceId || !credentials) {
     res.status(400).json({ error: 'Missing serviceId or credentials' });
+    return;
+  }
+  // A gateway-internal slot (the reading key 'e2eKey', ...) is not kept here: the MCP server never needs it, and no
+  // connector may receive it (reserved-credentials.ts).
+  if (isReservedCredentialName(serviceId)) {
+    console.error(`[Suveren MCP] Not storing ${serviceId}: reserved for the gateway itself, never a connector credential`);
+    res.json({ ok: true, stored: false });
     return;
   }
   serviceCredentials.set(serviceId, credentials);

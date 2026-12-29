@@ -107,8 +107,10 @@ jobs:
     env:
       SUVEREN_CP_PORT: 3500
       SUVEREN_MCP_PORT: 3530
-      # runner.temp is not available in a job-level env block; workspace is.
-      SUVEREN_DATA_DIR: ${{ github.workspace }}/.suveren-smoke
+      # runner.temp is not available in a job-level env block; workspace is. Beside the checkout, not in it: the
+      # checkout's own node_modules (pnpm) would sit above the connector tree, and the enforced shipped-file check
+      # refuses a node_modules folder above the tree that is not the gateway's own (Node would load from it).
+      SUVEREN_DATA_DIR: ${{ github.workspace }}/../.suveren-smoke
       # Pre-set so the integration smoke test can call the MCP server's
       # /internal API without an Authority Server account. server.js passes
       # this through to both children instead of generating a random one.
