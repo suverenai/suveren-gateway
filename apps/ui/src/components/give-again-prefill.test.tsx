@@ -35,12 +35,14 @@ vi.mock('../lib/sp-client', () => ({
     getGateContent: async () => ({ authorizationId: 'auth-old', path: 'reporting', profileId: OLD, gateContent: { intent: 'Weekly numbers for the board.' }, context: {}, storedAt: '' }),
     listProfiles: async () => [{ id: OLD, name: 'Reporting', version: '0.3' }, { id: NEW, name: 'Reporting', version: '0.4' }],
     getProfile: async () => NEW_PROFILE,
+    getTeamProfileConfig: async () => world.teamConfig,
     resyncGates: async () => {},
   },
 }));
 vi.mock('../lib/device-client', () => ({ deviceClient: { status: async () => ({ ok: true, status: 200, data: { setUp: true } }) } }));
+const world = vi.hoisted(() => ({ personal: true, teamConfig: null as unknown }));
 vi.mock('../contexts/AuthContext', () => ({
-  useAuth: () => ({ group: { name: 'Personal', isPersonal: true }, groupId: 'g-personal', domain: 'owner', deviceKeysSwitch: true, access: 'password' }),
+  useAuth: () => ({ group: { name: world.personal ? 'Personal' : 'Muster GmbH', isPersonal: world.personal }, groupId: world.personal ? 'g-personal' : 'g-team', domain: 'owner', deviceKeysSwitch: true, access: 'password' }),
 }));
 const navigate = vi.fn();
 vi.mock('react-router-dom', async (orig) => ({ ...(await orig<typeof import('react-router-dom')>()), useNavigate: () => navigate }));
@@ -62,7 +64,7 @@ function Host() {
   return <>{actions.nodes}</>;
 }
 
-beforeEach(() => { sessionStorage.clear(); navigate.mockReset(); });
+beforeEach(() => { sessionStorage.clear(); navigate.mockReset(); world.personal = true; world.teamConfig = null; });
 afterEach(() => cleanup());
 
 describe('item 77: Give again fills in the old mandate', () => {
@@ -74,10 +76,11 @@ describe('item 77: Give again fills in the old mandate', () => {
     const auth = JSON.parse(sessionStorage.getItem('agentAuth')!);
     const gate = JSON.parse(sessionStorage.getItem('agentGate')!);
     expect(auth.profileId).toBe(NEW);
-    expect(gate.bounds).toEqual({ read_max_age_days: 366, report_daily_max: 3, read_access: 'unlimited' });
+    expect(gate.bounds).toEqual({ read_max_age_days: 366, report_daily_max: 3, read_access: 'none' });
     expect(gate.boundsCut).toEqual([
       { field: 'read_max_age_days', from: 400, to: 366, why: 'maximum' },
-      { field: 'read_access', from: 'all', to: 'unlimited', why: 'not_offered' },
+      // never widened: a value no longer offered becomes the strictest one (values are permissive-first)
+      { field: 'read_access', from: 'all', to: 'none', why: 'not_offered' },
     ]);
     expect(gate.templateTitle).toBe('Board numbers (weekly)');
     expect(gate.templateMode).toBe('review');
@@ -87,14 +90,36 @@ describe('item 77: Give again fills in the old mandate', () => {
   });
 });
 
+describe('item 77 in a team: the team\'s hard limit cuts out loud too', () => {
+  it('a carried limit above the team\'s hard cap is set to it and reported', async () => {
+    world.personal = false;
+    world.teamConfig = { approvers: [], caps: { report_daily_max: 2 }, capKinds: {} };
+    render(<MemoryRouter><Host /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Give again' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+    const gate = JSON.parse(sessionStorage.getItem('agentGate')!);
+    expect(gate.bounds.report_daily_max).toBe(2);
+    expect(gate.boundsCut).toContainEqual({ field: 'report_daily_max', from: 3, to: 2, why: 'team_cap' });
+  });
+});
+
 describe('fitBoundsToProfile (generic, from the schema)', () => {
-  it('keeps allowed values; cuts above `maximum`; an enum value no longer offered goes to the default, else is left empty', async () => {
+  it('keeps allowed values; cuts above `maximum`; an enum value no longer offered goes to the strictest value, never a wider one', async () => {
     const { fitBoundsToProfile } = await import('@suveren/approval-card/lib/profile-upgrade');
     const schema = { fields: { a: { type: 'number', maximum: 10 }, b: { type: 'number' }, c: { boundType: { kind: 'enum', values: ['x', 'y'] } } } };
     expect(fitBoundsToProfile({ a: 10, b: 99999, c: 'y' }, schema)).toEqual({ bounds: { a: 10, b: 99999, c: 'y' }, cuts: [] });
-    expect(fitBoundsToProfile({ a: '12', c: 'z', other: 1 }, schema)).toEqual({
-      bounds: { a: 10, other: 1 },
-      cuts: [{ field: 'a', from: '12', to: 10, why: 'maximum' }, { field: 'c', from: 'z', to: null, why: 'not_offered' }],
+    expect(fitBoundsToProfile({ a: '12', b: '7', c: 'z', other: 1 }, schema)).toEqual({
+      bounds: { a: 10, b: 7, c: 'y', other: 1 },
+      cuts: [{ field: 'a', from: '12', to: 10, why: 'maximum' }, { field: 'c', from: 'z', to: 'y', why: 'not_offered' }],
     });
+  });
+
+  it('the notice describes only cuts that still hold, and only limits the page shows', async () => {
+    const { boundsCutLines } = await import('./BoundsCutNotice');
+    const cuts = [{ field: 'a', from: 400, to: 366, why: 'maximum' as const }, { field: 'b', from: 9, to: 5, why: 'team_cap' as const }];
+    const profile = { boundsSchema: { keyOrder: [], fields: { a: { type: 'number', displayName: 'Oldest record read' }, b: { type: 'number', displayName: 'Reports per day' } } } } as never;
+    expect(boundsCutLines(cuts, profile)).toHaveLength(2);
+    expect(boundsCutLines(cuts, profile, { a: 100, b: 5 })).toEqual(['Reports per day: the old mandate had 9, but your team allows at most 5. It is set to 5.']);
+    expect(boundsCutLines(cuts, profile, { a: 366, b: 5 }, new Set(['a']))).toHaveLength(1);
   });
 });

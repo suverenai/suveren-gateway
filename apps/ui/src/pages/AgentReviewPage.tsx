@@ -739,7 +739,7 @@ export function AgentReviewPage() {
               <span className="info-title">Scope &amp; Limits</span>
               <button className="info-edit" onClick={() => navigate('/mandates/new/intent?step=2')}>edit in step 2</button>
             </div>
-            <BoundsCutNotice cuts={boundsCut} profile={profile} />
+            <BoundsCutNotice cuts={boundsCut} profile={profile} current={gateData.bounds as Record<string, string | number>} shown={new Set(boundsEntries.map(([k]) => k))} />
             <dl className="info-kv">
               {chain && prepared && prepared.scope.map(r => (
                 <span key={`p-${r.field}`} style={{ display: 'contents' }}><dt>{r.label}</dt><dd>{limitValueText({ unit: r.unit }, r.value)}</dd></span>

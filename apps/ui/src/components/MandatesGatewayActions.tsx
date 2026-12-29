@@ -14,6 +14,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { deviceClient } from '../lib/device-client';
 import { endIsDeviceSigned } from '../lib/end-mandate';
 import { AuthorizePicker } from './AuthorizePicker';
+import { seedBoundValue } from './BoundsEditor';
 import { ExtendAuthModal } from './ExtendAuthModal';
 import { EndMandateHost } from './device/EndMandateHost';
 import { ChangeMandateHost } from './device/ChangeMandateHost';
@@ -125,6 +126,20 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
       // Item 77: a carried limit the profile does not allow as it was is set to what it allows, and the page says so (never silently).
       const fitted = fitBoundsToProfile(resolvedBounds, signProfile.boundsSchema);
       resolvedBounds = fitted.bounds;
+      // A team's hard limit cuts too, said the same way (the limits form would otherwise lower it without a word).
+      if (!group?.isPersonal) {
+        const config = await spClient.getTeamProfileConfig(groupId, resolvedProfileId).catch(() => null);
+        for (const [k, v] of Object.entries(resolvedBounds)) {
+          const def = signProfile.boundsSchema?.fields?.[k];
+          if (!def) continue;
+          const seeded = seedBoundValue(k, def as never, String(v), config);
+          if (seeded !== String(v)) {
+            const to = typeof v === 'number' ? Number(seeded) : seeded;
+            resolvedBounds = { ...resolvedBounds, [k]: to };
+            fitted.cuts.push({ field: k, from: v, to, why: 'team_cap' });
+          }
+        }
+      }
 
       sessionStorage.setItem('agentAuth', JSON.stringify({
         profileId: resolvedProfileId,
