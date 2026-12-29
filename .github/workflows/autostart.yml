@@ -1,0 +1,326 @@
+name: Login autostart (Linux systemd, Windows npm)
+
+# Runs the login autostart for real, from what a user installs with npm:
+# pack the bundle, `npm install -g` the tarball into a user prefix, then
+# `suveren-gateway service install`, a reboot-equivalent start by the
+# service manager itself, /health, crash recovery, `restart`, and
+# `service uninstall`. The Windows MSI path has its own job in
+# publish-windows.yml; macOS is not here (scarce runners; launchd needs a GUI
+# login session a runner does not have).
+#
+# Ports 7811 / 7841, set with `config set` like a user would, so the service
+# (which gets no environment from this shell) must read them from the saved
+# install settings.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'bundle/**'
+      - '.github/workflows/autostart.yml'
+      - '.github/autostart/**'
+  pull_request:
+    paths:
+      - 'bundle/**'
+      - 'apps/control-plane/src/index.ts'
+      - '.github/workflows/autostart.yml'
+      - '.github/autostart/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: autostart (ubuntu-24.04, systemd user unit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CP_PORT: '7811'
+      MCP_PORT: '7841'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Check out profile catalog
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: humanagencyprotocol/hap-profiles
+          path: .hap-profiles
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 9
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install workspace deps
+        run: pnpm install --frozen-lockfile
+      - name: Build apps
+        run: pnpm build
+      - name: Assemble bundle
+        run: node bundle/build.mjs
+        env:
+          HAP_PROFILES_SRC: ${{ github.workspace }}/.hap-profiles
+
+      - name: Pack, and install the tarball with npm into a user prefix
+        run: |
+          set -euo pipefail
+          cd bundle/dist
+          TARBALL=$(npm pack --silent --pack-destination "$RUNNER_TEMP")
+          PREFIX="$HOME/.npm-user"
+          npm install -g --prefix "$PREFIX" --no-audit --no-fund "$RUNNER_TEMP/$TARBALL"
+          echo "$PREFIX/bin" >> "$GITHUB_PATH"
+          ls -l "$PREFIX/bin"
+
+      - name: Start this user's systemd manager (linger), as a login would
+        run: |
+          set -euo pipefail
+          # The runner's steps run outside any logind session, so there is no
+          # `systemd --user` and no session bus. Lingering starts user@UID.service,
+          # the same manager a desktop login starts.
+          sudo loginctl enable-linger "$USER"
+          RT="/run/user/$(id -u)"
+          for i in $(seq 1 30); do [ -S "$RT/bus" ] && break; sleep 1; done
+          [ -S "$RT/bus" ] || { echo "::error::no user bus at $RT/bus"; exit 1; }
+          echo "XDG_RUNTIME_DIR=$RT" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=$RT/bus" >> "$GITHUB_ENV"
+          XDG_RUNTIME_DIR="$RT" systemctl --user is-system-running || true
+
+      - name: Save the ports the way a user does
+        run: |
+          set -euo pipefail
+          suveren-gateway config set port "$CP_PORT"
+          suveren-gateway config set mcp-port "$MCP_PORT"
+          suveren-gateway config get
+
+      - name: service install — unit written and enabled, nothing started now
+        run: |
+          set -euo pipefail
+          suveren-gateway service install
+          UNIT="$HOME/.config/systemd/user/suveren-gateway.service"
+          test -f "$UNIT"
+          cat "$UNIT"
+          grep -q -- '--autostart' "$UNIT"
+          grep -q 'WantedBy=default.target' "$UNIT"
+          test "$(systemctl --user is-enabled suveren-gateway.service)" = enabled
+          # Install registers for the NEXT login; it must not start a gateway now.
+          if curl -fsS "http://127.0.0.1:$CP_PORT/health" >/dev/null 2>&1; then
+            echo "::error::service install started a gateway"; exit 1
+          fi
+          suveren-gateway service status
+
+      - name: Reboot-equivalent — restart the user manager, the gateway must come up by itself
+        run: |
+          set -euo pipefail
+          sudo systemctl restart "user@$(id -u).service"
+          for i in $(seq 1 30); do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 1; done
+          . .github/autostart/wait-health.sh
+          wait_health "$CP_PORT" 120
+          wait_health "$MCP_PORT" 60
+          curl -fsS "http://127.0.0.1:$CP_PORT/health" | tee "$RUNNER_TEMP/health.json"; echo
+          node -e '
+            const h = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            if (h.status !== "ok") throw new Error("status " + h.status);
+            if (h.vaultUnlocked !== false) throw new Error("autostart must boot LOCKED");
+            if (h.installMethod !== "npm") throw new Error("installMethod " + h.installMethod);
+            console.log("ok: locked, npm, version " + h.version);
+          ' "$RUNNER_TEMP/health.json"
+          test "$(systemctl --user is-active suveren-gateway.service)" = active
+          suveren-gateway service status
+          suveren-gateway status | tee "$RUNNER_TEMP/status.txt"
+          grep -q 'managed by the login service' "$RUNNER_TEMP/status.txt"
+
+      - name: Crash — systemd brings it back
+        run: |
+          set -euo pipefail
+          . .github/autostart/wait-health.sh
+          OLD=$(systemctl --user show -p MainPID --value suveren-gateway.service)
+          echo "killing MainPID $OLD"
+          kill -9 "$OLD"
+          sleep 2
+          wait_health "$CP_PORT" 90
+          NEW=$(systemctl --user show -p MainPID --value suveren-gateway.service)
+          [ "$NEW" != "$OLD" ] && [ "$NEW" != 0 ] || { echo "::error::MainPID $OLD -> $NEW"; exit 1; }
+          echo "back as $NEW"
+
+      - name: CLI restart and stop on a service-run gateway
+        run: |
+          set -euo pipefail
+          . .github/autostart/wait-health.sh
+          OLD=$(systemctl --user show -p MainPID --value suveren-gateway.service)
+          suveren-gateway restart
+          sleep 2
+          wait_health "$CP_PORT" 90
+          NEW=$(systemctl --user show -p MainPID --value suveren-gateway.service)
+          [ "$NEW" != "$OLD" ] || { echo "::error::restart did not replace the process ($OLD)"; exit 1; }
+          # `stop` does not manage a service-run gateway: it must say so and fail, not claim "not running".
+          set +e
+          suveren-gateway stop > "$RUNNER_TEMP/stop.txt" 2>&1; rc=$?
+          set -e
+          cat "$RUNNER_TEMP/stop.txt"
+          [ "$rc" -ne 0 ] && grep -q 'login service' "$RUNNER_TEMP/stop.txt"
+          curl -fsS "http://127.0.0.1:$CP_PORT/health" >/dev/null
+
+      - name: service uninstall — gone, and the next start of the manager starts nothing
+        run: |
+          set -euo pipefail
+          . .github/autostart/wait-health.sh
+          suveren-gateway service uninstall
+          test ! -e "$HOME/.config/systemd/user/suveren-gateway.service"
+          if systemctl --user is-enabled suveren-gateway.service 2>/dev/null; then
+            echo "::error::still enabled"; exit 1
+          fi
+          suveren-gateway service status | tee "$RUNNER_TEMP/svc.txt"
+          grep -q 'not installed' "$RUNNER_TEMP/svc.txt"
+          # The running gateway keeps serving (by design) — and the CLI can still stop it.
+          curl -fsS "http://127.0.0.1:$CP_PORT/health" >/dev/null
+          suveren-gateway stop
+          wait_down "$CP_PORT" 30
+          sudo systemctl restart "user@$(id -u).service"
+          sleep 15
+          if curl -fsS "http://127.0.0.1:$CP_PORT/health" >/dev/null 2>&1; then
+            echo "::error::a gateway came back after uninstall"; exit 1
+          fi
+          echo "nothing came back after uninstall"
+
+      - name: Log on failure
+        if: failure()
+        run: |
+          journalctl --user -u suveren-gateway.service --no-pager -n 200 || true
+          tail -n 200 "$HOME/.suveren/gateway.log" 2>/dev/null || true
+          ls -la "$HOME/.suveren" 2>/dev/null || true
+
+  windows:
+    name: autostart (windows-latest, npm install, scheduled task)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CP_PORT: '7811'
+      MCP_PORT: '7841'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Check out profile catalog
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: humanagencyprotocol/hap-profiles
+          path: .hap-profiles
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 9
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install workspace deps
+        run: pnpm install --frozen-lockfile
+      - name: Build apps
+        run: pnpm build
+      - name: Assemble bundle
+        run: node bundle/build.mjs
+        env:
+          HAP_PROFILES_SRC: ${{ github.workspace }}/.hap-profiles
+
+      - name: Pack, and install the tarball with npm into a user prefix
+        shell: pwsh
+        run: |
+          Push-Location bundle/dist
+          $tarball = (npm pack --silent --pack-destination "$env:RUNNER_TEMP").Trim()
+          Pop-Location
+          if ($LASTEXITCODE -ne 0) { throw "npm pack exited $LASTEXITCODE" }
+          $prefix = Join-Path $env:USERPROFILE 'npm-user'
+          npm install -g --prefix "$prefix" --no-audit --no-fund (Join-Path $env:RUNNER_TEMP $tarball)
+          if ($LASTEXITCODE -ne 0) { throw "npm install exited $LASTEXITCODE" }
+          Add-Content -Path $env:GITHUB_PATH -Value $prefix
+          Get-ChildItem $prefix
+
+      - name: Save the ports the way a user does
+        shell: pwsh
+        run: |
+          suveren-gateway config set port $env:CP_PORT
+          if ($LASTEXITCODE -ne 0) { throw "config set port exited $LASTEXITCODE" }
+          suveren-gateway config set mcp-port $env:MCP_PORT
+          if ($LASTEXITCODE -ne 0) { throw "config set mcp-port exited $LASTEXITCODE" }
+          suveren-gateway config get
+
+      - name: service install — logon task for this user, node + server.js, headless
+        shell: pwsh
+        run: |
+          suveren-gateway service install
+          if ($LASTEXITCODE -ne 0) { throw "service install exited $LASTEXITCODE" }
+          $t = Get-ScheduledTask -TaskName 'Suveren' -ErrorAction Stop
+          $a = $t.Actions[0]
+          Write-Host "action: $($a.Execute) $($a.Arguments)"
+          if ($a.Execute -notlike '*\System32\conhost.exe') { throw "Command '$($a.Execute)', expected conhost.exe" }
+          $node = (Get-Command node).Source
+          if ($a.Arguments -notlike "--headless `"$node`" *server.js`" --autostart") { throw "Arguments '$($a.Arguments)'" }
+          $trig = $t.Triggers[0]
+          if ($trig.CimClass.CimClassName -ne 'MSFT_TaskLogonTrigger') { throw "trigger $($trig.CimClass.CimClassName)" }
+          $me = "$env:USERDOMAIN\$env:USERNAME"
+          if ($trig.UserId -ne $me) { throw "trigger UserId '$($trig.UserId)', expected '$me'" }
+          if ($t.Principal.RunLevel -ne 'Limited') { throw "RunLevel $($t.Principal.RunLevel)" }
+          if ($t.Principal.LogonType -ne 'Interactive') { throw "LogonType $($t.Principal.LogonType)" }
+          # Install registers for the next logon; nothing may be listening yet.
+          try { Invoke-RestMethod "http://127.0.0.1:$env:CP_PORT/health" -TimeoutSec 3 | Out-Null; throw "service install started a gateway" } catch { if ($_.Exception.Message -eq 'service install started a gateway') { throw } }
+          suveren-gateway service status
+
+      - name: Logon-equivalent — run the task in its own fresh environment
+        shell: pwsh
+        run: |
+          . .github/autostart/wait-health.ps1
+          schtasks /Run /TN Suveren
+          if ($LASTEXITCODE -ne 0) { throw "schtasks /Run exited $LASTEXITCODE" }
+          $h = Wait-Health $env:CP_PORT 180
+          Wait-Health $env:MCP_PORT 90 | Out-Null
+          Write-Host ($h | ConvertTo-Json -Depth 4)
+          if ($h.vaultUnlocked -ne $false) { throw "autostart must boot LOCKED" }
+          if ($h.installMethod -ne 'npm') { throw "installMethod '$($h.installMethod)'" }
+          $procs = Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*server.js*--autostart*' }
+          if (-not $procs) { throw "no server.js --autostart process" }
+          suveren-gateway service status
+          $st = suveren-gateway status | Out-String
+          Write-Host $st
+          if ($st -notmatch 'managed by the login service') { throw "status did not report the login service" }
+
+      - name: CLI restart and stop on a task-run gateway
+        shell: pwsh
+        run: |
+          . .github/autostart/wait-health.ps1
+          $old = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*server.js*--autostart*' }).ProcessId
+          suveren-gateway restart
+          if ($LASTEXITCODE -ne 0) { throw "restart exited $LASTEXITCODE" }
+          Start-Sleep -Seconds 3
+          Wait-Health $env:CP_PORT 180 | Out-Null
+          $new = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*server.js*--autostart*' }).ProcessId
+          Write-Host "before: $old  after: $new"
+          if (-not $new) { throw "no autostart process after restart" }
+          if (@($new | Where-Object { $old -contains $_ }).Count -gt 0) { throw "restart did not replace the process" }
+          $out = suveren-gateway stop 2>&1 | Out-String
+          $rc = $LASTEXITCODE
+          Write-Host $out
+          if ($rc -eq 0 -or $out -notmatch 'login service') { throw "stop on a task-run gateway: exit $rc" }
+          $global:LASTEXITCODE = 0
+          Wait-Health $env:CP_PORT 10 | Out-Null
+
+      - name: service uninstall — task gone, and the CLI can still stop the running gateway
+        shell: pwsh
+        run: |
+          . .github/autostart/wait-health.ps1
+          suveren-gateway service uninstall
+          if ($LASTEXITCODE -ne 0) { throw "service uninstall exited $LASTEXITCODE" }
+          if (Get-ScheduledTask -TaskName 'Suveren' -ErrorAction SilentlyContinue) { throw "task still registered" }
+          $s = suveren-gateway service status | Out-String
+          if ($s -notmatch 'not installed') { throw "service status: $s" }
+          Wait-Health $env:CP_PORT 10 | Out-Null
+          suveren-gateway stop
+          if ($LASTEXITCODE -ne 0) { throw "stop after uninstall exited $LASTEXITCODE" }
+          Wait-Down $env:CP_PORT 30
+
+      - name: Clean up and log on failure
+        if: always()
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*server.js*--autostart*' } |
+            ForEach-Object { taskkill.exe /PID $_.ProcessId /T /F | Out-Null }
+          schtasks /Delete /TN Suveren /F 2>$null | Out-Null
+          $log = Join-Path $env:USERPROFILE '.suveren\gateway.log'
+          if (Test-Path $log) { Get-Content $log -Tail 200 }
+          $global:LASTEXITCODE = 0
