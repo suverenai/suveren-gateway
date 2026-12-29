@@ -9,7 +9,7 @@
     "@humanagencyp/email-mcp": "0.5.3",
     "@humanagencyp/erp-mcp": "0.10.1",
     "@humanagencyp/files-mcp": "0.1.2",
-    "@humanagencyp/google-calendar-mcp": "0.1.2",
+    "@humanagencyp/google-calendar-mcp": "0.2.0",
     "@humanagencyp/linkedin-mcp": "1.0.8",
     "@humanagencyp/records-mcp": "1.1.0",
     "mcp-remote": "0.16.8"
