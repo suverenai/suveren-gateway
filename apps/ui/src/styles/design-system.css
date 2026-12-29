@@ -2953,11 +2953,11 @@ body.is-updating .simulation-banner {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  min-height: 2.1rem; /* the button's height: no jump when it goes at the first key */
 }
 .intent-start-btn {
   font-size: 0.8rem;
   padding: 0.3rem 0.6rem;
-  margin-top: 0.25rem;
 }
 
 .intent-footer {

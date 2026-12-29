@@ -57,6 +57,8 @@ describe('intent step: the starter text can be edited', () => {
     await waitFor(() => expect(field()).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: START_FROM_STARTER_LABEL }));
     expect(field().value).toBe(HINT);
+    // Focus lands in the field, ready to edit (the button itself is gone).
+    expect(document.activeElement).toBe(field());
     // The button only offers itself on an empty field: it never overwrites the person's words.
     expect(screen.queryByRole('button', { name: START_FROM_STARTER_LABEL })).toBeNull();
     // Unchanged, the starter text is not the person's intent.
@@ -66,6 +68,32 @@ describe('intent step: the starter text can be edited', () => {
     fireEvent.change(field(), { target: { value: `${HINT}\n\nWatch out — only the sales area for now.` } });
     expect(cont().disabled).toBe(false);
     expect(screen.queryByTestId('intent-starter-unchanged')).toBeNull();
+  });
+
+  it('a restored draft equal to the starter text is still not the intent', async () => {
+    sessionStorage.setItem('agentGate', JSON.stringify({ gateContent: { intent: HINT.replace(/\n/g, '\r\n') } }));
+    open();
+    await waitFor(() => expect(field()).toBeTruthy());
+    expect(cont().disabled).toBe(true);
+    expect(screen.getByTestId('intent-starter-unchanged')).toBeTruthy();
+    expect(cont().getAttribute('aria-describedby')).toBe('intent-starter-unchanged');
+  });
+
+  it('Continue stores the edited text as the intent', async () => {
+    open();
+    await waitFor(() => expect(field()).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: START_FROM_STARTER_LABEL }));
+    fireEvent.change(field(), { target: { value: `${HINT} Sales only.` } });
+    fireEvent.click(cont());
+    expect(JSON.parse(sessionStorage.getItem('agentGate') ?? '{}').gateContent.intent).toBe(`${HINT} Sales only.`);
+  });
+
+  it('a field holding only spaces offers the button again', async () => {
+    open();
+    await waitFor(() => expect(field()).toBeTruthy());
+    fireEvent.change(field(), { target: { value: '   ' } });
+    expect(screen.getByRole('button', { name: START_FROM_STARTER_LABEL })).toBeTruthy();
+    expect(cont().disabled).toBe(true);
   });
 
   it('typed text stays and enables Continue (no state loss)', async () => {

@@ -19,5 +19,8 @@ describe('intentReady', () => {
     expect(intentReady(`${INTENT_TEMPLATE}\n`, INTENT_TEMPLATE)).toBe(false);
     expect(intentReady(`${INTENT_TEMPLATE} Sales only.`, INTENT_TEMPLATE)).toBe(true);
     expect(intentReady('Help me set up sales.', INTENT_TEMPLATE)).toBe(true);
+    // Line endings, blank lines and double spaces are not a change of words.
+    expect(intentReady(INTENT_TEMPLATE.replace(/\n/g, '\r\n'), INTENT_TEMPLATE)).toBe(false);
+    expect(intentReady(INTENT_TEMPLATE.replace(/\n\n/g, '\n'), INTENT_TEMPLATE)).toBe(false);
   });
 });

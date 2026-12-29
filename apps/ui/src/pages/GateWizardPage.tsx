@@ -1,4 +1,4 @@
-import { useState, useEffect, type ReactNode } from 'react';
+import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { spClient, type ProfileConfig } from '../lib/sp-client';
 import { StepIndicator } from '../components/StepIndicator';
@@ -68,6 +68,7 @@ export function GateWizardPage() {
   // stored with the local gate entry so IDs render as names everywhere.
   const [contextLabels, setContextLabels] = useState<Record<string, Record<string, string>>>({});
   const [intent, setIntent] = useState('');
+  const intentRef = useRef<HTMLTextAreaElement>(null);
   const [chatOpenMobile, setChatOpenMobile] = useState(false);
   // The AI helper beside the intent only exists with an AI assistant set up
   // (Settings) — without one it is an empty box. null until known.
@@ -307,24 +308,29 @@ export function GateWizardPage() {
             <div className="field-editable" style={{ marginBottom: 0 }}>
               <div className="field-label"><span className="pen">✎</span> Intent — your words, signed with the grant</div>
               <textarea
+                ref={intentRef}
                 className="intent-textarea"
+                aria-label="Intent"
                 value={intent}
                 placeholder={starter}
                 onChange={e => handleIntentChange(e.target.value)}
               />
               <div className="intent-field-foot">
-                {intent === '' ? (
+                {intent.trim() === '' ? (
                   <button
                     type="button"
                     className="btn btn-ghost intent-start-btn"
                     data-testid="intent-start-from-starter"
-                    onClick={() => handleIntentChange(starter)}
+                    onClick={() => { handleIntentChange(starter); intentRef.current?.focus(); }}
                   >
                     {START_FROM_STARTER_LABEL}
                   </button>
                 ) : <span />}
                 <div className="char-counter">{intent.length} / 2000</div>
               </div>
+              {starterUnchanged && (
+                <p className="intent-ai-hint" id="intent-starter-unchanged" role="status" data-testid="intent-starter-unchanged">{STARTER_UNCHANGED_HINT}</p>
+              )}
             </div>
             {aiConfigured === false && (
               <p className="intent-ai-hint">
@@ -377,13 +383,11 @@ export function GateWizardPage() {
                 className="btn btn-primary intent-continue-btn"
                 onClick={handleIntentNext}
                 disabled={!intentChanged}
+                aria-describedby={starterUnchanged ? 'intent-starter-unchanged' : undefined}
               >
                 Continue to Review
               </button>
             </div>
-            {starterUnchanged && (
-              <p className="intent-ai-hint" data-testid="intent-starter-unchanged">{STARTER_UNCHANGED_HINT}</p>
-            )}
 
             {/* Encryption notice — informational hint box below the action */}
             {(profileConfig?.approvers?.length ?? 0) > 0 && (

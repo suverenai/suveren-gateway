@@ -24,6 +24,11 @@ export const STARTER_UNCHANGED_HINT = 'Change the text so it says what you want.
  * empty and not the starter text unchanged.
  */
 export function intentReady(intent: string, starter: string): boolean {
-  const t = intent.trim();
-  return t !== '' && t !== starter.trim();
+  const t = squash(intent);
+  return t !== '' && t !== squash(starter);
+}
+
+/** Whitespace-insensitive form: line endings, blank lines and double spaces are not a change of words. */
+function squash(s: string): string {
+  return s.replace(/\s+/g, ' ').trim();
 }
