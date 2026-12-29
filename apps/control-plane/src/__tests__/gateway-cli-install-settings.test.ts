@@ -118,7 +118,7 @@ describe('config set / get / unset', () => {
   it('a new mcp-port tells the user to reconnect their AI assistants', () => {
     const c = ctx();
     const { stdout } = run(c, ['config', 'set', 'mcp-port', '15531']);
-    expect(stdout).toContain('http://localhost:15531/mcp');
+    expect(stdout).toContain('http://127.0.0.1:15531/mcp');
   });
 });
 
