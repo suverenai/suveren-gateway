@@ -94,6 +94,11 @@ export interface CachedAuthorization {
   /** v0.8 — the signed `version` of the mandate named by {@link mandateId}. */
   mandateVersion?: string;
   /**
+   * The latest `expires_at` of the signed mandates this entry honours (from the signed payload, not the Authority Server's
+   * plain field). Stored with the local gate so that an ended mandate can be told apart from one the server merely stops serving.
+   */
+  signedExpiresAt?: number;
+  /**
    * v0.8 (protocol.md → Proposals, rule 2) — who a proposal under this grant
    * is encrypted to, read from the SIGNED payload of the most recently issued
    * decodable mandate (the one the Authority Server checks a proposal
@@ -150,6 +155,13 @@ export class AttestationCache {
   private grantGate: GrantGate | null = null;
   /** Authorizations the gate refused, with the reason: shown to the person, never honoured. In memory, like the cache. */
   private withheld = new Map<string, { code: string; text: string; profileId?: string; ownerDid?: string; mandateId?: string }>();
+  /**
+   * Why the last `syncAuthorization` of an id gave nothing although no check refused it: the Authority Server did not serve it
+   * (`unknown`), SAID it is revoked (`revoked`, an unsigned flag), a revoke signed by the owner's device verified here
+   * (`revoked_verified`), no live blob is left (`expired`, again the server's say-so), or the person replaced it on this gateway
+   * (`replaced`). Only a verified ending lets the re-sync delete the stored gate (gate-resync.ts).
+   */
+  private ending = new Map<string, 'unknown' | 'revoked' | 'revoked_verified' | 'expired' | 'replaced'>();
 
   /**
    * An entry is only as old as its last successful check. Rechecked every GRANT_RECHECK_MS (the owner's revoke,
@@ -207,6 +219,26 @@ export class AttestationCache {
   stopGrantRecheck(): void {
     if (this.recheckTimer) clearInterval(this.recheckTimer);
     this.recheckTimer = null;
+  }
+
+  /** Why the last sync of this id gave nothing although no check refused it (see {@link ending}), or undefined. */
+  endingOf(authorizationId: string): 'unknown' | 'revoked' | 'revoked_verified' | 'expired' | 'replaced' | undefined {
+    return this.ending.get(authorizationId);
+  }
+
+  /**
+   * The re-sync keeps a stored gate whose mandate the Authority Server no longer serves, or says is ended, without proof
+   * (recheck R4 F2): it is not honoured (nothing is cached for it) and it is listed as held back with this verdict, so the page and
+   * the AI can say why. The timer's re-check asks again; once the server serves it again and every check holds, it gates again.
+   */
+  holdNotServed(authorizationId: string, profileId: string): void {
+    const e = this.ending.get(authorizationId);
+    this.authorizations.delete(authorizationId);
+    if (e === 'revoked' || e === 'expired') {
+      this.withheld.set(authorizationId, { code: 'mandate_ended_at_server', profileId, text: 'the Authority Server says this mandate has ended, but this gateway has no proof of that (no signed revocation, and its signed end date has not passed). It is not used; it is kept on this computer.' });
+    } else {
+      this.withheld.set(authorizationId, { code: 'mandate_unknown_at_server', profileId, text: 'the Authority Server does not know this mandate. It is not used until the server knows it again; it is kept on this computer.' });
+    }
   }
 
   /** Why an authorization is not honoured on this gateway (the last check refused it), or undefined. */
@@ -428,13 +460,29 @@ export class AttestationCache {
   }
 
   /**
+   * The Authority Server flags this authorization revoked. Proof of that is a revoke the owner's device signed: the grant gate
+   * finds and verifies it (and records it as final). Without device keys, or when no such revoke verifies, the flag is the
+   * server's say-so only. Never throws: a check that cannot be made is no proof.
+   */
+  private async revokeVerified(authorizationId: string, attestations: Array<{ blob: string }>): Promise<boolean> {
+    if (!this.grantGate || attestations.length === 0) return false;
+    try {
+      const g = await this.grantGate({ authorizationId, attestations });
+      return !g.ok && g.code === 'mandate_revoked';
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Fetch attestation data from SP for a frame hash and cache it.
    */
   async syncAuthorization(authorizationId: string): Promise<CachedAuthorization | null> {
     const result = await this.spClient.getAttestations(authorizationId);
-    if (!result.profile_id) return null;
+    this.ending.delete(authorizationId);
+    if (!result.profile_id) { this.ending.set(authorizationId, 'unknown'); return null; }
     // An answer for another authorization than the one asked for is no answer (a mix-up here would honour the wrong grant).
-    if (result.authorization_id !== undefined && result.authorization_id !== authorizationId) return null;
+    if (result.authorization_id !== undefined && result.authorization_id !== authorizationId) { this.ending.set(authorizationId, 'unknown'); return null; }
 
     // v0.6 — drop a REVOKED authorization so it is never listed or matched. A
     // revoked-but-unexpired attestation can't issue a receipt, so matching it for
@@ -442,12 +490,14 @@ export class AttestationCache {
     if (result.revoked) {
       this.authorizations.delete(authorizationId);
       this.withheld.delete(authorizationId); // an ended mandate is not "held back"
+      this.ending.set(authorizationId, await this.revokeVerified(authorizationId, result.attestations) ? 'revoked_verified' : 'revoked');
       return null;
     }
     // Replaced by a mandate the person approved: same as revoked on this gateway.
     if (this.isReplaced(authorizationId)) {
       this.authorizations.delete(authorizationId);
       this.withheld.delete(authorizationId);
+      this.ending.set(authorizationId, 'replaced');
       return null;
     }
 
@@ -486,6 +536,7 @@ export class AttestationCache {
     if (!result.attestations.some(a => a.expires_at > nowSec0)) {
       this.authorizations.delete(result.authorization_id);
       this.withheld.delete(result.authorization_id);
+      this.ending.set(authorizationId, 'expired');
       return null;
     }
 
@@ -553,6 +604,13 @@ export class AttestationCache {
       }
     }
     mandateId ??= mandateIds[0];
+    let signedExpiresAt: number | undefined;
+    for (const a of attestations) {
+      try {
+        const e = decodeMandateBlob(a.blob).payload.expires_at;
+        if (typeof e === 'number' && Number.isFinite(e)) signedExpiresAt = Math.max(signedExpiresAt ?? e, e);
+      } catch { /* undecodable: says no end date */ }
+    }
 
     let proposalReaders: CachedAuthorization['proposalReaders'];
     let latestIssuedAt = -Infinity;
@@ -592,6 +650,7 @@ export class AttestationCache {
       mandateId,
       mandateIds,
       mandateVersion,
+      signedExpiresAt,
       proposalReaders,
       subjects,
       complete: result.complete,
@@ -601,6 +660,8 @@ export class AttestationCache {
     // Key by the per-ceremony id — grants can never merge or overwrite.
     this.authorizations.set(auth.authorizationId, auth);
     this.verifiedAt.set(auth.authorizationId, Date.now());
+    // Served and checked again: whatever kept it back before (held by the re-sync as not served) no longer holds.
+    this.withheld.delete(auth.authorizationId);
     return auth;
   }
 

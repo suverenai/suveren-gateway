@@ -21,6 +21,7 @@ import { SPClient, type SPProposal } from '../src/lib/sp-client';
 import { makeGrantGate, resyncVerdict, checkMandateGrant } from '../src/lib/mandate-grants';
 import { gateStoreHold, type BodyHold } from '../src/lib/mandate-bodies';
 import { GateStore } from '../src/lib/gate-store';
+import { resyncStoredGates } from '../src/lib/gate-resync';
 import { registerProfile, clearProfiles, computeProfileHash, computeScopeHash, computeIntentHash, encryptProposalContent, decryptProposalContent, generateReaderKeyPair, type AgentProfile } from '@hap/core';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -648,6 +649,87 @@ describe('the resync of stored gates (bin/http.ts)', () => {
     // an authorization the Authority Server no longer serves is an orphan (the existing rule)
     const none = await w.cache.syncAuthorization('authz_33333333-3333-3333-3333-333333333333');
     expect(resyncVerdict(w.cache, 'authz_33333333-3333-3333-3333-333333333333', !!none)).toBe('orphan');
+  });
+});
+
+describe('a re-sync never deletes a stored mandate on the Authority Server\'s word alone (recheck R4 F2)', () => {
+  async function stored(w: World): Promise<{ gates: GateStore; run: () => Promise<{ synced: number; orphaned: number }>; lines: string[] }> {
+    const dir = mkdtempSync(join(tmpdir(), 'gate-resync-'));
+    open.push(async () => rmSync(dir, { recursive: true, force: true }));
+    const gates = new GateStore(dir);
+    gates.set(AUTHZ, { authorizationId: AUTHZ, path: AUTHZ, profileId: 'test-pay@1', gateContent: { intent: 'pay the suppliers' }, storedAt: new Date().toISOString() });
+    const lines: string[] = [];
+    const run = () => resyncStoredGates({
+      cache: w.cache, gates, log: l => lines.push(l),
+      setGateContent: (g, auth) => gates.set(g.authorizationId, { ...g, profileId: auth.profileId, ...(auth.signedExpiresAt !== undefined ? { expiresAt: auth.signedExpiresAt } : {}) }),
+    });
+    return { gates, run, lines };
+  }
+
+  it('the server answers that it does not know the mandate: the intent stays, nothing is honoured, and it gates again once the server knows it', async () => {
+    const w = await world();
+    const s = await stored(w);
+    expect(await s.run()).toMatchObject({ synced: 1, orphaned: 0 });
+    // the answer the real Authority Server gives for an id it does not know (and a server restored from an old backup)
+    w.as.blobs.delete(AUTHZ);
+    expect(await s.run()).toMatchObject({ synced: 0, orphaned: 0 });
+    expect(s.gates.get(AUTHZ)?.gateContent.intent).toBe('pay the suppliers');
+    expect(w.cache.getAuthorization(AUTHZ)).toBeNull();
+    expect(w.cache.withheldReason(AUTHZ)?.code).toBe('mandate_unknown_at_server');
+    expect(w.cache.withheldList().map(h => h.code)).toEqual(['mandate_unknown_at_server']);
+    // the server knows it again: the same stored intent gates, the person gives nothing again
+    w.as.blobs.set(AUTHZ, [blob(w.payload)]);
+    expect(await s.run()).toMatchObject({ synced: 1, orphaned: 0 });
+    expect(w.cache.getAuthorization(AUTHZ)?.authorizationId).toBe(AUTHZ);
+    expect(w.cache.withheldReason(AUTHZ)).toBeUndefined();
+  });
+
+  it('an answer for another authorization is the same: kept, not honoured', async () => {
+    const w = await world();
+    const s = await stored(w);
+    w.as.answerAuthz = 'authz_22222222-2222-2222-2222-222222222222';
+    await s.run();
+    expect(s.gates.get(AUTHZ)).not.toBeNull();
+    expect(w.cache.withheldReason(AUTHZ)?.code).toBe('mandate_unknown_at_server');
+  });
+
+  it('the server SAYS revoked (an unsigned flag): kept, not honoured, filed as ended at the server', async () => {
+    const w = await world();
+    const s = await stored(w);
+    await s.run();
+    w.as.revokedIds.add(AUTHZ);
+    expect(await s.run()).toMatchObject({ synced: 0, orphaned: 0 });
+    expect(s.gates.get(AUTHZ)).not.toBeNull();
+    expect(w.cache.getAuthorization(AUTHZ)).toBeNull();
+    expect(w.cache.withheldReason(AUTHZ)?.code).toBe('mandate_ended_at_server');
+  });
+
+  it('a revoke the owner\'s device signed is a verified ending: the stored intent goes', async () => {
+    const w = await world();
+    const s = await stored(w);
+    await s.run();
+    w.as.grants.set(MANDATE_ID, [...w.as.grants.get(MANDATE_ID)!, await grantFor(w.owner, w.payload, { op: 'revoke', version: 1 })]);
+    expect(await s.run()).toMatchObject({ orphaned: 1 });
+    expect(s.gates.get(AUTHZ)).toBeNull();
+    // the same when the server also flags it revoked
+    const w2 = await world();
+    const s2 = await stored(w2);
+    await s2.run();
+    w2.as.grants.set(MANDATE_ID, [...w2.as.grants.get(MANDATE_ID)!, await grantFor(w2.owner, w2.payload, { op: 'revoke', version: 1 })]);
+    w2.as.revokedIds.add(AUTHZ);
+    expect(await s2.run()).toMatchObject({ orphaned: 1 });
+    expect(s2.gates.get(AUTHZ)).toBeNull();
+  });
+
+  it('the signed expiry is kept with the intent; once it has passed the stored intent goes, whatever the server says', async () => {
+    const w = await world();
+    const s = await stored(w);
+    await s.run();
+    expect(s.gates.get(AUTHZ)?.expiresAt).toBe(w.payload.expires_at);
+    w.as.blobs.delete(AUTHZ);
+    s.gates.set(AUTHZ, { ...s.gates.get(AUTHZ)!, expiresAt: now() - 1 });
+    expect(await s.run()).toMatchObject({ orphaned: 1 });
+    expect(s.gates.get(AUTHZ)).toBeNull();
   });
 });
 
