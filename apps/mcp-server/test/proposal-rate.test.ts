@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { registerProfile, clearProfiles, type AgentProfile } from '@hap/core';
 import { createGatedToolHandler } from '../src/lib/tool-proxy';
 import { ProposalRate, proposalRate, PER_MANDATE, PER_GATEWAY, proposalRateRefusalText } from '../src/lib/proposal-rate';
+import { SPProposalError } from '../src/lib/sp-client';
 import type { SharedState, EnrichedAuthorization } from '../src/lib/shared-state';
 import type { CachedAuthorization } from '../src/lib/attestation-cache';
 import type { IntegrationManager, DiscoveredTool } from '../src/lib/integration-manager';
@@ -45,6 +46,7 @@ describe('ProposalRate', () => {
     expect(t).toContain('20 approvals under this mandate in the last 10 minutes');
     expect(t).toContain('Nothing was asked and no ticket was requested');
     expect(t).toContain('2 minutes');
+    expect(proposalRateRefusalText({ ok: false, scope: 'gateway', max: 300, windowMs: 86_400_000, retryAfterMs: 1 })).toContain('on this gateway in the last 24 hours');
   });
 });
 
@@ -68,7 +70,7 @@ const TOOL = {
   gating: { profile: PROFILE_ID, executionMapping: {}, staticExecution: { action_type: 'notify' } },
 } as unknown as DiscoveredTool;
 
-function harness(authIds: string[], submitFails = false) {
+function harness(authIds: string[], submitFails: false | 'refused' | 'timeout' = false) {
   const auths = authIds.map(id => ({
     authorizationId: id, profileId: PROFILE_ID, path: 'rate-routine',
     frame: { profile: PROFILE_ID, note_daily_max: 1000 }, bounds: { profile: PROFILE_ID, note_daily_max: 1000 }, context: {}, attestations: [], requiredDomains: [], attestedDomains: [],
@@ -76,7 +78,8 @@ function harness(authIds: string[], submitFails = false) {
   }) as unknown as EnrichedAuthorization);
   let n = 0;
   const submitProposal = vi.fn().mockImplementation(async () => {
-    if (submitFails) throw new Error('server down');
+    if (submitFails === 'refused') throw new SPProposalError('refused', 400, { errors: [{ code: 'BAD_REQUEST' }] });
+    if (submitFails === 'timeout') throw new Error('The operation was aborted due to timeout');
     return { proposal: { id: `prop-${n++}` }, unreadableFor: [] };
   });
   const recorded: Array<Record<string, unknown>> = [];
@@ -106,13 +109,20 @@ describe('A4-3 (re-run): 400 parallel review requests', () => {
     const refused = results.filter(r => r.isError);
     expect(refused).toHaveLength(400 - limit);
     expect((refused[0].content[0] as { text: string }).text).toContain(`you already asked for ${limit} approvals under this mandate`);
-    expect(h.recorded.filter(r => r.code === 'PROPOSAL_RATE_LIMITED')).toHaveLength(400 - limit);
+    // One blocked record for the flood, not 380: the person's list of blocked calls is kept.
+    expect(h.recorded.filter(r => r.code === 'PROPOSAL_RATE_LIMITED')).toHaveLength(1);
   });
 
-  it('a request the Authority Server did not take is not counted', async () => {
-    const h = harness(['authz_00000000-0000-4000-8000-00000000rat2'], true);
-    for (let i = 0; i < 30; i++) await h.handler({ note: 'x' }); // one after the other: a failed one is released before the next
+  it('a request the Authority Server refused is not counted', async () => {
+    const h = harness(['authz_00000000-0000-4000-8000-00000000rat2'], 'refused');
+    for (let i = 0; i < 30; i++) await h.handler({ note: 'x' }); // one after the other: a refused one is released before the next
     expect(h.submitProposal).toHaveBeenCalledTimes(30);
+  });
+
+  it('a request whose answer was lost (timeout) stays counted: it may have been filed', async () => {
+    const h = harness(['authz_00000000-0000-4000-8000-00000000rat3'], 'timeout');
+    for (let i = 0; i < 30; i++) await h.handler({ note: 'x' });
+    expect(h.submitProposal).toHaveBeenCalledTimes(PER_MANDATE[0].max);
   });
 
   it('the gateway-wide limit holds across mandates', () => {

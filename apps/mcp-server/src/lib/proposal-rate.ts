@@ -6,8 +6,9 @@
  * ran without approval, but the person could no longer find what to decide.
  *
  * Each new request is counted before it leaves the gateway, per mandate and for the whole
- * gateway, over a short and a long window. A request the Authority Server did not take is not
- * counted (release). Counted in this process only: a gateway restart starts the count again,
+ * gateway, over a short and a long window. It counts requests FILED, not requests still waiting:
+ * a decided request keeps its place in the window. A request the Authority Server answered with
+ * a refusal is not counted (release); one whose answer was lost (a timeout) stays counted. Counted in this process only: a gateway restart starts the count again,
  * and the AI cannot restart the gateway.
  *
  * The numbers are the owner's choice (DRAFT, text round "Security review: boundary/team/device").
@@ -33,6 +34,16 @@ export type Reservation =
 export class ProposalRate {
   private byMandate = new Map<string, number[]>();
   private all: number[] = [];
+  private recorded = new Map<string, number>();
+
+  /** Whether a refusal for `key` ('*' for the gateway) should be recorded now: once per minute per key. */
+  shouldRecord(key: string, now = Date.now()): boolean {
+    const last = this.recorded.get(key);
+    if (last !== undefined && now - last < 60_000) return false;
+    this.recorded.set(key, now);
+    if (this.recorded.size > 1000) this.recorded.clear();
+    return true;
+  }
 
   constructor(
     private readonly perMandate: RateWindow[] = PER_MANDATE,
@@ -79,7 +90,7 @@ export class ProposalRate {
 /** The one counter of this gateway process. */
 export const proposalRate = new ProposalRate();
 
-function spanText(ms: number): string {
+export function rateSpanText(ms: number): string {
   if (ms >= 60 * 60_000) return `${Math.round(ms / (60 * 60_000))} hours`;
   return `${Math.round(ms / 60_000)} minutes`;
 }
@@ -88,7 +99,8 @@ function spanText(ms: number): string {
 export function proposalRateRefusalText(r: Extract<Reservation, { ok: false }>): string {
   const where = r.scope === 'mandate' ? 'under this mandate' : 'on this gateway';
   const wait = Math.max(1, Math.ceil(r.retryAfterMs / 60_000));
-  return `Refused: you already asked for ${r.max} approvals ${where} in the last ${spanText(r.windowMs)}. ` +
+  return `Refused: you already asked for ${r.max} approvals ${where} in the last ${rateSpanText(r.windowMs)}. ` +
     'Nothing was asked and no ticket was requested. ' +
-    `Tell the person that requests are waiting for them under **Approvals**. Ask again in ${wait} minute${wait === 1 ? '' : 's'} at the earliest.`;
+    `Tell the person you asked for many approvals in a short time; any that still wait are under **Approvals**. ` +
+    `Ask again in ${wait} minute${wait === 1 ? '' : 's'} at the earliest.`;
 }

@@ -26,7 +26,7 @@ import { computeContentBinding, attachTicketId } from './content-binding';
 import { unclassifiedArgs, sealedArgsRefusalText } from './sealed-args';
 import { applySettingArgs, settingArgsRefusalText } from './setting-args';
 import { hashToolArgs } from './execution-journal';
-import { proposalRate, proposalRateRefusalText } from './proposal-rate';
+import { proposalRate, proposalRateRefusalText, rateSpanText } from './proposal-rate';
 import { computeSubmissionPreviewHash, failedBlockingChecks, getToolDisplayHints } from './preview';
 import { GATEWAY_VERSION } from './client-version';
 import { blockingRefusalReason } from './checks';
@@ -658,15 +658,19 @@ function reserveProposal(
 ): { ok: true; release: () => void } | { ok: false; result: { content: Array<{ type: 'text'; text: string }>; isError: true } } {
   const r = proposalRate.reserve(authzId);
   if (r.ok) return r;
-  recordBlocked(state, tool, {
-    kind: 'check',
-    // DRAFT (text round "Security review: boundary/team/device"): shown to the person under the page's recent blocks.
-    detail: `Too many approval requests ${r.scope === 'mandate' ? 'under this mandate' : 'on this gateway'}: ${r.max} in ${Math.round(r.windowMs / 60_000)} minutes.`,
-    mandateId: authzId,
-    who: 'gateway',
-    code: 'PROPOSAL_RATE_LIMITED',
-    limit: r.max,
-  });
+  // One blocked record per limit per minute, with the count: a flood of refusals must not become a flood in the person's
+  // list of blocked calls (it keeps only the newest 200).
+  if (proposalRate.shouldRecord(r.scope === 'mandate' ? authzId : '*')) {
+    recordBlocked(state, tool, {
+      kind: 'check',
+      // DRAFT (text round "Security review: boundary/team/device"): shown to the person under the page's recent blocks.
+      detail: `The AI asked for too many approvals ${r.scope === 'mandate' ? 'under this mandate' : 'on this gateway'}: more than ${r.max} in ${rateSpanText(r.windowMs)}. The gateway refused the rest.`,
+      ...(r.scope === 'mandate' ? { mandateId: authzId } : {}),
+      who: 'gateway',
+      code: 'PROPOSAL_RATE_LIMITED',
+      limit: r.max,
+    });
+  }
   return { ok: false, result: { content: [{ type: 'text', text: proposalRateRefusalText(r) }], isError: true } };
 }
 
@@ -2288,7 +2292,7 @@ function createGatedToolHandlerInner(
               }],
             };
           } catch (err) {
-            if (!filed) slot.release(); // not filed: not counted
+            if (!filed && err instanceof SPProposalError) slot.release(); // the Authority Server answered and refused: not filed, not counted
             // The submission's 401 (if that's what it was) already cleared our
             // session inside SPClient.fetch() — check the RESULT, not the error
             // shape, so this catches it regardless of how submitProposal threw.
@@ -2812,7 +2816,7 @@ function createGatedToolHandlerInner(
                 }],
               };
             } catch (proposalErr) {
-              if (!filed) slot.release(); // not filed: not counted
+              if (!filed && err instanceof SPProposalError) slot.release(); // the Authority Server answered and refused: not filed, not counted
               const refusedNote = proposalRefusalNote(proposalErr, auth);
               if (refusedNote) return retryWithoutThisMandate(refusedNote);
               if (!state.spClient.isUnlocked()) {
