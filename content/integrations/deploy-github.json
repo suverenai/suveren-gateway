@@ -7,7 +7,7 @@
   "icon": "wrench",
   "profile": "deploy",
   "npmPackage": "@humanagencyp/deploy-mcp",
-  "npmVersion": "0.5.1",
+  "npmVersion": "0.6.0",
   "mcp": {
     "command": "deploy-mcp",
     "args": []

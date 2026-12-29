@@ -5,14 +5,14 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@humanagencyp/crm-mcp": "1.6.0",
-    "@humanagencyp/deploy-mcp": "0.5.1",
+    "@humanagencyp/deploy-mcp": "0.6.0",
     "@humanagencyp/email-mcp": "0.5.3",
     "@humanagencyp/erp-mcp": "0.10.1",
     "@humanagencyp/files-mcp": "0.1.2",
     "@humanagencyp/google-calendar-mcp": "0.1.2",
-    "@humanagencyp/linkedin-mcp": "1.0.7",
+    "@humanagencyp/linkedin-mcp": "1.0.8",
     "@humanagencyp/records-mcp": "1.1.0",
-    "mcp-remote": "0.14.3"
+    "mcp-remote": "0.16.8"
   },
   "overrides": {
     "uuid": "11.1.1"
