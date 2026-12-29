@@ -485,7 +485,8 @@ export function ApprovalCard({
         <div className="av3-stamp" role="status" data-testid="decision-waiting">
           <span className="av3-spin" aria-hidden="true" />
           <div className="av3-stamp-w">{stampWord(phase.kind, isMandate)}</div>
-          <div className="av3-stamp-t">{OUTCOME_WAITING_LINE}</div>
+          {/* A colleague's approval: the owner's gateway runs it now (approved by the owner, 2026-12-29), while the card waits. */}
+          <div className="av3-stamp-t">{phase.result.line ?? OUTCOME_WAITING_LINE}</div>
         </div>
       )}
       {outcome === 'unknown' && phase.t === 'done' && <ResultFoot check={{ busy: checking, checkedOnce, onCheck: checkAgain }} dismiss={dismiss} />}

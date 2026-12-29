@@ -223,7 +223,7 @@ export class StubProposals {
     if (kind === 'commit') {
       p.status = 'committed';
       c.json(200, action === 'approve'
-        ? { receipt: { id: 'ticket-1' }, status: 'committed', approvedBy: {}, requiredApprovals: 1, approvedCount: 1 }
+        ? { receipt: { id: 'approval-1', type: 'action-approval' }, status: 'committed', approvedBy: {}, requiredApprovals: 1, approvedCount: 1 }
         : { status: 'committed', proposalId: p.id, committedDomains: [String(c.body.domain ?? 'u1')], remainingDomains: [] });
     } else {
       p.status = 'rejected';

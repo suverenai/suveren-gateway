@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { approveRoute, workingWord, stampWord, stampLine, ticketIdOf, nextAfter, positionLabel, nextLabel, navKeyFor, isAlreadyDecidedRefusal, isUnclearFailure, serverHoldsKind, unreadableNoteLine } from './approval-flow';
+import { approveRoute, workingWord, stampWord, stampLine, ownerRunsItLine, nextAfter, positionLabel, nextLabel, navKeyFor, isAlreadyDecidedRefusal, isUnclearFailure, serverHoldsKind, unreadableNoteLine } from './approval-flow';
 
 describe('approval flow words (UI spec §17.5)', () => {
   it('names the call while it is out, and the stamp after', () => {
@@ -12,19 +12,18 @@ describe('approval flow words (UI spec §17.5)', () => {
     expect(stampWord('reject', false)).toBe('Rejected');
     expect(stampWord('change', false)).toBe('Sent back to the AI');
   });
-  it('the line under the stamp is a ticket only when the gateway sent one', () => {
-    expect(stampLine('approve', { ticketId: '3fa9c1d2-aaaa-bbbb' })).toBe('Ticket 3fa9c1d2');
+  it('the line under the stamp never names a ticket: no decision answer carries one', () => {
     expect(stampLine('approve', {})).toBe('Recorded');
     expect(stampLine('approve', undefined)).toBe('Recorded');
-    expect(stampLine('reject', { ticketId: 'x1' })).toBe('Recorded');
     expect(stampLine('approve', { detail: '1 more approval needed' })).toBe('1 more approval needed');
+    expect(stampLine('approve', { line: "Anna's gateway runs it now" })).toBe("Anna's gateway runs it now");
+    expect(stampLine('approve', { detail: '1 more approval needed', line: 'x' })).toBe('1 more approval needed');
   });
-  it('reads a ticket id off a receipt object, nothing else', () => {
-    expect(ticketIdOf({ id: 'abc' })).toBe('abc');
-    expect(ticketIdOf({ receiptId: 'r1' })).toBe('r1');
-    expect(ticketIdOf({})).toBeUndefined();
-    expect(ticketIdOf(null)).toBeUndefined();
-    expect(ticketIdOf({ id: 42 })).toBeUndefined();
+  it("a colleague's approval: the owner's gateway runs it now (approved by the owner, 2026-12-29)", () => {
+    expect(ownerRunsItLine('Anna')).toBe("Anna's gateway runs it now");
+    expect(ownerRunsItLine(null)).toBe("The owner's gateway runs it now");
+    expect(ownerRunsItLine(undefined)).toBe("The owner's gateway runs it now");
+    expect(ownerRunsItLine('  ')).toBe("The owner's gateway runs it now");
   });
 });
 

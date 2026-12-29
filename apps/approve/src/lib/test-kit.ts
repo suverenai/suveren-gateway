@@ -430,7 +430,11 @@ export class FakeAs implements Transport {
     this.seenNonces.add(decision.nonce);
     prop.status = kind === 'commit' ? 'committed' : 'rejected';
     this.decisions.push({ id, route, body, decision });
-    return { status: 200, body: kind === 'commit' ? { receipt: { id: `tk-${this.decisions.length}` }, status: 'committed' } : { status: 'rejected' } };
+    // The real answers: `approve` carries the approver's own signed approval record (never a ticket), `resolve` none.
+    if (kind !== 'commit') return { status: 200, body: { status: 'rejected' } };
+    return { status: 200, body: route === 'approve'
+      ? { receipt: { id: `appr-${this.decisions.length}`, type: 'action-approval', approver: keyId, actionId: id }, status: 'committed' }
+      : { status: 'committed', proposalId: id } };
   }
 
   /** Staged root-signed entries (the recovery hand-off, `return: "app"`), waiting for the person's email confirmation. */
