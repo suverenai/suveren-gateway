@@ -31,9 +31,13 @@ export const AS_VERSIONS_WAIT_MS = 5_000;
 
 /** B1 — what a gated call is told while the Authority Server's versions are not confirmed (before the first answer, or no answer). */
 export const AS_VERSIONS_UNCONFIRMED =
-  // DRAFT (B1)
-  'This gateway has not yet been able to confirm that its Authority Server speaks a protocol version this gateway speaks, ' +
-  'so no action under a mandate can run yet. The gateway keeps checking by itself. Tell the person, and try again in a minute. No ticket was requested.';
+  // Approved 2026-12-29 (text round item 27 B).
+  'No action can run yet: the gateway is still checking that its Authority Server fits it. It keeps checking by itself. ' +
+  'Tell the person, and try again in a minute. No ticket was requested.';
+
+/** B1 — the close of every "does not fit" refusal (approved 2026-12-29, text round item 28 B). The endpoint details stay in the log. */
+export const AS_INCOMPATIBLE_CLOSE =
+  'No action under a mandate can run. Tell the person: the gateway or the Authority Server needs an update; the gateway checks again every 10 minutes.';
 
 export interface EnrichedAuthorization extends CachedAuthorization {
   gateContent: GateContent | null;
@@ -106,18 +110,16 @@ export class SharedState {
     switch (this.asVersions.state) {
       case 'compatible': return null;
       case 'incompatible':
-        // B1: the server is asked again every 10 minutes, so the old "then restart" is no longer needed (DRAFT wording, B1).
+        // B1: the server is asked again every 10 minutes, so the old "then restart" is no longer needed. One lead per case, then
+        // the same close (approved 2026-12-29, text round item 28 B).
         if (v && !v.compatible && v.listed) {
-          return `This Authority Server supports protocol version(s) [${v.supported.join(', ')}], none of [${SUPPORTED_VERSIONS.join(', ')}] this gateway speaks. ` +
-            'Update the gateway or the Authority Server so the two agree; the gateway checks again every 10 minutes. No gated action can run until then.'; // DRAFT (B1)
+          return `This gateway and its Authority Server speak different protocol versions (server: [${v.supported.join(', ')}]; gateway: [${SUPPORTED_VERSIONS.join(', ')}]). ` +
+            AS_INCOMPATIBLE_CLOSE;
         }
         if (v && !v.compatible && v.answered === COMPAT_NOT_SERVED) {
-          return `This Authority Server has no /api/as/compat, so it is older than every protocol version this gateway speaks [${SUPPORTED_VERSIONS.join(', ')}]. ` +
-            'Update the Authority Server; the gateway checks again every 10 minutes. No gated action can run until then.'; // DRAFT (B1)
+          return `This Authority Server is older than every protocol version this gateway speaks. ${AS_INCOMPATIBLE_CLOSE}`;
         }
-        return `This Authority Server's /api/as/compat does not name a supportedVersions list (it answered ` +
-          `${JSON.stringify(v && !v.compatible ? v.answered : 'unknown')}), so it cannot be confirmed to support ` +
-          `any of protocol [${SUPPORTED_VERSIONS.join(', ')}]. Update the gateway or the Authority Server; the gateway checks again every 10 minutes. No gated action can run until then.`; // DRAFT (B1)
+        return `This Authority Server does not say which protocol versions it speaks. ${AS_INCOMPATIBLE_CLOSE}`;
       default:
         return AS_VERSIONS_UNCONFIRMED;
     }

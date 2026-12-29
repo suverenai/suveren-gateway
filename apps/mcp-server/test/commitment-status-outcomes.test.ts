@@ -66,7 +66,7 @@ describe('rejected — domain-owner path', () => {
       rejectedBy: { domain: 'owner', userId: 'maria', at: 0, outcome: 'change_needed', note: 'Lower the discount' },
     });
     expect(text).toBe(
-      'Proposal p1 was SENT BACK FOR A CHANGE by the person: "Lower the discount". The action did not run. ' +
+      '[Suveren gateway] Proposal p1 was SENT BACK FOR A CHANGE by the person: "Lower the discount". The action did not run. ' +
       'You may adjust it and propose again — a new proposal the person approves again. Do not resend the same values.',
     );
   });

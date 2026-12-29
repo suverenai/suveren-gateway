@@ -12,10 +12,10 @@ export function intentPlaceholder(hint: string | undefined | null): string {
 
 /** Button beside the empty intent field: copies the starter text into the field so the person can edit it.
  *  A placeholder cannot be edited (the first key clears it), so without this the starter text can only be retyped.
- *  DRAFT (2026-12-29, owner report on 0.58.0). */
+ *  Approved 2026-12-29 (text round item 14). */
 export const START_FROM_STARTER_LABEL = 'Start from this text';
 
-/** Under Continue while the field still holds the starter text unchanged. DRAFT (2026-12-29). */
+/** Under Continue while the field still holds the starter text unchanged. Approved 2026-12-29 (text round item 14). */
 export const STARTER_UNCHANGED_HINT = 'Change the text so it says what you want. It is signed as your words.';
 
 /**

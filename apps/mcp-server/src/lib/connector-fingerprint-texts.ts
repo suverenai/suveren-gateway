@@ -55,8 +55,9 @@ export const SHIPPED_VERSION = (pkg: string, installed: string, shipped: string)
   `${pkg} is installed as version ${installed}, but this gateway ships version ${shipped}. Have IT check the connector files; reinstalling the gateway may not replace them`;
 export const SHIPPED_LINK = (path: string): string =>
   `"${path}" is a link. Node would load the connector's libraries from beside the link's target. Have IT check the connector files; reinstalling the gateway may not replace them`;
+/** Approved 2026-12-29 (text round item 25.1 B). */
 export const SHIPPED_ABOVE = (path: string): string =>
-  `"${path}" exists, and Node looks in it for libraries a connector does not bring. Remove it, or ask IT`;
+  `Connectors cannot start: the folder ${path} could feed them code that is not theirs. Remove or rename it, or ask IT.`;
 
 /**
  * What the AI is told when a company connector cannot be used (owner-approved wording, 2026-12-21). The name is the

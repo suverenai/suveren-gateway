@@ -663,7 +663,7 @@ function reserveProposal(
   if (proposalRate.shouldRecord(r.scope === 'mandate' ? authzId : '*')) {
     recordBlocked(state, tool, {
       kind: 'check',
-      // DRAFT (text round "Security review: boundary/team/device"): shown to the person under the page's recent blocks.
+      // Approved 2026-12-29 (text round item 19.1): shown to the person under the page's recent blocks.
       detail: `The AI asked for too many approvals ${r.scope === 'mandate' ? 'under this mandate' : 'on this gateway'}: more than ${r.max} in ${rateSpanText(r.windowMs)}. The gateway refused the rest.`,
       ...(r.scope === 'mandate' ? { mandateId: authzId } : {}),
       who: 'gateway',
@@ -976,13 +976,15 @@ export function createGatedToolHandler(
     const quoted = names.map(n => `"${n}"`).join(', ');
     recordBlocked(state, tool, {
       kind: 'unsealed_arg',
-      detail: `Argument ${quoted} is not accepted for a tool that changes something.`, // DRAFT
+      // Approved 2026-12-29 (text round item 20 B): the Blocked page's line.
+      detail: `Blocked: the request carried ${quoted}, which the gateway does not accept for an action that changes something.`,
       field: names[0],
       who: 'gateway',
       code: 'REFUSED_ARG_NAME',
     });
     return {
-      content: [{ type: 'text', text: `Refused: "${tool.namespacedName}" may not be called with ${quoted}. Nothing was done and no ticket was requested.` }], // DRAFT
+      // Approved 2026-12-29 (text round item 30.1).
+      content: [{ type: 'text', text: `Refused: "${tool.namespacedName}" may not be called with ${quoted}. Nothing was done and no ticket was requested.` }],
       isError: true,
     };
   };

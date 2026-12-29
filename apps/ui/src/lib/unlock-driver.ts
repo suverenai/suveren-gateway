@@ -23,6 +23,9 @@ export interface UnlockState {
   touchAvailable: boolean;
   /** The vault is open (a touch worked) but the page has no session: only the password opens it. */
   passwordOnly: boolean;
+  /** Touch ID unlock is on for this gateway, but this browser may not ask for a touch (not known here, no opener left):
+   *  the screen says how to get it (text round item 23). */
+  touchNotHere?: boolean;
   error?: string;
   /** The reason the last page session ended, shown above the form (items 89 to 91, 88). */
   notice?: string;
@@ -64,7 +67,9 @@ export class UnlockDriver extends Driver<UnlockState> {
     // A browser not known here may still ask for ONE touch with the single-use opener `suveren-gateway open` or the
     // "unlock me" notification put in the address: after the update to 0.59 no browser is known, and a person who only
     // ever used Touch ID must not be locked out of their own page.
-    this.set({ ...this.state, ready: true, touchAvailable: r.ok && r.data.unlockEnabled === true && (r.data.touchHere !== false || hasOpener()), ...(pageOnly ? { notice: T.pageNeedsUnlock } : {}), ...(lockedThisRun ? { lockedThisRun } : {}) });
+    const touchOn = r.ok && r.data.unlockEnabled === true;
+    const notHere = touchOn && r.data.touchHere === false && !hasOpener();
+    this.set({ ...this.state, ready: true, touchAvailable: touchOn && !notHere, ...(notHere ? { touchNotHere: true } : {}), ...(pageOnly ? { notice: T.pageNeedsUnlock } : {}), ...(lockedThisRun ? { lockedThisRun } : {}) });
   }
 
   async withPassword(password: string): Promise<void> {
@@ -90,7 +95,7 @@ export class UnlockDriver extends Driver<UnlockState> {
     if (!r.ok && r.code === 'touch_not_here' && !opener && hasOpener()) r = await this.d.client.unlockPlatform(takeOpener() ?? undefined);
     if (!r.ok) {
       // Not a browser that signed in here with the password (finding 1b): no prompt was shown; the password is the way in.
-      if (r.code === 'touch_not_here') { this.set({ ...this.state, touchBusy: false, touchAvailable: false }); return; }
+      if (r.code === 'touch_not_here') { this.set({ ...this.state, touchBusy: false, touchAvailable: false, touchNotHere: true }); return; }
       if (isSilentCode(r.code)) {
         // No message: the person's way on is the password (the vault may already be open).
         this.set({ ...this.state, touchBusy: false, touchAvailable: r.code === 'already_unlocked' ? false : this.state.touchAvailable, passwordOnly: r.code === 'already_unlocked' ? true : this.state.passwordOnly, notice: r.code === 'already_unlocked' ? T.sessionClosed : this.state.notice });

@@ -138,7 +138,7 @@
         "allowed_workflows": "deploy-website.yml",
         "allowed_branches": "main"
       },
-      "intent": "The agent may propose making a specific build live; nothing runs until I approve it. Before approving, check the source commit on the repository page; the build is released only if it was made from that commit. Fill in allowed_repos, and check allowed_environments matches what the host actually calls it.",
+      "intent": "My AI may propose making one build live; nothing runs until I approve it. Before I approve, I check the source commit on the repository page. Only a build made from that commit is released.",
       "ttl": 2592000,
       "tags": [
         "review",

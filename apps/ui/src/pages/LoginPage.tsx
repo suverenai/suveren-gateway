@@ -11,12 +11,17 @@ import { DifferentAccountError, type DifferentAccountSummary } from '../lib/sp-c
 import { deviceClient } from '../lib/device-client';
 import { hostText, HOSTED_AS_HOST } from '@suveren/approval-card/lib/as-host';
 
-/** The sign-in dialog's text when the gateway holds another account's data (approved wording). */
+/**
+ * The sign-in dialog's text when the gateway holds data locked with another key. With an unlock password: the approved
+ * wording of before. On the old API-key sign-in the data may also be locked with the person's OWN key from before it
+ * was renewed (V16), so it does not say "another account" (approved 2026-12-29, text round item 18 C).
+ */
 export function differentAccountText(storedLogins: number, passwordSet: boolean): string {
-  const head = `This gateway already holds data for another account (${storedLogins} stored login${storedLogins === 1 ? '' : 's'}). To use it for someone else, `;
+  const logins = `${storedLogins} stored login${storedLogins === 1 ? '' : 's'}`;
   return passwordSet
-    ? `${head}choose \u201CStart over for someone else\u201D below.`
-    : `${head}start over in a terminal on this computer: \`suveren-gateway reset-data\`.`;
+    ? `This gateway already holds data for another account (${logins}). To use it for someone else, choose \u201CStart over for someone else\u201D below.`
+    : `This gateway's data is locked with another API key (${logins}). It may be another account's, or your own key from before it was renewed. ` +
+      'To start over with this key, run `suveren-gateway reset-data` in a terminal on this computer. That deletes the stored logins.';
 }
 
 export function LoginPage() {

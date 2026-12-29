@@ -309,11 +309,9 @@ async function start(args) {
   const pageTakenOn = await portTakenOn(SUVEREN_PORT);
   if (pageTakenOn === '::1') {
     // Only the IPv6 side: not an earlier gateway (that holds both), so say what it means.
-    console.error(`Port ${SUVEREN_PORT} is already in use on [::1], this computer's IPv6 address for itself.`);
-    console.error(``);
-    console.error(`Browsers open localhost there first, so that program would get the gateway's page. The gateway does not start beside it.`);
-    console.error(``);
-    console.error(`  Find and stop the program, or use another port:   suveren-gateway config set port 3410`);
+    // Approved 2026-12-29 (text round item 43 B, terminal).
+    console.error(`Another program already uses port ${SUVEREN_PORT} on this computer (address [::1]). Browsers would send the gateway's page to it, so the gateway does not start.`);
+    console.error(`Stop that program, or use another port: suveren-gateway config set port 3410`);
     process.exit(1);
   }
   if (pageTakenOn) {
@@ -406,7 +404,7 @@ async function start(args) {
       out = openLogForAppend(DATA_DIR); // owner-only (0600), never through a link
     } catch (err) {
       console.error(err?.code === 'ELOOP'
-        ? `${LOG_FILE} is a link. The gateway writes its log only to a file of its own there: remove the link and start again.`
+        ? `${LOG_FILE} is a link to another file. The gateway writes its log only to its own file: remove the link, then start again.` // text round item 44.5 B
         : `Cannot open the log ${LOG_FILE}: ${err?.message ?? err}`);
       process.exit(1);
     }
@@ -496,10 +494,10 @@ async function stop() {
   // Windows answered "not running (no PID file)" while it served.
   if (!pid && uninstalledServiceInstanceRunning()) {
     if (!await stopUninstalledServiceInstance()) {
-      console.error('suveren-gateway is still running after 30 s.');
+      console.error('suveren-gateway did not stop within 30 seconds. It is still running.'); // text round item 46.2 B
       process.exit(1);
     }
-    console.log('suveren-gateway stopped (it was started by autostart, which is already off).');
+    console.log('suveren-gateway stopped (it was started by autostart, which is already off).'); // text round item 46.1 A
     return;
   }
   if (!pid && serviceRunning()) {
@@ -650,7 +648,7 @@ async function restart() {
   if (pid && !ours) removePidFile();
   if (!ours && uninstalledServiceInstanceRunning()) {
     if (!await stopUninstalledServiceInstance()) {
-      console.error('suveren-gateway is still running after 30 s.');
+      console.error('suveren-gateway did not stop within 30 seconds. It is still running.'); // text round item 46.2 B
       process.exit(1);
     }
     await start(['--detach']);
