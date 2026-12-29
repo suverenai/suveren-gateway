@@ -55,6 +55,13 @@ export function writeOpener(dataDir, ttlMs = OPENER_TTL_MS, now = Date.now(), fo
   return token;
 }
 
+/** Is `token` a valid opener right now? Changes nothing (a caller checks before counting an attempt, then consumes). */
+export function openerValid(dataDir, token, now = Date.now(), folder = OPENER_DIR) {
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{16,64}$/.test(token)) return false;
+  const end = readEnd(join(dataDir, folder, `${sha(token)}.json`));
+  return end !== null && end > now;
+}
+
 /** Is `token` a valid opener? Used up by the first caller that asks, whether or not it is still in time. */
 export function consumeOpener(dataDir, token, now = Date.now(), folder = OPENER_DIR) {
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{16,64}$/.test(token)) return false;
@@ -68,6 +75,6 @@ export function consumeOpener(dataDir, token, now = Date.now(), folder = OPENER_
 }
 
 /** Every opener goes (with the code they stand for). */
-export function removeOpeners(dataDir) {
-  try { rmSync(join(dataDir, OPENER_DIR), { recursive: true, force: true }); } catch { /* ignore */ }
+export function removeOpeners(dataDir, folder = OPENER_DIR) {
+  try { rmSync(join(dataDir, folder), { recursive: true, force: true }); } catch { /* ignore */ }
 }

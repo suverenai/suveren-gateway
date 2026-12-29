@@ -125,7 +125,8 @@ import { isSimulationMode } from './lib/simulation-mode';
 import { readPolicy } from './lib/policy';
 import { readPairing, clearPairing, fingerprintOf } from './lib/as-pairing';
 import { applyPendingReset } from './lib/reset-data';
-import { firstStartFragment, touchUnlockFragment } from './lib/first-start-claim';
+import { firstStartFragment, touchUnlockFragment, NOTIFY_OPENER_TTL_MS } from './lib/first-start-claim';
+import { handoffUrl } from '../../../bundle/lib/handoff.mjs';
 import { loadInternalSecret, internalSecret as internalSecretValue } from './lib/internal-secret';
 import { formatPinFingerprint, buildPinnedHttpsAgent, isPinCheckError, type AsFetchPinning } from './lib/as-tls-pin';
 import { asAuthHeaders } from './lib/as-credential';
@@ -1579,7 +1580,10 @@ app.listen(port, bindHost, () => {
     // it — otherwise clicking the "unlock me" notice opens Finder.
     // A first start: its opener. A gateway with Touch ID / Windows Hello unlock on: an opener for one touch, so the
     // notification opens the page also in a browser that never typed the password there (routes/platform.ts).
-    notify(title, message, process.platform, url + (firstStartFragment(DATA_DIR) || (vault.hasPlatformUnlock() ? touchUnlockFragment(DATA_DIR) : '')));
+    // The opener never goes on the notifier's command line (another OS user can read it there): a hand-off page in the
+    // owner-only data folder carries it (bundle/lib/handoff.mjs).
+    const fragment = firstStartFragment(DATA_DIR) || (vault.hasPlatformUnlock() ? touchUnlockFragment(DATA_DIR) : '');
+    notify(title, message, process.platform, (fragment && handoffUrl(DATA_DIR, `${url}/${fragment}`, NOTIFY_OPENER_TTL_MS)) || url);
   }
 
   // Doorbell for pending reviews. Content-free and action-free by design — see

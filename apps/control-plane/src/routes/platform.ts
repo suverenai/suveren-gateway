@@ -149,6 +149,8 @@ export interface PlatformRouterDeps {
    * folder: `suveren-gateway open`, the "unlock me" notification), so another OS user still gets no prompt. Unset: none.
    */
   consumeTouchOpener?: (token: unknown) => boolean;
+  /** Is it a valid touch opener now? Changes nothing: a stranger's made-up opener is refused before the limiter counts. */
+  touchOpenerValid?: (token: unknown) => boolean;
 }
 
 export function createPlatformRouter(deps: PlatformRouterDeps): Router {
@@ -196,18 +198,20 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
     // A browser not known here (after the update every browser, or after 30 days away) may ask once with a touch opener
     // that only this OS user can make: someone who only ever used Touch ID is never locked out of their own page. It is
     // used up here, before the prompt, whether or not the touch happens.
-    let viaOpener = false;
-    if (vault.hasPlatformUnlock() && !knownBrowser(req)) {
-      const opener = (req.body as { opener?: unknown } | undefined)?.opener;
-      viaOpener = opener !== undefined && !!deps.consumeTouchOpener?.(opener);
-      if (!viaOpener) { fail(res, 403, 'touch_not_here'); return; }
-    }
+    const opener = (req.body as { opener?: unknown } | undefined)?.opener;
+    const needsOpener = vault.hasPlatformUnlock() && !knownBrowser(req);
+    // Refused before the limiter counts (another user's made-up openers must not use up the person's attempts) and
+    // before any prompt.
+    if (needsOpener && !(deps.consumeTouchOpener && deps.touchOpenerValid?.(opener))) { fail(res, 403, 'touch_not_here'); return; }
     const attempt = limiter.begin();
     if (!attempt.allowed) {
+      // A refused attempt does not use the opener up (it is taken only right before the prompt).
       res.setHeader('Retry-After', String(attempt.retryAfterSeconds));
       fail(res, 429, 'too_many_attempts', { retryAfterSeconds: attempt.retryAfterSeconds });
       return;
     }
+    const viaOpener = needsOpener && deps.consumeTouchOpener!(opener);
+    if (needsOpener && !viaOpener) { fail(res, 403, 'touch_not_here'); return; }
     try {
       if (already) await vault.verifyWithPlatform();
       else await vault.unlockWithPlatform();

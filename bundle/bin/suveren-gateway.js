@@ -28,6 +28,8 @@ import { readPairing as readAsPairing, recordTlsPin, formatFingerprint, normaliz
 import { unsupportedNodeReason } from '../lib/node-version.mjs';
 import { readPolicy, isPolicyLocked, judgePolicyFileByAccessList, PolicyUnreadableError, policyUnreadableLine } from '../lib/policy.mjs';
 import { claimFragment, openerFragment, touchOpenerFragment } from '../lib/claim-fragment.mjs';
+import { handoffUrl } from '../lib/handoff.mjs';
+import { OPENER_TTL_MS } from '../lib/first-start-opener.mjs';
 import { openLogForAppend } from '../lib/log-file.mjs';
 import { keepSettingsAfterMove, SETTINGS_FILE } from '../lib/reset-pending.mjs';
 import { resolveInstallSettings, describeSource, installSettingsLocation, validatePort, validateDataDir, writeInstallSettings } from '../lib/install-settings.mjs';
@@ -1778,7 +1780,11 @@ async function openUi() {
   // The browser gets a single-use opener (#open=), never the setup code: this address goes on another program's command line.
   // A gateway that is set up: an opener for one touch in this browser, so Touch ID works also where the password was never
   // typed (after the update to 0.59, after 30 days away). Only this OS user can make one (lib/first-start-opener.mjs).
-  const url = base + (openerFragment(DATA_DIR) || touchOpenerFragment(DATA_DIR));
+  const fragment = openerFragment(DATA_DIR) || touchOpenerFragment(DATA_DIR);
+  // Never the opener itself on a command line: every user of the computer can read the arguments of another user's
+  // processes (`ps` on macOS, /proc on Linux) and would use the opener first. A hand-off page in the owner-only data
+  // folder carries it; only the page's path is passed on (lib/handoff.mjs). It cannot be written: the plain address.
+  const url = (fragment && handoffUrl(DATA_DIR, base + '/' + fragment, OPENER_TTL_MS)) || base;
   const os = platform();
   let child;
   if (os === 'win32') {

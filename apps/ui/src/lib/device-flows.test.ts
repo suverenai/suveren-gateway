@@ -407,6 +407,20 @@ describe('unlock (screen 4)', () => {
       } finally { vi.unstubAllGlobals(); takeOpener(); }
     });
 
+    it('a browser forgotten after the screen was drawn: the touch is tried once more with the opener', async () => {
+      readClaimFromAddress({ hash: '#open=' + 'q'.repeat(32), pathname: '/', search: '' }, { replaceState: () => undefined, state: null });
+      try {
+        let n = 0;
+        const { client, calls } = fakeClient({ '/auth/platform/status': { body: { unlockEnabled: true, touchHere: true } }, '/auth/unlock/platform': () => (++n === 1 ? refuse(403, 'touch_not_here') : { body: { ok: true, unlocked: true, sessionOpened: true, sessionToken: 'TT' } }), '/auth/device/status': status(true, true) });
+        const u = new UnlockDriver(deps(client).d);
+        await u.init();
+        await u.withTouch();
+        const sent = calls.filter(c => c.path === '/auth/unlock/platform').map(c => JSON.parse(String(c.init?.body)));
+        expect(sent).toEqual([{}, { opener: 'q'.repeat(32) }]);
+        expect(hasOpener()).toBe(false);
+      } finally { takeOpener(); }
+    });
+
     it('an opener in the address, in a browser known here: the touch does not use it up', async () => {
       readClaimFromAddress({ hash: '#open=' + 'p'.repeat(32), pathname: '/', search: '' }, { replaceState: () => undefined, state: null });
       try {

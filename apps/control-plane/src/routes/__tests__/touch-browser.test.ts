@@ -9,7 +9,7 @@
  * fake helper process (a real touch cannot be automated). A spy on the vault's two touch calls counts the prompts.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { StubAs } from '../../__tests__/helpers/stub-as';
@@ -339,5 +339,37 @@ describe('after the update: Touch ID still opens the page from `suveren-gateway 
     const start = writeOpener(dir);
     expect((await call(gw.port, 'POST', '/auth/unlock/platform', { body: { opener: start } })).body).toMatchObject({ code: 'touch_not_here' });
     expect(prompts()).toBe(used);
+  });
+
+  it("another user's made-up openers neither prompt nor use up the person's attempts", async () => {
+    const { gw, dir, prompts } = await afterUpdate();
+    for (let i = 0; i < 12; i++) {
+      const r = await call(gw.port, 'POST', '/auth/unlock/platform', { body: { opener: `${'B'.repeat(30)}${String(i).padStart(2, '0')}` } });
+      expect(r.status).toBe(403);
+    }
+    expect(prompts()).toBe(0);
+    const opener = writeOpener(dir, OPENER_TTL_MS, Date.now(), TOUCH_OPENER_DIR);
+    expect((await call(gw.port, 'POST', '/auth/unlock/platform', { body: { opener } })).body).toMatchObject({ ok: true, sessionOpened: true });
+  });
+
+  it('a known browser that sends an opener does not use it up; turning Touch ID off forgets every opener', async () => {
+    const { gw, dir, browser } = await touchOn();
+    const opener = writeOpener(dir, OPENER_TTL_MS, Date.now(), TOUCH_OPENER_DIR);
+    const own = await call(gw.port, 'POST', '/auth/unlock/platform', { body: { opener }, headers: browserHeaders(browser, gw.port) });
+    expect(own.body).toMatchObject({ ok: true, sessionOpened: true });
+    expect(existsSync(join(dir, TOUCH_OPENER_DIR))).toBe(true);
+    expect(readdirSync(join(dir, TOUCH_OPENER_DIR))).toHaveLength(1);
+    const s = sessionOf(own);
+    const off = await call(gw.port, 'POST', '/auth/platform/disable', { headers: withBrowser(sessionHeaders(s), browser, gw.port), body: { password: PW } });
+    expect(off.status).toBeLessThan(300);
+    expect(existsSync(join(dir, TOUCH_OPENER_DIR))).toBe(false);
+  });
+
+  it('a touch opener does not open a first start', async () => {
+    const { gw, dir } = await afterUpdate();
+    const opener = writeOpener(dir, OPENER_TTL_MS, Date.now(), TOUCH_OPENER_DIR);
+    const r = await call(gw.port, 'POST', '/auth/start/open', { body: { opener } });
+    expect(r.status).toBeGreaterThanOrEqual(400);
+    expect(r.body.startToken).toBeUndefined();
   });
 });

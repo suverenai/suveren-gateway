@@ -85,7 +85,9 @@ export class UnlockDriver extends Driver<UnlockState> {
     this.set({ ...this.state, touchBusy: true, error: undefined });
     // The opener only where the browser is not known (it is used up by the gateway, whether or not the touch happens).
     const opener = this.touchHere === false ? takeOpener() ?? undefined : undefined;
-    const r = await this.d.client.unlockPlatform(opener);
+    let r = await this.d.client.unlockPlatform(opener);
+    // Forgotten here since the screen was drawn (the password changed elsewhere, 30 days passed): the opener, once.
+    if (!r.ok && r.code === 'touch_not_here' && !opener && hasOpener()) r = await this.d.client.unlockPlatform(takeOpener() ?? undefined);
     if (!r.ok) {
       // Not a browser that signed in here with the password (finding 1b): no prompt was shown; the password is the way in.
       if (r.code === 'touch_not_here') { this.set({ ...this.state, touchBusy: false, touchAvailable: false }); return; }
