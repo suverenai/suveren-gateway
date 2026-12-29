@@ -6,7 +6,7 @@
  * "Mandates at work today" usage. No fetching here.
  */
 import type { AgentProfile } from '@hap/core';
-import type { ExecutionReceipt, IntegrationManifest } from '../types';
+import type { ExecutionReceipt, IntegrationManifest, Proposal } from '../types';
 import { splitAction, actionLabel, wasReviewed, windowUsage } from './receipt-summary';
 import { systemDisplayName } from './approval-view';
 import { resolveAreaName, type AreaCatalogEntry } from './area';
@@ -14,6 +14,28 @@ import { resolveAreaName, type AreaCatalogEntry } from './area';
 export type TicketFilter = 'automatic' | 'approved' | 'all';
 
 export const TICKET_FILTERS: readonly TicketFilter[] = ['automatic', 'approved', 'all'];
+
+/**
+ * Text round 2026-12-31, item 10: a refused request that was closed while it still WAITED for its approval was never approved, so it
+ * is not listed under "Approved" (only under "All", marked closed). The Authority Server closes a waiting request (pending -> refused)
+ * for exactly these refusals, and never at the ticket step (which refuses only an approved request, with the bound as its field):
+ *   - APPROVAL_IMPOSSIBLE on `pending_approvers`: too few people who may approve it are left (AS member-side-effects.ts);
+ *   - MANDATE_REVOKED / MANDATE_EXPIRED: its mandate ended while it waited (AS approve / resolve routes; at the ticket step these
+ *     two are answered without closing the request).
+ * Every other refusal is of an approved request (a bound at the ticket step, an approval from someone who left).
+ */
+export function closedBeforeApproval(p: Pick<Proposal, 'status' | 'refusal'>): boolean {
+  if (p.status !== 'refused' || !p.refusal) return false;
+  const { code, field } = p.refusal;
+  if (code === 'APPROVAL_IMPOSSIBLE') return field === 'pending_approvers';
+  return code === 'MANDATE_REVOKED' || code === 'MANDATE_EXPIRED';
+}
+
+/** Whether a refused request's "No ticket" row belongs in a Tickets view (item 10: never under "Approved" unless it was approved). */
+export function noTicketRowInView(p: Pick<Proposal, 'status' | 'refusal'>, kind: TicketFilter): boolean {
+  if (kind === 'automatic') return false;
+  return kind === 'all' || !closedBeforeApproval(p);
+}
 
 /** `?filter=` value → filter; anything unknown is "all" (never hides tickets). */
 export function parseTicketFilter(raw: string | null | undefined): TicketFilter {

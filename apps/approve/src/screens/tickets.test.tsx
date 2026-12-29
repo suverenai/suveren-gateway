@@ -28,7 +28,7 @@ const REFUSED = {
   refusal: { code: 'BOUND_EXCEEDED', message: 'x', at: NOW - 30 },
 };
 
-async function world(o: { tickets?: unknown[]; next?: string | null; ticketsRefused?: boolean } = {}) {
+async function world(o: { tickets?: unknown[]; next?: string | null; ticketsRefused?: boolean; refused?: unknown[] } = {}) {
   const w = await appWorld();
   const call = w.as.call.bind(w.as);
   const seen: string[] = [];
@@ -41,7 +41,7 @@ async function world(o: { tickets?: unknown[]; next?: string | null; ticketsRefu
     }
     if (m === 'GET' && path === '/api/profiles') return { status: 200, body: { profiles: [{ id: 'sales@0.4', name: 'Sales desk', version: '0.4', description: '' }] } };
     if (m === 'GET' && path === '/api/mandates/mine') return { status: 200, body: { mandates: [{ authorization_id: 'authz-1', title: 'Quotes for Anna' }] } };
-    if (m === 'GET' && path === '/api/proposals' && p.includes('status=all')) return { status: 200, body: { proposals: p.includes('domain=owner') ? [REFUSED] : [] } };
+    if (m === 'GET' && path === '/api/proposals' && p.includes('status=all')) return { status: 200, body: { proposals: p.includes('domain=owner') ? (o.refused ?? [REFUSED]) : [] } };
     return call(m, p, opts);
   };
   return { w, seen };
@@ -73,6 +73,29 @@ describe('the phone Tickets screen', () => {
     fireEvent.click(screen.getByTestId('tickets-filter-automatic'));
     await waitFor(() => expect(screen.getAllByTestId('ticket-card')).toHaveLength(1));
     expect(screen.queryByTestId('no-ticket-row')).toBeNull();
+  });
+
+  it('item 10: a request closed before anyone approved it is never listed under Approved; under All it is marked Closed', async () => {
+    const closed = (id: string, refusal: Record<string, unknown>) => ({ ...REFUSED, id, refusal: { message: 'x', at: NOW - 20, ...refusal } });
+    await world({
+      tickets: [receipt('t-approved', { proposalId: 'p1' })],
+      refused: [
+        REFUSED, // approved, then refused at the ticket step: stays under Approved
+        closed('prop-too-few', { code: 'APPROVAL_IMPOSSIBLE', field: 'pending_approvers' }),
+        closed('prop-revoked', { code: 'MANDATE_REVOKED' }),
+        closed('prop-ticket-impossible', { code: 'APPROVAL_IMPOSSIBLE', field: 'amount_max' }), // ticket step: it was approved
+      ],
+    });
+    render(<TicketsPage />);
+    const ids = () => screen.queryAllByTestId('no-ticket-row').map(r => r.getAttribute('data-proposal-id')).sort();
+    await waitFor(() => expect(ids()).toEqual(['prop-refused', 'prop-revoked', 'prop-ticket-impossible', 'prop-too-few']), { timeout: 8000 });
+    const pill = (id: string) => screen.getAllByTestId('no-ticket-row').find(r => r.getAttribute('data-proposal-id') === id)!.querySelector('.no-ticket-pill')!.textContent;
+    expect(pill('prop-too-few')).toBe('Closed');
+    expect(pill('prop-revoked')).toBe('Closed');
+    expect(pill('prop-refused')).toBe('No ticket');
+    expect(pill('prop-ticket-impossible')).toBe('No ticket');
+    fireEvent.click(screen.getByTestId('tickets-filter-approved'));
+    await waitFor(() => expect(ids()).toEqual(['prop-refused', 'prop-ticket-impossible']));
   });
 
   it('search narrows the list', async () => {
