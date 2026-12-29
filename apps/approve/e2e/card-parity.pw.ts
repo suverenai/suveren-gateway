@@ -15,8 +15,14 @@ interface Seen {
   name: string | null; intent: string | null; request: string | null; history: string | null; summary: string | null;
 }
 
+/** Mid-minute, so no rounding to the minute can tip it. */
+const FIXED_NOW = new Date('2026-12-01T10:00:30Z');
+
 async function seen(page: Page, id: string, card: 'gateway' | 'phone', width: number, theme: 'dark' | 'light'): Promise<Seen> {
   await page.setViewportSize({ width, height: 1400 });
+  // One fixed "now" for both cards: each renders "until <date, time>" from the clock, and two renders a moment apart
+  // fell on either side of a minute (CI: "…10:52 PM" vs "…10:53 PM"). Timers still run; only the date is fixed.
+  await page.clock.setFixedTime(FIXED_NOW);
   await page.goto(`/fixture/index.html?case=${id}&card=${card}`);
   await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
   await page.waitForSelector('[data-testid=mandate-facts]');
