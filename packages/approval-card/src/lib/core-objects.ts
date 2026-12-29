@@ -18,21 +18,28 @@ export const TICKET_FILTERS: readonly TicketFilter[] = ['automatic', 'approved',
 /**
  * Text round 2026-12-31, item 10: a refused request that was closed while it still WAITED for its approval was never approved, so it
  * is not listed under "Approved" (only under "All", marked closed). The Authority Server closes a waiting request (pending -> refused)
- * for exactly these refusals, and never at the ticket step (which refuses only an approved request, with the bound as its field):
- *   - APPROVAL_IMPOSSIBLE on `pending_approvers`: too few people who may approve it are left (AS member-side-effects.ts);
- *   - MANDATE_REVOKED / MANDATE_EXPIRED: its mandate ended while it waited (AS approve / resolve routes; at the ticket step these
- *     two are answered without closing the request).
+ * only with these refusals:
+ *   - APPROVAL_IMPOSSIBLE on `pending_approvers`: too few people who may approve it are left (AS member-side-effects.ts). Only ever on
+ *     a waiting request: at the ticket step APPROVAL_IMPOSSIBLE carries the bound as its field.
+ *   - MANDATE_REVOKED / MANDATE_EXPIRED: its mandate ended while it waited (AS approve / resolve routes). The same code also closes an
+ *     APPROVED request when a team switches the area off (AS switchOffArea), so for these two the row's own decisions settle it: every
+ *     team domain that had to decide committed, and no approver was still needed or one approved, means it was approved.
  * Every other refusal is of an approved request (a bound at the ticket step, an approval from someone who left).
+ * Known limit: an approved row with approvers is told apart only by "someone approved", so 1 of 2 approvals followed by a switch-off reads
+ * as approved. A marker from the Authority Server (where the request stood) would settle it exactly.
  */
-export function closedBeforeApproval(p: Pick<Proposal, 'status' | 'refusal'>): boolean {
+export function closedBeforeApproval(p: Pick<Proposal, 'status' | 'refusal' | 'pendingDomains' | 'committedBy' | 'pendingApprovers' | 'approvedBy'>): boolean {
   if (p.status !== 'refused' || !p.refusal) return false;
   const { code, field } = p.refusal;
   if (code === 'APPROVAL_IMPOSSIBLE') return field === 'pending_approvers';
-  return code === 'MANDATE_REVOKED' || code === 'MANDATE_EXPIRED';
+  if (code !== 'MANDATE_REVOKED' && code !== 'MANDATE_EXPIRED') return false;
+  const domainsDecided = (p.pendingDomains ?? []).every(d => !!p.committedBy?.[d]);
+  const approversDecided = (p.pendingApprovers ?? []).length === 0 || Object.keys(p.approvedBy ?? {}).length > 0;
+  return !(domainsDecided && approversDecided);
 }
 
 /** Whether a refused request's "No ticket" row belongs in a Tickets view (item 10: never under "Approved" unless it was approved). */
-export function noTicketRowInView(p: Pick<Proposal, 'status' | 'refusal'>, kind: TicketFilter): boolean {
+export function noTicketRowInView(p: Parameters<typeof closedBeforeApproval>[0], kind: TicketFilter): boolean {
   if (kind === 'automatic') return false;
   return kind === 'all' || !closedBeforeApproval(p);
 }

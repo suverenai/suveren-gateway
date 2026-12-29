@@ -82,20 +82,23 @@ describe('the phone Tickets screen', () => {
       refused: [
         REFUSED, // approved, then refused at the ticket step: stays under Approved
         closed('prop-too-few', { code: 'APPROVAL_IMPOSSIBLE', field: 'pending_approvers' }),
-        closed('prop-revoked', { code: 'MANDATE_REVOKED' }),
+        { ...closed('prop-revoked', { code: 'MANDATE_REVOKED' }), pendingDomains: ['owner'], committedBy: {} }, // mandate ended while it waited
+        // An APPROVED request the team's switch-off closed: same code, but the owner domain had committed: stays under Approved.
+        { ...closed('prop-switched-off', { code: 'MANDATE_REVOKED', message: 'The team switched this area off.' }), pendingDomains: ['owner'], committedBy: { owner: { userId: 'u', at: NOW - 50 } } },
         closed('prop-ticket-impossible', { code: 'APPROVAL_IMPOSSIBLE', field: 'amount_max' }), // ticket step: it was approved
       ],
     });
     render(<TicketsPage />);
     const ids = () => screen.queryAllByTestId('no-ticket-row').map(r => r.getAttribute('data-proposal-id')).sort();
-    await waitFor(() => expect(ids()).toEqual(['prop-refused', 'prop-revoked', 'prop-ticket-impossible', 'prop-too-few']), { timeout: 8000 });
+    await waitFor(() => expect(ids()).toEqual(['prop-refused', 'prop-revoked', 'prop-switched-off', 'prop-ticket-impossible', 'prop-too-few']), { timeout: 8000 });
     const pill = (id: string) => screen.getAllByTestId('no-ticket-row').find(r => r.getAttribute('data-proposal-id') === id)!.querySelector('.no-ticket-pill')!.textContent;
     expect(pill('prop-too-few')).toBe('Closed');
     expect(pill('prop-revoked')).toBe('Closed');
     expect(pill('prop-refused')).toBe('No ticket');
     expect(pill('prop-ticket-impossible')).toBe('No ticket');
+    expect(pill('prop-switched-off')).toBe('No ticket');
     fireEvent.click(screen.getByTestId('tickets-filter-approved'));
-    await waitFor(() => expect(ids()).toEqual(['prop-refused', 'prop-ticket-impossible']));
+    await waitFor(() => expect(ids()).toEqual(['prop-refused', 'prop-switched-off', 'prop-ticket-impossible']));
   });
 
   it('search narrows the list', async () => {
