@@ -20,6 +20,7 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { dirname, join } from 'node:path';
 
 export interface Pairing {
@@ -49,6 +50,7 @@ export function readPairing(dataDir: string): Pairing | null {
   if (!existsSync(path)) return null;
   try {
     const data = JSON.parse(readFileSync(path, 'utf-8')) as Partial<Pairing>;
+    checkDataFormat(path, data);
     if (typeof data.asUrl !== 'string' || typeof data.publicKeyHex !== 'string') return null;
     return {
       asUrl: data.asUrl,
@@ -56,7 +58,8 @@ export function readPairing(dataDir: string): Pairing | null {
       pairedAt: data.pairedAt ?? '',
       ...(typeof data.tlsSpkiPinHex === 'string' ? { tlsSpkiPinHex: data.tlsSpkiPinHex } : {}),
     };
-  } catch {
+  } catch (err) {
+    if (isDataFileFormatError(err)) throw err; // a newer gateway's pin: refused, never read as "not paired"
     return null;
   }
 }
@@ -75,7 +78,7 @@ export function writePairing(
   };
   const path = pairingPath(dataDir);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, JSON.stringify(pairing, null, 2), { encoding: 'utf-8', mode: 0o600 });
+  writeFileSync(path, JSON.stringify({ version: 1, ...pairing }, null, 2), { encoding: 'utf-8', mode: 0o600 });
   return pairing;
 }
 
@@ -98,7 +101,7 @@ export function recordTlsPin(dataDir: string, asUrl: string, tlsSpkiPinHex: stri
   const path = pairingPath(dataDir);
   writeFileSync(
     path,
-    JSON.stringify({ ...existing, tlsSpkiPinHex }, null, 2),
+    JSON.stringify({ version: 1, ...existing, tlsSpkiPinHex }, null, 2),
     { encoding: 'utf-8', mode: 0o600 },
   );
 }

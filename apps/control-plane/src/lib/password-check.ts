@@ -7,8 +7,8 @@
  * Rules, all enforced HERE (the one place that signs with this key):
  *  - The private key lives only in a sealed vault slot (lib/platform-checks.ts CheckKeyStore, `keyBlob`): PKCS#8 DER, base64url.
  *  - A signature is made only inside a call that brings the unlock password, checked against the vault (scrypt, the same
- *    `verifyPassword` the unlock uses) under the gateway's ONE password limiter (lib/unlock-limiter.ts): counted before the
- *    check, forgiven on success. No password, a wrong one, or a limiter that refuses: no signature.
+ *    `verifyPassword` the unlock uses) under the check's own password limiter (lib/unlock-limiter.ts; not the unlock's, A2-2):
+ *    counted before the check, forgiven on success. No password, a wrong one, or a limiter that refuses: no signature.
  *  - The page session alone never signs, and nothing reaches this through MCP or an /internal route: only the page routes that
  *    read `password` from their own request body pass one on (lib/platform-checks.ts checkAuthFrom).
  *  - The decoded key bytes are zeroed after each use. (Node's KeyObject and the base64url string read from the slot cannot be
@@ -41,7 +41,7 @@ export class PasswordCheckError extends Error {
 export interface PasswordCheckDeps {
   /** The vault's own check (scrypt over the stored wrap). Never changes the lock state. */
   verifyPassword: (password: string) => Promise<boolean>;
-  /** The gateway's one password limiter (the unlock's). */
+  /** The check's own password limiter (device-keys-mount.ts; separate from the unlock's, A2-2). */
   limiter: UnlockLimiter;
 }
 

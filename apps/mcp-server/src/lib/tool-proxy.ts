@@ -25,7 +25,8 @@ import { appendVerificationFooter, shouldAttachFooter, stripOwnTrailingFooter, m
 import { computeContentBinding, attachTicketId } from './content-binding';
 import { unclassifiedArgs, sealedArgsRefusalText } from './sealed-args';
 import { applySettingArgs, settingArgsRefusalText } from './setting-args';
-import { hashToolArgs } from './execution-journal';
+import { completeAfterRun, hashToolArgs } from './execution-journal';
+import { proposalRate, proposalRateRefusalText, rateSpanText } from './proposal-rate';
 import { computeSubmissionPreviewHash, failedBlockingChecks, getToolDisplayHints } from './preview';
 import { GATEWAY_VERSION } from './client-version';
 import { blockingRefusalReason } from './checks';
@@ -645,6 +646,34 @@ function denyRead(
  * touch a call site here. Never throws: `denialLog.record` already catches
  * internally, and `denialLog` may be absent in tests.
  */
+/**
+ * Count one approval request against the AI's request rate (proposal-rate.ts, security review
+ * A4-3), or refuse it: recorded as blocked, so the person sees it under the gateway's blocked
+ * calls, and nothing is asked.
+ */
+function reserveProposal(
+  state: SharedState,
+  tool: DiscoveredTool,
+  authzId: string,
+): { ok: true; release: () => void } | { ok: false; result: { content: Array<{ type: 'text'; text: string }>; isError: true } } {
+  const r = proposalRate.reserve(authzId);
+  if (r.ok) return r;
+  // One blocked record per limit per minute, with the count: a flood of refusals must not become a flood in the person's
+  // list of blocked calls (it keeps only the newest 200).
+  if (proposalRate.shouldRecord(r.scope === 'mandate' ? authzId : '*')) {
+    recordBlocked(state, tool, {
+      kind: 'check',
+      // DRAFT (text round "Security review: boundary/team/device"): shown to the person under the page's recent blocks.
+      detail: `The AI asked for too many approvals ${r.scope === 'mandate' ? 'under this mandate' : 'on this gateway'}: more than ${r.max} in ${rateSpanText(r.windowMs)}. The gateway refused the rest.`,
+      ...(r.scope === 'mandate' ? { mandateId: authzId } : {}),
+      who: 'gateway',
+      code: 'PROPOSAL_RATE_LIMITED',
+      limit: r.max,
+    });
+  }
+  return { ok: false, result: { content: [{ type: 'text', text: proposalRateRefusalText(r) }], isError: true } };
+}
+
 export function recordBlocked(
   state: SharedState,
   tool: DiscoveredTool,
@@ -2181,6 +2210,9 @@ function createGatedToolHandlerInner(
 
         // Check for deferred commitment domains — submit proposal instead of executing
         if ((auth.deferredCommitmentDomains ?? []).length > 0) {
+          const slot = reserveProposal(state, tool, authzId);
+          if (!slot.ok) return slot.result;
+          let filed = false;
           try {
             const enrichedArgs = callArgs;
             // Item 7 — never put scope-constrained values on the wire; see
@@ -2220,6 +2252,7 @@ function createGatedToolHandlerInner(
               ...v08ProposalReaders(auth),
               ...cardContextArg(integrationManager, tool, addedLinePreview(tool, enrichedArgs, auth.subjects?.[0]), mappedAtMs, completedForCard),
             });
+            filed = true;
             // AU4 — snapshot a preview read NOW, for a tool whose declared
             // preview carries no `version` (the connector has no revision
             // enforcement of its own). undefined for everything else — see
@@ -2259,6 +2292,7 @@ function createGatedToolHandlerInner(
               }],
             };
           } catch (err) {
+            if (!filed && err instanceof SPProposalError) slot.release(); // the Authority Server answered and refused: not filed, not counted
             // The submission's 401 (if that's what it was) already cleared our
             // session inside SPClient.fetch() — check the RESULT, not the error
             // shape, so this catches it regardless of how submitProposal threw.
@@ -2704,6 +2738,9 @@ function createGatedToolHandlerInner(
             // (a DID, from a mandate decided on this gateway, is not an account id: readers by DID travel in `readers`)
             const recipientUserIds = (ownerId ? [...new Set([ownerId, ...uniqueApprovers])] : uniqueApprovers).filter(x => !x.startsWith('did:'));
 
+            const slot = reserveProposal(state, tool, authzId);
+            if (!slot.ok) return slot.result;
+            let filed = false;
             try {
               // `callArgs` (fingerprints only, resolved for display above) —
               // never `finalArgs`, which may already carry embedded
@@ -2731,6 +2768,7 @@ function createGatedToolHandlerInner(
                 ...v08ProposalReaders(auth),
                 ...cardContextArg(integrationManager, tool, addedLinePreview(tool, enrichedArgs, auth.subjects?.[0]), mappedAtMs, completedForCard),
               });
+              filed = true;
               // AU4 — see the deferred-commitment branch above for why.
               const previewHash = await computeSubmissionPreviewHash(
                 integrationManager,
@@ -2778,6 +2816,7 @@ function createGatedToolHandlerInner(
                 }],
               };
             } catch (proposalErr) {
+              if (!filed && err instanceof SPProposalError) slot.release(); // the Authority Server answered and refused: not filed, not counted
               const refusedNote = proposalRefusalNote(proposalErr, auth);
               if (refusedNote) return retryWithoutThisMandate(refusedNote);
               if (!state.spClient.isUnlocked()) {
@@ -2896,8 +2935,8 @@ function createGatedToolHandlerInner(
           try {
             const result = actionRunUnknown(await integrationManager.callTool(tool.integrationId, tool.originalName, outgoingArgs));
             const created = createdRecordsOf(tool.integrationId, tool.originalName, result);
-            if (created.length > 0) state.executionJournal.complete(receiptId, 'done', undefined, undefined, created);
-            else state.executionJournal.complete(receiptId, 'done');
+            // The tool ran: a journal write failure from here on never turns this into "failed".
+            completeAfterRun(state.executionJournal, receiptId, created);
             recordAutomaticOutcome(state, receiptId, result);
             return result;
           } catch (err) {

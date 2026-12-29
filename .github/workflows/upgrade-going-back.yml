@@ -1,0 +1,287 @@
+name: Upgrade and going back
+
+# G4 / V13 (gateway 1.0): a person on the last release updates to this candidate and keeps their data, and a person who
+# goes back one release on the same data folder gets what we designed. On Linux, Windows and macOS.
+#
+# What runs is suveren-e2e's test/going-back.test.ts, unchanged in what it asserts. In one job per system:
+#   OLD = the release people have, installed from npm: the candidate's own version if it is already published (main
+#         between releases still carries the last release's number), else the newest published version below it (a
+#         release branch with a new number); a dispatch can name another one;
+#   NEW = this checkout, built and packed with `npm pack` as publish-npm.yml packs it, installed from the tarball.
+# Two legs, each on its own data folder:
+#   old  set up on OLD → update to NEW → use it → back to OLD   (the update people make)
+#   new  set up on NEW → use it → back to OLD                  (going back after starting on the new version)
+# "Set up" is real: an account on a real Authority Server (from source, on Postgres), the unlock password, device keys
+# through the Authority Server's Connect page in a real browser, a Records mandate; "use it" is an approved write (a
+# ticket from the Authority Server, the note written once) and a second write left waiting. After going back, OLD must
+# start on NEW's folder, unlock, sign in by device key, list the mandate, run a read, approve the waiting write (one new
+# ticket) and a fresh one. Anything OLD refuses fails the job with the gateway's own output. The data folder before and
+# after is printed in the log.
+#
+# Each gateway is started as the login service starts it: the installed server.js, with its own HOME and data folder.
+#
+# macOS: one job (Apple silicon, the Touch ID path with the unlock helper's DEBUG build, because runners have no
+# Secure Enclave). macOS runners are scarce: on a pull request it runs only when product code, packaging or this
+# workflow changes (apps/, packages/, bundle/, the root package.json, the lockfile), not for content/ alone; it always
+# runs on release branches and by hand. A skipped macOS job says so in its name and its summary.
+#
+# Not covered: the Windows MSI path (publish-windows.yml has its own upgrade job), Windows Hello, a real Touch ID, a
+# phone, a team, connectors other than records. Linux and Windows pack the candidate without the Touch ID helper (the
+# published package carries only the Mac helper, which those systems never use). On Windows every gateway stop is a
+# hard stop (taskkill /T /F: no signals there), never the graceful stop a person's sign-out or the login service may
+# give, and the harness sees only a process tree's leader there.
+
+on:
+  pull_request:
+    paths:
+      - 'bundle/**'
+      - 'apps/**'
+      - 'packages/**'
+      - 'content/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/upgrade-going-back.yml'
+  push:
+    branches: ['release/**']
+  workflow_dispatch:
+    inputs:
+      old_version:
+        description: 'The release to go back to (npm version of @suveren/gateway). Empty: the newest published version lower than the candidate.'
+        required: false
+        default: ''
+      e2e_ref:
+        description: 'suveren-e2e ref the test comes from. Empty: the default below (E2E_REF).'
+        required: false
+        # Empty, so a dispatch takes the same default as a pull request (a non-empty default here would always win).
+        default: ''
+      as_ref:
+        description: 'suveren-authority-server ref the Authority Server is built from.'
+        required: false
+        default: 'main'
+
+concurrency:
+  group: upgrade-going-back-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # TEMPORARY until suveren-e2e's going-back Windows support merges: then 'main'.
+  E2E_REF: ${{ github.event.inputs.e2e_ref || 'test/going-back-all-systems' }}
+  AS_REF: ${{ github.event.inputs.as_ref || 'main' }}
+
+jobs:
+  # Whether the macOS job runs on this pull request (see the top of the file).
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      macos: ${{ steps.mac.outputs.run }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - id: mac
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "pull_request" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; echo "not a pull request: macOS runs"; exit 0; fi
+          changed=$(git diff --name-only "$BASE...$HEAD")
+          echo "$changed"
+          if echo "$changed" | grep -qE '^(apps/|packages/|bundle/|\.github/workflows/upgrade-going-back\.yml$|package\.json$|pnpm-lock\.yaml$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "product code, packaging or workflow changed: macOS runs"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "only content/ changed: macOS is skipped on this pull request"
+          fi
+
+  going-back:
+    name: upgrade and going back (${{ matrix.os }})${{ startsWith(matrix.os, 'macos') && needs.plan.outputs.macos != 'true' && ' — skipped' || '' }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-15]  # ubuntu-24.04: its image has PostgreSQL 16 and a Playwright Chromium (ubuntu-latest is 26.04)
+    # `matrix` is not available in a job-level `if`, so the macOS skip is a step-level condition below; a skipped macOS
+    # job still reports SUCCESS with a line that says it was skipped and why.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      SUVEREN_DB_URL: postgres://postgres:e2e@localhost:5432/suveren_as
+      # The Authority Server as suveren.ai runs it (device keys on, the account key retired).
+      SUVEREN_DEVICE_KEYS: 'on'
+      SUVEREN_API_KEY_RETIRE: 'on'
+      HAP_E2E_SKIP_BUILD: '1'
+      HAP_E2E_GOING_BACK_REQUIRED: '1'
+      RUN_HERE: ${{ !(startsWith(matrix.os, 'macos') && needs.plan.outputs.macos != 'true') }}
+    steps:
+      - name: macOS skipped on this pull request
+        if: env.RUN_HERE != 'true'
+        run: |
+          echo "::notice::macOS skipped. This pull request changes only content/, and macOS runners are scarce. It runs on release branches and by hand."
+          echo "**macOS skipped**: this pull request changes only \`content/\`. Nothing was installed or tested on macOS." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check out the gateway (the candidate)
+        if: env.RUN_HERE == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: suveren-gateway
+      - name: Check out suveren-e2e (the test)
+        if: env.RUN_HERE == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: suverenai/suveren-e2e
+          ref: ${{ env.E2E_REF }}
+          path: suveren-e2e
+      - name: Check out suveren-authority-server
+        if: env.RUN_HERE == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: suverenai/suveren-authority-server
+          ref: ${{ env.AS_REF }}
+          path: suveren-authority-server
+      - name: Check out hap-profiles
+        if: env.RUN_HERE == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: humanagencyprotocol/hap-profiles
+          path: hap-profiles
+
+      # ── Postgres 16 for the Authority Server, from the runner itself (no image pull) ──
+      - name: Postgres (Linux, the runner's own)
+        if: env.RUN_HERE == 'true' && runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo locale-gen en_US.UTF-8
+          if pg_lsclusters -h | grep -q '^16 main '; then sudo pg_dropcluster --stop 16 main; fi
+          sudo pg_createcluster 16 main --locale=en_US.UTF-8 --encoding=UTF8 --port=5432 --start
+          pg_isready -h localhost -p 5432 -t 30
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "ALTER USER postgres PASSWORD 'e2e'" -c "CREATE DATABASE suveren_as"
+          psql "$SUVEREN_DB_URL" -tAc "SELECT version()"
+      - name: Postgres (macOS, Homebrew)
+        if: env.RUN_HERE == 'true' && runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          brew install postgresql@16
+          PG=$(brew --prefix postgresql@16)/bin
+          "$PG/initdb" -D "$RUNNER_TEMP/pg" -U postgres --auth=trust --locale=en_US.UTF-8 -E UTF8 >/dev/null
+          "$PG/pg_ctl" -D "$RUNNER_TEMP/pg" -o "-p 5432 -k $RUNNER_TEMP" -l "$RUNNER_TEMP/pg.log" -w start
+          "$PG/psql" -h localhost -U postgres -v ON_ERROR_STOP=1 -c "alter user postgres password 'e2e'" -c "create database suveren_as"
+          "$PG/psql" "$SUVEREN_DB_URL" -tAc "SELECT version()"
+      - name: Postgres (Windows, the runner's own)
+        if: env.RUN_HERE == 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The runner image ships PostgreSQL with its service disabled; PGBIN names its bin folder.
+          if (-not $env:PGBIN) { throw "PGBIN is not set: this runner image has no PostgreSQL" }
+          $data = Join-Path $env:RUNNER_TEMP 'pg'
+          $pw = Join-Path $env:RUNNER_TEMP 'pgpw.txt'
+          Set-Content -Path $pw -Value 'e2e' -NoNewline -Encoding ascii
+          & "$env:PGBIN\initdb.exe" -D $data -U postgres --auth=scram-sha-256 --pwfile=$pw -E UTF8 --locale=C | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "initdb exited $LASTEXITCODE" }
+          & "$env:PGBIN\pg_ctl.exe" -D $data -o "-p 5432" -l (Join-Path $env:RUNNER_TEMP 'pg.log') -w start
+          if ($LASTEXITCODE -ne 0) { Get-Content (Join-Path $env:RUNNER_TEMP 'pg.log'); throw "pg_ctl start exited $LASTEXITCODE" }
+          $env:PGPASSWORD = 'e2e'
+          & "$env:PGBIN\psql.exe" -h localhost -U postgres -v ON_ERROR_STOP=1 -c "create database suveren_as"
+          if ($LASTEXITCODE -ne 0) { throw "create database exited $LASTEXITCODE" }
+          & "$env:PGBIN\psql.exe" -h localhost -U postgres -tAc "SELECT version()"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        if: env.RUN_HERE == 'true'
+        with:
+          version: 9
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: env.RUN_HERE == 'true'
+        with:
+          node-version: 22
+
+      # ── NEW: the candidate, built and packed as publish-npm.yml does ──
+      - name: Build the gateway
+        if: env.RUN_HERE == 'true'
+        working-directory: suveren-gateway
+        run: pnpm install --frozen-lockfile && pnpm build
+      - name: Build the Touch ID helper (release, as the published package carries it)
+        if: env.RUN_HERE == 'true' && runner.os == 'macOS'
+        working-directory: suveren-gateway/packages/unlock-helper/macos
+        run: ./build-app.sh
+      - name: Assemble and pack the candidate
+        if: env.RUN_HERE == 'true'
+        working-directory: suveren-gateway
+        env:
+          HAP_PROFILES_SRC: ${{ github.workspace }}/hap-profiles
+          WITH_HELPER: ${{ runner.os == 'macOS' && '--with-helper' || '' }}
+        run: |
+          set -euo pipefail
+          node bundle/build.mjs $WITH_HELPER
+          mkdir -p ../packed
+          cd bundle/dist
+          # A relative destination: Git Bash on Windows mangles D:\a\_temp in tar paths.
+          TARBALL=$(npm pack --silent --pack-destination ../../../packed)
+          cd ../../../packed
+          echo "HAP_E2E_GOING_BACK_NEW=$(pwd -W 2>/dev/null || pwd)/$TARBALL" >> "$GITHUB_ENV"
+          V=$(node -p "require('../suveren-gateway/bundle/dist/package.json').version")
+          echo "CANDIDATE_VERSION=$V" >> "$GITHUB_ENV"
+          # The test checks that the installed NEW is this build's version.
+          echo "HAP_E2E_GOING_BACK_NEW_VERSION=$V" >> "$GITHUB_ENV"
+          ls -l
+      - name: The helper the test uses on macOS (DEBUG build, software backend; never shipped)
+        if: env.RUN_HERE == 'true' && runner.os == 'macOS'
+        working-directory: suveren-gateway/packages/unlock-helper/macos
+        run: CONFIG=debug ./build-app.sh "$RUNNER_TEMP/helper" && echo "HAP_E2E_HELPER_APP=$RUNNER_TEMP/helper/Suveren.app" >> "$GITHUB_ENV"
+
+      # ── OLD: the release before the candidate, from npm ──
+      - name: Choose OLD (the release to go back to)
+        if: env.RUN_HERE == 'true'
+        env:
+          OLD_INPUT: ${{ github.event.inputs.old_version || '' }}
+        run: |
+          set -euo pipefail
+          VERSIONS=$(npm view @suveren/gateway versions --json)
+          if [ -n "$OLD_INPUT" ]; then OLD="$OLD_INPUT"; WHY="named by hand"
+          elif echo "$VERSIONS" | node -e 'process.exit(JSON.parse(require("fs").readFileSync(0, "utf8")).includes(process.env.CANDIDATE_VERSION) ? 0 : 1)'; then
+            # Between releases main still carries the last release's number: that release is what people have.
+            OLD="$CANDIDATE_VERSION"; WHY="the candidate's version $CANDIDATE_VERSION is already published, so OLD is that release"
+          else
+            OLD=$(echo "$VERSIONS" | node -e '
+              const c = process.env.CANDIDATE_VERSION.split(/[.-]/).slice(0, 3).map(Number);
+              const lower = (v) => { for (let i = 0; i < 3; i++) if (v[i] !== c[i]) return v[i] < c[i]; return false; };
+              const vs = JSON.parse(require("fs").readFileSync(0, "utf8")).filter((v) => /^\d+\.\d+\.\d+$/.test(v));
+              const ok = vs.map((v) => [v, v.split(".").map(Number)]).filter(([, n]) => lower(n));
+              ok.sort((a, b) => a[1][0] - b[1][0] || a[1][1] - b[1][1] || a[1][2] - b[1][2]);
+              if (!ok.length) { console.error("no published version is lower than " + process.env.CANDIDATE_VERSION); process.exit(1); }
+              console.log(ok[ok.length - 1][0]);')
+            WHY="the candidate's version $CANDIDATE_VERSION is not published yet, so OLD is the newest release below it"
+          fi
+          echo "HAP_E2E_GOING_BACK_OLD=@suveren/gateway@$OLD" >> "$GITHUB_ENV"
+          echo "HAP_E2E_GOING_BACK_OLD_VERSION=$OLD" >> "$GITHUB_ENV"
+          echo "::notice::candidate $CANDIDATE_VERSION (packed from this checkout) → going back to $OLD (npm): $WHY"
+
+      # ── The Authority Server, from source ──
+      - name: Build the Authority Server
+        if: env.RUN_HERE == 'true'
+        working-directory: suveren-authority-server
+        run: |
+          set -euo pipefail
+          npm ci
+          cd apps/as && npm run build
+
+      - name: Install the test
+        if: env.RUN_HERE == 'true'
+        working-directory: suveren-e2e
+        run: npm ci && npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+
+      - name: Upgrade and going back
+        if: env.RUN_HERE == 'true'
+        working-directory: suveren-e2e
+        env:
+          HAP_E2E_GOING_BACK_DIR: ${{ runner.temp }}
+        run: npx vitest run test/going-back.test.ts --reporter=verbose

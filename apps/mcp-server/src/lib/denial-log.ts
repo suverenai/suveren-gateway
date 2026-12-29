@@ -38,6 +38,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
 import { writeFileAtomic } from './atomic-write.js';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
@@ -116,10 +117,20 @@ export class DenialLog {
     this.loadPlaintext();
   }
 
+  /** Set when the sealed file is in a format this gateway does not know (V10): every write is refused from then on. */
+  private refused: Error | null = null;
+
+  private loadRefusing(): void {
+    try { this.loadEncrypted(); } catch (err) {
+      if (isDataFileFormatError(err)) this.refused = err as Error;
+      throw err;
+    }
+  }
+
   setVaultKey(key: Buffer): void {
     this.vaultKey = key;
     if (existsSync(this.encryptedFilePath)) {
-      this.loadEncrypted();
+      this.loadRefusing();
     } else if (this.records.length > 0) {
       this.persistEncrypted();
       if (existsSync(this.plaintextFilePath)) {
@@ -187,8 +198,10 @@ export class DenialLog {
     if (!existsSync(this.plaintextFilePath)) { mkdirSync(this.baseDir, { recursive: true }); return; }
     try {
       const data: LogFile = JSON.parse(readFileSync(this.plaintextFilePath, 'utf-8'));
+      checkDataFormat(this.plaintextFilePath, data);
       this.records = data.records ?? [];
-    } catch {
+    } catch (err) {
+      if (isDataFileFormatError(err)) throw err; // a newer gateway's file: refused, never started over
       console.error(`[DenialLog] Could not parse ${this.plaintextFilePath}, starting fresh`);
       this.records = [];
     }
@@ -198,15 +211,19 @@ export class DenialLog {
     if (!existsSync(this.encryptedFilePath)) return;
     try {
       const data: EncryptedLogFile = JSON.parse(readFileSync(this.encryptedFilePath, 'utf-8'));
+      checkDataFormat(this.encryptedFilePath, data);
       const logFile: LogFile = JSON.parse(this.decrypt(data.blob));
+      checkDataFormat(this.encryptedFilePath, logFile);
       this.records = logFile.records ?? [];
     } catch (err) {
+      if (isDataFileFormatError(err)) throw err;
       console.error(`[DenialLog] Could not decrypt ${this.encryptedFilePath}:`, err);
       this.records = [];
     }
   }
 
   private persist(): void {
+    if (this.refused) throw this.refused; // a newer gateway's file stays exactly as it is
     if (this.vaultKey) this.persistEncrypted(); else this.persistPlaintext();
   }
 

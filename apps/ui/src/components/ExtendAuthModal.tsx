@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { spClient, type PendingItem, type GateContentEntry } from '../lib/sp-client';
 import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
+import { newestProfileOf } from '@suveren/approval-card/lib/profile-upgrade';
 import type { AgentProfile } from '@hap/core';
 
 function formatRemaining(seconds: number): string {
@@ -41,13 +42,19 @@ export function ExtendAuthModal({ item, onClose, onSuccess, onPickDuration }: Pr
   // offered. Loaded async; until known, all options show (the AS still fails
   // closed with a clear error if a stale selection slips through).
   const [profileTtlMax, setProfileTtlMax] = useState<number | null>(null);
+  // With a device chain the extension is a change, and a change always moves to the NEWEST version of the
+  // profile (mandate-ceremony planMandateChange): offer what that version allows, not the old one's maximum.
   useEffect(() => {
     let cancelled = false;
-    spClient.getProfile(item.profile_id)
+    const target = onPickDuration
+      ? spClient.listProfiles().then(list => newestProfileOf(item.profile_id, list)?.id ?? item.profile_id)
+      : Promise.resolve(item.profile_id);
+    target
+      .then(id => spClient.getProfile(id))
       .then((p: AgentProfile) => { if (!cancelled) setProfileTtlMax(p?.ttl?.max ?? null); })
       .catch(() => { /* unknown max — leave options unfiltered */ });
     return () => { cancelled = true; };
-  }, [item.profile_id]);
+  }, [item.profile_id, onPickDuration ? 1 : 0]);
 
   // Filter out durations that would SHORTEN the authorization. Extending to
   // less than the remaining TTL is nonsense — the attestation's existing TTL

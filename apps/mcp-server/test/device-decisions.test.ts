@@ -871,6 +871,21 @@ describe('above-cap proposals: the signed approvers, as many as the mandate says
     expect(w.callTool).not.toHaveBeenCalled();
   });
 
+  it('server first: too few people who may approve it are left (APPROVAL_IMPOSSIBLE): closed, the server\'s reason and one next step, never "a higher limit"', async () => {
+    const a = await person('A');
+    const w = await world({ deciders: [a], mandateExtra: { commitment_mode: 'review_above_cap' }, proposalExtra: { pendingApprovers: ['u-a'] } });
+    setDecisions(w, [await w.decisionFor(a, a.dev)]);
+    const message = "Nobody who is still in the team can approve this. The team admin adds an approver in the team's settings.";
+    w.as.refuseTicket = { status: 403, body: { approved: false, errors: [{ code: 'APPROVAL_IMPOSSIBLE', message, field: 'approvers' }] } };
+    const r = await w.run();
+    expect(r.isError, r.text).toBe(true);
+    expect(ticketCalls(w)).toBe(1);
+    expect(r.text).toContain('is CLOSED and will never run.');
+    expect(r.text).toContain(`The Authority Server's reason: ${message}`);
+    expect(r.text).not.toMatch(/higher limit/);
+    expect(w.callTool).not.toHaveBeenCalled();
+  });
+
   it('server first: only the team-list refusal waits for the Authority Server; any other refusal of the check still stops before the request', async () => {
     const a = await person('A');
     const w = await world({ deciders: [a], mandateExtra: { commitment_mode: 'review_above_cap' }, proposalExtra: { pendingApprovers: ['u-a'] } });

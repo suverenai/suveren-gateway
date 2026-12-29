@@ -178,7 +178,7 @@ describe('readAsConfig / writeAsConfig', () => {
     const dir = dataDir();
     writeFileSync(join(dir, 'config.json'), JSON.stringify({ simulation: true, proxyUrl: 'http://proxy:8080', deviceKeys: 'on', somethingNew: 1 }));
     writeAsConfig(dir, { asUrl: 'https://a.example.com' });
-    expect(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf-8'))).toEqual({ simulation: true, proxyUrl: 'http://proxy:8080', deviceKeys: 'on', somethingNew: 1, asUrl: 'https://a.example.com' });
+    expect(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf-8'))).toEqual({ version: 1, simulation: true, proxyUrl: 'http://proxy:8080', deviceKeys: 'on', somethingNew: 1, asUrl: 'https://a.example.com' }); // V10: the format stamp
   });
 
   it('tolerates a missing file', () => {

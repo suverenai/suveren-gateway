@@ -143,6 +143,14 @@ export interface PlatformRouterDeps {
   mcp?: McpRekeyClient;
   /** Default PLATFORM_UNLOCK_OPENS_PAGE_SESSION. Tests set it to see the other branch. */
   opensPageSession?: boolean;
+  /**
+   * Uses up a single-use touch opener (bundle/lib/first-start-opener.mjs, TOUCH_OPENER_DIR): true if it was valid. It lets
+   * a browser this gateway does not know ask for ONE touch. Only this OS user can make one (a file in the owner-only data
+   * folder: `suveren-gateway open`, the "unlock me" notification), so another OS user still gets no prompt. Unset: none.
+   */
+  consumeTouchOpener?: (token: unknown) => boolean;
+  /** Is it a valid touch opener now? Changes nothing: a stranger's made-up opener is refused before the limiter counts. */
+  touchOpenerValid?: (token: unknown) => boolean;
 }
 
 export function createPlatformRouter(deps: PlatformRouterDeps): Router {
@@ -187,13 +195,23 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
     // a habitual touch can never hand them a page session. Locked or open vault alike. The password still works.
     // (Touch ID unlock off: the vault answers `not_enabled` below, without a prompt, as before.)
     // Also with the constant off (the vault alone): a stranger may not even make the prompt appear.
-    if (vault.hasPlatformUnlock() && !knownBrowser(req)) { fail(res, 403, 'touch_not_here'); return; }
+    // A browser not known here (after the update every browser, or after 30 days away) may ask once with a touch opener
+    // that only this OS user can make: someone who only ever used Touch ID is never locked out of their own page. It is
+    // used up here, before the prompt, whether or not the touch happens.
+    const opener = (req.body as { opener?: unknown } | undefined)?.opener;
+    const needsOpener = vault.hasPlatformUnlock() && !knownBrowser(req);
+    // Refused before the limiter counts (another user's made-up openers must not use up the person's attempts) and
+    // before any prompt.
+    if (needsOpener && !(deps.consumeTouchOpener && deps.touchOpenerValid?.(opener))) { fail(res, 403, 'touch_not_here'); return; }
     const attempt = limiter.begin();
     if (!attempt.allowed) {
+      // A refused attempt does not use the opener up (it is taken only right before the prompt).
       res.setHeader('Retry-After', String(attempt.retryAfterSeconds));
       fail(res, 429, 'too_many_attempts', { retryAfterSeconds: attempt.retryAfterSeconds });
       return;
     }
+    const viaOpener = needsOpener && deps.consumeTouchOpener!(opener);
+    if (needsOpener && !viaOpener) { fail(res, 403, 'touch_not_here'); return; }
     try {
       if (already) await vault.verifyWithPlatform();
       else await vault.unlockWithPlatform();
@@ -207,6 +225,20 @@ export function createPlatformRouter(deps: PlatformRouterDeps): Router {
       // Checked again after the touch (a password change elsewhere may have forgotten this browser meanwhile), and its
       // 30 days restart: on disk and in the browser (the cookie is sent again with a fresh Max-Age).
       const presented = presentedBy(req.headers, portOf(req));
+      if (viaOpener) {
+        // The opener stood for this browser: the person touched, so it is known from now on (the same two secrets a
+        // password sign-in gives); the next touch here needs no opener.
+        const s = pageSession.sessions.open();
+        res.setHeader('Set-Cookie', sessionCookieHeader(s.cookie));
+        let touchBrowserKey: string | undefined;
+        try {
+          const b = pageSession.touchBrowsers?.issue(portOf(req), presented);
+          if (b) { appendSetCookie(res, b.setCookie); touchBrowserKey = b.key; }
+        } catch { /* the session stands; the next touch in this browser needs an opener or the password again */ }
+        res.json({ ok: true, unlocked: true, sessionOpened: true, sessionToken: s.token, ...(touchBrowserKey ? { touchBrowserKey } : {}) });
+        if (!already) afterUnlock?.();
+        return;
+      }
       let still = false;
       try { still = !!pageSession.touchBrowsers?.renew(presented); } catch { still = false; }
       if (!still) { fail(res, 403, 'touch_not_here'); return; }

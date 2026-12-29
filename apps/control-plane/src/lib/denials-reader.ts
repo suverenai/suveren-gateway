@@ -8,6 +8,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { checkDataFormat } from '../../../../bundle/lib/data-format.mjs';
 
 /** See apps/mcp-server/src/lib/denial-log.ts for the full discriminator doc.
  * Absent `kind` on an on-disk record ⇒ 'read' (every record predating AU2
@@ -37,11 +38,16 @@ export function loadDenials(dataDir: string, decrypt: (blob: EncBlob) => string)
   const encPath = join(dataDir, 'denials.enc.json');
   const plainPath = join(dataDir, 'denials.json');
   if (existsSync(encPath)) {
-    const { blob } = JSON.parse(readFileSync(encPath, 'utf-8')) as { blob: EncBlob };
-    return (JSON.parse(decrypt(blob)) as { records?: DenialRecordView[] }).records ?? [];
+    const outer = JSON.parse(readFileSync(encPath, 'utf-8')) as { blob: EncBlob };
+    checkDataFormat(encPath, outer);
+    const inner = JSON.parse(decrypt(outer.blob)) as { records?: DenialRecordView[] };
+    checkDataFormat(encPath, inner);
+    return inner.records ?? [];
   }
   if (existsSync(plainPath)) {
-    return (JSON.parse(readFileSync(plainPath, 'utf-8')) as { records?: DenialRecordView[] }).records ?? [];
+    const plain = JSON.parse(readFileSync(plainPath, 'utf-8')) as { records?: DenialRecordView[] };
+    checkDataFormat(plainPath, plain);
+    return plain.records ?? [];
   }
   return [];
 }

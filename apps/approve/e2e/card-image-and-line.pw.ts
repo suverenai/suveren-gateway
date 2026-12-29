@@ -9,10 +9,14 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { addedLinePreview } from '../../mcp-server/src/lib/receipt-footer';
+import { addedLinePreview, setAsBaseUrl } from '../../mcp-server/src/lib/receipt-footer';
 
 const SHOTS = process.env.SHOTS_DIR;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+
+// The line names the gateway's Authority Server, and the gateway has no default one. The test names a test address, as the fixture does
+// (fixture/vite.config.ts); nothing is ever sent to it.
+setAsBaseUrl('https://as.test');
 
 /** The line exactly as the gateway builds it for the card (a made-up tool whose manifest declares `gating.message`). */
 const LINE = addedLinePreview(

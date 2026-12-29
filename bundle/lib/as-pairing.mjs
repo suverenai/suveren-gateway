@@ -11,6 +11,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { checkDataFormat, isDataFileFormatError } from './data-format.mjs';
 
 function pairingPath(dataDir) {
   return join(dataDir, 'as-pairing.json');
@@ -21,6 +22,7 @@ export function readPairing(dataDir) {
   if (!existsSync(path)) return null;
   try {
     const data = JSON.parse(readFileSync(path, 'utf8'));
+    checkDataFormat(path, data);
     if (typeof data.asUrl !== 'string' || typeof data.publicKeyHex !== 'string') return null;
     return {
       asUrl: data.asUrl,
@@ -28,7 +30,8 @@ export function readPairing(dataDir) {
       pairedAt: data.pairedAt ?? '',
       ...(typeof data.tlsSpkiPinHex === 'string' ? { tlsSpkiPinHex: data.tlsSpkiPinHex } : {}),
     };
-  } catch {
+  } catch (err) {
+    if (isDataFileFormatError(err)) throw err; // a newer gateway's pin: refused, never read as "not paired"
     return null;
   }
 }
@@ -45,7 +48,7 @@ export function recordTlsPin(dataDir, asUrl, tlsSpkiPinHex) {
   const path = pairingPath(dataDir);
   writeFileSync(
     path,
-    JSON.stringify({ ...existing, tlsSpkiPinHex }, null, 2),
+    JSON.stringify({ version: 1, ...existing, tlsSpkiPinHex }, null, 2),
     { encoding: 'utf8', mode: 0o600 },
   );
   return true;
