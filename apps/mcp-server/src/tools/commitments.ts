@@ -28,7 +28,7 @@ import { appendVerificationFooter, shouldAttachFooter } from '../lib/receipt-foo
 import { computeContentBinding, attachTicketId } from '../lib/content-binding';
 import { encodeOutgoingArgs } from '../lib/arg-encoding';
 import { injectComputedArgs, MappingRefusal } from '../lib/time-mapping';
-import { hashToolArgs } from '../lib/execution-journal';
+import { completeAfterRun, hashToolArgs } from '../lib/execution-journal';
 import { previewChangedSinceSubmission } from '../lib/preview';
 import { stripSourceLink, createdRecordsOf } from '../lib/request-context';
 import { finalizeAttachmentsForExecution, stripAttachmentsSealedMeta } from '../lib/attachment-resolution';
@@ -856,8 +856,8 @@ export async function executeCommitted(
       };
     }
     const created = createdRecordsOf(integrationId, toolName, result as { content?: unknown; structuredContent?: unknown });
-    if (created.length > 0) state.executionJournal.complete(receiptId, 'done', undefined, undefined, created);
-    else state.executionJournal.complete(receiptId, 'done');
+    // The tool ran: a journal write failure from here on never turns this into "failed".
+    completeAfterRun(state.executionJournal, receiptId, created);
     recordExecutionOutcome(state, proposal.id, receiptId, true, resultText, (result as { structuredContent?: Record<string, unknown> }).structuredContent);
     logExecutionOutcome(proposal.id, true);
     // Record locally for cumulative tracking (parity with the automatic path).

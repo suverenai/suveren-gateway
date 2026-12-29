@@ -141,7 +141,7 @@ export interface JournalDisk {
   existsSync(path: string): boolean;
   readFileSync(path: string, encoding: 'utf8'): string;
   mkdirSync(path: string, opts: { recursive: true; mode: number }): unknown;
-  openSync(path: string, flags: 'w' | 'r', mode?: number): number;
+  openSync(path: string, flags: 'w' | 'r' | 'r+', mode?: number): number;
   writeFileSync(fd: number, data: string, encoding: 'utf8'): void;
   fsyncSync(fd: number): void;
   closeSync(fd: number): void;
@@ -316,7 +316,9 @@ export class ExecutionJournal {
     // went would come back as `requested` and the action would run twice. On macOS Node's
     // fsync is F_FULLFSYNC (libuv; measured 2026-12-29: 3.7 ms, as F_FULLFSYNC, against
     // 0.02 ms for a plain fsync).
-    const tmp = this.filePath + '.tmp';
+    // One temp name per process: a second process on the same data folder must not truncate
+    // the temp file this one is about to rename.
+    const tmp = `${this.filePath}.tmp.${process.pid}`;
     const fd = this.disk.openSync(tmp, 'w', 0o600);
     try {
       this.disk.writeFileSync(fd, JSON.stringify(file, null, 2), 'utf8');
@@ -328,11 +330,34 @@ export class ExecutionJournal {
     this.flushFolder(dirname(this.filePath));
   }
 
-  /** Make the rename durable. Windows cannot open a folder for this; there the rename is flushed with the file system's own journal. */
+  /**
+   * Make the rename durable. POSIX: fsync the folder. Windows cannot open a folder for this;
+   * there the renamed file itself is flushed (FlushFileBuffers through fsync), which on NTFS
+   * writes the file's metadata, its new name included. Not verified by a real power loss on
+   * Windows.
+   */
   private flushFolder(dir: string): void {
-    if (process.platform === 'win32') return;
-    const fd = this.disk.openSync(dir, 'r');
+    const fd = process.platform === 'win32' ? this.disk.openSync(this.filePath, 'r+') : this.disk.openSync(dir, 'r');
     try { flush(() => this.disk.fsyncSync(fd)); } finally { this.disk.closeSync(fd); }
+  }
+}
+
+/**
+ * `complete(…, 'done')` once the tool has RUN and answered. A journal write that fails here
+ * (a full disk, an I/O error from the flush) must not change what is reported: the action ran.
+ * The row stays `intent` ("started, outcome unknown"), which never runs again, and the failure
+ * is logged (security review A3-3, review of the fix).
+ */
+export function completeAfterRun(
+  journal: Pick<ExecutionJournal, 'complete'>,
+  ticketId: string,
+  createdRecords?: Array<{ kind: string; id: string }>,
+): void {
+  try {
+    if (createdRecords && createdRecords.length > 0) journal.complete(ticketId, 'done', undefined, undefined, createdRecords);
+    else journal.complete(ticketId, 'done');
+  } catch (err) {
+    console.error(`[ExecutionJournal] ticket ${ticketId} ran, but its row could not be closed; it stays "started":`, err);
   }
 }
 

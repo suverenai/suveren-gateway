@@ -9,9 +9,9 @@
  * may write back everything at any time (flushAll). A crash drops everything else. The test
  * crashes the disk at every single disk operation of a full run and reads the journal back.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { dirname } from 'node:path';
-import { ExecutionJournal, type JournalDisk } from '../src/lib/execution-journal';
+import { ExecutionJournal, completeAfterRun, type JournalDisk } from '../src/lib/execution-journal';
 
 class Crash extends Error {}
 
@@ -21,7 +21,11 @@ class SimulatedDisk implements JournalDisk {
   private inodes: Inode[] = [];
   private dirLive = new Map<string, number>();
   private dirDurable = new Map<string, number>();
-  private fds = new Map<number, { inode?: number; dir?: string }>();
+  private fds = new Map<number, { inode?: number; dir?: string; name?: string }>();
+  /** NTFS model (Windows): flushing a file also makes its current name durable. */
+  constructor(private readonly windows = false) {}
+  /** An error the next fsync throws, once. */
+  failNextFsync?: string;
   private nextFd = 3;
   ops = 0;
   crashAt = Infinity;
@@ -38,7 +42,7 @@ class SimulatedDisk implements JournalDisk {
 
   /** Power loss: what was not flushed is gone. */
   crashed(): SimulatedDisk {
-    const d = new SimulatedDisk();
+    const d = new SimulatedDisk(this.windows);
     d.inodes = this.inodes.map(i => ({ live: i.durable, durable: i.durable }));
     d.dirLive = new Map(this.dirDurable);
     d.dirDurable = new Map(this.dirDurable);
@@ -52,10 +56,17 @@ class SimulatedDisk implements JournalDisk {
     return this.inodes[id].live;
   }
   mkdirSync(): unknown { return undefined; }
-  openSync(path: string, flags: 'w' | 'r'): number {
+  openSync(path: string, flags: 'w' | 'r' | 'r+'): number {
     this.tick();
     const fd = this.nextFd++;
+    if (flags === 'r+') {
+      const id = this.dirLive.get(path);
+      if (id === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      this.fds.set(fd, { inode: id, name: path });
+      return fd;
+    }
     if (flags === 'r') {
+      if (this.windows) throw Object.assign(new Error('EISDIR'), { code: 'EISDIR' });
       // Only a directory is opened for reading here (to flush it).
       this.fds.set(fd, { dir: path });
       return fd;
@@ -71,8 +82,14 @@ class SimulatedDisk implements JournalDisk {
   }
   fsyncSync(fd: number): void {
     this.tick();
+    if (this.failNextFsync) {
+      const code = this.failNextFsync;
+      this.failNextFsync = undefined;
+      throw Object.assign(new Error(code), { code });
+    }
     const f = this.fds.get(fd)!;
     if (f.inode !== undefined) this.inodes[f.inode].durable = this.inodes[f.inode].live;
+    if (f.inode !== undefined && this.windows && f.name) this.dirDurable.set(f.name, f.inode);
     else for (const [name, id] of this.dirLive) if (dirname(name) === f.dir) this.dirDurable.set(name, id);
     if (f.dir !== undefined) for (const name of [...this.dirDurable.keys()]) {
       if (dirname(name) === f.dir && !this.dirLive.has(name)) this.dirDurable.delete(name);
@@ -110,9 +127,15 @@ function run(disk: SimulatedDisk): { begun: boolean; completed: boolean } {
   return out;
 }
 
-describe('A3-3: the execution journal survives a power loss at any point', () => {
+const realPlatform = process.platform;
+afterEach(() => { Object.defineProperty(process, 'platform', { value: realPlatform }); });
+
+for (const platform of ['darwin', 'win32'] as const) describe(`A3-3 (${platform}): the execution journal survives a power loss at any point`, () => {
+  const windows = platform === 'win32';
+  const setPlatform = () => Object.defineProperty(process, 'platform', { value: platform });
   it('once begin() has returned, a crash leaves the row at "intent" (never back at "requested"), so recovery does not run it again', () => {
-    const disk = new SimulatedDisk();
+    setPlatform();
+    const disk = new SimulatedDisk(windows);
     const j = new ExecutionJournal(DIR, { disk });
     j.requested({ requestKey: 'prop_1', tool: ROW.tool, argsHash: ROW.argsHash, proposalId: 'prop_1' });
     disk.flushAll();
@@ -123,10 +146,11 @@ describe('A3-3: the execution journal survives a power loss at any point', () =>
   });
 
   it('a crash at every disk operation of a full run: the journal is always readable, and never behind what the caller was told', () => {
-    const total = (() => { const d = new SimulatedDisk(); run(d); return d.ops; })();
+    setPlatform();
+    const total = (() => { const d = new SimulatedDisk(windows); run(d); return d.ops; })();
     expect(total).toBeGreaterThan(4);
     for (let n = 1; n <= total + 1; n++) {
-      const disk = new SimulatedDisk();
+      const disk = new SimulatedDisk(windows);
       disk.crashAt = n;
       const got = run(disk);
       const after = new ExecutionJournal(DIR, { disk: disk.crashed() });
@@ -137,5 +161,39 @@ describe('A3-3: the execution journal survives a power loss at any point', () =>
       else if (got.begun) expect(['intent', 'done'], `crash at op ${n}`).toContain(state);
       else expect(['requested', 'intent', undefined], `crash at op ${n}`).toContain(state);
     }
+  });
+});
+
+describe('A3-3: what a failed flush does', () => {
+  it('a file system that cannot flush at all (EINVAL, ENOTSUP) is accepted', () => {
+    for (const code of ['EINVAL', 'ENOTSUP']) {
+      const disk = new SimulatedDisk();
+      const j = new ExecutionJournal(DIR, { disk });
+      disk.failNextFsync = code;
+      expect(() => j.requested({ requestKey: 'prop_1', tool: ROW.tool, argsHash: ROW.argsHash })).not.toThrow();
+      expect(j.getByRequest('prop_1')?.state).toBe('requested');
+    }
+  });
+
+  it('an I/O error while flushing "intent" throws, so the tool is not called, and nothing was renamed', () => {
+    const disk = new SimulatedDisk();
+    const j = new ExecutionJournal(DIR, { disk });
+    j.requested({ requestKey: 'prop_1', tool: ROW.tool, argsHash: ROW.argsHash, proposalId: 'prop_1' });
+    disk.failNextFsync = 'EIO';
+    expect(() => j.begin(ROW)).toThrow('EIO');
+    expect(j.getByRequest('prop_1')?.state).toBe('requested');
+  });
+
+  it('after the tool ran, a failed write leaves the row "started" and does not throw (what ran is reported as run)', () => {
+    const disk = new SimulatedDisk();
+    const j = new ExecutionJournal(DIR, { disk });
+    expect(j.begin(ROW).ok).toBe(true);
+    disk.failNextFsync = 'ENOSPC';
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() => completeAfterRun(j, ROW.ticketId)).not.toThrow();
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
+    expect(j.get(ROW.ticketId)?.state).toBe('intent');
+    expect(j.begin(ROW).ok).toBe(false);
   });
 });
