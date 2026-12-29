@@ -951,6 +951,12 @@ async function requestGranted(ctx: StoredContext, issued: Issued, deps: Ceremony
     await grants.revoke(authorizationId).catch(() => {});
     refuse(`The mandate was signed but its intent could not be delivered to the gateway, so it was revoked. (${err instanceof Error ? err.message : String(err)})`, 'delivery_failed');
   }
+  // A new mandate in place of one from before this chain: the old one is a different mandate, so the Authority Server did not end it.
+  // It stops here first, then it is revoked (the same retirement as a give without device keys; a failed revoke is told and retried).
+  if (req.replaces && issued.retiresReplaced) {
+    const retired = await retireReplaced(req.replaces, authorizationId, deps);
+    return { authorizationId, plan, ...retired };
+  }
   // The Authority Server ended the authorization this one replaces in the same moment the new version was issued.
   if (req.replaces) void deps.resyncGates?.().catch(() => {});
   return { authorizationId, plan };

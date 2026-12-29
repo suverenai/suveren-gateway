@@ -250,6 +250,33 @@ describe('give on the phone', () => {
     expect(w.mandates.issued).toHaveLength(1);
   });
 
+  it('Give again on the phone of a mandate from before device keys: a new mandate (version 1) naming the old one, then the old one is revoked', async () => {
+    const w = await world();
+    const phone = await makePhone();
+    await w.addPhone(phone);
+    // a 0.8 mandate the Authority Server signed for this account before its device chain: another identity, no grant
+    const { signMandate, encodeMandateBlob } = await import('@hap/core');
+    const OLD = 'authz_0b6d64df-0000-4000-8000-000000000002';
+    const old = {
+      mandate_id: 'old_premove_0002', version: '0.8', profile_id: SALES.id, bounds_hash: 'sha256:old', scope_hash: 'sha256:old', execution_context_hash: 'sha256:old',
+      profile_hash: computeProfileHash(SALES), issuer: w.as.issuerDid, mandate_owners: [{ did: 'did:key:z6MkOldIdentityBeforeTheMove000000000000000' }], gate_content_hashes: { intent: 'sha256:old' },
+      commitment_mode: 'review', issued_at: w.clock.t - 600, expires_at: w.clock.t + 3600,
+    } as unknown as MandatePayload;
+    w.mandates.issued.push({ authorizationId: OLD, mandateId: 'old_premove_0002', version: 1, blob: encodeMandateBlob(await signMandate(old, w.as.signingSeed)), payload: old, groupId: 'g_personal', revoked: false } as never);
+    const { sent } = await prepareAndSend(w, { ...REQ, replaces: OLD } as typeof REQ);
+    expect(sent.status, sent.text).toBe(200);
+    const mandateId = String(sent.body.mandateId);
+    const { c } = await phoneOpens(w, phone);
+    expect([c.give.op, c.mandate_version, c.give.place.replaces]).toEqual(['grant', 1, OLD]);
+    const g = await phoneSigns(w, phone, c);
+    expect(g.status, JSON.stringify(g.body)).toBe(201);
+    const done = await w.get(`/api/mandate/give-on-phone/${mandateId}`);
+    expect(done.body, done.text).toMatchObject({ state: 'done', authorizationId: expect.stringMatching(/^authz_/) });
+    expect(w.mandates.issued.find(i => i.authorizationId === done.body.authorizationId)!.revoked).toBe(false);
+    expect(w.mandates.issued.find(i => i.authorizationId === OLD)!.revoked).toBe(true);
+    expect(w.mandates.posts.some(x => x.path === `/api/authorizations/${OLD}/revoke`)).toBe(true);
+  });
+
   it('a phone grant over other members (a longer expiry) is refused here and the mandate is never requested', async () => {
     const w = await world();
     const phone = await makePhone();

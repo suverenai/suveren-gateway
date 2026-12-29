@@ -47,7 +47,7 @@ interface Row {
   grantHash: string; grant: MandateGrant; sig: string; check: unknown; asChainSeq: number; storedAt: number;
 }
 interface Body { mandateId: string; version: number; userId: string; submittedBy: string; ciphertext: string; deviceKeys: Record<string, { ct: string; enc: string }>; storedAt: number; expiresAt: number }
-interface Issued { authorizationId: string; mandateId: string; version: number; blob: string; payload: MandatePayload; groupId: string; revoked: boolean }
+interface Issued { authorizationId: string; mandateId: string; version: number; blob: string; payload: MandatePayload; groupId: string; revoked: boolean; /** The account that created it (default: the owner, u1). */ createdBy?: string }
 
 /** What the Authority Server computes from the team's settings (the real one reads its tables; a test says it here). */
 export interface TeamExpectation {
@@ -132,6 +132,11 @@ export class StubMandates {
       return ok(200, { authorization_id: id, mandates: list.map(i => ({ domain: 'owner', blob: i.blob, expires_at: i.payload.expires_at })), complete: list.length > 0, revoked: list.some(i => i.revoked) });
     }
     if (method === 'GET' && path === '/api/mandates/mine') return ok(200, { mandates: this.issued.filter(i => !i.revoked).map(i => ({ authorization_id: i.authorizationId })) });
+    if (method === 'GET' && (m = /^\/api\/authorizations\/([^/]+)$/.exec(path))) {
+      const i = this.issued.find(x => x.authorizationId === decodeURIComponent(m![1]));
+      if (!i) return refuse(404, 'NOT_FOUND');
+      return ok(200, { authorization_id: i.authorizationId, created_by: i.createdBy ?? 'u1', group_id: i.groupId, profile_id: i.payload.profile_id });
+    }
     if (method === 'POST' && (m = /^\/api\/authorizations\/([^/]+)\/revoke$/.exec(path))) {
       for (const i of this.issued) if (i.authorizationId === m[1]) i.revoked = true;
       return ok(200, {});
