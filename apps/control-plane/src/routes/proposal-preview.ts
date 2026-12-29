@@ -43,25 +43,15 @@ interface ProposalForPreview {
   toolArgs?: Record<string, unknown>;
   /** PE1 — present iff `toolArgs` is absent. */
   content?: ProposalContentWire;
-  /** The account the request was filed for (the mandate's owner); absent on a person's own review request. */
-  createdBy?: string;
 }
 
-/**
- * R3-1 (re-check 2026-12-29): is this request this gateway's own person's? Only then are the card's reads run here. A colleague's
- * request runs on the owner's computer against the owner's connectors; this gateway's connectors hold the APPROVER's records (with a
- * per-computer connector, other records under the same ids). So on a colleague's card no read runs here and the card says the records
- * are not available on this computer; it shows what is bound (sealed arguments, sealed card context) and nothing read from here.
- * `createdBy` is absent on a person's own review request (the Authority Server stores it only when the gateway names the owner, which it
- * does on a team request); any other account than this session's is someone else's request.
- */
-export function isOwnRequest(createdBy: string | undefined, sessionUserId: string | undefined): boolean {
-  if (createdBy === undefined || createdBy === null || createdBy === '') return true;
-  return !!sessionUserId && createdBy === sessionUserId;
-}
-
-/** What the card gets instead of a read on a colleague's request (R3-1). The card words it; the reason is the code. */
 export const NOT_THIS_COMPUTER = 'not_this_computer' as const;
+
+/** The request-context read with the proposal id the MCP server decides on (R3-1). */
+function withProposal(r: { tool: string; toolArgs: Record<string, unknown> }, proposalId: string): { tool: string; toolArgs: Record<string, unknown> } {
+  const asked = { tool: r.tool, toolArgs: r.toolArgs, proposalId };
+  return asked;
+}
 
 /** Shared by both routes below — fetch the proposal from the AS with this
  *  gateway's own session, then resolve its (possibly PE1-sealed) toolArgs.
@@ -74,7 +64,7 @@ async function resolveProposalToolArgsForRoute(
   lockAsTlsMismatch: () => void,
   proposalId: string,
   res: Response,
-): Promise<{ tool: string; toolArgs: Record<string, unknown>; authorizationId?: string; own: boolean } | undefined> {
+): Promise<{ tool: string; toolArgs: Record<string, unknown>; authorizationId?: string } | undefined> {
   const cookie = vault.getSpCookie();
   if (!cookie) {
     res.status(401).json({ error: 'No Authority Server session — sign in to preview this proposal.' });
@@ -123,16 +113,15 @@ async function resolveProposalToolArgsForRoute(
   // `content` with this device's own vault key. A device added after the
   // proposal was made (no key wrap for this user) cannot preview it —
   // answered as `unavailable`, same shape as a connector that refused.
-  const own = isOwnRequest(proposal.createdBy, vault.getSessionUser()?.id);
   if (proposal.toolArgs) {
-    return { tool: proposal.tool, toolArgs: proposal.toolArgs, authorizationId: proposal.authorizationId, own };
+    return { tool: proposal.tool, toolArgs: proposal.toolArgs, authorizationId: proposal.authorizationId };
   }
   if (proposal.content) {
     try {
       const kp = await loadOrGenerateKeyPair(vault);
       const me = vault.getSessionUser();
       const plaintext = await decryptProposalContent(proposal.content, me?.id ?? '', kp.privateKey, me?.did);
-      return { tool: proposal.tool, toolArgs: JSON.parse(plaintext) as Record<string, unknown>, authorizationId: proposal.authorizationId, own };
+      return { tool: proposal.tool, toolArgs: JSON.parse(plaintext) as Record<string, unknown>, authorizationId: proposal.authorizationId };
     } catch (err) {
       res.json({ status: 'unavailable', reason: 'connector_error', message: `Could not decrypt this proposal's content on this device: ${err instanceof Error ? err.message : String(err)}` } satisfies PreviewResponse);
       return undefined;
@@ -157,8 +146,7 @@ export function createProposalStatusRouter(
     const proposalId = req.params.id;
     const resolved = await resolveProposalToolArgsForRoute(spUrl, vault, dataDir, lockAsTlsMismatch, proposalId, res);
     if (!resolved) return;
-    // R3-1: a colleague's request: no read on this computer's connectors.
-    if (!resolved.own) { res.json({ status: 'unavailable', reason: NOT_THIS_COMPUTER } satisfies PreviewResponse); return; }
+    // R3-1: the MCP server reads only for a request it filed itself (proposalId is how it knows).
 
     try {
       const result = await getToolPreview({ proposalId, tool: resolved.tool, toolArgs: resolved.toolArgs });
@@ -191,10 +179,10 @@ export function createProposalStatusRouter(
       res.status(404).json({ status: 'error', message: 'No sealed attachment with this fingerprint on this proposal.' });
       return;
     }
-    // R3-1: the file sits with the owner's connector; this computer's copy under the same reference is not the one that is sent.
-    if (!resolved.own) { res.json({ status: 'unavailable', reason: NOT_THIS_COMPUTER, message: 'Not available on this computer.' }); return; } // DRAFT text
     try {
-      const result = await getAttachmentPreview(ref);
+      // R3-1: the proposal travels with the reference, so the MCP server reads the file only for a request it filed itself.
+      const asked = { ...ref, proposalId, tool: resolved.tool, toolArgs: resolved.toolArgs };
+      const result = await getAttachmentPreview(asked);
       res.json(result);
     } catch (err) {
       res.status(502).json({ status: 'error', message: `MCP server unavailable: ${err instanceof Error ? err.message : String(err)}` });
@@ -206,14 +194,9 @@ export function createProposalStatusRouter(
     const proposalId = req.params.id;
     const resolved = await resolveProposalToolArgsForRoute(spUrl, vault, dataDir, lockAsTlsMismatch, proposalId, res);
     if (!resolved) return;
-    // R3-1: the linked request and the customer's history are the owner's records, not this computer's.
-    if (!resolved.own) {
-      res.json({ request: { status: NOT_THIS_COMPUTER }, history: { status: NOT_THIS_COMPUTER } } satisfies RequestContextResult);
-      return;
-    }
 
     try {
-      const result: RequestContextResult = await getToolRequestContext({ tool: resolved.tool, toolArgs: resolved.toolArgs });
+      const result: RequestContextResult = await getToolRequestContext(withProposal(resolved, proposalId));
       res.json(result);
     } catch (err) {
       res.status(502).json({ error: `MCP server unavailable: ${err instanceof Error ? err.message : String(err)}` });
