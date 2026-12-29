@@ -9,6 +9,8 @@
  * 7. Proxies GitHub API requests (PAT never sent to browser)
  */
 
+// First, before any other module: SIGUSR1 must not open this process's debugger (bundle/lib/no-debug-signal.mjs).
+import '../../../bundle/lib/no-debug-signal.mjs';
 import { TouchBrowsers } from './lib/touch-browsers';
 import { noForeignFraming } from './lib/no-foreign-framing';
 import { randomBytes, randomUUID } from 'node:crypto';

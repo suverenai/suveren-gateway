@@ -15,6 +15,8 @@
  * - SUVEREN_MCP_TOKEN — when set, required to open an agent session
  */
 
+// First, before any other module: SIGUSR1 must not open this process's debugger (bundle/lib/no-debug-signal.mjs).
+import '../../../bundle/lib/no-debug-signal.mjs';
 import { policyFileNotice } from '../src/lib/policy-file-notice';
 import { checkDataDir } from '../../../bundle/lib/data-format.mjs';
 import { loadGuides, builtinGuidesDir } from '../src/lib/guides';

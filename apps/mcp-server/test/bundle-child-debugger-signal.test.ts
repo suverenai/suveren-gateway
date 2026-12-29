@@ -4,7 +4,7 @@
  * 127.0.0.1:9229 and whoever connects runs code inside the process (security review, connector report).
  *
  * Runs the real `bundle/server.js` (copied next to its `lib/`, with two stand-in children), sends each child SIGUSR1
- * and asks it whether its debugger is open.
+ * and asks it whether its debugger is open, then sends the supervisor itself SIGUSR1 (it holds the internal secret).
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { spawn } from 'node:child_process';
@@ -26,7 +26,7 @@ const t = setInterval(() => {
     clearInterval(t);
   }
 }, 50);
-setTimeout(() => {}, 60000);
+setTimeout(() => process.exit(0), 60000);
 `;
 
 const dirs: string[] = [];
@@ -42,7 +42,7 @@ async function waitFor(paths: string[], ms: number): Promise<boolean> {
 }
 
 describe('bundle/server.js starts its children with the debugger signal off', () => {
-  it('control plane and MCP server: --disable-sigusr1, and SIGUSR1 opens no debugger', async () => {
+  it('control plane and MCP server: --disable-sigusr1; SIGUSR1 opens no debugger there nor in the supervisor', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'bundle-sigusr1-')));
     dirs.push(root);
     mkdirSync(join(root, 'bundle'), { recursive: true });
@@ -65,7 +65,8 @@ describe('bundle/server.js starts its children with the debugger signal off', ()
       STAND_IN_OUT: out,
     };
     writeFileSync(env.SUVEREN_POLICY_FILE!, '{}');
-    const gw = spawn(process.execPath, [join(root, 'bundle', 'server.js')], { env, stdio: ['ignore', 'ignore', 'pipe', 'ignore'] });
+    // --inspect-port=0: if SIGUSR1 opened the supervisor's debugger it would take a free port, never 9229 (and say so on stderr).
+    const gw = spawn(process.execPath, ['--inspect-port=0', join(root, 'bundle', 'server.js')], { env, stdio: ['ignore', 'ignore', 'pipe', 'ignore'] });
     let stderr = '';
     gw.stderr!.on('data', (b) => { stderr += String(b); });
     try {
@@ -76,10 +77,14 @@ describe('bundle/server.js starts its children with the debugger signal off', ()
       for (const c of CHILDREN) expect(started[c]!.execArgv, c).toContain('--disable-sigusr1');
       if (process.platform !== 'win32') {
         for (const c of CHILDREN) process.kill(started[c]!.pid, 'SIGUSR1');
+        // The supervisor holds the internal secret, and nothing starts it with the flag (CLI, launchd, systemd, Docker).
+        process.kill(gw.pid!, 'SIGUSR1');
         await new Promise((r) => setTimeout(r, 500));
         writeFileSync(`${out}.check`, '');
         expect(await waitFor(CHILDREN.map((c) => `${out}.${c}.debugger`), 10_000), stderr).toBe(true);
         for (const c of CHILDREN) expect(readFileSync(`${out}.${c}.debugger`, 'utf8'), c).toBe('closed');
+        expect(gw.exitCode, stderr).toBeNull();
+        expect(stderr).not.toContain('Debugger listening');
       }
     } finally {
       gw.kill('SIGKILL');

@@ -7,6 +7,8 @@
  * Lives next to the bundled `dist/` produced by bundle/build.ts.
  */
 
+// First, before any other module: SIGUSR1 must not open this process's debugger (lib/no-debug-signal.mjs).
+import './lib/no-debug-signal.mjs';
 import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -95,6 +97,17 @@ try {
 }
 const DATA_DIR = INSTALL.dataDir;
 
+// The data folder is the person's alone (lib/data-dir-secure.mjs, A7-2/A7-6): owner-only, never another user's or one
+// others can write to. This is the login-service path too, which never runs the CLI's check. First: nothing below
+// reads a file in a folder another user owns or every user can write to (a planted file there could hang the start).
+try {
+  const changed = secureDataDir(DATA_DIR);
+  if (changed) console.error(`[suveren-gateway] ${changed}`);
+} catch (err) {
+  if (!(err instanceof DataDirRefused)) throw err;
+  console.error(`[suveren-gateway] ${err.message}`);
+  process.exit(1);
+}
 // A data file saved by a newer gateway (or in a format this one does not know) stops the start here, before anything
 // below opens, moves or writes a file in the data folder (the reset, the log, config.json): nothing is read as empty,
 // overwritten or set aside (V10, lib/data-format.mjs). The control plane and the MCP server check again when started alone.
@@ -144,16 +157,6 @@ if (IT_POLICY_SET) {
   if (ignored.length > 0) {
     console.error(`[suveren-gateway] IT has set a policy on this computer, so ${ignored.join(', ')} ${ignored.length === 1 ? 'is' : 'are'} ignored: connectors, profiles and guides come only from this install.`);
   }
-}
-// The data folder is the person's alone (lib/data-dir-secure.mjs, A7-2/A7-6): owner-only, never another user's or one
-// others can write to. This is the login-service path too, which never runs the CLI's check.
-try {
-  const changed = secureDataDir(DATA_DIR);
-  if (changed) console.error(`[suveren-gateway] ${changed}`);
-} catch (err) {
-  if (!(err instanceof DataDirRefused)) throw err;
-  console.error(`[suveren-gateway] ${err.message}`);
-  process.exit(1);
 }
 // A reset the person confirmed on the page waits as a marker: the data is moved aside now, before anything opens a file.
 applyPendingReset(DATA_DIR);
