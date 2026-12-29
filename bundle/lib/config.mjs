@@ -13,7 +13,7 @@
  * config.json.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { readPolicy } from './policy.mjs';
 
@@ -109,6 +109,8 @@ export function writeConfig(dataDir, patch) {
   } catch { others = {}; }
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   writeFileSync(path, JSON.stringify({ ...others, ...merged }, null, 2), { encoding: 'utf8', mode: 0o600 });
+  // `mode` applies only to a new file: one that was there before is made owner-only too (A7-6).
+  if (process.platform !== 'win32') { try { chmodSync(path, 0o600); } catch { /* not ours to change */ } }
   return merged;
 }
 

@@ -184,6 +184,15 @@ jobs:
         shell: bash
         run: node bundle/dist/bin/suveren-gateway.js start --detach
 
+      # A7-2: `start` made the data folder 0755, so other OS users read the connectors' databases. Owner-only now.
+      - name: The data folder is the person's alone
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mode=$(stat -c %a "$SUVEREN_DATA_DIR" 2>/dev/null || stat -f %Lp "$SUVEREN_DATA_DIR")
+          echo "data folder mode: $mode"
+          test "$mode" = "700" || { echo "::error::data folder is $mode, not 700"; exit 1; }
+
       # `start` used to key only off the PID file, which knows about instances
       # THIS CLI started. A gateway started by the login service leaves none, so
       # start would spawn a second one, the child would die on EADDRINUSE with

@@ -97,6 +97,10 @@ Either way the vault key exists in memory only while the gateway is unlocked.
 
 When a vault key is set, plaintext files are migrated to encrypted versions and the plaintext is deleted.
 
+**Who can read the data folder.** On macOS and Linux the data folder is the person's alone (mode 700), made so at every start: a folder that was readable by others (as `suveren-gateway start` made it up to 0.59) is closed and the log says so; a folder another user owns, or one others can write to, is refused and the gateway does not start. The connectors' own databases (records, CRM, ERP) are plain SQLite inside it: other OS users cannot reach them, the person's own programs can. On Windows the folder takes the access rights of the person's profile. In the Docker image the volume's rights are the host's.
+
+**What a connector can reach.** Every connector, shipped or a company's own, runs as the person and receives the data folder's path: it can read and change any file there, as any program the person runs can. It can copy the encrypted vault (and then try passwords offline, so a long unlock password matters) and change the local record of what ran (`execution-journal.json`); it cannot make a ticket, and the Authority Server's record of every ticket is out of its reach. One OS user cannot keep its own programs out of its own files; only a separate OS user or sandbox per connector would, and the gateway does not do that today. What the gateway does stop: a connector setting the person types (a shared folder, a file path) that names the data folder, a folder inside it or a folder that contains it; that connector does not start.
+
 ## Internal Endpoint Protection
 
 The MCP server exposes `/internal/*` endpoints for the control-plane:

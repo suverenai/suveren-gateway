@@ -43,6 +43,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, writeFileSync, renameSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeFileAtomic } from './atomic-write';
 import type { Vault } from './vault';
 import { PageSessions } from './page-session';
 import { generateDeviceSigningKey, storeDeviceSigningKey, type DeviceSigningKey } from './e2e-key-manager';
@@ -165,7 +166,9 @@ export class FirstStart {
 
   private claimFilePath(): string { return join(this.d.vault.directory(), CLAIM_FILE); }
   private writeClaimFile(): void {
-    try { writeFileSync(this.claimFilePath(), this.claim ?? '', { mode: 0o600 }); } catch { /* the typed code still works */ }
+    // Through the atomic writer: a file or link someone put there before is replaced, never written through, and the new
+    // file is owner-only whatever mode the old one had (A7-6).
+    try { writeFileAtomic(this.claimFilePath(), this.claim ?? '', 0o600); } catch { /* the typed code still works */ }
   }
   private removeClaimFile(): void {
     try { rmSync(this.claimFilePath(), { force: true }); } catch { /* ignore */ }

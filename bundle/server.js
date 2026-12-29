@@ -22,6 +22,7 @@ import { applyPendingReset } from './lib/reset-pending.mjs';
 import { resolveInstallSettings } from './lib/install-settings.mjs';
 import { childEnv } from './lib/child-env.mjs';
 import { tightenLogFile } from './lib/log-file.mjs';
+import { secureDataDir, DataDirRefused } from './lib/data-dir-secure.mjs';
 
 // Docker and the login service start this file directly, not through the CLI,
 // so it checks the Node version too (see lib/node-version.mjs).
@@ -128,6 +129,16 @@ if (IT_POLICY_SET) {
 }
 // A reset the person confirmed on the page waits as a marker: the data is moved aside now, before anything opens a file.
 applyPendingReset(DATA_DIR);
+// The data folder is the person's alone (lib/data-dir-secure.mjs, A7-2/A7-6): owner-only, never another user's or one
+// others can write to. This is the login-service path too, which never runs the CLI's check.
+try {
+  const changed = secureDataDir(DATA_DIR);
+  if (changed) console.error(`[suveren-gateway] ${changed}`);
+} catch (err) {
+  if (!(err instanceof DataDirRefused)) throw err;
+  console.error(`[suveren-gateway] ${err.message}`);
+  process.exit(1);
+}
 // The log is owner-only, also when launchd or systemd made it (with the umask) before this process ran.
 tightenLogFile(DATA_DIR);
 
