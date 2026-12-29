@@ -101,7 +101,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
+        os: [ubuntu-24.04, windows-latest, macos-15]  # ubuntu-24.04: its image has PostgreSQL 16 and a Playwright Chromium (ubuntu-latest is 26.04)
     # `matrix` is not available in a job-level `if`, so the macOS skip is a step-level condition below; a skipped macOS
     # job still reports SUCCESS with a line that says it was skipped and why.
     runs-on: ${{ matrix.os }}
