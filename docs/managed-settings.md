@@ -188,8 +188,10 @@ to any program that knows it), a named first-start code
 (`SUVEREN_DEVICE_KEYS=off`), the listen address (`SUVEREN_BIND_HOST`), the
 accepted host names (`SUVEREN_ALLOWED_HOSTS`), the connector install folder
 (`SUVEREN_INTEGRATIONS_DIR`, with `SUVEREN_OFFLINE`), and a CA file or proxy
-when `CaFile` or `Proxy` is not locked. The gateway's own processes receive
-them, and other programs of the same user can read a process's environment.
+when `CaFile` or `Proxy` is not locked. The gateway's processes carry them in
+their environment (the internal secret only the supervising process; its two
+halves get it over a pipe), and other programs of the same user can read a
+process's environment.
 They are the person's, like their shell profile: someone who can set them
 can also start a changed copy of the gateway (above). Test stacks and
 rehearsal copies rely on several of them.

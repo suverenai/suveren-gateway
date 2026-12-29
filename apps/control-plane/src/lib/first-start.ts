@@ -136,7 +136,7 @@ export class FirstStart {
     const named = process.env.SUVEREN_FIRST_START_CLAIM?.trim();
     this.claim = named ? named.toUpperCase() : randomBytes(5).toString('hex').toUpperCase().replace(/(.{5})(.{5})/, '$1-$2');
     this.claimLimiter = new UnlockLimiter();
-    // Openers stand for the code they were made for: a new code never inherits them (five misses, a restart).
+    // Openers stand for the code they were made for: a new code never inherits them (a restart, an ended resume).
     removeOpeners(this.d.vault.directory());
     this.writeClaimFile();
     if (named) return;
@@ -151,13 +151,15 @@ export class FirstStart {
    * Does the page's code match? Wrong answers are slowed down, never answered by a new code (security review A7-7): any
    * local program could send five wrong codes, and replacing the code threw away the person's code and every opener the
    * CLI had made, for as long as it kept doing so. After five wrong tries the next ones are not even compared for a wait
-   * that doubles (30 s up to 15 minutes, lib/unlock-limiter.ts); a 40-bit code cannot be guessed at that pace. Openers
-   * (`suveren-gateway open`) do not go through this and keep working.
+   * that doubles (30 s up to 15 minutes, lib/unlock-limiter.ts; a program that keeps going keeps it locked), answered
+   * `too_many_attempts`; a 40-bit code cannot be guessed at that pace. Openers (`suveren-gateway open`) do not go through
+   * this and keep working.
    */
   claimMatches(provided: unknown): boolean {
     if (!this.claim) return false;
     const attempt = this.claimLimiter.begin();
-    if (!attempt.allowed) return false;
+    // Not "the code does not match": it was not compared. The page says to try again later (or run `suveren-gateway open`).
+    if (!attempt.allowed) throw new SetupRefusal(429, 'too_many_attempts', { retryAfterSeconds: attempt.retryAfterSeconds });
     const a = Buffer.from(typeof provided === 'string' ? provided.trim().toUpperCase() : '');
     const b = Buffer.from(this.claim);
     const ok = a.length === b.length && timingSafeEqual(a, b);

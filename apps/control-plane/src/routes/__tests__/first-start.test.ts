@@ -386,7 +386,9 @@ describe('Third review: openers die with their code; the window is read from the
       for (let i = 0; i < 7; i++) await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: 'WRONG-CODE0' } });
       expect(readFileSync(join(w.dir, 'first-start-claim'), 'utf8')).toBe(before);
       // during the wait even the right code is not compared
-      expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: before.trim() } })).status).toBe(403);
+      const locked = await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: before.trim() } });
+      expect(locked.status).toBe(429);
+      expect(locked.body).toMatchObject({ code: 'too_many_attempts', retryAfterSeconds: expect.any(Number) });
       // the person's opener still opens the start
       expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { opener: t } })).status).toBe(200);
     } finally { process.env.SUVEREN_FIRST_START_CLAIM = CLAIM; }
