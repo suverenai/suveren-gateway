@@ -14,6 +14,7 @@
  */
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { dirname, join } from 'node:path';
 import { verifyTicketSignature, encodeDidKey, TICKET_FRESHNESS_SECONDS } from '@hap/core';
 import { computeProposalContentHash } from './content-crypto';
@@ -41,7 +42,16 @@ const USED_FILE = 'committed-mandate-tickets.json';
 const inFlight = new Set<string>();
 
 function readUsed(dataDir: string): string[] {
-  try { const v = JSON.parse(readFileSync(join(dataDir, USED_FILE), 'utf8')); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; } catch { return []; }
+  // An array (format 1, never stamped: 0.58.0 reads only an array). A stamped object is a newer format: refused, so the
+  // used tickets are never forgotten and overwritten.
+  try {
+    const v: unknown = JSON.parse(readFileSync(join(dataDir, USED_FILE), 'utf8'));
+    checkDataFormat(join(dataDir, USED_FILE), v);
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+  } catch (err) {
+    if (isDataFileFormatError(err)) throw err;
+    return [];
+  }
 }
 function writeUsed(dataDir: string, ids: string[]): void {
   const path = join(dataDir, USED_FILE);

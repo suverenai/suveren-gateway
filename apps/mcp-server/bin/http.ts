@@ -16,6 +16,7 @@
  */
 
 import { policyFileNotice } from '../src/lib/policy-file-notice';
+import { checkDataDir } from '../../../bundle/lib/data-format.mjs';
 import { loadGuides, builtinGuidesDir } from '../src/lib/guides';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { internalSecret, loadInternalSecret, requireInternalSecret } from '../src/lib/internal-secret';
@@ -81,6 +82,16 @@ try {
 // Same default every stateful module in this codebase uses (GateStore,
 // ReceiptArchive, …) — see as-config.ts's doc comment.
 const dataDir = process.env.SUVEREN_DATA_DIR ?? join(homedir(), '.suveren');
+
+// A data file saved by a newer gateway (or in a format this one does not know) stops the start, before any store opens
+// it: nothing is read as empty, overwritten or set aside (V10, bundle/lib/data-format.mjs).
+{
+  const refused = checkDataDir(dataDir, [join(process.env.SUVEREN_INTEGRATIONS_DIR ?? join(dataDir, 'integrations'), 'current-tree.json')]);
+  if (refused.length > 0) {
+    for (const r of refused) console.error(`[Suveren MCP] Refusing to start: ${r.message}`);
+    process.exit(1);
+  }
+}
 
 // Resolution order: IT policy > env SUVEREN_AS_URL > saved <dataDir>/config.json
 // > NOT SET (there is no default Authority Server). Throws (refusing to start)

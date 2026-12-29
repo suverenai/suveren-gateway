@@ -14,6 +14,7 @@
  * same client at most once a minute.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { dirname, join } from 'node:path';
 
 export interface AgentContact {
@@ -41,9 +42,11 @@ export class AgentContactStore {
     if (!existsSync(this.path)) return null;
     try {
       const v = JSON.parse(readFileSync(this.path, 'utf8')) as Partial<AgentContact>;
+      checkDataFormat(this.path, v);
       if (typeof v.clientName !== 'string' || typeof v.firstSeenAt !== 'string' || typeof v.lastSeenAt !== 'string') return null;
       return { clientName: v.clientName, clientVersion: v.clientVersion, firstSeenAt: v.firstSeenAt, lastSeenAt: v.lastSeenAt };
-    } catch {
+    } catch (err) {
+      if (isDataFileFormatError(err)) throw err;
       return null;
     }
   }
@@ -69,7 +72,7 @@ export class AgentContactStore {
     try {
       mkdirSync(dirname(this.path), { recursive: true });
       const tmp = `${this.path}.tmp`;
-      writeFileSync(tmp, JSON.stringify(this.current, null, 2));
+      writeFileSync(tmp, JSON.stringify({ version: 1, ...this.current }, null, 2));
       renameSync(tmp, this.path);
     } catch (err) {
       // Losing a timestamp only means the card asks again; never break a session over it.

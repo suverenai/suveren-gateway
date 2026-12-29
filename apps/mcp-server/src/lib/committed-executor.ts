@@ -84,6 +84,7 @@ export class CommittedExecutor<P extends { id: string }> {
 // ─── Cross-process executor lock ─────────────────────────────────────────────
 
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { dirname, join } from 'node:path';
 
 interface LockFile {
@@ -121,7 +122,7 @@ export class ExecutorLock {
     }
     mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
     const lock: LockFile = { pid: process.pid, startedAt: Math.floor(Date.now() / 1000) };
-    writeFileSync(this.path, JSON.stringify(lock), { mode: 0o600 });
+    writeFileSync(this.path, JSON.stringify({ version: 1, ...lock }), { mode: 0o600 });
     this.held = true;
     return { held: true };
   }
@@ -146,8 +147,10 @@ export class ExecutorLock {
     if (!existsSync(this.path)) return null;
     try {
       const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as LockFile;
+      checkDataFormat(this.path, parsed);
       return typeof parsed?.pid === 'number' ? parsed : null;
-    } catch {
+    } catch (err) {
+      if (isDataFileFormatError(err)) throw err; // a newer gateway's lock: never taken over
       return null;
     }
   }

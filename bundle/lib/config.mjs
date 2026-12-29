@@ -16,6 +16,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { readPolicy } from './policy.mjs';
+import { checkDataFormat, isDataFileFormatError } from './data-format.mjs';
 
 // There is NO default Authority Server (decided 2026-12-11): a gateway that was told no address starts
 // "unconfigured" and refuses every Authority Server call (`as_not_configured`) until one is set — by IT policy
@@ -58,6 +59,7 @@ export function readConfig(dataDir) {
   if (!existsSync(path)) return {};
   try {
     const data = JSON.parse(readFileSync(path, 'utf8'));
+    checkDataFormat(path, data);
     const out = {};
     if (typeof data.asUrl === 'string') out.asUrl = data.asUrl;
     if (typeof data.caFile === 'string') out.caFile = data.caFile;
@@ -68,7 +70,8 @@ export function readConfig(dataDir) {
     if (typeof data.proxyUrl === 'string') out.proxyUrl = data.proxyUrl;
     if (data.deviceKeys === 'on') out.deviceKeys = 'on';
     return out;
-  } catch {
+  } catch (err) {
+    if (isDataFileFormatError(err)) throw err; // a newer gateway's settings: refused, never read as "nothing saved"
     return {};
   }
 }
@@ -88,6 +91,7 @@ function readConfigStrict(dataDir) {
   } catch (err) {
     throw new Error(`Could not parse ${path}: ${err instanceof Error ? err.message : String(err)}`);
   }
+  checkDataFormat(path, data);
   const out = {};
   if (typeof data.asUrl === 'string') out.asUrl = data.asUrl;
   if (typeof data.caFile === 'string') out.caFile = data.caFile;
@@ -108,7 +112,7 @@ export function writeConfig(dataDir, patch) {
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) others = raw;
   } catch { others = {}; }
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, JSON.stringify({ ...others, ...merged }, null, 2), { encoding: 'utf8', mode: 0o600 });
+  writeFileSync(path, JSON.stringify({ version: 1, ...others, ...merged }, null, 2), { encoding: 'utf8', mode: 0o600 });
   return merged;
 }
 
@@ -364,8 +368,10 @@ export function resolveDeviceKeysWithReason(dataDir, env = process.env) {
   if (existsSync(path)) {
     try {
       const parsed = JSON.parse(readFileSync(path, 'utf8'));
+      checkDataFormat(path, parsed);
       if (parsed && typeof parsed === 'object' && 'password' in parsed) return { value: 'on', fresh: false };
-    } catch {
+    } catch (err) {
+      if (isDataFileFormatError(err)) throw err;
       return { value: undefined, fresh: false };
     }
     // A saved 'on' counts only where device keys can run: never in a container or bound beyond this computer.

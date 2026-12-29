@@ -23,6 +23,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { validateAsUrl, writeConfig } from './config.mjs';
 import { readPolicy } from './policy.mjs';
+import { checkDataFormat, isDataFileFormatError } from './data-format.mjs';
 
 /** The address an unconfigured gateway used before 2026-12-11. Used ONLY to keep an existing install working. */
 export const PREVIOUS_DEFAULT_AS_URL = 'https://www.suveren.ai';
@@ -32,10 +33,12 @@ function storedAsUrl(path) {
   if (!existsSync(path)) return undefined;
   try {
     const data = JSON.parse(readFileSync(path, 'utf8'));
+    checkDataFormat(path, data);
     const url = data && typeof data === 'object' ? data.asUrl : undefined;
     if (typeof url !== 'string' || url === '') return undefined;
     return validateAsUrl(url).ok ? url : undefined;
-  } catch {
+  } catch (err) {
+    if (isDataFileFormatError(err)) throw err;
     return undefined;
   }
 }
@@ -66,6 +69,7 @@ export function keepUsedAuthorityServer(dataDir, { env = process.env, installAsU
       return { skipped: 'config-unreadable' };
     }
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { skipped: 'config-unreadable' };
+    checkDataFormat(configPath, raw);
     if (typeof raw.asUrl === 'string' && raw.asUrl !== '') return { skipped: 'saved' };
   }
 

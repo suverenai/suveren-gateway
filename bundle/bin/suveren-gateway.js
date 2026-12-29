@@ -31,6 +31,7 @@ import { claimFragment, openerFragment } from '../lib/claim-fragment.mjs';
 import { openLogForAppend } from '../lib/log-file.mjs';
 import { keepSettingsAfterMove, SETTINGS_FILE } from '../lib/reset-pending.mjs';
 import { resolveInstallSettings, describeSource, installSettingsLocation, validatePort, validateDataDir, writeInstallSettings } from '../lib/install-settings.mjs';
+import { checkDataDir, isDataFileFormatError } from '../lib/data-format.mjs';
 
 // Before any command: on an unsupported Node the connectors cannot run (see
 // lib/node-version.mjs), so refuse with the reason instead of starting.
@@ -64,6 +65,9 @@ try {
   if (err instanceof PolicyUnreadableError) {
     // IT's file: the person cannot change it, so no `config set` advice.
     console.error(policyUnreadableLine(err));
+  } else if (isDataFileFormatError(err)) {
+    // Saved by a newer gateway: `config set` is refused for it too, so no `config set` advice.
+    console.error(err.message);
   } else {
     console.error(err instanceof Error ? err.message : String(err));
     console.error('Fix it with `suveren-gateway config set …` — see `suveren-gateway config help`.');
@@ -208,6 +212,13 @@ function commitConfirmedFingerprint(dataDir, asUrl, hex) {
 
 async function start(args) {
   const detach = args.includes('--detach') || args.includes('-d');
+  // A data file saved by a newer gateway: refuse before this command writes anything into the folder (flags into config.json,
+  // the kept Authority Server, the pid and the log). server.js checks again (V10, lib/data-format.mjs).
+  const refused = checkDataDir(DATA_DIR, [join(process.env.SUVEREN_INTEGRATIONS_DIR ?? join(DATA_DIR, 'integrations'), 'current-tree.json')]);
+  if (refused.length > 0) {
+    for (const r of refused) console.error(r.message);
+    process.exit(1);
+  }
 
   // --as-url / --ca-file: VALIDATE now (fail fast on bad input regardless of
   // whether a start would even be possible), but do not SAVE yet — see below,

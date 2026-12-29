@@ -66,7 +66,7 @@ describe('config set / get / unset', () => {
     expect(run(c, ['config', 'set', 'port', '15500']).status).toBe(0);
     expect(run(c, ['config', 'set', 'mcp-port', '15530']).status).toBe(0);
     expect(run(c, ['config', 'set', 'data-dir', dataDir]).status).toBe(0);
-    expect(saved(c)).toEqual({ cpPort: 15500, mcpPort: 15530, dataDir });
+    expect(saved(c)).toEqual({ version: 1, cpPort: 15500, mcpPort: 15530, dataDir }); // V10: the format stamp
 
     const { stdout } = run(c, ['config', 'get']);
     expect(stdout).toContain('port:     15500  (saved)');
@@ -90,7 +90,7 @@ describe('config set / get / unset', () => {
     const c = ctx();
     run(c, ['config', 'set', 'port', '15502']);
     expect(run(c, ['config', 'unset', 'port']).status).toBe(0);
-    expect(saved(c)).toEqual({});
+    expect(saved(c)).toEqual({ version: 1 }); // V10: the format stamp stays
     expect(run(c, ['config', 'get', 'port']).stdout.trim()).toBe('3400  (default)');
   });
 

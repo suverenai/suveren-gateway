@@ -21,6 +21,7 @@
  */
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -59,6 +60,7 @@ export class ReplacedMandates {
     if (!existsSync(this.filePath)) return;
     try {
       const raw = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<StoreFile>;
+      checkDataFormat(this.filePath, raw);
       for (const e of Array.isArray(raw.entries) ? raw.entries : []) {
         if (e && typeof e.authorizationId === 'string' && typeof e.replacedBy === 'string') {
           this.entries.set(e.authorizationId, {
@@ -72,6 +74,7 @@ export class ReplacedMandates {
         }
       }
     } catch (err) {
+      if (isDataFileFormatError(err)) throw err;
       // Fail visibly, never silently forget: an unreadable file would re-open
       // old mandates. Keep the file for inspection and refuse to start clean.
       throw new Error(`replaced-mandates.json is unreadable (${err instanceof Error ? err.message : String(err)}); refusing to honour replaced mandates again`);
