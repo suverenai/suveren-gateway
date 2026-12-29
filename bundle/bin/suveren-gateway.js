@@ -29,6 +29,7 @@ import { unsupportedNodeReason } from '../lib/node-version.mjs';
 import { readPolicy, isPolicyLocked, judgePolicyFileByAccessList, PolicyUnreadableError, policyUnreadableLine } from '../lib/policy.mjs';
 import { claimFragment, openerFragment } from '../lib/claim-fragment.mjs';
 import { openLogForAppend } from '../lib/log-file.mjs';
+import { isPidAlive, judgePid, parseStartRecord, processStartTime, startRecordText } from '../lib/process-identity.mjs';
 import { keepSettingsAfterMove, SETTINGS_FILE } from '../lib/reset-pending.mjs';
 import { resolveInstallSettings, describeSource, installSettingsLocation, validatePort, validateDataDir, writeInstallSettings } from '../lib/install-settings.mjs';
 
@@ -74,6 +75,9 @@ for (const warning of INSTALL.errors) console.error(`Warning: ${warning}`);
 
 const DATA_DIR = INSTALL.dataDir;
 const PID_FILE = join(DATA_DIR, 'gateway.pid');
+// The gateway's start time, beside the PID file (lib/process-identity.mjs): `stop` must recognise a pid the system has
+// since given to another program.
+const PID_START_FILE = join(DATA_DIR, 'gateway.pid-start');
 const LOG_FILE = join(DATA_DIR, 'gateway.log');
 
 const SUVEREN_PORT = String(INSTALL.cpPort);
@@ -384,6 +388,9 @@ async function start(args) {
       windowsHide: true,
     });
     writeFileSync(PID_FILE, String(child.pid), 'utf8');
+    const startTime = processStartTime(child.pid);
+    if (startTime) writeFileSync(PID_START_FILE, startRecordText(child.pid, startTime), 'utf8');
+    else safeUnlink(PID_START_FILE);
     child.unref();
 
     // "started" must mean SERVING. A detached child that dies on startup takes
@@ -391,7 +398,7 @@ async function start(args) {
     // a pid that no longer exists and a browser tab that will not connect.
     const serving = await waitForListening(SUVEREN_PORT, 20_000);
     if (!serving) {
-      safeUnlink(PID_FILE);
+      removePidFile();
       console.error(`suveren-gateway failed to start — nothing is listening on ${SUVEREN_PORT}.`);
       console.error(``);
       console.error(`  Log:  ${LOG_FILE}`);
@@ -453,9 +460,16 @@ async function stop() {
     console.error('suveren-gateway is not running (no PID file).');
     process.exit(1);
   }
-  if (!isPidAlive(pid)) {
+  const state = judgePid(pid, readPidStartTime(pid));
+  if (state === 'gone') {
     console.error(`Stale PID file (process ${pid} not running) — cleaning up.`);
-    safeUnlink(PID_FILE);
+    removePidFile();
+    process.exit(0);
+  }
+  if (state === 'other') {
+    // The gateway ended without removing its PID file, and the system has given the number to another program.
+    console.error(`Stale PID file (process ${pid} is another program now, not the gateway) — left it alone, cleaning up.`);
+    removePidFile();
     process.exit(0);
   }
   try {
@@ -506,7 +520,7 @@ async function stop() {
         }
       }
     }
-    safeUnlink(PID_FILE);
+    removePidFile();
     console.log(`suveren-gateway stopped (pid ${pid}).`);
   } catch (err) {
     console.error(`Failed to stop pid ${pid}:`, err.message);
@@ -541,8 +555,11 @@ async function status() {
     console.log('suveren-gateway: not running (no PID file).');
     process.exit(3);
   }
-  if (!isPidAlive(pid)) {
-    console.log(`suveren-gateway: stale PID file (process ${pid} not running).`);
+  const state = judgePid(pid, readPidStartTime(pid));
+  if (state !== 'ours') {
+    console.log(state === 'gone'
+      ? `suveren-gateway: stale PID file (process ${pid} not running).`
+      : `suveren-gateway: stale PID file (process ${pid} is another program now, not the gateway).`);
     process.exit(3);
   }
   // Probe the health endpoint to confirm it's actually serving.
@@ -584,7 +601,8 @@ async function restart() {
     console.log(`  The vault is locked after a restart — unlock at http://localhost:${SUVEREN_PORT}`);
     return;
   }
-  if (readPid() && isPidAlive(readPid())) {
+  const pid = readPid();
+  if (pid && judgePid(pid, readPidStartTime(pid)) === 'ours') {
     await stop();
   }
   await start(['--detach']);
@@ -1652,24 +1670,22 @@ function readPid() {
   return Number.isFinite(pid) ? pid : null;
 }
 
-function isPidAlive(pid) {
-  if (!pid) return false;
-  try {
-    // Signal 0 doesn't kill, just probes existence + permissions.
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    // EPERM means it exists but we can't signal it; ESRCH means gone.
-    return err.code === 'EPERM';
-  }
+/** The start time recorded for `pid` at `start --detach`; null when there is none (a PID file from an older CLI). */
+function readPidStartTime(pid) {
+  try { return parseStartRecord(readFileSync(PID_START_FILE, 'utf8'), pid); } catch { return null; }
+}
+
+function removePidFile() {
+  safeUnlink(PID_FILE);
+  safeUnlink(PID_START_FILE);
 }
 
 async function isAlreadyRunning() {
   const pid = readPid();
   if (!pid) return false;
-  if (!isPidAlive(pid)) {
+  if (judgePid(pid, readPidStartTime(pid)) !== 'ours') {
     // Clean up stale PID file silently.
-    safeUnlink(PID_FILE);
+    removePidFile();
     return false;
   }
   return true;
