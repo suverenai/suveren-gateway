@@ -236,6 +236,27 @@ describe('the crash window: the gateway dies after the ticket was issued and bef
     expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)?.state).toBe('done');
   }, 60_000);
 
+  it('the Authority Server\'s versions are not confirmed (B1): the sweep asks nothing and spends no try; once confirmed, it runs once', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    const gw = restartedGateway(as, dir);
+    let refusal: string | null = 'versions not confirmed';
+    Object.defineProperty(gw.state, 'asVersionRefusal', { get: () => refusal });
+    Object.defineProperty(gw.state, 'asVersions', { value: { ensure: async () => {} } });
+    const run = (p: SPProposal) => executeCommitted(p, gw.state, gw.im);
+    const memo = newRecoveryMemo();
+    const t0 = Date.now();
+    // longer than RESUME_TRIES minutes without confirmed versions
+    for (let i = 0; i < 8; i++) await recoverInterruptedProposals(gw.state, run, memo, () => {}, () => t0 + i * RESUME_TRY_EVERY_MS);
+    expect(as.ticketRequests).toBe(1); // only the original
+    expect(gw.callTool).not.toHaveBeenCalled();
+    expect(memo.done.has(PROPOSAL.id)).toBe(false);
+    refusal = null;
+    await recoverInterruptedProposals(gw.state, run, memo, () => {}, () => t0 + 8 * RESUME_TRY_EVERY_MS);
+    expect(gw.callTool).toHaveBeenCalledTimes(1);
+    expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)?.state).toBe('done');
+  }, 60_000);
+
   it('a ticket request from longer ago than the resume limit is not run by itself: the person is told nothing ran', async () => {
     const crash = await runAndCrash(as, dir);
     expect(crash.killed, crash.out).toBe(true);

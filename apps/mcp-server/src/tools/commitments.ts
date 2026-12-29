@@ -949,11 +949,15 @@ export async function recoverInterruptedProposals(
     if (proposal?.status === 'committed') continue;
     if (proposal?.status !== 'executed') { memo.done.add(id); continue; }
     log(`[Suveren MCP] Proposal ${id}: its ticket was issued but this gateway stopped before running it; resuming.`);
+    let result: ExecutionResult | undefined;
     try {
-      await run(proposal);
+      result = await run(proposal);
     } catch (err) {
       log(`[Suveren MCP] Proposal ${id}: resuming failed (${err instanceof Error ? err.name : 'error'})`);
     }
+    // B1: held back because the Authority Server's protocol versions are not confirmed. Nothing was asked and nothing ran;
+    // like an unreachable server this spends no try, so the proposal still runs once the versions are confirmed.
+    if (result?.skipped && state.asVersionRefusal) continue;
     // A fixed label only, from the journal (the result's text can carry what the connector answered).
     const after = journal.findByProposal?.(id)?.state;
     if (after !== 'requested') {
