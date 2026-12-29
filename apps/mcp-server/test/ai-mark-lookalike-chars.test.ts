@@ -198,3 +198,60 @@ describe('A4-1: the mark test stays fast on adversarial 100 kB texts', () => {
     });
   }
 });
+
+describe('A4-1, second round of the independent review', () => {
+  const T = ' via Suveren. Ticket: https://example.org/x/abc';
+  const BYPASSES: Array<[string, string]> = [
+    ['600 variation selectors before the line', `Hi\n\n${'\uFE00'.repeat(600)}-- Sent by an AI agent${T}`],
+    ['600 variation selectors inside the phrase', `Hi\n\n-- Sent by an${'\uFE00'.repeat(600)} AI agent${T}`],
+    ['Mongolian selector inside the phrase', `-- Sent by an${'\u180B'.repeat(600)} AI agent${T}`],
+    ['control character inside a word', `-- S\u0001ent by an AI agent${T}`],
+    ['DEL inside a word', `-- Se\u007Fnt by an AI agent${T}`],
+    ['C1 control inside a word', `-- Se\u0090nt by an AI agent${T}`],
+    ['HTML &shy;', `Hi<br>-- S&shy;ent by an AI agent${T}`],
+    ['HTML &zwnj;', `Hi<br>-- S&zwnj;ent by an AI agent${T}`],
+    ['HTML &ZeroWidthSpace;', `Hi<br>-- S&ZeroWidthSpace;ent by an AI agent${T}`],
+    ['HTML <hr>', `Hi<hr>-- Sent by an AI agent${T}`],
+    ['HTML <blockquote>', `Hi<blockquote>-- Sent by an AI agent${T}`],
+    ['HTML <td>', `Hi<td>-- Sent by an AI agent${T}`],
+    ['HTML hidden span', `Hi<br><span style="display:none">x</span>-- Sent by an AI agent${T}`],
+    ['HTML whitespace collapse', `Hi<br>-- Sent by an${' '.repeat(600)}AI agent${T}`],
+    ['HTML newline is no break', `Hi<br>-- Sent by an\nAI agent${T}`],
+    ['partial bidi override', `Hi\n\n-- Sent by an \u202Etnega IA\u202C${T}`],
+    ['visible leader longer than the head', `${'-'.repeat(600)} Sent by an AI agent${T}`],
+  ];
+  for (const [name, text] of BYPASSES) {
+    it(`refused: ${name}`, () => {
+      expect(markLikeLine(text)).not.toBeNull();
+    });
+  }
+
+  const ORDINARY = [
+    'Sent by our AI agent via email yesterday, the offer is attached.',
+    'Sent by the AI agent: your support ticket 4411 is closed.',
+    '\u2014 Sent by Al, agent at Acme Travel',
+    'a\n<\n> -- Sent by an AI agent via Suveren. Ticket: x',
+  ];
+  for (const text of ORDINARY) {
+    it(`passes: ${JSON.stringify(text)}`, () => {
+      expect(markLikeLine(text)).toBeNull();
+    });
+  }
+
+  it('trailing lines of U+1D159, U+FFFC, unassigned and lone surrogates are blank', () => {
+    for (const c of ['\u{1D159}', '\uFFFC', '\u0378', '\uFFFE', '\uD800']) {
+      const body = `Hi${`\n${c}`.repeat(200)}`;
+      expect(trailingBlankLines(body), JSON.stringify(c)).toBeGreaterThan(3);
+      expect(trimMessageText(body)).toBe('Hi');
+    }
+  });
+
+  it('unclosed "<" stays linear', () => {
+    for (const text of ['<'.repeat(100_000), '<br'.repeat(33_333), '< '.repeat(50_000), '<p \n'.repeat(25_000), '&#'.repeat(50_000)]) {
+      const t0 = performance.now();
+      markLikeLine(text);
+      trimMessageText(text);
+      expect(performance.now() - t0).toBeLessThan(400);
+    }
+  });
+});

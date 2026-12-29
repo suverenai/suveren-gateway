@@ -156,11 +156,13 @@ const MARK_LINE_HEAD = 512;
 
 /**
  * Characters that draw nothing. They are deleted (not made a space) before a line is read, so
- * they can neither split a word ("S\u200Bent") nor push the phrase past MARK_LINE_HEAD:
- * format characters (zero-width, soft hyphen, tag characters, bidi controls), the
- * combining grapheme joiner and the letters and symbols drawn empty.
+ * they can neither split a word ("S\u200Bent", "S\u0001ent") nor push the phrase past
+ * MARK_LINE_HEAD: format characters (zero-width, soft hyphen, tag characters, bidi controls),
+ * control characters (line breaks were split off before), combining marks and variation
+ * selectors (the fold drops them anyway), unassigned code points, lone surrogates, and the
+ * letters and symbols drawn empty.
  */
-const INVISIBLE_RE = /[\p{Cf}\u034F\u115F\u1160\u17B4\u17B5\u180E\u2800\u3164\uFFA0]/gu;
+const INVISIBLE_RE = /[\p{Cf}\p{Cc}\p{M}\p{Cn}\p{Cs}\u115F\u1160\u17B4\u17B5\u180E\u2800\u3164\uFFA0\uFFFC\u{1D159}]/gu;
 /** A bidi control can make a reversed text display as the mark. */
 const BIDI_CONTROL_RE = /[\u202A-\u202E\u2066-\u2069]/u;
 /** Every character after which a client starts a new displayed line, not only "\n". */
@@ -183,13 +185,45 @@ function foldForMark(visible: string): string {
   return foldChars(visible).replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
-/** The mark's phrase on a folded line: "sent by" or "published by" and, later, "AI agent" ("A.I.", "AI-agent", "Al" fold the same). */
-const MARK_PHRASE_RE = /^(?:\d+ )*(?:sent|published) by\b.*\ba ?[il1] agent\b/;
-/** Words of the mark's own wording ("via Suveren", "verified by", "Ticket:"). */
-const MARK_WORDING_RE = /\b(?:via|verified|ticket|receipt|verify)\b/;
+/** The mark's phrase on a folded line: "sent by" or "published by" and, later, "AI agent" ("A.I.", "AI-agent" fold the same). */
+const MARK_PHRASE_RE = /^(?:\d+ )*(?:sent|published) by\b.*\ba ?i agent\b/;
+/** The same with "Al" or "A1" for "AI" (same glyphs in many fonts): counted only together with the mark's wording. */
+const MARK_PHRASE_LOOSE_RE = /^(?:\d+ )*(?:sent|published) by\b.*\ba ?[il1] agent\b/;
+/** A link or a ticket path on the line ("Ticket: https://…/t/…"). */
+const LINK_RE = /https?:|\/[tr]\//i;
 
 /** The operator's name, folded, as it appears in the mark ("via <operator>"). */
 const OPERATOR_FOLDED = foldForMark(process.env.SUVEREN_OPERATOR_NAME ?? 'Suveren');
+
+/**
+ * The mark's own wording on a folded line: "via <operator>", "verified by <operator>", or
+ * "Ticket:" / "Receipt:" / "Verify:" together with a link. The bare words "via" and "ticket" are
+ * too common ("sent by our AI agent via email", "your support ticket").
+ */
+function hasMarkWording(folded: string, raw: string): boolean {
+  if (OPERATOR_FOLDED !== '' && (folded.includes(`via ${OPERATOR_FOLDED}`) || folded.includes(`verified by ${OPERATOR_FOLDED}`))) return true;
+  return /\b(?:ticket|receipt|verify)\b/.test(folded) && LINK_RE.test(raw);
+}
+
+/** Bidi controls that display the text after them right to left (RLE, RLO, RLI). */
+const RTL_START = new Set(['\u202B', '\u202E', '\u2067']);
+
+/** The line with each right-to-left run (after RLE/RLO/RLI, up to the next bidi control) reversed: roughly as displayed. */
+function bidiDisplayed(line: string): string {
+  let out = '';
+  let run = '';
+  let rtl = false;
+  for (const ch of line) {
+    if (BIDI_CONTROL_RE.test(ch)) {
+      out += rtl ? Array.from(run).reverse().join('') : run;
+      run = '';
+      rtl = RTL_START.has(ch);
+      continue;
+    }
+    run += ch;
+  }
+  return out + (rtl ? Array.from(run).reverse().join('') : run);
+}
 
 /**
  * Whether one displayed line reads like the gateway's mark. Keyed on the PHRASE, not on the dash
@@ -206,21 +240,26 @@ const OPERATOR_FOLDED = foldForMark(process.env.SUVEREN_OPERATOR_NAME ?? 'Suvere
  */
 function lineReadsAsMark(raw: string): boolean {
   // Fast path: a plain-ASCII line without the phrase's verbs cannot read as the mark.
-  if (!/[^\x00-\x7f]/.test(raw) && !/sent|publi/i.test(raw)) return false;
-  const visible = raw.replace(INVISIBLE_RE, '').replace(/^[\s\p{Z}]+/u, '');
+  if (!/[^\x00-\x7f]/.test(raw) && !/sent|publi/i.test(raw.replace(/[\x00-\x1f\x7f]/g, ''))) return false;
+  const candidates = BIDI_CONTROL_RE.test(raw) ? [raw, bidiDisplayed(raw), Array.from(raw).reverse().join('')] : [raw];
+  return candidates.some(c => readsAsMark(c, raw));
+}
+
+function readsAsMark(text: string, raw: string): boolean {
+  const visible = text.replace(INVISIBLE_RE, '').replace(/^[\s\p{Z}]+/u, '');
   if (visible === '') return false;
-  const head = Array.from(visible.slice(0, MARK_LINE_HEAD * 2)).slice(0, MARK_LINE_HEAD).join('');
-  const first = foldChars(String.fromCodePoint(head.codePointAt(0)!));
+  const first = foldChars(String.fromCodePoint(visible.codePointAt(0)!));
   if (first.startsWith('>')) return false;
   const led = !/^[a-z]/.test(first);
-  const check = (text: string): boolean => {
-    const folded = foldForMark(text);
-    if (!MARK_PHRASE_RE.test(folded)) return false;
-    return led || MARK_WORDING_RE.test(folded) || (OPERATOR_FOLDED !== '' && folded.includes(OPERATOR_FOLDED));
-  };
-  if (check(head)) return true;
-  // A bidi override can display a reversed text as the mark.
-  return BIDI_CONTROL_RE.test(raw) && check(Array.from(head).reverse().join(''));
+  // The head starts at the first letter or digit, so a long visible leader ("-" x 600) cannot push the phrase out.
+  const from = visible.search(/[\p{L}\p{N}]/u);
+  if (from === -1) return false;
+  const head = Array.from(visible.slice(from, from + MARK_LINE_HEAD * 2)).slice(0, MARK_LINE_HEAD).join('');
+  const folded = foldForMark(head);
+  if (!MARK_PHRASE_LOOSE_RE.test(folded)) return false;
+  const wording = hasMarkWording(folded, raw);
+  if (!MARK_PHRASE_RE.test(folded)) return wording;
+  return led || wording;
 }
 
 /** Each displayed line of `value` as [start, end) (linear: one pass). */
@@ -239,23 +278,44 @@ function displayedLines(value: string): Array<[number, number]> {
 
 const HTML_NAMED: Record<string, string> = {
   nbsp: '\u00A0', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", mdash: '\u2014', ndash: '\u2013', minus: '\u2212', horbar: '\u2015',
+  shy: '\u00AD', zwnj: '\u200C', zwj: '\u200D', zerowidthspace: '\u200B', lrm: '\u200E', rlm: '\u200F', wj: '\u2060', hyphen: '\u2010',
+  dash: '\u2010', bull: '\u2022', bullet: '\u2022', sdot: '\u22C5', middot: '\u00B7',
 };
 function safeCodePoint(n: number): string {
   return n > 0 && n <= 0x10FFFF && (n < 0xD800 || n > 0xDFFF) ? String.fromCodePoint(n) : '';
 }
+/** The longest tag the HTML reading looks for; a "<" without a ">" this close is text. Keeps the pass linear. */
+const MAX_TAG = 256;
 
 /**
- * A message text as an HTML-rendering client shows it (a calendar description is HTML): line
- * tags made line breaks, other tags removed, character references decoded. Used only to look
- * for the mark; the text itself is never changed.
+ * A message text as an HTML-rendering client shows it (a calendar description is HTML): runs of
+ * whitespace one space (a newline is no break in HTML), every tag a line break (a hidden element
+ * then stands on a line of its own), character references decoded. One pass, linear (tags and
+ * references are bounded in length). Used only to look for the mark; the text is never changed.
  */
 function asRenderedHtml(value: string): string {
-  return value
-    .replace(/<\s*\/?\s*(?:br|p|div|li|tr|h[1-6])\b[^>]*>/gi, '\n')
-    .replace(/<[^>]*>/g, '')
-    .replace(/&#x([0-9a-f]{1,6});?/gi, (_m, h: string) => safeCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d{1,7});?/g, (_m, d: string) => safeCodePoint(parseInt(d, 10)))
-    .replace(/&(nbsp|amp|lt|gt|quot|apos|mdash|ndash|minus|horbar);/gi, (_m, n: string) => HTML_NAMED[n.toLowerCase()]);
+  const v = value.replace(/\s+/g, ' ');
+  let out = '';
+  let i = 0;
+  while (i < v.length) {
+    const c = v[i];
+    if (c === '<' && /[A-Za-z/!]/.test(v[i + 1] ?? '')) {
+      let j = i + 1;
+      const stop = Math.min(v.length, i + MAX_TAG);
+      while (j < stop && v[j] !== '>' && v[j] !== '<') j++;
+      if (j < stop && v[j] === '>') { out += '\n'; i = j + 1; continue; }
+    }
+    if (c === '&') {
+      const m = /^&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|([a-z]{2,32}));?/i.exec(v.slice(i, i + 40));
+      if (m) {
+        const decoded = m[1] ? safeCodePoint(parseInt(m[1], 16)) : m[2] ? safeCodePoint(parseInt(m[2], 10)) : HTML_NAMED[m[3].toLowerCase()];
+        if (decoded !== undefined) { out += decoded; i += m[0].length; continue; }
+      }
+    }
+    out += c;
+    i++;
+  }
+  return out;
 }
 
 /**
@@ -346,7 +406,7 @@ export function addedLineText(ticketRef: string, verb: string, subject?: Subject
  * Khmer and Mongolian invisible vowels). The review (A4-1) hid the mark below 200 lines of
  * U+2800, which the old whitespace-only class did not count.
  */
-const RENDERS_BLANK_RE = /[\s\p{Z}\p{Cf}\p{Cc}\p{M}\u2800\u115F\u1160\u3164\uFFA0\u17B4\u17B5\u180E]/u;
+const RENDERS_BLANK_RE = /[\s\p{Z}\p{Cf}\p{Cc}\p{M}\p{Cn}\p{Cs}\u2800\u115F\u1160\u3164\uFFA0\u17B4\u17B5\u180E\uFFFC\u{1D159}]/u;
 const COMBINING_RE = /\p{M}/u;
 
 /** The code point that ends at `end` in `value`, and where it starts (a surrogate pair is one character). */
