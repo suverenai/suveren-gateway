@@ -3,7 +3,7 @@
  * duration, and the duration that will really be signed. Never cuts silently (lib/duration-choice.ts).
  */
 import { S13, durationText, endDateText } from '@suveren/approval-card/mandate-screens';
-import { durationPresets, customSeconds, exceedsMax } from '../lib/duration-choice';
+import { durationPresets, customSeconds, exceedsMax, durationLabel } from '../lib/duration-choice';
 
 /** Person-facing words of this field. DRAFT (2026-12-29, "Duration" in the text round). */
 export const DURATION_TEXT = {
@@ -11,6 +11,8 @@ export const DURATION_TEXT = {
   longest: (max: string): string => `Longest possible: ${max}.`,
   /** The person typed more than the maximum: nothing is signed until they choose less. DRAFT */
   tooLong: (asked: string, max: string): string => `${asked} is too long. This mandate can last at most ${max}. Choose ${max} or less.`,
+  /** The server refused the duration and the page does not know the maximum (the profile did not load). DRAFT */
+  tooLongUnknown: (asked: string): string => `${asked} is too long for this mandate. Choose a shorter duration.`,
   /** A duration from a template, a copied mandate or the AI was longer than the maximum and was cut. DRAFT */
   cut: (asked: string, max: string): string => `${asked} was asked for, but this mandate can last at most ${max}. It is set to ${max}. Change it if you want less.`,
 };
@@ -82,19 +84,19 @@ export function DurationField({ seconds, max, customText, customUnit, cutFrom, n
           </select>
         </div>
         {max !== null && (
-          <p className="cta-helper" data-testid="duration-longest" style={{ width: '100%', margin: 0 }}>{DURATION_TEXT.longest(durationText(max))}</p>
+          <p className="cta-helper" data-testid="duration-longest" style={{ width: '100%', margin: 0 }}>{DURATION_TEXT.longest(durationLabel(max))}</p>
         )}
         {seconds <= 0 && (
           <p className="cta-helper" data-testid="duration-needed" style={{ width: '100%', margin: 0 }}>Choose how long this mandate should last.</p>
         )}
         {tooLong && max !== null && (
           <p className="msg-error" role="alert" data-testid="duration-too-long" style={{ width: '100%', margin: 0, fontSize: '0.8rem' }}>
-            {DURATION_TEXT.tooLong(durationText(seconds), durationText(max))}
+            {DURATION_TEXT.tooLong(durationText(seconds), durationLabel(max))}
           </p>
         )}
         {!tooLong && cutFrom !== undefined && max !== null && seconds === max && (
           <p className="hint-box" role="note" data-testid="duration-cut" style={{ width: '100%', margin: 0, fontSize: '0.8rem' }}>
-            {DURATION_TEXT.cut(durationText(cutFrom), durationText(max))}
+            {DURATION_TEXT.cut(durationText(cutFrom), durationLabel(max))}
           </p>
         )}
         {seconds > 0 && !tooLong && (

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { durationPresets, customSeconds, customFieldFor, prefillDuration, exceedsMax, ttlMaxOf } from './duration-choice';
+import { durationLabel, durationPresets, customSeconds, customFieldFor, prefillDuration, exceedsMax, ttlMaxOf } from './duration-choice';
 
 const DAY = 86400;
 
@@ -33,6 +33,11 @@ describe('duration-choice (driven by the profile ttl.max only)', () => {
     expect(ttlMaxOf({ ttl: { max: 5 } }, { max: 9 })).toBe(5);
     expect(ttlMaxOf(null, { max: 9 })).toBe(9);
     expect(ttlMaxOf({}, null)).toBeNull();
+  });
+
+  it('the longest is named as its button is', () => {
+    expect(durationLabel(365 * DAY)).toBe('1 year');
+    expect(durationLabel(2 * DAY)).toBe('2 days');
   });
 
   it('custom field for a non-preset duration', () => {

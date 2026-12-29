@@ -48,6 +48,10 @@ describe('planMandate: a duration above ttl.max is refused, never cut', () => {
     expect((await planMandate({ ...REQ, durationHours: 20 * 24 }, deps)).ttlSeconds).toBe(20 * DAY);
   });
 
+  it('a maximum under an hour is a fraction of duration_hours, never 0', () => {
+    expect(durationTooLongText(3600, 1800, 'p@1')).toContain('at most 30 minutes (duration_hours 0.5)');
+  });
+
   it('words hours and minutes when the maximum is not whole days', () => {
     expect(durationTooLongText(2 * 3600, 3600, 'p@1')).toBe(
       '2 hours is too long: a mandate under p@1 can last at most 1 hour (duration_hours 1). Nothing was created. Ask the person for 1 hour or less.',

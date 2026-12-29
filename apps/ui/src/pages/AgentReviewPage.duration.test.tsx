@@ -100,6 +100,16 @@ describe('give page: duration never cut silently', () => {
     expect(signMandate.mock.calls[0][0].ttlSeconds).toBe(20 * DAY);
   });
 
+  it('an emptied custom field is "not chosen": no stale duration is shown or signed', async () => {
+    open();
+    await typeCustom('20', 'days');
+    expect((await screen.findByTestId('give-end')).textContent).toMatch(/^20 days/);
+    await typeCustom('', 'days');
+    expect(screen.queryByTestId('give-end')).toBeNull();
+    expect(screen.queryByTestId('duration-too-long')).toBeNull();
+    expect(signButton().disabled).toBe(true);
+  });
+
   it('shows the cut of a prefilled duration above the maximum before signing', async () => {
     open({ templateTtl: 365 * DAY, templateMode: 'review' });
     const cut = await screen.findByTestId('duration-cut');

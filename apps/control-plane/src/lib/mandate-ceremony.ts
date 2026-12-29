@@ -207,7 +207,8 @@ function durationWords(seconds: number): string {
  * possible, in days and in `duration_hours`. DRAFT (2026-12-29, "Duration" in the text round). Exported for its test.
  */
 export function durationTooLongText(askedSeconds: number, maxSeconds: number, profileId: string): string {
-  const hours = Math.floor(maxSeconds / 3600);
+  // duration_hours is a number of hours, so a maximum under an hour is said as a fraction (never "duration_hours 0").
+  const hours = Math.round((maxSeconds / 3600) * 100) / 100;
   return `${durationWords(askedSeconds)} is too long: a mandate under ${profileId} can last at most ${durationWords(maxSeconds)} ` +
     `(duration_hours ${hours}). Nothing was created. Ask the person for ${durationWords(maxSeconds)} or less.`;
 }
@@ -415,7 +416,7 @@ export async function planMandate(req: MandateRequest, deps: CeremonyDeps): Prom
     : req.durationHours === undefined ? profile.ttl.default : Math.round(req.durationHours * 3600);
   if (!(ttlSeconds > 0)) refuse('`duration_hours` must be positive.');
   // Never cut: a duration above the profile's maximum is refused with the longest possible (owner decision 2026-12-29).
-  if (ttlSeconds > profile.ttl.max) refuse(durationTooLongText(ttlSeconds, profile.ttl.max, safeId(profile.id)), 'duration_too_long');
+  if (ttlSeconds > profile.ttl.max) refuse(durationTooLongText(ttlSeconds, profile.ttl.max, safeId(profile.id) ?? 'this profile'), 'duration_too_long');
 
   const intent = typeof req.intent === 'string' ? req.intent.trim() : '';
   if (!intent) refuse('`intent` is required — the why, goal and watch-outs, in the person\'s words.');

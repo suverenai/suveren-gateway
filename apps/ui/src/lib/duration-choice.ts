@@ -25,6 +25,11 @@ export function ttlMaxOf(profile: { ttl?: { max?: unknown } } | null | undefined
   return typeof m === 'number' && m > 0 ? m : null;
 }
 
+/** A duration in the words the buttons use ("1 year" for 365 days), else the card's words ("2 days"). */
+export function durationLabel(seconds: number): string {
+  return DURATION_PRESETS.find(p => p.seconds === seconds)?.label ?? durationText(seconds);
+}
+
 /**
  * The buttons to offer: every preset up to the maximum, and the maximum itself when it is not one of them, so the
  * longest possible duration is always one click. Unknown maximum: every preset (the Authority Server still refuses
@@ -33,7 +38,7 @@ export function ttlMaxOf(profile: { ttl?: { max?: unknown } } | null | undefined
 export function durationPresets(max: number | null): DurationPreset[] {
   if (max === null) return [...DURATION_PRESETS];
   const out = DURATION_PRESETS.filter(p => p.seconds <= max);
-  if (!out.some(p => p.seconds === max)) out.push({ label: durationText(max), seconds: max });
+  if (!out.some(p => p.seconds === max)) out.push({ label: durationLabel(max), seconds: max });
   return out;
 }
 

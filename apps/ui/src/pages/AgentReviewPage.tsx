@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { LoadGate, Gated, SkelLine, SkelBlock, SkelButton, SkelArea } from '@suveren/approval-card/components/LoadGate';
 import { autoTitleUnlessTyped } from '../lib/auto-title';
 import { COMMITMENT_LABEL, COMMITMENT_REVIEW, COMMITMENT_AUTOMATIC } from '@suveren/approval-card/lib/commitment-words';
@@ -34,8 +34,8 @@ import {
   GivePhoneFooter, giveSummaryLine, GiveTouchFooter,
 } from '@suveren/approval-card/mandate-screens';
 import { useGive, closeReplacedProposal } from '../lib/use-give';
-import { DurationField } from '../components/DurationField';
-import { ttlMaxOf, prefillDuration, customFieldFor, exceedsMax } from '../lib/duration-choice';
+import { DurationField, DURATION_TEXT } from '../components/DurationField';
+import { ttlMaxOf, prefillDuration, customFieldFor, exceedsMax, durationLabel } from '../lib/duration-choice';
 import { useSpUrl, teamSettingsHref, ENABLE_IN_TEAM_SETTINGS } from '../lib/use-sp-url';
 
 /** An existing active grant under the same profile, with its local scope. */
@@ -103,6 +103,8 @@ export function AgentReviewPage() {
   const [gateTtlMax, setGateTtlMax] = useState<number | null>(null);
   // A prefilled duration (template, copied mandate, AI proposal) above the maximum: the asked one, shown as cut.
   const [ttlCutFrom, setTtlCutFrom] = useState<number | undefined>(undefined);
+  // Set once the person picks or types a duration: a late profile load must not replace their choice.
+  const durationTouched = useRef(false);
   const [customTtl, setCustomTtl] = useState('');
   const [customTtlUnit, setCustomTtlUnit] = useState<'hours' | 'days'>('hours');
   const [authTitle, setAuthTitle] = useState('');
@@ -193,7 +195,8 @@ export function AgentReviewPage() {
       .then(p => {
         setProfile(p);
         // The loaded profile is the authority on its maximum: re-apply a prefilled duration against it.
-        if (typeof gate.templateTtl === 'number' && gate.templateTtl > 0) applyPrefill(gate.templateTtl, ttlMaxOf(p, gate.ttlConfig));
+        // Only while the person has not chosen a duration themselves: their choice is never overwritten.
+        if (typeof gate.templateTtl === 'number' && gate.templateTtl > 0 && !durationTouched.current) applyPrefill(gate.templateTtl, ttlMaxOf(p, gate.ttlConfig));
 
         // Auto-generate title from profile name + context scope
         if (!authTitle) {
@@ -435,6 +438,12 @@ export function AgentReviewPage() {
       }
       navigate(`/mandates?highlight=${encodeURIComponent(authorizationId)}`);
     } catch (e) {
+      // The refusal is worded for the AI ("duration_hours …, ask the person"); the person gets the page's own sentence.
+      if (e instanceof MandateSignError && e.code === 'duration_too_long') {
+        const max = ttlMaxOf(profile, gateTtlMax === null ? null : { max: gateTtlMax });
+        setError(max !== null ? DURATION_TEXT.tooLong(durationText(ttlSeconds), durationLabel(max)) : DURATION_TEXT.tooLongUnknown(durationText(ttlSeconds)));
+        return;
+      }
       if (chain && e instanceof MandateSignError) {
         if (e.code === 'approver_identity_unconfirmed' || e.code === 'changed_since_prepare' || e.code === 'prepare_required') setPrepareTick(0);   // look at the plan again
         if (e.code !== 'approver_identity_unconfirmed') setError(giveErrorText({ code: e.code, reason: e.reason, approverNames: (e.approverIds ?? []).map(id => approverNames[approverIds.indexOf(id)] ?? '').filter(Boolean) }));
@@ -681,8 +690,9 @@ export function AgentReviewPage() {
           customText={customTtl}
           customUnit={customTtlUnit}
           cutFrom={ttlCutFrom}
-          onPreset={secs => { setTtlSeconds(secs); setCustomTtl(''); setTtlCutFrom(undefined); }}
-          onCustom={(text, unit, secs) => { setCustomTtl(text); setCustomTtlUnit(unit); if (secs > 0) setTtlSeconds(secs); setTtlCutFrom(undefined); }}
+          onPreset={secs => { durationTouched.current = true; setTtlSeconds(secs); setCustomTtl(''); setTtlCutFrom(undefined); }}
+          // What the field says is what is signed: an empty or unreadable field is "not chosen" (Sign stays off).
+          onCustom={(text, unit, secs) => { durationTouched.current = true; setCustomTtl(text); setCustomTtlUnit(unit); setTtlSeconds(secs); setTtlCutFrom(undefined); }}
         />
 
         <div className="field-editable">
