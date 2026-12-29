@@ -36,6 +36,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { readPolicy, readRegistryKeySure, windowsRegExe, PolicyUnreadableError } from './policy.mjs';
+import { checkDataFormat, isDataFileFormatError } from './data-format.mjs';
 
 export const DEFAULT_CP_PORT = 3400;
 export const DEFAULT_MCP_PORT = 3430;
@@ -157,6 +158,7 @@ export function readInstallSettings() {
     } catch (err) {
       throw new Error(`Could not parse ${file}: ${err instanceof Error ? err.message : String(err)}`);
     }
+    checkDataFormat(file, data, 'gateway.json'); // saved by a newer gateway: refused, never read as "nothing saved"
     const out = {};
     for (const key of Object.keys(FIELDS)) {
       const v = data?.[key];
@@ -193,7 +195,10 @@ export function writeInstallSettings(patch) {
     let current = {};
     if (existsSync(file)) {
       try { current = JSON.parse(readFileSync(file, 'utf8')) ?? {}; } catch { current = {}; }
+      checkDataFormat(file, current, 'gateway.json'); // never rewrite a newer gateway's settings
+      if (!current || typeof current !== 'object' || Array.isArray(current)) current = {};
     }
+    current.version = 1;
     for (const [key, value] of Object.entries(patch)) {
       if (!(key in FIELDS)) continue;
       if (value === null || value === undefined) delete current[key];
@@ -258,6 +263,9 @@ export function resolveInstallSettings({ tolerant = false, ignoreUnreadablePolic
   try {
     saved = readInstallSettings();
   } catch (err) {
+    // Saved by a newer gateway: refused also for `config`/`help` (tolerant), which would otherwise work on the default
+    // data folder as if nothing were saved. Thrown as it is, so the callers word it without `config set` advice.
+    if (isDataFileFormatError(err)) throw err;
     fail(err instanceof Error ? err.message : String(err));
   }
   const where = installSettingsLocation();

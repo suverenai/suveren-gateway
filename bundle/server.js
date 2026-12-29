@@ -22,6 +22,7 @@ import { applyPendingReset } from './lib/reset-pending.mjs';
 import { resolveInstallSettings } from './lib/install-settings.mjs';
 import { childEnv } from './lib/child-env.mjs';
 import { tightenLogFile } from './lib/log-file.mjs';
+import { checkDataDir, isDataFileFormatError } from './lib/data-format.mjs';
 
 // Docker and the login service start this file directly, not through the CLI,
 // so it checks the Node version too (see lib/node-version.mjs).
@@ -81,6 +82,9 @@ try {
   if (err instanceof PolicyUnreadableError) {
     // IT's file: the person cannot change it, so no `config set` advice.
     console.error(`[suveren-gateway] ${policyUnreadableLine(err)}`);
+  } else if (isDataFileFormatError(err)) {
+    // Saved by a newer gateway: `config set` would not help, the line says what does.
+    console.error(`[suveren-gateway] ${err.message}`);
   } else {
     console.error(`[suveren-gateway] ${err instanceof Error ? err.message : String(err)}`);
     console.error('[suveren-gateway] Fix it with `suveren-gateway config set …` (see `suveren-gateway config help`).');
@@ -88,6 +92,17 @@ try {
   process.exit(1);
 }
 const DATA_DIR = INSTALL.dataDir;
+
+// A data file saved by a newer gateway (or in a format this one does not know) stops the start here, before anything
+// below opens, moves or writes a file in the data folder (the reset, the log, config.json): nothing is read as empty,
+// overwritten or set aside (V10, lib/data-format.mjs). The control plane and the MCP server check again when started alone.
+{
+  const refused = checkDataDir(DATA_DIR, [join(process.env.SUVEREN_INTEGRATIONS_DIR ?? join(DATA_DIR, 'integrations'), 'current-tree.json')]);
+  if (refused.length > 0) {
+    for (const r of refused) console.error(`[suveren-gateway] ${r.message}`);
+    process.exit(1);
+  }
+}
 
 // Wherever IT has set a policy, the gateway does not start with NODE_OPTIONS set. Node applied it to this process
 // before any gateway code ran, so `--use-openssl-ca` with SSL_CERT_FILE, `--use-system-ca` or `--require` would

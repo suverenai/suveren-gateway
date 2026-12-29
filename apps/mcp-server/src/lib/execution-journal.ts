@@ -29,6 +29,7 @@
  */
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -270,11 +271,13 @@ export class ExecutionJournal {
     if (!existsSync(this.filePath)) return { version: 1, entries: [] };
     try {
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as JournalFile;
+      checkDataFormat(this.filePath, parsed);
       if (parsed?.version !== 1 || !Array.isArray(parsed.entries)) {
         throw new Error('unexpected shape');
       }
       return parsed;
     } catch (err) {
+      if (isDataFileFormatError(err)) throw err;
       // An unreadable journal must not become "nothing has ever executed".
       // Fail loudly: the caller refuses to execute rather than risk a repeat.
       throw new Error(

@@ -123,11 +123,21 @@ import { firstStartFragment } from './lib/first-start-claim';
 import { loadInternalSecret, internalSecret as internalSecretValue } from './lib/internal-secret';
 import { formatPinFingerprint, buildPinnedHttpsAgent, isPinCheckError, type AsFetchPinning } from './lib/as-tls-pin';
 import { asAuthHeaders } from './lib/as-credential';
+import { checkDataDir } from '../../../bundle/lib/data-format.mjs';
 
 // Same default every stateful module in this codebase uses (Vault, GateStore,
 // …) — see as-config.ts's doc comment on why `resolveAsUrl` takes it
 // explicitly rather than reading the env var itself.
 const DATA_DIR = process.env.SUVEREN_DATA_DIR ?? join(homedir(), '.suveren');
+// A data file saved by a newer gateway (or in a format this one does not know) stops the start, before anything opens or
+// moves a file: nothing is read as empty, overwritten or set aside (V10, bundle/lib/data-format.mjs).
+{
+  const refused = checkDataDir(DATA_DIR);
+  if (refused.length > 0) {
+    for (const r of refused) console.error(`[Control Plane] Refusing to start: ${r.message}`);
+    process.exit(1);
+  }
+}
 // A reset the person confirmed waits as a marker; the supervisor applies it before anything starts. Started on its own (a test or dev stack), this does it, before any file is opened.
 applyPendingReset(DATA_DIR);
 

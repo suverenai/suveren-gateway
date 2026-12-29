@@ -17,6 +17,7 @@
  * Plaintext, like as-pairing.json — an AS URL is not a secret.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { dirname, join } from 'node:path';
 
 function trackerPath(dataDir: string): string {
@@ -30,8 +31,10 @@ export function readMcpPairedAsUrl(dataDir: string): string | null {
   if (!existsSync(path)) return null;
   try {
     const data = JSON.parse(readFileSync(path, 'utf-8')) as { asUrl?: unknown };
+    checkDataFormat(path, data);
     return typeof data.asUrl === 'string' ? data.asUrl : null;
-  } catch {
+  } catch (err) {
+    if (isDataFileFormatError(err)) throw err;
     return null;
   }
 }
@@ -39,5 +42,5 @@ export function readMcpPairedAsUrl(dataDir: string): string | null {
 export function writeMcpPairedAsUrl(dataDir: string, asUrl: string): void {
   const path = trackerPath(dataDir);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, JSON.stringify({ asUrl }, null, 2), { encoding: 'utf-8', mode: 0o600 });
+  writeFileSync(path, JSON.stringify({ version: 1, asUrl }, null, 2), { encoding: 'utf-8', mode: 0o600 });
 }

@@ -10,6 +10,7 @@
  * denial-log.ts, minus the encryption (the journal has none).
  */
 import { readFileSync, statSync } from 'node:fs';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { join } from 'node:path';
 
 export interface JournalEntryView {
@@ -41,10 +42,13 @@ export function loadJournalEntries(dataDir: string): JournalEntryView[] {
     const key = `${st.ino}:${st.size}:${st.mtimeNs}`;
     const hit = parsed.get(path);
     if (hit && hit.key === key) return hit.entries;
-    const entries = (JSON.parse(readFileSync(path, 'utf-8')) as { entries?: JournalEntryView[] }).entries ?? [];
+    const file = JSON.parse(readFileSync(path, 'utf-8')) as { entries?: JournalEntryView[] };
+    checkDataFormat(path, file);
+    const entries = file.entries ?? [];
     parsed.set(path, { key, entries });
     return entries;
-  } catch {
+  } catch (err) {
+    if (isDataFileFormatError(err)) throw err; // a newer gateway's journal: refused, never shown as "nothing ran"
     parsed.delete(path);
     return [];
   }
