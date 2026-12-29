@@ -99,6 +99,7 @@ import { createBlockedSeenRouter } from './routes/blocked-seen';
 import { createTicketsSeenRouter } from './routes/tickets-seen';
 import { createReportSeenRouter } from './routes/report-seen';
 import { createInternalEventsRouter } from './routes/internal-events';
+import { createMcpRestartHandover } from './lib/mcp-restart-handover';
 import { createInternalMandateRouter } from './routes/internal-mandate';
 import { createMandateRouter } from './routes/mandate';
 import { createTeamJoinRouter } from './routes/team-join';
@@ -305,6 +306,10 @@ function loginRateLimit(req: Request, res: Response, next: NextFunction): void {
 // suspension/deletion/key change), not just when nobody ever logged in.
 // See lib/session-lock.ts and lib/session-expiry-scheduler.ts. ────────────
 
+// The background work after a sign-in (credentials, connectors, gate re-sync): a device sign-in, and an MCP server that
+// restarted on its own (row 34, below).
+const signInSweep = createSignInSweep(vault, { getManifests, replaceIntegration, pushServiceCredentials, startPendingIntegrations, resyncGates });
+
 // A device session's end (a bearer token) is answered by a new sign-in, never a lock: bound after the device routes exist.
 let deviceSessionEnded: () => void = () => {};
 const lockExpiredSession = createSessionLock({ vault, port, onDeviceSessionEnded: () => deviceSessionEnded() });
@@ -343,7 +348,7 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
       onSessionEstablished: () => sessionExpiryScheduler.reschedule(),
       // IT policy `Team`: the account's team is checked when the session is established (Connect, unlock), not only every 5 minutes.
       ...(POLICY_LOCKED_TEAM ? { managedTeam: { teamId: POLICY_LOCKED_TEAM, activeTeam: (credential: string) => activeTeamId(SP_URL, credential, asPinning(SP_URL, DATA_DIR)), lock: lockManagedWrongTeam } } : {}),
-      sweep: createSignInSweep(vault, { getManifests, replaceIntegration, pushServiceCredentials, startPendingIntegrations, resyncGates }),
+      sweep: signInSweep,
     }),
     onTlsMismatch: lockAsTlsMismatch,
     // While the vault stays open the gateway signs in again by itself: the AI is told it is reconnecting, never to unlock.
@@ -622,7 +627,10 @@ app.get('/events', requireAuthQueryOrHeader(vault, pageSessionDeps), closeStream
 // Sibling-process events (MCP server → control plane). Authenticated by the
 // shared internal secret, NOT by a user session: the MCP server has none.
 // Carries an event type and nothing else.
-app.use('/internal', jsonParser, createInternalEventsRouter(() => internalSecret, lockExpiredSession, lockAsKeyMismatch, lockAsTlsMismatch));
+// Row 34: the MCP server restarted on its own while this process stayed open; it gets the session and the vault key again.
+const handOverToRestartedMcp = createMcpRestartHandover({ vault, configure: configureMcp, sweep: signInSweep, undo: () => unconfigureSession(discardReason(vault)) });
+app.use('/internal', jsonParser, createInternalEventsRouter(() => internalSecret, lockExpiredSession, lockAsKeyMismatch, lockAsTlsMismatch,
+  () => { void handOverToRestartedMcp().catch(err => console.error('[Control Plane] Handing over to the restarted MCP server failed:', err instanceof Error ? err.message : err)); }));
 
 // The gateway creating a mandate for the signed-in person after a person
 // approved the AI's proposal (simulation setup S8) — the sign page's steps, run
