@@ -134,6 +134,30 @@ describe('suveren-gateway stop: a reused process id', () => {
   }, 90_000);
 });
 
+describe('suveren-gateway restart: a reused process id', () => {
+  it('a PID file whose number now belongs to another program: restart leaves that program running and goes on to start', async () => {
+    const r = root();
+    const other = longRunning(r, 'other-program.js');
+    const dir = dataDirWithPidFile(r, other);
+    // The page's port is held, so the start that follows refuses at once instead of starting a gateway in the test.
+    const { createServer } = await import('node:net');
+    const holder = createServer();
+    await new Promise<void>((ok) => holder.listen(19765, '127.0.0.1', () => ok()));
+    try {
+      const env: NodeJS.ProcessEnv = { ...process.env, SUVEREN_DATA_DIR: dir, SUVEREN_PORT: '19765', SUVEREN_CP_PORT: '19765', SUVEREN_MCP_PORT: '19766' };
+      delete env.SUVEREN_AS_URL;
+      const res = spawnSync(process.execPath, [CLI, 'restart'], { env, encoding: 'utf-8', timeout: 60_000 });
+      const out = `${res.stdout ?? ''}${res.stderr ?? ''}`;
+      expect(out).not.toMatch(/SyntaxError/);
+      expect(alive(other)).toBe(true);
+      expect(out).not.toContain(`stopped (pid ${other})`);
+      expect(existsSync(join(dir, 'gateway.pid'))).toBe(false);
+    } finally {
+      await new Promise<void>((ok) => holder.close(() => ok()));
+    }
+  }, 90_000);
+});
+
 describe('process identity helpers', () => {
   it('a process has a start time on this OS, stable between two reads, and different from another process', async () => {
     const r = root();
