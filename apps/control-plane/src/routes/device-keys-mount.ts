@@ -30,6 +30,7 @@ import type { AsFetchPinning } from '../lib/as-tls-pin';
 import { PlatformHelper, unlockKeyService } from '../lib/platform-helper';
 import { CheckKeyStore, PlatformChecks, platformGate, platformPresence } from '../lib/platform-checks';
 import { createPlatformRouter } from './platform';
+import { consumeOpener, openerValid, TOUCH_OPENER_DIR } from '../../../../bundle/lib/first-start-opener.mjs';
 import { createDeviceRecoveryRouter, createRecoveryCallbackRouter } from './device-recovery';
 import { DeviceRecovery } from '../lib/device-recovery';
 import { IdentityResetAlarm } from '../lib/identity-reset-alarm';
@@ -155,14 +156,18 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
   let device: { signin: DeviceSignin; setup: DeviceSetup; store: DeviceChainStore; client: DeviceAsClient; recovery: DeviceRecovery; alarm: IdentityResetAlarm; pins: DevicePinStore; grantStore: MandateGrantStore; grants: MandateGrants; teamJoin: TeamJoin; teamChanges: TeamListChanges; readers: DeviceReaders; rewrap: ProposalRewrap; pairing: DevicePairing; firstStart: FirstStart } | undefined;
   // One PlatformChecks for set-up, the confirmation route and the turn-on/off gate: they share what the helper last said about the key.
   // A computer without Touch ID gets the password check key: it signs only with the unlock password, checked by the vault under
-  // the SAME limiter as the unlock (owner decision 2026-11-30; lib/password-check.ts).
+  // its OWN limiter (security review A2-2): POST /unlock needs no page session, so any local program could keep the unlock's
+  // limiter locked; with one shared limiter that also blocked every approval in a session already open. The check is reached
+  // only with a page session: someone without one gains no guesses; someone holding a session without knowing the password
+  // (a page left open) gets this budget beside the unlock's.
   // Windows (owner decision 2026-11-30): where unlock by Windows Hello is on, a fresh Windows Hello unwrap may stand in for the
   // typed password at a check (lib/platform-checks.ts platformPresence), under the platform unlock's own limiter.
   const platformLimiter = new UnlockLimiter();
+  const checkLimiter = new UnlockLimiter();
   const checks = o.platform
     ? new PlatformChecks(
       o.platform.host,
-      { verifyPassword: (pw) => o.vault.verifyPassword(pw), limiter: o.limiter },
+      { verifyPassword: (pw) => o.vault.verifyPassword(pw), limiter: checkLimiter },
       platformPresence({ vault: o.vault, osPlatform: () => o.platform!.host.osPlatform, limiter: platformLimiter }),
     )
     : undefined;
@@ -268,6 +273,8 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
       chain: new DeviceChainStore(o.vault),
       mcp: o.mcp,
       opensPageSession: o.platform.opensPageSession,
+      consumeTouchOpener: (token) => consumeOpener(o.vault.directory(), token, Date.now(), TOUCH_OPENER_DIR),
+      touchOpenerValid: (token) => openerValid(o.vault.directory(), token, Date.now(), TOUCH_OPENER_DIR),
       afterUnlock: device ? () => signInAfterUnlock(device!) : undefined,
     }));
   }

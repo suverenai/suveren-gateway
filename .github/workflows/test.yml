@@ -97,6 +97,63 @@ jobs:
         run: pnpm --filter @suveren/mcp-server test:install
 
 
+  # The phone app (apps/approve) in a real Chromium: the same proposal on the gateway's card and in the phone app (card-parity),
+  # pictures that may never load and the line the gateway adds (card-image-and-line), the colleague card and the 0.51.3 phone
+  # screens. Built with Vite's production build (`vite build` + `vite preview`, as the app ships), against the real published
+  # profiles. Nothing is sent to an Authority Server: the fixture answers in memory and names a test address (gate G2).
+  approve-playwright:
+    name: Phone app in a browser (apps/approve, Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: suveren-gateway
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: humanagencyprotocol/hap-profiles
+          path: hap-profiles
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 9
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: suveren-gateway/pnpm-lock.yaml
+
+      - name: Install
+        working-directory: suveren-gateway
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        working-directory: suveren-gateway
+        run: pnpm build
+
+      # Its own limit: a slow apt mirror fails here, clearly, instead of eating the job.
+      - name: Install Chromium
+        working-directory: suveren-gateway
+        timeout-minutes: 10
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Phone app Playwright
+        working-directory: suveren-gateway
+        env:
+          SUVEREN_PROFILES_DIR: ${{ github.workspace }}/hap-profiles
+        run: pnpm exec playwright test -c apps/approve/playwright.config.ts --reporter=list
+
+      - name: Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: approve-playwright-results
+          path: suveren-gateway/apps/approve/test-results
+          retention-days: 7
+
   # The Windows unlock helper (packages/unlock-helper/windows, Go; DESIGN.md section 8) on a real Windows runner:
   #   - the Go tests, on Windows (the caller rule with Windows paths, the reason texts, the wrap, DER signatures),
   #   - the helper client's tests against the real DEBUG helper process (software backend: the same answers as the

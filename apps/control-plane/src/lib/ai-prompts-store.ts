@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 
 /**
  * Persistent override for the AI assistant system prompts.
@@ -33,8 +34,12 @@ async function load(): Promise<AIPromptsFile> {
   if (cacheLoaded && cache) return cache;
   try {
     const raw = await fs.readFile(filePath(), 'utf8');
-    cache = JSON.parse(raw) as AIPromptsFile;
-  } catch {
+    const parsed: unknown = JSON.parse(raw);
+    // A map of prompt texts, never stamped (0.58.0 would list a `version` key as a prompt). A stamp other than 1 is a newer format: refused.
+    checkDataFormat(filePath(), parsed);
+    cache = parsed as AIPromptsFile;
+  } catch (err) {
+    if (isDataFileFormatError(err)) throw err;
     cache = {};
   }
   cacheLoaded = true;

@@ -93,7 +93,7 @@ describe('resolveInstallSettings — precedence', () => {
   it('saved values are used', () => {
     const dataDir = tmp();
     writeInstallSettings({ cpPort: 3500, mcpPort: 3530, dataDir });
-    expect(JSON.parse(readFileSync(settingsFile, 'utf8'))).toEqual({ cpPort: 3500, mcpPort: 3530, dataDir });
+    expect(JSON.parse(readFileSync(settingsFile, 'utf8'))).toEqual({ version: 1, cpPort: 3500, mcpPort: 3530, dataDir }); // V10: the format stamp
     const r = resolveInstallSettings();
     expect([r.cpPort, r.mcpPort, r.dataDir]).toEqual([3500, 3530, dataDir]);
     expect(r.source).toEqual({ cpPort: 'saved', mcpPort: 'saved', dataDir: 'saved' });

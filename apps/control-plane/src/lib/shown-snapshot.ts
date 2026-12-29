@@ -20,6 +20,7 @@
  */
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
+import { checkDataFormat, isDataFileFormatError } from '../../../../bundle/lib/data-format.mjs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { canonicalize } from '@hap/core';
@@ -132,11 +133,14 @@ export class ShownSnapshotStore {
     if (!existsSync(this.filePath)) return { version: 1, entries: {} };
     try {
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as SnapshotFile;
+      // A newer gateway's file is refused; before V10 any version other than 1 was read as empty and then overwritten.
+      checkDataFormat(this.filePath, parsed);
       if (parsed?.version !== 1 || typeof parsed.entries !== 'object' || parsed.entries === null) {
         return { version: 1, entries: {} };
       }
       return parsed;
-    } catch {
+    } catch (err) {
+      if (isDataFileFormatError(err)) throw err;
       return { version: 1, entries: {} };
     }
   }

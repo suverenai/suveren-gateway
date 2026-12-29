@@ -21,6 +21,7 @@ import { FirstStart, START_COOKIE, START_HEADER } from '../lib/first-start';
 import { SetupRefusal } from '../lib/device-setup';
 import { MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH } from './password';
 import { DEVICE_MESSAGES } from './device-setup';
+import { requestLocalAddress } from '../lib/loopback-listen';
 
 export const START_MESSAGES: Record<string, string> = {
   start_unavailable: 'This gateway is already set up or connected.',
@@ -93,7 +94,7 @@ export function createFirstStartRouter(deps: { firstStart: FirstStart; pageSessi
   }));
 
   api.post('/connect', withStart, run(async (req, res) => {
-    const out = await firstStart.connectStart(req.socket.localPort ?? 0, idOf(req), req.socket.localAddress);
+    const out = await firstStart.connectStart(req.socket.localPort ?? 0, idOf(req), requestLocalAddress(req));
     res.json({ ok: true, ...out });
   }));
 

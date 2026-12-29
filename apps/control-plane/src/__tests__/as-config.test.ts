@@ -69,7 +69,7 @@ describe('control-plane as-config (mirror)', () => {
     const dir = (() => { const d = tmp(); dirs.push(d); return d; })();
     writeFileSync(join(dir, 'config.json'), JSON.stringify({ simulation: true, proxyUrl: 'http://proxy:8080', deviceKeys: 'on', somethingNew: 1 }));
     writeAsConfig(dir, { asUrl: 'https://a.example.com' });
-    expect(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf-8'))).toEqual({ simulation: true, proxyUrl: 'http://proxy:8080', deviceKeys: 'on', somethingNew: 1, asUrl: 'https://a.example.com' });
+    expect(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf-8'))).toEqual({ version: 1, simulation: true, proxyUrl: 'http://proxy:8080', deviceKeys: 'on', somethingNew: 1, asUrl: 'https://a.example.com' }); // V10: the format stamp
   });
   it('has no default: nothing set is undefined (the gateway starts unconfigured), never a server', () => {
     const dir = tmp(); dirs.push(dir);
