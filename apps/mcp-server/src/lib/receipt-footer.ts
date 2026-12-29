@@ -395,12 +395,15 @@ const HTML_READINGS: HtmlReading[] = (['break', 'inline'] as const).flatMap(tags
  * The first displayed line of `value` that reads like the gateway's mark (lineReadsAsMark), or
  * null; a text with HTML is also read as rendered (asRenderedHtml). Linear in the text.
  */
-/** "sent" or "publi", with control characters allowed between the letters (they are deleted before a line is read). */
-const ASCII_VERB_RE = /s[\x00-\x1f\x7f]*e[\x00-\x1f\x7f]*n[\x00-\x1f\x7f]*t|p[\x00-\x1f\x7f]*u[\x00-\x1f\x7f]*b[\x00-\x1f\x7f]*l[\x00-\x1f\x7f]*i/i;
+/**
+ * One pass over the whole text: anything outside ASCII, markup ("<", "&"), or "sent" / "publi" with control characters allowed
+ * between the letters (they are deleted before a line is read). A text with none of these cannot hold the mark.
+ */
+const MAY_HOLD_MARK_RE = /[^\x00-\x7f]|[<&]|s[\x00-\x1f\x7f]*e[\x00-\x1f\x7f]*n[\x00-\x1f\x7f]*t|p[\x00-\x1f\x7f]*u[\x00-\x1f\x7f]*b[\x00-\x1f\x7f]*l[\x00-\x1f\x7f]*i/i;
 
 function markPhraseLine(value: string): string | null {
   // Fast path over the whole text: plain ASCII, no markup and none of the verbs cannot hold the mark.
-  if (!/[^\x00-\x7f]/.test(value) && !/[<&]/.test(value) && !ASCII_VERB_RE.test(value)) return null;
+  if (!MAY_HOLD_MARK_RE.test(value)) return null;
   const htmlReadings = looksLikeHtml(value) || /&(?:#|[A-Za-z]{2})/.test(value)
     ? [...new Set(HTML_READINGS.map(r => asRenderedHtml(value, r)))].filter(t => t !== value)
     : [];
