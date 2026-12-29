@@ -2947,6 +2947,18 @@ body.is-updating .simulation-banner {
   color: var(--placeholder-field);
   opacity: 1;
 }
+/* Under the intent field: "Start from this text" (left, only while empty) and the counter (right). */
+.intent-field-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.intent-start-btn {
+  font-size: 0.8rem;
+  padding: 0.3rem 0.6rem;
+  margin-top: 0.25rem;
+}
 
 .intent-footer {
   display: flex;

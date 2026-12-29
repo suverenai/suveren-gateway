@@ -11,7 +11,7 @@ import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
 import { resolveAdvisoryLinks, type AdvisoryGrant } from '../lib/advisory-links';
 import type { AgentProfile, AgentBoundsParams, AgentScopeParams } from '@hap/core';
 
-import { intentPlaceholder } from '../lib/intent-placeholder';
+import { intentPlaceholder, intentReady, START_FROM_STARTER_LABEL, STARTER_UNCHANGED_HINT } from '../lib/intent-placeholder';
 
 interface AuthData {
   profileId: string;
@@ -166,9 +166,12 @@ export function GateWizardPage() {
     setStep(3);
   };
 
-  /** True when the person has written something. The starter text is only a
-   *  placeholder and never counts as, or becomes, the intent. Gates Continue. */
-  const intentChanged = intent.trim() !== '';
+  /** The integration's starter text: the placeholder, and what "Start from this text" copies in to edit. */
+  const starter = intentPlaceholder(authData?.intentHint);
+  /** True when the person has written something of their own. The starter text alone never counts as the intent
+   *  (it is signed as the person's words); copied in, it has to be changed first. Gates Continue. */
+  const intentChanged = intentReady(intent, starter);
+  const starterUnchanged = intent.trim() !== '' && !intentChanged;
 
   const handleApplyDraft = (text: string) => {
     if (intentChanged && !confirm('Replace your current intent with the AI draft?')) return;
@@ -306,10 +309,22 @@ export function GateWizardPage() {
               <textarea
                 className="intent-textarea"
                 value={intent}
-                placeholder={intentPlaceholder(authData?.intentHint)}
+                placeholder={starter}
                 onChange={e => handleIntentChange(e.target.value)}
               />
-              <div className="char-counter">{intent.length} / 2000</div>
+              <div className="intent-field-foot">
+                {intent === '' ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost intent-start-btn"
+                    data-testid="intent-start-from-starter"
+                    onClick={() => handleIntentChange(starter)}
+                  >
+                    {START_FROM_STARTER_LABEL}
+                  </button>
+                ) : <span />}
+                <div className="char-counter">{intent.length} / 2000</div>
+              </div>
             </div>
             {aiConfigured === false && (
               <p className="intent-ai-hint">
@@ -366,6 +381,9 @@ export function GateWizardPage() {
                 Continue to Review
               </button>
             </div>
+            {starterUnchanged && (
+              <p className="intent-ai-hint" data-testid="intent-starter-unchanged">{STARTER_UNCHANGED_HINT}</p>
+            )}
 
             {/* Encryption notice — informational hint box below the action */}
             {(profileConfig?.approvers?.length ?? 0) > 0 && (
