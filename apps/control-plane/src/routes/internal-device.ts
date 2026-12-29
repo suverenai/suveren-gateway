@@ -142,9 +142,11 @@ export function createInternalDeviceRouter(getSecret: () => string, store: Devic
     router.post('/mandate-grant/owner-known', async (req: Request, res: Response) => {
       if (!secretMatches(req.header('X-Internal-Secret') ?? undefined, getSecret())) { res.status(401).json({ error: 'unauthorized' }); return; }
       res.setHeader('Cache-Control', 'no-store');
-      const { did } = (req.body ?? {}) as { did?: unknown };
+      const { did, teamId } = (req.body ?? {}) as { did?: unknown; teamId?: unknown };
+      // `teamId`: the group the mandate's owner-signed grant names; only that team's verified list answers (security review 4c).
+      if (teamId !== undefined && (typeof teamId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(teamId))) { res.status(400).json({ error: 'bad_request' }); return; }
       try {
-        res.json(await mandates.grants.ownerStandingFresh(did as string));
+        res.json(await mandates.grants.ownerStandingFresh(did as string, teamId as string | undefined));
       } catch { res.status(423).json({ error: 'unavailable', code: 'unavailable' }); }
     });
 
