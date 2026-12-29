@@ -213,10 +213,24 @@ describe('linear time on hostile input (a regex over the whole text was quadrati
     expect(fastest(() => stripOwnTrailingFooter(odd))).toBeLessThan(50);
   });
 
-  it('markLikeLine over 100 kB of blank lines and dashes: well under 50 ms', () => {
-    const text = `${NL}${'- \n'.repeat(30_000)}end`;
-    expect(markLikeLine(text)).toBeNull();
-    expect(fastest(() => markLikeLine(text))).toBeLessThan(50);
+  // No fixed time limit here: this text takes the full line-by-line scan, which on a slow CI runner (windows-latest,
+  // about 7x slower than a developer Mac) took 65-71 ms for 100 kB while being linear. What the test guards is the
+  // growth: four times the text must take about four times as long (linear), never about sixteen (quadratic). The two
+  // sizes are measured in turn, best of several, so a busy machine slows both alike.
+  it('markLikeLine over blank lines and dashes: four times the text takes well under eight times as long (linear, not quadratic)', () => {
+    const make = (n: number) => `${'\n'.repeat(n)}${'- \n'.repeat(Math.round(n * 0.3))}end`;
+    const small = make(100_000);
+    const large = make(400_000);
+    expect(markLikeLine(small)).toBeNull();
+    expect(markLikeLine(large)).toBeNull();
+    let bestSmall = Infinity;
+    let bestLarge = Infinity;
+    for (let i = 0; i < 7; i++) {
+      bestSmall = Math.min(bestSmall, fastest(() => markLikeLine(small), 1));
+      bestLarge = Math.min(bestLarge, fastest(() => markLikeLine(large), 1));
+    }
+    const ratio = bestLarge / Math.max(bestSmall, 0.05);
+    expect(ratio, `100 kB took ${bestSmall.toFixed(2)} ms, 400 kB took ${bestLarge.toFixed(2)} ms`).toBeLessThan(8);
   });
 });
 
