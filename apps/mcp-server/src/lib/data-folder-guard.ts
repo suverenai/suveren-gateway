@@ -4,24 +4,37 @@
  * The data folder holds the vault copy, the pairing files, the execution journal and every connector's database. A
  * connector that is handed a folder by the person (the Files connector's shared folder, an artifact path, ...) would read
  * or write those files on the AI's behalf, and a saved file can leave as a mail attachment. So before a connector starts,
- * every setting value that names an absolute path is compared with the data folder: the same folder, a folder inside
- * it, or a folder that contains it is refused, and the connector does not start.
+ * every setting value that names a path is compared with the data folder: the same folder, a folder inside it, or a
+ * folder that contains it is refused, and the connector does not start. An existing file inside it is allowed.
  *
  * Generic on purpose: it reads the values, never a field name or a connector id. Paths are compared after resolving
  * links (realpath of the longest part that exists), so a link to the data folder is refused too. On Windows and macOS
  * the comparison ignores case, as the file systems do by default.
  */
-import { realpathSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-/** A value that names an absolute path on this computer (`~` counts), or null. */
+/**
+ * A value that names a path on this computer, or null. Absolute paths, `~`, `file:` URLs, and relative paths with a
+ * separator or a leading dot (a connector resolves those against its working folder, which is this process's: it is
+ * started without a `cwd`). A word with no separator (`dist`, an API key) is not a path.
+ */
 function asPath(value: string): string | null {
   const v = value.trim();
   if (v === '' || v.includes('\n')) return null;
+  if (/^file:/i.test(v)) { try { return fileURLToPath(v); } catch { return null; } }
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) return null; // another URL
   if (v === '~' || v.startsWith('~/') || v.startsWith('~\\')) return join(homedir(), v.slice(1));
   if (isAbsolute(v)) return v;
+  if (v.startsWith('.') || v.includes('/') || v.includes('\\')) return resolve(process.cwd(), v);
   return null;
+}
+
+/** Is `p` an existing file (not a folder)? */
+function isFile(p: string): boolean {
+  try { return statSync(p).isFile(); } catch { return false; }
 }
 
 /** realpath of `p`, resolving the longest leading part that exists (a folder the connector would create counts too). */
@@ -60,7 +73,11 @@ export function pathsTouchingDataFolder(env: Record<string, string>, dataDir: st
     const p = asPath(value);
     if (!p) continue;
     const real = realish(p);
-    if (within(real, data) || within(data, real)) hits.push(name);
+    // The data folder itself, or a folder that contains it: refused. Inside it: a folder (or a path not there yet, which a
+    // connector could make into one) is refused; an existing FILE the person chose (an ERP company file kept there) is not,
+    // since only a folder lets a connector reach the gateway's own files.
+    if (within(data, real)) hits.push(name);
+    else if (within(real, data) && !isFile(real)) hits.push(name);
   }
   return hits;
 }
@@ -71,6 +88,6 @@ export function refuseDataFolderPaths(connectorId: string, env: Record<string, s
   if (hits.length === 0) return;
   throw new Error(
     `${connectorId}: not started. A setting (${hits.join(', ')}) names the gateway's data folder, a folder inside it or a ` +
-    `folder that contains it. Choose a folder outside ${dataDir}.`,
+    `folder that contains it. Choose a place outside ${dataDir}.`,
   );
 }

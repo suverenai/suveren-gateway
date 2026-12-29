@@ -38,6 +38,19 @@ describe.skipIf(!posix)('secureDataDir (macOS, Linux)', () => {
     expect(modeOf(dir)).toBe(0o700);
   });
 
+  it('closes a folder its group may write to (umask 002 made 0775; the group is usually the person\'s own)', () => {
+    const dir = join(root(), 'data');
+    mkdirSync(dir); chmodSync(dir, 0o775);
+    expect(secureDataDir(dir)).toMatch(/now yours alone/);
+    expect(modeOf(dir)).toBe(0o700);
+  });
+
+  it('a file in place of the folder: refused with a sentence, not a stack trace', () => {
+    const p = join(root(), 'data');
+    writeFileSync(p, 'x');
+    expect(() => secureDataDir(p)).toThrow(DataDirRefused);
+  });
+
   it('refuses a folder others can write to, and leaves it as it was', () => {
     const dir = join(root(), 'data');
     mkdirSync(dir); chmodSync(dir, 0o777);
@@ -64,7 +77,7 @@ describe.skipIf(!posix)('secureDataDir (macOS, Linux)', () => {
       env: { ...process.env, SUVEREN_DATA_DIR: dir, SUVEREN_CP_PORT: '19761', SUVEREN_MCP_PORT: '19762' }, encoding: 'utf8', timeout: 20_000,
     });
     expect(r.status).toBe(1);
-    expect(r.stderr).toMatch(/Other users of this computer can write to the data folder/);
+    expect(r.stderr).toMatch(/Every user of this computer can write to the data folder/);
   });
 });
 

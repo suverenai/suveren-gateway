@@ -127,8 +127,6 @@ if (IT_POLICY_SET) {
     console.error(`[suveren-gateway] IT has set a policy on this computer, so ${ignored.join(', ')} ${ignored.length === 1 ? 'is' : 'are'} ignored: connectors, profiles and guides come only from this install.`);
   }
 }
-// A reset the person confirmed on the page waits as a marker: the data is moved aside now, before anything opens a file.
-applyPendingReset(DATA_DIR);
 // The data folder is the person's alone (lib/data-dir-secure.mjs, A7-2/A7-6): owner-only, never another user's or one
 // others can write to. This is the login-service path too, which never runs the CLI's check.
 try {
@@ -139,6 +137,8 @@ try {
   console.error(`[suveren-gateway] ${err.message}`);
   process.exit(1);
 }
+// A reset the person confirmed on the page waits as a marker: the data is moved aside now, before anything opens a file.
+applyPendingReset(DATA_DIR);
 // The log is owner-only, also when launchd or systemd made it (with the umask) before this process ran.
 tightenLogFile(DATA_DIR);
 

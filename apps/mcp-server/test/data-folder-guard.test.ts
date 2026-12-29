@@ -3,7 +3,8 @@
  * the data folder as its shared folder and saved vault.enc.json and the pairing files from it.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathsTouchingDataFolder, refuseDataFolderPaths } from '../src/lib/data-folder-guard';
@@ -30,6 +31,22 @@ describe('a connector setting that names the data folder is refused', () => {
     expect(pathsTouchingDataFolder(env, w.data).sort()).toEqual(['DOTS', 'INSIDE', 'LINK', 'NEW_INSIDE', 'PARENT', 'SAME', 'SAME_SLASH']);
   });
 
+  it('a file: URL and a relative path count; an existing file inside the data folder (an ERP company file) does not', () => {
+    const w = world();
+    writeFileSync(join(w.data, 'company.json'), '{}');
+    const rel = join(w.data).replace(process.cwd(), '.');
+    const env = {
+      URL: pathToFileURL(w.data).href, FILE_INSIDE: join(w.data, 'company.json'), REL: rel,
+      WORD: 'dist', HTTPS: 'https://example.com/a/b',
+    };
+    const hits = pathsTouchingDataFolder(env, w.data).sort();
+    expect(hits).toContain('URL');
+    expect(hits).not.toContain('FILE_INSIDE');
+    expect(hits).not.toContain('WORD');
+    expect(hits).not.toContain('HTTPS');
+    if (rel.startsWith('.')) expect(hits).toContain('REL');
+  });
+
   it('the start is refused with a message that names the setting', () => {
     const w = world();
     expect(() => refuseDataFolderPaths('files', { FILES_FOLDER: w.data }, w.data)).toThrow(/files: not started.*FILES_FOLDER/);
@@ -38,9 +55,19 @@ describe('a connector setting that names the data folder is refused', () => {
 });
 
 // The wiring: IntegrationManager refuses to spawn a connector whose setting names the data folder (real stdio fixture).
-import { homedir } from 'node:os';
-import { IntegrationManager } from '../src/lib/integration-manager';
+// SUVEREN_DATA_DIR is set to a throwaway folder before the manager is loaded: the test never names a real data folder.
 import type { IntegrationConfig } from '../src/lib/integration-registry';
+import { vi } from 'vitest';
+const TEST_DATA = vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { mkdtempSync } = require('node:fs') as typeof import('node:fs');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { tmpdir } = require('node:os') as typeof import('node:os');
+  const d = mkdtempSync(`${tmpdir()}/df-guard-data-`);
+  process.env.SUVEREN_DATA_DIR = d;
+  return d;
+});
+import { IntegrationManager } from '../src/lib/integration-manager';
 
 describe('IntegrationManager does not start such a connector', () => {
   const FIXTURE = join(import.meta.dirname, 'fixtures', 'delayable-mcp-server.mjs');
@@ -48,7 +75,7 @@ describe('IntegrationManager does not start such a connector', () => {
     id: 'folder-conn', name: 'Folder connector', command: process.execPath, args: [FIXTURE],
     envKeys: { FILES_FOLDER: 'folder-conn.sharedFolder' }, profile: 'files', enabled: true,
   });
-  const dataDir = process.env.SUVEREN_DATA_DIR ?? join(homedir(), '.suveren');
+  const dataDir = TEST_DATA;
   let im: IntegrationManager | undefined;
   afterEach(async () => { await im?.shutdown(); im = undefined; });
 

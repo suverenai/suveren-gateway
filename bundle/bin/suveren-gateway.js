@@ -373,7 +373,15 @@ async function start(args) {
   }
 
   if (detach) {
-    const out = openLogForAppend(DATA_DIR); // owner-only (0600)
+    let out;
+    try {
+      out = openLogForAppend(DATA_DIR); // owner-only (0600), never through a link
+    } catch (err) {
+      console.error(err?.code === 'ELOOP'
+        ? `${LOG_FILE} is a link. The gateway writes its log only to a file of its own there: remove the link and start again.`
+        : `Cannot open the log ${LOG_FILE}: ${err?.message ?? err}`);
+      process.exit(1);
+    }
     const child = spawn(process.execPath, [SERVER_ENTRY], {
       detached: true,
       stdio: ['ignore', out, out],
