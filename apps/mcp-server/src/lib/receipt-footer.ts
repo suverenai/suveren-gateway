@@ -614,6 +614,8 @@ export const QUOTED_LINES_MAY_CARRY_TICKET_LINK = true;
 
 /** The first line of `value` that carries a ticket link and is not exempt as a quoted line (see the constant above), or null. */
 function ticketLinkLine(value: string): { line: string; link: string } | null {
+  // A ticket link needs a path: a "/", or what normalisedPath reads as one ("\\", "%2F"). Without any, no line can carry one.
+  if (!/[/\\%]/.test(value)) return null;
   const find = ticketLinkMatcher();
   for (const raw of value.split('\n')) {
     if (raw.length < 8) continue; // too short to hold a host and a path
