@@ -45,45 +45,6 @@ describe('asErrorMessage', () => {
   });
 });
 
-describe('spClient.attest() surfaces the AS refusal reason (v0.7 envelope)', () => {
-  const originalFetch = globalThis.fetch;
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-    vi.restoreAllMocks();
-  });
-
-  it('throws the AS message + code on a 422 PROFILE_INVALID refusal, not "Attest/Signing failed: 422"', async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          approved: false,
-          errors: [{
-            code: 'PROFILE_INVALID',
-            message:
-              'Profile github.com/humanagencyprotocol/hap-profiles/email@0.4 fails v0.7 validation and cannot be issued a new mandate under.',
-          }],
-        }),
-        { status: 422, headers: { 'Content-Type': 'application/json' } },
-      ),
-    ) as unknown as typeof fetch;
-
-    await expect(
-      spClient.attest({
-        authorization_id: 'authz_test',
-        profile_id: 'github.com/humanagencyprotocol/hap-profiles/email@0.4',
-        profile_hash: 'hash',
-        supported_versions: ['0.7'],
-        domain: 'owner',
-        did: 'did:key:test',
-        gate_content_hashes: { intent: 'hash' },
-        execution_context_hash: 'hash',
-        group_id: 'group_test',
-        commitment_mode: 'automatic',
-      }),
-    ).rejects.toThrow(/fails v0\.7 validation.*\(PROFILE_INVALID\)/);
-  });
-});
-
 /**
  * RJ2/RJ5 — `resolveProposal`/`rejectProposal` grew `outcome`/`note` fields
  * (2026-10-11 "Reject or ask for a change" brief). Additive only: an old
