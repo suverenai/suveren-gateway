@@ -15,7 +15,8 @@ import { SHIPPED_ABOVE } from '../src/lib/connector-fingerprint-texts';
 import { refuseDataFolderPaths } from '../src/lib/data-folder-guard';
 
 const SRC = join(import.meta.dirname, '..', 'src');
-const read = (p: string) => readFileSync(join(SRC, p), 'utf8');
+// A Windows checkout has CRLF line endings: compare as LF.
+const read = (p: string) => readFileSync(join(SRC, p), 'utf8').replace(/\r\n/g, '\n');
 
 function jsonResponse(status: number, body: unknown): Response {
   return { ok: status >= 200 && status < 300, status, json: async () => body } as unknown as Response;

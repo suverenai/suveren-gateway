@@ -15,7 +15,8 @@ import { dataFileFormatLine } from '../../../../bundle/lib/data-format.mjs';
 import { secureDataDir } from '../../../../bundle/lib/data-dir-secure.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const CLI = readFileSync(resolve(HERE, '../../../../bundle/bin/suveren-gateway.js'), 'utf8');
+// A Windows checkout has CRLF line endings: compare as LF.
+const CLI = readFileSync(resolve(HERE, '../../../../bundle/bin/suveren-gateway.js'), 'utf8').replace(/\r\n/g, '\n');
 const DIR_SECURE = readFileSync(resolve(HERE, '../../../../bundle/lib/data-dir-secure.mjs'), 'utf8');
 const posix = process.platform !== 'win32';
 const roots: string[] = [];
