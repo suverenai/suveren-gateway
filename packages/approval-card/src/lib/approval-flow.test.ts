@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { approveRoute, workingWord, stampWord, stampLine, nextAfter, positionLabel, nextLabel, navKeyFor, isAlreadyDecidedRefusal, isUnclearFailure, serverHoldsKind, unreadableNoteLine } from './approval-flow';
+import { approveRoute, workingWord, stampWord, stampLine, ownerRunsItLine, nextAfter, positionLabel, nextLabel, navKeyFor, isAlreadyDecidedRefusal, isUnclearFailure, serverHoldsKind, unreadableNoteLine } from './approval-flow';
 
 describe('approval flow words (UI spec §17.5)', () => {
   it('names the call while it is out, and the stamp after', () => {
@@ -16,6 +16,14 @@ describe('approval flow words (UI spec §17.5)', () => {
     expect(stampLine('approve', {})).toBe('Recorded');
     expect(stampLine('approve', undefined)).toBe('Recorded');
     expect(stampLine('approve', { detail: '1 more approval needed' })).toBe('1 more approval needed');
+    expect(stampLine('approve', { line: "Anna's gateway runs it now" })).toBe("Anna's gateway runs it now");
+    expect(stampLine('approve', { detail: '1 more approval needed', line: 'x' })).toBe('1 more approval needed');
+  });
+  it("a colleague's approval: the owner's gateway runs it now (approved by the owner, 2026-12-29)", () => {
+    expect(ownerRunsItLine('Anna')).toBe("Anna's gateway runs it now");
+    expect(ownerRunsItLine(null)).toBe("The owner's gateway runs it now");
+    expect(ownerRunsItLine(undefined)).toBe("The owner's gateway runs it now");
+    expect(ownerRunsItLine('  ')).toBe("The owner's gateway runs it now");
   });
 });
 

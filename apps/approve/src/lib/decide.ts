@@ -18,7 +18,7 @@
  */
 import { buildDecision, b64uEncode, randomBytes, signedBytes } from '@hap/core/device-keys';
 import { decisionBody, decisionFields, readProposalHead, type DecisionKind } from '@hap/core/decision-input';
-import { type DecisionResult } from '@suveren/approval-card/lib/approval-flow';
+import { ownerRunsItLine, type DecisionResult } from '@suveren/approval-card/lib/approval-flow';
 import type { Proposal } from '@suveren/approval-card/types';
 import type { AsApi } from './as-api';
 import type { AccountStore } from './account-store';
@@ -142,8 +142,12 @@ export class PhoneDecider {
       if (reply.status >= 500) throw Object.assign(new DecideError('generic'), { status: reply.status });
       throw new DecideError(DECISION_CODES.has(reply.code.toLowerCase()) ? reply.code.toLowerCase() : 'generic');
     }
-    // No ticket id: an approver's answer carries their own approval record, not a ticket (DecisionResult).
-    return {};
+    // No ticket id: an approver's answer carries their own approval record, not a ticket (DecisionResult). A colleague's
+    // approval that needs no further one: the owner's gateway runs it now (its name from the team's signed member list).
+    if (what !== 'approve' || route.kind !== 'approver') return {};
+    const data = reply.data as { requiredApprovals?: unknown; approvedCount?: unknown };
+    const stillNeeded = typeof data.requiredApprovals === 'number' && typeof data.approvedCount === 'number' ? data.requiredApprovals - data.approvedCount : 0;
+    return stillNeeded > 0 ? {} : { line: ownerRunsItLine(ready.colleague?.name) };
   }
 }
 

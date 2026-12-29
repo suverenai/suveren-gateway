@@ -8,7 +8,7 @@ import { spClient, type Proposal } from './sp-client';
 import { resolveDomainFor } from './my-queue';
 import { rejectOutcomeArgs } from '@suveren/approval-card/lib/reject-outcome';
 import { contentHashForDecision, noteRecipients } from '@suveren/approval-card/lib/use-proposal-content';
-import { unreadableNoteLine, type DecisionKind, type DecisionResult } from '@suveren/approval-card/lib/approval-flow';
+import { ownerRunsItLine, unreadableNoteLine, type DecisionKind, type DecisionResult } from '@suveren/approval-card/lib/approval-flow';
 
 interface Args {
   kind: DecisionKind;
@@ -33,6 +33,14 @@ function noteResult(proposal: Proposal, unreadableFor: string[], userId: string,
     nameOf: names?.plainNameOf ?? ((l) => l),
   });
   return detail ? { detail, noteUnreadable: true } : {};
+}
+
+/** The mandate owner's display name, when the team's member list knows it (a bare DID is no name). */
+function ownerNameOf(names: NoteCtx): string | null {
+  const did = names?.ownerDid;
+  if (!did || !names) return null;
+  const name = names.plainNameOf(did);
+  return name && name !== did ? name : null;
 }
 
 /** Review-mode ("Send with Review"): the proposal waits in a workspace queue. */
@@ -97,11 +105,10 @@ export async function decideAsApprover(
       // AS truth from THIS call's own response — never a client-side guess.
       const { requiredApprovals, approvedCount } = result;
       const stillNeeded = requiredApprovals !== undefined && approvedCount !== undefined ? requiredApprovals - approvedCount : undefined;
-      return {
-        ...(stillNeeded !== undefined && stillNeeded > 0
-          ? { detail: `${stillNeeded} more approval${stillNeeded === 1 ? '' : 's'} still needed` }
-          : {}),
-      };
+      if (stillNeeded !== undefined && stillNeeded > 0) {
+        return { detail: `${stillNeeded} more approval${stillNeeded === 1 ? '' : 's'} still needed` };
+      }
+      return { line: ownerRunsItLine(ownerNameOf(ctx.names)) };
     }
     if (kind === 'reject') {
       await spClient.rejectProposal(proposal.id, rejectOutcomeArgs(), contentHash, shownHash);

@@ -17,6 +17,20 @@ export interface DecisionResult {
   detail?: string;
   /** The detail is the line that the note could not be sealed for the person whose AI asked: it stands in place of the stamp's word. */
   noteUnreadable?: boolean;
+  /**
+   * The stamp's line after a colleague's approval that needs no further approval ({@link ownerRunsItLine}). Unlike `detail`
+   * it does not end the card's wait for the outcome: a refusal after the approval is still shown.
+   */
+  line?: string;
+}
+
+/**
+ * A colleague's approval is in, nothing else is needed: the owner's gateway runs the action and gets its ticket
+ * (approved by the owner, 2026-12-29). `ownerName`: the owner's display name; none known → "The owner's".
+ */
+export function ownerRunsItLine(ownerName: string | null | undefined): string {
+  const name = ownerName?.trim();
+  return name ? `${name}'s gateway runs it now` : "The owner's gateway runs it now";
 }
 
 /** "Approving…" while the call is out (§17.5.1). */
@@ -31,9 +45,9 @@ export function stampWord(kind: DecisionKind, isMandate: boolean): string {
   return kind === 'reject' ? 'Rejected' : 'Sent back to the AI';
 }
 
-/** The line under the stamp: an extra detail, or "Recorded". Never a ticket id (see {@link DecisionResult}). */
+/** The line under the stamp: an extra detail, the decision's own line, or "Recorded". Never a ticket id (see {@link DecisionResult}). */
 export function stampLine(_kind: DecisionKind, result: DecisionResult | undefined): string {
-  return result?.detail ?? 'Recorded';
+  return result?.detail ?? result?.line ?? 'Recorded';
 }
 
 /**

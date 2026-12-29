@@ -4,6 +4,8 @@ import { decisionAwaitsOutcome, outcomeOfProposal, resultDismissLabel, mandateEn
 describe('decisionAwaitsOutcome', () => {
   it('an approval with nothing else needed waits for the ticket', () => {
     expect(decisionAwaitsOutcome('approve', {})).toBe(true);
+    // the colleague's line does not end the wait: a refusal after the approval is still shown
+    expect(decisionAwaitsOutcome('approve', { line: "Anna's gateway runs it now" })).toBe(true);
   });
   it('a reject or a change never does, nor an approval that still needs another approver', () => {
     expect(decisionAwaitsOutcome('reject', {})).toBe(false);

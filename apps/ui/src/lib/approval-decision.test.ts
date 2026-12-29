@@ -96,6 +96,9 @@ describe.each([
 describe('Approve as an above-cap approver', () => {
   it("names no ticket: the answer is the approver's own approval record; the one ticket comes when the owner's gateway runs it", async () => {
     // 0.59 kit walk: Ben's stamp said "Ticket 2f1e5a40" (his approval record) while Anna's Tickets page showed the real ticket.
-    expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub' })).toEqual({});
+    expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub', names: names(D.alice) })).toEqual({ line: "Alice's gateway runs it now" });
+    // no name known for the owner (a bare DID, or no member list)
+    expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub', names: names('did:key:stranger') })).toEqual({ line: "The owner's gateway runs it now" });
+    expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub' })).toEqual({ line: "The owner's gateway runs it now" });
   });
 });
