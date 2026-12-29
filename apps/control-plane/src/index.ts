@@ -68,6 +68,9 @@ import { getToolFacts, getToolDisplay, mcpRekeyClient, pushGateContent, pushServ
 import { createEstablish } from './lib/device-session-establish';
 import { createSignInSweep } from './lib/device-signin-sweep';
 import { createAsKeyCheck, asPinning } from './lib/device-as-trust';
+import { AsVersionsCheck, compatNotServed, COMPAT_NOT_SERVED } from '@hap/core/as-versions';
+import { SUPPORTED_VERSIONS } from '@hap/core';
+import { refuseGrantsUntilAsVersionsConfirmed, judgeProxyChange, mandateRequestRefused } from './lib/as-versions-gate';
 import { startReplacedRevokeRetry, type RetryDeps } from './lib/replaced-revoke-retry';
 import { createReplacedMandatesRouter } from './routes/replaced-mandates';
 import { backfillReadPolicyDefaults } from './lib/read-policy-defaults';
@@ -144,6 +147,24 @@ const SP_URL = AS_URL_SET ?? AS_NOT_CONFIGURED_URL;
 // Refuses to start (throws) when pinTls is on for a non-https AS URL — not
 // just a CLI-flag-time check, so a hand-edited config.json is caught too.
 validatePinTlsForUrl(resolvePinTls(DATA_DIR), AS_URL_SET);
+// B1 (gate G5): does the Authority Server speak a protocol version this gateway speaks? Checked at start, retried while it does
+// not answer; until it answered with a version in common, nothing that hands out authority is let through (as-versions-gate.ts).
+// The MCP server runs the same check for gated tool calls. No server set: no check (everything is refused anyway).
+const asVersions = new AsVersionsCheck({
+  fetchCompat: async () => {
+    const { res } = await fetchAsForMandate(`${SP_URL}/api/as/compat`, { signal: AbortSignal.timeout(10_000) }, asPinning(SP_URL, DATA_DIR));
+    if (res.status === 404) throw compatNotServed(404); // no endpoint: older than every version we speak (incompatible)
+    if (!res.ok) throw new Error(`GET /api/as/compat answered ${res.status}`);
+    return res.json();
+  },
+  ours: SUPPORTED_VERSIONS,
+  onChange: (state, verdict) => {
+    if (state === 'incompatible' && verdict && !verdict.compatible && verdict.answered === COMPAT_NOT_SERVED) console.error('[Control Plane] The Authority Server has no /api/as/compat (404): too old for this gateway. No change can be made until it is updated (asked again every 10 minutes).');
+    else if (state === 'incompatible') console.error(`[Control Plane] The Authority Server speaks protocol [${verdict?.supported.join(', ') ?? ''}], none of [${SUPPORTED_VERSIONS.join(', ')}]: no change can be made until one side is updated (asked again every 10 minutes).`);
+    else if (state === 'unreachable') console.error('[Control Plane] Authority Server versions not confirmed yet (no answer from /api/as/compat); retrying.');
+  },
+});
+if (AS_CONFIGURED) asVersions.start();
 // Keys IT policy has locked (see lib/policy.ts) — reported on /health and
 // /as-pairing so the UI can show "set by your IT" instead of controls that
 // would silently do nothing. readPolicy() is memoized, so this is cheap —
@@ -244,6 +265,8 @@ app.use(refuseAmbiguousPath);
 app.use(requireAllowedHost);
 // No Authority Server set: only /health and the page answer; everything else is refused with `as_not_configured`.
 if (!AS_CONFIGURED) app.use(refuseWithoutAuthorityServer(UI_DIST));
+// B1: before every route — giving, approving, team list changes and device pairing wait for a confirmed common version.
+app.use(refuseGrantsUntilAsVersionsConfirmed({ check: asVersions }));
 
 // Only parse JSON on routes we handle directly — NOT on /api/* which is proxied.
 // express.json() consumes the request body stream, which prevents
@@ -603,6 +626,10 @@ app.use('/internal', jsonParser, createInternalEventsRouter(() => internalSecret
 const mandateCeremonyDeps = (): Omit<CeremonyDeps, 'newAuthorizationId'> => ({
   user: vault.getSessionUser(),
   as: async (method, path, body) => {
+    // B1: the one place a mandate is requested at the Authority Server, also for the callers no route gate sees (a give finished
+    // from the phone in the background, or by the give page's GET). Thrown like a server that does not answer: a give waiting on the
+    // phone stays waiting (RetryLater) and is requested once the versions are confirmed.
+    if (mandateRequestRefused(method, path, asVersions.state)) throw new Error(`as_versions_${asVersions.state}: no mandate is requested until the Authority Server's protocol versions are confirmed`);
     const cookie = vault.getSpCookie();
     if (!cookie) return { status: 401, body: { error: 'not signed in' } };
     const pin = readPairing(DATA_DIR);
@@ -1354,7 +1381,7 @@ const chainNow = (): 'none' | 'present' | 'unreadable' => { if (!deviceChainStat
 app.use((req: Request, res: Response, next: NextFunction) => {
   if (!isApiPath(req.path)) { next(); return; }
   // The session check comes first: an unauthenticated request is answered 401 and learns nothing about a chain.
-  authGuard(req, res, () => {
+  authGuard(req, res, () => judgeProxyChange({ check: asVersions }, req, res, () => {
     // B3: with a device chain, approvals are made on /device-decision (a device check); the plain approve route is closed here,
     // and so is a resolve that is not an explicit reject (its body is read for that, then handed on to the proxy as it was).
     const chain = chainNow();
@@ -1371,7 +1398,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
       return;
     }
     void asProxy(req, res, next);
-  });
+  }));
 });
 
 // ─── Health check (public) ──────────────────────────────────────────────
@@ -1460,6 +1487,9 @@ app.get('/health', async (req: Request, res: Response) => {
     // null when no Authority Server is set; `asConfigured` says the same for a page that checks it first.
     spUrl: AS_URL_SET ?? null,
     asConfigured: AS_CONFIGURED,
+    // B1: whether the Authority Server's protocol versions are confirmed (checking | compatible | incompatible | unreachable).
+    // Absent when no server is set. Additive: older pages ignore it.
+    ...(AS_CONFIGURED ? { asVersions: { state: asVersions.state } } : {}),
     // Purely local — the Authority Server never learns this. UI reads it to
     // show a gateway-wide banner ("real systems are blocked").
     simulation: isSimulationMode(),

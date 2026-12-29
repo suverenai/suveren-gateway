@@ -19,6 +19,7 @@
 import { readRefusal } from '@hap/core/refusal';
 import { closedByPersonText } from '../lib/outcome-outbox';
 import type { SharedState } from '../lib/shared-state';
+import { AS_VERSIONS_WAIT_MS } from '../lib/shared-state';
 import { lockedNoticeNow } from '../lib/locked-notice-now';
 import { endedFromRefusal, mandateEndedProposalText } from '../lib/guidance';
 import type { IntegrationManager } from '../lib/integration-manager';
@@ -146,6 +147,13 @@ export async function executeCommitted(
   if (!integrationManager) {
     return { text: `Proposal ${proposal.id} committed but integration manager unavailable for execution.`, isError: true };
   }
+
+  // B1 (review finding 3): an approved proposal is run like any gated call — not while the Authority Server's protocol versions
+  // are unconfirmed. Before the ticket request (which marks the proposal executed at the server): nothing is asked, nothing runs,
+  // the proposal stays committed and the poll picks it up again once the versions are confirmed.
+  if (state.asVersionRefusal && state.asVersions) await state.asVersions.ensure(AS_VERSIONS_WAIT_MS);
+  const versionRefusal = state.asVersionRefusal;
+  if (versionRefusal) return { text: `Proposal ${proposal.id} is approved but has not run: ${versionRefusal}`, skipped: true };
 
   // Parse namespaced tool name: "<integrationId>__<toolName>"
   const sep = proposal.tool.indexOf('__');

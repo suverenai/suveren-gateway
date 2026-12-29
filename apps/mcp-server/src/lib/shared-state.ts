@@ -24,6 +24,16 @@ import { ChangeLedger } from './change-notice';
 import { MCPGatekeeper } from './gatekeeper';
 import { ReportStore } from './report/report-store';
 import { SUPPORTED_VERSIONS } from '@hap/core';
+import { AsVersionsCheck, COMPAT_NOT_SERVED } from '@hap/core/as-versions';
+
+/** B1 — how long a gated call (or an approved proposal's run) waits for the Authority Server's version answer when none is in yet. */
+export const AS_VERSIONS_WAIT_MS = 5_000;
+
+/** B1 — what a gated call is told while the Authority Server's versions are not confirmed (before the first answer, or no answer). */
+export const AS_VERSIONS_UNCONFIRMED =
+  // DRAFT (B1)
+  'This gateway has not yet been able to confirm that its Authority Server speaks a protocol version this gateway speaks, ' +
+  'so no action under a mandate can run yet. The gateway keeps checking by itself. Tell the person, and try again in a minute. No ticket was requested.';
 
 export interface EnrichedAuthorization extends CachedAuthorization {
   gateContent: GateContent | null;
@@ -63,22 +73,15 @@ export class SharedState {
   readonly gatekeeper: MCPGatekeeper;
 
   /**
-   * V7 — set by {@link checkAsCompat} (called once at process start, and
-   * again whenever the AS URL this process pairs with changes — which, in
-   * practice, only happens across a restart; see bin/http.ts's
-   * `repairIfAsUrlChanged`). Non-null means the AS this gateway is paired
-   * with shares no version with SUPPORTED_VERSIONS among its
-   * `supportedVersions` — every gated tool call MUST refuse with this
-   * message rather than reach the AS at all (checked in tool-proxy.ts,
-   * before anything else). `null` until the first check completes, which
-   * reads the SAME as "compatible" — fail-closed behaviour starts only
-   * once a check has actually run and failed, not merely "has not run
-   * yet" (the compat endpoint is best-effort: an AS that is briefly
-   * unreachable at boot must not permanently brick the gateway).
+   * V7 + B1 — does the paired Authority Server speak a protocol version this gateway speaks? Read from GET /api/as/compat by
+   * {@link startAsVersionsCheck} (once at process start, bin/http.ts), retried while there is no answer
+   * (`@hap/core/as-versions`). Only `compatible` lets a gated call through: before the first answer (`checking`) and while the
+   * server does not answer (`unreachable`) every gated tool call refuses, exactly like an incompatible server does — "not
+   * checked yet" is not "compatible" (gate G5: fail closed when unsure).
    */
-  asVersionRefusal: string | null = null;
+  readonly asVersions: AsVersionsCheck;
   /** v0.8: whether the paired Authority Server lists 0.8 among its supportedVersions —
-   * read once at start-up ({@link checkAsCompat}); false until known. Where the wire
+   * read at start-up ({@link checkAsCompat}); false until known. Where the wire
    * shape differs between a 0.7 and a 0.8 AS (today: nothing), this is the switch. */
   asSpeaks08 = false;
   /** v0.8: the paired AS's supportedVersions as read at start-up; null until
@@ -87,6 +90,38 @@ export class SharedState {
    * ticket against a v0.7 mandate) and is shown as needing to be signed again
    * before any call is refused for it. */
   asSupportedVersions: string[] | null = null;
+
+  /** The refusal only when it is final for this run (an incompatible server): what the AI's start message names up front. The
+   *  passing states (no answer yet) are not put there — the start message lives for the whole session. */
+  get asIncompatibleRefusal(): string | null {
+    return this.asVersions.state === 'incompatible' ? this.asVersionRefusal : null;
+  }
+
+  /**
+   * Non-null: every gated tool call MUST refuse with this text before anything else (tool-proxy.ts). Null only once the
+   * Authority Server has answered with a version in common.
+   */
+  get asVersionRefusal(): string | null {
+    const v = this.asVersions.verdict;
+    switch (this.asVersions.state) {
+      case 'compatible': return null;
+      case 'incompatible':
+        // B1: the server is asked again every 10 minutes, so the old "then restart" is no longer needed (DRAFT wording, B1).
+        if (v && !v.compatible && v.listed) {
+          return `This Authority Server supports protocol version(s) [${v.supported.join(', ')}], none of [${SUPPORTED_VERSIONS.join(', ')}] this gateway speaks. ` +
+            'Update the gateway or the Authority Server so the two agree; the gateway checks again every 10 minutes. No gated action can run until then.'; // DRAFT (B1)
+        }
+        if (v && !v.compatible && v.answered === COMPAT_NOT_SERVED) {
+          return `This Authority Server has no /api/as/compat, so it is older than every protocol version this gateway speaks [${SUPPORTED_VERSIONS.join(', ')}]. ` +
+            'Update the Authority Server; the gateway checks again every 10 minutes. No gated action can run until then.'; // DRAFT (B1)
+        }
+        return `This Authority Server's /api/as/compat does not name a supportedVersions list (it answered ` +
+          `${JSON.stringify(v && !v.compatible ? v.answered : 'unknown')}), so it cannot be confirmed to support ` +
+          `any of protocol [${SUPPORTED_VERSIONS.join(', ')}]. Update the gateway or the Authority Server; the gateway checks again every 10 minutes. No gated action can run until then.`; // DRAFT (B1)
+      default:
+        return AS_VERSIONS_UNCONFIRMED;
+    }
+  }
 
   /**
    * @param dataDir Passed to the AttestationCache so it can enforce AS key
@@ -97,6 +132,18 @@ export class SharedState {
    */
   constructor(spUrl: string, gateStorePath?: string, dataDir?: string) {
     this.spClient = new SPClient(spUrl, undefined, dataDir);
+    this.asVersions = new AsVersionsCheck({
+      fetchCompat: () => this.spClient.getCompat(),
+      ours: SUPPORTED_VERSIONS,
+      onChange: (state, verdict) => {
+        if (verdict) {
+          this.asSupportedVersions = verdict.supported;
+          this.asSpeaks08 = verdict.supported.includes('0.8');
+        }
+        if (state === 'incompatible') console.error(`[Suveren MCP] ${this.asVersionRefusal}`);
+        else if (state === 'unreachable') console.error('[Suveren MCP] Authority Server versions not confirmed yet (no answer from /api/as/compat); retrying.');
+      },
+    });
     this.cache = new AttestationCache(this.spClient, dataDir);
     // Device keys (step 13): a mandate of a chain account is cached only with the grant of its owner's device. A gateway with the
     // switch off sets nothing, and the cache is the one of every earlier release.
@@ -124,49 +171,14 @@ export class SharedState {
     this.gatekeeper = new MCPGatekeeper(this.cache);
   }
 
-  /**
-   * V7 — call once at startup (and again if the AS URL this process pairs
-   * with changes). Fetches GET /api/as/compat and sets
-   * {@link asVersionRefusal} when the AS does not support this package's
-   * protocol version. A network failure (AS unreachable at boot) does NOT
-   * set a refusal — that is a connectivity problem every gated call
-   * already surfaces on its own merits (SPReceiptError etc.); this check
-   * exists to catch the specific, otherwise-silent-until-first-tool-call
-   * case of a genuinely incompatible AS, not to duplicate "AS is down".
-   */
+  /** B1 — start the version check at process start: one check now, retried while the server does not answer. */
+  startAsVersionsCheck(): void {
+    this.asVersions.start();
+  }
+
+  /** One version check now (tests, and a re-check); resolves when it is done, never throws. */
   async checkAsCompat(): Promise<void> {
-    let compat: { protocolVersion?: unknown; supportedVersions?: unknown };
-    try {
-      compat = await this.spClient.getCompat();
-    } catch {
-      return; // unreachable — not this check's concern; leave any prior result as-is
-    }
-    // A pre-v0.7 AS's /api/as/compat has no `supportedVersions` field at
-    // all (its own response shape predates this check) — read defensively
-    // rather than crashing (`undefined.includes` on a floating,
-    // fire-and-forget promise is an UNHANDLED REJECTION, which modern Node
-    // treats as fatal: this previously took the whole process down against
-    // a real pre-migration AS, every other in-flight request included).
-    // Missing/malformed is exactly as incompatible as a list that doesn't
-    // name our version — both get the same clear refusal.
-    const supported = Array.isArray(compat.supportedVersions) ? compat.supportedVersions : [];
-    // v0.8 (protocol.md → Version negotiation, rule 1): the two sides need ONE
-    // version in common, not this package's newest. A gateway that verifies
-    // 0.8 and 0.7 keeps working against today's 0.7 AS and against a 0.8 AS.
-    const common = SUPPORTED_VERSIONS.filter((v) => supported.includes(v));
-    this.asSpeaks08 = supported.includes('0.8');
-    this.asSupportedVersions = supported.filter((v): v is string => typeof v === 'string');
-    if (common.length === 0) {
-      this.asVersionRefusal = supported.length > 0
-        ? `This Authority Server supports protocol version(s) [${supported.join(', ')}], none of [${SUPPORTED_VERSIONS.join(', ')}] this gateway speaks. ` +
-          'Update the gateway or the Authority Server so the two agree, then restart. No gated action can run until then.'
-        : `This Authority Server's /api/as/compat does not name a supportedVersions list (it answered ` +
-          `${JSON.stringify(compat.protocolVersion ?? 'unknown')}), so it cannot be confirmed to support ` +
-          `any of protocol [${SUPPORTED_VERSIONS.join(', ')}]. Update the gateway or the Authority Server, then restart. No gated action can run until then.`;
-      console.error(`[Suveren MCP] ${this.asVersionRefusal}`);
-    } else {
-      this.asVersionRefusal = null;
-    }
+    await this.asVersions.check();
   }
 
   /**

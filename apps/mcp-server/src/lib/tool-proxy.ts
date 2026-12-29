@@ -12,6 +12,7 @@
 import type { IntegrationManager, DiscoveredTool } from './integration-manager';
 import { CONNECTOR_CALL_FAILED } from './integration-manager';
 import type { SharedState, EnrichedAuthorization } from './shared-state';
+import { AS_VERSIONS_WAIT_MS } from './shared-state';
 import { lockedNoticeNow } from './locked-notice-now';
 import type { DenialReason, DenialKind } from './denial-log';
 import { SPReceiptError, SPProposalError, asRetryLaterMessage } from './sp-client';
@@ -1102,14 +1103,16 @@ function createGatedToolHandlerInner(
           isError: true,
         };
       }
-      // V7: fail closed when the AS this gateway is paired with does not
-      // support this package's protocol version
-      // (shared-state.ts#checkAsCompat). Checked on every call (not once at
-      // handler-construction time — the startup check runs concurrently
-      // with tool discovery and may still be in flight when handlers are
-      // first built). Only reached for tools that are actually gateable —
-      // a disabled/undescribed tool refuses on its own, above, without
-      // touching `state` at all.
+      // V7 + B1: fail closed unless the AS this gateway is paired with has
+      // answered with a protocol version this package speaks
+      // (shared-state.ts#asVersionRefusal): before the first answer and while
+      // it does not answer, too. Checked on every call (not once at
+      // handler-construction time). A call while no answer is in yet first
+      // waits for one check (bounded), so a call right after the start is not
+      // refused for a race. Only reached for tools that are actually
+      // gateable — a disabled/undescribed tool refuses on its own, above,
+      // without touching `state` at all.
+      if (state.asVersionRefusal && state.asVersions) await state.asVersions.ensure(AS_VERSIONS_WAIT_MS);
       if (state.asVersionRefusal) {
         return { content: [{ type: 'text', text: `Refused: ${state.asVersionRefusal}` }], isError: true };
       }

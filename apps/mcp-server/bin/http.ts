@@ -166,13 +166,10 @@ const reportSources: ReportSources = {
   writeMcpPairedAsUrl(dataDir, spUrl);
 })();
 
-// V7 — check the Authority Server's protocol compat once at startup (GET
-// /api/as/compat, unauthenticated). Fire-and-forget at module scope: this
-// file is a flat top-level script (no async main), and gated tool calls
-// already read `state.asVersionRefusal` lazily, so nothing here needs to
-// block the server from starting — it only needs to have RUN before the
-// first gated call could plausibly arrive, which this easily beats.
-if (asConfigured) void state.checkAsCompat();
+// V7 + B1 — check the Authority Server's protocol versions at start (GET /api/as/compat, unauthenticated), retried while it
+// does not answer. Until it answered with a version in common, every gated call refuses (state.asVersionRefusal, read on every
+// call in tool-proxy.ts). Not configured: no check, and every tool already says so (locked-notice.ts).
+if (asConfigured) state.startAsVersionsCheck();
 
 const spApiKey = process.env.SUVEREN_AS_API_KEY ?? '';
 if (spApiKey) {
@@ -1078,6 +1075,8 @@ app.get('/health', async (req: Request, res: Response) => {
     transports: ['sse', 'streamable-http'],
     sp: spUrlSet ?? null,
     asConfigured,
+    // B1: whether the Authority Server's protocol versions are confirmed (checking | compatible | incompatible | unreachable).
+    ...(asConfigured ? { asVersions: { state: state.asVersions.state } } : {}),
     profilesLoaded,
     activeSessions: activeSessions.size,
     storedGates: state.gateStore.getAll().length,
@@ -1546,7 +1545,7 @@ app.get('/internal/brief', internalOnly, (_req: Request, res: Response) => {
       authorizations: enriched,
       executionLog: state.executionLog,
       integrationManager,
-      asVersionRefusal: state.asVersionRefusal,
+      asVersionRefusal: state.asIncompatibleRefusal,
     });
     res.json({ brief });
   } catch (err) {
