@@ -42,7 +42,9 @@ export function heldReason(code: string): HeldReason {
   if (code === 'profile_hash_mismatch') return 'rules_changed';
   if (code === 'mandate_revoked') return 'ended';
   if (code === 'mandate_body_mismatch' || code === 'grant_mismatch' || code === 'grant_invalid' || code === 'grant_other_authorization'
-    || code === 'grant_other_team' || code === 'mandate_body_refused' || code === 'grant_version_refused') return 'alarm';
+    || code === 'grant_other_team' || code === 'mandate_body_refused' || code === 'grant_version_refused'
+    // the server sent limits or a mandate that are not what was signed (recheck R4 F1)
+    || code === 'bounds_mismatch' || code === 'mandate_signature_invalid') return 'alarm';
   return 'unknown';
 }
 
