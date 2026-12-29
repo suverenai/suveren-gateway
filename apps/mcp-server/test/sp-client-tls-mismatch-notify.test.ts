@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SPClient } from '../src/lib/sp-client';
 import { writePairing } from '../src/lib/as-pairing';
+import { asCpPeer } from './helpers/internal-peer';
 
 function jsonResponse(status: number, body: unknown): Response {
   return { ok: status >= 200 && status < 300, status, json: async () => body } as unknown as Response;
@@ -39,7 +40,7 @@ beforeEach(() => {
     }
     throw new Error(`unexpected global fetch to ${url} — the AS call should go through undici, not here`);
   });
-  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('fetch', asCpPeer(fetchMock));
   process.env.SUVEREN_INTERNAL_SECRET = 'test-secret';
 });
 

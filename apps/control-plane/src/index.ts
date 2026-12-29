@@ -130,6 +130,7 @@ import { applyPendingReset } from './lib/reset-data';
 import { firstStartFragment, touchUnlockFragment, NOTIFY_OPENER_TTL_MS } from './lib/first-start-claim';
 import { handoffUrl } from '../../../bundle/lib/handoff.mjs';
 import { loadInternalSecret, internalSecret as internalSecretValue } from './lib/internal-secret';
+import { internalAuth, peerChallengeHandler, sealedBodyParser, PEER_CHALLENGE_PATH } from './lib/internal-auth';
 import { formatPinFingerprint, buildPinnedHttpsAgent, isPinCheckError, type AsFetchPinning } from './lib/as-tls-pin';
 import { asAuthHeaders } from './lib/as-credential';
 import { checkDataDir } from '../../../bundle/lib/data-format.mjs';
@@ -291,6 +292,11 @@ app.use(refuseGrantsUntilAsVersionsConfirmed({ check: asVersions }));
 // express.json() consumes the request body stream, which prevents
 // http-proxy-middleware from forwarding POST/PUT bodies to the SP.
 const jsonParser = express.json();
+
+// Every /internal call between the two halves is signed, its body sealed and its answer signed under the shared secret;
+// a program that took the other half's port learns nothing it can use (lib/internal-auth.ts, re-check R1 F1).
+app.use('/internal', sealedBodyParser, internalAuth(() => internalSecret, 'cp'));
+app.post(PEER_CHALLENGE_PATH, peerChallengeHandler(() => internalSecret));
 
 // ─── Rate limiting for login ─────────────────────────────────────────────
 

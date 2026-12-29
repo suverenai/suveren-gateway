@@ -16,6 +16,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { SPClient, SPReceiptError } from '../src/lib/sp-client';
+import { asCpPeer } from './helpers/internal-peer';
 
 const BASE = 'http://sp.test';
 
@@ -35,7 +36,7 @@ beforeEach(() => {
     }
     throw new Error(`unexpected fetch to ${url} — configure a response first`);
   });
-  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('fetch', asCpPeer(fetchMock));
   process.env.SUVEREN_INTERNAL_SECRET = 'test-secret';
 });
 
