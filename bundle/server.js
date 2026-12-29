@@ -22,6 +22,7 @@ import { applyPendingReset } from './lib/reset-pending.mjs';
 import { resolveInstallSettings } from './lib/install-settings.mjs';
 import { childEnv } from './lib/child-env.mjs';
 import { tightenLogFile } from './lib/log-file.mjs';
+import { childNodeFlags } from './lib/child-node-flags.mjs';
 import { checkDataDir, isDataFileFormatError } from './lib/data-format.mjs';
 import { secureDataDir, DataDirRefused } from './lib/data-dir-secure.mjs';
 
@@ -247,7 +248,7 @@ if (caReexecNeeded) {
 
   const child = spawn(
     process.execPath,
-    [THIS_FILE, ...process.argv.slice(2)],
+    [...childNodeFlags(), THIS_FILE, ...process.argv.slice(2)],
     { env: childEnv(process.env, { ...POLICY_REMOVED_ENV, NODE_EXTRA_CA_CERTS: effectiveCaFile, SUVEREN_CA_REEXEC_DONE: '1' }), stdio: 'inherit', windowsHide: true },
   );
   child.on('exit', (code, signal) => {
@@ -383,7 +384,8 @@ const INTERNAL_SECRET = process.env.SUVEREN_INTERNAL_SECRET || randomHex(32);
 function spawnWithSecret(script) {
   const child = spawn(
     process.execPath,
-    [script],
+    // No debugger on SIGUSR1: the control plane holds the unlocked vault, the MCP server every connector login.
+    [...childNodeFlags(), script],
     // windowsHide: on Windows 11 ARM (x64 emulation) these children otherwise got
     // their own visible console windows even under a hidden parent — seen in CI
     // and in a real ARM VM. No effect on macOS/Linux; output still goes to stdio.
