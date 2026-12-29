@@ -218,7 +218,9 @@ export function createProposalStatusRouter(
         return;
       }
       if (entry.state === 'intent') {
-        const intent: ProposalOutcome = { state: 'intent', at: entry.startedAt };
+        // Started, and the process that started it is gone (a crash, a power cut): it never wrote how it ended, and no
+        // one ever will. Said as such (re-check R2 F2), never as "executed" or as running.
+        const intent: ProposalOutcome = { state: 'intent', at: entry.startedAt, ...(processGone(entry.pid) ? { unknown: true as const } : {}) };
         res.json(intent);
         return;
       }
@@ -231,6 +233,8 @@ export function createProposalStatusRouter(
         state: 'failed',
         at: entry.finishedAt ?? entry.startedAt,
         ...(entry.outcome ? { outcome: entry.outcome } : {}),
+        // not run because the gateway stopped between the ticket and the run (commitments.ts STOPPED_BEFORE_RUN)
+        ...(entry.outcome === 'not_run' && entry.detail === 'stopped-before-run' ? { cause: 'stopped' as const } : {}),
         // the gateway's own refusal to run an approved action is told by the page in its own words; its internal sentence stays here
         ...(entry.detail && entry.outcome !== 'not_run' ? { detail: entry.detail } : {}),
       };
@@ -291,4 +295,13 @@ export function createProposalStatusRouter(
   });
 
   return router;
+}
+
+/**
+ * True when no process with this id runs (ESRCH). Another user's process (EPERM) counts as running. A reused id can
+ * make a gone process look alive; then the row reads as started, as before.
+ */
+export function processGone(pid: number | undefined): boolean {
+  if (!pid || !Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return false; } catch (err) { return (err as NodeJS.ErrnoException).code === 'ESRCH'; }
 }

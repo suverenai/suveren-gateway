@@ -249,7 +249,10 @@ export async function executeCommitted(
       return localOutcomeOfExecuted(proposal, state) ?? { text: `Proposal ${proposal.id} has already been executed by another request.` };
     }
     // Too long ago to run now without the person: an action approved long before should not happen silently later.
-    if (!resumable(state, proposal.id)) return { text: stoppedBeforeRunningText(proposal.id), isError: true };
+    if (!resumable(state, proposal.id)) {
+      state.executionJournal?.closeNotRun?.(proposal.id, STOPPED_BEFORE_RUN);
+      return { text: stoppedBeforeRunningText(proposal.id), isError: true };
+    }
     // The connector is not running yet (right after a restart): asking for the ticket now would spend it on a call that
     // cannot reach the connector. Nothing is asked and nothing is written; the next tick or check tries again.
     if (!discovered) {
@@ -488,6 +491,9 @@ export async function executeCommitted(
       if (code === 'PROPOSAL_ALREADY_EXECUTED') {
         // This gateway asked for the ticket and never started (row 33), and the Authority Server will not give it back.
         if (interruptedBeforeStart(state, proposal.id)) {
+          // The Authority Server will not give the ticket back: final. Closed as not run, and the copy is not needed.
+          state.approvedArgs?.delete(proposal.id);
+          state.executionJournal?.closeNotRun?.(proposal.id, STOPPED_BEFORE_RUN);
           return { text: stoppedBeforeRunningText(proposal.id), isError: true };
         }
         const local = localOutcomeOfExecuted(proposal, state);
@@ -977,14 +983,18 @@ export async function recoverInterruptedProposals(
   if (!journal?.getAll) return;
   const ids = new Set<string>();
   for (const row of journal.getAll()) {
-    if (row.state === 'requested' && row.proposalId && !memo.done.has(row.proposalId)) ids.add(row.proposalId);
+    if (row.state === 'requested' && row.proposalId) ids.add(row.proposalId);
   }
   for (const id of ids) {
+    // Too old to run by itself: closed as not run (re-check R2 F2), so every later check and the Tickets page say
+    // nothing ran, instead of the action's label alone. Also for a proposal given up on earlier in this process.
     if (!resumable(state, id)) {
       memo.done.add(id);
-      log(`[Suveren MCP] Proposal ${id}: its ticket was asked for too long ago to run it now; a check by id says it did not run.`);
+      journal.closeNotRun?.(id, STOPPED_BEFORE_RUN);
+      log(`[Suveren MCP] Proposal ${id}: its ticket was asked for too long ago to run it now; closed as not run.`);
       continue;
     }
+    if (memo.done.has(id)) continue;
     const tried = memo.tries.get(id);
     if (tried && now() - tried.at < RESUME_TRY_EVERY_MS) continue;
     let proposal: SPProposal | null;

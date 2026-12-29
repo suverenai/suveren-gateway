@@ -290,6 +290,8 @@ describe('the crash window: the gateway dies after the ticket was issued and bef
     expect(gw.callTool).not.toHaveBeenCalled();
     expect(as.ticketRequests).toBe(1);
     expect(textOf(r)).toMatch(/stopped before running it — nothing ran/);
+    // closed as not run (re-check R2 F2): the Tickets page reads "not run", not the action's label alone
+    expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)).toMatchObject({ state: 'failed', outcome: 'not_run', detail: 'stopped-before-run' });
   }, 60_000);
 
   it('the Authority Server will not replay (a different request): nothing runs, and the answer says the ticket was issued and nothing ran', async () => {
@@ -302,6 +304,8 @@ describe('the crash window: the gateway dies after the ticket was issued and bef
     expect(r.isError).toBe(true);
     expect(textOf(r)).toMatch(/nothing ran/);
     expect(textOf(r)).not.toMatch(/already been executed|EXECUTED/);
+    // final: closed as not run
+    expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)).toMatchObject({ state: 'failed', outcome: 'not_run' });
   }, 60_000);
 });
 

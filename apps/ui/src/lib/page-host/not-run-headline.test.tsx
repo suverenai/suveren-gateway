@@ -58,6 +58,30 @@ describe('the headline of a ticket that did not run', () => {
     expect(headline()).toBe('Sales · create — not run');
   });
 
+  it('re-check R2 F2: approved, the gateway stopped before running it: "— not run", and the box names the stop, not the team list', async () => {
+    sp.outcome = { state: 'failed', outcome: 'not_run', cause: 'stopped' } satisfies OutcomeResponse;
+    render(<ReceiptCard receipt={receipt()} manifests={[MANIFEST]} spUrl="" formatDate={() => ''} onOpenComplete={() => undefined} />);
+    await screen.findByTestId('not-run-mark');
+    expect(headline()).toBe('Quote drafted — not run');
+    expect(document.body.textContent).toMatch(/stopped before it ran this/);
+    expect(document.body.textContent).not.toMatch(/member list/);
+  });
+
+  it('re-check R2 F2: started, and the process that ran it is gone: "— outcome unknown", never a plain "Quote drafted"', async () => {
+    sp.outcome = { state: 'intent', at: 1, unknown: true } satisfies OutcomeResponse;
+    render(<ReceiptCard receipt={receipt()} manifests={[MANIFEST]} spUrl="" formatDate={() => ''} onOpenComplete={() => undefined} />);
+    await screen.findByTestId('outcome-unknown-mark');
+    expect(headline()).toBe('Quote drafted — outcome unknown');
+    expect(document.body.textContent).toMatch(/does not know whether it was done/);
+  });
+
+  it('started and still running (no `unknown`): the headline as it was', async () => {
+    sp.outcome = { state: 'intent', at: 1 } satisfies OutcomeResponse;
+    render(<ReceiptCard receipt={receipt()} manifests={[MANIFEST]} spUrl="" formatDate={() => ''} onOpenComplete={() => undefined} />);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(headline()).toBe('Quote drafted');
+  });
+
   it('a ticket that ran, or failed otherwise: the headline as it was', async () => {
     for (const o of [{ state: 'done', at: 1 }, { state: 'failed', outcome: 'refused' }]) {
       sp.outcome = o;

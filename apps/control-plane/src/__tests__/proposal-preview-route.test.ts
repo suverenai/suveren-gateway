@@ -305,6 +305,37 @@ describe('GET /proposal-status/:id/outcome', () => {
     }
   });
 
+  it('re-check R2 F2: "intent" whose process is gone says the outcome is unknown; one still running does not', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'outcome-route-'));
+    // a pid that is not running: a child that has exited
+    const { spawnSync } = await import('node:child_process');
+    const gone = spawnSync(process.execPath, ['-e', '0']).pid!;
+    writeJournal(dir, [
+      { ticketId: 't1', proposalId: 'prop-gone', tool: 'x__y', argsHash: 'h', state: 'intent', startedAt: 111, pid: gone },
+      { ticketId: 't2', proposalId: 'prop-live', tool: 'x__y', argsHash: 'h', state: 'intent', startedAt: 112, pid: process.pid },
+    ]);
+    try {
+      await withServer(dir, null, async (base) => {
+        expect(await (await fetch(`${base}/prop-gone/outcome`)).json()).toEqual({ state: 'intent', at: 111, unknown: true });
+        expect(await (await fetch(`${base}/prop-live/outcome`)).json()).toEqual({ state: 'intent', at: 112 });
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('re-check R2 F2: a row closed as not run because the gateway stopped names that cause, never its detail', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'outcome-route-'));
+    writeJournal(dir, [{ ticketId: '', requestKey: 'prop-1', proposalId: 'prop-1', tool: 'x__y', argsHash: 'h', state: 'failed', outcome: 'not_run', detail: 'stopped-before-run', startedAt: 111, finishedAt: 222, pid: 1 }]);
+    try {
+      await withServer(dir, null, async (base) => {
+        expect(await (await fetch(`${base}/prop-1/outcome`)).json()).toEqual({ state: 'failed', outcome: 'not_run', cause: 'stopped', at: 222 });
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('"done" for a finished, successful row', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'outcome-route-'));
     writeJournal(dir, [{ ticketId: 't1', proposalId: 'prop-1', tool: 'x__y', argsHash: 'h', state: 'done', startedAt: 111, finishedAt: 222, pid: 1 }]);
