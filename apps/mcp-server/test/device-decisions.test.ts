@@ -17,6 +17,7 @@ import { resetTeamListBackoff } from '../src/lib/device-decisions';
 import express from 'express';
 import { createServer, type Server, type IncomingMessage } from 'node:http';
 import { randomBytes, randomUUID, generateKeyPairSync, sign as cryptoSign, type KeyObject } from 'node:crypto';
+import { ApprovedArgsStore } from '../src/lib/approved-args-store';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -343,6 +344,8 @@ async function world(o: {
     },
     executionLog: { record: vi.fn() },
     executionJournal: new ExecutionJournal(dir),
+    // the sealed copy of the approved arguments, unlocked as on a signed-in gateway (approved-args-store.ts)
+    approvedArgs: (() => { const a = new ApprovedArgsStore(dir); a.setVaultKey(randomBytes(32)); return a; })(),
     archiveReceipt: vi.fn().mockResolvedValue(undefined),
   } as unknown as SharedState;
 
