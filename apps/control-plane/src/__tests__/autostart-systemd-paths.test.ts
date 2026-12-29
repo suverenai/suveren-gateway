@@ -53,9 +53,14 @@ describe('systemd unit: paths are quoted and escaped for systemd', () => {
   });
 
   it('a Node path with a quote, an apostrophe or a backslash is refused with the reason (systemd will not start it)', () => {
-    for (const bad of ['/opt/q"q/node', "/opt/it's/node", '/opt/b\\b/node']) {
+    for (const bad of ['/opt/q"q/node', "/opt/it's/node", '/opt/b\\b/node', '/opt/t\tb/node', '/opt/d\x7fl/node']) {
       expect(() => buildSystemdUnit({ nodePath: bad, serverEntry: '/s', logFile: '/l', dataDir: '', path: '' })).toThrow(/cannot start a program whose path contains/);
     }
+  });
+
+  it('a log path ending in a space or a backslash is refused (systemd strips the one and continues the line on the other)', () => {
+    expect(() => systemdPathValue('/home/a/log ')).toThrow(/cannot end/);
+    expect(() => systemdPathValue('/home/a/log\\')).toThrow(/cannot end/);
   });
 
   it('a path with a line break is refused, never written into the unit', () => {
@@ -66,6 +71,16 @@ describe('systemd unit: paths are quoted and escaped for systemd', () => {
 
 const analyze = process.platform === 'linux' ? spawnSync('systemd-analyze', ['--version'], { encoding: 'utf8' }) : null;
 const haveAnalyze = !!analyze && analyze.status === 0;
+// On a Linux CI runner the real-systemd check must run: a runner image without systemd-analyze is a red, not a skip.
+if (process.platform === 'linux' && process.env.CI && !haveAnalyze) {
+  describe('systemd unit: systemd-analyze verify', () => { it('systemd-analyze exists on the Linux CI runner', () => { expect(haveAnalyze).toBe(true); }); });
+}
+
+/** Errors in units the runner image pulls in (default.target …) are not this unit's: --recursive-errors=no (systemd ≥ 250). */
+function recursiveErrorsNo(): string[] {
+  const v = Number(/systemd (\d+)/.exec(analyze?.stdout ?? '')?.[1] ?? 0);
+  return v >= 250 ? ['--recursive-errors=no'] : [];
+}
 
 describe.skipIf(!haveAnalyze)('systemd unit: systemd-analyze verify reads it with the real paths', () => {
   const roots: string[] = [];
@@ -84,7 +99,7 @@ describe.skipIf(!haveAnalyze)('systemd unit: systemd-analyze verify reads it wit
       dataDir: join(odd, 'data'), path: '/usr/bin:/bin',
     }));
     chmodSync(unitFile, 0o644);
-    const res = spawnSync('systemd-analyze', ['verify', unitFile], { encoding: 'utf8', timeout: 60_000 });
+    const res = spawnSync('systemd-analyze', ['verify', ...recursiveErrorsNo(), unitFile], { encoding: 'utf8', timeout: 60_000 });
     const out = `${res.stdout}${res.stderr}`;
     // Lines about this unit only: verify also reports on units it pulls in (default.target on a runner).
     const ours = out.split('\n').filter((l) => l.includes('suveren-gateway.service'));

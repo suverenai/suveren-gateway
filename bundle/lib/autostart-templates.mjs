@@ -106,9 +106,14 @@ function noLineBreak(value) {
   return v;
 }
 
-/** A value systemd reads unquoted to the end of the line (StandardOutput=append:…): specifiers doubled. */
+/**
+ * A value systemd reads unquoted to the end of the line (StandardOutput=append:…): specifiers doubled. A value ending in
+ * whitespace (systemd strips it) or a backslash (read as a line continuation) cannot be said there, so it is refused.
+ */
 export function systemdPathValue(value) {
-  return noLineBreak(value).replace(/%/g, '%%');
+  const v = noLineBreak(value);
+  if (/[\s\\]$/.test(v)) throw new Error(`A path for the login service cannot end in a space or a backslash: ${JSON.stringify(v)}`);
+  return v.replace(/%/g, '%%');
 }
 
 /**
@@ -148,7 +153,7 @@ export function buildSystemdUnit({ nodePath, serverEntry, logFile, dataDir, path
   // systemd refuses an executable path with a quote, an apostrophe or a backslash ("Executable name contains special
   // characters", systemd 252, run for real): say so instead of writing a unit that never starts. In arguments,
   // Environment= and the log path they are fine.
-  if (/["'\\]/.test(String(nodePath))) {
+  if (/["'\\\x00-\x1f\x7f]/.test(String(nodePath))) {
     throw new Error(`Autostart cannot be set up: systemd cannot start a program whose path contains ", ' or \\ (${nodePath}). Install Node in a folder without these characters, then run \`suveren-gateway service install\` again.`);
   }
   // Same problem as launchd: a systemd user unit does not inherit the shell's
