@@ -955,7 +955,7 @@ async function requestGranted(ctx: StoredContext, issued: Issued, deps: Ceremony
   // It stops here first, then it is revoked (the same retirement as a give without device keys; a failed revoke is told and retried).
   if (req.replaces && issued.retiresReplaced) {
     const retired = await retireReplaced(req.replaces, authorizationId, deps);
-    return { authorizationId, plan, ...(retired.revokeError ? { revokeError: retired.revokeError } : {}) };
+    return { authorizationId, plan, ...retired };
   }
   // The Authority Server ended the authorization this one replaces in the same moment the new version was issued.
   if (req.replaces) void deps.resyncGates?.().catch(() => {});

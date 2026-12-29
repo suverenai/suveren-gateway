@@ -537,6 +537,12 @@ export class MandateGrants {
     }
   }
 
+  /** Did this person create the authorization, in this workspace, as the Authority Server records it? Any doubt: no. */
+  private async ownInWorkspace(authorizationId: string, i: IssueInput, s: Session): Promise<boolean> {
+    const r = await this.call('GET', `/api/authorizations/${encodeURIComponent(authorizationId)}`, s.credential).catch(() => null);
+    return !!r && r.status === 200 && isObj(r.body) && r.body.created_by === i.ownUserId && r.body.group_id === i.groupId;
+  }
+
   /**
    * Steps 1 to 3 of a give: who the mandate is for, the mandate it continues, the team's part, the members of the grant. Reads only.
    * `dry`: an approver outside the team's verified list is not a refusal here (the caller lists it).
@@ -556,20 +562,23 @@ export class MandateGrants {
     let intentDisclosureHash = i.intentDisclosureHash;
     let subjectsDisclosed = i.subjectsDisclosed;
     // Give again of the person's own mandate from before this chain (On hold, "given without your touch"): there is no grant to continue,
-    // so it is a NEW mandate (version 1, its own mandate id) that names the old one in `replaces`. The Authority Server checks that the
-    // old one is this person's, in the same workspace and area; the ceremony ends the old one once the new one is delivered.
+    // so it is a NEW mandate (version 1, its own mandate id) that names the old one in `replaces`. Only for a mandate the Authority Server
+    // says this person created in this workspace (asked here, before the touch; the AS checks it again when it issues). The ceremony ends
+    // the old one once the new one is delivered.
     let retiresReplaced = false;
-    if (i.replaces && !i.renewal) {
+    let held: Awaited<ReturnType<MandateGrants['held']>> | null = null;
+    if (i.replaces || i.renewal) {
       try {
-        await this.held(i.replaces, s);
+        held = await this.held(i.replaces ?? i.authorizationId, s);
       } catch (e) {
-        if (!(e instanceof GrantRefusal && e.code === 'mandate_unknown' && e.extra.beforeChain === true)) throw e;
+        if (!(i.replaces && !i.renewal && e instanceof GrantRefusal && e.code === 'mandate_unknown' && e.extra.beforeChain === true)) throw e;
+        if (!(await this.ownInWorkspace(i.replaces, i, s))) throw new GrantRefusal('mandate_unknown', e.message);
         retiresReplaced = true;
         replaces = i.replaces;
       }
     }
-    if ((i.replaces || i.renewal) && !retiresReplaced) {
-      const prev = await this.held(i.replaces ?? i.authorizationId, s);
+    if (held) {
+      const prev = held;
       const was = prev.grant as Record<string, unknown>;
       prevGrant = was;
       // The mandate the AS named must be the one the owner granted for THIS authorization.
