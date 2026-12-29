@@ -23,6 +23,7 @@ import { resolveInstallSettings } from './lib/install-settings.mjs';
 import { childEnv } from './lib/child-env.mjs';
 import { tightenLogFile } from './lib/log-file.mjs';
 import { checkDataDir, isDataFileFormatError } from './lib/data-format.mjs';
+import { secureDataDir, DataDirRefused } from './lib/data-dir-secure.mjs';
 
 // Docker and the login service start this file directly, not through the CLI,
 // so it checks the Node version too (see lib/node-version.mjs).
@@ -140,6 +141,16 @@ if (IT_POLICY_SET) {
   if (ignored.length > 0) {
     console.error(`[suveren-gateway] IT has set a policy on this computer, so ${ignored.join(', ')} ${ignored.length === 1 ? 'is' : 'are'} ignored: connectors, profiles and guides come only from this install.`);
   }
+}
+// The data folder is the person's alone (lib/data-dir-secure.mjs, A7-2/A7-6): owner-only, never another user's or one
+// others can write to. This is the login-service path too, which never runs the CLI's check.
+try {
+  const changed = secureDataDir(DATA_DIR);
+  if (changed) console.error(`[suveren-gateway] ${changed}`);
+} catch (err) {
+  if (!(err instanceof DataDirRefused)) throw err;
+  console.error(`[suveren-gateway] ${err.message}`);
+  process.exit(1);
 }
 // A reset the person confirmed on the page waits as a marker: the data is moved aside now, before anything opens a file.
 applyPendingReset(DATA_DIR);

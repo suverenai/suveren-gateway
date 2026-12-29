@@ -12,6 +12,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createConnection } from 'node:net';
+import { secureDataDir, DataDirRefused } from '../lib/data-dir-secure.mjs';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, unlinkSync, statSync, renameSync } from 'node:fs';
 import { homedir, platform, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -394,7 +395,15 @@ async function start(args) {
   }
 
   if (detach) {
-    const out = openLogForAppend(DATA_DIR); // owner-only (0600)
+    let out;
+    try {
+      out = openLogForAppend(DATA_DIR); // owner-only (0600), never through a link
+    } catch (err) {
+      console.error(err?.code === 'ELOOP'
+        ? `${LOG_FILE} is a link. The gateway writes its log only to a file of its own there: remove the link and start again.`
+        : `Cannot open the log ${LOG_FILE}: ${err?.message ?? err}`);
+      process.exit(1);
+    }
     const child = spawn(process.execPath, [SERVER_ENTRY], {
       detached: true,
       stdio: ['ignore', out, out],
@@ -1673,8 +1682,16 @@ enable lingering once:  loginctl enable-linger $USER
 
 // ─── Helpers ────────────────────────────────────────────────────────────
 
+/** The data folder exists and is the person's alone (lib/data-dir-secure.mjs, A7-2/A7-6); refused: stop here. */
 function ensureDataDir() {
-  if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
+  try {
+    const changed = secureDataDir(DATA_DIR);
+    if (changed) console.log(changed);
+  } catch (err) {
+    if (!(err instanceof DataDirRefused)) throw err;
+    console.error(err.message);
+    process.exit(1);
+  }
 }
 
 function readPid() {
@@ -1911,6 +1928,13 @@ async function resetData(args) {
   const pid = readPid();
   if (pid && isPidAlive(pid)) {
     console.error(`The gateway is running (pid ${pid}). Stop it first: suveren-gateway stop`);
+    process.exit(1);
+  }
+  // A gateway the login service started leaves no PID file: ask the port too, as `start` does (A7-5). Moving the folder
+  // under a running gateway would leave its vault key, mandates and connectors live while this says they are gone.
+  if (await isPortListening(SUVEREN_PORT)) {
+    console.error(`A gateway is running on port ${SUVEREN_PORT}${serviceRunning() ? ' (started by the login service)' : ''}. Stop it first, then reset.`);
+    console.error(serviceRunning() ? '  Remove autostart for now:   suveren-gateway service uninstall' : '  Stop it:   suveren-gateway stop');
     process.exit(1);
   }
   if (!existsSync(DATA_DIR)) { console.log(`Nothing to reset: ${DATA_DIR} does not exist.`); return; }
