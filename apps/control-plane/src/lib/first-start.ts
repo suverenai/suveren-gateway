@@ -43,6 +43,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, writeFileSync, renameSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { UnlockLimiter } from './unlock-limiter';
 import type { Vault } from './vault';
 import { PageSessions } from './page-session';
 import { generateDeviceSigningKey, storeDeviceSigningKey, type DeviceSigningKey } from './e2e-key-manager';
@@ -114,7 +115,7 @@ export class FirstStart {
 
   /** The one-time claim code: printed to the terminal where the gateway runs, asked by the page before a start session opens. */
   private claim: string | null = null;
-  private claimMisses = 0;
+  private claimLimiter = new UnlockLimiter();
   private resumeTimer: ReturnType<typeof setTimeout> | null = null;
   /** setPassword is between its checks and its end: the resume window does not end under it. */
   private settingPassword = false;
@@ -125,7 +126,7 @@ export class FirstStart {
   }
 
   /**
-   * Make the claim code (once per start, and again after too many wrong tries) and say it on the terminal. Whatever can reach
+   * Make the claim code (once per start) and say it on the terminal. Whatever can reach
    * this port (another page, a script, an AI on this computer) cannot read a terminal it does not own, so it cannot become
    * the one who connects this gateway to an account first.
    */
@@ -134,7 +135,7 @@ export class FirstStart {
     // An operator driving a gateway with no person at the terminal (a test stack, a rehearsal copy) names the code.
     const named = process.env.SUVEREN_FIRST_START_CLAIM?.trim();
     this.claim = named ? named.toUpperCase() : randomBytes(5).toString('hex').toUpperCase().replace(/(.{5})(.{5})/, '$1-$2');
-    this.claimMisses = 0;
+    this.claimLimiter = new UnlockLimiter();
     // Openers stand for the code they were made for: a new code never inherits them (five misses, a restart).
     removeOpeners(this.d.vault.directory());
     this.writeClaimFile();
@@ -146,13 +147,21 @@ export class FirstStart {
       : 'Your gateway is ready to be set up. Run `suveren-gateway open`.');
   }
 
-  /** Does the page's code match? Wrong answers are counted; after five the code is replaced and said again. */
+  /**
+   * Does the page's code match? Wrong answers are slowed down, never answered by a new code (security review A7-7): any
+   * local program could send five wrong codes, and replacing the code threw away the person's code and every opener the
+   * CLI had made, for as long as it kept doing so. After five wrong tries the next ones are not even compared for a wait
+   * that doubles (30 s up to 15 minutes, lib/unlock-limiter.ts); a 40-bit code cannot be guessed at that pace. Openers
+   * (`suveren-gateway open`) do not go through this and keep working.
+   */
   claimMatches(provided: unknown): boolean {
     if (!this.claim) return false;
+    const attempt = this.claimLimiter.begin();
+    if (!attempt.allowed) return false;
     const a = Buffer.from(typeof provided === 'string' ? provided.trim().toUpperCase() : '');
     const b = Buffer.from(this.claim);
     const ok = a.length === b.length && timingSafeEqual(a, b);
-    if (!ok && ++this.claimMisses >= 5) this.announceClaim();
+    if (ok) this.claimLimiter.succeed();
     return ok;
   }
 
