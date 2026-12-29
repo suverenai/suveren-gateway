@@ -146,64 +146,128 @@ const MARK_LOOKALIKE_LETTERS: Record<string, string> = {
   '\u1D00': 'a', '\u0299': 'b', '\u1D05': 'd', '\u1D07': 'e', '\u0262': 'g', '\u029C': 'h', '\u026A': 'i', '\u029F': 'l',
   '\u0274': 'n', '\u1D18': 'p', '\uA731': 's', '\u1D1B': 't', '\u1D1C': 'u', '\u028F': 'y', '\u0131': 'i', '\u0261': 'g',
   '\u0269': 'i',
+  // found by the independent review of this fix
+  '\u04BB': 'h', '\u044C': 'b', '\u0251': 'a', '\u04AF': 'y', '\u0581': 'g', '\u04BD': 'e', '\u01C0': 'l', '\u0167': 't',
+  '\u13AA': 'a', '\u03B7': 'n', '|': 'l',
 };
 
-/** The most of a line read for the mark's phrase: the phrase is near the start of a line. */
+/** The most visible characters of a line read for the mark's phrase: the phrase is near the start of a line. */
 const MARK_LINE_HEAD = 512;
 
 /**
- * A copy of a line as the eye reads it, for the mark test only (the text itself is never
- * changed): compatibility forms folded (NFKC: full-width letters, ligatures), combining marks
- * dropped, look-alike letters folded to Latin, lower case, and every run of anything that is
- * not a Latin letter or a digit made one space.
+ * Characters that draw nothing. They are deleted (not made a space) before a line is read, so
+ * they can neither split a word ("S\u200Bent") nor push the phrase past MARK_LINE_HEAD:
+ * format characters (zero-width, soft hyphen, tag characters, bidi controls), the
+ * combining grapheme joiner and the letters and symbols drawn empty.
  */
-function foldForMark(line: string): string {
-  const folded = line.normalize('NFKC').normalize('NFD').replace(/\p{M}+/gu, '');
+const INVISIBLE_RE = /[\p{Cf}\u034F\u115F\u1160\u17B4\u17B5\u180E\u2800\u3164\uFFA0]/gu;
+/** A bidi control can make a reversed text display as the mark. */
+const BIDI_CONTROL_RE = /[\u202A-\u202E\u2066-\u2069]/u;
+/** Every character after which a client starts a new displayed line, not only "\n". */
+const LINE_BREAK_RE = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/g;
+
+/** A text folded for the mark test: compatibility forms (NFKC), no combining marks, look-alike letters Latin, lower case. */
+function foldChars(text: string): string {
+  const base = text.normalize('NFKC').normalize('NFD').replace(/\p{M}+/gu, '');
   let out = '';
-  for (const ch of folded) {
-    const c = (MARK_LOOKALIKE_LETTERS[ch] ?? ch).toLowerCase();
-    out += /[a-z0-9]/.test(c) ? c : ' ';
-  }
-  return out.replace(/ +/g, ' ').trim();
+  for (const c of base) out += MARK_LOOKALIKE_LETTERS[c] ?? c;
+  return out.toLowerCase();
 }
 
 /**
- * The mark's phrase on a folded line (foldForMark): after any leading non-letters (a dash of
- * any kind, box drawing, a bullet, "~~", a number, or nothing at all), "sent by" or
- * "published by" and, later on that line, "AI agent" ("A.I. agent", "AI-agent" fold to the
- * same). Keyed on the phrase, not on the dash: the review found the same forged line passing
- * with a dash outside the old dash class, with no dash, with "~~" and with a bullet.
+ * A copy of a line as the eye reads it, for the mark test only (the text itself is never
+ * changed): folded (foldChars) and every run of anything that is not a Latin letter or a digit
+ * made one space.
  */
-const MARK_PHRASE_RE = /^(?:\d+ )*(?:sent|published) by\b.*\ba ?i agent\b/;
+function foldForMark(visible: string): string {
+  return foldChars(visible).replace(/[^a-z0-9]+/g, ' ').trim();
+}
 
-/** A quoted line (an earlier mail: ">" after only blank characters) is not the AI's mark. */
-function isQuotedLine(line: string): boolean {
-  const head = line.slice(0, MARK_LINE_HEAD).normalize('NFKC');
-  for (const ch of head) {
-    if (RENDERS_BLANK_RE.test(ch)) continue;
-    return ch === '>';
+/** The mark's phrase on a folded line: "sent by" or "published by" and, later, "AI agent" ("A.I.", "AI-agent", "Al" fold the same). */
+const MARK_PHRASE_RE = /^(?:\d+ )*(?:sent|published) by\b.*\ba ?[il1] agent\b/;
+/** Words of the mark's own wording ("via Suveren", "verified by", "Ticket:"). */
+const MARK_WORDING_RE = /\b(?:via|verified|ticket|receipt|verify)\b/;
+
+/** The operator's name, folded, as it appears in the mark ("via <operator>"). */
+const OPERATOR_FOLDED = foldForMark(process.env.SUVEREN_OPERATOR_NAME ?? 'Suveren');
+
+/**
+ * Whether one displayed line reads like the gateway's mark. Keyed on the PHRASE, not on the dash
+ * (security review A4-1: the same forged line passed with a dash outside the old dash class,
+ * with no dash, with "~~" and with a bullet):
+ *  - led by anything that is not a letter (a dash of any kind, box drawing, a bullet, "~~", a
+ *    number) and then the phrase: refused, as the old dash-led check did;
+ *  - not led by anything: refused only when the line also carries the mark's own wording
+ *    ("via", "verified", "Ticket", the operator's name), so a wrapped sentence ("...was\nsent by
+ *    our AI agent after the call") passes;
+ *  - a quoted line (">" first) is an earlier mail and passes.
+ * Not covered: other wordings ("Message sent by", "Sent from an AI agent", "P.S. Sent by"); the
+ * look-alike letter map is not a full confusables table (UTS #39).
+ */
+function lineReadsAsMark(raw: string): boolean {
+  // Fast path: a plain-ASCII line without the phrase's verbs cannot read as the mark.
+  if (!/[^\x00-\x7f]/.test(raw) && !/sent|publi/i.test(raw)) return false;
+  const visible = raw.replace(INVISIBLE_RE, '').replace(/^[\s\p{Z}]+/u, '');
+  if (visible === '') return false;
+  const head = Array.from(visible.slice(0, MARK_LINE_HEAD * 2)).slice(0, MARK_LINE_HEAD).join('');
+  const first = foldChars(String.fromCodePoint(head.codePointAt(0)!));
+  if (first.startsWith('>')) return false;
+  const led = !/^[a-z]/.test(first);
+  const check = (text: string): boolean => {
+    const folded = foldForMark(text);
+    if (!MARK_PHRASE_RE.test(folded)) return false;
+    return led || MARK_WORDING_RE.test(folded) || (OPERATOR_FOLDED !== '' && folded.includes(OPERATOR_FOLDED));
+  };
+  if (check(head)) return true;
+  // A bidi override can display a reversed text as the mark.
+  return BIDI_CONTROL_RE.test(raw) && check(Array.from(head).reverse().join(''));
+}
+
+/** Each displayed line of `value` as [start, end) (linear: one pass). */
+function displayedLines(value: string): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  const re = new RegExp(LINE_BREAK_RE.source, 'g');
+  let from = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(value)) !== null) {
+    out.push([from, m.index]);
+    from = m.index + m[0].length;
   }
-  return false;
+  out.push([from, value.length]);
+  return out;
+}
+
+const HTML_NAMED: Record<string, string> = {
+  nbsp: '\u00A0', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", mdash: '\u2014', ndash: '\u2013', minus: '\u2212', horbar: '\u2015',
+};
+function safeCodePoint(n: number): string {
+  return n > 0 && n <= 0x10FFFF && (n < 0xD800 || n > 0xDFFF) ? String.fromCodePoint(n) : '';
 }
 
 /**
- * The first line of `value` that reads like the gateway's mark (MARK_PHRASE_RE on the folded
- * line), or null. One line at a time, each read up to MARK_LINE_HEAD characters: linear in the
- * text. A quoted line ("> -- Sent by ...") and a mention inside a sentence ("He wrote -- Sent
- * by an AI agent") do not match; ordinary text with a dash ("-- see below", "\u2014 Anna",
- * "-- Sent by courier") does not either.
+ * A message text as an HTML-rendering client shows it (a calendar description is HTML): line
+ * tags made line breaks, other tags removed, character references decoded. Used only to look
+ * for the mark; the text itself is never changed.
+ */
+function asRenderedHtml(value: string): string {
+  return value
+    .replace(/<\s*\/?\s*(?:br|p|div|li|tr|h[1-6])\b[^>]*>/gi, '\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&#x([0-9a-f]{1,6});?/gi, (_m, h: string) => safeCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d{1,7});?/g, (_m, d: string) => safeCodePoint(parseInt(d, 10)))
+    .replace(/&(nbsp|amp|lt|gt|quot|apos|mdash|ndash|minus|horbar);/gi, (_m, n: string) => HTML_NAMED[n.toLowerCase()]);
+}
+
+/**
+ * The first displayed line of `value` that reads like the gateway's mark (lineReadsAsMark), or
+ * null; a text with HTML is also read as rendered (asRenderedHtml). Linear in the text.
  */
 function markPhraseLine(value: string): string | null {
-  let from = 0;
-  while (from <= value.length) {
-    const nl = value.indexOf('\n', from);
-    const end = nl === -1 ? value.length : nl;
-    const line = value.slice(from, Math.min(end, from + MARK_LINE_HEAD));
-    if (/[a-z]/i.test(line) || /[^\x00-\x7f]/.test(line)) {
-      if (MARK_PHRASE_RE.test(foldForMark(line)) && !isQuotedLine(line)) return value.slice(from, end).trim();
+  for (const text of /[<&]/.test(value) ? [value, asRenderedHtml(value)] : [value]) {
+    for (const [start, end] of displayedLines(text)) {
+      const line = text.slice(start, end);
+      if (lineReadsAsMark(line)) return line.trim();
     }
-    if (nl === -1) break;
-    from = nl + 1;
   }
   return null;
 }
@@ -285,15 +349,40 @@ export function addedLineText(ticketRef: string, verb: string, subject?: Subject
 const RENDERS_BLANK_RE = /[\s\p{Z}\p{Cf}\p{Cc}\p{M}\u2800\u115F\u1160\u3164\uFFA0\u17B4\u17B5\u180E]/u;
 const COMBINING_RE = /\p{M}/u;
 
+/** The code point that ends at `end` in `value`, and where it starts (a surrogate pair is one character). */
+function codePointBefore(value: string, end: number): { ch: string; start: number } {
+  const lo = value.charCodeAt(end - 1);
+  if (end >= 2 && lo >= 0xDC00 && lo <= 0xDFFF) {
+    const hi = value.charCodeAt(end - 2);
+    if (hi >= 0xD800 && hi <= 0xDBFF) return { ch: value.slice(end - 2, end), start: end - 2 };
+  }
+  return { ch: value[end - 1], start: end - 1 };
+}
+
+const TAG_CHAR_RE = /[\u{E0020}-\u{E007F}]/u;
+
 /**
- * End of `value` with every trailing blank-rendering character walked back, one code unit at
- * a time (a blank-rendering character is never a surrogate pair). Combining marks that sit on
- * the last visible character stay with it ("Cafe\u0301" keeps its accent).
+ * End of `value` with every trailing blank-rendering character walked back, by code point (tag
+ * characters, variation selectors and musical format characters lie outside the BMP). Combining
+ * marks that sit on the last visible character stay with it ("Cafe\u0301" keeps its accent), and
+ * so do the tag characters of a flag emoji (U+1F3F4 followed by tags).
  */
 function endWithoutBlankTail(value: string): number {
   let end = value.length;
-  while (end > 0 && RENDERS_BLANK_RE.test(value[end - 1])) end--;
-  while (end < value.length && COMBINING_RE.test(value[end])) end++;
+  while (end > 0) {
+    const { ch, start } = codePointBefore(value, end);
+    if (!RENDERS_BLANK_RE.test(ch)) break;
+    end = start;
+  }
+  const keep = (re: RegExp): void => {
+    while (end < value.length) {
+      const ch = String.fromCodePoint(value.codePointAt(end)!);
+      if (!re.test(ch)) break;
+      end += ch.length;
+    }
+  };
+  keep(COMBINING_RE);
+  if (end >= 2 && value.codePointAt(end - 2) === 0x1F3F4) keep(TAG_CHAR_RE);
   return end;
 }
 

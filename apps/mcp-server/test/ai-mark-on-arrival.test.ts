@@ -235,8 +235,8 @@ describe('markLikeLine — look-alikes of the mark are refused, ordinary dashes 
     ['narrow NBSP inside', '-- Sent by an AI agent'],
     ['upper case', '-- SENT BY AN AI AGENT VIA SUVEREN'],
     ['ideographic space and full-width dash', '　－ Sent by an AI agent'],
-    // Security review A4-1: keyed on the phrase, so a line with no dash is the mark's look-alike too.
-    ['no dash', 'Sent by an AI agent'],
+    // Security review A4-1: keyed on the phrase, so a line with no dash but the mark's wording is a look-alike too.
+    ['no dash', 'Sent by an AI agent via Suveren'],
   ];
   for (const [name, line] of LOOK_ALIKES) {
     it(`refused: ${name}`, () => {
@@ -249,6 +249,7 @@ describe('markLikeLine — look-alikes of the mark are refused, ordinary dashes 
     '— Anna',
     '- Sent the invoice yesterday',
     '-- Sent by courier, not by email',
+    'Sent by an AI agent',               // no leader and none of the mark's wording
     '> -- Sent by an AI agent via Suveren',
     'He wrote -- Sent by an AI agent, then left',
     '-- \nRegards',

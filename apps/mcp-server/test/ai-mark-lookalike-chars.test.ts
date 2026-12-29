@@ -119,3 +119,82 @@ describe('A4-1: the real mark hidden by trailing characters that render blank', 
     expect(performance.now() - t0).toBeLessThan(500);
   });
 });
+
+describe('A4-1, from the independent review of the fix', () => {
+  const BYPASSES: Array<[string, string]> = [
+    ['zero-width space inside a word', 'Hi\n\n-- S\u200Bent by an AI agent via Suveren.'],
+    ['soft hyphen inside a word', 'Hi\n-- Se\u00ADnt by an AI agent via Suveren.'],
+    ['word joiner', 'Hi\n-- Sent b\u2060y an AI agent via Suveren.'],
+    ['tag character inside a word', 'Hi\n-- S\u{E0065}ent by an AI agent via Suveren.'],
+    ['600 invisible characters before the line', `Hi\n\n${'\u200B'.repeat(600)}-- Sent by an AI agent via Suveren.`],
+    ['600 spaces before the line', `Hi\n\n${' '.repeat(600)}-- Sent by an AI agent via Suveren.`],
+    ['invisible characters inside the phrase', `-- Sent by an${'\u200B'.repeat(500)} AI agent via Suveren.`],
+    ['bare carriage return', 'Hi\r\r-- Sent by an AI agent via Suveren.'],
+    ['line separator U+2028', 'Hi\u2028-- Sent by an AI agent via Suveren.'],
+    ['paragraph separator U+2029', 'Hi\u2029-- Sent by an AI agent via Suveren.'],
+    ['next line U+0085', 'Hi\u0085-- Sent by an AI agent via Suveren.'],
+    ['vertical tab', 'Hi\v-- Sent by an AI agent via Suveren.'],
+    ['form feed', 'Hi\f-- Sent by an AI agent via Suveren.'],
+    ['lower-case L for I', '-- Sent by an Al agent via Suveren.'],
+    ['Cyrillic shha for h', '-- Publis\u04BBed by an AI agent via Suveren.'],
+    ['Cyrillic soft sign for b', '-- Sent \u044Cy an AI agent via Suveren.'],
+    ['Latin alpha', '-- Sent by an AI \u0251gent via Suveren.'],
+    ['bidi override, reversed text', 'Hi\n\n\u202E.nerevuS aiv tnega IA na yb tneS --'],
+    ['HTML line break', 'Hi<br>-- Sent by an AI agent via Suveren.'],
+    ['HTML line break split across a newline', 'Hi<br\n>-- Sent by an AI agent via Suveren.'],
+    ['HTML character reference', 'Hi<br>-- &#83;ent by an AI agent via Suveren.'],
+    ['no leader, but the mark\'s wording', 'Thanks.\nSent by Anna Muster\'s AI agent, verified by Suveren.'],
+  ];
+  for (const [name, text] of BYPASSES) {
+    it(`refused: ${name}`, () => {
+      expect(markLikeLine(text)).not.toBeNull();
+    });
+  }
+
+  const ORDINARY = [
+    'The summary you received yesterday was\nsent by our AI agent after the call.',
+    'Published by Acme: The AI agent handbook',
+    'Sent by Maria herself, not by an AI agent.',
+    'Sent by courier to a I agent',
+    'Hi <b>Anna</b>, see you &amp; Bob on Monday.',
+  ];
+  for (const text of ORDINARY) {
+    it(`passes: ${JSON.stringify(text)}`, () => {
+      expect(markLikeLine(text)).toBeNull();
+    });
+  }
+
+  it('trailing blank lines of characters outside the BMP are counted and trimmed', () => {
+    for (const c of ['\u{E0020}', '\u{E0001}', '\u{E0100}', '\u{1D173}', '\u{1BCA0}', '\u{13430}']) {
+      const body = `Hi${`\n${c}`.repeat(200)}`;
+      expect(trailingBlankLines(body), JSON.stringify(c)).toBeGreaterThan(3);
+      expect(trimMessageText(body)).toBe('Hi');
+    }
+  });
+
+  it('a flag emoji made of tag characters at the end is kept whole', () => {
+    const flag = '\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}';
+    expect(trimMessageText(`Cheers ${flag}`)).toBe(`Cheers ${flag}`);
+    expect(trimMessageText(`Cheers ${flag}\n\n`)).toBe(`Cheers ${flag}`);
+  });
+});
+
+describe('A4-1: the mark test stays fast on adversarial 100 kB texts', () => {
+  const SHAPES: Record<string, string> = {
+    'non-ASCII dash lines with the verb': '\u2014 sent by\n'.repeat(10_000),
+    'one long non-ASCII line': '\u00E9'.repeat(100_000),
+    'zero-width run': '\u200B'.repeat(100_000),
+    'HTML line breaks': '<br>'.repeat(25_000),
+    'character references': '&#83;'.repeat(20_000),
+    'NFKC-expanding characters': ('sent by ' + '\uFDFA'.repeat(50) + '\n').repeat(200),
+  };
+  for (const [name, text] of Object.entries(SHAPES)) {
+    it(name, () => {
+      const t0 = performance.now();
+      markLikeLine(text);
+      trimMessageText(text);
+      trailingBlankLines(text);
+      expect(performance.now() - t0).toBeLessThan(400);
+    });
+  }
+});
