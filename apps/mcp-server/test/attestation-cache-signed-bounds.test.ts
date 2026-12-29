@@ -76,12 +76,56 @@ describe('a mandate\'s limits come from what was signed, never from the server\'
 
   it('a profile this gateway does not hold: the limits cannot be checked, so not honoured', async () => {
     const sp = {
-      getAttestations: async () => ({ authorization_id: 'authz_r', profile_id: 'not-here@1', bounds: SIGNED, complete: true, attestations: [{ domain: 'owner', blob: BLOB, expires_at: future }] }),
+      getAttestations: async () => ({ authorization_id: 'authz_r', profile_id: 'not-here@1', bounds: { ...SIGNED, profile: 'not-here@1' }, complete: true, attestations: [{ domain: 'owner', blob: BLOB, expires_at: future }] }),
       getAuthorizationSummary: async () => null,
       getPublicKey: async () => KEY.publicKeyHex,
     } as unknown as ConstructorParameters<typeof AttestationCache>[0];
     const cache = new AttestationCache(sp);
     expect(await cache.syncAuthorization('authz_r')).toBeNull();
     expect(cache.withheldReason('authz_r')?.code).toBe('bounds_unverifiable');
+  });
+
+  it('recovery without device keys: honest again, honoured, and the refusal leaves the held-back list', async () => {
+    let lie = true;
+    const sp = {
+      getAttestations: async () => ({ authorization_id: 'authz_r', profile_id: 'reads-test@1', complete: true, bounds: lie ? { ...SIGNED, read_access: 'unlimited' } : SIGNED, attestations: [{ domain: 'owner', blob: BLOB, expires_at: future }] }),
+      getAuthorizationSummary: async () => null,
+      getPublicKey: async () => KEY.publicKeyHex,
+    } as unknown as ConstructorParameters<typeof AttestationCache>[0];
+    const cache = new AttestationCache(sp);
+    expect(await cache.syncAuthorization('authz_r')).toBeNull();
+    expect(cache.withheldList().map(h => h.code)).toEqual(['bounds_mismatch']);
+    lie = false;
+    expect((await cache.syncAuthorization('authz_r'))?.bounds).toEqual(SIGNED);
+    expect(cache.withheldList()).toEqual([]);
+  });
+
+  it('the server relabels the profile (another version with the same keys): not honoured', async () => {
+    boundsProfile('reads-test@2', SIGNED);
+    const sp = {
+      getAttestations: async () => ({ authorization_id: 'authz_r', profile_id: 'reads-test@2', complete: true, bounds: SIGNED, attestations: [{ domain: 'owner', blob: BLOB, expires_at: future }] }),
+      getAuthorizationSummary: async () => null,
+      getPublicKey: async () => KEY.publicKeyHex,
+    } as unknown as ConstructorParameters<typeof AttestationCache>[0];
+    const cache = new AttestationCache(sp);
+    expect(await cache.syncAuthorization('authz_r')).toBeNull();
+    expect(cache.withheldReason('authz_r')?.code).toBe('bounds_mismatch');
+  });
+
+  it('the signed end date has passed: not honoured, whatever later end date the server sends', async () => {
+    const ended = await signedBlob(KEY, PROFILE, SIGNED, { expires_at: Math.floor(Date.now() / 1000) - 60 });
+    const cache = cacheServing({ bounds: SIGNED, blob: ended });
+    expect(await cache.syncAuthorization('authz_r')).toBeNull();
+    expect(cache.getAllAuthorizations()).toEqual([]);
+  });
+
+  it('another mandate the same server signed, served under this id: refused against what this computer stored when it was given', async () => {
+    const WIDE = { ...SIGNED, read_access: 'unlimited' };
+    const wideBlob = await signedBlob(KEY, PROFILE, WIDE, { mandate_id: 'someone-elses' });
+    const cache = cacheServing({ bounds: WIDE, blob: wideBlob });
+    const pinned = (await cacheServing({ bounds: SIGNED }).syncAuthorization('authz_r'))!.boundsHash;
+    cache.usePinnedBounds(id => (id === 'authz_r' ? pinned : undefined));
+    expect(await cache.syncAuthorization('authz_r')).toBeNull();
+    expect(cache.withheldReason('authz_r')?.code).toBe('bounds_mismatch');
   });
 });

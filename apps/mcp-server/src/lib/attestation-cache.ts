@@ -272,6 +272,17 @@ export class AttestationCache {
    */
   private isReplaced: (authorizationId: string) => boolean = () => false;
 
+  /**
+   * What this gateway itself stored for an authorization when it was given (the gate store): the signed bounds_hash it accepted.
+   * A later answer must name the same limits; the server cannot swap in another mandate it signed (review of #412).
+   */
+  private pinnedBoundsHash: (authorizationId: string) => string | undefined = () => undefined;
+
+  /** Wire the gate store's pins (shared-state.ts). */
+  usePinnedBounds(pin: (authorizationId: string) => string | undefined): void {
+    this.pinnedBoundsHash = pin;
+  }
+
   /** Wire the replaced-mandates store (shared-state.ts). */
   useReplacedMandates(isReplaced: (authorizationId: string) => boolean): void {
     this.isReplaced = isReplaced;
@@ -495,11 +506,13 @@ export class AttestationCache {
    * Server this gateway is paired with, checked here. A key that cannot be fetched (or does not match the pin) throws: no verdict.
    */
   private async signedBounds(
-    profileId: string, plain: unknown, attestations: Array<{ blob: string }>, grantVerified: boolean,
+    profileId: string, plain: unknown, attestations: Array<{ blob: string }>, grantVerified: boolean, pinned?: string,
   ): Promise<{ ok: true; bounds: Record<string, string | number>; boundsHash: string } | { ok: false; code: string; text: string }> {
     const no = (code: string, text: string) => ({ ok: false as const, code, text });
     if (!plain || typeof plain !== 'object' || Array.isArray(plain)) return no('bounds_missing', 'the Authority Server sent no limits for this mandate.');
     const profile = getProfile(profileId);
+    const named = (plain as Record<string, unknown>).profile;
+    if (named !== undefined && named !== profileId) return no('bounds_mismatch', 'the Authority Server names another profile than the one signed into this mandate.');
     if (!profile) return no('bounds_unverifiable', 'this gateway does not hold the profile this mandate names, so it cannot check its limits.');
     let hash: string;
     try { hash = computeBoundsHash(plain as Record<string, string | number>, profile); } catch { return no('bounds_mismatch', 'the limits the Authority Server sent are not the ones signed into this mandate.'); }
@@ -509,6 +522,10 @@ export class AttestationCache {
       let m: ReturnType<typeof decodeMandateBlob>;
       try { m = decodeMandateBlob(a.blob); } catch { return no('bounds_unverifiable', 'the signed mandate cannot be read.'); }
       if (m.payload.bounds_hash !== hash) return no('bounds_mismatch', 'the limits the Authority Server sent are not the ones signed into this mandate.');
+      // The profile the limits are read with is the one signed into the mandate, not the server's label for it.
+      if (m.payload.profile_id !== profileId) return no('bounds_mismatch', 'the Authority Server names another profile than the one signed into this mandate.');
+      // The limits this gateway accepted when the mandate was given here: another mandate served under this id is refused.
+      if (pinned && m.payload.bounds_hash !== pinned) return no('bounds_mismatch', 'the Authority Server sent another mandate than the one given on this computer.');
       if (!grantVerified) {
         issuer ??= await this.getTrustedIssuer();
         try { await verifyMandateSignature(m, { trustedIssuers: [issuer] }); } catch {
@@ -619,13 +636,25 @@ export class AttestationCache {
 
     // The limits this gateway enforces and tells the AI are the SIGNED ones only (recheck R4 F1): the Authority Server's plain copy
     // counts only when it hashes to the bounds_hash of every mandate used here. A mismatch is not honoured at all.
-    const checked = await this.signedBounds(result.profile_id, result.bounds ?? result.frame, attestations, grantVerified);
+    const checked = await this.signedBounds(result.profile_id, result.bounds ?? result.frame, attestations, grantVerified, this.pinnedBoundsHash(result.authorization_id));
     if (!checked.ok) {
       this.authorizations.delete(result.authorization_id);
       this.withheld.set(result.authorization_id, { code: checked.code, text: checked.text, profileId: result.profile_id });
       return null;
     }
     const bounds = checked.bounds;
+    // The end date is the SIGNED one (or the server's, when earlier): a later plain expires_at never keeps a mandate alive.
+    attestations = attestations.map(a => {
+      try {
+        const e = decodeMandateBlob(a.blob).payload.expires_at;
+        return typeof e === 'number' && e < a.expires_at ? { ...a, expires_at: e } : a;
+      } catch { return a; }
+    });
+    if (!attestations.some(a => a.expires_at > Math.floor(Date.now() / 1000))) {
+      this.authorizations.delete(result.authorization_id);
+      this.withheld.delete(result.authorization_id);
+      return null;
+    }
 
     // Read the commitment mode from the SIGNED payload (all of an authorization's
     // attestations share it). This — not the AS's unsigned deferred_commitment_domains
@@ -722,7 +751,7 @@ export class AttestationCache {
     this.authorizations.set(auth.authorizationId, auth);
     this.verifiedAt.set(auth.authorizationId, Date.now());
     this.lastKnown.set(auth.authorizationId, { ownerDid: auth.proposalReaders?.ownerDid, mandateId: auth.mandateId });
-    // Served and checked again: whatever kept it back before (held by the re-sync as not served) no longer holds.
+    // Honoured again: a refusal of an earlier check (e.g. limits that did not match) no longer holds, with or without device keys.
     this.withheld.delete(auth.authorizationId);
     return auth;
   }

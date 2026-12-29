@@ -43,7 +43,9 @@ export function heldReason(code: string): HeldReason {
   // The Authority Server says it ended, without proof the gateway accepts: the gateway keeps it and uses nothing of it (recheck R4 F2).
   if (code === 'mandate_revoked' || code === 'mandate_ended_at_server') return 'ended';
   if (code === 'mandate_body_mismatch' || code === 'grant_mismatch' || code === 'grant_invalid' || code === 'grant_other_authorization'
-    || code === 'grant_other_team' || code === 'mandate_body_refused' || code === 'grant_version_refused') return 'alarm';
+    || code === 'grant_other_team' || code === 'mandate_body_refused' || code === 'grant_version_refused'
+    // the server sent limits or a mandate that are not what was signed (recheck R4 F1)
+    || code === 'bounds_mismatch' || code === 'mandate_signature_invalid') return 'alarm';
   return 'unknown';
 }
 
