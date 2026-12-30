@@ -33,6 +33,11 @@ export function outcomeOfProposal(p: Pick<Proposal, 'status' | 'refusal'>): Excl
 export const OUTCOME_WAITING_LINE = 'Waiting for the ticket…';
 export const OUTCOME_UNKNOWN_LINE = 'The Authority Server has not answered yet, so it is not known whether this ran. Open Tickets to see the result.';
 
+/** The "not known" line for this decision: its own when it has one (a colleague's approval, D3), else the owner's {@link OUTCOME_UNKNOWN_LINE}. */
+export function outcomeUnknownLine(result: DecisionResult | undefined): string {
+  return result?.unknownLine ?? OUTCOME_UNKNOWN_LINE;
+}
+
 /** The action under a result that stays on screen. */
 export function resultDismissLabel(moreWaiting: boolean): string {
   return moreWaiting ? 'Next' : 'Close';

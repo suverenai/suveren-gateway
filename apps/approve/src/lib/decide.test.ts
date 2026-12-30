@@ -67,7 +67,8 @@ describe('approve and reject on the phone (step 12, phone part; DEC-47)', () => 
     expect(w.as.decisions[0].body.action).toBeUndefined();
     // The answer's `receipt` is the approver's own approval record (type action-approval), not a ticket: the stamp names
     // no ticket. The one ticket is issued later, under its own id, when the owner's gateway runs it (0.59 kit walk).
-    expect(result).toEqual({ line: "The owner's gateway runs it now" }); // no colleague here: no name to give
+    // no colleague here: no name to give (D1's fallback; D3's follows it)
+    expect(result).toEqual({ line: "The owner's gateway runs it now", unknownLine: "No answer yet. The owner's gateway will run it once it gets the ticket; nothing more is needed from you." });
   });
 
   it('the signature is the phone\'s own: a second decision is a new nonce, and the same one sent twice is refused by the server', async () => {

@@ -29,7 +29,7 @@ import { isAutomatedBrowser, AUTOMATION_REFUSAL } from '../lib/automation';
 import { GiveProblemTop, RefusedTop, ResultFoot, StampNext, UnknownTop } from './ApprovalResult';
 import { ApprovalSummary } from './ApprovalSummary';
 import {
-  OUTCOME_POLL_MS, OUTCOME_WAIT_MS, OUTCOME_WAITING_LINE, OUTCOME_UNKNOWN_LINE, MANDATE_ENDED_DETAIL,
+  OUTCOME_POLL_MS, OUTCOME_WAIT_MS, OUTCOME_WAITING_LINE, MANDATE_ENDED_DETAIL, outcomeUnknownLine,
   decisionAwaitsOutcome, decisionErrorWords, mandateEndedHead, outcomeOfProposal, type ApprovalOutcome,
 } from '../lib/approval-outcome';
 import { useVisiblePolling } from '../hooks/useVisiblePolling';
@@ -387,7 +387,7 @@ export function ApprovalCard({
           {nextLabelText && <div className="av3-next" role="status" style={{ order: -1 }}>{nextLabelText}</div>}
           {phase.t === 'done' && refusedAfter && <RefusedTop proposal={refusedAfter} manifests={manifests} />}
           {giveProblem && <GiveProblemTop text={giveProblem} />}
-          {outcome === 'unknown' && phase.t === 'done' && <UnknownTop word={stampWord(phase.kind, isMandate)} line={OUTCOME_UNKNOWN_LINE} />}
+          {outcome === 'unknown' && phase.t === 'done' && <UnknownTop word={stampWord(phase.kind, isMandate)} line={outcomeUnknownLine(phase.result)} />}
           <ApprovalBody
             proposal={proposal}
             currentUserId={currentUserId}

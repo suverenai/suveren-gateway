@@ -18,7 +18,7 @@
  */
 import { buildDecision, b64uEncode, randomBytes, signedBytes } from '@hap/core/device-keys';
 import { decisionBody, decisionFields, readProposalHead, type DecisionKind } from '@hap/core/decision-input';
-import { ownerRunsItLine, type DecisionResult } from '@suveren/approval-card/lib/approval-flow';
+import { colleagueApprovedResult, type DecisionResult } from '@suveren/approval-card/lib/approval-flow';
 import type { Proposal } from '@suveren/approval-card/types';
 import type { AsApi } from './as-api';
 import type { AccountStore } from './account-store';
@@ -146,7 +146,7 @@ export class PhoneDecider {
     // approval that needs no further one: the owner's gateway runs it now (its name from the team's signed member list).
     if (what !== 'approve' || route.kind !== 'approver') return {};
     // Only the server's own word that the proposal is now committed (no further approval needed) says so.
-    return (reply.data as { status?: unknown }).status === 'committed' ? { line: ownerRunsItLine(ready.colleague?.name) } : {};
+    return (reply.data as { status?: unknown }).status === 'committed' ? colleagueApprovedResult(ready.colleague?.name) : {};
   }
 }
 

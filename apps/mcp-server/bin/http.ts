@@ -763,7 +763,7 @@ app.post('/internal/document-preview', internalOnly, async (req: Request, res: R
   }
   // R3-1: a proposal's attachment is read here only when this gateway filed the proposal; this computer's copy is not the one sent.
   if (proposalId !== undefined && !(typeof tool === 'string' && filedHere(state.proposalSubmissions.get(proposalId), tool, toolArgs))) {
-    res.json({ status: 'unavailable', reason: NOT_THIS_COMPUTER, message: 'Not available on this computer.' }); // DRAFT text
+    res.json({ status: 'unavailable', reason: NOT_THIS_COMPUTER, message: 'Not available on this computer.' }); // A4 (text round addendum 2, approved 2026-12-30)
     return;
   }
   const result = await resolveAttachmentPreview(integrationManager, { connector, kind, id }, sha256);
