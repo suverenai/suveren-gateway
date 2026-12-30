@@ -224,7 +224,13 @@ class FakeAs {
     }
     if (req.method === 'POST' && url.pathname === '/api/as/ticket') {
       this.tickets++;
-      if (this.refuseTicket) return json(this.refuseTicket.status, this.refuseTicket.body);
+      if (this.refuseTicket) {
+        // As the real Authority Server: a refused ticket request on a committed proposal closes the proposal (refused).
+        const id = String((JSON.parse(raw) as Record<string, unknown>).proposalId);
+        const p = this.proposals.get(id);
+        if (p) this.proposals.set(id, { ...p, status: 'refused' });
+        return json(this.refuseTicket.status, this.refuseTicket.body);
+      }
       if (this.dropTicketAnswer) {
         const body = JSON.parse(raw) as Record<string, unknown>;
         this.issue(body);

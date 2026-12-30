@@ -525,8 +525,8 @@ export async function executeCommitted(
       // another one for the same operator) already had this exact proposal
       // refused by the Authority Server — a terminal state, same footing as
       // PROPOSAL_ALREADY_EXECUTED above. Never retried.
-      if (code !== 'PROPOSAL_ALREADY_EXECUTED') state.approvedArgs?.delete(proposal.id); // refused: no ticket, nothing to resume
       if (code === 'PROPOSAL_REFUSED') {
+        state.approvedArgs?.delete(proposal.id); // refused: no ticket, nothing to resume
         // Close this attempt's `requested` row: the ticket never came.
         state.executionJournal?.refusedBeforeTicket?.(proposal.id, 'as_refused', `${code}: ${err.message}`);
         // Closed meanwhile because of who may approve it (a removal, a leave, another gateway's ticket request): its own line, read
@@ -567,6 +567,22 @@ export async function executeCommitted(
       // the proposalId (there is no ticketId — none was ever issued), not by
       // a real ticket: `begin()`'s dedup on that synthetic id keeps a second
       // identical write here a no-op rather than an error.
+      // Final only when the Authority Server closed the proposal. Its own 500s (INTERNAL_ERROR, …), a proxy's bare 403/404
+      // and some coded answers leave it committed: closing the row then lost the run, because the next try gets and counts
+      // the ticket and the closed row refuses it (re-check R2, second follow-up review). Still committed, or not readable
+      // now: nothing is closed, the kept copy stays, and the next try asks again.
+      {
+        let after: SPProposal | null = null;
+        let read = false;
+        try { after = (await state.spClient.getProposalById?.(proposal.id)) ?? null; read = true; } catch { read = false; }
+        if (!read || after?.status === 'committed') {
+          return {
+            text: `Proposal ${proposal.id}: receipt request failed — ${err.message}`,
+            isError: true,
+          };
+        }
+      }
+      state.approvedArgs?.delete(proposal.id); // refused: no ticket, nothing to resume
       if (proposal.id) {
         state.executionJournal?.refusedBeforeTicket?.(proposal.id, 'as_refused', `${code ?? 'TICKET_REFUSED'}: ${err.message}`);
         const asRefusedTicketId = `as_refused:${proposal.id}`;
