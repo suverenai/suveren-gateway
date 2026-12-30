@@ -34,6 +34,12 @@ export interface GateEntry {
   contextLabels?: Record<string, Record<string, string>>;
   /** The latest end date signed into the mandate (Unix seconds), when known: past it, the re-sync removes this gate (gate-resync.ts). */
   expiresAt?: number;
+  /**
+   * Who owns the mandate and its signed mandate id, as this gateway read them from the mandate it verified when it stored or re-synced
+   * this gate (never from an unsigned server answer). After a restart this is the only local record of whose mandate a kept gate is.
+   */
+  ownerDid?: string;
+  mandateId?: string;
   storedAt: string;
 }
 
@@ -115,6 +121,19 @@ export class GateStore {
   delete(path: string): void {
     this.entries.delete(path);
     this.persist();
+  }
+
+  /** Whether a gate for this authorization is stored, under whatever key it was stored. */
+  hasAuthorization(authorizationId: string): boolean {
+    for (const e of this.entries.values()) if (e.authorizationId === authorizationId) return true;
+    return false;
+  }
+
+  /** Delete every gate stored for this authorization, under whatever key (an older file may key one by its path). */
+  deleteAuthorization(authorizationId: string): void {
+    let changed = false;
+    for (const [k, e] of this.entries) if (k === authorizationId || e.authorizationId === authorizationId) { this.entries.delete(k); changed = true; }
+    if (changed) this.persist();
   }
 
   /**

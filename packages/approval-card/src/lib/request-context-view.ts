@@ -22,9 +22,9 @@ function formatTime(at: string | undefined): string | undefined {
 }
 
 
-/** R3-1, DRAFT (text round addendum 2): a colleague's request; the linked request is the owner's record, not read on this computer. */
+/** R3-1 (text round addendum 2, A2, approved 2026-12-30): a colleague's request; the linked request is the owner's record, not read on this computer. */
 export const NOT_THIS_COMPUTER_REQUEST = 'Request: not available on this computer.';
-/** R3-1, DRAFT (text round addendum 2): a colleague's request; the customer's history is the owner's, not read on this computer. */
+/** R3-1 (text round addendum 2, A3, approved 2026-12-30): a colleague's request; the customer's history is the owner's, not read on this computer. */
 export const NOT_THIS_COMPUTER_HISTORY = 'Not available on this computer.';
 
 export function splitBodyPreview(body: string | undefined): { first: string; more?: string } {

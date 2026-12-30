@@ -44,8 +44,20 @@ export interface SessionAnswer {
 import type { MailboxMessage, MailboxAnswer } from '@suveren/pairing';
 export type { MailboxMessage, MailboxAnswer };
 
+/**
+ * The refusals that mean "this session is over" when a call carried the session's bearer: the phone's idle hour or 12 hours
+ * (`SESSION_EXPIRED`, on reads too since owner decision B3), a session the server no longer has (a device route's
+ * `DEVICE_SESSION_REQUIRED`, any other route's plain 401). Never a refused check or signature (`BAD_CHECK`, ...).
+ */
+const SESSION_OVER = new Set(['SESSION_EXPIRED', 'DEVICE_SESSION_REQUIRED', 'UNAUTHENTICATED']);
+
 export class AsApi {
+  private sessionRefused: ((bearer: string) => void) | null = null;
+
   constructor(private readonly t: Transport) {}
+
+  /** Told of every call whose bearer the server refused as an ended session, whatever read or write made it (lib/session.ts). */
+  onSessionRefused(fn: (bearer: string) => void): void { this.sessionRefused = fn; }
 
   private async go<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, opts: { body?: unknown; bearer?: string } = {}): Promise<Result<T>> {
     let reply: Reply;
@@ -56,7 +68,9 @@ export class AsApi {
       throw e;
     }
     if (reply.status >= 200 && reply.status < 300) return { ok: true, data: (reply.body ?? {}) as T, status: reply.status };
-    return { ok: false, code: refusalCode(reply), status: reply.status };
+    const code = refusalCode(reply);
+    if (opts.bearer && reply.status === 401 && SESSION_OVER.has(code)) this.sessionRefused?.(opts.bearer);
+    return { ok: false, code, status: reply.status };
   }
 
   // ─── chain and session (exist) ───────────────────────────────────────────────

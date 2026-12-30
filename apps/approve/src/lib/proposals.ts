@@ -41,7 +41,7 @@ export class ProposalReader {
     ]);
     for (const r of [own, personal, approver]) {
       if (!r.ok) {
-        if (r.status === 401 || r.code === 'SESSION_EXPIRED') { this.session.lost(); return { ok: false, code: 'session_ended' }; }
+        if (r.status === 401 || r.code === 'SESSION_EXPIRED') { this.session.lost(bearer); return { ok: false, code: 'session_ended' }; }
         // An approver list refused for reconfirmation is not "nothing waiting": say so.
         return { ok: false, code: r.status === 0 ? 'as_unreachable' : r.status >= 500 ? 'as_error' : 'refused' };
       }
@@ -63,7 +63,7 @@ export class ProposalReader {
     if (!bearer) return { ok: false, code: 'session_ended' };
     const r = await this.api.proposal(id, bearer);
     if (!r.ok) {
-      if (r.status === 401 || r.code === 'SESSION_EXPIRED') { this.session.lost(); return { ok: false, code: 'session_ended' }; }
+      if (r.status === 401 || r.code === 'SESSION_EXPIRED') { this.session.lost(bearer); return { ok: false, code: 'session_ended' }; }
       return { ok: false, code: r.status === 0 ? 'as_unreachable' : r.status >= 500 ? 'as_error' : 'refused' };
     }
     const p = (r.data as { proposal?: Proposal }).proposal;
@@ -79,7 +79,7 @@ export class ProposalReader {
     const lists: Proposal[][] = [];
     for (const r of rs) {
       if (!r.ok) {
-        if (r.status === 401 || r.code === 'SESSION_EXPIRED') { this.session.lost(); return { ok: false, code: 'session_ended' }; }
+        if (r.status === 401 || r.code === 'SESSION_EXPIRED') { this.session.lost(bearer); return { ok: false, code: 'session_ended' }; }
         return { ok: false, code: r.status === 0 ? 'as_unreachable' : r.status >= 500 ? 'as_error' : 'refused' };
       }
       lists.push(r.data.proposals.filter((p): p is Proposal => !!p && typeof (p as Proposal).id === 'string'));
@@ -97,7 +97,7 @@ export class ProposalReader {
     const bearer = this.session.bearer();
     if (!bearer) return { ok: false, code: 'session_ended' };
     const created = await this.api.listCreatedByMe(bearer);
-    if (!created.ok && created.status === 401) { this.session.lost(); return { ok: false, code: 'session_ended' }; }
+    if (!created.ok && created.status === 401) { this.session.lost(bearer); return { ok: false, code: 'session_ended' }; }
     // Only an older server's 400 is tolerated (then only the first kind); any other failed read is a failure, not a shorter list.
     if (!created.ok && created.status !== 400) return { ok: false, code: created.status === 0 ? 'as_unreachable' : created.status >= 500 ? 'as_error' : 'refused' };
     const own = await this.readLists([(b) => this.api.listPending(me, b), (b) => this.api.listPending(PERSONAL_DOMAIN, b)], false);
@@ -126,7 +126,7 @@ export class ProposalReader {
     if (!bearer) return { ok: false, code: 'session_ended' };
     const r = await this.api.mine(bearer);
     if (!r.ok) {
-      if (r.status === 401 || r.code === 'SESSION_EXPIRED') { this.session.lost(); return { ok: false, code: 'session_ended' }; }
+      if (r.status === 401 || r.code === 'SESSION_EXPIRED') { this.session.lost(bearer); return { ok: false, code: 'session_ended' }; }
       return { ok: false, code: r.status === 0 ? 'as_unreachable' : r.status >= 500 ? 'as_error' : 'refused' };
     }
     const titles: Record<string, string> = {};

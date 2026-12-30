@@ -121,4 +121,8 @@ export interface ProposalOutcome {
   outcome?: 'refused' | 'changed' | 'not_run';
   detail?: string;
   at?: number;
+  /** With `not_run`: the gateway stopped between the ticket and the run and did not resume it. */
+  cause?: 'stopped';
+  /** With `intent`: the process that started it is gone, so how it ended will never be written. */
+  unknown?: true;
 }

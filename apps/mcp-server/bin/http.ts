@@ -19,6 +19,8 @@
 import '../../../bundle/lib/no-debug-signal.mjs';
 import { policyFileNotice } from '../src/lib/policy-file-notice';
 import { checkDataDir } from '../../../bundle/lib/data-format.mjs';
+import { MCP_PORT_HELD_EXIT, MCP_LISTENING_MSG } from '../../../bundle/lib/mcp-port-held.mjs';
+import type { Server as HttpServer } from 'node:http';
 import { loadGuides, builtinGuidesDir } from '../src/lib/guides';
 import { randomUUID } from 'node:crypto';
 import { internalSecret, loadInternalSecret, requireInternalSecret } from '../src/lib/internal-secret';
@@ -31,8 +33,6 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { SharedState } from '../src/lib/shared-state';
 import { createMcpServer } from '../src/index';
 import { AgentContactStore } from '../src/lib/agent-contact';
-import { verifyGateContentHashes } from '../src/lib/gate-content';
-import type { GateContent } from '../src/lib/gate-store';
 import { IntegrationRegistry, type IntegrationConfig } from '../src/lib/integration-registry';
 import { IntegrationManager, getIntegrationsBinDir, removeOldConnectorTrees } from '../src/lib/integration-manager';
 import { isReservedCredentialName } from '../src/lib/reserved-credentials';
@@ -68,8 +68,9 @@ import { decryptRejectionNote } from '../src/lib/proposal-content';
 import { resolveProposalFacts, controlPlaneDevice } from '../src/lib/device-decisions';
 import { readSignedMandate, latestSigned } from '../src/lib/mandate-change';
 import { makeGrantGate } from '../src/lib/mandate-grants';
-import { resyncStoredGates } from '../src/lib/gate-resync';
-import { AsKeyMismatchError } from '../src/lib/attestation-cache';
+import { resyncStoredGates, resyncGateRecord } from '../src/lib/gate-resync';
+import { heldBackList, keptGateRemoveHandler } from '../src/lib/kept-gates';
+import { gateContentHandler } from '../src/lib/gate-content-route';
 import { checkSentArgs, resultView, headlineArgs, approvedHeadlineArgs, archivedApprovedArgs } from '../src/lib/ticket-content';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -355,12 +356,13 @@ app.post('/internal/key-state', internalOnly, (req: Request, res: Response) => {
  * default), which for an AS key mismatch or URL change would send it toward
  * a sign-in that is itself refused. `locked` = Logout on the page; `reconnecting` = a device session
  * dropped while the vault stays open (the control plane signs in again by its key); `device-refused` = the vault is
- * open but the Authority Server refused this computer's sign-in for good.
+ * open but the Authority Server refused this computer's sign-in for good; `device-alarm` = the vault is open but this
+ * gateway refused the device chain the Authority Server showed (rolled back, forked).
  */
 app.post('/internal/clear-session', internalOnly, (req: Request, res: Response) => {
   const reason = (req.body as { reason?: unknown })?.reason;
   const validReason =
-    reason === 'locked' || reason === 'reconnecting' || reason === 'device-refused' ||
+    reason === 'locked' || reason === 'reconnecting' || reason === 'device-refused' || reason === 'device-alarm' ||
     reason === 'as-key-mismatch' || reason === 'as-tls-mismatch' || reason === 'as-url-changed' || reason === 'managed-wrong-team'
       ? reason
       : undefined;
@@ -373,10 +375,25 @@ app.post('/internal/clear-session', internalOnly, (req: Request, res: Response) 
  * Mandates this gateway holds back, with its own verdict code (the page's "held back" list; control plane only, read-only).
  * A check that could not be made (the Authority Server or control plane unreachable) is not a verdict and is not listed.
  */
-const TRANSIENT_VERDICTS = new Set(['grants_unavailable', 'chain_unavailable', 'device_state_unavailable', 'body_unavailable']);
 app.get('/internal/held-back', internalOnly, (_req: Request, res: Response) => {
-  res.json({ held: state.cache.withheldList().filter(h => !TRANSIENT_VERDICTS.has(h.code)) });
+  // `removable`: a mandate this gateway keeps but does not use (the re-sync's hold), which the person may remove (C4, lib/kept-gates.ts).
+  res.json({ held: heldBackList(state.cache) });
 });
+
+/**
+ * "Remove from this computer" (C4): the person removes a mandate this gateway keeps but does not use (lib/kept-gates.ts). Control plane
+ * only, from a page-session route; anything else (an active mandate) is refused with 409 and nothing is removed.
+ */
+app.post('/internal/kept-mandate/remove', internalOnly, keptGateRemoveHandler({
+  cache: state.cache,
+  gates: state.gateStore,
+  onRemoved: (id) => {
+    console.error(`[Suveren MCP] Kept mandate removed from this computer by the person: ${id}`);
+    for (const [, session] of activeSessions) {
+      try { session.refreshTools(); } catch { /* a closed session refreshes on reconnect */ }
+    }
+  },
+}));
 
 /**
  * The signed mandate as this gateway read it, for a change the person starts on the page: the old mandate as the change flow takes
@@ -398,70 +415,10 @@ app.post('/internal/signed-mandate', internalOnly, (req: Request, res: Response)
   });
 });
 
-app.post('/internal/gate-content', internalOnly, async (req: Request, res: Response) => {
-  try {
-    const { authorizationId, boundsHash, contextHash, context, contextLabels, path: rawPath, gateContent } = req.body as {
-      authorizationId?: string;
-      boundsHash?: string;
-      contextHash?: string;
-      context?: Record<string, string | number>;
-      contextLabels?: Record<string, Record<string, string>>;
-      path?: string;
-      gateContent: GateContent;
-    };
-
-    // v0.4: intent field. v0.3 compat: problem/objective/tradeoffs (not on the
-    // current GateContent type — read via a legacy cast).
-    const hasIntent = !!gateContent?.intent;
-    const legacy = gateContent as { problem?: string; objective?: string; tradeoffs?: string } | undefined;
-    const hasLegacy = !!legacy?.problem && !!legacy?.objective && !!legacy?.tradeoffs;
-    if (!authorizationId || (!hasIntent && !hasLegacy)) {
-      res.status(400).json({ error: 'Missing required fields: authorizationId, gateContent.{intent} or gateContent.{problem,objective,tradeoffs}' });
-      return;
-    }
-
-    // Sync the authorization from the SP so we can verify hashes
-    let auth: Awaited<ReturnType<typeof state.cache.syncAuthorization>>;
-    try {
-      auth = await state.cache.syncAuthorization(authorizationId);
-    } catch (err) {
-      // The Authority Server at the pinned address signs with another key: refused, and the gateway locks (cp-notify).
-      if (err instanceof AsKeyMismatchError) { res.status(409).json({ error: err.message, code: 'as_key_mismatch' }); return; }
-      throw err;
-    }
-    if (!auth) {
-      // Device keys: a mandate the gateway does not honour (no grant of its owner's device) says why, and gates nothing.
-      const why = state.cache.withheldReason(authorizationId);
-      if (why) { res.status(409).json({ error: `Not honoured: ${why.text}`, code: why.code }); return; }
-      res.status(404).json({ error: `No authorization found for ${authorizationId}` });
-      return;
-    }
-
-    // Verify gate content hashes match attestation
-    const verification = verifyGateContentHashes(gateContent, auth);
-    if (!verification.valid) {
-      res.status(400).json({ error: 'Gate content hash mismatch', details: verification.errors });
-      return;
-    }
-
-    // The limits the person set (the control plane computes their hash itself) must be the ones the server signed: this is the
-    // moment the pin is made, so a server that signed other limits is refused here, not only at the next re-check (review of #412).
-    if (boundsHash !== undefined && boundsHash !== auth.boundsHash) {
-      state.cache.invalidate(authorizationId);
-      res.status(409).json({ error: 'Not honoured: the limits the Authority Server signed are not the ones set for this mandate.', code: 'bounds_mismatch' });
-      return;
-    }
-
-    // Gate content is keyed by the per-ceremony id — twins can never collide.
-    const path = rawPath || authorizationId;
-
-    // Store gate content (encrypted if vault key is set), passing v0.4 fields through. The pinned bounds hash is the SIGNED one.
-    state.setGateContent(path, authorizationId, auth.profileId, gateContent, {
-      boundsHash: auth.boundsHash, contextHash, context, contextLabels, expiresAt: auth.signedExpiresAt,
-    });
-    console.error(`[Suveren MCP] Gate content accepted for ${path}`);
-
-    // Refresh tools on all active MCP sessions
+app.post('/internal/gate-content', internalOnly, gateContentHandler({
+  cache: state.cache,
+  setGateContent: (...a) => state.setGateContent(...a),
+  onStored: () => {
     for (const [sessionId, session] of activeSessions) {
       try {
         session.refreshTools();
@@ -469,13 +426,8 @@ app.post('/internal/gate-content', internalOnly, async (req: Request, res: Respo
         console.error(`[Suveren MCP] Failed to refresh session ${sessionId}:`, err);
       }
     }
-
-    res.json({ ok: true, path });
-  } catch (err) {
-    console.error('[Suveren MCP] Error handling /internal/gate-content:', err);
-    res.status(500).json({ error: 'Internal error' });
-  }
-});
+  },
+}));
 
 app.post('/internal/service-credentials', internalOnly, (req: Request, res: Response) => {
   const { serviceId, credentials } = req.body as {
@@ -620,8 +572,8 @@ app.post('/internal/resync-gates', internalOnly, async (_req: Request, res: Resp
       // Preserve discovered display names across resyncs — the AS never
       // sees them, so the local copy is the only one.
       contextLabels: gate.contextLabels,
-      // The end date signed into the mandate: past it, a later re-sync may remove the gate (gate-resync.ts).
-      expiresAt: auth.signedExpiresAt ?? gate.expiresAt,
+      // The end date signed into the mandate (past it, a later re-sync may remove the gate) and whose mandate it is (gate-resync.ts).
+      ...resyncGateRecord(gate, auth),
     }),
   });
 
@@ -763,7 +715,7 @@ app.post('/internal/document-preview', internalOnly, async (req: Request, res: R
   }
   // R3-1: a proposal's attachment is read here only when this gateway filed the proposal; this computer's copy is not the one sent.
   if (proposalId !== undefined && !(typeof tool === 'string' && filedHere(state.proposalSubmissions.get(proposalId), tool, toolArgs))) {
-    res.json({ status: 'unavailable', reason: NOT_THIS_COMPUTER, message: 'Not available on this computer.' }); // DRAFT text
+    res.json({ status: 'unavailable', reason: NOT_THIS_COMPUTER, message: 'Not available on this computer.' }); // A4 (text round addendum 2, approved 2026-12-30)
     return;
   }
   const result = await resolveAttachmentPreview(integrationManager, { connector, kind, id }, sha256);
@@ -1740,6 +1692,27 @@ process.on('SIGINT', async () => {
 // ─── Start server ───────────────────────────────────────────────────────────
 
 /**
+ * Exit code for "another program holds this server's port" (re-check R1 F3; bundle/lib/mcp-port-held.mjs). bundle/server.js
+ * reads it: it keeps the control plane open, which tells the page, and tries again later instead of restarting both halves
+ * in a loop.
+ */
+const PORT_HELD_EXIT = MCP_PORT_HELD_EXIT;
+
+/** The main listener could not take its port: say so plainly (not a stack trace) and exit with {@link PORT_HELD_EXIT}. */
+function sayIfPortHeld(server: HttpServer): HttpServer {
+  server.once('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`[Suveren MCP] Port ${port} is already used by another program, so the gateway's AI connection cannot start. ` +
+        'Find and stop that program, or choose another port (suveren-gateway config set mcp-port <number>).');
+      process.exit(PORT_HELD_EXIT);
+    }
+    console.error('[Suveren MCP] The server could not listen:', err);
+    process.exit(1);
+  });
+  return server;
+}
+
+/**
  * Everything that decides what may start, finished BEFORE the port opens: the source folders the environment names, the
  * profiles and manifests (the company's own on top), the built-in tool groups, the personal defaults, and the check of
  * integrations.json against the manifests. A request cannot arrive while it runs, so nothing is started on a half-ready
@@ -1815,8 +1788,10 @@ async function startupChecks(): Promise<void> {
 
 // The other loopback address first (src/lib/loopback-listen.ts, A7-1): an assistant set up with `localhost` must not
 // reach another program on [::1]. Taken by someone else: do not start.
-startupChecks().then(() => holdOtherLoopback(app, port, bindHost)).then((held) => app.listen(port, mainListenHost(bindHost), () => {
+startupChecks().then(() => holdOtherLoopback(app, port, bindHost)).then((held) => sayIfPortHeld(app.listen(port, mainListenHost(bindHost), () => {
   console.error(`[Suveren MCP] HTTP server listening on http://${bindHost}:${port}${held ? ` (also holds ${otherLoopback(bindHost)} on the same port)` : ''}`);
+  // The supervisor learns that the port is ours now: a later exit is no longer "the port is held at start" (lib/mcp-port-held.mjs).
+  if (process.send && process.connected) { try { process.send({ type: MCP_LISTENING_MSG }); } catch { /* no supervisor */ } }
   console.error(`[Suveren MCP]   SSE:        http://${bindHost}:${port}/sse`);
   console.error(`[Suveren MCP]   Streamable: http://${bindHost}:${port}/mcp`);
   console.error(`[Suveren MCP]   Agent token: ${agentToken ? 'required' : 'not set (this machine only)'}`);
@@ -1977,8 +1952,11 @@ startupChecks().then(() => holdOtherLoopback(app, port, bindHost)).then((held) =
   scheduleProposalPoll();
   // Expose the executor for the control-plane's post-resolve nudge (fire-and-forget).
   triggerCommittedExecution = () => { void executeCommittedProposals(); };
-})).catch((err) => {
-  if (err instanceof LoopbackTaken) console.error(`[Suveren MCP] Refusing to start: ${err.message}`);
-  else console.error('[Suveren MCP] Start-up checks failed, so the server does not start:', err);
+}))).catch((err) => {
+  if (err instanceof LoopbackTaken) {
+    console.error(`[Suveren MCP] Refusing to start: ${err.message}`);
+    process.exit(PORT_HELD_EXIT);
+  }
+  console.error('[Suveren MCP] Start-up checks failed, so the server does not start:', err);
   process.exit(1);
 });

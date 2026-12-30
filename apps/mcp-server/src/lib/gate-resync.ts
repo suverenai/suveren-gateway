@@ -16,11 +16,23 @@ const TRANSIENT = new Set(['grants_unavailable', 'chain_unavailable', 'device_st
 
 export interface GateResyncDeps {
   cache: Pick<AttestationCache, 'syncAuthorization' | 'withheldReason' | 'invalidate' | 'endingOf' | 'holdNotServed'>;
-  gates: { getAll(): GateEntry[]; delete(id: string): void };
+  gates: { getAll(): GateEntry[]; hasAuthorization(id: string): boolean; deleteAuthorization(id: string): void };
   /** Store the gate again with what this sync verified (its signed end date among it). */
   setGateContent(entry: GateEntry, auth: NonNullable<Awaited<ReturnType<AttestationCache['syncAuthorization']>>>): void;
   log(line: string): void;
   now?: () => number;
+}
+
+/**
+ * What a re-sync stores again for a gate it verified (bin/http.ts): the signed end date (only ever later), and whose mandate it is
+ * from the mandate just verified, so a gate stored before that record existed gets it, and a restart still knows it (C4).
+ */
+export function resyncGateRecord(gate: GateEntry, auth: { signedExpiresAt?: number; mandateId?: string; proposalReaders?: { ownerDid?: string } }): { expiresAt?: number; ownerDid?: string; mandateId?: string } {
+  return {
+    expiresAt: auth.signedExpiresAt ?? gate.expiresAt,
+    ownerDid: auth.proposalReaders?.ownerDid ?? gate.ownerDid,
+    mandateId: auth.mandateId ?? gate.mandateId,
+  };
 }
 
 export async function resyncStoredGates(d: GateResyncDeps): Promise<{ synced: number; orphaned: number; kept: number }> {
@@ -37,7 +49,10 @@ export async function resyncStoredGates(d: GateResyncDeps): Promise<{ synced: nu
       // A check that could not be made (server or control plane unreachable) proves nothing: a renewal may be waiting there.
       const transient = TRANSIENT.has(d.cache.withheldReason(authzId)?.code ?? '');
       const signedEndPassed = !transient && typeof gate.expiresAt === 'number' && gate.expiresAt <= nowSec;
-      if (auth) {
+      if (!d.gates.hasAuthorization(authzId)) {
+        // Removed from this computer while the server was asked ("Remove from this computer", kept-gates.ts): never written back or held.
+        d.log(`Mandate removed from this computer during the re-sync: ${gate.path}`);
+      } else if (auth) {
         // The signed end date only ever moves later (a renewal); an answer cannot shorten what was stored before.
         d.setGateContent(gate, auth.signedExpiresAt !== undefined && typeof gate.expiresAt === 'number' && gate.expiresAt > auth.signedExpiresAt
           ? { ...auth, signedExpiresAt: gate.expiresAt } : auth);
@@ -46,7 +61,7 @@ export async function resyncStoredGates(d: GateResyncDeps): Promise<{ synced: nu
       } else if (signedEndPassed || ending === 'revoked_verified' || ending === 'expired_signed' || ending === 'replaced' || d.cache.withheldReason(authzId)?.code === 'mandate_revoked') {
         // A verified ending: the owner's device signed the revoke, the person replaced it here, or its signed end date passed.
         d.cache.invalidate(authzId);
-        d.gates.delete(authzId);
+        d.gates.deleteAuthorization(authzId);
         orphaned++;
         d.log(`Ended mandate's gate removed (${signedEndPassed ? 'signed end date passed' : ending ?? 'revoked with a device signature'}): ${gate.path}`);
       } else if (verdict === 'withheld' && ending === undefined) {
@@ -54,7 +69,7 @@ export async function resyncStoredGates(d: GateResyncDeps): Promise<{ synced: nu
         d.log(`Mandate not honoured (${d.cache.withheldReason(authzId)!.code}): ${gate.path}`);
       } else {
         // The server's word alone: not honoured, kept (see the file comment).
-        d.cache.holdNotServed(authzId, gate.profileId);
+        d.cache.holdNotServed(authzId, gate.profileId, { ownerDid: gate.ownerDid, mandateId: gate.mandateId });
         kept++;
         d.log(`Mandate not honoured, gate kept (${d.cache.withheldReason(authzId)!.code}): ${gate.path}`);
       }

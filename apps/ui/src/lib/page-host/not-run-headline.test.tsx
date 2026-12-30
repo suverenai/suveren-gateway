@@ -58,6 +58,45 @@ describe('the headline of a ticket that did not run', () => {
     expect(headline()).toBe('Sales · create — not run');
   });
 
+  it('re-check R2 F2: approved, the gateway stopped before running it: "— not run", and the box names the stop, not the team list', async () => {
+    sp.outcome = { state: 'failed', outcome: 'not_run', cause: 'stopped' } satisfies OutcomeResponse;
+    render(<ReceiptCard receipt={receipt()} manifests={[MANIFEST]} spUrl="" formatDate={() => ''} onOpenComplete={() => undefined} />);
+    await screen.findByTestId('not-run-mark');
+    expect(headline()).toBe('Quote drafted — not run');
+    // addendum 2, E6 (approved, Rec. A): the box on the real card, verbatim
+    const box = screen.getByTestId('outcome-box');
+    expect(box.querySelector('h4')!.textContent).toBe('Not run');
+    expect(box.querySelector('.outcome-note')!.textContent).toBe('Approved, but your gateway stopped before it ran this. Nothing was done. Ask the AI to request it again.');
+    expect(document.body.textContent).not.toMatch(/member list/);
+  });
+
+  it('re-check R2 F2: started, and the process that ran it is gone: "— outcome unknown", never a plain "Quote drafted"', async () => {
+    sp.outcome = { state: 'intent', at: 1, unknown: true } satisfies OutcomeResponse;
+    render(<ReceiptCard receipt={receipt()} manifests={[MANIFEST]} spUrl="" formatDate={() => ''} onOpenComplete={() => undefined} />);
+    await screen.findByTestId('outcome-unknown-mark');
+    // addendum 2, E8 (approved, Rec. A): the mark after the headline
+    expect(headline()).toBe('Quote drafted — outcome unknown');
+    // addendum 2, E7 (approved, Rec. A): the box on the real card, verbatim, with the connector's display name
+    const box = screen.getByTestId('outcome-box');
+    expect(box.getAttribute('data-outcome')).toBe('unknown');
+    expect(box.querySelector('h4')!.textContent).toBe('Outcome unknown');
+    expect(box.querySelector('.outcome-note')!.textContent).toBe('Your gateway started this and then stopped, so it does not know whether it was done. Check in ERP before you ask the AI again.');
+  });
+
+  it('addendum 2, E8: the dashboard and mandate rows carry "— outcome unknown" too', async () => {
+    sp.outcome = { state: 'intent', at: 1, unknown: true };
+    render(<span data-testid="row">Sales · Quote drafted<NotRunMark proposalId="26c99203394f" /></span>);
+    await screen.findByTestId('outcome-unknown-mark');
+    expect(screen.getByTestId('row').textContent).toBe('Sales · Quote drafted — outcome unknown');
+  });
+
+  it('started and still running (no `unknown`): the headline as it was', async () => {
+    sp.outcome = { state: 'intent', at: 1 } satisfies OutcomeResponse;
+    render(<ReceiptCard receipt={receipt()} manifests={[MANIFEST]} spUrl="" formatDate={() => ''} onOpenComplete={() => undefined} />);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(headline()).toBe('Quote drafted');
+  });
+
   it('a ticket that ran, or failed otherwise: the headline as it was', async () => {
     for (const o of [{ state: 'done', at: 1 }, { state: 'failed', outcome: 'refused' }]) {
       sp.outcome = o;

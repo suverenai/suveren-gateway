@@ -625,6 +625,31 @@ jobs:
 
           $deadline = (Get-Date).AddSeconds(30)  # open-ui's own minimized cmd exits once the gateway serves
           while ((Get-Date) -lt $deadline -and (Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" | Where-Object { $_.CommandLine -like '*suveren-gateway.cmd*open-ui*' -and $_.CommandLine -notlike '* /K *' })) { Start-Sleep -Seconds 1 }
+          # The Start-menu shortcut's page carries a FIRST-START opener, so the start page shows no setup-code field, and the
+          # opener never appears on a command line: `open` writes a hand-off page in the owner-only data folder and passes
+          # only its path to `start` (bundle/lib/open-browser.mjs). A touch opener would not do: `open` falls back to one when
+          # no first-start opener can be made, and the page would then ask for the code. So the page's opener must be one of
+          # the files in first-start-openers (named by the token's SHA-256). Whether the runner's browser then follows the
+          # page is NOT checked here (if it did, the opener is used up and gone, and this check fails: then look at that first).
+          $data = Join-Path $env:USERPROFILE '.suveren'
+          $handoff = Join-Path $data 'handoff'
+          $pages = @(Get-ChildItem -Path $handoff -Filter '*.html' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt (Get-Date).AddMinutes(-5) })
+          if ($pages.Count -eq 0) { throw "open-ui wrote no hand-off page in ${handoff}: the Start-menu page would come without an opener" }
+          $re = [regex]('location\.replace\("http://localhost:' + $env:SUVEREN_CP_PORT + '/#open=([A-Za-z0-9_-]{16,64})"\)')
+          $sha = [System.Security.Cryptography.SHA256]::Create()
+          $firstStart = Join-Path $data 'first-start-openers'
+          $ok = 0
+          foreach ($p in $pages) {
+            $m = $re.Match((Get-Content -Raw $p.FullName))
+            if (-not $m.Success) { continue }
+            $hex = -join ($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($m.Groups[1].Value)) | ForEach-Object { $_.ToString('x2') })
+            if (Test-Path (Join-Path $firstStart "$hex.json")) { $ok++ }
+          }
+          if ($ok -eq 0) { throw "no fresh hand-off page in $handoff goes on to http://localhost:$($env:SUVEREN_CP_PORT)/ with a first-start opener (in $firstStart): the start page would ask for the setup code" }
+          # On failure only the process's name and id: its command line would put the opener in the CI log.
+          $leak = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('#open=') })
+          if ($leak.Count -gt 0) { throw "an opener is on a command line of: $(($leak | ForEach-Object { "$($_.Name) (pid $($_.ProcessId))" }) -join ', ')" }
+          Write-Host "confirmed: open-ui handed the browser a hand-off page with a first-start opener ($ok of $($pages.Count) fresh page(s)); no command line carries an opener."
           & bundle\windows\ci-assert-no-console-window.ps1   # while the gateway is still running
           # Clean up before the rest of this job's scenarios run.
           schtasks /End /TN Suveren 2>$null | Out-Null

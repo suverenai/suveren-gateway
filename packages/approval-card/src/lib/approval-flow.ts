@@ -22,6 +22,11 @@ export interface DecisionResult {
    * it does not end the card's wait for the outcome: a refusal after the approval is still shown.
    */
   line?: string;
+  /**
+   * The line of the "not known" result when no outcome came within the card's wait, if this decision has its
+   * own ({@link ownerWaitLine} for a colleague's approval). None: the owner's own text stands.
+   */
+  unknownLine?: string;
 }
 
 /**
@@ -31,6 +36,20 @@ export interface DecisionResult {
 export function ownerRunsItLine(ownerName: string | null | undefined): string {
   const name = ownerName?.trim();
   return name ? `${name}'s gateway runs it now` : "The owner's gateway runs it now";
+}
+
+/**
+ * A colleague's approval is in, and after a while still no outcome (text round addendum 2, D3, approved 2026-12-30). The fallback
+ * without a name follows D1's pattern ("The owner's gateway …").
+ */
+export function ownerWaitLine(ownerName: string | null | undefined): string {
+  const name = ownerName?.trim();
+  return `No answer yet. ${name ? `${name}'s` : "The owner's"} gateway will run it once it gets the ticket; nothing more is needed from you.`;
+}
+
+/** The result of a colleague's approval that needs no further one: the stamp's line (D1) and its own "not known" line (D3). */
+export function colleagueApprovedResult(ownerName: string | null | undefined): DecisionResult {
+  return { line: ownerRunsItLine(ownerName), unknownLine: ownerWaitLine(ownerName) };
 }
 
 /** "Approving…" while the call is out (§17.5.1). */

@@ -121,8 +121,8 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const no = (reason: CardReason): CardCheck => ({ ok: false, reason });
 
 /** The Authority Server's answer to a read, as a reason when it failed. */
-function readFailure(r: { status: number; code: string }, session: DeviceSession): CardReason {
-  if (r.status === 401 || r.code === 'SESSION_EXPIRED') { session.lost(); return 'session_ended'; }
+function readFailure(r: { status: number; code: string }, session: DeviceSession, bearer: string): CardReason {
+  if (r.status === 401 || r.code === 'SESSION_EXPIRED') { session.lost(bearer); return 'session_ended'; }
   return 'reads_failed';
 }
 
@@ -211,7 +211,7 @@ export async function checkCard(d: CheckDeps, proposal: Proposal): Promise<CardC
 
   // 4. the signed mandate
   const mandates = await mandatesRead;
-  if (!mandates.ok) return no(readFailure(mandates, d.session));
+  if (!mandates.ok) return no(readFailure(mandates, d.session, bearer));
   if (mandates.data.revoked) return no('mandate_ended');
   const blobs = (Array.isArray(mandates.data.mandates) ? mandates.data.mandates : [])
     .map((m) => (isObj(m) && typeof m.blob === 'string' ? m.blob : null)).filter((b): b is string => b !== null);
@@ -252,7 +252,7 @@ export async function checkCard(d: CheckDeps, proposal: Proposal): Promise<CardC
 
   // 6a. the owner's grant of exactly this mandate, against the owner's own verified chain
   const grants = await grantsRead;
-  if (!grants.ok) return no(readFailure(grants, d.session));
+  if (!grants.ok) return no(readFailure(grants, d.session, bearer));
   const rows = grantRowsOf(grants.data);
   if (!rows || !full) return no('reads_failed');
   let granted: Awaited<ReturnType<typeof checkGrantPinned>>;

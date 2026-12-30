@@ -154,6 +154,11 @@ export class StubAs {
     return new Promise(r => { this.server.closeAllConnections?.(); this.server.close(() => r()); });
   }
 
+  /** Back on the same address after `close()` (a server that was switched off, an outage that ended). */
+  resume(): Promise<void> {
+    return new Promise(r => this.server.listen(this.port, '127.0.0.1', () => r()));
+  }
+
   // ─── what the dashboard / the browser would do ──────────────────────────
 
   /** `POST /api/enrolment-codes` (an email-link session in the real AS). */

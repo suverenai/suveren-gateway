@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { Proposal } from '@suveren/approval-card/types';
 import { BUILD_COMMIT, PHONE_FIRST_SETUP } from './lib/config';
 import { createRuntime } from './lib/runtime';
+import type { DeviceSession } from './lib/session';
 import { assess, probe, requestPersistentStorage, type Need } from './lib/compat';
 import { RegisterDriver } from './lib/register-driver';
 import { JoinDriver } from './lib/join-driver';
@@ -76,6 +77,36 @@ type View =
   | { t: 'join'; notice?: string }
   | { t: 'locked'; error: string | null; ended: boolean; canForget: boolean }
   | { t: 'home'; tab: HomeTab; rotate?: boolean };
+
+/**
+ * The shell's watch on the phone's own session limits. Content is hidden when the app goes to the background, and a session
+ * ends after more than 5 minutes away (plan 8, DEC-24, 6.2); the limits (an hour of no use, 12 hours after the last check) are
+ * looked at on a slow timer. `onEnded` (the open screen) is never called while a decision holds the session: it opens the
+ * session again with one touch, and the touch prompt itself may send the app to the background (B3 review).
+ * Exported for the tests.
+ */
+export function useSessionWatch(rt: { session: Pick<DeviceSession, 'bearer' | 'held' | 'noteBackground' | 'noteForeground'> }, atHome: () => boolean, onEnded: () => void, everyMs = 15_000): void {
+  const ended = useRef(onEnded);
+  ended.current = onEnded;
+  const home = useRef(atHome);
+  home.current = atHome;
+  useEffect(() => {
+    const check = () => { if (home.current() && !rt.session.held() && !rt.session.bearer()) ended.current(); };
+    const onVis = () => {
+      if (document.hidden) {
+        document.body.classList.add('ap-blank');
+        rt.session.noteBackground();
+      } else {
+        document.body.classList.remove('ap-blank');
+        rt.session.noteForeground();
+        check();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    const t = window.setInterval(check, everyMs);
+    return () => { document.removeEventListener('visibilitychange', onVis); window.clearInterval(t); };
+  }, [rt, everyMs]);
+}
 
 /** The theme switch is the gateway's (shared `ThemeToggle`, `useTheme`: `data-theme` on <html>, system default, remembered in localStorage). */
 export default function App() {
@@ -164,29 +195,7 @@ function Screens() {
     })();
   }, [rt]);
 
-  // Content is hidden when the app goes to the background, and a session ends after more than 5 minutes away (plan 8, DEC-24, 6.2).
-  useEffect(() => {
-    const onVis = () => {
-      if (document.hidden) {
-        document.body.classList.add('ap-blank');
-        rt.session.noteBackground();
-      } else {
-        document.body.classList.remove('ap-blank');
-        rt.session.noteForeground();
-        if (viewRef.current.t === 'home' && !rt.session.bearer()) locked(null, true);
-      }
-    };
-    document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
-  }, [rt, locked]);
-
-  // The phone's own session limits (an hour of no use, 12 hours after the last check) are looked at on a slow timer.
-  useEffect(() => {
-    const t = window.setInterval(() => {
-      if (viewRef.current.t === 'home' && !rt.session.bearer()) locked(null, true);
-    }, 15_000);
-    return () => window.clearInterval(t);
-  }, [rt, locked]);
+  useSessionWatch(rt, () => viewRef.current.t === 'home', () => locked(null, true));
 
   const forgetTo = useCallback(async (notice?: string) => {
     bindPhoneHost(null);
@@ -296,6 +305,12 @@ export function Home({ rt, tab, rotate, setTab, persistent, updated, onEnded, on
   // meanwhile and the computer has not yet received the grant, the request can show as open again. A give the server still lists and refuses
   // because the grant is stored marks it again (mandate-give.ts `alreadyGiven`), but the real server stops listing a granted give.
   const [givenHere, setGivenHere] = useState<Map<string, number>>(() => new Map());
+  // The server ended the session on any call, a read of any tab included (owner decision B3): the open screen at once, on every tab.
+  // Never while a decision holds the session (it opens it again with one check and the card shows its result; B3 review).
+  const onEndedRef = useRef(onEnded);
+  onEndedRef.current = onEnded;
+  const ended = useCallback(() => { if (!rt.session.held()) onEndedRef.current(); }, [rt]);
+  useEffect(() => rt.session.onLost(ended), [rt, ended]);
   return (
     <div className="ap-shell">
       <div {...(locked ? { inert: '', 'aria-disabled': true } : {})} data-testid="app-nav">
@@ -303,9 +318,9 @@ export function Home({ rt, tab, rotate, setTab, persistent, updated, onEnded, on
           items={[{ id: 'requests', label: P.navRequests }, { id: 'mandates', label: P.navMandates }, { id: 'tickets', label: P.navTickets }, { id: 'devices', label: P.navDevices }]} />
       </div>
       {/* One mounted request view for both tabs: the mandates read with the requests (own, held, ended notes, the End driver) and keep their state across a switch. */}
-      {(tab === 'requests' || tab === 'mandates') && <Requests rt={rt} view={tab} onEnded={onEnded} openRequest={openRequest} onOpened={onOpened} givenHere={givenHere} setGivenHere={setGivenHere} />}
+      {(tab === 'requests' || tab === 'mandates') && <Requests rt={rt} view={tab} onEnded={ended} openRequest={openRequest} onOpened={onOpened} givenHere={givenHere} setGivenHere={setGivenHere} />}
       {tab === 'tickets' && <TicketsPage />}
-      {tab === 'devices' && <Devices rt={rt} persistent={persistent} updated={updated} onAdd={() => setTab('admit')} onEnded={onEnded} onRemovedSelf={onRemovedSelf} startRotate={rotate} onLockChange={setLocked} />}
+      {tab === 'devices' && <Devices rt={rt} persistent={persistent} updated={updated} onAdd={() => setTab('admit')} onEnded={ended} onRemovedSelf={onRemovedSelf} startRotate={rotate} onLockChange={setLocked} />}
       {tab === 'admit' && <AdmitFlow rt={rt} onDone={() => setTab('devices')} />}
     </div>
   );

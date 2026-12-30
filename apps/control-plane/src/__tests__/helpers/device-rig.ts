@@ -33,7 +33,7 @@ import { asAuthHeaders } from '../../lib/as-credential';
 import { computeIntentDisclosureHash } from '@hap/core';
 import type { CeremonyDeps } from '../../lib/mandate-ceremony';
 import type { MandateGrants } from '../../lib/mandate-grants';
-import { signInFailedReason } from '../../lib/session-reasons';
+import { discardReason, signInFailedReason } from '../../lib/session-reasons';
 import { activeTeamId } from '../../lib/managed-team';
 import { createManagedWrongTeamLock } from '../../lib/session-lock';
 
@@ -137,7 +137,7 @@ export interface GatewayRig {
   configured: Array<{ credential: string; keyHex?: string }>;
   alarms: string[];
   discards: { count: number };
-  /** What the MCP server was told, in order: `reconnecting` / `device-refused` (as index.ts sends them) and `configure` (a hand-over). */
+  /** What the MCP server was told, in order: `reconnecting` / `device-refused` / `device-alarm` (as index.ts sends them, a discard's reason included) and `configure` (a hand-over). */
   mcpEvents: string[];
   /** Set `wait` to hold every MCP hand-over until it resolves. */
   configureGate: { wait: Promise<void> | null };
@@ -167,6 +167,8 @@ export interface GatewayRig {
 }
 
 export interface BootOptions {
+  /** Record a discard's reason in `mcpEvents`, as index.ts tells the MCP server (`unconfigureSession(discardReason(vault))`). */
+  discardTellsMcp?: boolean;
   dir?: string;
   as: StubAs;
   /** SUVEREN_DEVICE_KEYS. Default on. */
@@ -190,7 +192,7 @@ export interface BootOptions {
   /** Mount `/api/mandate` (the sign page's router, step 13) with the real ceremony; only the intent delivery is a recorder. */
   /** A managed gateway (IT policy `Team`) locked to this team id, wired as index.ts wires it (the real wrong-team lock). */
   managedTeam?: string;
-  mandate?: { deliver?: CeremonyDeps['deliverGateContent']; reads?: import('../../routes/mandate').MandateReads };
+  mandate?: { deliver?: CeremonyDeps['deliverGateContent']; reads?: import('../../routes/mandate').MandateReads; kept?: import('../../routes/mandate').KeptMandates };
 }
 
 export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
@@ -241,7 +243,9 @@ export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
       timers,
       onAlarm: c => { alarms.push(c); },
       notifyIdentityReset: o.notifyIdentityReset,
-      discard: () => { vault.clearSpCookie(); discards.count++; },
+      // As index.ts: the vault's credential goes, and the MCP server is told why (`discardReason`).
+      // `discardTellsMcp`: as index.ts, the MCP server is also told why (`discardReason`) and it is recorded in `mcpEvents`.
+      discard: () => { vault.clearSpCookie(); discards.count++; const why = o.discardTellsMcp ? discardReason(vault) : undefined; if (why) mcpEvents.push(why); },
       reconnecting: async () => { mcpEvents.push('reconnecting'); },
       onSignInFailed: r => { mcpEvents.push(signInFailedReason(r)); },
       decision: o.decision,
@@ -279,7 +283,7 @@ export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
       signedMandate: async (authorizationId: string) => { const r = await o.mandate!.reads?.signedMandate?.(authorizationId); return r && 'old' in r ? r.old : null; },
       ...(grants ? { grants } : {}),
     });
-    app.use('/api/mandate', json, guard, createMandateRouter(ceremonyDeps, o.mandate.reads));
+    app.use('/api/mandate', json, guard, createMandateRouter(ceremonyDeps, o.mandate.reads, o.mandate.kept));
     app.use('/internal', json, createInternalMandateRouter(() => 'sekret', ceremonyDeps));
   }
   const server: Server = await new Promise(r => { const sv = app.listen(0, o.listenHost ?? '127.0.0.1', () => r(sv)); });

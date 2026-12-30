@@ -47,6 +47,11 @@ const T_BASE = liveTexts({
   connectWhy: 'This gateway is not yet connected to your account. This step connects it. You do it once on every computer.', // 106
   connectHow: 'The button opens suveren.ai in your browser. Sign in there with your email, then follow the steps on that page. Then press Connect there and come back to this page.', // 53 (approved 2026-11-30, B5; sign-in sentence approved 2026-12-16)
   connectButton: 'Connect', // 54
+  // Under the start page's Setup code field, and after a wrong code: where a person without a terminal gets a page that has it
+  // (startCodeHint picks by the gateway's computer). Approved 2026-12-30: the Start-menu sentence on Windows only; macOS and
+  // Linux have no Suveren app to open until the 1.1 .pkg.
+  startCodeHintWindows: "Open Suveren again from your Start menu or your apps. If you can't find it, ask whoever set up Suveren on this computer.",
+  startCodeHintOther: 'Ask whoever set up Suveren on this computer.',
   // Shown only while the gateway uses the hosted Authority Server (isHostedAs); never sent to the AI. Approved 2026-12-10 (B1, B2).
   testServerNote: 'This gateway uses Suveren\'s test server. It is for trying Suveren out, not for real work. For real work, your company runs its own server.', // B1
   testServerCardNote: 'This is Suveren\'s test server. It is for testing only. Your IT can set your company\'s own server instead.', // B2
@@ -392,8 +397,16 @@ export const PW = liveTexts({
   helloButton: 'Confirm with Windows Hello', // approved 2026-12-01
 });
 
-/** A first-start code that is not the gateway's (POST /auth/start/open answers claim_wrong). */
-const CLAIM_WRONG = 'The code does not match. Run `suveren-gateway open` to get a page that already has it.';
+/**
+ * The sentence under the start page's Setup code field, for the GATEWAY's computer (`platform` from GET /auth/start/status,
+ * the control plane's process.platform), never the browser's. Not known: the sentence that is true everywhere.
+ */
+export function startCodeHint(gatewayPlatform?: string): string {
+  return gatewayPlatform === 'win32' ? T.startCodeHintWindows : T.startCodeHintOther;
+}
+
+/** A first-start code that is not the gateway's (POST /auth/start/open answers claim_wrong). Approved 2026-12-30. */
+const claimWrongText = (gatewayPlatform?: string): string => `The code does not match. ${startCodeHint(gatewayPlatform)}`;
 
 /** The three codes a check by password can be refused with. */
 export const PASSWORD_CHECK_CODES: readonly string[] = ['check_password_required', 'wrong_password', 'too_many_attempts'];
@@ -403,7 +416,6 @@ export const PASSWORD_CHECK_CODES: readonly string[] = ['check_password_required
  * Match on the body's `code`, never the HTTP status. Any other code falls to {@link textForCode}.
  */
 export function passwordCheckText(code: string | undefined, retryAfterSeconds?: number, fallback?: (code: string | undefined) => string): string {
-  if (code === 'claim_wrong') return CLAIM_WRONG;
   if (code === 'check_password_required') return PW.required;
   if (code === 'wrong_password') return PW.wrong;
   if (code === 'too_many_attempts') return PW.tooMany(minutesText(retryAfterSeconds));
@@ -421,6 +433,8 @@ export interface TextContext {
   asCode?: string;
   /** The request carried the unlock password as a check (a computer without Touch ID): the three password codes read as the PW texts. */
   check?: 'password';
+  /** The gateway's computer (`platform` of GET /auth/start/status): the wrong-code text names the Start menu only on Windows. */
+  gatewayPlatform?: string;
 }
 
 /** "10 minutes" for the wait the control plane named; at least one minute. */
@@ -457,7 +471,7 @@ export function textForCode(code: string | undefined, ctx: TextContext = {}): st
     case 'not_local': return T.notLocal;
     // Password
     case 'wrong_password': return T.wrongPassword;
-    case 'claim_wrong': return CLAIM_WRONG; // the Connect screen's typed code
+    case 'claim_wrong': return claimWrongText(ctx.gatewayPlatform); // the Connect screen's typed code
     case 'too_many_attempts':
     case 'rate_limited': return `Too many tries. Try again in ${minutesText(ctx.retryAfterSeconds)}.`; // 87
     case 'password_invalid': return T.passwordTooShort;

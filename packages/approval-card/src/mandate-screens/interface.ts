@@ -29,6 +29,8 @@ export interface HeldBackMandate {
   adminName: string | null;
   /** Personal workspace or a team: only a team's alarm says "tell your admin". Unknown counts as a team. */
   workspace?: 'personal' | 'team';
+  /** The gateway's own word: it keeps this mandate but does not use it, and the person may remove it from this computer (C4). */
+  removable?: boolean;
 }
 
 /**

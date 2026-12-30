@@ -68,7 +68,7 @@ import { requireAllowedHost } from './middleware/host-guard';
 import { refuseAmbiguousPath, isApiPath } from './middleware/request-path';
 import { OAuthStateStore } from './lib/oauth-state';
 import { mcpPublicPort } from './lib/mcp-public-port';
-import { getToolFacts, getToolDisplay, mcpRekeyClient, pushGateContent, pushServiceCredentials, setInternalSecret, getManifests, getGateContent, getEnrichedAuthorizations, getSkippedCommitments, McpAnswerError, getMyPendingProposals, MCP_BASE, runCommittedProposals, setLiveStatus, resyncGates, setReadPolicy, configure as configureMcp, unconfigureSession, replaceIntegration, startPendingIntegrations, getProposalFacts, getHeldBack, getSignedMandate, recordReplacedMandate, listReplacedMandates, noteReplacedRevokeAttempt, clearReplacedMandate } from './lib/mcp-bridge';
+import { getToolFacts, getToolDisplay, mcpRekeyClient, pushGateContent, pushServiceCredentials, setInternalSecret, getManifests, getGateContent, getEnrichedAuthorizations, getSkippedCommitments, McpAnswerError, getMyPendingProposals, MCP_BASE, runCommittedProposals, setLiveStatus, resyncGates, setReadPolicy, configure as configureMcp, unconfigureSession, replaceIntegration, startPendingIntegrations, getProposalFacts, getHeldBack, getSignedMandate, removeKeptMandate, recordReplacedMandate, listReplacedMandates, noteReplacedRevokeAttempt, clearReplacedMandate } from './lib/mcp-bridge';
 import { createEstablish } from './lib/device-session-establish';
 import { createSignInSweep } from './lib/device-signin-sweep';
 import { createAsKeyCheck, asPinning } from './lib/device-as-trust';
@@ -131,7 +131,8 @@ import { firstStartFragment, touchUnlockFragment, NOTIFY_OPENER_TTL_MS } from '.
 import { handoffUrl } from '../../../bundle/lib/handoff.mjs';
 import { loadInternalSecret, internalSecret as internalSecretValue } from './lib/internal-secret';
 import { watchSupervisor } from './lib/supervisor-watch';
-import { mountInternalAuth } from './lib/internal-auth';
+import { InternalPeerUnproven, mountInternalAuth } from './lib/internal-auth';
+import { inferPortHeld, listenForPortState, mcpPortHealth, mcpPortHeldBy } from './lib/mcp-port-state';
 import { formatPinFingerprint, buildPinnedHttpsAgent, isPinCheckError, type AsFetchPinning } from './lib/as-tls-pin';
 import { asAuthHeaders } from './lib/as-credential';
 import { checkDataDir } from '../../../bundle/lib/data-format.mjs';
@@ -270,6 +271,7 @@ const shownSnapshotStore = new ShownSnapshotStore(DATA_DIR);
 
 loadInternalSecret(); // from the supervisor's pipe (bundle/server.js); an explicit env value still counts where an operator sets one
 watchSupervisor('[Control Plane]'); // stop when bundle/server.js is gone (lib/supervisor-watch.ts)
+listenForPortState(); // the supervisor says when another program holds the MCP port (lib/mcp-port-state.ts)
 const internalSecret = internalSecretValue() || randomBytes(32).toString('hex');
 setInternalSecret(internalSecret);
 
@@ -380,7 +382,8 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
     discard: () => { vault.clearSpCookie(); return unconfigureSession(discardReason(vault)); },
     reconnecting: () => unconfigureSession('reconnecting'),
     // A sign-in that failed with no session held: `reconnecting` while it can still work by itself (the Authority Server
-    // unreachable, a 5xx, rate limited), `device-refused` when it will not (refused, chain invalid, device removed, ...).
+    // unreachable, a 5xx, rate limited), `device-refused` when it will not (refused, chain invalid, device removed, ...),
+    // `device-alarm` when this gateway refused the Authority Server's chain (rolled back, forked).
     onSignInFailed: (r) => {
       void unconfigureSession(signInFailedReason(r)).catch(err => console.error('[Control Plane] Failed to tell the MCP server why the sign-in failed:', err));
     },
@@ -838,7 +841,7 @@ app.use('/autostart', jsonParser, authGuard, createAutostartRouter());
 // E2EE intent encryption (P5.5)
 // Local display preferences (desktop notifications). Never holds secrets.
 // The web page signs mandates through the same steps as the AI path (lib/mandate-ceremony.ts).
-app.use('/api/mandate', jsonParser, authGuard, createMandateRouter(mandateCeremonyDeps, { heldBack: getHeldBack, signedMandate: getSignedMandate }));
+app.use('/api/mandate', jsonParser, authGuard, createMandateRouter(mandateCeremonyDeps, { heldBack: getHeldBack, signedMandate: getSignedMandate }, { remove: removeKeptMandate }));
 // The join screens (DEC-73 step 4): a gateway with a device chain only; without one the path stays the proxy's, unchanged.
 if (deviceTeamJoin) app.use('/api/team-join', jsonParser, authGuard, createTeamJoinRouter(deviceTeamJoin));
 if (deviceTeamChanges) app.use('/api/team-changes', jsonParser, authGuard, createTeamChangesRouter(deviceTeamChanges));
@@ -1549,6 +1552,9 @@ app.get('/health', async (req: Request, res: Response) => {
     // Where AI assistants connect (the UI's setup snippet) — see
     // lib/mcp-public-port.ts for why the UI must not guess it.
     mcpPort: mcpPublicPort(process.env, MCP_BASE),
+    // Another program holds the MCP port (lib/mcp-port-state.ts): only the state and the port number, so the sign-in
+    // screen can say why signing in cannot finish. Absent otherwise. Additive.
+    ...mcpPortHealth(),
     session: buildSessionHealth(vault),
     // Is the session with the Authority Server established (a credential is held), not only the vault open. Additive.
     asSession: asSessionEstablished(vault),
@@ -1653,6 +1659,11 @@ holdOtherLoopback(app, port, bindHost).then((held) => app.listen(port, mainListe
         lastErr = err;
         await new Promise(r => setTimeout(r, delay));
       }
+    }
+    if (lastErr instanceof InternalPeerUnproven) inferPortHeld(Number(new URL(MCP_BASE).port) || null);
+    if (mcpPortHeldBy() !== null) {
+      console.error(`[Control Plane] ⚠ Another program uses port ${mcpPortHeldBy()}: it is not this gateway's MCP server, so the AI connection is not running and nothing is sent there. Find and stop that program, or choose another port (suveren-gateway config set mcp-port <number>).`);
+      return;
     }
     console.error(`[Control Plane] ⚠ Could not reach MCP server at ${MCP_BASE} for manifests within 60 s — wrong SUVEREN_MCP_INTERNAL_URL? (dev=:3431, npm=:3430). ${lastErr instanceof Error ? lastErr.message : lastErr}`);
   })();
