@@ -64,3 +64,16 @@ describe('C4: Remove from this computer', () => {
     expect(screen.getByTestId('held-card')).toBeTruthy();
   });
 });
+
+describe('C4: a failed re-read after removing', () => {
+  it('keeps the cards as the gateway last listed them (review L4)', async () => {
+    render(<MemoryRouter><Host /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove from this computer' }));
+    const reads = gw.heldReads;
+    gw.held = null as never;   // the gateway cannot say now
+    gw.answer!({ ok: false, code: 'offline' });
+    await waitFor(() => expect(gw.heldReads).toBe(reads + 1));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove from this computer' })).toHaveProperty('disabled', false));
+    expect(screen.getByTestId('held-card')).toBeTruthy();
+  });
+});

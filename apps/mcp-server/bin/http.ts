@@ -68,7 +68,7 @@ import { decryptRejectionNote } from '../src/lib/proposal-content';
 import { resolveProposalFacts, controlPlaneDevice } from '../src/lib/device-decisions';
 import { readSignedMandate, latestSigned } from '../src/lib/mandate-change';
 import { makeGrantGate } from '../src/lib/mandate-grants';
-import { resyncStoredGates } from '../src/lib/gate-resync';
+import { resyncStoredGates, resyncGateRecord } from '../src/lib/gate-resync';
 import { heldBackList, keptGateRemoveHandler } from '../src/lib/kept-gates';
 import { AsKeyMismatchError } from '../src/lib/attestation-cache';
 import { checkSentArgs, resultView, headlineArgs, approvedHeadlineArgs, archivedApprovedArgs } from '../src/lib/ticket-content';
@@ -474,6 +474,8 @@ app.post('/internal/gate-content', internalOnly, async (req: Request, res: Respo
     // Store gate content (encrypted if vault key is set), passing v0.4 fields through. The pinned bounds hash is the SIGNED one.
     state.setGateContent(path, authorizationId, auth.profileId, gateContent, {
       boundsHash: auth.boundsHash, contextHash, context, contextLabels, expiresAt: auth.signedExpiresAt,
+      // whose mandate it is, from the mandate verified just now: the kept gate's only owner record after a restart (C4)
+      ownerDid: auth.proposalReaders?.ownerDid, mandateId: auth.mandateId,
     });
     console.error(`[Suveren MCP] Gate content accepted for ${path}`);
 
@@ -636,8 +638,8 @@ app.post('/internal/resync-gates', internalOnly, async (_req: Request, res: Resp
       // Preserve discovered display names across resyncs — the AS never
       // sees them, so the local copy is the only one.
       contextLabels: gate.contextLabels,
-      // The end date signed into the mandate: past it, a later re-sync may remove the gate (gate-resync.ts).
-      expiresAt: auth.signedExpiresAt ?? gate.expiresAt,
+      // The end date signed into the mandate (past it, a later re-sync may remove the gate) and whose mandate it is (gate-resync.ts).
+      ...resyncGateRecord(gate, auth),
     }),
   });
 

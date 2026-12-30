@@ -248,13 +248,14 @@ export class AttestationCache {
    * (recheck R4 F2): it is not honoured (nothing is cached for it) and it is listed as held back with this verdict, so the page and
    * the AI can say why. The timer's re-check asks again; once the server serves it again and every check holds, it gates again.
    */
-  holdNotServed(authorizationId: string, profileId: string): void {
+  holdNotServed(authorizationId: string, profileId: string, stored?: { ownerDid?: string; mandateId?: string }): void {
     const e = this.ending.get(authorizationId);
-    // who owns it and which mandate it is, from what this gateway knew of it (the page names the person's own mandate as theirs)
+    // who owns it and which mandate it is, from what this gateway knew of it (the page names the person's own mandate as theirs);
+    // after a restart only the stored gate's own record of the mandate it verified knows (gate-store.ts GateEntry.ownerDid)
     const prev = this.withheld.get(authorizationId);
     const known = this.lastKnown.get(authorizationId);
-    const ownerDid = prev?.ownerDid ?? known?.ownerDid;
-    const mandateId = prev?.mandateId ?? known?.mandateId;
+    const ownerDid = prev?.ownerDid ?? known?.ownerDid ?? stored?.ownerDid;
+    const mandateId = prev?.mandateId ?? known?.mandateId ?? stored?.mandateId;
     const who = { ...(ownerDid ? { ownerDid } : {}), ...(mandateId ? { mandateId } : {}) };
     this.authorizations.delete(authorizationId);
     if (e === 'revoked' || e === 'expired') {
@@ -287,12 +288,21 @@ export class AttestationCache {
    */
   forgetKept(authorizationId: string): boolean {
     if (!this.isNotServedHold(authorizationId)) return false;
+    // The removal wins over a sync already on its way: from now on this id is never asked about, cached or held again here.
+    this.removedHere.add(authorizationId);
+    this.dropAll(authorizationId);
+    return true;
+  }
+
+  /** Ids the person removed from this computer ({@link forgetKept}). In memory: their stored gate is gone from disk. */
+  private removedHere = new Set<string>();
+
+  private dropAll(authorizationId: string): void {
     this.withheld.delete(authorizationId);
     this.authorizations.delete(authorizationId);
     this.ending.delete(authorizationId);
     this.lastKnown.delete(authorizationId);
     this.verifiedAt.delete(authorizationId);
-    return true;
   }
 
   /**
@@ -576,6 +586,14 @@ export class AttestationCache {
    * Fetch attestation data from SP for a frame hash and cache it.
    */
   async syncAuthorization(authorizationId: string): Promise<CachedAuthorization | null> {
+    // Removed from this computer by the person (C4): not asked about again; and a sync that was already on its way leaves nothing behind.
+    if (this.removedHere.has(authorizationId)) return null;
+    const got = await this.syncFromServer(authorizationId);
+    if (this.removedHere.has(authorizationId)) { this.dropAll(authorizationId); return null; }
+    return got;
+  }
+
+  private async syncFromServer(authorizationId: string): Promise<CachedAuthorization | null> {
     const result = await this.spClient.getAttestations(authorizationId);
     this.ending.delete(authorizationId);
     // Not served: nothing of it is honoured from now on (not even until it would be stale).

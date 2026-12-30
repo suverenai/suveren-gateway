@@ -13,7 +13,7 @@ import type { AttestationCache } from './attestation-cache';
 
 export interface KeptGateDeps {
   cache: Pick<AttestationCache, 'isNotServedHold' | 'forgetKept' | 'getAuthorization'>;
-  gates: { delete(id: string): void };
+  gates: { deleteAuthorization(id: string): void };
   /** After a removal (the AI's tool list is built again). */
   onRemoved?: (authorizationId: string) => void;
 }
@@ -31,7 +31,7 @@ export function removeKeptGate(d: KeptGateDeps, authorizationId: unknown): KeptR
   if (!d.cache.isNotServedHold(authorizationId) || d.cache.getAuthorization(authorizationId)) {
     return { status: 409, body: { error: 'This mandate is not one this gateway keeps unused; nothing was removed.', code: 'not_kept' } };
   }
-  d.gates.delete(authorizationId);
+  d.gates.deleteAuthorization(authorizationId);
   d.cache.forgetKept(authorizationId);
   d.onRemoved?.(authorizationId);
   return { status: 200, body: { ok: true, removed: authorizationId } };

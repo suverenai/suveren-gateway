@@ -53,7 +53,8 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
       const r = await spClient.removeKeptMandate(id);
       if (!r.ok) console.warn('[Mandates] Remove from this computer refused:', r.code);
       const again = await spClient.getHeldBack();
-      setHeldRaw(again ?? []);
+      // a re-read that fails says nothing: the cards stay as the gateway last listed them
+      if (again) setHeldRaw(again);
     } finally { setRemovingId(null); }
   }, []);
   const heldIds = useMemo(() => new Set(heldRaw.filter(h => isHeldShown(hostHeldReason(h))).map(h => h.authorizationId)), [heldRaw]);

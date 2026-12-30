@@ -16,8 +16,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AttestationCache } from '../src/lib/attestation-cache';
 import { GateStore } from '../src/lib/gate-store';
-import { resyncStoredGates } from '../src/lib/gate-resync';
-import { heldBackList, keptGateRemoveHandler } from '../src/lib/kept-gates';
+import { resyncStoredGates, resyncGateRecord } from '../src/lib/gate-resync';
+import { heldBackList, keptGateRemoveHandler, removeKeptGate } from '../src/lib/kept-gates';
 import { internalAuth, isInternalCallerAuthed, peerChallengeHandler, sealedBodyParser, PEER_CHALLENGE_PATH } from '../src/lib/internal-auth';
 import { asKey, boundsProfile, signedBlob } from './helpers/signed-mandate';
 
@@ -42,13 +42,16 @@ const sp = {
   getAuthorizationSummary: async () => null,
   getPublicKey: async () => KEY.publicKeyHex,
 } as unknown as ConstructorParameters<typeof AttestationCache>[0];
-const cache = new AttestationCache(sp);
+// `let`: a test restarts the MCP server's memory (a fresh cache over the same data folder)
+let cache = new AttestationCache(sp);
 const gates = new GateStore(dir);
 const refreshed: string[] = [];
+// as bin/http.ts stores a re-synced gate (state.setGateContent with resyncGateRecord)
 const resync = () => resyncStoredGates({
   cache, gates, log: () => {},
-  setGateContent: (g, auth) => gates.set(g.authorizationId, { ...g, ...(auth.signedExpiresAt !== undefined ? { expiresAt: auth.signedExpiresAt } : {}) }),
+  setGateContent: (g, auth) => gates.set(g.authorizationId, { ...g, ...Object.fromEntries(Object.entries(resyncGateRecord(g, auth)).filter(([, v]) => v !== undefined)) }),
 });
+let rootDid = '';
 
 let mcp: Server;
 let mcpUrl = '';
@@ -62,9 +65,6 @@ let cp: {
 };
 
 beforeAll(async () => {
-  GOOD = await signedBlob(KEY, PROFILE, BOUNDS, { expires_at: nowSec() + 3600 });
-  for (const id of [KEPT, ACTIVE]) gates.set(id, { authorizationId: id, path: id, profileId: 'kept-test@1', gateContent: { intent: `intent of ${id}` }, storedAt: new Date().toISOString() });
-
   // The MCP server's internal side, as bin/http.ts wires it.
   const app = express();
   app.use(express.json());
@@ -76,7 +76,7 @@ beforeAll(async () => {
   };
   app.post(PEER_CHALLENGE_PATH, internalOnly, peerChallengeHandler(() => SECRET));
   app.get('/internal/held-back', internalOnly, (_req, res) => { res.json({ held: heldBackList(cache) }); });
-  app.post('/internal/kept-mandate/remove', internalOnly, keptGateRemoveHandler({ cache, gates, onRemoved: id => refreshed.push(id) }));
+  app.post('/internal/kept-mandate/remove', internalOnly, keptGateRemoveHandler({ get cache() { return cache; }, gates, onRemoved: id => refreshed.push(id) }));
   mcp = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   mcpUrl = `http://127.0.0.1:${(mcp.address() as { port: number }).port}`;
   process.env.SUVEREN_MCP_INTERNAL_URL = mcpUrl;
@@ -87,8 +87,18 @@ beforeAll(async () => {
   const rig = await import('../../control-plane/src/__tests__/helpers/device-rig');
   const { StubAs } = await import('../../control-plane/src/__tests__/helpers/stub-as');
   const as = await new StubAs().listen();
-  const gw = await rig.bootGateway({ as, mandate: { kept: { remove: bridge.removeKeptMandate } } });
+  const gw = await rig.bootGateway({ as, mandate: { reads: { heldBack: bridge.getHeldBack, signedMandate: bridge.getSignedMandate }, kept: { remove: bridge.removeKeptMandate } } });
   cp = { gw, call: rig.call as never, sessionHeaders: rig.sessionHeaders, getHeldBack: bridge.getHeldBack as never, as };
+  // this computer's device chain (the page's held-back list exists only with one); its root DID is the person's own
+  const h = rig.sessionHeaders(await gw.unlock());
+  const start = await rig.call(gw.port, 'POST', '/auth/device/setup/start', { headers: h, body: {} });
+  expect(start.status, start.text).toBe(200);
+  const fin = await rig.call(gw.port, 'POST', '/auth/device/setup/finish', { headers: h, body: { setupId: start.body.setupId, enrolmentCode: as.issueEnrolmentCode() } });
+  expect(fin.status, fin.text).toBe(200);
+  rootDid = String(start.body.rootDid);
+
+  GOOD = await signedBlob(KEY, PROFILE, BOUNDS, { expires_at: nowSec() + 3600, mandate_owners: [{ did: rootDid }] });
+  for (const id of [KEPT, ACTIVE]) gates.set(id, { authorizationId: id, path: id, profileId: 'kept-test@1', gateContent: { intent: `intent of ${id}` }, storedAt: new Date().toISOString() });
 }, 60_000);
 
 afterAll(async () => {
@@ -108,6 +118,15 @@ describe('Remove from this computer (C4): page → control plane → signed inte
     expect(cache.getAuthorization(ACTIVE)?.authorizationId).toBe(ACTIVE);
     // through the real bridge: signed call, signed answer
     expect(await cp.getHeldBack()).toEqual([expect.objectContaining({ authorizationId: KEPT, code: 'mandate_unknown_at_server', removable: true })]);
+  });
+
+  it('after a restart the page still knows it is the person\'s own (from the stored gate, not the server), so the card offers the action', async () => {
+    cache = new AttestationCache(sp);   // the MCP server restarted: nothing in memory, the server still does not know it
+    expect(await resync()).toMatchObject({ synced: 1, kept: 1 });
+    const h = cp.sessionHeaders(await cp.gw.unlock());
+    const r = await cp.call(cp.gw.port, 'GET', '/api/mandate/held-back', { headers: h });
+    expect(r.status, r.text).toBe(200);
+    expect(r.body.held).toEqual([expect.objectContaining({ authorizationId: KEPT, code: 'mandate_unknown_at_server', ownerIsYou: true, removable: true })]);
   });
 
   it('without a page session: refused, nothing removed', async () => {
@@ -157,5 +176,78 @@ describe('Remove from this computer (C4): page → control plane → signed inte
     // a second removal: nothing to remove
     const again = await cp.call(cp.gw.port, 'POST', '/api/mandate/held-back/remove', { headers: h, body: { authorizationId: KEPT } });
     expect([again.status, again.body.code]).toEqual([409, 'not_kept']);
+  });
+});
+
+describe('a removal wins against a sync already on its way (review L1) and finds a gate under any key (L2)', () => {
+  const X = 'authz_race';
+  function local() {
+    const d = mkdtempSync(join(tmpdir(), 'kept-race-'));
+    const knownHere = new Set<string>();
+    let wait: Promise<void> | null = null;
+    const asked = { n: 0 };
+    const sp2 = {
+      getAttestations: async (id: string) => {
+        asked.n++;
+        if (wait) await wait;
+        if (!knownHere.has(id)) return { authorization_id: id, mandates: [], attestations: [], complete: false };
+        return { authorization_id: id, profile_id: 'kept-test@1', bounds: BOUNDS, complete: true, revoked: false, attestations: [{ domain: 'owner', blob: GOOD, expires_at: nowSec() + 3600 }] };
+      },
+      getAuthorizationSummary: async () => null,
+      getPublicKey: async () => KEY.publicKeyHex,
+    } as unknown as ConstructorParameters<typeof AttestationCache>[0];
+    const c = new AttestationCache(sp2);
+    const g = new GateStore(d);
+    const run = () => resyncStoredGates({ cache: c, gates: g, log: () => {}, setGateContent: (e, auth) => g.set(e.authorizationId, { ...e, ...Object.fromEntries(Object.entries(resyncGateRecord(e, auth)).filter(([, v]) => v !== undefined)) }) });
+    const hold = () => { let release!: () => void; wait = new Promise<void>(r => { release = r; }); return () => { wait = null; release(); }; };
+    return { d, knownHere, asked, c, g, run, hold };
+  }
+  const tick = () => new Promise(r => setTimeout(r, 20));
+
+  it('a re-sync on its way: the server then knows it again, but the gate is not written back and nothing is honoured', async () => {
+    const w = local();
+    w.g.set(X, { authorizationId: X, path: X, profileId: 'kept-test@1', gateContent: { intent: 'i' }, storedAt: '' });
+    await w.run();
+    const release = w.hold();
+    const p = w.run();
+    await tick();
+    expect(removeKeptGate({ cache: w.c, gates: w.g }, X).status).toBe(200);
+    w.knownHere.add(X);
+    release();
+    await p;
+    expect(new GateStore(w.d).get(X)).toBeNull();
+    expect(w.c.getAuthorization(X)).toBeNull();
+    expect(heldBackList(w.c)).toEqual([]);
+    rmSync(w.d, { recursive: true, force: true });
+  });
+
+  it('the 5-minute re-check on its way: nothing cached, nothing held, and the next re-check does not ask again', async () => {
+    const w = local();
+    w.g.set(X, { authorizationId: X, path: X, profileId: 'kept-test@1', gateContent: { intent: 'i' }, storedAt: '' });
+    await w.run();
+    const release = w.hold();
+    const p = w.c.recheckAll();
+    await tick();
+    expect(removeKeptGate({ cache: w.c, gates: w.g }, X).status).toBe(200);
+    w.knownHere.add(X);
+    release();
+    await p;
+    expect(w.c.getAuthorization(X)).toBeNull();
+    expect(heldBackList(w.c)).toEqual([]);
+    const before = w.asked.n;
+    await w.c.recheckAll();
+    await w.run();
+    expect(w.asked.n).toBe(before);
+    rmSync(w.d, { recursive: true, force: true });
+  });
+
+  it('a gate an older file keeps under another key: held as kept (not taken for removed), and removed under that key too', async () => {
+    const w = local();
+    w.g.set('legacy/path', { authorizationId: X, path: 'legacy/path', profileId: 'kept-test@1', gateContent: { intent: 'i' }, storedAt: '' });
+    expect(await w.run()).toMatchObject({ kept: 1 });
+    expect(heldBackList(w.c)).toEqual([expect.objectContaining({ authorizationId: X, removable: true })]);
+    expect(removeKeptGate({ cache: w.c, gates: w.g }, X).status).toBe(200);
+    expect(new GateStore(w.d).getAll()).toEqual([]);
+    rmSync(w.d, { recursive: true, force: true });
   });
 });
