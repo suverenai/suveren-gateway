@@ -1,12 +1,13 @@
 /** The locked notice the AI gets asks the control plane whether an unlock password exists; with device keys on a doubt is never the API key text. */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { lockedNoticeNow, ASK_AGAIN_MS } from '../src/lib/locked-notice-now';
+import { asCpPeer } from './helpers/internal-peer';
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 const cp = (answer: () => Response) => {
   const f = vi.fn(async () => answer());
-  vi.stubGlobal('fetch', f);
+  vi.stubGlobal('fetch', asCpPeer(f));
   return f;
 };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });

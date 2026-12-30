@@ -5,6 +5,7 @@
  * page's steps; this process only relays the request.
  */
 import { internalSecret } from './internal-secret';
+import { internalFetch } from './internal-auth';
 import { approvalNotReadyText, teamLimitText, localiseApproval, type WireApproval } from './approval-guidance';
 import { getProfile } from '@hap/core';
 const CP_PORT = process.env.SUVEREN_CP_PORT ?? '3402';
@@ -53,9 +54,8 @@ export async function controlPlaneMandate(dryRun: boolean, request: Record<strin
   const secret = internalSecret();
   if (!secret) return { ok: false, message: 'the gateway is not fully started (no control plane connection).' };
   try {
-    const res = await fetch(`${CP_BASE}/internal/mandate`, {
+    const res = await internalFetch(`${CP_BASE}/internal/mandate`, 'cp', secret, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': secret },
       body: JSON.stringify({ dryRun, request, ...(committed ? { committed } : {}) }),
       signal: AbortSignal.timeout(30_000),
     });
@@ -82,9 +82,8 @@ export async function controlPlaneMandateOffer(o: { proposalId: string; tool: 'c
   const secret = internalSecret();
   if (!secret) return { ok: false, code: 'no_control_plane' };
   try {
-    const res = await fetch(`${CP_BASE}/internal/mandate/offer`, {
+    const res = await internalFetch(`${CP_BASE}/internal/mandate/offer`, 'cp', secret, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': secret },
       body: JSON.stringify(o),
       signal: AbortSignal.timeout(30_000),
     });
@@ -103,7 +102,7 @@ export async function controlPlaneProposalGive(proposalId: string): Promise<{ gi
   const secret = internalSecret();
   if (!secret) return {};
   try {
-    const res = await fetch(`${CP_BASE}/internal/mandate/given/${encodeURIComponent(proposalId)}`, { headers: { 'X-Internal-Secret': secret }, signal: AbortSignal.timeout(5_000) });
+    const res = await internalFetch(`${CP_BASE}/internal/mandate/given/${encodeURIComponent(proposalId)}`, 'cp', secret, { signal: AbortSignal.timeout(5_000) });
     if (!res.ok) return {};
     const b = (await res.json().catch(() => ({}))) as { given?: { authorizationId?: unknown; op?: unknown }; waiting?: unknown };
     if (b.given && typeof b.given.authorizationId === 'string') return { given: { authorizationId: b.given.authorizationId, op: b.given.op === 'change' ? 'change' : 'grant' } };

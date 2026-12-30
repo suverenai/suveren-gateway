@@ -37,6 +37,7 @@ import type { CachedAuthorization } from './attestation-cache';
 import type { SPProposal } from './sp-client';
 import type { GrantCheck, GrantGate } from './mandate-grants';
 import { internalSecret } from './internal-secret';
+import { internalFetch } from './internal-auth';
 
 export type DeviceKeys = typeof import('@hap/core/device-keys');
 let loaded: Promise<DeviceKeys> | null = null;
@@ -361,11 +362,9 @@ async function cpCall(method: 'GET' | 'POST', path: string, body?: unknown): Pro
   // The secret in force: the installed gateway hands it over the descriptor-3 pipe, never in the environment.
   const secret = internalSecret();
   if (!secret) throw new Error('no control plane connection');
-  const res = await fetch(`${cpBase()}${path}`, {
+  const res = await internalFetch(`${cpBase()}${path}`, 'cp', secret, {
     method,
-    headers: { 'X-Internal-Secret': secret, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    redirect: 'manual',
     signal: AbortSignal.timeout(10_000),
   });
   const parsed = (await res.json().catch(() => ({}))) as { code?: unknown; error?: unknown };

@@ -15,6 +15,7 @@ import { Vault } from '../../lib/vault';
 import { createAuthRouter } from '../auth';
 import { managedWrongTeamMessage } from '../../lib/session-lock';
 import { setInternalSecret } from '../../lib/mcp-bridge';
+import { asMcpPeer } from '../../__tests__/helpers/internal-peer';
 
 // There is no default Authority Server: these routes are tested against a set one (the SUVEREN_AS_URL tier), as on an
 // installed gateway. auth.ts refuses every route with `as_not_configured` without one (as-not-configured.test.ts).
@@ -77,7 +78,7 @@ function stubFetch(serverUrl: string, groupsMe: { group: { id: string } | null }
     // /internal/configure, /api/users/me/pubkey, etc. — succeed quietly.
     return { ok: true, status: 200, json: async () => ({}) } as unknown as Response;
   });
-  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('fetch', asMcpPeer(fetchMock));
   setInternalSecret('test-secret');
 }
 

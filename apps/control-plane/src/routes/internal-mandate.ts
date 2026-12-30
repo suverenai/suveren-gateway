@@ -17,12 +17,13 @@
  * Refusals come back as 422 { error, message } so the tool can show the reason.
  */
 import { Router } from 'express';
-import { timingSafeEqual, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { getToolRequestContext } from '../lib/mcp-bridge';
 import { planMandate, createMandate, checkMandateRight, planMandateChange, changeMandate, giveOnPhone, changeOnPhone, proposalGiveState, dropWaitingIfProposalEnded, MandateRefused, type CeremonyDeps, type MandateChangeRequest, type MandateRequest } from '../lib/mandate-ceremony';
 import { eventBus } from '../lib/event-bus';
 import { approvalFactsFor, approvalGate } from '../lib/approval-facts';
 import { verifyCommitted, CommittedRefused, type CommittedDeps } from '../lib/committed-mandate';
+import { isInternalCallerAuthed } from '../lib/internal-auth';
 
 /** The workspace the Setup tools' mandates go to (the same name builtins/setup.ts declares; keep the two in step). */
 const DELEGATION_PROFILE = 'delegation';
@@ -46,12 +47,6 @@ function changeRequestFrom(args: Record<string, unknown>, old: unknown): { chang
   } };
 }
 
-function secretMatches(provided: string | undefined, expected: string): boolean {
-  if (!expected || !provided) return false;
-  const a = Buffer.from(provided);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
 
 /**
  * The Request and History the card on this computer would show for an AI-proposed mandate, read now so the phone can show them too
@@ -68,7 +63,7 @@ export function createInternalMandateRouter(
 ): Router {
   const router = Router();
   router.post('/mandate', async (req, res) => {
-    if (!secretMatches(req.header('X-Internal-Secret') ?? undefined, getSecret())) {
+    if (!isInternalCallerAuthed(req, getSecret())) {
       res.status(401).json({ error: 'unauthorized' });
       return;
     }
@@ -167,7 +162,7 @@ export function createInternalMandateRouter(
   // on your phone" does (one give per proposal: the card then waits for this one). Nothing is granted or signed here: the phone's grant
   // is checked against what was planned, and the proposal is closed by whoever gives it. Body: `{ proposalId, tool, args, old? }`.
   router.post('/mandate/offer', async (req, res) => {
-    if (!secretMatches(req.header('X-Internal-Secret') ?? undefined, getSecret())) {
+    if (!isInternalCallerAuthed(req, getSecret())) {
       res.status(401).json({ error: 'unauthorized' });
       return;
     }
@@ -194,7 +189,7 @@ export function createInternalMandateRouter(
   // GET /internal/mandate/given/:proposalId — what became of an AI proposal's give (see proposalGiveState): the AI path names the
   // mandate its proposal put in force instead of "the person signed their own version".
   router.get('/mandate/given/:proposalId', async (req, res) => {
-    if (!secretMatches(req.header('X-Internal-Secret') ?? undefined, getSecret())) { res.status(401).json({ error: 'unauthorized' }); return; }
+    if (!isInternalCallerAuthed(req, getSecret())) { res.status(401).json({ error: 'unauthorized' }); return; }
     const id = req.params.proposalId;
     if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) { res.status(400).json({ error: 'bad_request' }); return; }
     const d = { ...deps(), newAuthorizationId: () => '' };

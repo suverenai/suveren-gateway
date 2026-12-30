@@ -28,6 +28,8 @@ const ALLOWED: Record<string, string> = {
   'mcp-server/src/lib/cp-mandate.ts': 'calls only the control plane on this computer (checked below)',
   'mcp-server/bin/verify-install-cli.ts': 'the Authority Server calls take the proxy road through its own dispatcher (selectProxyUrl); every other call is to this computer',
   'mcp-server/src/lib/device-decisions.ts': 'calls only the control plane on this computer (checked below)',
+  'control-plane/src/lib/internal-auth.ts': 'one signed call to the URL its callers give: the other half on this computer (callers checked below)',
+  'mcp-server/src/lib/internal-auth.ts': 'one signed call to the URL its callers give: the other half on this computer (callers checked below)',
 };
 
 /** Ways to reach the network without the proxy decision. */
@@ -94,19 +96,25 @@ describe('outbound calls honour the proxy (control plane and MCP server)', () =>
   });
 
   it('the files allowed for "this computer only" call only the other local server', () => {
+    // They call the other half through the signed call of lib/internal-auth.ts (re-check R1 F1), never `fetch` itself.
     const local: Record<string, RegExp> = {
-      'control-plane/src/lib/mcp-bridge.ts': /fetch\(`\$\{MCP_BASE\}/,
-      'mcp-server/src/lib/cp-notify.ts': /fetch\(`\$\{CP_BASE\}/,
-      'mcp-server/src/lib/cp-content-client.ts': /fetch\(`\$\{CP_BASE\}/,
-      'mcp-server/src/lib/cp-mandate.ts': /fetch\(`\$\{CP_BASE\}/,
-      'mcp-server/src/lib/device-decisions.ts': /fetch\(`\$\{cpBase\(\)\}/,
+      'control-plane/src/lib/mcp-bridge.ts': /mcpFetch\(`\$\{MCP_BASE\}/,
+      'mcp-server/src/lib/cp-notify.ts': /internalFetch\(`\$\{CP_BASE\}/,
+      'mcp-server/src/lib/cp-content-client.ts': /internalFetch\(`\$\{CP_BASE\}/,
+      'mcp-server/src/lib/cp-mandate.ts': /internalFetch\(`\$\{CP_BASE\}/,
+      'mcp-server/src/lib/device-decisions.ts': /internalFetch\(`\$\{cpBase\(\)\}/,
     };
+    const SIGNED_CALL = /(^|[^.\w$])(?:mcpFetch|internalFetch)\(/;
     for (const [rel, shape] of Object.entries(local)) {
-      const calls = readFileSync(join(APPS, rel), 'utf8')
-        .split('\n')
-        .filter((l) => !isComment(l) && NETWORK_CALLS.some((re) => re.test(l)));
+      const lines = readFileSync(join(APPS, rel), 'utf8').split('\n').filter((l) => !isComment(l));
+      expect(lines.filter((l) => NETWORK_CALLS.some((re) => re.test(l))), rel).toEqual([]);
+      const calls = lines.filter((l) => SIGNED_CALL.test(l) && !/^\s*(?:export\s+)?(?:async\s+)?function\b/.test(l) && !/\breturn internalFetch\(url,/.test(l));
       expect(calls.length, rel).toBeGreaterThan(0);
       for (const call of calls) expect(call, rel).toMatch(shape);
+    }
+    for (const rel of ['control-plane/src/lib/internal-auth.ts', 'mcp-server/src/lib/internal-auth.ts']) {
+      const calls = readFileSync(join(APPS, rel), 'utf8').split('\n').filter((l) => !isComment(l) && NETWORK_CALLS.some((re) => re.test(l)));
+      expect(calls, rel).toHaveLength(1); // the one inside internalFetch
     }
   });
 

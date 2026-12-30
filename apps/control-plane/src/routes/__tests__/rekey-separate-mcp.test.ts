@@ -31,6 +31,7 @@ import { rekeyDirectory, sealedWith, CONTROL_PLANE_FILES } from '../../lib/rekey
 import { mcpRekeyClient } from '../../lib/mcp-bridge';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { asMcpPeer } from '../../__tests__/helpers/internal-peer';
 
 // There is no default Authority Server: these routes are tested against a set one (the SUVEREN_AS_URL tier), as on an
 // installed gateway. auth.ts refuses every route with `as_not_configured` without one (as-not-configured.test.ts).
@@ -138,7 +139,7 @@ afterEach(async () => { for (const s of servers.splice(0)) await new Promise<voi
 
 /** A control plane process over `dir`, talking to `mcp`. */
 async function controlPlane(dir: string, mcp: McpStandIn) {
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+  vi.stubGlobal('fetch', asMcpPeer(vi.fn(async (url: string, init?: RequestInit) => {
     const u = String(url);
     const body = init?.body ? JSON.parse(String(init.body)) : {};
     if (u.endsWith('/internal/rekey')) {
@@ -156,7 +157,7 @@ async function controlPlane(dir: string, mcp: McpStandIn) {
       return { ok: true, status: 200, headers: { getSetCookie: () => ['hap-session=s; Path=/; HttpOnly'] }, json: async () => ({ user: { id: 'u1', did: 'did:key:u1' }, sessionExpiresAt: 1_800_000_000 }) } as unknown as Response;
     }
     return { ok: true, status: 200, json: async () => ({ manifests: [] }) } as unknown as Response;
-  }));
+  })));
   setInternalSecret('test-secret');
   const vault = new Vault(dir, { ...FAST, deviceKeys: true });
   const deps: PageSessionDeps = { sessions: new PageSessions(), listensOnLoopbackOnly: true };

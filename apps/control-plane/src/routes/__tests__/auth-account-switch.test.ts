@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import { Vault } from '../../lib/vault';
 import { createAuthRouter, SIGNED_IN_ELSEWHERE } from '../auth';
 import { setInternalSecret } from '../../lib/mcp-bridge';
+import { asMcpPeer } from '../../__tests__/helpers/internal-peer';
 
 // There is no default Authority Server: these routes are tested against a set one (the SUVEREN_AS_URL tier), as on an
 // installed gateway. auth.ts refuses every route with `as_not_configured` without one (as-not-configured.test.ts).
@@ -55,7 +56,7 @@ function startServer(vault: Vault) {
 
 /** The AS answers every key with a session for the user that key maps to. */
 function stubAs(serverUrl: string, users: Record<string, { id: string; did: string }>) {
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+  vi.stubGlobal('fetch', asMcpPeer(vi.fn(async (url: string, init?: RequestInit) => {
     if (url.startsWith(serverUrl)) return realFetch(url, init);
     if (url.includes('/api/auth/session')) {
       const key = (init?.headers as Record<string, string>)['X-API-Key'];
@@ -68,7 +69,7 @@ function stubAs(serverUrl: string, users: Record<string, { id: string; did: stri
       } as unknown as Response;
     }
     return { ok: true, status: 200, json: async () => ({}) } as unknown as Response;
-  }));
+  })));
   setInternalSecret('test-secret');
 }
 
