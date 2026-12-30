@@ -1658,10 +1658,9 @@ async function serviceInstallLinux() {
 
   // Deliberately does NOT stop the running gateway — see the macOS note.
   const unitPath = systemdUnitPath();
-  mkdirSync(dirname(unitPath), { recursive: true });
-  let unit;
+  let unitText;
   try {
-    unit = buildSystemdUnit({
+    unitText = buildSystemdUnit({
       nodePath: process.execPath,
       serverEntry: SERVER_ENTRY,
       logFile: LOG_FILE,
@@ -1670,10 +1669,12 @@ async function serviceInstallLinux() {
       path: process.env.PATH ?? '',
     });
   } catch (err) {
-    console.error(`Autostart was not set up. ${err instanceof Error ? err.message : String(err)}`);
+    // A path systemd cannot read back (lib/autostart-templates.mjs): nothing is written.
+    console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
   }
-  writeFileSync(unitPath, unit, { encoding: 'utf8', mode: 0o644 });
+  mkdirSync(dirname(unitPath), { recursive: true });
+  writeFileSync(unitPath, unitText, { encoding: 'utf8', mode: 0o644 });
 
   runQuiet('systemctl', ['--user', 'daemon-reload']);
   // `enable` WITHOUT --now: registered for the next login, running instance
