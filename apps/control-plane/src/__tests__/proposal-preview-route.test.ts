@@ -294,7 +294,8 @@ describe('GET /proposal-status/:id/outcome', () => {
 
   it('"intent" for a row that began but has not finished', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'outcome-route-'));
-    writeJournal(dir, [{ ticketId: 't1', proposalId: 'prop-1', tool: 'x__y', argsHash: 'h', state: 'intent', startedAt: 111, pid: 1 }]);
+    // a process that runs (this one): a row whose process is gone reads "unknown" (the next case); there is no pid 1 on Windows
+    writeJournal(dir, [{ ticketId: 't1', proposalId: 'prop-1', tool: 'x__y', argsHash: 'h', state: 'intent', startedAt: 111, pid: process.pid }]);
     try {
       await withServer(dir, null, async (base) => {
         const res = await fetch(`${base}/prop-1/outcome`);
