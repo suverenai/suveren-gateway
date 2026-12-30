@@ -10,7 +10,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { useState } from 'react';
 import { render, screen, cleanup, act, waitFor, fireEvent } from '@testing-library/react';
-import { Home, type HomeTab } from './App';
+import { Home, useSessionWatch, type HomeTab } from './App';
 import { OpenSessionScreen } from './screens/OpenSession';
 import { P } from './texts';
 import { appWorld, type AppWorld } from './lib/app-world';
@@ -149,5 +149,31 @@ describe('a decision the server refuses as an ended session (B3 review)', () => 
     expect(calls.n).toBe(0);
     expect(check.proved.length).toBe(touches + 1);
     expect((w.appRt as unknown as { session: { bearer(): string | null } }).session.bearer()).not.toBeNull();
+  });
+});
+
+describe('the shell\'s watch on the session never pulls a card away while a decision holds it (B3 review)', () => {
+  function Watch({ w, ended }: { w: AppWorld; ended: { n: number } }) {
+    useSessionWatch(w.appRt as never, () => true, () => { ended.n++; }, 50);
+    return null;
+  }
+  const rtOf = (w: AppWorld) => w.appRt as unknown as { session: import('./lib/session').DeviceSession };
+
+  it('neither the timer nor coming back to the front shows the open screen while the decision holds the session; afterwards they do', async () => {
+    const w = await appWorld();
+    const ended = { n: 0 };
+    render(<Watch w={w} ended={ended} />);
+    const session = rtOf(w).session;
+    let release: () => void = () => undefined;
+    const held = session.hold(() => new Promise<void>((r) => { release = r; }));
+    // The server ended the session while the decision runs (it is opening it again with the touch).
+    session.lost();
+    await act(async () => { await sleep(200); });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await sleep(50); });
+    expect(ended.n).toBe(0);
+    release();
+    await held;
+    await act(async () => { await sleep(200); });
+    expect(ended.n).toBeGreaterThan(0);
   });
 });

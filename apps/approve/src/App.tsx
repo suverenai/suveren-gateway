@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { Proposal } from '@suveren/approval-card/types';
 import { BUILD_COMMIT, PHONE_FIRST_SETUP } from './lib/config';
 import { createRuntime } from './lib/runtime';
+import type { DeviceSession } from './lib/session';
 import { assess, probe, requestPersistentStorage, type Need } from './lib/compat';
 import { RegisterDriver } from './lib/register-driver';
 import { JoinDriver } from './lib/join-driver';
@@ -76,6 +77,36 @@ type View =
   | { t: 'join'; notice?: string }
   | { t: 'locked'; error: string | null; ended: boolean; canForget: boolean }
   | { t: 'home'; tab: HomeTab; rotate?: boolean };
+
+/**
+ * The shell's watch on the phone's own session limits. Content is hidden when the app goes to the background, and a session
+ * ends after more than 5 minutes away (plan 8, DEC-24, 6.2); the limits (an hour of no use, 12 hours after the last check) are
+ * looked at on a slow timer. `onEnded` (the open screen) is never called while a decision holds the session: it opens the
+ * session again with one touch, and the touch prompt itself may send the app to the background (B3 review).
+ * Exported for the tests.
+ */
+export function useSessionWatch(rt: { session: Pick<DeviceSession, 'bearer' | 'held' | 'noteBackground' | 'noteForeground'> }, atHome: () => boolean, onEnded: () => void, everyMs = 15_000): void {
+  const ended = useRef(onEnded);
+  ended.current = onEnded;
+  const home = useRef(atHome);
+  home.current = atHome;
+  useEffect(() => {
+    const check = () => { if (home.current() && !rt.session.held() && !rt.session.bearer()) ended.current(); };
+    const onVis = () => {
+      if (document.hidden) {
+        document.body.classList.add('ap-blank');
+        rt.session.noteBackground();
+      } else {
+        document.body.classList.remove('ap-blank');
+        rt.session.noteForeground();
+        check();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    const t = window.setInterval(check, everyMs);
+    return () => { document.removeEventListener('visibilitychange', onVis); window.clearInterval(t); };
+  }, [rt, everyMs]);
+}
 
 /** The theme switch is the gateway's (shared `ThemeToggle`, `useTheme`: `data-theme` on <html>, system default, remembered in localStorage). */
 export default function App() {
@@ -164,29 +195,7 @@ function Screens() {
     })();
   }, [rt]);
 
-  // Content is hidden when the app goes to the background, and a session ends after more than 5 minutes away (plan 8, DEC-24, 6.2).
-  useEffect(() => {
-    const onVis = () => {
-      if (document.hidden) {
-        document.body.classList.add('ap-blank');
-        rt.session.noteBackground();
-      } else {
-        document.body.classList.remove('ap-blank');
-        rt.session.noteForeground();
-        if (viewRef.current.t === 'home' && !rt.session.bearer()) locked(null, true);
-      }
-    };
-    document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
-  }, [rt, locked]);
-
-  // The phone's own session limits (an hour of no use, 12 hours after the last check) are looked at on a slow timer.
-  useEffect(() => {
-    const t = window.setInterval(() => {
-      if (viewRef.current.t === 'home' && !rt.session.bearer()) locked(null, true);
-    }, 15_000);
-    return () => window.clearInterval(t);
-  }, [rt, locked]);
+  useSessionWatch(rt, () => viewRef.current.t === 'home', () => locked(null, true));
 
   const forgetTo = useCallback(async (notice?: string) => {
     bindPhoneHost(null);
