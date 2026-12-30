@@ -6,7 +6,7 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 const cp = (answer: () => Response) => {
   const f = vi.fn(async () => answer());
-  vi.stubGlobal('fetch', f);
+  vi.stubGlobal('fetch', asCpPeer(f));
   return f;
 };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -59,6 +59,7 @@ describe('signWayNow', () => {
 
 import { withSignWay } from '../src/lib/guidance-runtime';
 import { signStep } from '../src/lib/guidance';
+import { asCpPeer } from './helpers/internal-peer';
 
 describe('withSignWay — the control plane is asked only for a text that names the give button', () => {
   it('a text without a Sign step: built once, the control plane is not asked', async () => {

@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { Vault } from '../../lib/vault';
 import { createAuthRouter } from '../auth';
 import { setInternalSecret } from '../../lib/mcp-bridge';
+import { asMcpPeer } from '../../__tests__/helpers/internal-peer';
 
 // There is no default Authority Server: these routes are tested against a set one (the SUVEREN_AS_URL tier), as on an
 // installed gateway. auth.ts refuses every route with `as_not_configured` without one (as-not-configured.test.ts).
@@ -73,7 +74,7 @@ function stubFetch(serverUrl: string, sessionResponse: { status: number; body: u
     // /internal/configure (MCP bridge), /api/users/me/pubkey, etc. — succeed quietly.
     return { ok: true, status: 200, json: async () => ({}) } as unknown as Response;
   });
-  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('fetch', asMcpPeer(fetchMock));
   setInternalSecret('test-secret');
 }
 
@@ -186,7 +187,7 @@ describe('POST /auth/logout — signing out stops the agent too', () => {
       if (u.startsWith(url)) return realFetch(u, init);
       throw new Error('ECONNREFUSED');
     });
-    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('fetch', asMcpPeer(fetchMock));
     setInternalSecret('test-secret');
 
     const res = await fetch(`${url}/auth/logout`, { method: 'POST' });

@@ -20,9 +20,10 @@ import '../../../bundle/lib/no-debug-signal.mjs';
 import { policyFileNotice } from '../src/lib/policy-file-notice';
 import { checkDataDir } from '../../../bundle/lib/data-format.mjs';
 import { loadGuides, builtinGuidesDir } from '../src/lib/guides';
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { internalSecret, loadInternalSecret, requireInternalSecret } from '../src/lib/internal-secret';
 import { watchSupervisor } from '../src/lib/supervisor-watch';
+import { internalAuth, isInternalCallerAuthed, peerChallengeHandler, sealedBodyParser, PEER_CHALLENGE_PATH } from '../src/lib/internal-auth';
 import express, { Request, Response, NextFunction } from 'express';
 // eslint-disable-next-line @typescript-eslint/no-deprecated
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
@@ -242,6 +243,9 @@ integrationManager.setOnConfigMigrated((id, updates) => {
 
 const app = express();
 app.use(express.json());
+// Signed calls from the control plane: checked, their sealed body opened, their answer signed (lib/internal-auth.ts, R1 F1).
+app.use(sealedBodyParser);
+app.use(internalAuth(() => internalSecret(), 'mcp'));
 
 // No CORS headers: no browser page calls this server (the UI talks to the
 // control plane, which reaches us over /internal on loopback). The old
@@ -251,20 +255,13 @@ app.use(express.json());
 // ─── Internal-only middleware (loopback + shared secret) ──────────────────
 
 
-function sameSecret(provided: string | undefined, expected: string): boolean {
-  if (typeof provided !== 'string') return false;
-  const a = Buffer.from(provided);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
 
 /** Does this request pass {@link internalOnly}'s checks (loopback, Host, internal secret)? Answers nothing itself. */
 function isInternalCaller(req: Request): boolean {
   const ip = req.ip ?? req.socket.remoteAddress ?? '';
   if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') return false;
   if (!isLocalHost(req.headers.host)) return false;
-  const expected = internalSecret();
-  return !!expected && sameSecret(req.headers['x-internal-secret'] as string | undefined, expected);
+  return isInternalCallerAuthed(req, internalSecret());
 }
 
 function internalOnly(req: Request, res: Response, next: NextFunction): void {
@@ -279,10 +276,9 @@ function internalOnly(req: Request, res: Response, next: NextFunction): void {
     res.status(403).json({ error: 'Internal endpoint — Host must be this machine' });
     return;
   }
-  // Validate the shared secret; with none configured nothing is accepted (the server does not start without one).
-  const secret = req.headers['x-internal-secret'] as string | undefined;
-  const expected = internalSecret();
-  if (!expected || !sameSecret(secret, expected)) {
+  // A signed call (lib/internal-auth.ts) or the secret itself; with none configured nothing is accepted (the server does
+  // not start without one).
+  if (!isInternalCallerAuthed(req, internalSecret())) {
     res.status(403).json({ error: 'Invalid internal secret' });
     return;
   }
@@ -290,6 +286,9 @@ function internalOnly(req: Request, res: Response, next: NextFunction): void {
 }
 
 // ─── Internal endpoints (control-plane → MCP) ─────────────────────────────
+
+// The control plane's fresh challenge before it hands over the session or a vault key: only a signed answer counts.
+app.post(PEER_CHALLENGE_PATH, internalOnly, peerChallengeHandler(() => internalSecret()));
 
 const keyControl = new VaultKeyControl(dataDir, [
   state.gateStore, state.denialLog, state.receiptArchive, state.reportStore,
