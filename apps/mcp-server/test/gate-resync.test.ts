@@ -21,20 +21,22 @@ const nowSec = () => Math.floor(Date.now() / 1000);
 let GOOD = '';
 let FORGED_EARLY = '';   // signed by another key, says it ended at t=1
 let GOOD_END = 0;
+let ENDED = '';   // signed by the paired key, its signed end yesterday
 beforeAll(async () => {
   GOOD_END = nowSec() + 3600;
   GOOD = await signedBlob(KEY, PROFILE, BOUNDS, { expires_at: GOOD_END, mandate_owners: [{ did: 'did:key:z6MkOwner' }] });
   FORGED_EARLY = await signedBlob(OTHER, PROFILE, BOUNDS, { expires_at: 1 });
+  ENDED = await signedBlob(KEY, PROFILE, BOUNDS, { expires_at: nowSec() - 86_400 });
 });
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 function world() {
-  const served: { answer: 'good' | 'forged' | 'unknown' | 'revoked' } = { answer: 'good' };
+  const served: { answer: 'good' | 'forged' | 'unknown' | 'revoked' | 'ended' } = { answer: 'good' };
   const sp = {
     getAttestations: async () => {
       if (served.answer === 'unknown') return { authorization_id: ID, mandates: [], attestations: [], complete: false };
-      const blob = served.answer === 'forged' ? FORGED_EARLY : GOOD;
+      const blob = served.answer === 'forged' ? FORGED_EARLY : served.answer === 'ended' ? ENDED : GOOD;
       return { authorization_id: ID, profile_id: 'resync-test@1', bounds: BOUNDS, complete: true, revoked: served.answer === 'revoked', attestations: [{ domain: 'owner', blob, expires_at: nowSec() + 3600 }] };
     },
     getAuthorizationSummary: async () => null,
@@ -102,5 +104,13 @@ describe('the re-sync without device keys', () => {
     expect(await w.run()).toMatchObject({ synced: 1 });
     expect(w.cache.withheldReason(ID)).toBeUndefined();
     expect(w.cache.getAuthorization(ID)?.authorizationId).toBe(ID);
+  });
+
+  it('the SIGNED end date has passed (the server sends a later plain one): a verified ending, the gate goes, also with no stored end date', async () => {
+    const w = world();
+    w.served.answer = 'ended';
+    expect(w.gates.get(ID)?.expiresAt).toBeUndefined();
+    expect(await w.run()).toMatchObject({ orphaned: 1 });
+    expect(w.gates.get(ID)).toBeNull();
   });
 });

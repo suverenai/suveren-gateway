@@ -442,12 +442,20 @@ app.post('/internal/gate-content', internalOnly, async (req: Request, res: Respo
       return;
     }
 
+    // The limits the person set (the control plane computes their hash itself) must be the ones the server signed: this is the
+    // moment the pin is made, so a server that signed other limits is refused here, not only at the next re-check (review of #412).
+    if (boundsHash !== undefined && boundsHash !== auth.boundsHash) {
+      state.cache.invalidate(authorizationId);
+      res.status(409).json({ error: 'Not honoured: the limits the Authority Server signed are not the ones set for this mandate.', code: 'bounds_mismatch' });
+      return;
+    }
+
     // Gate content is keyed by the per-ceremony id — twins can never collide.
     const path = rawPath || authorizationId;
 
-    // Store gate content (encrypted if vault key is set), passing v0.4 fields through
+    // Store gate content (encrypted if vault key is set), passing v0.4 fields through. The pinned bounds hash is the SIGNED one.
     state.setGateContent(path, authorizationId, auth.profileId, gateContent, {
-      boundsHash, contextHash, context, contextLabels, expiresAt: auth.signedExpiresAt,
+      boundsHash: auth.boundsHash, contextHash, context, contextLabels, expiresAt: auth.signedExpiresAt,
     });
     console.error(`[Suveren MCP] Gate content accepted for ${path}`);
 

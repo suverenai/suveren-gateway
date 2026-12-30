@@ -43,7 +43,7 @@ export async function resyncStoredGates(d: GateResyncDeps): Promise<{ synced: nu
           ? { ...auth, signedExpiresAt: gate.expiresAt } : auth);
         synced++;
         d.log(`Re-synced gate: ${gate.path}`);
-      } else if (signedEndPassed || ending === 'revoked_verified' || ending === 'replaced' || d.cache.withheldReason(authzId)?.code === 'mandate_revoked') {
+      } else if (signedEndPassed || ending === 'revoked_verified' || ending === 'expired_signed' || ending === 'replaced' || d.cache.withheldReason(authzId)?.code === 'mandate_revoked') {
         // A verified ending: the owner's device signed the revoke, the person replaced it here, or its signed end date passed.
         d.cache.invalidate(authzId);
         d.gates.delete(authzId);

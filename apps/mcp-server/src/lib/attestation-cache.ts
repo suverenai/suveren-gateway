@@ -18,7 +18,8 @@ import type { AgentProfile } from '@hap/core';
  * order or values gives a different hash); only the schema's own checks (types, ranges) are not applied.
  */
 function profileOfKeys(id: string, bounds: Record<string, unknown>): AgentProfile {
-  const keyOrder = Object.keys(bounds);
+  // a key that is not a plain field name could split one signed line into another key and value: such limits are not read
+  const keyOrder = Object.keys(bounds).filter(k => /^[A-Za-z0-9_]+$/.test(k));
   return {
     id, boundsSchema: { keyOrder, fields: Object.fromEntries(keyOrder.map(k => [k, { type: typeof bounds[k] === 'number' ? 'number' : 'string' }])) },
   } as unknown as AgentProfile;
@@ -175,7 +176,7 @@ export class AttestationCache {
    * (`revoked_verified`), no live blob is left (`expired`, again the server's say-so), or the person replaced it on this gateway
    * (`replaced`). Only a verified ending lets the re-sync delete the stored gate (gate-resync.ts).
    */
-  private ending = new Map<string, 'unknown' | 'revoked' | 'revoked_verified' | 'expired' | 'replaced'>();
+  private ending = new Map<string, 'unknown' | 'revoked' | 'revoked_verified' | 'expired' | 'expired_signed' | 'replaced'>();
   /** Owner and mandate id of the last successful sync of each id, for the held-back entry of a gate the server stops serving. */
   private lastKnown = new Map<string, { ownerDid?: string; mandateId?: string }>();
 
@@ -238,7 +239,7 @@ export class AttestationCache {
   }
 
   /** Why the last sync of this id gave nothing although no check refused it (see {@link ending}), or undefined. */
-  endingOf(authorizationId: string): 'unknown' | 'revoked' | 'revoked_verified' | 'expired' | 'replaced' | undefined {
+  endingOf(authorizationId: string): 'unknown' | 'revoked' | 'revoked_verified' | 'expired' | 'expired_signed' | 'replaced' | undefined {
     return this.ending.get(authorizationId);
   }
 
@@ -669,7 +670,9 @@ export class AttestationCache {
     });
     if (!attestations.some(a => a.expires_at > Math.floor(Date.now() / 1000))) {
       this.authorizations.delete(result.authorization_id);
-      this.withheld.delete(result.authorization_id);
+      if (!this.isNotServedHold(result.authorization_id)) this.withheld.delete(result.authorization_id);
+      // The SIGNED end date has passed (whatever later date the server sends): a verified ending, the re-sync may remove the gate.
+      this.ending.set(authorizationId, 'expired_signed');
       return null;
     }
 
