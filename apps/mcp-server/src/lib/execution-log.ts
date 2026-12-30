@@ -4,7 +4,8 @@
  * Mirrors the GateStore pattern: encrypted local storage with vault key support.
  * Records every approved tool execution for cumulative constraint tracking.
  *
- * Provides `sumByWindow()` for the gatekeeper to resolve cumulative fields.
+ * Provides `sumByWindow()` for the consumption display (consumption.ts): display only, the Gatekeeper reads no log
+ * (gatekeeper.ts). It counts every version of one area together, as the Authority Server does.
  */
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
@@ -35,6 +36,12 @@ const DEFAULT_DIR = process.env.SUVEREN_DATA_DIR ?? join(homedir(), '.suveren');
 
 /** Max age for log entries — 31 days covers the longest window (monthly). */
 const MAX_AGE_SECONDS = 31 * 24 * 60 * 60;
+
+/** The area of a profile id: the id up to its last `@` ("github.com/…/customers" from "github.com/…/customers@0.10"). */
+export function areaOf(profileId: string): string {
+  const at = profileId.lastIndexOf('@');
+  return at >= 0 ? profileId.slice(0, at) : profileId;
+}
 
 export class ExecutionLog implements ExecutionLogQuery {
   private entries: ExecutionLogEntry[] = [];
@@ -108,11 +115,16 @@ export class ExecutionLog implements ExecutionLogQuery {
     actionTypes?: readonly string[],
   ): number {
     const cutoff = windowCutoff(window, now);
+    const area = areaOf(profileId);
+    const pathArea = areaOf(path);
 
     let total = 0;
     for (const entry of this.entries) {
-      if (entry.profileId !== profileId) continue;
-      if (entry.path !== path) continue;
+      // Every version of one area counts together, as the Authority Server counts it (AS 0.6.2, security review
+      // A6-1). Counted per exact version, a mandate moved to a newer version showed 0 used while the AS refused.
+      if (areaOf(entry.profileId) !== area) continue;
+      // A mandate's path is its versioned profile id (attestation-cache.ts), so the path is compared by area too.
+      if (areaOf(entry.path) !== pathArea) continue;
       if (entry.timestamp < cutoff) continue;
       if (actionTypes) {
         const at = entry.execution.action_type;
