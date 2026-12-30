@@ -49,7 +49,8 @@ export function buildGateForwardArgs(result: AttestHashes, fields: GateForwardFi
   }
   return {
     authorizationId: result.authorization_id,
-    boundsHash: result.bounds_hash ?? fields.boundsHash,
+    // what this page computed from the person's own limits first; the gateway compares it with the signed one
+    boundsHash: fields.boundsHash ?? result.bounds_hash,
     contextHash: fields.contextHash,
     context: fields.context,
     ...(fields.contextLabels && Object.keys(fields.contextLabels).length > 0

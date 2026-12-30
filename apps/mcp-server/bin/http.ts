@@ -67,6 +67,7 @@ import { decryptRejectionNote } from '../src/lib/proposal-content';
 import { resolveProposalFacts, controlPlaneDevice } from '../src/lib/device-decisions';
 import { readSignedMandate, latestSigned } from '../src/lib/mandate-change';
 import { makeGrantGate, resyncVerdict } from '../src/lib/mandate-grants';
+import { AsKeyMismatchError } from '../src/lib/attestation-cache';
 import { checkSentArgs, resultView, headlineArgs, approvedHeadlineArgs, archivedApprovedArgs } from '../src/lib/ticket-content';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -418,7 +419,14 @@ app.post('/internal/gate-content', internalOnly, async (req: Request, res: Respo
     }
 
     // Sync the authorization from the SP so we can verify hashes
-    const auth = await state.cache.syncAuthorization(authorizationId);
+    let auth: Awaited<ReturnType<typeof state.cache.syncAuthorization>>;
+    try {
+      auth = await state.cache.syncAuthorization(authorizationId);
+    } catch (err) {
+      // The Authority Server at the pinned address signs with another key: refused, and the gateway locks (cp-notify).
+      if (err instanceof AsKeyMismatchError) { res.status(409).json({ error: err.message, code: 'as_key_mismatch' }); return; }
+      throw err;
+    }
     if (!auth) {
       // Device keys: a mandate the gateway does not honour (no grant of its owner's device) says why, and gates nothing.
       const why = state.cache.withheldReason(authorizationId);
@@ -434,12 +442,20 @@ app.post('/internal/gate-content', internalOnly, async (req: Request, res: Respo
       return;
     }
 
+    // The limits the person set (the control plane computes their hash itself) must be the ones the server signed: this is the
+    // moment the pin is made, so a server that signed other limits is refused here, not only at the next re-check (review of #412).
+    if (boundsHash !== undefined && boundsHash !== auth.boundsHash) {
+      state.cache.invalidate(authorizationId);
+      res.status(409).json({ error: 'Not honoured: the limits the Authority Server signed are not the ones set for this mandate.', code: 'bounds_mismatch' });
+      return;
+    }
+
     // Gate content is keyed by the per-ceremony id — twins can never collide.
     const path = rawPath || authorizationId;
 
-    // Store gate content (encrypted if vault key is set), passing v0.4 fields through
+    // Store gate content (encrypted if vault key is set), passing v0.4 fields through. The pinned bounds hash is the SIGNED one.
     state.setGateContent(path, authorizationId, auth.profileId, gateContent, {
-      boundsHash, contextHash, context, contextLabels,
+      boundsHash: auth.boundsHash, contextHash, context, contextLabels,
     });
     console.error(`[Suveren MCP] Gate content accepted for ${path}`);
 
