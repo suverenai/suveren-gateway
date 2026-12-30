@@ -18,7 +18,8 @@ import type { AgentProfile } from '@hap/core';
  * order or values gives a different hash); only the schema's own checks (types, ranges) are not applied.
  */
 function profileOfKeys(id: string, bounds: Record<string, unknown>): AgentProfile {
-  const keyOrder = Object.keys(bounds);
+  // a key that is not a plain field name could split one signed line into another key and value: such limits are not read
+  const keyOrder = Object.keys(bounds).filter(k => /^[A-Za-z0-9_]+$/.test(k));
   return {
     id, boundsSchema: { keyOrder, fields: Object.fromEntries(keyOrder.map(k => [k, { type: typeof bounds[k] === 'number' ? 'number' : 'string' }])) },
   } as unknown as AgentProfile;
