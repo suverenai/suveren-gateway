@@ -74,6 +74,8 @@ describe('the re-sync without device keys', () => {
     expect(await w.run()).toMatchObject({ kept: 1 });
     expect(await w.run()).toMatchObject({ kept: 1 });
     expect(w.cache.withheldReason(ID)?.code).toBe('mandate_unknown_at_server');
+    // C1 (text round addendum 2, approved 2026-12-30): what the AI is told, verbatim
+    expect(w.cache.withheldReason(ID)?.text).toBe('the server does not know this mandate any more. It cannot be used. If the person still wants it, they give it again on the Mandates page.');
   });
 
   it('the kept entry names the owner and the mandate it knew', async () => {
@@ -90,6 +92,8 @@ describe('the re-sync without device keys', () => {
     w.served.answer = 'revoked';
     expect(await w.run()).toMatchObject({ orphaned: 0, kept: 1 });
     expect(w.cache.withheldReason(ID)?.code).toBe('mandate_ended_at_server');
+    // C2 (text round addendum 2, approved 2026-12-30): what the AI is told, verbatim
+    expect(w.cache.withheldReason(ID)?.text).toBe('this mandate has ended. It cannot be used. If the person still wants it, they give it again.');
     await w.cache.recheckAll();
     expect(w.cache.withheldReason(ID)?.code).toBe('mandate_ended_at_server');
     expect(w.cache.getAuthorization(ID)).toBeNull();

@@ -49,6 +49,8 @@ describe('a mandate\'s limits come from what was signed, never from the server\'
     expect(await cache.syncAuthorization('authz_r')).toBeNull();
     expect(cache.getAllAuthorizations()).toEqual([]);
     expect(cache.withheldReason('authz_r')?.code).toBe('bounds_mismatch');
+    // C3 (text round addendum 2, Rec. C, approved 2026-12-30): what the AI is told, verbatim
+    expect(cache.withheldReason('authz_r')?.text).toBe('the limits the Authority Server sent are not the ones signed into this mandate. Nothing ran. Tell the person; their IT should look at it.');
   });
 
   it('only `frame` changed (the compat copy, when `bounds` is absent): the same', async () => {
@@ -67,12 +69,16 @@ describe('a mandate\'s limits come from what was signed, never from the server\'
     const cache = cacheServing({});
     expect(await cache.syncAuthorization('authz_r')).toBeNull();
     expect(cache.withheldReason('authz_r')?.code).toBe('bounds_missing');
+    // C3 (text round addendum 2, Rec. C, approved 2026-12-30): what the AI is told, verbatim
+    expect(cache.withheldReason('authz_r')?.text).toBe('the Authority Server sent no limits for this mandate. Nothing ran. Tell the person; their IT should look at it.');
   });
 
   it('a mandate signed by another key (no device grant): not honoured, also for reads', async () => {
     const cache = cacheServing({ bounds: SIGNED, blob: OTHER_BLOB });
     expect(await cache.syncAuthorization('authz_r')).toBeNull();
     expect(cache.withheldReason('authz_r')?.code).toBe('mandate_signature_invalid');
+    // C3 (text round addendum 2, Rec. C, approved 2026-12-30): what the AI is told, verbatim
+    expect(cache.withheldReason('authz_r')?.text).toBe('this mandate is not signed by the Authority Server this gateway is paired with. Nothing ran. Tell the person; their IT should look at it.');
   });
 
   it('a profile this gateway does not ship: the limits are read in their own key order and must still hash to the signed bounds_hash', async () => {

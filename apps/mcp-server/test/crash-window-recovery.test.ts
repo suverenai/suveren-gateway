@@ -24,6 +24,7 @@ import type { SharedState } from '../src/lib/shared-state';
 import type { IntegrationManager, DiscoveredTool } from '../src/lib/integration-manager';
 import { testReceiptKeypair, makeSignedReceipt } from './helpers/real-receipt';
 import { ApprovedArgsStore } from '../src/lib/approved-args-store';
+import { AS_VERSIONS_UNCONFIRMED } from '../src/lib/shared-state';
 import { randomBytes } from 'node:crypto';
 
 /** The vault key both processes (before and after the restart) unlock with. */
@@ -179,6 +180,9 @@ function restartedGateway(as: ReviewAs, dir: string) {
 
 const textOf = (r: { content: Array<{ type: string; text?: string }> }) => (r.content[0] as { text: string }).text;
 
+/** E5 B (text round addendum 2, approved 2026-12-30): stopped before running, too old or no kept copy. */
+const E5_STOPPED = `Proposal ${PROPOSAL.id} was approved and its ticket was issued, but this gateway stopped before running it — nothing ran. A new attempt needs a new request and approval.`;
+
 describe('the crash window: the gateway dies after the ticket was issued and before it wrote its next row', () => {
   let dir: string;
   let as: ReviewAs;
@@ -289,7 +293,8 @@ describe('the crash window: the gateway dies after the ticket was issued and bef
     const r = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
     expect(gw.callTool).not.toHaveBeenCalled();
     expect(as.ticketRequests).toBe(1);
-    expect(textOf(r)).toBe(`Proposal ${PROPOSAL.id} was approved, but this gateway stopped before running it, and it is now too old to run. Nothing ran. Tell the person; a new attempt needs a new request and approval.`);
+    // E5 B (text round addendum 2, approved 2026-12-30), replacing item 29.1's "too old" sentence
+    expect(textOf(r)).toBe(E5_STOPPED);
   }, 60_000);
 
   it('the Authority Server will not replay (a different request): nothing runs, and the answer says the ticket was issued and nothing ran', async () => {
@@ -392,15 +397,102 @@ describe('re-check R2 F1: an Authority Server that deletes the content when it i
     const r = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
     expect(gw.callTool).not.toHaveBeenCalled();
     expect(as.ticketRequests).toBe(1);
-    expect(textOf(r)).toMatch(/stopped before running it — nothing ran/);
+    // E5 B (text round addendum 2, approved 2026-12-30): the same sentence as "too old"
+    expect(textOf(r)).toBe(E5_STOPPED);
     expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)).toMatchObject({ state: 'failed', outcome: 'not_run' });
     // asked again: the same sentence, never the team-list cause of the other not-run row
     const again = textOf(await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id }));
-    expect(again).toMatch(/stopped before running it — nothing ran/);
+    expect(again).toBe(E5_STOPPED);
     expect(again).not.toMatch(/member list/);
     // and the sweep does not try it again
     const run = vi.fn();
     await recoverInterruptedProposals(gw.state, run, newRecoveryMemo());
     expect(run).not.toHaveBeenCalled();
   }, 60_000);
+});
+
+describe('text round addendum 2 (approved 2026-12-30): what the AI is told about an approved action after a stop', () => {
+  let dir: string;
+  let as: ReviewAs;
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'hap-crash-window-'));
+    as = await new ReviewAs().listen();
+    as.proposals.set(PROPOSAL.id, { ...PROPOSAL });
+  });
+  afterEach(async () => { await as.close(); rmSync(dir, { recursive: true, force: true }); });
+
+  it('R2a A: the kept copy cannot be read until the gateway is unlocked', async () => {
+    as.deleteContentOnTicket = true;
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    const gw = restartedGateway(as, dir);
+    (gw.state as unknown as { approvedArgs: ApprovedArgsStore }).approvedArgs = new ApprovedArgsStore(dir); // no vault key yet
+    const r = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+    expect(textOf(r)).toBe(`Proposal ${PROPOSAL.id} was approved and has not run yet: this gateway cannot read its kept copy until it is unlocked. It runs by itself then. Do not call the tool again.`);
+    expect(gw.callTool).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('E3 A: an interrupted action whose ticket was issued waits for the version check; a new one keeps item 27', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    const gw = restartedGateway(as, dir);
+    Object.defineProperty(gw.state, 'asVersionRefusal', { get: () => AS_VERSIONS_UNCONFIRMED });
+    Object.defineProperty(gw.state, 'asVersions', { value: { ensure: async () => {} } });
+    const r = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+    expect(textOf(r)).toBe(`Proposal ${PROPOSAL.id} was approved and is waiting to run: the gateway is still checking that its Authority Server fits it. It runs by itself once that is done. Do not call the tool again.`);
+    expect(textOf(r)).not.toMatch(/No ticket was requested/);
+    expect(as.ticketRequests).toBe(1);
+    // a new approved request (no ticket yet): item 27's sentence stands
+    const fresh = await executeCommitted({ ...PROPOSAL, id: 'prop-new' }, gw.state, gw.im);
+    expect(fresh.text).toBe(`Proposal prop-new is approved but has not run: ${AS_VERSIONS_UNCONFIRMED}`);
+  }, 60_000);
+
+  it('E2 A: it started and the gateway stopped before it learned the result', async () => {
+    as.proposals.set(PROPOSAL.id, { ...PROPOSAL, status: 'executed' });
+    const gw = restartedGateway(as, dir);
+    const j = gw.state.executionJournal;
+    j.requested({ requestKey: PROPOSAL.id, proposalId: PROPOSAL.id, tool: PROPOSAL.tool, argsHash: hashToolArgs(PROPOSAL.toolArgs) });
+    expect(j.begin({ ticketId: 'ticket-1', requestKey: PROPOSAL.id, proposalId: PROPOSAL.id, tool: PROPOSAL.tool, argsHash: hashToolArgs(PROPOSAL.toolArgs) }).ok).toBe(true);
+    const r = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+    expect(textOf(r)).toBe(`Proposal ${PROPOSAL.id} was approved and started, but this gateway stopped before it learned the result, so it is not known whether it happened. Do not call the tool again. Check with a read in deploy-github whether it happened, then tell the person.`);
+    expect(gw.callTool).not.toHaveBeenCalled();
+  });
+
+  it('E1 A: neither the arguments nor the sealed content are there', async () => {
+    const gone = { ...PROPOSAL, toolArgs: undefined, content: undefined } as unknown as SPProposal;
+    as.proposals.set(PROPOSAL.id, gone);
+    const gw = restartedGateway(as, dir);
+    const r = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+    expect(textOf(r)).toBe(`Proposal ${PROPOSAL.id} was approved, but this gateway cannot read what was approved any more. Nothing ran. Tell the person; a new attempt needs a new request and approval.`);
+    expect(r.isError).toBe(true);
+    expect(gw.callTool).not.toHaveBeenCalled();
+    expect(as.ticketRequests).toBe(0);
+  });
+
+  it('E4 A: the record of what ran cannot be read; its path never reaches the AI', async () => {
+    writeFileSync(join(dir, 'execution-journal.json'), '{ not json');
+    const gw = restartedGateway(as, dir);
+    const E4 = `Proposal ${PROPOSAL.id} was not run: this gateway cannot read its own record of what ran, so it runs nothing until that is fixed. Tell the person to restart the gateway; if it stays, they should contact support.`;
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      // a committed proposal: the journal is read when its ticket is asked for
+      const r = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+      expect(textOf(r)).toBe(E4);
+      expect(textOf(r)).not.toContain(dir);
+      // an executed one: the journal is read to learn whether it ran
+      as.proposals.set(PROPOSAL.id, { ...PROPOSAL, status: 'executed' });
+      const again = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+      expect(textOf(again)).toBe(E4);
+      expect(textOf(again)).not.toContain(dir);
+      // the list: no path either
+      const list = await checkPendingCommitmentsHandler(gw.state, gw.im)({});
+      expect(textOf(list)).not.toContain(dir);
+      expect(gw.callTool).not.toHaveBeenCalled();
+      expect(as.ticketRequests).toBe(0);
+      // the path stays in the gateway's own log
+      expect(errors.mock.calls.some(c => String(c[0]).includes(dir))).toBe(true);
+    } finally {
+      errors.mockRestore();
+    }
+  });
 });

@@ -66,6 +66,9 @@ describe('systemd unit: paths are quoted and escaped for systemd', () => {
   it('a path with a line break is refused, never written into the unit', () => {
     expect(() => buildSystemdUnit({ nodePath: '/n', serverEntry: '/s', logFile: '/l\nExecStartPre=/bin/evil', dataDir: '', path: '' })).toThrow(/line break/);
     expect(() => buildSystemdUnit({ nodePath: '/n', serverEntry: '/s', logFile: '/l', dataDir: '/d\n[Service]', path: '' })).toThrow(/line break/);
+    // D6 (text round addendum 2, approved 2026-12-30): the line `service install` prints, verbatim
+    expect(() => buildSystemdUnit({ nodePath: '/n', serverEntry: '/s', logFile: '/l\nx', dataDir: '', path: '' }))
+      .toThrow(new Error('Autostart was not set up. A path for the login service cannot contain a line break: "/l\\nx"'));
   });
 });
 

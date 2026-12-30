@@ -53,8 +53,10 @@ describe('items 27 and 28 (B): the Authority Server does not fit, to the AI', ()
 });
 
 describe('item 29 (B, B): an approved action interrupted by a stop', () => {
-  it('29.1 too old to run', () => {
-    expect(stoppedBeforeRunningText('p1')).toBe('Proposal p1 was approved, but this gateway stopped before running it, and it is now too old to run. Nothing ran. Tell the person; a new attempt needs a new request and approval.');
+  // 29.1's "too old" sentence is replaced by the owner's later decision E5 B (text round addendum 2, 2026-12-30): one sentence
+  // for "too old" and for "no kept copy", true for both.
+  it('29.1 / E5 B: stopped before running (too old, or no kept copy)', () => {
+    expect(stoppedBeforeRunningText('p1')).toBe('Proposal p1 was approved and its ticket was issued, but this gateway stopped before running it — nothing ran. A new attempt needs a new request and approval.');
   });
   it('29.2 waiting for its connector', () => {
     expect(read('tools/commitments.ts')).toContain('text: `Proposal ${proposal.id} was approved and will run as soon as its connector is running. Do not call the tool again.`,');

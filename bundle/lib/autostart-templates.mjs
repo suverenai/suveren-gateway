@@ -102,7 +102,8 @@ export function shellQuote(value) {
 
 function noLineBreak(value) {
   const v = String(value);
-  if (/[\r\n]/.test(v)) throw new Error(`A path for the login service cannot contain a line break: ${JSON.stringify(v)}`);
+  // "Autostart was not set up." first, as before #395 (text round addendum 2, D6, approved 2026-12-30).
+  if (/[\r\n]/.test(v)) throw new Error(`Autostart was not set up. A path for the login service cannot contain a line break: ${JSON.stringify(v)}`);
   return v;
 }
 

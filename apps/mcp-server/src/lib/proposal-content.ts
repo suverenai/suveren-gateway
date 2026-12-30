@@ -15,6 +15,17 @@ import type { SPProposal } from './sp-client';
 export class ProposalContentError extends Error {}
 
 /**
+ * Neither the plain arguments nor the sealed content are there (the Authority Server deleted them, and this gateway kept no
+ * copy). Its message is the whole answer to the AI. Approved 2026-12-30 (text round addendum 2, E1 A).
+ */
+export class ProposalContentGoneError extends ProposalContentError {
+  constructor(proposalId: string) {
+    super(`Proposal ${proposalId} was approved, but this gateway cannot read what was approved any more. Nothing ran. ` +
+      'Tell the person; a new attempt needs a new request and approval.');
+  }
+}
+
+/**
  * `content_hash` fingerprint: `sha256:` + hex of SHA-256 over JCS(toolArgs).
  * Uses hap-core's `canonicalize` — the Authority Server computes the SAME
  * hash independently (over its own stored/decrypted copy), so the two sides
@@ -34,7 +45,7 @@ export function computeProposalContentHash(toolArgs: Record<string, unknown>): s
 export async function resolveProposalToolArgs(proposal: SPProposal): Promise<Record<string, unknown>> {
   if (proposal.toolArgs) return proposal.toolArgs;
   if (!proposal.content) {
-    throw new ProposalContentError(`Proposal ${proposal.id} carries neither tool_args nor content — cannot execute.`);
+    throw new ProposalContentGoneError(proposal.id);
   }
   let plaintext: string;
   try {
