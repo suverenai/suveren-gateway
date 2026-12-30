@@ -113,6 +113,7 @@ export function useCardMandateGive(proposal: { id: string; tool: string }, args:
     ? createElement(GivePhoneFooter, {
         view: { s: driver.phoneGive.s === 'refused' || driver.phoneGive.s === 'stopped' ? 'offered' : driver.phoneGive.s } as never,
         disabled: !driver.prepared,
+        seconds: driver.signedSeconds,
         onGive: () => { void driver.giveOnPhone(); },
         onStop: driver.stopPhone,
         onClose: back,
@@ -121,6 +122,7 @@ export function useCardMandateGive(proposal: { id: string; tool: string }, args:
     ? createElement(GivePasswordFooter, {
         view: !driver.prepared ? { s: 'touch' } : driver.touchView,
         disabled: !driver.prepared || !!driver.prepared.blocked || driver.busy,
+        seconds: driver.signedSeconds,
         // A refusal (a wrong password too) stays in the footer, so the password can be typed again.
         error: driver.error || undefined,
         onGive: pw => { void driver.give(pw); },
@@ -132,6 +134,7 @@ export function useCardMandateGive(proposal: { id: string; tool: string }, args:
     : createElement(GiveTouchFooter, {
         view: !driver.prepared ? { s: 'touch' } : driver.touchView,
         disabled: !driver.prepared || !!driver.prepared.blocked || driver.busy,
+        seconds: driver.signedSeconds,
         // A refusal stays right above the button, which is offered again (as the password footer does).
         error: touchError,
         onGive: () => { void driver.give(); },
@@ -141,5 +144,5 @@ export function useCardMandateGive(proposal: { id: string; tool: string }, args:
   const via = driver.prepared && (!byPassword || hello) ? (driver.phoneOffered ? 'phone' as const : 'touch' as const) : null;
   // The card stays readable under the footer while it offers the give again: the password footer, or a touch that was refused.
   const keepsCard = (byPassword || touchError !== undefined) && !onPhone && !driver.givenId && !!driver.prepared && driver.touchView.s === 'offered';
-  return { start, active, footer, problem, via, keepsCard };
+  return { start, active, footer, problem, via, keepsCard, seconds: driver.signedSeconds };
 }

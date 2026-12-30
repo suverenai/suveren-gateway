@@ -58,8 +58,8 @@ function open(gate: Record<string, unknown> = {}) {
 /** The custom field by what the person sees (placeholder), so this test also runs against the page before the fix. */
 async function typeCustom(value: string, unit: 'hours' | 'days') {
   const input = await screen.findByPlaceholderText('Custom') as HTMLInputElement;
-  const select = input.parentElement!.querySelector('select')!;
-  fireEvent.change(select, { target: { value: unit } });
+  // The unit is two buttons (owner decision 2026-12-30: no <select> a key press can change).
+  fireEvent.click(screen.getByTestId(`duration-unit-${unit}`));
   fireEvent.change(input, { target: { value } });
 }
 
@@ -91,16 +91,26 @@ describe('give page: duration never cut silently', () => {
     expect(signMandate).not.toHaveBeenCalled();
   });
 
-  it('the custom field is a text field for digits, not a number field (which arrow keys step); anything else is not a duration', async () => {
+  it('the custom field is a text field for digits (a number field steps with the arrow keys); a letter typed changes nothing', async () => {
     // Owner walkthrough 2026-12-30: in a type="number" field the down arrow, pressed to scroll, turned 400 days into 372.
     open();
     const input = await screen.findByPlaceholderText('Custom') as HTMLInputElement;
     expect(input.type).toBe('text');
     expect(input.inputMode).toBe('numeric');
     expect(input.maxLength).toBe(6);
-    await typeCustom('12x', 'days');
-    expect(screen.queryByTestId('give-end')).toBeNull();
-    expect(signButton().disabled).toBe(true);
+    await typeCustom('12', 'days');
+    fireEvent.change(input, { target: { value: '12d' } });
+    expect(input.value).toBe('12');
+    expect((await screen.findByTestId('give-end')).textContent).toMatch(/^12 days \(until /);
+  });
+
+  it('the unit is two buttons, not a select', async () => {
+    open();
+    await screen.findByPlaceholderText('Custom');
+    expect(document.querySelector('[data-testid="duration-field"] select')).toBeNull();
+    expect(screen.getByTestId('duration-unit-hours').getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByTestId('duration-unit-days'));
+    expect(screen.getByTestId('duration-unit-days').getAttribute('aria-pressed')).toBe('true');
   });
 
   it('signs exactly the duration it shows', async () => {

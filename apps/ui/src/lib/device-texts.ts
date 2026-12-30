@@ -375,6 +375,8 @@ export const PW = liveTexts({
   fieldLabel: 'Unlock password', // approved 2026-11-30
   giveHint: 'Type your unlock password to give this mandate.', // approved 2026-11-30
   giveButton: 'Give this mandate', // approved 2026-11-30
+  /** Once the signed duration is known (owner decision 2026-12-30, the give button's pattern). */
+  giveButtonFor: (duration: string): string => `Give for ${duration}`, // approved 2026-12-30
   giveBusy: 'Giving this mandate...', // approved 2026-11-30
   changeHint: 'Type your unlock password to sign this change.', // approved 2026-11-30
   addPhoneHint: 'Type your unlock password to add this phone.', // approved 2026-11-30
