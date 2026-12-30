@@ -33,7 +33,7 @@ import { asAuthHeaders } from '../../lib/as-credential';
 import { computeIntentDisclosureHash } from '@hap/core';
 import type { CeremonyDeps } from '../../lib/mandate-ceremony';
 import type { MandateGrants } from '../../lib/mandate-grants';
-import { signInFailedReason } from '../../lib/session-reasons';
+import { discardReason, signInFailedReason } from '../../lib/session-reasons';
 import { activeTeamId } from '../../lib/managed-team';
 import { createManagedWrongTeamLock } from '../../lib/session-lock';
 
@@ -137,7 +137,7 @@ export interface GatewayRig {
   configured: Array<{ credential: string; keyHex?: string }>;
   alarms: string[];
   discards: { count: number };
-  /** What the MCP server was told, in order: `reconnecting` / `device-refused` (as index.ts sends them) and `configure` (a hand-over). */
+  /** What the MCP server was told, in order: `reconnecting` / `device-refused` / `device-alarm` (as index.ts sends them, a discard's reason included) and `configure` (a hand-over). */
   mcpEvents: string[];
   /** Set `wait` to hold every MCP hand-over until it resolves. */
   configureGate: { wait: Promise<void> | null };
@@ -167,6 +167,8 @@ export interface GatewayRig {
 }
 
 export interface BootOptions {
+  /** Record a discard's reason in `mcpEvents`, as index.ts tells the MCP server (`unconfigureSession(discardReason(vault))`). */
+  discardTellsMcp?: boolean;
   dir?: string;
   as: StubAs;
   /** SUVEREN_DEVICE_KEYS. Default on. */
@@ -241,7 +243,9 @@ export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
       timers,
       onAlarm: c => { alarms.push(c); },
       notifyIdentityReset: o.notifyIdentityReset,
-      discard: () => { vault.clearSpCookie(); discards.count++; },
+      // As index.ts: the vault's credential goes, and the MCP server is told why (`discardReason`).
+      // `discardTellsMcp`: as index.ts, the MCP server is also told why (`discardReason`) and it is recorded in `mcpEvents`.
+      discard: () => { vault.clearSpCookie(); discards.count++; const why = o.discardTellsMcp ? discardReason(vault) : undefined; if (why) mcpEvents.push(why); },
       reconnecting: async () => { mcpEvents.push('reconnecting'); },
       onSignInFailed: r => { mcpEvents.push(signInFailedReason(r)); },
       decision: o.decision,

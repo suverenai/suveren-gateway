@@ -356,12 +356,13 @@ app.post('/internal/key-state', internalOnly, (req: Request, res: Response) => {
  * default), which for an AS key mismatch or URL change would send it toward
  * a sign-in that is itself refused. `locked` = Logout on the page; `reconnecting` = a device session
  * dropped while the vault stays open (the control plane signs in again by its key); `device-refused` = the vault is
- * open but the Authority Server refused this computer's sign-in for good.
+ * open but the Authority Server refused this computer's sign-in for good; `device-alarm` = the vault is open but this
+ * gateway refused the device chain the Authority Server showed (rolled back, forked).
  */
 app.post('/internal/clear-session', internalOnly, (req: Request, res: Response) => {
   const reason = (req.body as { reason?: unknown })?.reason;
   const validReason =
-    reason === 'locked' || reason === 'reconnecting' || reason === 'device-refused' ||
+    reason === 'locked' || reason === 'reconnecting' || reason === 'device-refused' || reason === 'device-alarm' ||
     reason === 'as-key-mismatch' || reason === 'as-tls-mismatch' || reason === 'as-url-changed' || reason === 'managed-wrong-team'
       ? reason
       : undefined;

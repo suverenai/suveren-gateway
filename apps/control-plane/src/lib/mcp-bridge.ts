@@ -109,7 +109,7 @@ export const mcpRekeyClient = { state: mcpKeyState, rekey: rekeyMcp };
 /**
  * Drop the Authority Server session in the MCP server, with the reason the AI is told: `locked` = Logout on the page,
  * `reconnecting` = a device session dropped while the vault stays open, `device-refused` = the Authority Server refused
- * this computer's sign-in for good, none = the session ended (the default there). See session-reasons.ts.
+ * this computer's sign-in for good, `device-alarm` = this gateway refused the device chain the Authority Server showed, none = the session ended (the default there). See session-reasons.ts.
  */
 export async function unconfigureSession(reason?: McpSessionReason): Promise<void> {
   const res = await mcpFetch(`${MCP_BASE}/internal/clear-session`, {

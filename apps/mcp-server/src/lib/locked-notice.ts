@@ -40,6 +40,10 @@
  *    Server refused this computer's sign-in for good (refused, chain invalid,
  *    device removed) or the sign-in cannot work (key or chain does not fit).
  *    It will not come back by itself; the page shows what to do.
+ *  - **'device-alarm'** — device keys: the vault is open, but THIS gateway
+ *    refused the Authority Server: the list of the person's devices it showed
+ *    is older than the one this gateway verified (rolled back) or another one
+ *    (forked). Not a network problem; trying again will not help.
  *  - **'as-not-configured'** — no Authority Server is set for this gateway
  *    (there is no default). Nothing can be signed in to until someone sets
  *    one on the computer; unlocking or signing in would not help.
@@ -66,7 +70,7 @@ import { unlockWith } from '../../../../bundle/lib/unlock-words.mjs';
 import { asHostOf as asHostOfUrl, asHostText } from '../../../../bundle/lib/as-host-words.mjs';
 
 /** Why the gateway is locked right now. */
-export type LockedReason = 'restart' | 'expired' | 'locked' | 'reconnecting' | 'device-refused' | 'as-key-mismatch' | 'as-tls-mismatch' | 'as-url-changed' | 'managed-wrong-team' | 'as-not-configured';
+export type LockedReason = 'restart' | 'expired' | 'locked' | 'reconnecting' | 'device-refused' | 'device-alarm' | 'as-key-mismatch' | 'as-tls-mismatch' | 'as-url-changed' | 'managed-wrong-team' | 'as-not-configured';
 
 /** Where the notice is read: the OS (for `[unlock]`) and the Authority Server's address (for its host). */
 export interface NoticeContext {
@@ -159,6 +163,15 @@ function deviceRefusedNotice(action: string | undefined, host: string): string {
   );
 }
 
+// The gateway refused the device chain the Authority Server showed (rolled back, forked); approved by the owner word for word
+// (text round addendum 2, B1, Rec. B, 2026-12-30).
+function deviceAlarmNotice(what: string, host: string): string {
+  return (
+    `${what} Suveren gateway does not trust ${host}'s answer about this person's devices, so it did not sign in. Nothing ran. ` +
+    `TELL THE USER: open the Suveren Gateway page in your own browser; it shows what to do.`
+  );
+}
+
 // The ended sign-in on a gateway with device keys; approved by the owner word for word (review finding 7, 2026-11-30).
 function expiredDeviceKeysNotice(what: string, host: string, platform: string): string {
   return (
@@ -242,6 +255,7 @@ export function lockedNotice(
   switch (reason) {
     case 'expired': return way === 'api-key' ? expiredSessionNotice(what) : expiredDeviceKeysNotice(what, asHostOf(ctx.asUrl), platform);
     case 'device-refused': return deviceRefusedNotice(action, asHostOf(ctx.asUrl));
+    case 'device-alarm': return deviceAlarmNotice(what, asHostOf(ctx.asUrl));
     case 'locked':
       if (way === 'api-key') return expiredSessionNotice(what);
       return way === 'password' ? logoutNotice(what, platform) : bootLockedNotice(what, way, platform, asHostOfUrl(ctx.asUrl));
