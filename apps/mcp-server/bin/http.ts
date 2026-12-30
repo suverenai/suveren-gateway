@@ -67,7 +67,8 @@ import { controlPlaneProposalGive } from '../src/lib/cp-mandate';
 import { decryptRejectionNote } from '../src/lib/proposal-content';
 import { resolveProposalFacts, controlPlaneDevice } from '../src/lib/device-decisions';
 import { readSignedMandate, latestSigned } from '../src/lib/mandate-change';
-import { makeGrantGate, resyncVerdict } from '../src/lib/mandate-grants';
+import { makeGrantGate } from '../src/lib/mandate-grants';
+import { resyncStoredGates } from '../src/lib/gate-resync';
 import { AsKeyMismatchError } from '../src/lib/attestation-cache';
 import { checkSentArgs, resultView, headlineArgs, approvedHeadlineArgs, archivedApprovedArgs } from '../src/lib/ticket-content';
 import { homedir } from 'node:os';
@@ -173,11 +174,11 @@ const reportSources: ReportSources = {
   // holds it) on the first boot after upgrading, even when the Authority
   // Server never changed. That is a strictly worse outcome than the gap it
   // tried to close: an upgrade that ALSO switches the AS in the same restart
-  // is still caught — not here, but by the existing post-sign-in resync
-  // (mcp-bridge.ts's resyncGates / the /internal/resync-gates handler), which
-  // already drops any gate whose authorizationId the new AS doesn't
-  // recognize. Only a KNOWN prior URL that disagrees with the current one is
-  // grounds to clear at boot.
+  // is still caught — not here, but by the post-sign-in resync: a gate the new
+  // AS does not know is no longer honoured (it is kept on disk, unused, since a
+  // server's "unknown" alone never deletes it: gate-resync.ts, recheck R4 F2).
+  // Only a KNOWN prior URL that disagrees with the current one is grounds to
+  // clear at boot.
   if (lastKnown !== null && lastKnown !== spUrl) {
     console.error(
       `[Suveren MCP] Authority Server changed (${lastKnown} → ${spUrl}) — ` +
@@ -456,7 +457,7 @@ app.post('/internal/gate-content', internalOnly, async (req: Request, res: Respo
 
     // Store gate content (encrypted if vault key is set), passing v0.4 fields through. The pinned bounds hash is the SIGNED one.
     state.setGateContent(path, authorizationId, auth.profileId, gateContent, {
-      boundsHash: auth.boundsHash, contextHash, context, contextLabels,
+      boundsHash: auth.boundsHash, contextHash, context, contextLabels, expiresAt: auth.signedExpiresAt,
     });
     console.error(`[Suveren MCP] Gate content accepted for ${path}`);
 
@@ -608,47 +609,21 @@ app.post('/internal/resync-gates', internalOnly, async (_req: Request, res: Resp
     return;
   }
 
-  let synced = 0;
-  let orphaned = 0;
-  for (const gate of gates) {
-    try {
-      // Re-sync each stored grant by its per-ceremony id.
-      const authzId = gate.authorizationId;
-      const auth = await state.cache.syncAuthorization(authzId);
-      const verdict = resyncVerdict(state.cache, authzId, !!auth);
-      if (auth) {
-        state.setGateContent(auth.path, authzId, auth.profileId, gate.gateContent, {
-          boundsHash: gate.boundsHash,
-          contextHash: gate.contextHash,
-          context: gate.context,
-          // Preserve discovered display names across resyncs — the AS never
-          // sees them, so the local copy is the only one.
-          contextLabels: gate.contextLabels,
-        });
-        synced++;
-        console.error(`[Suveren MCP] Re-synced gate: ${gate.path}`);
-      } else if (verdict === 'withheld') {
-        // Device keys: the grant of this mandate does not verify right now. Not an ending: nothing is honoured, and the stored
-        // gate (the intent) is kept, so a grant that arrives or verifies later gates again without the person doing anything.
-        console.error(`[Suveren MCP] Mandate not honoured (${state.cache.withheldReason(authzId)!.code}): ${gate.path}`);
-      } else {
-        // The AS no longer serves this authorization: hard-deleted, or
-        // REVOKED (syncAuthorization drops revoked grants so they are
-        // never listed or matched). Both are explicit, permanent human
-        // decisions ending the grant, so drop the cached entry AND the
-        // stored gate (encrypted intent) — the next login starts clean
-        // and the resync log doesn't keep complaining. TTL-expired auths
-        // don't reach this branch: the AS still returns their record, so
-        // syncAuthorization succeeds and the local gate is preserved.
-        state.cache.invalidate(authzId);
-        state.gateStore.delete(authzId);
-        orphaned++;
-        console.error(`[Suveren MCP] Orphan gate purged (SP attestation deleted): ${gate.path}`);
-      }
-    } catch (err) {
-      console.error(`[Suveren MCP] Failed to re-sync gate ${gate.path}:`, err);
-    }
-  }
+  const { synced, orphaned, kept } = await resyncStoredGates({
+    cache: state.cache,
+    gates: state.gateStore,
+    log: line => console.error(`[Suveren MCP] ${line}`),
+    setGateContent: (gate, auth) => state.setGateContent(auth.path, gate.authorizationId, auth.profileId, gate.gateContent, {
+      boundsHash: gate.boundsHash,
+      contextHash: gate.contextHash,
+      context: gate.context,
+      // Preserve discovered display names across resyncs — the AS never
+      // sees them, so the local copy is the only one.
+      contextLabels: gate.contextLabels,
+      // The end date signed into the mandate: past it, a later re-sync may remove the gate (gate-resync.ts).
+      expiresAt: auth.signedExpiresAt ?? gate.expiresAt,
+    }),
+  });
 
   // Refresh tools on all active MCP sessions
   for (const [sessionId, session] of activeSessions) {
@@ -659,7 +634,7 @@ app.post('/internal/resync-gates', internalOnly, async (_req: Request, res: Resp
     }
   }
 
-  res.json({ ok: true, synced, orphaned });
+  res.json({ ok: true, synced, orphaned, kept });
 });
 
 /**

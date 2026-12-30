@@ -27,6 +27,9 @@ describe('screen 3: on hold (mockup v2)', () => {
     expect(heldReason('profile_hash_mismatch')).toBe('rules_changed');
     for (const c of ['mandate_body_mismatch', 'grant_mismatch', 'grant_invalid', 'grant_other_authorization', 'grant_other_team', 'mandate_body_refused', 'grant_version_refused']) expect(heldReason(c)).toBe('alarm');
     expect(heldReason('mandate_revoked')).toBe('ended');
+    // recheck R4 F2: kept by the re-sync on the server's word alone; "ended" is not a card, "unknown" is the neutral on-hold card
+    expect(heldReason('mandate_ended_at_server')).toBe('ended');
+    expect(heldReason('mandate_unknown_at_server')).toBe('unknown');
     // recheck R4 F1: the server sent limits or a mandate that were not signed
     for (const c of ['bounds_mismatch', 'mandate_signature_invalid']) expect(heldReason(c)).toBe('alarm');
     // maintainer 2026-11-24: an unknown code is neutral, never the alarm.

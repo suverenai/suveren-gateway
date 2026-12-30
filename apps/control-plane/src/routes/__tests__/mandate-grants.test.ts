@@ -426,6 +426,8 @@ describe('change, renewal and revoke', () => {
     expect(w.mandates.issued.find(i => i.authorizationId === authzOf(second))!.revoked).toBe(false);
     // the legacy revoke of the replaced mandate is never sent: the Authority Server ended it
     expect(w.mandates.posts.some(p => /\/api\/authorizations\/.*\/revoke/.test(p.path))).toBe(false);
+    // the person did it here: the old mandate stops on this gateway and its stored gate goes now, not on the server's later word (R4 F2)
+    expect(w.gw.replacedCalls).toEqual([`record ${authzOf(first)} ${authzOf(second)}`, `clear ${authzOf(first)}`]);
     expect(w.touches).toHaveBeenCalledTimes(2);
     // the older body is gone at the AS
     expect(w.mandates.bodies.map(b => b.version)).toEqual([2]);
