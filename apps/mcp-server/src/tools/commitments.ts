@@ -569,7 +569,19 @@ export async function executeCommitted(
         let after: SPProposal | null = null;
         let read = false;
         try { after = (await state.spClient.getProposalById?.(proposal.id)) ?? null; read = true; } catch { read = false; }
-        if (!read || after?.status === 'committed') {
+        // Closed only on evidence: a proposal read back whose status is no longer committed, or "not found" said both by
+        // the refusal and by the read. A null read alone (a proxy's 403/404 on the read too) proves nothing.
+        const closedByServer = read && (after ? after.status !== 'committed' : code === 'PROPOSAL_NOT_FOUND');
+        if (!closedByServer) {
+          // A coded refusal of this request (MANDATE_REVOKED, ...): the server's own reason and the one step; nothing is
+          // closed, so the request runs if the cause goes away. No code, or a server error: it could not answer.
+          if (code && err.statusCode >= 400 && err.statusCode < 500) {
+            return {
+              text: `Proposal ${proposal.id}: the Authority Server refused its ticket — ${err.message} Nothing ran. ` +
+                `Do not retry the same values; ask the person (e.g. for a higher limit).`,
+              isError: true,
+            };
+          }
           return {
             text: `Proposal ${proposal.id}: receipt request failed — ${err.message}`,
             isError: true,
