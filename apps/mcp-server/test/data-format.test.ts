@@ -21,6 +21,7 @@ import { ReceiptArchive } from '../src/lib/receipt-archive';
 import { ExecutionJournal } from '../src/lib/execution-journal';
 import { ExecutionLog } from '../src/lib/execution-log';
 import { ExecutionResultStore } from '../src/lib/execution-result-store';
+import { ApprovedArgsStore } from '../src/lib/approved-args-store';
 import { OutcomeOutbox } from '../src/lib/outcome-outbox';
 import { ChangeLedger } from '../src/lib/change-notice';
 import { ReportStore } from '../src/lib/report/report-store';
@@ -110,6 +111,7 @@ const SEALED: Array<{ name: string; open: (dir: string) => void }> = [
   { name: 'outcome-outbox.enc.json', open: d => new OutcomeOutbox(d).setVaultKey(randomBytes(32)) },
   { name: 'change-ledger.enc.json', open: d => new ChangeLedger(d).setVaultKey(randomBytes(32)) },
   { name: 'report.enc.json', open: d => new ReportStore(d).setVaultKey(randomBytes(32)) },
+  { name: 'approved-args.enc.json', open: d => new ApprovedArgsStore(d).setVaultKey(randomBytes(32)) },
 ];
 const PLAIN: Array<{ name: string; open: (dir: string) => void }> = [
   { name: 'gates.json', open: d => { new GateStore(d); } },
