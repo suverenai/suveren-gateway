@@ -285,6 +285,7 @@ export class SharedState {
       contextHash?: string;
       context?: Record<string, string | number>;
       contextLabels?: Record<string, Record<string, string>>;
+      expiresAt?: number;
     },
   ): void {
     // Key the entry by the per-ceremony id — twins can never collide.
@@ -297,6 +298,7 @@ export class SharedState {
       gateContent: content,
       context: opts?.context,
       contextLabels: opts?.contextLabels,
+      ...(opts?.expiresAt !== undefined ? { expiresAt: opts.expiresAt } : {}),
       storedAt: new Date().toISOString(),
     });
   }
