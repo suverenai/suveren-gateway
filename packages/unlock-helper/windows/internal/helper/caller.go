@@ -82,6 +82,9 @@ func Evaluate(parent Parent, allowed []AllowedCaller) string {
 	}
 	// The gateway starts its control plane as `node --disable-sigusr1 <script>` (bundle/lib/child-node-flags.mjs). That
 	// flag only takes the debugger signal away, so it may come before the script; no other option may.
+	if len(parent.Argv) == 0 {
+		return "parent has no script"
+	}
 	args := parent.Argv[1:]
 	for len(args) > 0 && args[0] == HarmlessNodeFlag {
 		args = args[1:]

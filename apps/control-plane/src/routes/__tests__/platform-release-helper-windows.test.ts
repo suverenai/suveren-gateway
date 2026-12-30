@@ -5,7 +5,8 @@
  *
  * Runs only on 64-bit Windows with SUVEREN_WINDOWS_HELPER_RELEASE naming the output folder of build.mjs (the Windows CI
  * job sets it); otherwise skipped. What it shows on a real Windows machine: the helper's parent check (image path,
- * command line and environment of the parent, read from Windows) accepts the gateway's own plain node process, and
+ * command line and environment of the parent, read from Windows) accepts the gateway's own node process (with the flags
+ * bundle/server.js starts it with, lib/child-node-flags.mjs), and
  * refuses any other. What it cannot show: Windows Hello. A runner has no Hello PIN, so the release helper (Windows Hello
  * keys, DESIGN.md 8.2) reports backend `windows-hello` and no secure hardware there, and the gateway keeps the password.
  */
@@ -16,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { tmpDir } from '../../__tests__/helpers/device-rig';
 import { WINDOWS_HELPER_EXECUTABLE, WINDOWS_HELPER_CALLERS_FILE } from '../../lib/platform-helper';
+import { childNodeFlags } from '../../../../../bundle/lib/child-node-flags.mjs';
 
 const BUILD = process.env.SUVEREN_WINDOWS_HELPER_RELEASE;
 const ARCH = process.arch;
@@ -48,8 +50,9 @@ function install() {
   cpSync(join(BUILD!, `helper-manifest-windows-${ARCH}.json`), join(here, `helper-manifest-windows-${ARCH}.json`));
   return { here, folder };
 }
+/** The control plane's code in a node process started as bundle/server.js starts the control plane (same flags). */
 const asGateway = (here: string) => {
-  const r = spawnSync(process.execPath, [join(gatewayDir, 'main.mjs'), here], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [...childNodeFlags(), join(gatewayDir, 'main.mjs'), here], { encoding: 'utf8' });
   return JSON.parse(r.stdout) as { available: boolean; reason?: string; backend?: string; platform?: string; secureHardware?: boolean };
 };
 
@@ -64,7 +67,7 @@ run('the release Windows helper, started like the gateway starts it', () => {
   it('accepts the gateway started with its entry script relative to its working folder (as `node apps/control-plane/dist/index.mjs`)', () => {
     const { here } = install();
     // the helper is started from another folder, so only the parent's own working folder resolves the script
-    const r = spawnSync(process.execPath, ['main.mjs', here], { cwd: gatewayDir, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [...childNodeFlags(), 'main.mjs', here], { cwd: gatewayDir, encoding: 'utf8' });
     expect(JSON.parse(r.stdout)).toMatchObject({ platform: 'windows', reason: 'no_secure_hardware' });
   });
 
