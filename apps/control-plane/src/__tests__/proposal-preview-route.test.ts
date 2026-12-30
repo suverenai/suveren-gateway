@@ -552,7 +552,7 @@ describe('GET /proposal-status/:id/attachment-preview/:sha256', () => {
       }
       if (url.includes('/internal/document-preview')) {
         const body = JSON.parse(String(init?.body)) as { connector: string; kind: string; id: string; sha256: string };
-        expect(body).toEqual({ connector: 'erp', kind: 'invoice-pdf', id: 'inv-1', sha256: SEALED_SHA });
+        expect(body).toMatchObject({ connector: 'erp', kind: 'invoice-pdf', id: 'inv-1', sha256: SEALED_SHA });
         return new Response(JSON.stringify({ status: 'ok', filename: 'Rechnung-2026-0003.pdf', contentType: 'application/pdf', contentBase64: 'AA==', sha256: SEALED_SHA, bytes: 100 }), { status: 200 });
       }
       throw new Error(`unexpected fetch: ${url}`);
@@ -587,6 +587,47 @@ describe('GET /proposal-status/:id/attachment-preview/:sha256', () => {
         const data = await res.json() as { status: string };
         expect(data.status).toBe('changed');
       });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// R3-1 (re-check 2026-12-29): the MCP server decides from its own submission record whether a card's read may run on this computer
+// (a request it did not file is a colleague's, or the same person's from another computer). This route must hand it the proposal id
+// on every read and relay its not_this_computer answer; it never decides from the Authority Server's unsigned createdBy.
+describe('the card\'s reads carry the proposal id to the MCP server (R3-1)', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const sealedSha = 'c'.repeat(64);
+  const args = {
+    quote_id: 'A-2026-002',
+    _attachmentsSealed: { attachments: [{ connector: 'erp', kind: 'invoice-pdf', id: 'inv-1', filename: 'R.pdf', contentType: 'application/pdf', sha256: sealedSha, bytes: 1 }], inserts: [] },
+  };
+
+  it('preview, request context and attachment each send the proposal id, tool and arguments, and relay not_this_computer', async () => {
+    const asked: Record<string, Record<string, unknown>> = {};
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/proposals/')) {
+        // createdBy names THIS session: it must not make the reads run (it is the server's unsigned word)
+        return new Response(JSON.stringify({ proposal: { tool: 'erp__create_invoice', toolArgs: args, createdBy: 'u-ben' } }), { status: 200 });
+      }
+      const route = url.slice(url.indexOf('/internal/'));
+      asked[route] = JSON.parse(String(init?.body));
+      if (route === '/internal/request-context') return new Response(JSON.stringify({ request: { status: 'not_this_computer' }, history: { status: 'not_this_computer' } }), { status: 200 });
+      if (route === '/internal/document-preview') return new Response(JSON.stringify({ status: 'unavailable', reason: 'not_this_computer', message: 'Not available on this computer.' }), { status: 200 });
+      return new Response(JSON.stringify({ status: 'unavailable', reason: 'not_this_computer' }), { status: 200 });
+    }));
+    const dir = mkdtempSync(join(tmpdir(), 'preview-route-colleague-'));
+    try {
+      await withServer(dir, 'cookie', async (base) => {
+        expect(await (await realFetch(`${base}/prop-1/preview`)).json()).toEqual({ status: 'unavailable', reason: 'not_this_computer' });
+        expect(await (await realFetch(`${base}/prop-1/request-context`)).json()).toEqual({ request: { status: 'not_this_computer' }, history: { status: 'not_this_computer' } });
+        expect(await (await realFetch(`${base}/prop-1/attachment-preview/${sealedSha}`)).json()).toMatchObject({ status: 'unavailable', reason: 'not_this_computer' });
+      }, fakeVault('cookie', { id: 'u-ben', did: 'did:key:zBen' }));
+      expect(asked['/internal/preview']).toMatchObject({ proposalId: 'prop-1', tool: 'erp__create_invoice', toolArgs: args });
+      expect(asked['/internal/request-context']).toMatchObject({ proposalId: 'prop-1', tool: 'erp__create_invoice', toolArgs: args });
+      expect(asked['/internal/document-preview']).toMatchObject({ connector: 'erp', kind: 'invoice-pdf', id: 'inv-1', sha256: sealedSha, proposalId: 'prop-1', tool: 'erp__create_invoice', toolArgs: args });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

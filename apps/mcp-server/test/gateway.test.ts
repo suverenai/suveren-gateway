@@ -11,6 +11,14 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { ChildProcess, spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { ProposalSubmissionStore } from '../src/lib/proposal-submission-store';
+
+/** R3-1: the card's reads run only for a request THIS gateway filed: record one the way tool-proxy.ts does after a submit. */
+function filedHere(proposalId: string, tool: string, toolArgs: Record<string, unknown>): void {
+  new ProposalSubmissionStore(resolve(__dirname, '../.test-data')).record({
+    proposalId, tool, toolArgs, executionContext: {}, authorizationId: 'authz-test', profileId: 'test/0.1',
+  });
+}
 
 const MCP_PORT = 13030; // Use a non-default port to avoid conflicts
 const BASE_URL = `http://127.0.0.1:${MCP_PORT}`;
@@ -372,8 +380,9 @@ describe('MCP Gateway', () => {
     // through untouched. See test/preview-reads.test.ts for the mechanism
     // itself (forEach/attach/caps/combined hash) with a live mock connector.
     it('AU8 — status "ok" with a `reads` section per declared read for erp__create_quote', async () => {
+      filedHere('p-erp__create_quote', 'erp__create_quote', { value: 100 });
       const { status, data } = await post('/internal/preview', {
-        proposalId: 'p1',
+        proposalId: 'p-erp__create_quote',
         tool: 'erp__create_quote',
         toolArgs: { value: 100 },
       });
@@ -402,13 +411,51 @@ describe('MCP Gateway', () => {
     });
 
     it('status "unavailable"/"no_connector" for erp__send_quote (preview declared, but the erp connector is not running)', async () => {
+      filedHere('p-erp__send_quote', 'erp__send_quote', { id: 'Q1', revision: 1, value: 100 });
       const { status, data } = await post('/internal/preview', {
-        proposalId: 'p1',
+        proposalId: 'p-erp__send_quote',
         tool: 'erp__send_quote',
         toolArgs: { id: 'Q1', revision: 1, value: 100 },
       });
       expect(status).toBe(200);
       expect(data).toEqual({ status: 'unavailable', reason: 'no_connector' });
+    });
+  });
+
+  // R3-1 (re-check 2026-12-29): a request this gateway did not file — a colleague's, or the same person's from another computer — is
+  // never read on this computer's connectors. Decided from the gateway's own submission record, never from the server's createdBy.
+  describe('a request filed elsewhere: nothing is read here (R3-1)', () => {
+    it('preview: not_this_computer without a submission record, and with one for other arguments', async () => {
+      const none = await post('/internal/preview', { proposalId: 'p-colleague', tool: 'erp__send_quote', toolArgs: { id: 'Q1', revision: 1, value: 100 } });
+      expect(none.data).toEqual({ status: 'unavailable', reason: 'not_this_computer' });
+      filedHere('p-other-args', 'erp__send_quote', { id: 'Q1', revision: 1, value: 100 });
+      const other = await post('/internal/preview', { proposalId: 'p-other-args', tool: 'erp__send_quote', toolArgs: { id: 'Q2', revision: 1, value: 100 } });
+      expect(other.data).toEqual({ status: 'unavailable', reason: 'not_this_computer' });
+      const otherTool = await post('/internal/preview', { proposalId: 'p-other-args', tool: 'erp__create_quote', toolArgs: { id: 'Q1', revision: 1, value: 100 } });
+      expect(otherTool.data).toEqual({ status: 'unavailable', reason: 'not_this_computer' });
+    });
+
+    it('preview: a tool with no declared preview keeps its ordinary answer (nothing would be read anyway)', async () => {
+      const { data } = await post('/internal/preview', { proposalId: 'p-colleague', tool: 'erp__clear_simulation', toolArgs: {} });
+      expect(data).toEqual({ status: 'none' });
+    });
+
+    it('request context: not_this_computer where something is linked; the ordinary "nothing linked" states otherwise', async () => {
+      const linked = await post('/internal/request-context', { proposalId: 'p-colleague', tool: 'erp__send_quote', toolArgs: { id: 'Q1', _source: { connector: 'mail', kind: 'message', id: 'm1' } } });
+      expect(linked.data).toEqual({ request: { status: 'not_this_computer' }, history: { status: 'not_this_computer' } });
+      const plain = await post('/internal/request-context', { proposalId: 'p-colleague', tool: 'erp__clear_simulation', toolArgs: {} });
+      expect(plain.data).toEqual({ request: { status: 'none' }, history: { status: 'no_customer_link' } });
+    });
+
+    it('document preview: not_this_computer for a proposal filed elsewhere; a ticket\'s evidence read (no proposal id) is unchanged', async () => {
+      const ref = { connector: 'erp', kind: 'invoice-pdf', id: 'inv-1', sha256: 'a'.repeat(64) };
+      const colleague = await post('/internal/document-preview', { ...ref, proposalId: 'p-colleague', tool: 'mail__send_message', toolArgs: {} });
+      expect(colleague.data).toMatchObject({ status: 'unavailable', reason: 'not_this_computer' });
+      filedHere('p-own-mail', 'mail__send_message', { to: ['a@b.test'] });
+      const own = await post('/internal/document-preview', { ...ref, proposalId: 'p-own-mail', tool: 'mail__send_message', toolArgs: { to: ['a@b.test'] } });
+      expect(own.data.reason).toBeUndefined();
+      const evidence = await post('/internal/document-preview', ref);
+      expect(evidence.data.reason).toBeUndefined();
     });
   });
 

@@ -21,6 +21,12 @@ function formatTime(at: string | undefined): string | undefined {
   return new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
+
+/** R3-1, DRAFT (text round addendum 2): a colleague's request; the linked request is the owner's record, not read on this computer. */
+export const NOT_THIS_COMPUTER_REQUEST = 'Request: not available on this computer.';
+/** R3-1, DRAFT (text round addendum 2): a colleague's request; the customer's history is the owner's, not read on this computer. */
+export const NOT_THIS_COMPUTER_HISTORY = 'Not available on this computer.';
+
 export function splitBodyPreview(body: string | undefined): { first: string; more?: string } {
   if (!body) return { first: '' };
   const lines = body.split('\n');
@@ -79,6 +85,9 @@ export interface RequestBlockView {
 export function requestBlockView(result: RequestResult): RequestBlockView {
   if (result.status === 'none') {
     return { state: 'none', note: 'No request linked.', chain: [] };
+  }
+  if (result.status === 'not_this_computer') {
+    return { state: 'unreadable', note: NOT_THIS_COMPUTER_REQUEST, chain: [] };
   }
   if (result.status === 'unreadable') {
     return { state: 'unreadable', note: `Request: link not readable (${result.reason}).`, chain: [] };
@@ -180,6 +189,9 @@ export function historyBlockView(result: HistoryResult): HistoryBlockView {
   if (result.status === 'no_customer_link') {
     return { state: 'no_customer_link', label: HISTORY_LABEL, note: 'No customer link — nothing to match history against.', matchNotes: [], items: [] };
   }
+  if (result.status === 'not_this_computer') {
+    return { state: 'unreachable', label: HISTORY_LABEL, note: NOT_THIS_COMPUTER_HISTORY, matchNotes: [], items: [] };
+  }
   if (result.status === 'no_match') {
     return {
       state: 'no_match',
@@ -221,9 +233,9 @@ export function isRequestContext(v: unknown): v is RequestContextResponse {
   if (!o(v) || !o(v.request) || !o(v.history)) return false;
   const r = v.request;
   if (r.status === 'ok') { if (typeof r.connector !== 'string' || typeof r.kind !== 'string' || !Array.isArray(r.chain)) return false; }
-  else if (r.status !== 'none' && r.status !== 'not_found' && !(r.status === 'unreadable' && typeof r.reason === 'string')) return false;
+  else if (r.status !== 'none' && r.status !== 'not_found' && r.status !== 'not_this_computer' && !(r.status === 'unreadable' && typeof r.reason === 'string')) return false;
   const h = v.history;
   if (h.status === 'ok') return Array.isArray(h.matches) && h.matches.every((m) => o(m) && Array.isArray(m.items)) && Array.isArray(h.unreachableConnectorIds);
   if (h.status === 'unreachable') return Array.isArray(h.connectorIds);
-  return h.status === 'no_customer_link' || h.status === 'no_match';
+  return h.status === 'no_customer_link' || h.status === 'no_match' || h.status === 'not_this_computer';
 }
