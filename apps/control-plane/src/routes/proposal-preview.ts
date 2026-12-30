@@ -33,6 +33,8 @@ import type { PreviewResponse, ProposalOutcome } from '../lib/preview-types';
 import type { RequestContextResult } from '../lib/request-context-types';
 import { computeShownHash, type ShownSnapshotStore } from '../lib/shown-snapshot';
 import { asAuthHeaders } from '../lib/as-credential';
+import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 
 const AS_FETCH_TIMEOUT_MS = 10_000;
 
@@ -220,7 +222,7 @@ export function createProposalStatusRouter(
       if (entry.state === 'intent') {
         // Started, and the process that started it is gone (a crash, a power cut): it never wrote how it ended, and no
         // one ever will. Said as such (re-check R2 F2), never as "executed" or as running.
-        const intent: ProposalOutcome = { state: 'intent', at: entry.startedAt, ...(processGone(entry.pid) ? { unknown: true as const } : {}) };
+        const intent: ProposalOutcome = { state: 'intent', at: entry.startedAt, ...(runOrphaned(dataDir, entry) ? { unknown: true as const } : {}) };
         res.json(intent);
         return;
       }
@@ -301,6 +303,22 @@ export function createProposalStatusRouter(
  * True when no process with this id runs (ESRCH). Another user's process (EPERM) counts as running. A reused id can
  * make a gone process look alive; then the row reads as started, as before.
  */
+/**
+ * Did the run of this `intent` row end without anyone left to finish it? The process that started it is gone, or the
+ * gateway's executor started after the run did (executor.lock, rewritten at every start: committed-executor.ts). The
+ * second catches what a pid alone misses: Docker gives the same pids at every start, and a reboot reuses them (review
+ * of #410, F2).
+ */
+export function runOrphaned(dataDir: string, entry: { pid?: number; startedAt: number }): boolean {
+  if (processGone(entry.pid)) return true;
+  try {
+    const lock = JSON.parse(readFileSync(join(dataDir, 'executor.lock'), 'utf8')) as { startedAt?: unknown };
+    return typeof lock.startedAt === 'number' && lock.startedAt > entry.startedAt;
+  } catch {
+    return false; // no lock file: only the pid decides, as before
+  }
+}
+
 export function processGone(pid: number | undefined): boolean {
   if (!pid || !Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return false; } catch (err) { return (err as NodeJS.ErrnoException).code === 'ESRCH'; }

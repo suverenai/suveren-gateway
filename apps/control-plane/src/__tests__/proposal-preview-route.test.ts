@@ -325,6 +325,24 @@ describe('GET /proposal-status/:id/outcome', () => {
     }
   });
 
+  it('review of #410 F2: a pid that is alive again (Docker, a reboot) still reads "unknown" when the executor started after the run', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'outcome-route-'));
+    // the same pid as before the restart (this process), but the executor lock was written after the run began
+    writeJournal(dir, [
+      { ticketId: 't1', proposalId: 'prop-old', tool: 'x__y', argsHash: 'h', state: 'intent', startedAt: 111, pid: process.pid },
+      { ticketId: 't2', proposalId: 'prop-now', tool: 'x__y', argsHash: 'h', state: 'intent', startedAt: 300, pid: process.pid },
+    ]);
+    writeFileSync(join(dir, 'executor.lock'), JSON.stringify({ version: 1, pid: process.pid, startedAt: 200 }));
+    try {
+      await withServer(dir, null, async (base) => {
+        expect(await (await fetch(`${base}/prop-old/outcome`)).json()).toEqual({ state: 'intent', at: 111, unknown: true });
+        expect(await (await fetch(`${base}/prop-now/outcome`)).json()).toEqual({ state: 'intent', at: 300 });
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('re-check R2 F2: a row closed as not run because the gateway stopped names that cause, never its detail', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'outcome-route-'));
     writeJournal(dir, [{ ticketId: '', requestKey: 'prop-1', proposalId: 'prop-1', tool: 'x__y', argsHash: 'h', state: 'failed', outcome: 'not_run', detail: 'stopped-before-run', startedAt: 111, finishedAt: 222, pid: 1 }]);
