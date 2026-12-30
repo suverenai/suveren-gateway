@@ -57,12 +57,17 @@ public enum CallerPolicy {
 
     static func real(_ p: String) -> String { URL(fileURLWithPath: p).resolvingSymlinksInPath().path }
 
+    /// The one Node option the gateway puts before its script: it switches the debugger signal off.
+    public static let harmlessNodeFlag = "--disable-sigusr1"
+
     /// Pure decision. `nil` = accepted, otherwise the reason (for the log, not for the caller).
     public static func evaluate(parent: ProcArgs, parentExe: String, allowed: [AllowedCaller]) -> String? {
         let exe = real(parentExe)
         guard let rule = allowed.first(where: { real($0.exe) == exe }) else { return "parent program is not allowed" }
-        guard parent.argv.count >= 2 else { return "parent has no script" }
-        let script = parent.argv[1]
+        // The gateway starts its control plane as `node --disable-sigusr1 <script>` (bundle/lib/child-node-flags.mjs). That
+        // flag only takes the debugger signal away, so it may come before the script; no other option may.
+        let args = parent.argv.dropFirst().drop(while: { $0 == harmlessNodeFlag })
+        guard let script = args.first else { return "parent has no script" }
         if script.hasPrefix("-") { return "parent runs the runtime with options before the script" }
         if parent.env.contains(where: { $0.hasPrefix("NODE_OPTIONS=") }) { return "parent has NODE_OPTIONS set" }
         let base = real(rule.scriptPrefix)
