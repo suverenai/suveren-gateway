@@ -239,19 +239,22 @@ export class TeamJoin {
     const adminDid = await this.adminDidFor(s, teamId);
     const key = this.memberKey(teamId, adminDid);
     const mine = await this.ownAnchorOf(s, teamId);
+    // A spent anchor: the admin used it to add this person (owner's walk 2026-12-30). A refusal this gateway recorded before the add
+    // ("not on the list") may still be held for up to 30 s; it must not answer here, or the page offers the compare step again.
+    const spent = !!mine && mine.anchor.member_did === s.stored.rootDid && mine.anchor.admin_did === adminDid && mine.admitted !== null;
     return {
       yourCode: await dk.identityCode(s.stored.rootDid),
       triesLeft: this.memberGate.triesLeft(key),
       compared: this.memberGate.matched(key),
       anchored: !!mine && mine.anchor.admin_did === adminDid && mine.admitted === null,
-      list: await this.listStateOf(s, teamId),
+      list: await this.listStateOf(s, teamId, spent),
     };
   }
 
   /** What this gateway's own verification says about the list and this person. Never the Authority Server's word. */
-  private async listStateOf(s: Session, teamId: string): Promise<'none' | 'listed' | 'unlisted'> {
+  private async listStateOf(s: Session, teamId: string, fresh = false): Promise<'none' | 'listed' | 'unlisted'> {
     let head;
-    try { head = await this.d.trust.head(teamId, s); } catch (e) {
+    try { head = await this.d.trust.head(teamId, s, fresh ? { fresh: true } : undefined); } catch (e) {
       if (e instanceof TeamTrustUnavailable) {
         // A list exists but this person cannot verify it yet: no anchor of their own (never compared the admin) or not named on it.
         return e.code === 'team_anchor_missing' || e.code === 'team_not_a_member' ? 'unlisted' : 'none';
@@ -283,7 +286,8 @@ export class TeamJoin {
     const head = await this.ownAnchorOf(s, teamId);
     // A new identity (another root DID) starts a new line: version 1, prev null (the Authority Server and hap-core refuse a prev of another member DID).
     const prev = head && head.anchor.member_did === s.stored.rootDid ? head : null;
-    if (prev && prev.anchor.admin_did === adminDid && prev.admitted === null) return { stored: true };   // already said and not used yet; nothing new to sign (a spent anchor: removed and added again, sign the next one)
+    // One match, one anchor: the match is used up once the anchor is stored, so a spent anchor never re-opens the touch step.
+    if (prev && prev.anchor.admin_did === adminDid && prev.admitted === null) { this.memberGate.forget(key); return { stored: true }; }   // already said and not used yet; nothing new to sign (a spent anchor: removed and added again, sign the next one)
     const anchor = dk.buildAnchor({
       member_did: s.stored.rootDid, team_id: teamId, admin_did: adminDid,
       version: prev ? prev.anchor.version + 1 : 1, prev: prev ? prev.hash : null,
@@ -295,6 +299,7 @@ export class TeamJoin {
     let r = await this.call(s, 'POST', `/api/teams/${encodeURIComponent(teamId)}/anchor`, body);
     if (r.status === 409 && asErrorCode(r.body) === 'CHAIN_HEAD_MOVED') r = await this.call(s, 'POST', `/api/teams/${encodeURIComponent(teamId)}/anchor`, body);
     if (r.status !== 200 && r.status !== 201) return refuse(asErrorCode(r.body) ?? 'anchor_refused', r.status === 409 ? 409 : 422);
+    this.memberGate.forget(key);
     return { stored: true };
   }
 

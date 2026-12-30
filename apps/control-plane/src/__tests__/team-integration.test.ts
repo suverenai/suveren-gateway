@@ -203,3 +203,51 @@ describe('stage C with the real port: only the admin-signed list decides who get
     expect(r.content.readers.sort()).toEqual([A.did, M.did].sort());
   });
 });
+
+describe('the member view after the admin used the anchor (owner\'s walk 2026-12-30)', () => {
+  /** The Authority Server of the walk: M's own anchor for A is served; `admitted` once A added M with it. */
+  class AnchorAs extends FakeAs {
+    anchorEnv: unknown = null;
+    admitted: number | null = null;
+    constructor() {
+      super();
+      const inner = this.client.call;
+      (this.client as unknown as { call: typeof inner }).call = async (m: string, path: string) => {
+        if (new URL(path, 'http://as.invalid').pathname === `/api/teams/${TEAM}/anchor`) {
+          return { status: 200, body: { anchor: this.anchorEnv ? { ...(this.anchorEnv as object), hash: 'sha256:x', ...(this.admitted !== null ? { admitted_in_version: this.admitted } : {}) } : null } };
+        }
+        return inner(m, path);
+      };
+    }
+  }
+
+  it('GET /api/team-join/member/:team right after the add answers "listed", not the refusal recorded a moment before', async () => {
+    const { buildAnchor } = await import('@hap/core/device-keys');
+    const express = (await import('express')).default;
+    const { createTeamJoinRouter } = await import('../routes/team-join');
+    const as = new AnchorAs();
+    const A = await person(); const M = await person();
+    as.serve(A); as.serve(M);
+    const v1 = await listOf({ version: 1, prev: null, members: [A], admin: A });
+    as.lists = [v1];
+    const anchor = buildAnchor({ member_did: M.did, team_id: TEAM, admin_did: A.did, version: 1, prev: null, key_id: M.record.key_id, chain_seq: M.head.seq, chain_head: M.head.hash, created_at: NOW, nonce: b64uEncode(randomBytes(16)) });
+    as.anchorEnv = { anchor, sig: await signObject(anchor, M.seed), check: await checkOver(M.checkPriv, await objectHash(anchor)) };
+    const g = await boot(M, as);
+    const app = express();
+    app.use('/api/team-join', createTeamJoinRouter(g.joinScreens));
+    const srv = app.listen(0);
+    try {
+      const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}/api/team-join/member/${TEAM}`;
+      // M trusted A; A has not added M yet: waiting, and this gateway records "not on the list".
+      expect(await (await fetch(url)).json()).toMatchObject({ ok: true, anchored: true, list: 'unlisted' });
+      expect(g.teamTrust.warning()).toMatchObject({ code: 'team_not_a_member' });
+      // A adds M with that anchor (version 2). Five seconds later M's page asks again (a reload, or its own poll).
+      as.lists = [v1, await listOf({ version: 2, prev: v1.list, members: [A, M], admin: A })];
+      as.admitted = 2;
+      g.clock.t += 5;
+      const after = await (await fetch(url)).json();
+      // Before: the refusal recorded 5 s ago still answered ("unlisted"), and the page put the compare card back.
+      expect(after).toMatchObject({ ok: true, anchored: false, compared: false, list: 'listed' });
+    } finally { srv.close(); }
+  });
+});

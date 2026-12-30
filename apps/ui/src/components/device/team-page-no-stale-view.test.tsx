@@ -13,9 +13,12 @@ import type { MemberJoinApi } from '@suveren/approval-card/mandate-screens';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 vi.mock('../../lib/use-check-modes', () => ({ useCheckModes: () => undefined }));
-vi.mock('../../lib/sp-client', () => ({ spClient: { adminJoin: {}, memberJoin: {}, teamChanges: {} } }));
+const sp = vi.hoisted(() => ({ memberJoin: {} as Record<string, unknown> }));
+vi.mock('../../lib/sp-client', () => ({ spClient: { adminJoin: {}, memberJoin: sp.memberJoin, teamChanges: {} } }));
 
 import { ListMemberHost } from './JoinHosts';
+import { TeamChangesHost } from './TeamChangesHost';
+import type { TeamChangesApi } from '@suveren/approval-card/mandate-screens';
 
 beforeEach(() => { vi.useRealTimers(); });
 afterEach(cleanup);
@@ -83,5 +86,32 @@ describe('the waiting colleague does not get the compare card back when the page
     expect(screen.getByTestId('join-waiting')).toBeTruthy();
     // One read of the member view per mount: a render of the page does not ask again.
     expect(g.views.length).toBe(asked);
+  });
+});
+
+describe('a fresh mount after the admin used the anchor never offers the touch again', () => {
+  // The member view's answers as GET /api/team-join/member/:team gives them after the fix (team-integration.test.ts, team-join.test.ts).
+  it('Team page, the list caught up: no compare card, no Touch ID button', async () => {
+    const g = memberApi({ list: 'listed', anchored: false, compared: false });
+    render(<ListMemberHost teamId="t" teamName="Muster GmbH" adminName="Anna" api={g.api} />);
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    expect(screen.queryByTestId('join-compare')).toBeNull();
+    expect(screen.queryByTestId('join-sign')).toBeNull();
+  });
+
+  it('Team page, the list truly does not name the person (taken off it): the compare step from the start, no Touch ID button', async () => {
+    const g = memberApi({ list: 'unlisted', anchored: false, compared: false });
+    render(<ListMemberHost teamId="t" teamName="Muster GmbH" adminName="Anna" api={g.api} />);
+    expect(await screen.findByTestId('join-typed')).toBeTruthy();
+    expect(screen.queryByTestId('join-sign')).toBeNull();
+  });
+
+  it('the new-admin step of TeamChangesHost (same host): a spent anchor shows the compare step, no Touch ID button', async () => {
+    const g = memberApi({ list: 'unlisted', anchored: false, compared: false });
+    Object.assign(sp.memberJoin, g.api);
+    const changes = { view: async () => ({ ok: true, changes: { role: 'member', adminChanged: true, adminGone: false, handover: null } }) } as unknown as TeamChangesApi;
+    render(<TeamChangesHost teamId="t" teamName="Muster GmbH" api={changes} />);
+    expect(await screen.findByTestId('join-typed')).toBeTruthy();
+    expect(screen.queryByTestId('join-sign')).toBeNull();
   });
 });

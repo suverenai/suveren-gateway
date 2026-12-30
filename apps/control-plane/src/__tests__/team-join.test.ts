@@ -316,3 +316,27 @@ describe('the first member list and existing members (S1 of team approval)', () 
     void OTHER;
   });
 });
+
+describe('member: one match, one anchor (owner\'s walk 2026-12-30)', () => {
+  it('the match is used up once the anchor is stored: the view no longer offers the touch step, a spent anchor never re-opens it', async () => {
+    const dk = await deviceKeys();
+    const anchor = { anchor: { member_did: MEMBER, team_id: 't1', admin_did: ADMIN, version: 1 }, hash: 'sha256:a', sig: 's' };
+    let admitted: number | null = null;
+    const { join, calls } = rig(MEMBER, (method, path) => {
+      if (path.endsWith('/trust')) return { status: 200, body: { team_id: 't1', admin_did: ADMIN, head: null } };
+      if (path.endsWith('/anchor') && method === 'GET') return { status: 200, body: { anchor: { ...anchor, ...(admitted !== null ? { admitted_in_version: admitted } : {}) } } };
+      return { status: 500, body: {} };
+    });
+    expect(await join.memberCheck('t1', await dk.identityCode(ADMIN))).toEqual({ match: true });
+    expect((await join.memberView('t1')).compared).toBe(true);
+    // The anchor for this admin is there and not used yet: nothing new is signed, and the match is spent.
+    expect(await join.memberAnchor('t1')).toEqual({ stored: true });
+    expect(calls.some(c => c.startsWith('POST'))).toBe(false);
+    expect(await join.memberView('t1')).toMatchObject({ anchored: true, compared: false, triesLeft: 3 });
+    // The admin added the person with it: the anchor is spent. Before: `compared` stayed true for 30 minutes and the page showed
+    // "Trust <admin>" again, a touch that would sign a new anchor.
+    admitted = 2;
+    expect(await join.memberView('t1')).toMatchObject({ anchored: false, compared: false });
+    await expect(join.memberAnchor('t1')).rejects.toMatchObject({ code: 'not_compared' });
+  });
+});
