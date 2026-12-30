@@ -498,6 +498,15 @@ export async function executeCommitted(
     }
     if (err instanceof SPReceiptError) {
       const code = readRefusal(err.body).code;
+      // No refusal code and not a final client answer (5xx, 429, 401, 408): the server did not refuse this request, it
+      // could not answer it. Nothing is closed and the kept copy stays: the proposal is still committed, and the next
+      // try gets the ticket (re-check R2 follow-up review, finding 1: closing here spent the ticket and lost the run).
+      if (!code && (err.statusCode >= 500 || err.statusCode === 429 || err.statusCode === 401 || err.statusCode === 408)) {
+        return {
+          text: `Proposal ${proposal.id}: receipt request failed — ${err.message}`,
+          isError: true,
+        };
+      }
       if (code === 'PROPOSAL_ALREADY_EXECUTED') {
         // This gateway asked for the ticket and never started (row 33), and the Authority Server will not give it back.
         if (interruptedBeforeStart(state, proposal.id)) {
@@ -1032,6 +1041,8 @@ export async function recoverInterruptedProposals(
     // like an unreachable server this spends no try, so the proposal still runs once the versions are confirmed. The time
     // is kept, so it is still tried at most once a minute.
     if (result?.skipped && state.asVersionRefusal) { memo.tries.set(id, { n: tried?.n ?? 0, at: now() }); continue; }
+    // Waiting for the vault key (the kept copy cannot be read yet): no try spent, so it runs once the key is there.
+    if (state.approvedArgs && !state.approvedArgs.ready()) { memo.tries.set(id, { n: tried?.n ?? 0, at: now() }); continue; }
     // A fixed label only, from the journal (the result's text can carry what the connector answered).
     const after = journal.findByProposal?.(id)?.state;
     if (after !== 'requested') {
