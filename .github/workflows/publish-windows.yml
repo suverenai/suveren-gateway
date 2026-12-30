@@ -625,6 +625,17 @@ jobs:
 
           $deadline = (Get-Date).AddSeconds(30)  # open-ui's own minimized cmd exits once the gateway serves
           while ((Get-Date) -lt $deadline -and (Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" | Where-Object { $_.CommandLine -like '*suveren-gateway.cmd*open-ui*' -and $_.CommandLine -notlike '* /K *' })) { Start-Sleep -Seconds 1 }
+          # The Start-menu shortcut's page carries a single-use opener (no setup-code field to type), and the opener never
+          # appears on a command line: `open` writes a hand-off page in the owner-only data folder and passes only its path
+          # to `start` (bundle/lib/open-browser.mjs). Whether the runner's browser then follows the page is NOT checked here.
+          $handoff = Join-Path $env:USERPROFILE '.suveren\handoff'
+          $pages = Get-ChildItem -Path $handoff -Filter '*.html' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt (Get-Date).AddMinutes(-5) }
+          if (-not $pages) { throw "open-ui wrote no hand-off page in $handoff: the Start-menu page would come without an opener" }
+          $want = "location.replace(`"http://localhost:$($env:SUVEREN_CP_PORT)/#open="
+          if (-not ($pages | Where-Object { (Get-Content -Raw $_.FullName).Contains($want) })) { throw "no hand-off page in $handoff goes on to $want..." }
+          $leak = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('#open=') }
+          if ($leak) { throw "an opener is on a command line: $($leak.CommandLine -join ' | ')" }
+          Write-Host "confirmed: open-ui handed the browser a hand-off page ($($pages.Count) in $handoff) with the opener; no command line carries one."
           & bundle\windows\ci-assert-no-console-window.ps1   # while the gateway is still running
           # Clean up before the rest of this job's scenarios run.
           schtasks /End /TN Suveren 2>$null | Out-Null

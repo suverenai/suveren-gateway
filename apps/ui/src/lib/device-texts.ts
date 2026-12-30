@@ -47,6 +47,8 @@ const T_BASE = liveTexts({
   connectWhy: 'This gateway is not yet connected to your account. This step connects it. You do it once on every computer.', // 106
   connectHow: 'The button opens suveren.ai in your browser. Sign in there with your email, then follow the steps on that page. Then press Connect there and come back to this page.', // 53 (approved 2026-11-30, B5; sign-in sentence approved 2026-12-16)
   connectButton: 'Connect', // 54
+  // Under the start page's Setup code field, and after a wrong code: where a person without a terminal gets a page that has it. Approved 2026-12-30.
+  startCodeHint: "Open Suveren again from your Start menu or your apps. If you can't find it, ask whoever set up Suveren on this computer.",
   // Shown only while the gateway uses the hosted Authority Server (isHostedAs); never sent to the AI. Approved 2026-12-10 (B1, B2).
   testServerNote: 'This gateway uses Suveren\'s test server. It is for trying Suveren out, not for real work. For real work, your company runs its own server.', // B1
   testServerCardNote: 'This is Suveren\'s test server. It is for testing only. Your IT can set your company\'s own server instead.', // B2
@@ -393,7 +395,7 @@ export const PW = liveTexts({
 });
 
 /** A first-start code that is not the gateway's (POST /auth/start/open answers claim_wrong). */
-const CLAIM_WRONG = 'The code does not match. Run `suveren-gateway open` to get a page that already has it.';
+const CLAIM_WRONG = `The code does not match. ${T.startCodeHint}`; // approved 2026-12-30
 
 /** The three codes a check by password can be refused with. */
 export const PASSWORD_CHECK_CODES: readonly string[] = ['check_password_required', 'wrong_password', 'too_many_attempts'];

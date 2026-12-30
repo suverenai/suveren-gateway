@@ -160,10 +160,10 @@ describe('the unlock password texts and the master code, as the owner approved t
 });
 
 describe('a wrong first-start code on the Connect screen', () => {
-  it('is told as the code not matching, with where to get the right one, not as the generic refusal', () => {
+  it('is told as the code not matching, with where to get the right one (no terminal command), not as the generic refusal', () => {
     const text = textForCode('claim_wrong', { screen: 'connect' });
-    expect(text).toMatch(/^The code does not match\./);
-    expect(text).toContain('suveren-gateway open');
+    expect(text).toBe("The code does not match. Open Suveren again from your Start menu or your apps. If you can't find it, ask whoever set up Suveren on this computer."); // approved 2026-12-30
+    expect(T.startCodeHint).toBe("Open Suveren again from your Start menu or your apps. If you can't find it, ask whoever set up Suveren on this computer.");
     expect(text).not.toBe(textForCode('some_unknown_code', { screen: 'connect' }));
   });
 });

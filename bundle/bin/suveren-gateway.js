@@ -30,6 +30,7 @@ import { unsupportedNodeReason } from '../lib/node-version.mjs';
 import { readPolicy, isPolicyLocked, judgePolicyFileByAccessList, PolicyUnreadableError, policyUnreadableLine } from '../lib/policy.mjs';
 import { claimFragment, openerFragment, touchOpenerFragment } from '../lib/claim-fragment.mjs';
 import { handoffUrl } from '../lib/handoff.mjs';
+import { browserLaunch } from '../lib/open-browser.mjs';
 import { OPENER_TTL_MS } from '../lib/first-start-opener.mjs';
 import { openLogForAppend } from '../lib/log-file.mjs';
 import { isPidAlive, judgePid, parsePid, parseStartRecord, processStartTime, startRecordText } from '../lib/process-identity.mjs';
@@ -1980,32 +1981,14 @@ async function openUi() {
   // Linux has no touch unlock: only the first-start opener, as before.
   const fragment = openerFragment(DATA_DIR) || (os === 'linux' ? '' : touchOpenerFragment(DATA_DIR));
   // Never the opener itself on a command line: every user of the computer can read the arguments of another user's
-  // processes (`ps` on macOS, /proc on Linux) and would use the opener first.
-  // macOS: the default browser gets the address through AppleScript on stdin (`open location`), nothing on argv.
-  // Windows: a hand-off page in the owner-only data folder carries it; only the page's path is passed on (lib/handoff.mjs).
-  // Linux: as before (snap and Flatpak browsers cannot read a hidden folder; the first-start opener is short-lived).
-  let child;
-  if (os === 'darwin' && fragment) {
-    child = spawn('osascript', ['-'], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
-    child.stdin.on('error', () => {});
-    child.stdin.end(`open location ${JSON.stringify(base + '/' + fragment)}\n`);
-    child.on('error', () => { console.log(`Open ${base} in your browser.`); });
-    child.unref();
-    console.log(`Opening ${base}`);
-    return;
-  }
-  const url = !fragment ? base : os === 'win32' ? (handoffUrl(DATA_DIR, base + '/' + fragment, OPENER_TTL_MS) || base) : base + fragment;
-  if (os === 'win32') {
-    // `start ""` — the empty title is required before a quoted target.
-    // Verbatim, or Node escapes those quotes into something cmd misreads.
-    child = spawn('cmd.exe', ['/d', '/s', '/c', `start "" "${url}"`], {
-      detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true,
-    });
-  } else {
-    child = spawn(os === 'darwin' ? 'open' : 'xdg-open', [url], { detached: true, stdio: 'ignore' });
-  }
-  // Could not launch a browser: the address for the person, with the code only at a terminal.
-  child.on('error', () => { console.log(`Open ${base}${process.stdout.isTTY ? claimFragment(DATA_DIR) : ''} in your browser.`); });
+  // processes (`ps` on macOS, /proc on Linux) and would use the opener first. lib/open-browser.mjs builds the command:
+  // macOS through AppleScript on stdin, Windows through a hand-off page in the owner-only data folder (lib/handoff.mjs).
+  const l = browserLaunch({ os, base, fragment, handoff: (target) => handoffUrl(DATA_DIR, target, OPENER_TTL_MS) });
+  const child = spawn(l.cmd, l.args, l.options);
+  if (l.stdin !== undefined) { child.stdin.on('error', () => {}); child.stdin.end(l.stdin); }
+  // Could not launch a browser: the address for the person, with the code only at a terminal (macOS by AppleScript: the
+  // plain address, as before).
+  child.on('error', () => { console.log(`Open ${base}${l.stdin === undefined && process.stdout.isTTY ? claimFragment(DATA_DIR) : ''} in your browser.`); });
   child.unref();
   console.log(`Opening ${base}`);
 }

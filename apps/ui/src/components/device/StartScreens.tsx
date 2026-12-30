@@ -152,7 +152,9 @@ export function StartPage() {
       {((carriedClaim() === '' && !openerCarried) || !!st.error) && (
         <div className="form-group">
           <label className="form-label" htmlFor="start-setup-code">Setup code</label>
-          <input id="start-setup-code" className="form-input" value={claim} onChange={e => setClaim(e.target.value)} autoComplete="off" spellCheck={false} />
+          <input id="start-setup-code" className="form-input" value={claim} onChange={e => setClaim(e.target.value)} autoComplete="off" spellCheck={false} aria-describedby={st.error?.endsWith(T.startCodeHint) ? undefined : 'start-setup-code-hint'} />
+          {/* Not twice: a wrong code's message ends with the same sentence. */}
+          {!st.error?.endsWith(T.startCodeHint) && <div id="start-setup-code-hint" className="form-hint">{T.startCodeHint}</div>}
         </div>
       )}
       {st.error && <Notice kind="error">{st.error}</Notice>}
