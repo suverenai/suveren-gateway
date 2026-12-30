@@ -1710,13 +1710,13 @@ async function startOneIntegration(
 
 process.on('SIGTERM', async () => {
   console.error('[Suveren MCP] SIGTERM received, shutting down...');
-  await integrationManager.shutdown();
+  await integrationManager.shutdown({ final: true });
   process.exit(0);
 });
 
 process.on('SIGINT', async () => {
   console.error('[Suveren MCP] SIGINT received, shutting down...');
-  await integrationManager.shutdown();
+  await integrationManager.shutdown({ final: true });
   process.exit(0);
 });
 
