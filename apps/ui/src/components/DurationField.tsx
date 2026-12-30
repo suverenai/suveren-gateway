@@ -5,15 +5,15 @@
 import { S13, durationText, endDateText } from '@suveren/approval-card/mandate-screens';
 import { durationPresets, customSeconds, exceedsMax, durationLabel } from '../lib/duration-choice';
 
-/** Person-facing words of this field. DRAFT (2026-12-29, "Duration" in the text round). */
+/** Person-facing words of this field. Approved 2026-12-29 (text round item 15: 15.1, 15.2, 15.6, 15.3). */
 export const DURATION_TEXT = {
-  /** Always under the buttons once the profile's maximum is known. DRAFT */
+  /** Always under the buttons once the profile's maximum is known. Item 15.1. */
   longest: (max: string): string => `Longest possible: ${max}.`,
-  /** The person typed more than the maximum: nothing is signed until they choose less. DRAFT */
+  /** The person typed more than the maximum: nothing is signed until they choose less. Item 15.2. */
   tooLong: (asked: string, max: string): string => `${asked} is too long. This mandate can last at most ${max}. Choose ${max} or less.`,
-  /** The server refused the duration and the page does not know the maximum (the profile did not load). DRAFT */
+  /** The server refused the duration and the page does not know the maximum (the profile did not load). Item 15.6. */
   tooLongUnknown: (asked: string): string => `${asked} is too long for this mandate. Choose a shorter duration.`,
-  /** A duration from a template, a copied mandate or the AI was longer than the maximum and was cut. DRAFT */
+  /** A duration from a template, a copied mandate or the AI was longer than the maximum and was cut. Item 15.3. */
   cut: (asked: string, max: string): string => `${asked} was asked for, but this mandate can last at most ${max}. It is set to ${max}. Change it if you want less.`,
 };
 

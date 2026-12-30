@@ -11,17 +11,17 @@
  * a refusal is not counted (release); one whose answer was lost (a timeout) stays counted. Counted in this process only: a gateway restart starts the count again,
  * and the AI cannot restart the gateway.
  *
- * The numbers are the owner's choice (DRAFT, text round "Security review: boundary/team/device").
+ * The numbers are the owner's choice (decided 2026-12-29, text round decisions 1 A and 2 A: requests filed are counted).
  */
 
 export interface RateWindow { windowMs: number; max: number }
 
-/** Per mandate: at most 20 requests in 10 minutes, 100 in 24 hours. DRAFT numbers. */
+/** Per mandate: at most 20 requests in 10 minutes, 100 in 24 hours (decided 2026-12-29, text round decision 1 A). */
 export const PER_MANDATE: RateWindow[] = [
   { windowMs: 10 * 60_000, max: 20 },
   { windowMs: 24 * 60 * 60_000, max: 100 },
 ];
-/** For the whole gateway: at most 50 requests in 10 minutes, 300 in 24 hours. DRAFT numbers. */
+/** For the whole gateway: at most 50 requests in 10 minutes, 300 in 24 hours (decided 2026-12-29, text round decision 1 A). */
 export const PER_GATEWAY: RateWindow[] = [
   { windowMs: 10 * 60_000, max: 50 },
   { windowMs: 24 * 60 * 60_000, max: 300 },
@@ -95,12 +95,11 @@ export function rateSpanText(ms: number): string {
   return `${Math.round(ms / 60_000)} minutes`;
 }
 
-/** The AI-facing refusal. DRAFT (text round "Security review: boundary/team/device"). */
+/** The AI-facing refusal. Approved 2026-12-29 (text round item 35 B); "on this gateway" and "24 hours" in the other variants. */
 export function proposalRateRefusalText(r: Extract<Reservation, { ok: false }>): string {
   const where = r.scope === 'mandate' ? 'under this mandate' : 'on this gateway';
   const wait = Math.max(1, Math.ceil(r.retryAfterMs / 60_000));
-  return `Refused: you already asked for ${r.max} approvals ${where} in the last ${rateSpanText(r.windowMs)}. ` +
-    'Nothing was asked and no ticket was requested. ' +
-    `Tell the person you asked for many approvals in a short time; any that still wait are under **Approvals**. ` +
-    `Ask again in ${wait} minute${wait === 1 ? '' : 's'} at the earliest.`;
+  return `Refused: ${r.max} approval requests ${where} in ${rateSpanText(r.windowMs)} is the limit. Nothing was asked. ` +
+    'Tell the person; the waiting ones are under **Approvals**. ' +
+    `You can ask again in ${wait} minute${wait === 1 ? '' : 's'}.`;
 }

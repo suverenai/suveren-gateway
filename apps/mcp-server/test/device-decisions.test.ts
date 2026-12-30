@@ -864,7 +864,7 @@ describe('above-cap proposals: the signed approvers, as many as the mandate says
     const r = await w.run();
     expect(r.isError, r.text).toBe(true);
     expect(ticketCalls(w)).toBe(1);
-    expect(r.text).toContain('the Authority Server refused its ticket');
+    expect(r.text).toContain('is CLOSED and will never run. The Authority Server\'s reason:');
     expect(r.text).toContain('no longer in the team');
     expect(r.text).toContain('Tell the person that an approver left the team; they decide who approves it now.');
     expect(r.text).not.toMatch(/higher limit/);

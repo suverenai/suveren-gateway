@@ -1086,7 +1086,7 @@ export class IntegrationManager {
     // Resolve environment variables from vault references
     const env = this.resolveEnvKeys(config);
     // A1-2: no setting the person gave may point into the gateway's data folder (vault copy, journal, databases).
-    refuseDataFolderPaths(config.id, env, DEFAULT_DATA_DIR);
+    refuseDataFolderPaths(config.name || config.id, env, DEFAULT_DATA_DIR);
     const credentialEnv = stableEnvKey(env);
 
     // Normalize the mode env var to the literal "simulation" string. The
