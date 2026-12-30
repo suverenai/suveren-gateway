@@ -48,6 +48,9 @@ export interface RequestsScreenProps {
 /** Which card a listed request gets on this phone: the approver card where it names approvers, unless it still waits for this person's own decision as its owner. */
 export function routeOnPhone(pr: Proposal, userId: string): 'approver' | 'queue' {
   if ((pr.pendingApprovers?.length ?? 0) === 0) return 'queue';
+  // the owner's own open decision first, also when she is on the team's approver list (card-checks.ts routeFor)
+  const committed = pr.committedBy ?? {};
+  if ((pr.pendingDomains ?? []).some((d) => d === userId && !(d in committed))) return 'queue';
   if (pr.pendingApprovers!.includes(userId)) return 'approver';
   return awaitsDomainDecision(pr) ? 'queue' : 'approver';
 }
