@@ -38,11 +38,15 @@ interface EncryptedStoreFile { version: 1; blob: EncryptedBlob }
 export const APPROVED_ARGS_FILE = 'approved-args.enc.json';
 /** A little longer than the resume limit (commitments.ts RESUME_MAX_AGE_SECONDS, 24 h). */
 const KEEP_SECONDS = 25 * 60 * 60;
+/** A copy older than this is never used (commitments.ts RESUME_MAX_AGE_SECONDS): an old file put back cannot run. */
+const USE_SECONDS = 24 * 60 * 60;
 
 export class ApprovedArgsStore {
   private entries: ApprovedArgsEntry[] = [];
   private vaultKey: Buffer | null = null;
   private refused: Error | null = null;
+  /** The file was there but could not be opened with the key in force (another key, damaged). */
+  private unreadable = false;
   private readonly baseDir: string;
 
   constructor(dir?: string) {
@@ -75,10 +79,22 @@ export class ApprovedArgsStore {
     }
   }
 
-  /** The kept arguments of a proposal, only if they still match `argsHash`; otherwise undefined. */
-  get(proposalId: string, argsHash: string): Record<string, unknown> | undefined {
+  /**
+   * Can this store answer "is there a copy" now? False without the vault key, or when its file could not be opened:
+   * then a missing copy means "not known yet", never "none" (the caller waits instead of closing the row).
+   */
+  ready(): boolean {
+    return !!this.vaultKey && !this.refused && !this.unreadable;
+  }
+
+  /**
+   * The kept arguments of a proposal, only if they still match `argsHash` and were kept within the resume limit;
+   * otherwise undefined.
+   */
+  get(proposalId: string, argsHash: string, now = nowSec()): Record<string, unknown> | undefined {
     const e = this.entries.find(x => x.proposalId === proposalId);
     if (!e) return undefined;
+    if (typeof e.storedAt !== 'number' || now - e.storedAt > USE_SECONDS || e.storedAt > now + 300) return undefined;
     if (e.argsHash !== argsHash || hashToolArgs(e.toolArgs) !== argsHash) return undefined;
     return e.toolArgs;
   }
@@ -96,18 +112,21 @@ export class ApprovedArgsStore {
   get size(): number { return this.entries.length; }
 
   private load(): void {
+    this.unreadable = false;
     if (!existsSync(this.filePath)) { this.entries = []; return; }
     try {
       const data = JSON.parse(readFileSync(this.filePath, 'utf8')) as EncryptedStoreFile;
       checkDataFormat(this.filePath, data);
       const inner = JSON.parse(this.decrypt(data.blob)) as StoreFile;
       checkDataFormat(this.filePath, inner);
-      this.entries = Array.isArray(inner.entries) ? inner.entries : [];
+      const now = nowSec();
+      this.entries = (Array.isArray(inner.entries) ? inner.entries : []).filter(e => typeof e.storedAt === 'number' && e.storedAt >= now - KEEP_SECONDS);
     } catch (err) {
       if (isDataFileFormatError(err)) { this.refused = err as Error; throw err; }
       // Unreadable: nothing can be resumed from it; a resume then says nothing ran. Never run on a guess.
       console.error(`[Suveren MCP] Could not open ${this.filePath}; kept approved arguments are not used:`, err instanceof Error ? err.message : err);
       this.entries = [];
+      this.unreadable = true;
     }
   }
 
