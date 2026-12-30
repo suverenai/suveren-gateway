@@ -397,6 +397,21 @@ describe('review of #410, the lows: a row is closed as not run only when nothing
     expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)?.state).toBe('requested');
   }, 60_000);
 
+  it('review L1: after a reboot the row\'s old pid belongs to another program; the row is older than this process, so PROPOSAL_ALREADY_EXECUTED on the resume closes it', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    as.original.get(PROPOSAL.id)!.request.action = 'something-else'; // no replay: PROPOSAL_ALREADY_EXECUTED
+    const file = join(dir, 'execution-journal.json');
+    const j = JSON.parse(readFileSync(file, 'utf8'));
+    j.entries[0].pid = process.ppid; // the old pid, reused by a running program
+    j.entries[0].startedAt = Math.floor(Date.now() / 1000 - process.uptime()) - 3600; // before this process started (still under 24 h)
+    writeFileSync(file, JSON.stringify(j));
+    const gw = restartedGateway(as, dir);
+    await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+    expect(gw.callTool).not.toHaveBeenCalled();
+    expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)).toMatchObject({ state: 'failed', outcome: 'not_run', detail: 'stopped-before-run' });
+  }, 60_000);
+
   it('low 1: the same race after a stop whose first ticket request never arrived (an old row, its process gone, the proposal still committed): the row stays for the winner', async () => {
     const crash = await runAndCrash(as, dir);
     expect(crash.killed, crash.out).toBe(true);

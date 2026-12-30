@@ -421,7 +421,7 @@ export async function executeCommitted(
   // moments ago) already got this far. Not by itself proof the tool ran;
   // the execution journal below is.
   let replayed = false;
-  let priorRequested: { pid: number } | undefined;
+  let priorRequested: { pid: number; startedAt: number } | undefined;
   let binding: ReturnType<typeof computeContentBinding>;
   let receipt: Record<string, unknown>;
   try {
@@ -524,7 +524,7 @@ export async function executeCommitted(
           // first ticket (the executor's loop and a check by id in a second process) get one ticket and one
           // PROPOSAL_ALREADY_EXECUTED; closing the row then made the winner's begin() refuse, and the approved action never
           // ran (review of #410, low 1).
-          if (proposal.status === 'executed' && priorRequested && (priorRequested.pid === process.pid || processGone(priorRequested.pid))) {
+          if (proposal.status === 'executed' && priorRequested && writerGone(priorRequested)) {
             state.approvedArgs?.delete(proposal.id);
             state.executionJournal?.closeNotRun?.(proposal.id, STOPPED_BEFORE_RUN);
           }
@@ -995,6 +995,19 @@ export async function executeCommitted(
  * row for the proposal is `requested`. That row proves the tool was never called here: `intent` is written to disk
  * before every downstream call.
  */
+/** This process's start, in journal seconds. */
+const PROCESS_STARTED_AT = Math.floor(Date.now() / 1000 - process.uptime());
+
+/**
+ * The process that wrote this row will not touch it again: it is this process (its calls run one at a time), it is gone,
+ * or the row is older than this process. The last one covers a reboot, where the old pid can now belong to another
+ * program (review of #410 at 34b920a1, L1). Risk accepted: a second gateway process that started before this one and is
+ * still resuming the same row; both processes on one data folder, and a resume that differs in its request.
+ */
+function writerGone(row: { pid: number; startedAt: number }): boolean {
+  return row.pid === process.pid || processGone(row.pid) || row.startedAt < PROCESS_STARTED_AT;
+}
+
 function interruptedBeforeStart(state: SharedState, proposalId: string): boolean {
   return state.executionJournal?.findByProposal?.(proposalId)?.state === 'requested';
 }
