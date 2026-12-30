@@ -27,6 +27,13 @@ export interface DecisionResult {
    * own ({@link ownerWaitLine} for a colleague's approval). None: the owner's own text stands.
    */
   unknownLine?: string;
+  /**
+   * The stamp's line once the Authority Server reports the proposal `executed` ({@link ownerGotTicketLine}, D2), in place of `line`.
+   * `executed` is set by the Authority Server in the same transaction in which it issues the ticket to the gateway that asked for it
+   * (suveren-authority-server api/as/ticket: executeProposalAtomic). Nothing reports back whether the action then ran, so the line
+   * claims the ticket and nothing more.
+   */
+  ticketLine?: string;
 }
 
 /**
@@ -47,9 +54,23 @@ export function ownerWaitLine(ownerName: string | null | undefined): string {
   return `No answer yet. ${name ? `${name}'s` : "The owner's"} gateway will run it once it gets the ticket; nothing more is needed from you.`;
 }
 
-/** The result of a colleague's approval that needs no further one: the stamp's line (D1) and its own "not known" line (D3). */
+/**
+ * A colleague's approval is in and the Authority Server has issued the ticket to the owner's gateway (text round addendum 2, D2,
+ * approved 2026-12-30 "as you recommend"): the proposal reads `executed`. Not "ran": no signal says the action ran.
+ */
+export function ownerGotTicketLine(ownerName: string | null | undefined): string {
+  const name = ownerName?.trim();
+  return `${name ? `${name}'s` : "The owner's"} gateway got the ticket.`;
+}
+
+/** The result of a colleague's approval that needs no further one: the stamp's line (D1), its "not known" line (D3) and its line once the ticket is issued (D2). */
 export function colleagueApprovedResult(ownerName: string | null | undefined): DecisionResult {
-  return { line: ownerRunsItLine(ownerName), unknownLine: ownerWaitLine(ownerName) };
+  return { line: ownerRunsItLine(ownerName), unknownLine: ownerWaitLine(ownerName), ticketLine: ownerGotTicketLine(ownerName) };
+}
+
+/** The result once the Authority Server reports the proposal `executed`: its {@link DecisionResult.ticketLine} in place of the line (D2). */
+export function resultAfterTicket(result: DecisionResult): DecisionResult {
+  return result.ticketLine ? { ...result, line: result.ticketLine } : result;
 }
 
 /** "Approving…" while the call is out (§17.5.1). */

@@ -54,8 +54,9 @@ describe('every code of the control plane has a text of its own', () => {
     expect(textForCode(undefined)).toBe(T.generic);
   });
 
-  it('the codes that show nothing are exactly the three the recommendation names', () => {
-    expect(['no_biometry', 'helper_unavailable', 'already_unlocked'].every(isSilentCode)).toBe(true);
+  it('the codes that show nothing: no Touch ID, already open, not this browser; never a helper that could not be used (owner, 2026-12-30)', () => {
+    expect(['no_biometry', 'already_unlocked', 'touch_not_here'].every(isSilentCode)).toBe(true);
+    expect(isSilentCode('helper_unavailable')).toBe(false);
     expect(isSilentCode('wrong_password')).toBe(false);
   });
 });

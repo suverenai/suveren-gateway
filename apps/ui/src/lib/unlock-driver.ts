@@ -10,7 +10,7 @@ import { Driver } from './driver';
 import type { DeviceClient } from './device-client';
 import { afterUnlock } from './access';
 import { hasOpener, takeOpener } from './start-claim';
-import { T, textForCode, isSilentCode } from './device-texts';
+import { T, textForCode, isSilentCode, touchStartRefusal } from './device-texts';
 import { setHelperPlatform } from '@suveren/approval-card/lib/platform-words';
 
 export type UnlockPhase = 'form' | 'signing-in' | 'sign-in-failed' | 'account-key' | 'done';
@@ -27,6 +27,8 @@ export interface UnlockState {
    *  the screen says how to get it (text round item 23). */
   touchNotHere?: boolean;
   error?: string;
+  /** Which button the error answers: it is drawn right above that button (owner, 2026-12-30). Unset: the password's. */
+  errorFrom?: 'touch' | 'password';
   /** The reason the last page session ended, shown above the form (items 89 to 91, 88). */
   notice?: string;
   /** DEC-98: the screen knows whether Touch ID is on and why the page is locked. Until then it shows its skeleton, so
@@ -49,6 +51,12 @@ export interface UnlockDeps {
 export class UnlockDriver extends Driver<UnlockState> {
   /** The gateway's `touchHere`: false where this browser never signed in here with the password (an older gateway: unknown). */
   private touchHere: boolean | undefined;
+  /**
+   * A touch on this screen did not start (the helper could not be used). A single-use opener that press carried is used up by the
+   * gateway all the same, so the next press is refused as `touch_not_here`: the screen then keeps saying the touch did not start,
+   * never that Touch ID "is not offered in this browser" (owner, 2026-12-30).
+   */
+  private touchStartFailed = false;
   constructor(private readonly d: UnlockDeps, notice?: string) {
     super({ phase: 'form', busy: false, touchBusy: false, touchAvailable: false, passwordOnly: false, ready: false, ...(notice ? { notice } : {}) });
   }
@@ -77,7 +85,7 @@ export class UnlockDriver extends Driver<UnlockState> {
     this.set({ ...this.state, busy: true, error: undefined });
     const r = await this.d.client.unlock(password);
     if (!r.ok) {
-      this.set({ ...this.state, busy: false, error: textForCode(r.code, { screen: 'unlock', retryAfterSeconds: r.retryAfterSeconds }) });
+      this.set({ ...this.state, busy: false, error: textForCode(r.code, { screen: 'unlock', retryAfterSeconds: r.retryAfterSeconds }), errorFrom: 'password' });
       return;
     }
     this.d.onSession(r.data.sessionToken);
@@ -95,13 +103,24 @@ export class UnlockDriver extends Driver<UnlockState> {
     if (!r.ok && r.code === 'touch_not_here' && !opener && hasOpener()) r = await this.d.client.unlockPlatform(takeOpener() ?? undefined);
     if (!r.ok) {
       // Not a browser that signed in here with the password (finding 1b): no prompt was shown; the password is the way in.
-      if (r.code === 'touch_not_here') { this.set({ ...this.state, touchBusy: false, touchAvailable: false, touchNotHere: true }); return; }
+      if (r.code === 'touch_not_here') {
+        // After a touch that did not start, this is the used-up opener, not a browser that never signed in: no second claim.
+        if (this.touchStartFailed) { this.set({ ...this.state, touchBusy: false, touchAvailable: false, error: T.touchNotStarted, errorFrom: 'touch' }); return; }
+        this.set({ ...this.state, touchBusy: false, touchAvailable: false, touchNotHere: true });
+        return;
+      }
+      // No prompt was shown (no helper, refused, did not start): never silent. The button stays, so the person can try again.
+      if (touchStartRefusal(r)) {
+        this.touchStartFailed = true;
+        this.set({ ...this.state, touchBusy: false, error: T.touchNotStarted, errorFrom: 'touch' });
+        return;
+      }
       if (isSilentCode(r.code)) {
         // No message: the person's way on is the password (the vault may already be open).
         this.set({ ...this.state, touchBusy: false, touchAvailable: r.code === 'already_unlocked' ? false : this.state.touchAvailable, passwordOnly: r.code === 'already_unlocked' ? true : this.state.passwordOnly, notice: r.code === 'already_unlocked' ? T.sessionClosed : this.state.notice });
         return;
       }
-      this.set({ ...this.state, touchBusy: false, error: textForCode(r.code, { screen: 'unlock', retryAfterSeconds: r.retryAfterSeconds }) });
+      this.set({ ...this.state, touchBusy: false, error: textForCode(r.code, { screen: 'unlock', retryAfterSeconds: r.retryAfterSeconds }), errorFrom: 'touch' });
       return;
     }
     if (r.data.sessionOpened && r.data.sessionToken) {

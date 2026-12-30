@@ -51,12 +51,15 @@ export function UnlockScreen({ state, onPassword, onTouch, onRetry }: UnlockScre
     return <UnlockSkeleton notice={state.notice} />;
   }
   const showTouch = state.touchAvailable && !state.passwordOnly;
+  const touchError = showTouch && state.errorFrom === 'touch';
   writeTouchHint(showTouch);
   return (
     <DeviceScreen title={T.unlockTitle}>
       {state.notice ? <Notice kind="info">{state.notice}</Notice> : <p>{state.lockedThisRun ? T.unlockWhyLocked : T.unlockWhy}</p>}
-      {state.error && <Notice kind="error">{state.error}</Notice>}
       {state.touchNotHere && !state.passwordOnly && T.unlockTouchNotHere && <Notice kind="info"><span data-testid="unlock-touch-not-here">{T.unlockTouchNotHere.split('`').map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}</span></Notice>}
+      {/* An error sits right above the button it answers (owner, 2026-12-30): a touch's above the Touch ID button, the password's
+          above the password field (and every error there when no Touch ID button is shown). */}
+      {state.error && touchError && <div data-testid="unlock-error"><Notice kind="error">{state.error}</Notice></div>}
       {showTouch && (
         <>
           <button className="btn btn-primary btn-full btn-lg" onClick={onTouch} disabled={state.touchBusy || state.busy}>
@@ -65,6 +68,7 @@ export function UnlockScreen({ state, onPassword, onTouch, onRetry }: UnlockScre
           <div className="login-divider">{T.unlockOr}</div>
         </>
       )}
+      {state.error && !touchError && <div data-testid="unlock-error"><Notice kind="error">{state.error}</Notice></div>}
       <div className="form-group" style={{ marginBottom: '1.5rem' }}>
         <label className="form-label" htmlFor="unlock-password">{T.passwordLabel}</label>
         <input id="unlock-password" className="form-input" type="password" autoComplete="current-password"
