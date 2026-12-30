@@ -11,9 +11,11 @@ import { MemoryRouter } from 'react-router-dom';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const chat = vi.hoisted(() => ({ aiConfigured: false, currentText: undefined as string | undefined }));
+
 vi.mock('../lib/sp-client', () => ({
   spClient: {
-    getCredential: async () => ({ configured: false }),
+    getCredential: async () => ({ configured: chat.aiConfigured }),
     getProfile: async () => ({ id: 'delegation@0.1' }),
     getTeamProfileConfig: async () => null,
     getGroupById: async () => null,
@@ -23,7 +25,9 @@ vi.mock('../lib/sp-client', () => ({
 }));
 vi.mock('../components/ContextStrip', () => ({ ContextStrip: () => null }));
 vi.mock('../components/BoundsEditor', () => ({ BoundsEditor: () => null }));
-vi.mock('../components/AssistantChatPanel', () => ({ AssistantChatPanel: () => null }));
+vi.mock('../components/AssistantChatPanel', () => ({
+  AssistantChatPanel: (p: { currentText: string }) => { chat.currentText = p.currentText; return null; },
+}));
 
 import { GateWizardPage } from './GateWizardPage';
 import { INTENT_TEMPLATE } from '../lib/intent-placeholder';
@@ -40,7 +44,7 @@ beforeEach(() => {
   sessionStorage.clear();
   sessionStorage.setItem('agentAuth', JSON.stringify({ profileId: 'delegation@0.1', domain: 'owner', groupId: 'g1', intentHint: HINT }));
 });
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); chat.aiConfigured = false; chat.currentText = undefined; });
 
 describe('intent step: the starter text is editable text in the field', () => {
   it('the starter text is in the field from the start; Continue is off and says why; no placeholder, no button', async () => {
@@ -98,5 +102,14 @@ describe('intent step: the starter text is editable text in the field', () => {
     await waitFor(() => expect(field().value).toBe(HINT));
     fireEvent.change(field(), { target: { value: '   ' } });
     expect(cont().disabled).toBe(true);
+  });
+
+  it('the AI helper is not told the unchanged starter text is the person\'s draft; once edited, it is', async () => {
+    chat.aiConfigured = true;
+    open();
+    await waitFor(() => expect(field().value).toBe(HINT));
+    await waitFor(() => expect(chat.currentText).toBe(''));
+    fireEvent.change(field(), { target: { value: `${HINT} Sales only.` } });
+    expect(chat.currentText).toBe(`${HINT} Sales only.`);
   });
 });

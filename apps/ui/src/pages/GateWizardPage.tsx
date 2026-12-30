@@ -1,6 +1,6 @@
 import { BoundsCutNotice } from '../components/BoundsCutNotice';
 import type { BoundCut } from '@suveren/approval-card/lib/profile-upgrade';
-import { useState, useEffect, useRef, type ReactNode } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { spClient, type ProfileConfig } from '../lib/sp-client';
 import { StepIndicator } from '../components/StepIndicator';
@@ -72,7 +72,6 @@ export function GateWizardPage() {
   // stored with the local gate entry so IDs render as names everywhere.
   const [contextLabels, setContextLabels] = useState<Record<string, Record<string, string>>>({});
   const [intent, setIntent] = useState('');
-  const intentRef = useRef<HTMLTextAreaElement>(null);
   const [chatOpenMobile, setChatOpenMobile] = useState(false);
   // The AI helper beside the intent only exists with an AI assistant set up
   // (Settings) — without one it is an empty box. null until known.
@@ -177,12 +176,15 @@ export function GateWizardPage() {
     setStep(3);
   };
 
-  /** The integration's starter text: the placeholder, and what "Start from this text" copies in to edit. */
+  /** The starter text: the integration's own (in the field from the start, to edit), else the generic placeholder. */
   const starter = intentPlaceholder(authData?.intentHint);
   /** True when the person has written something of their own. The starter text alone never counts as the intent
    *  (it is signed as the person's words); copied in, it has to be changed first. Gates Continue. */
   const intentChanged = intentReady(intent, starter);
   const starterUnchanged = intent.trim() !== '' && !intentChanged;
+  /** What the AI helper is told the person's draft is: nothing while the field holds only the starter text unchanged
+   *  (the person did not write it). */
+  const aiDraftText = intentChanged ? intent : '';
 
   const handleApplyDraft = (text: string) => {
     if (intentChanged && !confirm('Replace your current intent with the AI draft?')) return;
@@ -307,7 +309,7 @@ export function GateWizardPage() {
                 profileId: authData.profileId,
                 bounds: boundsString || undefined,
               }}
-              currentText={intent}
+              currentText={aiDraftText}
               onApply={handleApplyDraft}
             />
           </div>}
@@ -319,7 +321,6 @@ export function GateWizardPage() {
             <div className="field-editable" style={{ marginBottom: 0 }}>
               <div className="field-label"><span className="pen">✎</span> Intent — your words, signed with the grant</div>
               <textarea
-                ref={intentRef}
                 className="intent-textarea"
                 aria-label="Intent"
                 value={intent}
@@ -328,7 +329,6 @@ export function GateWizardPage() {
                 onChange={e => handleIntentChange(e.target.value)}
               />
               <div className="intent-field-foot">
-                <span />
                 <div className="char-counter">{intent.length} / 2000</div>
               </div>
               {starterUnchanged && (
@@ -431,7 +431,7 @@ export function GateWizardPage() {
                 profileId: authData.profileId,
                 bounds: boundsString || undefined,
               }}
-              currentText={intent}
+              currentText={aiDraftText}
               onApply={(text) => {
                 handleApplyDraft(text);
                 setChatOpenMobile(false);
