@@ -49,8 +49,9 @@ import { loadManifests, getAllManifests, getManifest, getSignInGroups, isCompany
 import { loadCompanyConnectors, companyLoadResult, dropUntrustedSourceEnv } from '../src/lib/company-connectors';
 import { planReplacement } from '../src/lib/connector-replacement';
 import { checkRegistryAgainstManifests, entryFromRequest, customConnectorsAllowed } from '../src/lib/registry-check';
-import { buildInternalPreview } from '../src/lib/preview';
-import { buildRequestContext } from '../src/lib/request-context';
+import { buildInternalPreview, getToolPreviewConfig } from '../src/lib/preview';
+import { filedHere, requestContextFiledElsewhere, NOT_THIS_COMPUTER } from '../src/lib/card-reads-here';
+import { buildRequestContext, SOURCE_LINK_ARG } from '../src/lib/request-context';
 import { resolveAttachmentPreview } from '../src/lib/document-source';
 import { registerBuiltins } from '../src/lib/builtins';
 import { buildMandateBrief } from '../src/lib/mandate-brief';
@@ -674,6 +675,13 @@ app.post('/internal/preview', internalOnly, async (req: Request, res: Response) 
   const integrationId = tool.slice(0, sep);
   const toolName = tool.slice(sep + 2);
 
+  // R3-1: read only for a request this gateway filed itself (its own submission record, same tool and arguments). A tool with no
+  // declared preview reads nothing anyway and keeps its ordinary answer.
+  if (!filedHere(state.proposalSubmissions.get(proposalId), tool, toolArgs) && getToolPreviewConfig(integrationManager, integrationId, toolName)) {
+    state.previewLog.record({ ts: Date.now(), proposalId, integrationId, tool: toolName, status: 'unavailable' });
+    res.json({ status: 'unavailable', reason: NOT_THIS_COMPUTER });
+    return;
+  }
   const result = await buildInternalPreview(integrationManager, integrationId, toolName, toolArgs);
   state.previewLog.record({
     ts: Date.now(),
@@ -749,14 +757,23 @@ app.get('/internal/tool-action-type', internalOnly, (req: Request, res: Response
  * reported as `changed`, never served as if it still matched.
  */
 app.post('/internal/document-preview', internalOnly, async (req: Request, res: Response) => {
-  const { connector, kind, id, sha256 } = req.body as {
+  const { connector, kind, id, sha256, proposalId, tool, toolArgs } = req.body as {
     connector?: string;
     kind?: string;
     id?: string;
     sha256?: string;
+    /** R3-1: set by the approval card's route; the ticket evidence page (a ticket this gateway ran) sends none. */
+    proposalId?: string;
+    tool?: string;
+    toolArgs?: Record<string, unknown>;
   };
   if (!connector || !kind || !id || !sha256) {
     res.status(400).json({ error: 'Missing connector, kind, id, or sha256' });
+    return;
+  }
+  // R3-1: a proposal's attachment is read here only when this gateway filed the proposal; this computer's copy is not the one sent.
+  if (proposalId !== undefined && !(typeof tool === 'string' && filedHere(state.proposalSubmissions.get(proposalId), tool, toolArgs))) {
+    res.json({ status: 'unavailable', reason: NOT_THIS_COMPUTER, message: 'Not available on this computer.' }); // DRAFT text
     return;
   }
   const result = await resolveAttachmentPreview(integrationManager, { connector, kind, id }, sha256);
@@ -772,9 +789,11 @@ app.post('/internal/document-preview', internalOnly, async (req: Request, res: R
  * an encrypted envelope.
  */
 app.post('/internal/request-context', internalOnly, async (req: Request, res: Response) => {
-  const { tool, toolArgs } = req.body as {
+  const { tool, toolArgs, proposalId } = req.body as {
     tool?: string;
     toolArgs?: Record<string, unknown>;
+    /** R3-1: set by the approval card's route; the mandate ceremony's own read (a Setup request being written here) sends none. */
+    proposalId?: string;
   };
   if (!tool || typeof toolArgs !== 'object' || toolArgs === null) {
     res.status(400).json({ error: 'Missing tool or toolArgs' });
@@ -792,6 +811,12 @@ app.post('/internal/request-context', internalOnly, async (req: Request, res: Re
     | { contextKeys?: Record<string, string>; sourceFromArg?: { kind: string; arg: string } }
     | null
     | undefined;
+
+  // R3-1: a proposal this gateway did not file: nothing is read here; the rows say so only where they would have read something.
+  if (proposalId !== undefined && !filedHere(state.proposalSubmissions.get(proposalId), tool, toolArgs)) {
+    res.json(requestContextFiledElsewhere(toolArgs, actionGating, SOURCE_LINK_ARG));
+    return;
+  }
 
   // AU10 F4 — only connectors actually configured on THIS gateway (the
   // persisted registry, not every manifest this build happens to ship).
