@@ -336,6 +336,7 @@ const BLOCKED: Record<string, string> = liveTexts({
   you_not_in_team: 'Your team\'s list does not include you. Nothing was decided. Ask your team\'s administrator.',
   owner_not_in_team: 'The person who made this request is not on your team\'s list. Do not approve it. Tell your team\'s administrator.',
   mandate_not_granted: 'You did not confirm this mandate on one of your devices, so nothing can be approved under it. Do not approve it. Tell whoever runs your account.', // DRAFT (no owner grant verifies)
+  colleague_mandate_not_granted: 'The person who made this request did not confirm this mandate on one of their devices, so nothing can be approved under it. Do not approve it. Tell them or your team\'s administrator.', // DRAFT (a colleague's request: the owner's grant does not verify; recheck R5 F5, text round addendum 2)
   action_type_missing: 'This request does not say what kind of action it is, so it cannot be checked here. Decide it on your computer.', // DRAFT
   action_type_unknown: 'This request names a kind of action that its rules do not know. Do not approve it. Tell whoever runs your account.', // DRAFT
   session_ended: 'The app closed itself. Open it again with your touch.', // DRAFT

@@ -67,6 +67,9 @@ export function gateStoreHold(store: () => GateStore): BodyHold {
         context: content.scope,
         // display names are UI sugar of the same scope values: kept only while the scope is the one they were made for
         ...(prev?.contextHash === payload.scope_hash && prev.contextLabels ? { contextLabels: prev.contextLabels } : {}),
+        // the signed end date stored with the gate (gate-resync.ts): the body's own one when later
+        ...(typeof payload.expires_at === 'number' || typeof prev?.expiresAt === 'number'
+          ? { expiresAt: Math.max(typeof prev?.expiresAt === 'number' ? prev.expiresAt : 0, typeof payload.expires_at === 'number' ? payload.expires_at : 0) } : {}),
         storedAt: new Date().toISOString(),
       });
     },

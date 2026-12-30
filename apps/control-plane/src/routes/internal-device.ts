@@ -17,11 +17,11 @@
  * about chains: the MCP server verifies them with hap-core before it asks to advance.
  */
 import { Router, type Request, type Response } from 'express';
-import { timingSafeEqual } from 'node:crypto';
 import type { DeviceChainStore } from '../lib/device-chain-store';
 import { DevicePinStore, PinRefusedError } from '../lib/device-pin-store';
 import { MandateGrantStore, GrantStoreRefused } from '../lib/mandate-grant-store';
 import type { MandateGrants } from '../lib/mandate-grants';
+import { isInternalCallerAuthed } from '../lib/internal-auth';
 
 /**
  * Codes that mean "could not ask / could not be checked now" (the Authority Server unreachable or its pin not matching, this gateway locked or
@@ -31,17 +31,11 @@ import type { MandateGrants } from '../lib/mandate-grants';
 const TRANSIENT_CODES = new Set(['as_unreachable', 'as_tls_mismatch', 'not_signed_in', 'locked', 'as_answer_invalid', 'chain_unreadable', 'not_set_up', 'head_mismatch']);
 export const isTransientGrantCode = (code: string): boolean => TRANSIENT_CODES.has(code);
 
-function secretMatches(provided: string | undefined, expected: string): boolean {
-  if (!expected || !provided) return false;
-  const a = Buffer.from(provided);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
 
 export function createInternalDeviceRouter(getSecret: () => string, store: DeviceChainStore, pins: DevicePinStore, mandates?: { store: MandateGrantStore; grants: MandateGrants; account?: () => { signedIn: boolean; did: string | null } }, hasPassword?: () => boolean, giveWay?: () => Promise<{ touch: boolean; phone: boolean; password?: boolean }>): Router {
   const router = Router();
   const guarded = (handler: (req: Request, res: Response) => void) => (req: Request, res: Response): void => {
-    if (!secretMatches(req.header('X-Internal-Secret') ?? undefined, getSecret())) {
+    if (!isInternalCallerAuthed(req, getSecret())) {
       res.status(401).json({ error: 'unauthorized' });
       return;
     }
@@ -76,7 +70,7 @@ export function createInternalDeviceRouter(getSecret: () => string, store: Devic
   // How this computer gives a mandate (the AI names the button on the Sign step): no chain = the old "Sign mandate"; with a chain,
   // Touch ID here and/or a phone. A question that cannot be answered now (locked, not signed in, unreachable) is a 503, never a guess.
   router.get('/give-way', (req: Request, res: Response) => {
-    if (!secretMatches(req.header('X-Internal-Secret') ?? undefined, getSecret())) { res.status(401).json({ error: 'unauthorized' }); return; }
+    if (!isInternalCallerAuthed(req, getSecret())) { res.status(401).json({ error: 'unauthorized' }); return; }
     res.setHeader('Cache-Control', 'no-store');
     let state: ReturnType<DeviceChainStore['state']>;
     try { state = store.state(); } catch { res.status(503).json({ error: 'unavailable' }); return; }
@@ -96,7 +90,7 @@ export function createInternalDeviceRouter(getSecret: () => string, store: Devic
   // The control plane fetches and verifies the chain ITSELF before it moves a pin (and decides which pins to protect): what the MCP
   // server verified is not taken on its word, and a caller cannot name a head. (Without mandate support nothing can verify: refused.)
   router.post('/device-pin/advance', async (req: Request, res: Response) => {
-    if (!secretMatches(req.header('X-Internal-Secret') ?? undefined, getSecret())) { res.status(401).json({ error: 'unauthorized' }); return; }
+    if (!isInternalCallerAuthed(req, getSecret())) { res.status(401).json({ error: 'unauthorized' }); return; }
     res.setHeader('Cache-Control', 'no-store');
     try {
       if (!mandates) { res.status(423).json({ error: 'unavailable', code: 'unavailable' }); return; }
@@ -140,7 +134,7 @@ export function createInternalDeviceRouter(getSecret: () => string, store: Devic
     // Who counts as a colleague: this person, or a member of the team's verified member list (DEC-73). The list is brought up to date here
     // when it is older than 5 minutes; a list that cannot be checked answers `known: false` (nothing honoured), never an error.
     router.post('/mandate-grant/owner-known', async (req: Request, res: Response) => {
-      if (!secretMatches(req.header('X-Internal-Secret') ?? undefined, getSecret())) { res.status(401).json({ error: 'unauthorized' }); return; }
+      if (!isInternalCallerAuthed(req, getSecret())) { res.status(401).json({ error: 'unauthorized' }); return; }
       res.setHeader('Cache-Control', 'no-store');
       const { did, teamId } = (req.body ?? {}) as { did?: unknown; teamId?: unknown };
       // `teamId`: the group the mandate's owner-signed grant names; only that team's verified list answers (security review 4c).
@@ -153,7 +147,7 @@ export function createInternalDeviceRouter(getSecret: () => string, store: Devic
     // Remembered only after THIS control plane verified the grant itself (hap-core, the owner's chain): the MCP server cannot make it
     // record a version, a hash or a revocation it did not see verify.
     router.post('/mandate-grant/observe', async (req: Request, res: Response) => {
-      if (!secretMatches(req.header('X-Internal-Secret') ?? undefined, getSecret())) { res.status(401).json({ error: 'unauthorized' }); return; }
+      if (!isInternalCallerAuthed(req, getSecret())) { res.status(401).json({ error: 'unauthorized' }); return; }
       res.setHeader('Cache-Control', 'no-store');
       const { mandateId, version, grantHash, op } = (req.body ?? {}) as { mandateId?: unknown; version?: unknown; grantHash?: unknown; op?: unknown };
       try {
@@ -171,7 +165,7 @@ export function createInternalDeviceRouter(getSecret: () => string, store: Devic
     // The sealed body of a verified grant, opened with THIS computer's key (plan 20.19). The grant is verified here again; the MCP server
     // compares what comes back with the hashes of the mandate before it uses any of it. Not a log line, not an error text carries a body.
     router.post('/mandate-grant/body', async (req: Request, res: Response) => {
-      if (!secretMatches(req.header('X-Internal-Secret') ?? undefined, getSecret())) { res.status(401).json({ error: 'unauthorized' }); return; }
+      if (!isInternalCallerAuthed(req, getSecret())) { res.status(401).json({ error: 'unauthorized' }); return; }
       res.setHeader('Cache-Control', 'no-store');
       const { mandateId, version, grantHash } = (req.body ?? {}) as { mandateId?: unknown; version?: unknown; grantHash?: unknown };
       try {
@@ -190,7 +184,7 @@ export function createInternalDeviceRouter(getSecret: () => string, store: Devic
     });
 
     router.post('/mandate-grant/receipt', async (req: Request, res: Response) => {
-      if (!secretMatches(req.header('X-Internal-Secret') ?? undefined, getSecret())) { res.status(401).json({ error: 'unauthorized' }); return; }
+      if (!isInternalCallerAuthed(req, getSecret())) { res.status(401).json({ error: 'unauthorized' }); return; }
       res.setHeader('Cache-Control', 'no-store');
       const { mandateId, version, grantHash } = (req.body ?? {}) as { mandateId?: unknown; version?: unknown; grantHash?: unknown };
       try {

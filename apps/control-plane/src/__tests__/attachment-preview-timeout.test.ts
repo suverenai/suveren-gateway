@@ -13,6 +13,8 @@ import type { AddressInfo } from 'node:net';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SealedAttachmentRef } from '../lib/attachment-preview-types';
+import express from 'express';
+import { internalAuth, peerChallengeHandler, sealedBodyParser, PEER_CHALLENGE_PATH } from '../lib/internal-auth';
 
 // Read from the MCP server's source (another app: outside this package's rootDir, so not imported).
 const LIMITS_SRC = readFileSync(join(__dirname, '../../../mcp-server/src/lib/attachment-limits.ts'), 'utf-8');
@@ -24,20 +26,25 @@ const REF: SealedAttachmentRef = { connector: 'files', kind: 'file', id: 'doc-1'
 // The MCP stand-in answers after 13 s, one second past the old limit. Real timers, a real HTTP server.
 // It is started, and the URL set, before mcp-bridge is first imported: mcp-bridge reads the URL once, at import.
 const ANSWER_AFTER_MS = 13_000;
+const SECRET = 'attachment-preview-secret';
 let srv: Server;
 let bridge: typeof import('../lib/mcp-bridge');
 
 beforeAll(async () => {
-  srv = createServer((req, res) => {
-    req.resume();
+  // Speaks the signed calls as bin/http.ts does (lib/internal-auth.ts): the bridge refuses an unsigned answer.
+  const app = express();
+  app.use(sealedBodyParser, internalAuth(() => SECRET, 'mcp'));
+  app.post(PEER_CHALLENGE_PATH, peerChallengeHandler(() => SECRET));
+  app.use((_req, res) => {
     setTimeout(() => {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ status: 'ok', filename: 'largest.pdf', contentType: 'application/pdf', contentBase64: 'AA==', sha256: SHA, bytes: 1 }));
+      res.json({ status: 'ok', filename: 'largest.pdf', contentType: 'application/pdf', contentBase64: 'AA==', sha256: SHA, bytes: 1 });
     }, ANSWER_AFTER_MS);
   });
+  srv = createServer(app);
   await new Promise<void>(r => srv.listen(0, '127.0.0.1', r));
   process.env.SUVEREN_MCP_INTERNAL_URL = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
   bridge = await import('../lib/mcp-bridge');
+  bridge.setInternalSecret(SECRET);
   expect(bridge.MCP_BASE).toBe(process.env.SUVEREN_MCP_INTERNAL_URL);
 });
 

@@ -130,6 +130,8 @@ import { applyPendingReset } from './lib/reset-data';
 import { firstStartFragment, touchUnlockFragment, NOTIFY_OPENER_TTL_MS } from './lib/first-start-claim';
 import { handoffUrl } from '../../../bundle/lib/handoff.mjs';
 import { loadInternalSecret, internalSecret as internalSecretValue } from './lib/internal-secret';
+import { watchSupervisor } from './lib/supervisor-watch';
+import { mountInternalAuth } from './lib/internal-auth';
 import { formatPinFingerprint, buildPinnedHttpsAgent, isPinCheckError, type AsFetchPinning } from './lib/as-tls-pin';
 import { asAuthHeaders } from './lib/as-credential';
 import { checkDataDir } from '../../../bundle/lib/data-format.mjs';
@@ -267,6 +269,7 @@ const shownSnapshotStore = new ShownSnapshotStore(DATA_DIR);
 // ─── CP↔MCP shared secret (generated once per process start) ────────────
 
 loadInternalSecret(); // from the supervisor's pipe (bundle/server.js); an explicit env value still counts where an operator sets one
+watchSupervisor('[Control Plane]'); // stop when bundle/server.js is gone (lib/supervisor-watch.ts)
 const internalSecret = internalSecretValue() || randomBytes(32).toString('hex');
 setInternalSecret(internalSecret);
 
@@ -282,6 +285,10 @@ app.use(refuseAmbiguousPath);
 // machine (middleware/host-guard.ts). A page on another domain that resolves
 // to 127.0.0.1 is refused on /auth, /internal, /api, /mcp and the UI alike.
 app.use(requireAllowedHost);
+// Every /internal call between the two halves is signed, its body sealed and its answer signed under the shared secret;
+// a program that took the other half's port learns nothing it can use (lib/internal-auth.ts, re-check R1 F1). Before
+// the refusals below, so that a refusal reaches the MCP server signed (its code intact), not as "another program".
+mountInternalAuth(app, () => internalSecret, 'cp');
 // No Authority Server set: only /health and the page answer; everything else is refused with `as_not_configured`.
 if (!AS_CONFIGURED) app.use(refuseWithoutAuthorityServer(UI_DIST));
 // B1: before every route — giving, approving, team list changes and device pairing wait for a confirmed common version.
@@ -291,6 +298,7 @@ app.use(refuseGrantsUntilAsVersionsConfirmed({ check: asVersions }));
 // express.json() consumes the request body stream, which prevents
 // http-proxy-middleware from forwarding POST/PUT bodies to the SP.
 const jsonParser = express.json();
+
 
 // ─── Rate limiting for login ─────────────────────────────────────────────
 

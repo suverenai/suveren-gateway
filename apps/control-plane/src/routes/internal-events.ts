@@ -18,8 +18,8 @@
  */
 
 import { Router } from 'express';
-import { timingSafeEqual } from 'node:crypto';
 import { eventBus, type EventType } from '../lib/event-bus';
+import { isInternalCallerAuthed } from '../lib/internal-auth';
 
 /**
  * Only the types the MCP server is allowed to raise this way: "a human now
@@ -67,16 +67,6 @@ const AS_TLS_MISMATCH = 'as-tls-mismatch';
  */
 const MCP_STARTED = 'mcp-started';
 
-function secretMatches(provided: string | undefined, expected: string): boolean {
-  if (!expected) return false; // never accept when no secret is configured
-  if (!provided) return false;
-  const a = Buffer.from(provided);
-  const b = Buffer.from(expected);
-  // timingSafeEqual throws on length mismatch, which is itself an oracle —
-  // compare lengths first and keep the comparison constant-time after that.
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
-}
 
 export function createInternalEventsRouter(
   getSecret: () => string,
@@ -88,7 +78,7 @@ export function createInternalEventsRouter(
   const router = Router();
 
   router.post('/event', (req, res) => {
-    if (!secretMatches(req.headers['x-internal-secret'] as string | undefined, getSecret())) {
+    if (!isInternalCallerAuthed(req, getSecret())) {
       res.status(401).json({ error: 'Unauthorized' });
       return;
     }

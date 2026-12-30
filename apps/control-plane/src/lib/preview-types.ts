@@ -95,6 +95,8 @@ export type InternalPreviewResult =
 export type PreviewResponse =
   | { status: 'none'; reason?: 'no_target' }
   | { status: 'unavailable'; reason: 'no_connector' | 'connector_error' | 'timeout'; message?: string }
+  /** R3-1: a colleague's request — the records are on the owner's computer; nothing was read here. */
+  | { status: 'unavailable'; reason: 'not_this_computer' }
   | { status: 'not_found'; message?: string }
   | {
       status: 'ok';

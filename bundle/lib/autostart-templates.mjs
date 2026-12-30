@@ -100,6 +100,37 @@ export function shellQuote(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
 
+function noLineBreak(value) {
+  const v = String(value);
+  if (/[\r\n]/.test(v)) throw new Error(`A path for the login service cannot contain a line break: ${JSON.stringify(v)}`);
+  return v;
+}
+
+/**
+ * A value systemd reads unquoted to the end of the line (StandardOutput=append:…): specifiers doubled. A value ending in
+ * whitespace (systemd strips it) or a backslash (read as a line continuation) cannot be said there, so it is refused.
+ */
+export function systemdPathValue(value) {
+  const v = noLineBreak(value);
+  if (/[\s\\]$/.test(v)) throw new Error(`A path for the login service cannot end in a space or a backslash: ${JSON.stringify(v)}`);
+  return v.replace(/%/g, '%%');
+}
+
+/**
+ * One double-quoted word for a systemd unit (ExecStart=, Environment=): `\` and `"` escaped, `%` doubled, and with
+ * `exec` (an ExecStart= argument after the executable) `$` doubled.
+ */
+export function systemdQuote(value, { exec = false } = {}) {
+  let v = noLineBreak(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%');
+  if (exec) v = v.replace(/\$/g, () => '$$');
+  return `"${v}"`;
+}
+
+/** The value of one double-quoted systemd word, as systemd reads it (the inverse of systemdQuote without exec). */
+export function systemdUnquote(word) {
+  return word.replace(/\\(.)/g, '$1').replace(/%%/g, '%');
+}
+
 /**
  * Linux systemd USER unit.
  *
@@ -107,30 +138,30 @@ export function shellQuote(value) {
  * with the user session; `loginctl enable-linger` (offered separately) extends
  * that to boot, before any login.
  *
- * Environment values are quoted because systemd splits unquoted values on
- * whitespace — a data directory with a space would otherwise be truncated.
+ * Every path is written the way systemd reads it back (systemd.unit(5), systemd.service(5), systemd.exec(5)):
+ *  - `%` starts a specifier ("%h" = home) in ExecStart=, Environment= and StandardOutput=, so it is doubled;
+ *  - ExecStart= and Environment= split unquoted values on whitespace, so each value is one double-quoted word with
+ *    `\` and `"` escaped (C-style escapes are read inside quotes); in ExecStart= arguments `$` starts a variable,
+ *    so it is doubled there; the executable path is not expanded, and `$$` there stays `$$` (checked with
+ *    systemd-analyze verify, systemd 252); Environment= does not expand variables;
+ *  - StandardOutput=append: takes the rest of the line as the path, unquoted, so only `%` is doubled there;
+ *  - a line break cannot be written into a unit at all: such a path is refused;
+ *  - systemd refuses an executable path with `"`, `'` or `\\`: such a Node path is refused with the reason.
+ * Before this, a Node or home path with a space or `%` broke the unit (ci-gates-v15, latent).
  */
-/**
- * One value for a unit line (security review A7-9): a newline would start a line of its own (an extra ExecStartPre=), a
- * quote or backslash would end or change the quoting, and systemd expands `%` specifiers. Such a value is refused; every
- * `%` is doubled so it stays a literal.
- */
-function unitValue(name, value) {
-  const v = String(value);
-  if (/[\n\r"\\]/.test(v)) throw new Error(`${name} contains a newline, a quote or a backslash, which a systemd unit cannot hold safely: ${JSON.stringify(v)}`);
-  return v.replace(/%/g, '%%');
-}
-
 export function buildSystemdUnit({ nodePath, serverEntry, logFile, dataDir, path }) {
+  // systemd refuses an executable path with a quote, an apostrophe or a backslash ("Executable name contains special
+  // characters", systemd 252, run for real): say so instead of writing a unit that never starts. In arguments,
+  // Environment= and the log path they are fine.
+  if (/["'\\\x00-\x1f\x7f]/.test(String(nodePath))) {
+    throw new Error(`Autostart cannot be set up: systemd cannot start a program whose path contains ", ' or \\ (${nodePath}). Install Node in a folder without these characters, then run \`suveren-gateway service install\` again.`);
+  }
   // Same problem as launchd: a systemd user unit does not inherit the shell's
   // PATH, so npx and the integration shims go missing and every integration
   // fails to start.
   const envLines = [];
-  if (dataDir) envLines.push(`Environment="SUVEREN_DATA_DIR=${unitValue('The data folder', dataDir)}"`);
-  if (path) envLines.push(`Environment="PATH=${unitValue('PATH', path)}"`);
-  // Quoted, so a space in the Node.js or package path does not split the command.
-  const exec = `"${unitValue('The Node.js path', nodePath)}" "${unitValue('The gateway path', serverEntry)}" --autostart`;
-  const log = unitValue('The log path', logFile);
+  if (dataDir) envLines.push(`Environment=${systemdQuote(`SUVEREN_DATA_DIR=${dataDir}`)}`);
+  if (path) envLines.push(`Environment=${systemdQuote(`PATH=${path}`)}`);
   const envLine = envLines.length ? envLines.join('\n') + '\n' : '';
   return `[Unit]
 Description=Suveren gateway (Human Agency Protocol)
@@ -139,13 +170,13 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=${exec}
+ExecStart=${systemdQuote(nodePath)} ${systemdQuote(serverEntry, { exec: true })} --autostart
 ${envLine}Restart=always
 RestartSec=5
 # The gateway boots LOCKED. Nothing in this unit can unlock the vault, so a
 # restart brings the process back but never the credentials.
-StandardOutput=append:${log}
-StandardError=append:${log}
+StandardOutput=append:${systemdPathValue(logFile)}
+StandardError=append:${systemdPathValue(logFile)}
 
 [Install]
 WantedBy=default.target
@@ -267,8 +298,8 @@ ${principalUser}      <LogonType>InteractiveToken</LogonType>
 export function declaredDataDir(definitionText) {
   const plist = /<key>SUVEREN_DATA_DIR<\/key>\s*<string>([^<]*)<\/string>/.exec(definitionText);
   if (plist) return plist[1];
-  const unit = /Environment="SUVEREN_DATA_DIR=([^"]*)"/.exec(definitionText);
-  return unit ? unit[1] : null;
+  const unit = /Environment="SUVEREN_DATA_DIR=((?:[^"\\]|\\.)*)"/.exec(definitionText);
+  return unit ? systemdUnquote(unit[1]) : null;
 }
 
 /**

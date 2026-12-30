@@ -35,7 +35,7 @@ import { SetPasswordPage } from './components/device/PasswordScreen';
 import { RecoverPage } from './components/device/RecoverScreens';
 import { ConfirmationHost } from './components/device/ConfirmChange';
 import { AddPhonePage, DevicesPage } from './components/device/PairingPages';
-import { offerSetUp } from './lib/access';
+import { offerSetUp, resetSetUpOffer } from './lib/access';
 import { spClient } from './lib/sp-client';
 import { AsConfiguredGate } from './components/device/NoAuthorityServer';
 
@@ -60,7 +60,7 @@ export function AppRoutes() {
   // (screen 1). Never forced, never on a gateway without the switch, never again until the next sign-in.
   const offered = useRef(false);
   useEffect(() => {
-    if (!user) { offered.current = false; return; }
+    if (!user) { offered.current = false; resetSetUpOffer(); return; }
     if (offered.current) return;
     if (offerSetUp({ access: access ?? 'legacy', switchOn: deviceKeysSwitch, passwordSet }, Boolean(spClient.getApiKey()) && !spClient.hasPageSession())) {
       offered.current = true;

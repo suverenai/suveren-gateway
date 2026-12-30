@@ -239,7 +239,7 @@ describe('the crash window: the gateway dies after the ticket was issued and bef
     expect(as.ticketRequests).toBe(1); // only the original
     expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)?.state).toBe('requested');
     const asked = await checkPendingCommitmentsHandler(gw.state, im)({ proposal_id: PROPOSAL.id });
-    expect(textOf(asked)).toMatch(/not running yet/);
+    expect(textOf(asked)).toBe(`Proposal ${PROPOSAL.id} was approved and will run as soon as its connector is running. Do not call the tool again.`);
     expect(textOf(asked)).not.toMatch(/EXECUTED/);
     up = true;
     await recoverInterruptedProposals(gw.state, run, memo); // within the minute: not tried again yet
@@ -289,6 +289,7 @@ describe('the crash window: the gateway dies after the ticket was issued and bef
     const r = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
     expect(gw.callTool).not.toHaveBeenCalled();
     expect(as.ticketRequests).toBe(1);
+    // The sweep closed the row first, so the check reads the closed row ("stopped before running it — nothing ran").
     expect(textOf(r)).toMatch(/stopped before running it — nothing ran/);
     // closed as not run (re-check R2 F2): the Tickets page reads "not run", not the action's label alone
     expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)).toMatchObject({ state: 'failed', outcome: 'not_run', detail: 'stopped-before-run' });
@@ -310,6 +311,21 @@ describe('the crash window: the gateway dies after the ticket was issued and bef
     expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)?.state).toBe('requested'); // not closed
     const r = await executeCommitted(as.proposals.get(PROPOSAL.id)!, gw.state, gw.im);
     expect(gw.callTool, JSON.stringify(r)).toHaveBeenCalledTimes(1);
+  }, 60_000);
+
+  it('a check by id before any sweep, on a row older than the resume limit: the "too old" answer (item 29.1), and the row is closed as not run', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    const file = join(dir, 'execution-journal.json');
+    const j = JSON.parse(readFileSync(file, 'utf8'));
+    j.entries[0].startedAt -= RESUME_MAX_AGE_SECONDS + 60;
+    writeFileSync(file, JSON.stringify(j));
+    const gw = restartedGateway(as, dir);
+    const r = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+    expect(gw.callTool).not.toHaveBeenCalled();
+    expect(as.ticketRequests).toBe(1);
+    expect(textOf(r)).toBe(`Proposal ${PROPOSAL.id} was approved, but this gateway stopped before running it, and it is now too old to run. Nothing ran. Tell the person; a new attempt needs a new request and approval.`);
+    expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)).toMatchObject({ state: 'failed', outcome: 'not_run', detail: 'stopped-before-run' });
   }, 60_000);
 
   it('the Authority Server will not replay (a different request): nothing runs, and the answer says the ticket was issued and nothing ran', async () => {

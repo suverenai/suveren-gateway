@@ -9,6 +9,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import { createEvidenceRouter } from '../routes/evidence';
+import { asMcpPeer } from './helpers/internal-peer';
 
 const realFetch = globalThis.fetch;
 
@@ -21,7 +22,7 @@ const ENTRY = {
 };
 
 function stubMcp(ticket: (url: string) => Response) {
-  vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+  vi.stubGlobal('fetch', asMcpPeer(vi.fn(async (input: string | URL) => {
     const url = String(input);
     if (url.endsWith('/internal/evidence')) {
       return new Response(JSON.stringify({ receipts: [ENTRY], authorizations: [], gates: [] }), { status: 200 });
@@ -37,7 +38,7 @@ function stubMcp(ticket: (url: string) => Response) {
     }
     if (url.includes('/internal/evidence/ticket/')) return ticket(url);
     return new Response('not stubbed', { status: 500 });
-  }));
+  })));
 }
 
 async function get(path: string): Promise<{ status: number; body: Record<string, unknown> }> {

@@ -27,7 +27,8 @@ describe('a colleague\'s request is offered once the phone has verified the owne
       expect(c.ready.colleague).toEqual({ name: w.names.owner, firstCheck: true });
       // the real signed decision, counted by the (fake) server as the real one counts a gateway-page decision
       const done = await w.rt.decider.decide(w.as.byId.get(PROPOSAL_ID) as never, c.ready, 'approve');
-      expect(done).toBeTruthy();
+      // the stamp's line (approved by the owner, 2026-12-29): the owner's name from the signed member list, never a ticket id
+      expect(done).toEqual({ line: "Ben Owner's gateway runs it now" });
       expect(w.as.decisions).toHaveLength(1);
       expect(w.as.decisions[0].route).toBe('approve');
       expect(w.as.decisions[0].decision.approver_did).toBe(w.me.did);
@@ -96,8 +97,11 @@ describe('refusals: the owner\'s device chain', () => {
 });
 
 describe('refusals: the owner\'s grant of this mandate (against the owner\'s chain, not this person\'s)', () => {
-  it('a colleague\'s mandate with no grant is not offered', async () => {
-    expect(await reason(await world({ noGrant: true }))).toBe('mandate_not_granted');
+  it('a colleague\'s mandate with no grant is not offered, and the sentence names the colleague, not this person (recheck R5 F5)', async () => {
+    expect(await reason(await world({ noGrant: true }))).toBe('colleague_mandate_not_granted');
+    const { blockedText } = await import('../texts');
+    expect(blockedText('colleague_mandate_not_granted')).not.toMatch(/\bYou did not confirm\b/);
+    expect(blockedText('colleague_mandate_not_granted')).not.toBe(blockedText('reads_failed'));
   });
 
   it('a grant signed by another person (not the owner) does not count', async () => {
@@ -105,7 +109,7 @@ describe('refusals: the owner\'s grant of this mandate (against the owner\'s cha
     // the stranger's grant of the same mandate: this person's own device signs it, which is not the owner's chain
     const { signGrant } = await import('./card-world');
     w.as.grants.set(w.payload.mandate_id, [await signGrant(w.rt, w.payload as never, { chainDids: [w.me.did], groupId: TEAM_ID })]);
-    expect(await reason(w)).toBe('mandate_not_granted');
+    expect(await reason(w)).toBe('colleague_mandate_not_granted');
   });
 
   it('a revoke by the owner ends it', async () => {

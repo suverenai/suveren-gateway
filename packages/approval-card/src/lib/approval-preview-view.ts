@@ -29,6 +29,11 @@ function formatReadAt(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+/** R3-1, DRAFT (text round addendum 2): the preview box on a colleague's request. */
+export const PREVIEW_NOT_THIS_COMPUTER_HEADING = 'Not available on this computer';
+/** R3-1, DRAFT (text round addendum 2). */
+export const PREVIEW_NOT_THIS_COMPUTER_NOTE = 'The records this request uses are on the computer of the person who asked. Showing exactly what will be sent.';
+
 export interface PreviewStaleView {
   heading: string;
   approvedLabel: string;
@@ -87,6 +92,11 @@ export function previewBoxView(resp: PreviewResponse, systemName: string, toolAr
       };
 
     case 'unavailable':
+      // R3-1: a colleague's request. The records are on the owner's computer; this gateway read nothing, so the card shows only
+      // what is bound. Never "Now (from X)", "Unchanged in X" or "You approve revision N" from this computer's connector.
+      if (resp.reason === 'not_this_computer') {
+        return { heading: PREVIEW_NOT_THIS_COMPUTER_HEADING, note: PREVIEW_NOT_THIS_COMPUTER_NOTE };
+      }
       if (resp.reason === 'no_connector') {
         return {
           heading: 'Preview not available',

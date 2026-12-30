@@ -7,6 +7,9 @@
  */
 export declare function escapeXml(value: unknown): string;
 export declare function shellQuote(value: unknown): string;
+export declare function systemdQuote(value: unknown, opts?: { exec?: boolean }): string;
+export declare function systemdPathValue(value: unknown): string;
+export declare function systemdUnquote(word: string): string;
 
 export declare function buildLaunchAgentPlist(opts: {
   launcherPath: string;

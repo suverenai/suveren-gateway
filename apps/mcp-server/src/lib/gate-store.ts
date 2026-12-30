@@ -32,6 +32,8 @@ export interface GateEntry {
   context?: Record<string, string | number>;  // v0.4 context content (encrypted at rest)
   /** Discovered display names per context field (value → label) — UI sugar, never enforced. */
   contextLabels?: Record<string, Record<string, string>>;
+  /** The latest end date signed into the mandate (Unix seconds), when known: past it, the re-sync removes this gate (gate-resync.ts). */
+  expiresAt?: number;
   storedAt: string;
 }
 

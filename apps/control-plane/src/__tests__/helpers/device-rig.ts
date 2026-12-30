@@ -158,6 +158,7 @@ export interface GatewayRig {
   grants: MandateGrants | undefined;
   /** What the mandate router handed to the intent delivery and the gate resync. */
   delivered: Array<{ authorizationId: string }>;
+  replacedCalls: string[];
   resynced: { count: number };
   ceremony: (() => Omit<CeremonyDeps, 'newAuthorizationId'>) | undefined;
   /** Unlock with the password and return the page session. */
@@ -253,6 +254,8 @@ export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
   app.get('/api/x', guard, (_q, s) => { s.json({ ok: true }); });
   const delivered: GatewayRig['delivered'] = [];
   const resynced = { count: 0 };
+  /** What the ceremony told the MCP server's replaced-mandates record, in order (`record <old> <new>`, `attempt <old>`, `clear <old>`). */
+  const replacedCalls: string[] = [];
   if (o.mandate) {
     const as: CeremonyDeps['as'] = async (method, path, body) => {
       const credential = vault.getSpCookie();
@@ -271,6 +274,7 @@ export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
       }),
       deliverGateContent: async a => { delivered.push({ authorizationId: a.authorizationId }); await o.mandate!.deliver?.(a); },
       resyncGates: async () => { resynced.count++; },
+      replaced: { record: async (a, b) => { replacedCalls.push(`record ${a} ${b}`); }, noteAttempt: async (a) => { replacedCalls.push(`attempt ${a}`); }, clear: async (a) => { replacedCalls.push(`clear ${a}`); } },
       // as production wires it (index.ts): the MCP server's copy of a held mandate, here the test's `reads.signedMandate`
       signedMandate: async (authorizationId: string) => { const r = await o.mandate!.reads?.signedMandate?.(authorizationId); return r && 'old' in r ? r.old : null; },
       ...(grants ? { grants } : {}),
@@ -283,7 +287,7 @@ export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
   const port = (server.address() as { port: number }).port;
   return {
     port, dir, vault, sessions, deps, configured, alarms, discards, mcpEvents, configureGate, signin, sweeps, timers, clock,
-    settled: () => rewrap?.settled() ?? Promise.resolve(), confirmations, checkStore, grants, delivered, resynced,
+    settled: () => rewrap?.settled() ?? Promise.resolve(), confirmations, checkStore, grants, delivered, resynced, replacedCalls,
     /** The ceremony's deps as the routers get them (undefined without `mandate`): what index.ts's background completion runs with. */
     ceremony,
     unlock: async (browser?: TouchBrowser) => {

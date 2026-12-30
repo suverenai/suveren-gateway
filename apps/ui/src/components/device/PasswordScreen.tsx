@@ -6,6 +6,7 @@ import { MIN_PASSWORD_LENGTH, checkNewPassword } from '../../lib/password-form';
 import { deviceClient } from '../../lib/device-client';
 import { spClient } from '../../lib/sp-client';
 import { useAuth } from '../../contexts/AuthContext';
+import { declineSetUpOffer } from '../../lib/access';
 import { DeviceScreen, Notice } from './DeviceScreen';
 import { TouchNotOnYet, type TouchReason } from './TouchNotOnYet';
 
@@ -15,10 +16,12 @@ export interface PasswordScreenProps {
   /** Shown once the password is set (items 10, 11). */
   success?: string;
   onSubmit: (password: string, again: string) => void;
+  /** "Not now": leave the offer and keep the account-key sign-in (text round item 5). Absent where there is nothing to leave to. */
+  onNotNow?: () => void;
 }
 
 /** Screen 1: set an unlock password. */
-export function PasswordScreen({ busy, error, success, onSubmit }: PasswordScreenProps) {
+export function PasswordScreen({ busy, error, success, onSubmit, onNotNow }: PasswordScreenProps) {
   const [password, setPassword] = useState('');
   const [again, setAgain] = useState('');
   return (
@@ -41,6 +44,11 @@ export function PasswordScreen({ busy, error, success, onSubmit }: PasswordScree
       <button className="btn btn-primary btn-full btn-lg" onClick={() => onSubmit(password, again)} disabled={busy || Boolean(success)}>
         {T.passwordButton}
       </button>
+      {onNotNow && !success && (
+        <button type="button" className="btn btn-secondary btn-full" style={{ marginTop: '0.75rem' }} onClick={onNotNow} disabled={busy}>
+          {T.passwordNotNow}
+        </button>
+      )}
     </DeviceScreen>
   );
 }
@@ -85,5 +93,7 @@ export function SetPasswordPage() {
   if (touchPassword !== undefined) {
     return <TouchNotOnYet password={touchPassword} reason={touchReason} onContinue={() => { setTouchPassword(undefined); navigate('/device-setup', { replace: true }); }} />;
   }
-  return <PasswordScreen busy={busy} error={error} success={success} onSubmit={submit} />;
+  // "Not now" (item 5): the offer is never forced. The person stays signed in with the account key; it comes back at the next sign-in.
+  const notNow = () => { declineSetUpOffer(); navigate('/', { replace: true }); };
+  return <PasswordScreen busy={busy} error={error} success={success} onSubmit={submit} onNotNow={notNow} />;
 }

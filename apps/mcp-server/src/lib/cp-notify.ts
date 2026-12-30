@@ -17,6 +17,7 @@
  *   here is a no-op.
  */
 import { internalSecret } from './internal-secret';
+import { internalFetch } from './internal-auth';
 
 /*
  * The default MUST match the control plane's own default (index.ts: 3402).
@@ -76,12 +77,8 @@ export async function notifyControlPlane(type: NotifiableEvent): Promise<void> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
-      await fetch(`${CP_BASE}/internal/event`, {
+      await internalFetch(`${CP_BASE}/internal/event`, 'cp', secret, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Internal-Secret': secret,
-        },
         body: JSON.stringify({ type }),
         signal: controller.signal,
       });

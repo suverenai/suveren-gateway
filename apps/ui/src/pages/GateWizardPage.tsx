@@ -1,3 +1,5 @@
+import { BoundsCutNotice } from '../components/BoundsCutNotice';
+import type { BoundCut } from '@suveren/approval-card/lib/profile-upgrade';
 import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { spClient, type ProfileConfig } from '../lib/sp-client';
@@ -56,6 +58,8 @@ function renderAdvisory(
 }
 
 export function GateWizardPage() {
+  // Item 77: limits carried from the old mandate that this area does not allow as they were (said, never cut silently).
+  const [boundsCut, setBoundsCut] = useState<BoundCut[]>([]);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initialStep = Number(searchParams.get('step')) || 2;
@@ -104,6 +108,7 @@ export function GateWizardPage() {
       if (gate.bounds) setBounds(gate.bounds);
       if (gate.context) setContext(gate.context);
       if (gate.gateContent?.intent) setIntent(gate.gateContent.intent);
+      if (Array.isArray(gate.boundsCut)) setBoundsCut(gate.boundsCut);
     }
 
     spClient.getProfile(data.profileId)
@@ -269,6 +274,7 @@ export function GateWizardPage() {
       {/* Step 2: Bounds */}
       {step === 2 && (
         <div className="card">
+          <BoundsCutNotice cuts={boundsCut} profile={profile} />
           <BoundsEditor
             profile={profile}
             onConfirm={handleBoundsConfirm}

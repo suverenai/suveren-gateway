@@ -16,6 +16,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { registerProfile, clearProfiles, type AgentProfile } from '@hap/core';
 import { createGatedToolHandler } from '../src/lib/tool-proxy';
 import { stripOwnTrailingFooter, markLikeLine } from '../src/lib/receipt-footer';
+import { growthOnFourTimesTheInput, LINEAR_GROWTH_LIMIT } from './helpers/growth';
 import type { SharedState, EnrichedAuthorization } from '../src/lib/shared-state';
 import type { CachedAuthorization } from '../src/lib/attestation-cache';
 import type { IntegrationManager, DiscoveredTool } from '../src/lib/integration-manager';
@@ -121,7 +122,7 @@ async function call(args: Record<string, unknown>, review = false) {
     denialLog: { record: (r: Record<string, unknown>) => recorded.push(r) },
   } as unknown as SharedState;
   const callTool = vi.fn().mockResolvedValue({ content: [{ type: 'text', text: '{"ok":true}' }] });
-  const im = { getAllTools: () => [TOOL], callTool } as unknown as IntegrationManager;
+  const im = { getAllTools: () => [TOOL], callTool, isBuiltin: () => false } as unknown as IntegrationManager;
   const result = await createGatedToolHandler(TOOL, im, state)(args);
   return { result, text: (result.content[0] as { text: string }).text, postReceipt, submitProposal, callTool, recorded };
 }
@@ -213,11 +214,15 @@ describe('linear time on hostile input (a regex over the whole text was quadrati
     expect(fastest(() => stripOwnTrailingFooter(odd))).toBeLessThan(50);
   });
 
-  it('markLikeLine over 100 kB of blank lines and dashes: well under 50 ms', () => {
-    const text = `${NL}${'- \n'.repeat(30_000)}end`;
-    expect(markLikeLine(text)).toBeNull();
-    expect(fastest(() => markLikeLine(text))).toBeLessThan(50);
-  });
+  // No fixed time limit here: this text takes the full line-by-line scan, which on windows-latest took 65-71 ms for
+  // 100 kB while being linear. What the test guards is the growth (test/helpers/growth.ts).
+  it('markLikeLine over blank lines and dashes: four times the text takes under ten times as long (linear, not quadratic)', () => {
+    const make = (k: number) => `${'\n'.repeat(100_000 * k)}${'-\u00a0\n'.repeat(30_000 * k)}end`;
+    expect(markLikeLine(make(1))).toBeNull();
+    expect(markLikeLine(make(4))).toBeNull();
+    const { ratio, detail } = growthOnFourTimesTheInput(make, markLikeLine);
+    expect(ratio, detail).toBeLessThan(LINEAR_GROWTH_LIMIT);
+  }, 60_000); // the timed runs take several seconds on windows-latest
 });
 
 describe('markLikeLine — look-alikes of the mark are refused, ordinary dashes are not', () => {

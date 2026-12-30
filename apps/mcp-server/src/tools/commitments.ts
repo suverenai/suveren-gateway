@@ -259,8 +259,8 @@ export async function executeCommitted(
     // cannot reach the connector. Nothing is asked and nothing is written; the next tick or check tries again.
     if (!discovered) {
       return {
-        // DRAFT (row 33, 2026-12-28): new AI-facing text, for the owner to approve.
-        text: `Proposal ${proposal.id} was approved; its connector is not running yet, so this gateway runs it once it is. Do not call the tool again.`,
+        // Approved 2026-12-29 (text round item 29.2 B).
+        text: `Proposal ${proposal.id} was approved and will run as soon as its connector is running. Do not call the tool again.`,
         isError: true,
       };
     }
@@ -277,7 +277,7 @@ export async function executeCommitted(
       // No copy (none was kept, it does not match, or it is unreadable): nothing can run. The row is closed as not run, so
       // nothing tries again and every later check and the Tickets page say nothing ran.
       state.executionJournal?.closeNotRun?.(proposal.id, STOPPED_BEFORE_RUN);
-      return { text: stoppedBeforeRunningText(proposal.id), isError: true };
+      return { text: notHandedBackText(proposal.id), isError: true };
     }
   }
   // `actionType` — from the manifest's staticExecution, captured at
@@ -338,7 +338,8 @@ export async function executeCommitted(
   // Nothing is requested, so the proposal stays committed and runs once the tool is offered again.
   if (!discovered) {
     return {
-      text: `Proposal ${proposal.id}: not run — "${proposal.tool}" is not available on this gateway right now. Nothing ran and no ticket was requested.`, // DRAFT
+      // Approved 2026-12-29 (text round item 30.2).
+      text: `Proposal ${proposal.id}: not run — "${proposal.tool}" is not available on this gateway right now. Nothing ran and no ticket was requested.`,
       isError: true,
     };
   }
@@ -359,8 +360,9 @@ export async function executeCommitted(
     const refusedNow = refusedArgNames(Object.keys(toolArgs).filter(k => !fromSettings.has(k)));
     if (refusedNow.length > 0) {
       return {
+        // Approved 2026-12-29 (text round item 30.3 B): the AI reads it, so it makes the new request itself.
         text: `Proposal ${proposal.id}: blocked — the request carries ${refusedNow.map(x => `"${x}"`).join(', ')}, a name the gateway does not accept for a tool that changes something. ` +
-          `Nothing ran and no ticket was requested. Ask the AI for a new request without it.`, // DRAFT
+          `Nothing ran and no ticket was requested. Make a new request without it.`,
         isError: true,
       };
     }
@@ -513,7 +515,7 @@ export async function executeCommitted(
           // The Authority Server will not give the ticket back: final. Closed as not run, and the copy is not needed.
           state.approvedArgs?.delete(proposal.id);
           state.executionJournal?.closeNotRun?.(proposal.id, STOPPED_BEFORE_RUN);
-          return { text: stoppedBeforeRunningText(proposal.id), isError: true };
+          return { text: notHandedBackText(proposal.id), isError: true };
         }
         const local = localOutcomeOfExecuted(proposal, state);
         if (local) return local;
@@ -999,8 +1001,19 @@ function resumable(state: SharedState, proposalId: string, now = Math.floor(Date
 /** The journal detail of a `requested` row closed as not run because the gateway stopped before running it. */
 export const STOPPED_BEFORE_RUN = 'stopped-before-run';
 
-/** DRAFT (row 33, 2026-12-28): new AI-facing text, for the owner to approve. */
-function stoppedBeforeRunningText(proposalId: string): string {
+/** Too old to run after a stop (RESUME_MAX_AGE_SECONDS). Approved 2026-12-29 (text round item 29.1 B). Exported for its test. */
+export function stoppedBeforeRunningText(proposalId: string): string {
+  return `Proposal ${proposalId} was approved, but this gateway stopped before running it, and it is now too old to run. Nothing ran. ` +
+    'Tell the person; a new attempt needs a new request and approval.';
+}
+
+/**
+ * The gateway stopped between the ticket and the run and cannot resume it for another reason than age: the Authority Server
+ * does not hand the issued ticket back, or no readable kept copy of the approved arguments exists (#406), or the journal only
+ * says it stopped before running. Not "too old", so not item 29.1's text. DRAFT (row 33, 2026-12-28): the earlier wording,
+ * which no text-round item covers.
+ */
+function notHandedBackText(proposalId: string): string {
   return `Proposal ${proposalId} was approved and its ticket was issued, but this gateway stopped before running it — nothing ran. ` +
     'A new attempt needs a new request and approval.';
 }
@@ -1142,7 +1155,7 @@ function localOutcomeOfExecuted(proposal: SPProposal, state: SharedState): { tex
         // this gateway's own last guard refused to use a ticket the Authority Server issued: nothing ran, and it is closed
         // the gateway stopped between the ticket and the run, and did not resume it (no kept copy, or too old)
         : entry.outcome === 'not_run' && entry.detail === STOPPED_BEFORE_RUN
-        ? stoppedBeforeRunningText(proposal.id)
+        ? notHandedBackText(proposal.id)
         : entry.outcome === 'not_run'
         ? `Proposal ${proposal.id} was approved, but this gateway did not run it — nothing ran in ${integration}. ` +
           `A new attempt needs a new request and approval. ${NOT_RUN_TELL}` // approved 2026-12-23
@@ -1396,7 +1409,8 @@ export function checkPendingCommitmentsHandler(
             return {
               content: [{
                 type: 'text' as const,
-                text: `Proposal ${match.id} was SENT BACK FOR A CHANGE by ${who}: "${note ?? ''}". ` +
+                // [Suveren gateway]: the gateway's own line, so a connector cannot pass the same sentence off as it (text round item 40 A).
+                text: `[Suveren gateway] Proposal ${match.id} was SENT BACK FOR A CHANGE by ${who}: "${note ?? ''}". ` +
                   `The action did not run. You may adjust it and propose again — a new proposal the ` +
                   `person approves again. Do not resend the same values.`,
               }],
