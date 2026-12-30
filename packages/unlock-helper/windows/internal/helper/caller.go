@@ -64,6 +64,9 @@ func Resolve(p string) string {
 	return filepath.Clean(p)
 }
 
+// HarmlessNodeFlag is the one Node option the gateway puts before its script: it switches the debugger signal off.
+const HarmlessNodeFlag = "--disable-sigusr1"
+
 // Evaluate is the pure decision. "" = accepted, otherwise the reason (for the log, never for the caller).
 func Evaluate(parent Parent, allowed []AllowedCaller) string {
 	exe := Resolve(parent.Exe)
@@ -77,10 +80,16 @@ func Evaluate(parent Parent, allowed []AllowedCaller) string {
 	if rule == nil {
 		return "parent program is not allowed"
 	}
-	if len(parent.Argv) < 2 {
+	// The gateway starts its control plane as `node --disable-sigusr1 <script>` (bundle/lib/child-node-flags.mjs). That
+	// flag only takes the debugger signal away, so it may come before the script; no other option may.
+	args := parent.Argv[1:]
+	for len(args) > 0 && args[0] == HarmlessNodeFlag {
+		args = args[1:]
+	}
+	if len(args) < 1 {
 		return "parent has no script"
 	}
-	script := parent.Argv[1]
+	script := args[0]
 	if strings.HasPrefix(script, "-") {
 		return "parent runs the runtime with options before the script"
 	}

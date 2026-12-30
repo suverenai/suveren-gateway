@@ -3,10 +3,12 @@
  * the way the gateway starts it: found by `locateHelper`, hashed against the gateway's own list, its list of
  * callers written, then `hello`. NO touch is asked and no key is made: only what needs no touch.
  *
- * The control plane's own code (lib/platform-helper.ts) is compiled with tsup into a temp folder and run by a
- * plain `node main.mjs` there, because the release helper serves only a plain node program whose entry script
- * is in the folder its list names (vitest's workers start with `--conditions`, so they would be refused, which
- * is the point of that rule). Runs only when SUVEREN_HELPER_BUILD names the output folder of build-app.sh
+ * The control plane's own code (lib/platform-helper.ts) is compiled with tsup into a temp folder and run there by
+ * node with exactly the flags bundle/server.js starts the control plane with (lib/child-node-flags.mjs:
+ * `--disable-sigusr1`), because the release helper serves only the gateway's node program whose entry script is in
+ * the folder its list names (vitest's workers start with `--conditions`, so they would be refused, which is the
+ * point of that rule). 0.59 added that flag and the release helper refused every touch: the debug helper the other
+ * suites use serves any caller, so only this test runs the real path. Runs only when SUVEREN_HELPER_BUILD names the output folder of build-app.sh
  * (Suveren.app and helper-manifest.json); otherwise skipped. A release build has no software backend and no
  * --allow-any-caller, so this is the real Secure Enclave helper.
  */
@@ -17,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
 import { tmpDir } from '../../__tests__/helpers/device-rig';
 import { HELPER_EXECUTABLE, HELPER_CALLERS_FILE } from '../../lib/platform-helper';
+import { childNodeFlags } from '../../../../../bundle/lib/child-node-flags.mjs';
 
 const BUILD = process.env.SUVEREN_HELPER_BUILD;
 const run = describe.skipIf(!BUILD || process.platform !== 'darwin' || process.arch !== 'arm64' || !existsSync(join(BUILD ?? '/nonexistent', 'Suveren.app')));
@@ -45,15 +48,17 @@ function install() {
   cpSync(join(BUILD!, 'helper-manifest.json'), join(here, 'helper-manifest.json'));
   return { here, app: join(root, 'helper', 'Suveren.app') };
 }
-/** The control plane's code in a plain node process, as the gateway runs it. */
-const asGateway = (here: string) => {
-  const r = spawnSync(process.execPath, [join(gatewayDir, 'main.mjs'), here], { encoding: 'utf8' });
+/** The control plane's code in a node process started as bundle/server.js starts the control plane (same flags). */
+const asGateway = (here: string, flags: string[] = childNodeFlags()) => {
+  const r = spawnSync(process.execPath, [...flags, join(gatewayDir, 'main.mjs'), here], { encoding: 'utf8' });
   return JSON.parse(r.stdout) as { available: boolean; reason?: string; backend?: string; platform?: string };
 };
 
 run('the release helper, started like the gateway starts it', () => {
   it('is found, hashed, started for the gateway process, and says what this computer has', () => {
     const { here, app } = install();
+    // The flags are the ones the gateway really uses (a Node that knows the flag: every Node the gateway supports on a Mac).
+    expect(childNodeFlags()).toEqual(['--disable-sigusr1']);
     // On a Mac with a Secure Enclave: available. On a virtual machine (CI) the helper still starts and answers
     // (hashes and caller accepted) and says it has no secure hardware: also fine here, it is what is checked.
     const s = asGateway(here);

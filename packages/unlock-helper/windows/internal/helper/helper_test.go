@@ -243,6 +243,12 @@ func TestCallerEvaluate(t *testing.T) {
 		{Parent{Exe: filepath.Join(root, "other"), Argv: []string{"x", filepath.Join(gw, "index.mjs")}}, "parent program is not allowed"},
 		{Parent{Exe: node, Argv: []string{node}}, "parent has no script"},
 		{Parent{Exe: node, Argv: []string{node, "--require", filepath.Join(gw, "index.mjs")}}, "parent runs the runtime with options before the script"},
+		// the gateway starts its control plane as `node --disable-sigusr1 <script>` (bundle/lib/child-node-flags.mjs): served;
+		// any other option before the script, also after that flag, is still refused
+		{Parent{Exe: node, Argv: []string{node, "--disable-sigusr1", filepath.Join(gw, "index.mjs")}}, ""},
+		{Parent{Exe: node, Argv: []string{node, "--disable-sigusr1", "--require", filepath.Join(gw, "i.mjs"), filepath.Join(gw, "index.mjs")}}, "parent runs the runtime with options before the script"},
+		{Parent{Exe: node, Argv: []string{node, "--disable-sigusr1=1", filepath.Join(gw, "index.mjs")}}, "parent runs the runtime with options before the script"},
+		{Parent{Exe: node, Argv: []string{node, "--disable-sigusr1"}}, "parent has no script"},
 		{Parent{Exe: node, Argv: []string{node, filepath.Join(gw, "index.mjs")}, Env: []string{"NODE_OPTIONS=--inspect"}}, "parent has NODE_OPTIONS set"},
 		{Parent{Exe: node, Argv: []string{node, filepath.Join(root, "gw-evil", "index.mjs")}}, "parent script is outside the gateway install"},
 		{Parent{Exe: node, Argv: []string{node, filepath.Join(gw, "..", "evil.mjs")}}, "parent script is outside the gateway install"},
