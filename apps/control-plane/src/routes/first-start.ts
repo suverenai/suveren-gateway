@@ -78,7 +78,9 @@ export function createFirstStartRouter(deps: { firstStart: FirstStart; pageSessi
 
   api.get('/status', run((_req, res) => {
     const resume = firstStart.resumable();
-    res.json({ available: firstStart.openable(), claimRequired: firstStart.claimRequired(), ...(resume ? { resume: true } : {}) });
+    // `platform`: the gateway's computer, not the browser's (a phone or another computer may open the page). The page names
+    // where to get a page that has the code: the Start menu exists only on Windows.
+    res.json({ available: firstStart.openable(), claimRequired: firstStart.claimRequired(), ...(resume ? { resume: true } : {}), platform: process.platform });
   }));
 
   api.post('/open', run((req, res) => {
