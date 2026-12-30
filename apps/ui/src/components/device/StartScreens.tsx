@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { T, DRAFT, textForCode } from '../../lib/device-texts';
+import { T, DRAFT, textForCode as textForCodeAny, startCodeHint, type TextContext } from '../../lib/device-texts';
 import { deviceClient, type ConnectAccount } from '../../lib/device-client';
 import { checkNewPassword } from '../../lib/password-form';
 import { turnOnTouchUnlock, touchNeedsNotice } from '../../lib/touch-unlock';
@@ -45,6 +45,10 @@ export function StartPage() {
     return o ? deviceClient.startOpen(undefined, o) : deviceClient.startOpen(code);
   };
   const spUrl = useSpUrl();
+  /** The gateway's computer (GET /auth/start/status), never the browser's: it decides where the page says to get a page with the code. */
+  const [gatewayPlatform, setGatewayPlatform] = useState<string | undefined>(undefined);
+  const platformRef = useRef<string | undefined>(undefined);
+  const textForCode = (code: string | undefined, ctx: TextContext = {}): string => textForCodeAny(code, { ...ctx, gatewayPlatform: platformRef.current });
 
   /** The Connect made earlier is this session's now: on to the password, with the account it named. */
   const afterResume = async (t: string): Promise<void> => {
@@ -61,6 +65,8 @@ export function StartPage() {
     void deviceClient.startStatus().then(async r => {
       if (!live) return;
       if (!r.ok || !r.data.available) { navigate('/login', { replace: true }); return; }
+      platformRef.current = r.data.platform;
+      setGatewayPlatform(r.data.platform);
       const carried = carriedClaim();
       if (token.current) return;
       // A single-use opener in the address is exchanged for a start session at once, also on a fresh start: it is used
@@ -144,6 +150,9 @@ export function StartPage() {
     // Start again: a new Connect request (new state and challenge) in a new tab; the old one is simply not answered.
     return <ConnectWaiting onStartAgain={() => { setSt({ step: 'connect', busy: false }); }} />;
   }
+  // Only once the gateway named its computer; not twice (a wrong code's message ends with the same sentence).
+  const hint = gatewayPlatform !== undefined ? startCodeHint(gatewayPlatform) : '';
+  const hintShown = hint !== '' && !st.error?.endsWith(hint);
   return (
     <DeviceScreen title={DRAFT.startTitle}>
       <p>{DRAFT.startWhy}</p>
@@ -152,7 +161,8 @@ export function StartPage() {
       {((carriedClaim() === '' && !openerCarried) || !!st.error) && (
         <div className="form-group">
           <label className="form-label" htmlFor="start-setup-code">Setup code</label>
-          <input id="start-setup-code" className="form-input" value={claim} onChange={e => setClaim(e.target.value)} autoComplete="off" spellCheck={false} />
+          <input id="start-setup-code" className="form-input" value={claim} onChange={e => setClaim(e.target.value)} autoComplete="off" spellCheck={false} aria-describedby={hintShown ? 'start-setup-code-hint' : undefined} />
+          {hintShown && <div id="start-setup-code-hint" className="form-hint">{hint}</div>}
         </div>
       )}
       {st.error && <Notice kind="error">{st.error}</Notice>}

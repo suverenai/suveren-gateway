@@ -54,10 +54,11 @@ describe('hand-off page: the opener stays off every command line', () => {
   it('`suveren-gateway open` and the notification hand over the page, never the opener itself', () => {
     const cli = read('bundle/bin/suveren-gateway.js');
     const open = cli.slice(cli.indexOf('async function openUi'), cli.indexOf('function printHelp'));
-    // macOS: the address goes to AppleScript on stdin, never on argv; Windows: the hand-off page's path.
-    expect(open).toMatch(/spawn\('osascript', \['-'\]/);
-    expect(open).toContain("child.stdin.end(`open location ${JSON.stringify(base + '/' + fragment)}\\n`);");
-    expect(open).toContain("os === 'win32' ? (handoffUrl(DATA_DIR, base + '/' + fragment, OPENER_TTL_MS) || base)");
+    // The command itself is built by lib/open-browser.mjs (its behaviour per platform: open-browser.test.ts); `open` wires
+    // the real hand-off page into it and feeds AppleScript's stdin.
+    expect(open).toContain('browserLaunch({ os, base, fragment, handoff: (target) => handoffUrl(DATA_DIR, target, OPENER_TTL_MS) })');
+    expect(open).toContain('const child = spawn(l.cmd, l.args, l.options);');
+    expect(open).toContain('child.stdin.end(l.stdin)');
     const cp = read('apps/control-plane/src/index.ts');
     expect(cp).toMatch(/notify\(title, message, process\.platform, \(fragment && handoffUrl\(DATA_DIR, `\$\{url\}\/\$\{fragment\}`, NOTIFY_OPENER_TTL_MS\)\) \|\| url\);/);
   });

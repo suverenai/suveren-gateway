@@ -63,13 +63,13 @@ describe('B6: a start session needs the claim code printed on the terminal', () 
 describe('DEC-93: a gateway nobody has used starts at Connect, without an account key', () => {
   it('Connect → password → set-up finishes with the enrolment code Connect got, bound to the key now in the vault', async () => {
     const w = await pristine();
-    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toEqual({ available: true, claimRequired: true });
+    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toEqual({ available: true, claimRequired: true, platform: process.platform });
     const { h } = await connected(w);
     const st = await call(w.gw.port, 'GET', '/auth/start/connect/status', { headers: h });
     expect(st.body).toMatchObject({ state: 'ready', account: { email: expect.any(String) } });
     // Claimed: the marker is on disk. Until the password only the claim code may carry this Connect on (a page closed here resumes).
     expect(existsSync(join(w.dir, CLAIMED_MARKER))).toBe(true);
-    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toEqual({ available: true, claimRequired: true, resume: true });
+    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toEqual({ available: true, claimRequired: true, resume: true, platform: process.platform });
 
     const pw = await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } });
     expect(pw.status).toBe(200);
@@ -89,7 +89,7 @@ describe('DEC-93: a gateway nobody has used starts at Connect, without an accoun
     expect(fin.body).toMatchObject({ ok: true, signedIn: true, account: { email: expect.any(String) } });
     expect(w.as.chainEntries()).toHaveLength(1);
     // After the password the start access is gone for good.
-    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false });
+    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false, platform: process.platform });
     // The password opens the vault after a restart.
     expect(readFileSync(join(w.dir, 'vault.enc.json'), 'utf-8')).toContain('"password"');
   });
@@ -135,7 +135,7 @@ describe('DEC-93: a gateway nobody has used starts at Connect, without an accoun
     open.splice(open.indexOf(w.gw), 1);
     const gw2 = await bootGateway({ as: w.as, dir: w.dir, fresh: false });
     open.push(gw2);
-    expect((await call(gw2.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false });
+    expect((await call(gw2.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false, platform: process.platform });
     expect((await call(gw2.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })).status).toBe(409);
   });
 
@@ -144,12 +144,12 @@ describe('DEC-93: a gateway nobody has used starts at Connect, without an accoun
     open.push(as);
     const withPw = await bootGateway({ as }); // fresh: a password vault
     open.push(withPw);
-    expect((await call(withPw.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false });
+    expect((await call(withPw.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false, platform: process.platform });
     expect((await call(withPw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })).status).toBe(409);
     const legacy = await bootGateway({ as, dir: tmpDir(), fresh: false });
     open.push(legacy);
     await legacy.vault.deriveAndSetKey('hap_account_key');
-    expect((await call(legacy.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false });
+    expect((await call(legacy.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false, platform: process.platform });
   });
 
   it('the password step needs the Connect of this session, and a long enough password', async () => {
@@ -287,7 +287,7 @@ describe('Review fixes: the resume has a firm end, needs an empty vault, and wha
     // Nothing was stored here: the gateway is unclaimed again, with a NEW code in the file (never the old one).
     expect(existsSync(join(w.dir, CLAIMED_MARKER))).toBe(false);
     const st = await call(w.gw.port, 'GET', '/auth/start/status');
-    expect(st.body).toEqual({ available: true, claimRequired: true });
+    expect(st.body).toEqual({ available: true, claimRequired: true, platform: process.platform });
     const fresh = readFileSync(join(w.dir, 'first-start-claim'), 'utf8');
     expect(fresh).toMatch(/^[0-9A-F]{5}-[0-9A-F]{5}$/);
     expect(fresh).not.toBe(CLAIM);
@@ -298,7 +298,7 @@ describe('Review fixes: the resume has a firm end, needs an empty vault, and wha
     const w = await pristine();
     await connected(w);
     await w.gw.vault.deriveAndSetKey('hap_account_key');
-    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false });
+    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false, platform: process.platform });
     expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })).status).toBe(409);
   });
 
