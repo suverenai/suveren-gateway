@@ -148,7 +148,7 @@ function buildState() {
 function buildIntegrationManager() {
   const callTool = vi.fn().mockResolvedValue({ content: [{ type: 'text', text: '{"id":"c-1"}' }] });
   return {
-    integrationManager: { getAllTools: () => [TOOL], callTool } as unknown as IntegrationManager,
+    integrationManager: { getAllTools: () => [TOOL], callTool, isBuiltin: () => false } as unknown as IntegrationManager,
     callTool,
   };
 }
