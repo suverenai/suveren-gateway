@@ -107,6 +107,8 @@ export const CHECK_EVERY_MS = 30_000;
 const RETRY_DELAYS_SECONDS = [30, 60, 120, 300];
 /** Never worth trying again by themselves: nothing about them changes with time. */
 const NO_RETRY = new Set(['locked', 'not_set_up', 'as_url_mismatch', 'chain_unreadable', 'key_missing', 'key_mismatch']);
+/** Alarms after which this gateway does not trust the Authority Server's chain: an older token of it is dropped. */
+const DISTRUSTED = new Set(['chain_rollback', 'chain_fork']);
 const TOKEN_SHAPE = /^[A-Za-z0-9-]{1,128}$/;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -128,8 +130,9 @@ export class DeviceSignin {
   private current: { expiresAt: number; head: ChainHeadRef } | null = null;
   /**
    * The MCP server was told `reconnecting` after an unlock and holds no session until a sign-in succeeds, even while
-   * `current` still holds an older token. Without this a sign-in refused after an unlock (a rolled-back chain, recheck
-   * R4 F3) left the AI with "cannot reach … reconnecting" for as long as the older token lasted.
+   * `current` still holds an older token. Until then the gateway is not signed in (status), and a failure is said to
+   * the MCP server. Without this a sign-in refused after an unlock (a rolled-back chain, recheck R4 F3) left the AI with
+   * "cannot reach … reconnecting" and the page "signed in" for as long as the older token lasted.
    */
   private mcpWithoutSession = false;
   /** Counts locks. A sign-in that began before a lock never hands anything over after it. */
@@ -151,7 +154,7 @@ export class DeviceSignin {
 
   /** Signed in now, and until when. No secrets. */
   status(): { signedIn: boolean; expiresAt?: number } {
-    if (!this.current || this.current.expiresAt <= this.now() || !this.d.vault.isUnlocked()) return { signedIn: false };
+    if (!this.current || this.mcpWithoutSession || this.current.expiresAt <= this.now() || !this.d.vault.isUnlocked()) return { signedIn: false };
     return { signedIn: true, expiresAt: this.current.expiresAt };
   }
 
@@ -167,14 +170,26 @@ export class DeviceSignin {
     this.mcpWithoutSession = false;
   }
 
-  /** Sign in with the chain this gateway stored. One at a time: a second call shares the first. */
-  signIn(): Promise<SignInResult> {
+  /**
+   * Sign in with the chain this gateway stored. One at a time: a second call shares the first. `before` runs first,
+   * inside the same sign-in (a page's Connect meanwhile shares it, so nothing can start between the two).
+   */
+  signIn(before?: () => unknown): Promise<SignInResult> {
     if (this.inflight) return this.inflight;
     const gen = this.gen;
-    const run = this.run().then(r => {
+    const start = before ? Promise.resolve().then(before).catch(() => { /* the sign-in still runs */ }) : Promise.resolve();
+    const run = start.then(() => this.run()).then(async r => {
       if (gen !== this.gen) return r;
       if (r.ok) { this.mcpWithoutSession = false; return r; }
-      if ((this.current === null || this.mcpWithoutSession) && this.d.vault.isUnlocked() && r.code !== 'locked' && r.code !== 'as_tls_mismatch') {
+      if (!this.d.vault.isUnlocked() || r.code === 'locked' || r.code === 'as_tls_mismatch') return r;
+      if (DISTRUSTED.has(r.code) && (this.current !== null || this.d.vault.getSpCookie())) {
+        // This gateway does not trust the server's chain: no older token of it is used any more, here or in the MCP server.
+        // The drop is told first (`reconnecting`), the alarm after it, so the alarm is what stays.
+        this.current = null;
+        try { await this.d.discard?.(); } catch { /* the alarm below is said anyway */ }
+        if (gen !== this.gen) return r;
+      }
+      if (this.current === null || this.mcpWithoutSession) {
         try { this.d.onSignInFailed?.(r); } catch { /* telling the MCP server never fails a sign-in */ }
       }
       return r;
@@ -185,17 +200,18 @@ export class DeviceSignin {
   }
 
   /**
-   * After an unlock, once the MCP server was told `reconnecting`: sign in in the background, and say a failure to the MCP
-   * server even while an older token is still held here (it no longer holds one).
+   * After an unlock: `tellMcp` tells the MCP server `reconnecting`, then the sign-in runs, in the background. From now
+   * until a sign-in succeeds the gateway is not signed in, and a failure is said to the MCP server, even while an older
+   * token is still held here (the MCP server no longer holds one).
    */
-  signInAfterUnlock(): void {
+  signInAfterUnlock(tellMcp?: () => unknown): void {
     this.mcpWithoutSession = true;
-    this.signInInBackground();
+    this.signInInBackground(tellMcp);
   }
 
   /** After unlock: sign in without making the unlock wait for the Authority Server. */
-  signInInBackground(): void {
-    this.signIn().then(r => {
+  signInInBackground(before?: () => unknown): void {
+    this.signIn(before).then(r => {
       if (!r.ok) this.log(`[Control Plane] Device sign-in did not succeed: ${r.code}${r.asCode ? ` (${r.asCode})` : ''}`);
     }).catch(() => { /* signIn never rejects */ });
   }
@@ -208,8 +224,9 @@ export class DeviceSignin {
   sessionLost(): void {
     if (!this.d.vault.isUnlocked() || this.inflight) return;
     this.current = null;
-    void Promise.resolve(this.d.discard?.()).catch(() => {});
-    this.signInInBackground();
+    // The drop is told to the MCP server before the sign-in starts, so its `reconnecting` never overwrites what the
+    // sign-in then says (a refused chain: `device-alarm`).
+    this.signInInBackground(() => this.d.discard?.());
   }
 
   private async run(): Promise<SignInResult> {

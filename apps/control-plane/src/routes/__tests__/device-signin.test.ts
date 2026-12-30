@@ -28,11 +28,11 @@ const until = async (fn: () => boolean | Promise<boolean>, ms = 4000): Promise<v
 };
 
 /** A gateway that set up device keys against a stub Authority Server, with the stub on the same clock. */
-async function setUpWorld() {
+async function setUpWorld(o: { discardTellsMcp?: boolean } = {}) {
   const clock = { t: Math.floor(Date.now() / 1000) };
   const as = await new StubAs({ now: () => clock.t }).listen();
   open.push(as);
-  const gw = await bootGateway({ as, clock });
+  const gw = await bootGateway({ as, clock, ...o });
   open.push(gw);
   const session = await gw.unlock();
   const h = sessionHeaders(session);
@@ -364,56 +364,101 @@ describe('the answer of the Authority Server is verified', () => {
 
 /**
  * Text round addendum 2, B1 (recheck R4 F3): when this gateway refuses the chain the Authority Server shows (rolled back,
- * forked), the MCP server is told `device-alarm`, never left at "reconnecting". The R4 run unlocked a gateway that still
- * held a working token: the unlock told the MCP server `reconnecting`, and the refused sign-in said nothing more.
+ * forked), it stops using that server's older token, the page is not signed in (so it shows the chain message when it
+ * signs in), and the MCP server is told `device-alarm` last, never left at "reconnecting". The R4 run unlocked a gateway
+ * that still held a working token: the unlock told the MCP server `reconnecting`, the refused sign-in said nothing more,
+ * and the page went straight in.
  */
-describe('a refused chain reaches the MCP server as device-alarm', () => {
-  it('an unlock while an older token is still held, then a rolled-back chain: reconnecting, then device-alarm', async () => {
-    const w = await setUpWorld();
+describe('a refused chain: the old token goes, the page is not signed in, the MCP server hears device-alarm', () => {
+  async function rolledBackAfterUnlock(kind: 'rollback' | 'fork') {
+    const w = await setUpWorld({ discardTellsMcp: true });
     await w.as.appendEntry(await w.rootAdds('Second Mac', 1));
     expect((await w.post('/auth/device/signin')).status).toBe(200);
-    w.as.truncateStateBy = 1;
+    if (kind === 'rollback') w.as.truncateStateBy = 1;
+    else await w.as.setEntries([(w.as.chainEntries() as ChainEntry[])[0], await w.rootAdds('Somebody else', 1)]);
     w.gw.mcpEvents.length = 0;
-    await w.gw.unlock(); // the vault is open already: the password is checked, then the sign-in runs again
-    await until(() => w.gw.mcpEvents.length >= 2);
+    const discards = w.gw.discards.count;
+    // The vault is open already: the password is checked, then the sign-in runs again (routes/password.ts).
+    const unlocked = await w.gw.unlock();
+    const h = sessionHeaders(unlocked);
+    // What the page reads right after the unlock (unlock-driver.ts afterSession): not signed in, whatever the sign-in's state.
+    const status = await call(w.gw.port, 'GET', '/auth/device/status', { headers: h });
+    expect(status.body.signedIn).toBe(false);
+    // ... so it signs in (POST /auth/device/signin), and gets the code the page shows as T.chainMismatch.
+    const signin = await call(w.gw.port, 'POST', '/auth/device/signin', { headers: h, body: {} });
+    expect(signin.body.code).toBe(kind === 'rollback' ? 'chain_rollback' : 'chain_fork');
+    await until(() => w.gw.mcpEvents.includes('device-alarm'));
+    return { w, h, discards };
+  }
+
+  it('an unlock while an older token is held, then a rolled-back chain', async () => {
+    const { w, h, discards } = await rolledBackAfterUnlock('rollback');
     expect(w.gw.alarms).toContain('chain_rollback');
-    expect(w.gw.mcpEvents).toEqual(['reconnecting', 'device-alarm']);
+    expect(w.gw.vault.getSpCookie()).toBeNull(); // the older token of a server this gateway does not trust is not used
+    expect(w.gw.discards.count).toBeGreaterThan(discards);
+    expect(w.gw.mcpEvents.at(-1)).toBe('device-alarm');
+    expect(w.gw.mcpEvents[0]).toBe('reconnecting');
+    expect((await call(w.gw.port, 'GET', '/auth/device/status', { headers: h })).body.signedIn).toBe(false);
   });
 
-  it('the same after an unlock for a forked chain', async () => {
-    const w = await setUpWorld();
-    await w.as.appendEntry(await w.rootAdds('Second Mac', 1));
-    expect((await w.post('/auth/device/signin')).status).toBe(200);
-    const genesis = (w.as.chainEntries() as ChainEntry[])[0];
-    await w.as.setEntries([genesis, await w.rootAdds('Somebody else', 1)]);
-    w.gw.mcpEvents.length = 0;
-    await w.gw.unlock();
-    await until(() => w.gw.mcpEvents.length >= 2);
+  it('the same for a forked chain', async () => {
+    const { w } = await rolledBackAfterUnlock('fork');
     expect(w.gw.alarms).toContain('chain_fork');
-    expect(w.gw.mcpEvents).toEqual(['reconnecting', 'device-alarm']);
+    expect(w.gw.vault.getSpCookie()).toBeNull();
+    expect(w.gw.mcpEvents.at(-1)).toBe('device-alarm');
+  });
+
+  it('when the older token would have ended and the next try runs, device-alarm is still what the MCP server holds', async () => {
+    const { w } = await rolledBackAfterUnlock('rollback');
+    w.clock.t += 3700;
+    const before = w.gw.mcpEvents.length;
+    await w.gw.timers.fire(() => w.gw.mcpEvents.length > before);
+    expect(w.gw.mcpEvents.slice(before)).toEqual(['device-alarm']);
   });
 
   it('a rolled-back chain at a sign-in with no session held: device-alarm, not device-refused', async () => {
-    const w = await setUpWorld();
+    const w = await setUpWorld({ discardTellsMcp: true });
     await w.as.appendEntry(await w.rootAdds('Second Mac', 1));
     expect((await w.post('/auth/device/signin')).status).toBe(200);
     w.as.truncateStateBy = 1;
-    w.clock.t += 3700; // the token ended: the next look drops it and signs in again
+    w.clock.t += 3700; // the token ended: the next look drops it (reconnecting) and signs in again
     w.gw.mcpEvents.length = 0;
-    await w.gw.timers.fire(() => w.gw.mcpEvents.length > 0);
-    expect(w.gw.mcpEvents).toEqual(['device-alarm']);
+    await w.gw.timers.fire(() => w.gw.mcpEvents.includes('device-alarm'));
+    expect(w.gw.mcpEvents).toEqual(['reconnecting', 'device-alarm']);
   });
 
-  it('after an unlock that signs in again, a later failed renewal while the token works still says nothing', async () => {
-    const w = await setUpWorld();
+  it('a rolled-back chain found at a renewal while the token still works: the token goes, device-alarm', async () => {
+    const w = await setUpWorld({ discardTellsMcp: true });
     await w.as.appendEntry(await w.rootAdds('Second Mac', 1));
-    const before = w.gw.configured.length;
-    await w.gw.unlock();
-    await until(() => w.gw.configured.length > before);
+    expect((await w.post('/auth/device/signin')).status).toBe(200);
     w.as.truncateStateBy = 1;
     w.gw.mcpEvents.length = 0;
     expect((await w.post('/auth/device/signin')).body.code).toBe('chain_rollback');
+    await until(() => w.gw.mcpEvents.includes('device-alarm'));
+    expect(w.gw.mcpEvents).toEqual(['reconnecting', 'device-alarm']);
+    expect(w.gw.vault.getSpCookie()).toBeNull();
+    expect((await w.get('/auth/device/status')).body.signedIn).toBe(false);
+  });
+
+  it('a 401 to the token (sessionLost) with a rolled-back chain: the drop is told first, device-alarm stays', async () => {
+    const w = await setUpWorld({ discardTellsMcp: true });
+    await w.as.appendEntry(await w.rootAdds('Second Mac', 1));
+    expect((await w.post('/auth/device/signin')).status).toBe(200);
+    w.as.truncateStateBy = 1;
+    w.gw.mcpEvents.length = 0;
+    w.gw.signin!.sessionLost();
+    await until(() => w.gw.mcpEvents.includes('device-alarm'));
+    expect(w.gw.mcpEvents).toEqual(['reconnecting', 'device-alarm']);
+  });
+
+  it('a failed renewal that is no alarm, while the token works, still says nothing and keeps the token', async () => {
+    const w = await setUpWorld({ discardTellsMcp: true });
+    const token = w.gw.vault.getSpCookie();
+    w.as.audOverride = 'not-this-computer';
+    w.gw.mcpEvents.length = 0;
+    expect((await w.post('/auth/device/signin')).body.code).toBe('aud_mismatch');
     expect(w.gw.mcpEvents).toEqual([]);
+    expect(w.gw.vault.getSpCookie()).toBe(token);
   });
 });
 

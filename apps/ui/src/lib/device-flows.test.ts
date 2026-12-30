@@ -338,6 +338,18 @@ describe('unlock (screen 4)', () => {
     expect(u.get().phase).toBe('done');
   });
 
+  it('a rolled-back or forked chain (addendum 2 B1): not signed in after the unlock, and the sign-in shows the chain message', async () => {
+    // What the control plane answers in that state (control-plane device-signin.test.ts "a refused chain …").
+    for (const code of ['chain_rollback', 'chain_fork']) {
+      const { client } = fakeClient({ '/auth/unlock': { body: { sessionToken: 'T' } }, '/auth/device/status': status(true, false), '/auth/device/signin': refuse(409, code) });
+      const { d, log } = deps(client);
+      const u = new UnlockDriver(d);
+      await u.withPassword('x'.repeat(10));
+      expect(u.get(), code).toMatchObject({ phase: 'sign-in-failed', error: T.chainMismatch });
+      expect(log).not.toContain('in');
+    }
+  });
+
   it('Touch ID where the helper is on: the button shows; a touch with a session (DEC-66 after S1) goes straight in', async () => {
     const { client } = fakeClient({ '/auth/platform/status': { body: { ok: true, unlockEnabled: true } }, '/auth/unlock/platform': { body: { ok: true, unlocked: true, sessionOpened: true, sessionToken: 'TT' } }, '/auth/device/status': status(true, true) });
     const { d, log } = deps(client);
