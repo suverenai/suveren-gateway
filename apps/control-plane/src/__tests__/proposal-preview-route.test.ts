@@ -607,7 +607,7 @@ describe('the card\'s reads carry the proposal id to the MCP server (R3-1)', () 
 
   it('preview, request context and attachment each send the proposal id, tool and arguments, and relay not_this_computer', async () => {
     const asked: Record<string, Record<string, unknown>> = {};
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    vi.stubGlobal('fetch', asMcpPeer(vi.fn(async (url: string, init?: RequestInit) => {
       if (url.includes('/api/proposals/')) {
         // createdBy names THIS session: it must not make the reads run (it is the server's unsigned word)
         return new Response(JSON.stringify({ proposal: { tool: 'erp__create_invoice', toolArgs: args, createdBy: 'u-ben' } }), { status: 200 });
@@ -617,7 +617,7 @@ describe('the card\'s reads carry the proposal id to the MCP server (R3-1)', () 
       if (route === '/internal/request-context') return new Response(JSON.stringify({ request: { status: 'not_this_computer' }, history: { status: 'not_this_computer' } }), { status: 200 });
       if (route === '/internal/document-preview') return new Response(JSON.stringify({ status: 'unavailable', reason: 'not_this_computer', message: 'Not available on this computer.' }), { status: 200 });
       return new Response(JSON.stringify({ status: 'unavailable', reason: 'not_this_computer' }), { status: 200 });
-    }));
+    })));
     const dir = mkdtempSync(join(tmpdir(), 'preview-route-colleague-'));
     try {
       await withServer(dir, 'cookie', async (base) => {
