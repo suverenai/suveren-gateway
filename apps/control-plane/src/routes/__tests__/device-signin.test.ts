@@ -469,6 +469,40 @@ describe('a refused chain: the old token goes, the page is not signed in, the MC
     expect(w.gw.mcpEvents).not.toContain('device-refused');
   });
 
+  it('the Authority Server switched off at an unlock (the key challenge fails): token kept, the page goes in, the AI hears reconnecting', async () => {
+    const w = await setUpWorld({ discardTellsMcp: true });
+    const token = w.gw.vault.getSpCookie();
+    await w.as.close();
+    w.gw.mcpEvents.length = 0;
+    const h = sessionHeaders(await w.gw.unlock());
+    const status = await call(w.gw.port, 'GET', '/auth/device/status', { headers: h });
+    if (!status.body.signedIn) {
+      const signin = await call(w.gw.port, 'POST', '/auth/device/signin', { headers: h, body: {} });
+      expect(signin.status, JSON.stringify(signin.body)).toBe(200);
+    }
+    await until(() => w.gw.mcpEvents.length >= 2);
+    expect((await call(w.gw.port, 'GET', '/auth/device/status', { headers: h })).body.signedIn).toBe(true);
+    expect(w.gw.vault.getSpCookie()).toBe(token);
+    expect(w.gw.mcpEvents).toEqual(['reconnecting', 'reconnecting']);
+  });
+
+  it('an outage at an unlock, then a refusal on the next try: the AI hears device-refused', async () => {
+    const w = await setUpWorld({ discardTellsMcp: true });
+    await w.as.appendEntry(await w.rootAdds('Second Mac', 1));
+    await w.as.appendEntry(await w.rootRemoves(w.keyId, 2)); // this computer is removed: the server refuses it (NOT_ACTIVE)
+    await w.as.close();
+    w.gw.mcpEvents.length = 0;
+    await w.gw.unlock();
+    await until(() => w.gw.mcpEvents.length >= 2);
+    expect(w.gw.mcpEvents).toEqual(['reconnecting', 'reconnecting']);
+    await w.as.resume();
+    w.clock.t += 31; // the first try again is due 30 s later
+    await w.gw.timers.fire(() => w.gw.mcpEvents.includes('device-refused'));
+    expect(w.gw.mcpEvents.at(-1)).toBe('device-refused');
+    expect(w.gw.vault.getSpCookie()).toBeNull(); // a certain refusal while the MCP server holds no session: the token goes
+    expect((await w.get('/auth/device/status')).body.signedIn).toBe(false);
+  });
+
   it('after an unlock whose sign-in worked, a later failed renewal while the token works says nothing (the flag is cleared)', async () => {
     const w = await setUpWorld({ discardTellsMcp: true });
     const before = w.gw.configured.length;
@@ -485,11 +519,12 @@ describe('a refused chain: the old token goes, the page is not signed in, the MC
 
   it('a refusal at the sign-in after an unlock: the old token goes, and its end never puts reconnecting over device-refused', async () => {
     const w = await setUpWorld({ discardTellsMcp: true });
-    w.as.audOverride = 'not-this-computer';
+    await w.as.appendEntry(await w.rootAdds('Second Mac', 1));
+    await w.as.appendEntry(await w.rootRemoves(w.keyId, 2)); // the server refuses this computer (NOT_ACTIVE)
     w.gw.mcpEvents.length = 0;
     const h = sessionHeaders(await w.gw.unlock());
     const signin = await call(w.gw.port, 'POST', '/auth/device/signin', { headers: h, body: {} });
-    expect(signin.body.code).toBe('aud_mismatch');
+    expect(signin.body.code).toBe('signin_refused');
     await until(() => w.gw.mcpEvents.includes('device-refused'));
     expect(w.gw.vault.getSpCookie()).toBeNull();
     expect((await call(w.gw.port, 'GET', '/auth/device/status', { headers: h })).body.signedIn).toBe(false);

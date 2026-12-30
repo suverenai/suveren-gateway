@@ -31,7 +31,6 @@ import { type DeviceAsClient, AsUnreachableError, asErrorCode } from './device-a
 import { AsTlsMismatchError } from './as-tls-pin';
 import { bearerCredential } from './as-credential';
 import type { PendingIdentityReset } from './identity-reset-alarm';
-import { signInFailedReason } from './session-reasons';
 
 /** What the gateway learned about the Authority Server before it signs anything for it. */
 export type AsKeyCheck =
@@ -110,6 +109,12 @@ const RETRY_DELAYS_SECONDS = [30, 60, 120, 300];
 const NO_RETRY = new Set(['locked', 'not_set_up', 'as_url_mismatch', 'chain_unreadable', 'key_missing', 'key_mismatch']);
 /** Alarms after which this gateway does not trust the Authority Server's chain: an older token of it is dropped. */
 const DISTRUSTED = new Set(['chain_rollback', 'chain_fork']);
+/**
+ * Refusals that are certain: the Authority Server refused this computer (a 4xx to the challenge or the sign-in, this
+ * computer removed from the verified chain), or this computer's own key or chain cannot sign in. Not an outage, not a
+ * challenge that could not be checked (`as_unverified`), not an answer that does not read (`as_answer_invalid`).
+ */
+const CERTAIN_REFUSAL = new Set(['signin_refused', 'device_removed', 'key_missing', 'key_mismatch', 'chain_unreadable', 'as_url_mismatch', 'not_set_up']);
 const TOKEN_SHAPE = /^[A-Za-z0-9-]{1,128}$/;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -134,8 +139,14 @@ export class DeviceSignin {
    * `current` still holds an older token. Until then the gateway is not signed in (status), and a failure is said to
    * the MCP server. Without this a sign-in refused after an unlock (a rolled-back chain, recheck R4 F3) left the AI with
    * "cannot reach … reconnecting" and the page "signed in" for as long as the older token lasted.
+   * Cleared only by a sign-in that succeeds (it hands the MCP server a session) or a lock.
    */
   private mcpWithoutSession = false;
+  /**
+   * From an unlock until its sign-in is decided the gateway is not signed in (status), so the page waits for it. Cleared
+   * when a sign-in succeeds, and when it fails without a definite answer (an outage): the still-valid token is used again.
+   */
+  private awaitingUnlockSignIn = false;
   /** Counts locks. A sign-in that began before a lock never hands anything over after it. */
   private gen = 0;
   private readonly now: () => number;
@@ -155,7 +166,7 @@ export class DeviceSignin {
 
   /** Signed in now, and until when. No secrets. */
   status(): { signedIn: boolean; expiresAt?: number } {
-    if (!this.current || this.mcpWithoutSession || this.current.expiresAt <= this.now() || !this.d.vault.isUnlocked()) return { signedIn: false };
+    if (!this.current || this.awaitingUnlockSignIn || this.current.expiresAt <= this.now() || !this.d.vault.isUnlocked()) return { signedIn: false };
     return { signedIn: true, expiresAt: this.current.expiresAt };
   }
 
@@ -169,6 +180,7 @@ export class DeviceSignin {
     this.current = null;
     this.inflight = null;
     this.mcpWithoutSession = false;
+    this.awaitingUnlockSignIn = false;
   }
 
   /**
@@ -181,23 +193,28 @@ export class DeviceSignin {
     const start = before ? Promise.resolve().then(before).catch(() => { /* the sign-in still runs */ }) : Promise.resolve();
     const run = start.then(() => this.run()).then(async r => {
       if (gen !== this.gen) return r;
-      if (r.ok) { this.mcpWithoutSession = false; return r; }
+      if (r.ok) { this.mcpWithoutSession = false; this.awaitingUnlockSignIn = false; return r; }
       if (!this.d.vault.isUnlocked() || r.code === 'locked' || r.code === 'as_tls_mismatch') return r;
-      const passes = signInFailedReason(r) === 'reconnecting';
-      // This gateway does not trust the server's chain (an alarm, at any sign-in), or the server refused this computer at
-      // the sign-in after an unlock: no older token is used any more, here or in the MCP server. The drop is told first
+      // A definite answer: this gateway does not trust the server's chain (an alarm, at any sign-in), or, while the MCP
+      // server holds no session, a refusal that is certain (the server refused this computer, or this computer's own key
+      // or chain cannot sign in). No older token is used any more, here or in the MCP server. The drop is told first
       // (`reconnecting`), the reason after it, so the reason is what stays (and no token is left whose end overwrites it).
-      if ((DISTRUSTED.has(r.code) || (this.mcpWithoutSession && !passes)) && (this.current !== null || this.d.vault.getSpCookie())) {
+      const definite = DISTRUSTED.has(r.code) || (!r.transient && CERTAIN_REFUSAL.has(r.code));
+      if ((DISTRUSTED.has(r.code) || (this.mcpWithoutSession && definite)) && (this.current !== null || this.d.vault.getSpCookie())) {
         this.current = null;
         try { await this.d.discard?.(); } catch { /* the reason below is said anyway */ }
         if (gen !== this.gen) return r;
       }
+      // No definite answer (an outage, a challenge that could not be checked, an answer that does not read) while a
+      // still-valid token is kept: it is used again and the page goes in on it, as before the unlock. The MCP server holds
+      // no session until a retry succeeds, so it is told the gateway is reconnecting.
+      const kept = !definite && this.current !== null;
+      if (kept) this.awaitingUnlockSignIn = false;
       if (this.current === null || this.mcpWithoutSession) {
-        try { this.d.onSignInFailed?.(r); } catch { /* telling the MCP server never fails a sign-in */ }
+        const told = kept ? { ...r, transient: true } : r;
+        try { this.d.onSignInFailed?.(told); } catch { /* telling the MCP server never fails a sign-in */ }
       }
-      // A sign-in after an unlock that could not reach the server (it passes by itself): the kept, still valid token is
-      // used as before, and the page goes in on it. The retry hands the MCP server a new session.
-      if (passes && this.mcpWithoutSession && this.current !== null) this.mcpWithoutSession = false;
+      if (!kept && this.current === null) this.awaitingUnlockSignIn = false;
       return r;
     });
     this.inflight = run;
@@ -212,6 +229,7 @@ export class DeviceSignin {
    */
   signInAfterUnlock(tellMcp?: () => unknown): void {
     this.mcpWithoutSession = true;
+    this.awaitingUnlockSignIn = true;
     this.signInInBackground(tellMcp);
   }
 

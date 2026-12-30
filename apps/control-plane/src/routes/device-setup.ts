@@ -25,7 +25,6 @@ import { parseCookie, SESSION_COOKIE, checkOriginAndHost } from '../lib/page-ses
 import { pageSessionVerdict, type PageSessionDeps } from '../middleware/auth';
 import { DeviceSetup, SetupRefusal } from '../lib/device-setup';
 import type { DeviceSignin } from '../lib/device-signin';
-import { signInFailedReason } from '../lib/session-reasons';
 import type { IdentityResetAlarm } from '../lib/identity-reset-alarm';
 import type { DeviceRecovery } from '../lib/device-recovery';
 import { checkAuthFrom } from '../lib/platform-checks';
@@ -192,9 +191,9 @@ export function createDeviceSetupRouter(deps: DeviceSetupRouterDeps): Router {
     const wasIn = signin.status().signedIn;
     const r = await signin.signIn();
     res.setHeader('Cache-Control', 'no-store');
-    // The page's sign-in after an unlock (not signed in until it succeeds): the server could not be reached (it passes by
-    // itself), but a token that is still valid is kept, so the gateway is signed in on it, as before the unlock.
-    const held = !wasIn && !r.ok && signInFailedReason(r) === 'reconnecting' ? signin.status() : null;
+    // The page's sign-in after an unlock (not signed in until it is decided): no definite answer (an outage), but a token
+    // that is still valid is kept, so the gateway is signed in on it, as before the unlock.
+    const held = !wasIn && !r.ok ? signin.status() : null;
     if (held?.signedIn) { res.json({ ok: true, expiresAt: held.expiresAt }); return; }
     if (!r.ok) {
       fail(res, SIGNIN_STATUS[r.code] ?? 500, r.code, {

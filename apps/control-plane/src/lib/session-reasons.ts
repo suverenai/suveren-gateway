@@ -23,8 +23,9 @@ const TRANSIENT_SIGNIN = new Set(['as_unreachable', 'as_certificate', 'as_error'
 /** The gateway does not trust what the Authority Server showed of this person's devices (device-signin.ts alarms). */
 const DEVICE_ALARM = new Set(['chain_rollback', 'chain_fork']);
 
-export function signInFailedReason(r: { code: string }): 'reconnecting' | 'device-refused' | 'device-alarm' {
-  if (TRANSIENT_SIGNIN.has(r.code)) return 'reconnecting';
+/** `transient`: the sign-in's own word that the failure passes by itself (an outage at the challenge: `as_unverified`). */
+export function signInFailedReason(r: { code: string; transient?: boolean }): 'reconnecting' | 'device-refused' | 'device-alarm' {
+  if (r.transient === true || TRANSIENT_SIGNIN.has(r.code)) return 'reconnecting';
   return DEVICE_ALARM.has(r.code) ? 'device-alarm' : 'device-refused';
 }
 

@@ -13,6 +13,10 @@ describe('signInFailedReason', () => {
       expect(signInFailedReason({ code })).toBe('device-refused');
     }
   });
+  it('reconnecting whenever the sign-in itself says the failure passes (an outage at the key challenge: as_unverified)', () => {
+    expect(signInFailedReason({ code: 'as_unverified', transient: true })).toBe('reconnecting');
+    expect(signInFailedReason({ code: 'as_answer_invalid', transient: true })).toBe('reconnecting');
+  });
   it('device-alarm when this gateway does not trust the chain the Authority Server showed (rolled back, forked)', () => {
     for (const code of ['chain_rollback', 'chain_fork']) expect(signInFailedReason({ code })).toBe('device-alarm');
   });
