@@ -67,6 +67,7 @@ export function DurationField({ seconds, max, customText, customUnit, cutFrom, n
             inputMode="numeric"
             pattern="[0-9]*"
             autoComplete="off"
+            maxLength={6}
             className="form-input"
             aria-label="Custom duration"
             style={{ width: '5rem', padding: '0.45rem 0.6rem', fontSize: '0.85rem' }}
