@@ -17,7 +17,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { ExecutionJournal, hashToolArgs } from '../src/lib/execution-journal';
-import { checkPendingCommitmentsHandler, executeCommitted, recoverInterruptedProposals, newRecoveryMemo, RESUME_MAX_AGE_SECONDS, RESUME_TRY_EVERY_MS } from '../src/tools/commitments';
+import { checkPendingCommitmentsHandler, executeCommitted, installCommittedExecutor, recoverInterruptedProposals, newRecoveryMemo, RESUME_MAX_AGE_SECONDS, RESUME_TRY_EVERY_MS } from '../src/tools/commitments';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { SPClient, type SPProposal } from '../src/lib/sp-client';
 import type { SharedState } from '../src/lib/shared-state';
@@ -25,6 +25,7 @@ import type { IntegrationManager, DiscoveredTool } from '../src/lib/integration-
 import { testReceiptKeypair, makeSignedReceipt } from './helpers/real-receipt';
 import { ApprovedArgsStore } from '../src/lib/approved-args-store';
 import { AS_VERSIONS_UNCONFIRMED } from '../src/lib/shared-state';
+import { CommittedExecutor } from '../src/lib/committed-executor';
 import { randomBytes } from 'node:crypto';
 
 /** The vault key both processes (before and after the restart) unlock with. */
@@ -560,6 +561,42 @@ describe('text round addendum 2 (approved 2026-12-30): what the AI is told about
       expect(errors.mock.calls.some(c => String(c[0]).includes(dir))).toBe(true);
     } finally {
       errors.mockRestore();
+    }
+  });
+
+  it('re-review L-e: no kept copy and the connector is not running yet: nothing ran, never "will run as soon as its connector is running"', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    rmSync(join(dir, 'approved-args.enc.json'));
+    const gw = restartedGateway(as, dir);
+    const down = { getAllTools: () => [], callTool: gw.callTool } as unknown as IntegrationManager;
+    const r = await checkPendingCommitmentsHandler(gw.state, down)({ proposal_id: PROPOSAL.id });
+    expect(textOf(r)).toBe(E5_STOPPED);
+    expect(as.ticketRequests).toBe(1);
+  }, 60_000);
+
+  it('re-review L-a: with the installed executor running it, a check waits for its result, never "the gateway stopped"', async () => {
+    const gw = restartedGateway(as, dir);
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    let started = false;
+    // The installed executor runs it (the production wiring); executeCommitted itself is not involved.
+    const executor = new CommittedExecutor<SPProposal>(async () => { started = true; await gate; return { text: 'the real result' }; });
+    installCommittedExecutor(executor);
+    try {
+      void executor.execute({ ...PROPOSAL });
+      for (let i = 0; i < 200 && !started; i++) await new Promise(r => setTimeout(r, 5));
+      // what the server and the journal say while it runs: executed, and only "started"
+      as.proposals.set(PROPOSAL.id, { ...PROPOSAL, status: 'executed' });
+      const j = gw.state.executionJournal;
+      j.requested({ requestKey: PROPOSAL.id, proposalId: PROPOSAL.id, tool: PROPOSAL.tool, argsHash: hashToolArgs(PROPOSAL.toolArgs) });
+      j.begin({ ticketId: 'ticket-1', requestKey: PROPOSAL.id, proposalId: PROPOSAL.id, tool: PROPOSAL.tool, argsHash: hashToolArgs(PROPOSAL.toolArgs) });
+      const asked = checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+      setTimeout(release, 300);
+      expect(textOf(await asked)).toBe('the real result');
+    } finally {
+      release();
+      installCommittedExecutor(null as unknown as CommittedExecutor<SPProposal>);
     }
   });
 });

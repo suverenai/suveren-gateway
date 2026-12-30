@@ -327,15 +327,6 @@ async function executeCommittedOnce(
     }
     // Too long ago to run now without the person: an action approved long before should not happen silently later.
     if (!resumable(state, proposal.id)) return { text: stoppedBeforeRunningText(proposal.id), isError: true };
-    // The connector is not running yet (right after a restart): asking for the ticket now would spend it on a call that
-    // cannot reach the connector. Nothing is asked and nothing is written; the next tick or check tries again.
-    if (!discovered) {
-      return {
-        // Approved 2026-12-29 (text round item 29.2 B).
-        text: `Proposal ${proposal.id} was approved and will run as soon as its connector is running. Do not call the tool again.`,
-        isError: true,
-      };
-    }
     // Not known yet (no vault key here yet, or its file could not be opened): wait, never close the row on that.
     if (state.approvedArgs && !state.approvedArgs.ready()) {
       return {
@@ -350,6 +341,16 @@ async function executeCommittedOnce(
       // nothing tries again and every later check and the Tickets page say nothing ran.
       state.executionJournal?.closeNotRun?.(proposal.id, STOPPED_BEFORE_RUN);
       return { text: stoppedBeforeRunningText(proposal.id), isError: true };
+    }
+    // (After the copy checks: an action with no copy never runs, so it is never told it will — re-review of #425, L-e.)
+    // The connector is not running yet (right after a restart): asking for the ticket now would spend it on a call that
+    // cannot reach the connector. Nothing is asked and nothing is written; the next tick or check tries again.
+    if (!discovered) {
+      return {
+        // Approved 2026-12-29 (text round item 29.2 B).
+        text: `Proposal ${proposal.id} was approved and will run as soon as its connector is running. Do not call the tool again.`,
+        isError: true,
+      };
     }
   }
   // `actionType` — from the manifest's staticExecution, captured at
