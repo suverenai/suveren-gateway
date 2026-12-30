@@ -222,6 +222,18 @@ describe('review repro', () => {
     }, 60_000);
   }
 
+  it('a coded refusal that leaves the proposal committed (MANDATE_REVOKED) keeps its "Nothing ran" text and the row; a coded 401 does not get it', async () => {
+    const gw = restartedGateway(as, dir);
+    as.failNext = 403; as.failBody = { errors: [{ code: 'MANDATE_REVOKED', message: 'This mandate has been revoked.' }] };
+    const r = await executeCommitted(as.proposals.get(PROPOSAL.id)!, gw.state, gw.im);
+    expect(r.text).toMatch(/refused its ticket — This mandate has been revoked\. Nothing ran\./);
+    expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)?.state).toBe('requested');
+    as.failNext = 401; as.failBody = { errors: [{ code: 'SESSION_EXPIRED', message: 'Session expired' }] };
+    const r2 = await executeCommitted(as.proposals.get(PROPOSAL.id)!, gw.state, gw.im);
+    expect(r2.text).not.toMatch(/higher limit/);
+    expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)?.state).toBe('requested');
+  }, 60_000);
+
   it('the sweep spends no try while the store has no key; once the key arrives it runs once', async () => {
     const crash = await runAndCrash(as, dir); expect(crash.killed).toBe(true);
     const gw = restartedGateway(as, dir);

@@ -575,7 +575,8 @@ export async function executeCommitted(
         if (!closedByServer) {
           // A coded refusal of this request (MANDATE_REVOKED, ...): the server's own reason and the one step; nothing is
           // closed, so the request runs if the cause goes away. No code, or a server error: it could not answer.
-          if (code && err.statusCode >= 400 && err.statusCode < 500) {
+          // (Not a sign-in, version or rate answer: 401, 408, 426, 429 are about this gateway, not the values.)
+          if (code && err.statusCode >= 400 && err.statusCode < 500 && ![401, 408, 426, 429].includes(err.statusCode)) {
             return {
               text: `Proposal ${proposal.id}: the Authority Server refused its ticket — ${err.message} Nothing ran. ` +
                 `Do not retry the same values; ask the person (e.g. for a higher limit).`,
