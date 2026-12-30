@@ -156,6 +156,12 @@ export class ExecutorLock {
   }
 }
 
+/** True only when no process with this id runs (ESRCH). Another user's process (EPERM) counts as running; no id counts as running. */
+export function processGone(pid: number | undefined): boolean {
+  if (!pid || !Number.isInteger(pid) || pid <= 0) return false;
+  return !isAlive(pid);
+}
+
 function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);

@@ -311,10 +311,6 @@ export function createProposalStatusRouter(
 }
 
 /**
- * True when no process with this id runs (ESRCH). Another user's process (EPERM) counts as running. A reused id can
- * make a gone process look alive; then the row reads as started, as before.
- */
-/**
  * Did the run of this `intent` row end without anyone left to finish it? The process that started it is gone, or the
  * gateway's executor started after the run did (executor.lock, rewritten at every start: committed-executor.ts). The
  * second catches what a pid alone misses: Docker gives the same pids at every start, and a reboot reuses them (review
@@ -330,6 +326,7 @@ export function runOrphaned(dataDir: string, entry: { pid?: number; startedAt: n
   }
 }
 
+/** True when no process with this id runs (ESRCH). Another user's process (EPERM) counts as running; no id counts as running. */
 export function processGone(pid: number | undefined): boolean {
   if (!pid || !Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return false; } catch (err) { return (err as NodeJS.ErrnoException).code === 'ESRCH'; }

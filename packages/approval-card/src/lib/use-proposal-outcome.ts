@@ -43,9 +43,10 @@ export function useProposalOutcome(
 }
 
 /**
- * "Executed" is not claimed while the journal is being read the first time, nor against a failed outcome. A started run (`intent`)
- * keeps the server's word: its end sends no event of its own when it succeeds, so hiding the badge then would leave a run that worked
- * without one; when it fails, `execution-failed` makes the card read again.
+ * "Executed" is not claimed while the journal is being read the first time, nor against a failed outcome, nor for a started run whose
+ * process is gone (`unknown`: how it ended will never be written). A started run that may still be running (`intent` without
+ * `unknown`) keeps the server's word: its end sends no event of its own when it succeeds, so hiding the badge then would leave a run
+ * that worked without one; when it fails, `execution-failed` makes the card read again.
  */
 export function executedNotYetTrue(o: ProposalOutcomeRead): boolean {
   return o.state === 'loading' || (o.state === 'read' && (o.outcome.state === 'failed' || outcomeUnknown(o)));
@@ -69,4 +70,4 @@ export function ranNothing(o: ProposalOutcomeRead): boolean {
 export const NOT_RUN_MARK = ' \u2014 not run'; // approved 2026-12-28
 
 /** The mark after the headline of a ticket whose run started and never reported how it ended (re-check R2 F2). */
-export const OUTCOME_UNKNOWN_MARK = ' \u2014 outcome unknown'; // DRAFT (addendum 2, A9)
+export const OUTCOME_UNKNOWN_MARK = ' \u2014 outcome unknown'; // approved 2026-12-30 (addendum 2, E8 A)

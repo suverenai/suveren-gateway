@@ -200,8 +200,8 @@ export function outcomeBoxView(outcome: OutcomeResponse, systemName: string): Ou
   if (outcome.state === 'intent' && outcome.unknown) {
     // started, then the gateway stopped before it wrote how it ended (re-check R2 F2)
     return {
-      heading: 'Outcome unknown', // DRAFT (text-round addendum 2, A8)
-      note: `Your gateway started this and then stopped, so it does not know whether it was done. Check in ${systemName} before you ask the AI again.`, // DRAFT (addendum 2, A8)
+      heading: 'Outcome unknown', // approved 2026-12-30 (text-round addendum 2, E7 A)
+      note: `Your gateway started this and then stopped, so it does not know whether it was done. Check in ${systemName} before you ask the AI again.`, // approved 2026-12-30 (addendum 2, E7 A)
     };
   }
   if (outcome.state !== 'failed') return null;
@@ -218,7 +218,7 @@ export function outcomeBoxView(outcome: OutcomeResponse, systemName: string): Ou
     // the gateway stopped between the ticket and the run, and did not run it afterwards (re-check R2 F2)
     return {
       heading: 'Not run', // approved 2026-12-23
-      note: 'Approved, but your gateway stopped before it ran this. Nothing was done. Ask the AI to request it again.', // DRAFT (addendum 2, A7)
+      note: 'Approved, but your gateway stopped before it ran this. Nothing was done. Ask the AI to request it again.', // approved 2026-12-30 (addendum 2, E6 A)
     };
   }
 

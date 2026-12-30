@@ -24,6 +24,7 @@ import type { SharedState } from '../src/lib/shared-state';
 import type { IntegrationManager, DiscoveredTool } from '../src/lib/integration-manager';
 import { testReceiptKeypair, makeSignedReceipt } from './helpers/real-receipt';
 import { ApprovedArgsStore } from '../src/lib/approved-args-store';
+import { CommittedExecutor } from '../src/lib/committed-executor';
 import { randomBytes } from 'node:crypto';
 
 /** The vault key both processes (before and after the restart) unlock with. */
@@ -68,6 +69,12 @@ class ReviewAs {
   deleteContentOnTicket = false;
   /** Called after the proposal is marked executed and before the answer is sent; may kill the caller. */
   beforeAnswer: (() => Promise<void>) | null = null;
+  /** The next ticket request loses a race (AS ticket route, `executeProposalAtomic` → `actualStatus: 'executed'`): 409
+   *  PROPOSAL_ALREADY_EXECUTED, and nothing changes here (the other request got the ticket). */
+  loseNextRace = false;
+  /** While set, a replay of the original ticket waits for it; `onReplay` is called when such a request arrives. */
+  holdReplay: Promise<void> | null = null;
+  onReplay: (() => void) | null = null;
   url = '';
   private server!: Server;
 
@@ -98,9 +105,17 @@ class ReviewAs {
         a.action === body.action && a.actionType === body.actionType &&
         JSON.stringify(a.executionContext) === JSON.stringify(body.executionContext) &&
         a.proposalContentHash === body.proposalContentHash && a.contentHash === body.contentHash;
+      if (this.loseNextRace) {
+        this.loseNextRace = false;
+        return json(409, { approved: false, errors: [{ code: 'PROPOSAL_ALREADY_EXECUTED', message: 'This proposal has already been executed', field: 'proposalId' }] });
+      }
       if (p.status === 'executed') {
         const o = this.original.get(id);
-        if (o && same(o.request)) return json(200, { approved: true, ticket: o.ticket, idempotent: true });
+        if (o && same(o.request)) {
+          this.onReplay?.();
+          if (this.holdReplay) await this.holdReplay;
+          return json(200, { approved: true, ticket: o.ticket, idempotent: true });
+        }
         return json(409, { approved: false, errors: [{ code: 'PROPOSAL_ALREADY_EXECUTED', message: 'This proposal has already been executed', field: 'proposalId' }] });
       }
       if (p.status !== 'committed') return json(403, { approved: false, errors: [{ code: 'PROPOSAL_NOT_APPROVED', message: `Proposal is in state ${p.status}` }] });
@@ -340,6 +355,82 @@ describe('the crash window: the gateway dies after the ticket was issued and bef
     expect(textOf(r)).not.toMatch(/already been executed|EXECUTED/);
     // final: closed as not run
     expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)).toMatchObject({ state: 'failed', outcome: 'not_run' });
+  }, 60_000);
+});
+
+describe('review of #410, the lows: a row is closed as not run only when nothing else can still run it', () => {
+  let dir: string;
+  let as: ReviewAs;
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'hap-crash-window-'));
+    as = await new ReviewAs().listen();
+    as.proposals.set(PROPOSAL.id, { ...PROPOSAL });
+  });
+  afterEach(async () => { await as.close(); rmSync(dir, { recursive: true, force: true }); });
+
+  it('low 1: two processes ask at once; the one that loses (PROPOSAL_ALREADY_EXECUTED on a row it just wrote) leaves the row, so the other one runs it', async () => {
+    const loser = restartedGateway(as, dir);
+    as.loseNextRace = true;
+    const lost = await executeCommitted(as.proposals.get(PROPOSAL.id)!, loser.state, loser.im);
+    expect(lost.isError).toBe(true);
+    expect(loser.callTool).not.toHaveBeenCalled();
+    expect(new ExecutionJournal(dir).findByProposal(PROPOSAL.id)?.state).toBe('requested'); // not closed
+    // the other process (its ticket answer arrives now): it runs the approved action once
+    const winner = restartedGateway(as, dir);
+    const won = await executeCommitted(as.proposals.get(PROPOSAL.id)!, winner.state, winner.im);
+    expect(winner.callTool, JSON.stringify(won)).toHaveBeenCalledTimes(1);
+    expect(new ExecutionJournal(dir).findByProposal(PROPOSAL.id)?.state).toBe('done');
+  }, 60_000);
+
+  it('low 1: an earlier row whose writer still runs (another process) is left open on PROPOSAL_ALREADY_EXECUTED; one whose writer is gone is closed (the case above)', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    as.original.get(PROPOSAL.id)!.request.action = 'something-else'; // no replay: PROPOSAL_ALREADY_EXECUTED
+    const file = join(dir, 'execution-journal.json');
+    const j = JSON.parse(readFileSync(file, 'utf8'));
+    j.entries[0].pid = process.ppid; // a running process that is not this one
+    writeFileSync(file, JSON.stringify(j));
+    const gw = restartedGateway(as, dir);
+    const r = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+    expect(gw.callTool).not.toHaveBeenCalled();
+    expect(textOf(r)).toMatch(/nothing ran/);
+    expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)?.state).toBe('requested');
+  }, 60_000);
+
+  it('low 1: the same race after a stop whose first ticket request never arrived (an old row, its process gone, the proposal still committed): the row stays for the winner', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    as.proposals.get(PROPOSAL.id)!.status = 'committed'; // the first request never arrived
+    as.original.delete(PROPOSAL.id);
+    const loser = restartedGateway(as, dir);
+    as.loseNextRace = true;
+    await executeCommitted(as.proposals.get(PROPOSAL.id)!, loser.state, loser.im);
+    expect(new ExecutionJournal(dir).findByProposal(PROPOSAL.id)?.state).toBe('requested');
+    const winner = restartedGateway(as, dir);
+    const won = await executeCommitted(as.proposals.get(PROPOSAL.id)!, winner.state, winner.im);
+    expect(winner.callTool, JSON.stringify(won)).toHaveBeenCalledTimes(1);
+  }, 60_000);
+
+  it('low 3: a resume in flight when its row turns 24 h old runs to the end; the sweep does not close the row under it', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    const gw = restartedGateway(as, dir);
+    const executor = new CommittedExecutor<SPProposal>((p) => executeCommitted(p, gw.state, gw.im));
+    let release!: () => void;
+    as.holdReplay = new Promise<void>((r) => { release = r; });
+    const arrived = new Promise<void>((r) => { as.onReplay = r; });
+    const resume = executor.execute(as.proposals.get(PROPOSAL.id)!);
+    await arrived; // the resume has asked for its ticket again
+    const file = join(dir, 'execution-journal.json');
+    const j = JSON.parse(readFileSync(file, 'utf8'));
+    j.entries[0].startedAt -= RESUME_MAX_AGE_SECONDS + 60; // the row turns too old meanwhile
+    writeFileSync(file, JSON.stringify(j));
+    const sweep = recoverInterruptedProposals(gw.state, (p) => executor.execute(p), newRecoveryMemo(), () => {});
+    await Promise.race([sweep, new Promise((r) => setTimeout(r, 500))]);
+    release();
+    const [r] = await Promise.all([resume, sweep]);
+    expect(gw.callTool, JSON.stringify(r)).toHaveBeenCalledTimes(1);
+    expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)?.state).toBe('done');
   }, 60_000);
 });
 
