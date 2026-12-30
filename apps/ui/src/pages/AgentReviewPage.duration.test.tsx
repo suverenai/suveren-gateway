@@ -91,6 +91,17 @@ describe('give page: duration never cut silently', () => {
     expect(signMandate).not.toHaveBeenCalled();
   });
 
+  it('the custom field is not a number field: the arrow keys and the scroll wheel never step what is signed', async () => {
+    // Owner walkthrough 2026-12-30: in a type="number" field the down arrow, pressed to scroll, turned 400 days into 372.
+    open();
+    const input = await screen.findByPlaceholderText('Custom') as HTMLInputElement;
+    expect(input.type).toBe('text');
+    expect(input.inputMode).toBe('numeric');
+    await typeCustom('12x', 'days');
+    expect(screen.queryByTestId('give-end')).toBeNull();
+    expect(signButton().disabled).toBe(true);
+  });
+
   it('signs exactly the duration it shows', async () => {
     open();
     await typeCustom('20', 'days');

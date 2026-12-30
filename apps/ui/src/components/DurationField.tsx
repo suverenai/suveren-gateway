@@ -59,9 +59,14 @@ export function DurationField({ seconds, max, customText, customUnit, cutFrom, n
           </button>
         ))}
         <div style={{ display: 'flex', gap: '0.375rem', alignItems: 'center' }}>
+          {/* A text field for digits, never type="number": a number field steps a day per arrow key (and, in some browsers,
+              per scroll), so keys pressed to scroll the page changed what is signed (owner walkthrough 2026-12-30: 400 typed
+              became 372, a Setup "for 1 year" was signed for 294 days). What is typed is what counts (customSeconds). */}
           <input
-            type="number"
-            min={1}
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            autoComplete="off"
             className="form-input"
             aria-label="Custom duration"
             style={{ width: '5rem', padding: '0.45rem 0.6rem', fontSize: '0.85rem' }}
