@@ -361,6 +361,23 @@ jobs:
             node scripts/loopback-squat-smoke.mjs
           fi
 
+      # Re-check R1 F3: another program on the MCP port at start. server.js keeps the page open, says why, and starts
+      # the MCP server by itself once the port is free (before: a silent restart loop of both halves).
+      - name: Another program on the MCP port is named, not a restart loop
+        shell: bash
+        env:
+          SUVEREN_CP_PORT: 3574
+          SUVEREN_MCP_PORT: 3575
+          SMOKE_HEALTH_OUT: ${{ runner.temp }}/mcp-port-held-health.json
+        run: node scripts/mcp-port-held-smoke.mjs
+
+      # Review M3: the banner, rendered from the real /health answer the step above wrote (text round addendum 2, R1a B).
+      - name: The page's banner from that real answer
+        shell: bash
+        env:
+          MCP_PORT_HELD_HEALTH_FILE: ${{ runner.temp }}/mcp-port-held-health.json
+        run: pnpm --filter @suveren/ui exec vitest run src/components/McpPortHeldBanner.test.tsx
+
       # Re-check R1 F2: the login-service path (`node server.js`), then kill -9 of the supervisor alone. Both halves
       # must stop within 20 s; before the fix they kept serving with no parent.
       - name: No half outlives a killed supervisor

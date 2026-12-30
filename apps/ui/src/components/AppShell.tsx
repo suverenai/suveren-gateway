@@ -12,6 +12,7 @@ import { ApprovalQueueProvider } from '../contexts/ApprovalQueueContext';
 import { ApprovalPanelHost } from './ApprovalPanelHost';
 import { ConnectionNotice } from './ConnectionNotice';
 import { AsVersionsBanner } from './AsVersionsBanner';
+import { McpPortHeldBanner } from './McpPortHeldBanner';
 
 import { IdentityResetBanner } from './device/IdentityResetBanner';
 import { FlowWaitingBanner } from './device/FlowWaitingBanner';
@@ -32,6 +33,7 @@ export function AppShell() {
         <div className="main-content">
           <div className="page-inner">
             <AsVersionsBanner />
+            <McpPortHeldBanner />
             <IdentityResetBanner />
             <FlowWaitingBanner />
             <DockBadgePrompt />

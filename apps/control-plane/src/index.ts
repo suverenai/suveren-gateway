@@ -131,7 +131,8 @@ import { firstStartFragment, touchUnlockFragment, NOTIFY_OPENER_TTL_MS } from '.
 import { handoffUrl } from '../../../bundle/lib/handoff.mjs';
 import { loadInternalSecret, internalSecret as internalSecretValue } from './lib/internal-secret';
 import { watchSupervisor } from './lib/supervisor-watch';
-import { mountInternalAuth } from './lib/internal-auth';
+import { InternalPeerUnproven, mountInternalAuth } from './lib/internal-auth';
+import { inferPortHeld, listenForPortState, mcpPortHealth, mcpPortHeldBy } from './lib/mcp-port-state';
 import { formatPinFingerprint, buildPinnedHttpsAgent, isPinCheckError, type AsFetchPinning } from './lib/as-tls-pin';
 import { asAuthHeaders } from './lib/as-credential';
 import { checkDataDir } from '../../../bundle/lib/data-format.mjs';
@@ -270,6 +271,7 @@ const shownSnapshotStore = new ShownSnapshotStore(DATA_DIR);
 
 loadInternalSecret(); // from the supervisor's pipe (bundle/server.js); an explicit env value still counts where an operator sets one
 watchSupervisor('[Control Plane]'); // stop when bundle/server.js is gone (lib/supervisor-watch.ts)
+listenForPortState(); // the supervisor says when another program holds the MCP port (lib/mcp-port-state.ts)
 const internalSecret = internalSecretValue() || randomBytes(32).toString('hex');
 setInternalSecret(internalSecret);
 
@@ -1549,6 +1551,9 @@ app.get('/health', async (req: Request, res: Response) => {
     // Where AI assistants connect (the UI's setup snippet) — see
     // lib/mcp-public-port.ts for why the UI must not guess it.
     mcpPort: mcpPublicPort(process.env, MCP_BASE),
+    // Another program holds the MCP port (lib/mcp-port-state.ts): only the state and the port number, so the sign-in
+    // screen can say why signing in cannot finish. Absent otherwise. Additive.
+    ...mcpPortHealth(),
     session: buildSessionHealth(vault),
     // Is the session with the Authority Server established (a credential is held), not only the vault open. Additive.
     asSession: asSessionEstablished(vault),
@@ -1653,6 +1658,11 @@ holdOtherLoopback(app, port, bindHost).then((held) => app.listen(port, mainListe
         lastErr = err;
         await new Promise(r => setTimeout(r, delay));
       }
+    }
+    if (lastErr instanceof InternalPeerUnproven) inferPortHeld(Number(new URL(MCP_BASE).port) || null);
+    if (mcpPortHeldBy() !== null) {
+      console.error(`[Control Plane] ⚠ Another program uses port ${mcpPortHeldBy()}: it is not this gateway's MCP server, so the AI connection is not running and nothing is sent there. Find and stop that program, or choose another port (suveren-gateway config set mcp-port <number>).`);
+      return;
     }
     console.error(`[Control Plane] ⚠ Could not reach MCP server at ${MCP_BASE} for manifests within 60 s — wrong SUVEREN_MCP_INTERNAL_URL? (dev=:3431, npm=:3430). ${lastErr instanceof Error ? lastErr.message : lastErr}`);
   })();

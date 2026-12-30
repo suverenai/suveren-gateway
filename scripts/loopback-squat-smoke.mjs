@@ -138,6 +138,8 @@ async function main() {
   }
 
   // 3: the login-service path has no CLI check: each server itself must refuse (page port: control plane; MCP port: MCP server).
+  // The page port taken: server.js exits. The MCP port taken (re-check R1 F3): the MCP server does not start there, and
+  // server.js keeps the page open to say so and tries again later, instead of a silent restart loop.
   for (const port of [CP, MCP]) {
     const dir = freshDir();
     const sq = await squat(port);
@@ -150,10 +152,21 @@ async function main() {
     proc.stderr.on('data', (d) => { out += d; });
     const exited = await Promise.race([
       new Promise((r) => proc.once('exit', (c) => r({ code: c }))),
-      sleep(60_000).then(() => null),
+      sleep(port === MCP ? 25_000 : 60_000).then(() => null),
     ]);
     try {
-      if (!exited) {
+      if (port === MCP) {
+        const mcpUp = await health('127.0.0.1', MCP);
+        const page = await health('127.0.0.1', CP);
+        if (exited) fail(`server.js exited (${exited.code}) beside a program on [::1]:${port}; it should keep the page open and say why:\n${out.slice(-1500)}`);
+        else if (mcpUp) fail(`the MCP server serves 127.0.0.1:${MCP} beside a program on [::1]:${MCP}`);
+        else if (!page) fail('the page is not open while the MCP port is taken');
+        else if (!/Port \d+ is already in use on \[::1\]/.test(out) || !/is used by another program/.test(out)) fail(`server.js did not say why:\n${out.slice(-1500)}`);
+        // Review M2: nothing answers on 127.0.0.1, yet the page is told the real reason (by the supervisor), with the port.
+        else if (JSON.stringify(page.mcpPortHeld) !== JSON.stringify({ state: 'other_program', port: MCP })) fail(`/health does not say another program holds port ${MCP}: ${JSON.stringify(page.mcpPortHeld)}`);
+        else if (/wrong SUVEREN_MCP_INTERNAL_URL/.test(out)) fail(`the control plane guessed the wrong reason:\n${out.slice(-1500)}`);
+        else console.log(`  login-service path, [::1]:${port} taken: no MCP server there, the page stays open, /health names the port, and the log says why`);
+      } else if (!exited) {
         const h = await health('127.0.0.1', CP);
         fail(`server.js kept running beside a program on [::1]:${port}${h ? ' and serves the page on 127.0.0.1' : ''}`);
       } else if (exited.code === 0) {

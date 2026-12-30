@@ -1575,7 +1575,10 @@ class SPClient {
 
   async getMcpHealth(): Promise<McpHealthResponse> {
     const res = await this.fetch('/mcp/health');
-    if (!res.ok) throw new Error(`MCP server unreachable: ${res.status}`);
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { code?: unknown; port?: unknown };
+      throw Object.assign(new Error(`MCP server unreachable: ${res.status}`), { code: body.code, port: body.port });
+    }
     return res.json();
   }
 
