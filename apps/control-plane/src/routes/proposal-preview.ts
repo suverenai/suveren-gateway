@@ -45,6 +45,14 @@ interface ProposalForPreview {
   content?: ProposalContentWire;
 }
 
+export const NOT_THIS_COMPUTER = 'not_this_computer' as const;
+
+/** The request-context read with the proposal id the MCP server decides on (R3-1). */
+function withProposal(r: { tool: string; toolArgs: Record<string, unknown> }, proposalId: string): { tool: string; toolArgs: Record<string, unknown> } {
+  const asked = { tool: r.tool, toolArgs: r.toolArgs, proposalId };
+  return asked;
+}
+
 /** Shared by both routes below — fetch the proposal from the AS with this
  *  gateway's own session, then resolve its (possibly PE1-sealed) toolArgs.
  *  On any failure, writes the response itself and returns undefined — the
@@ -138,6 +146,7 @@ export function createProposalStatusRouter(
     const proposalId = req.params.id;
     const resolved = await resolveProposalToolArgsForRoute(spUrl, vault, dataDir, lockAsTlsMismatch, proposalId, res);
     if (!resolved) return;
+    // R3-1: the MCP server reads only for a request it filed itself (proposalId is how it knows).
 
     try {
       const result = await getToolPreview({ proposalId, tool: resolved.tool, toolArgs: resolved.toolArgs });
@@ -171,7 +180,9 @@ export function createProposalStatusRouter(
       return;
     }
     try {
-      const result = await getAttachmentPreview(ref);
+      // R3-1: the proposal travels with the reference, so the MCP server reads the file only for a request it filed itself.
+      const asked = { ...ref, proposalId, tool: resolved.tool, toolArgs: resolved.toolArgs };
+      const result = await getAttachmentPreview(asked);
       res.json(result);
     } catch (err) {
       res.status(502).json({ status: 'error', message: `MCP server unavailable: ${err instanceof Error ? err.message : String(err)}` });
@@ -185,7 +196,7 @@ export function createProposalStatusRouter(
     if (!resolved) return;
 
     try {
-      const result: RequestContextResult = await getToolRequestContext({ tool: resolved.tool, toolArgs: resolved.toolArgs });
+      const result: RequestContextResult = await getToolRequestContext(withProposal(resolved, proposalId));
       res.json(result);
     } catch (err) {
       res.status(502).json({ error: `MCP server unavailable: ${err instanceof Error ? err.message : String(err)}` });
