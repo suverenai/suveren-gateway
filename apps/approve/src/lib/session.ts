@@ -92,7 +92,12 @@ export class DeviceSession {
   /** The sign-in's first steps fetched ahead ({@link DeviceSession.prepare}): used once, within {@link PREPARED_FOR} seconds. */
   private prepared: { keyId: string; at: number; result: Promise<Prepared> } | null = null;
 
-  constructor(private readonly d: SessionDeps) {}
+  private readonly lostListeners = new Set<() => void>();
+
+  constructor(private readonly d: SessionDeps) {
+    // Any call, a background read included, that the server refused as an ended session ends it here too (owner decision B3).
+    d.api.onSessionRefused((token) => { if (this.cur?.token === token) this.lost(); });
+  }
 
   current(): OpenSession | null { return this.cur; }
 
@@ -110,8 +115,18 @@ export class DeviceSession {
   /** A request the person made counts as use. Polling and background reads never call this. */
   noteUse(): void { this.lastUse = this.d.now(); }
 
-  /** The server said the session is over (401, SESSION_EXPIRED): forget it. */
-  lost(): void { this.drop(); }
+  /** The server said the session is over (401, SESSION_EXPIRED): forget it, and tell the screens ({@link onLost}). */
+  lost(): void {
+    const had = this.cur !== null;
+    this.drop();
+    if (had) for (const fn of [...this.lostListeners]) fn();
+  }
+
+  /** Called when the server ends the open session: the app then shows its open screen at once. Returns the unsubscribe. */
+  onLost(fn: () => void): () => void {
+    this.lostListeners.add(fn);
+    return () => { this.lostListeners.delete(fn); };
+  }
 
   /** The app went to the background (`visibilitychange`). */
   noteBackground(): void { this.hiddenAt = this.d.now(); }

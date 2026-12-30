@@ -296,6 +296,10 @@ export function Home({ rt, tab, rotate, setTab, persistent, updated, onEnded, on
   // meanwhile and the computer has not yet received the grant, the request can show as open again. A give the server still lists and refuses
   // because the grant is stored marks it again (mandate-give.ts `alreadyGiven`), but the real server stops listing a granted give.
   const [givenHere, setGivenHere] = useState<Map<string, number>>(() => new Map());
+  // The server ended the session on any call, a read of any tab included (owner decision B3): the open screen at once, on every tab.
+  const onEndedRef = useRef(onEnded);
+  onEndedRef.current = onEnded;
+  useEffect(() => rt.session.onLost(() => onEndedRef.current()), [rt]);
   return (
     <div className="ap-shell">
       <div {...(locked ? { inert: '', 'aria-disabled': true } : {})} data-testid="app-nav">
