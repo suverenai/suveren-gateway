@@ -17,6 +17,7 @@
 export const TOUCH_NOT_STARTED_CODES: ReadonlySet<string> = new Set([
   'helper_failed',          // it did not start or answer its first call
   'helper_missing',         // the program could not be started
+  'no_helper',              // the vault has no helper to ask (lib/platform-checks.ts presenceFailure passes the vault's code on)
   'caller_refused',         // the helper refused this gateway process (the 0.59 release blocker)
   'helper_not_installed',   // this install carries no helper
   'helper_modified',        // a file of the helper is not the one this gateway was built with

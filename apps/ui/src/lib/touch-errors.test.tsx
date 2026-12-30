@@ -74,7 +74,7 @@ describe('a touch that never started, as each route answers it', () => {
   });
 
   it('a give: check_failed with the helper code as reason', () => {
-    for (const reason of ['caller_refused', 'helper_failed', 'helper_modified', 'helper_not_installed', 'no_secure_hardware']) {
+    for (const reason of ['caller_refused', 'helper_failed', 'helper_modified', 'helper_not_installed', 'no_secure_hardware', 'no_helper']) {
       expect(giveRefusalText({ code: 'check_failed', reason }), reason).toBe(S13.giveErrTouchNotStarted);
     }
     expect(giveRefusalText({ code: 'check_failed', reason: 'internal' })).toBe(S13.giveErrTouch);
@@ -128,14 +128,36 @@ describe('unlock: never silent, and never "not offered in this browser" after a 
     expect(u.get().touchAvailable).toBe(true);
     await u.withTouch();
     expect(JSON.parse(String(calls.filter(c => c.path === '/auth/unlock/platform')[0]?.init?.body))).toEqual({ opener: 'o'.repeat(32) });
-    expect(u.get()).toMatchObject({ error: T.touchNotStarted, touchAvailable: true });
-    await u.withTouch();
-    // No touch can work in this browser now: the button goes, the words stay (above the password field), no "not offered" claim.
+    // No touch can work in this browser now (the opener is used up): the button goes at once, the words stay above the password field,
+    // and there is no "not offered" claim.
     expect(u.get()).toMatchObject({ error: T.touchNotStarted, touchAvailable: false });
     expect(u.get().touchNotHere).toBeUndefined();
     const html = renderToStaticMarkup(<UnlockScreen state={u.get()} onPassword={() => undefined} onTouch={() => undefined} onRetry={() => undefined} />);
     expect(html).not.toContain('not offered in this browser');
     expect(at(html, T.touchNotStarted)).toBeLessThan(at(html, 'id="unlock-password"'));
+  });
+
+  it('a known browser whose touch did not start: a second press is told the same, and its button stays', async () => {
+    const { client } = unlockWith([refuse(409, 'helper_unavailable', { reason: 'caller_refused' }), refuse(403, 'touch_not_here')]);
+    const u = new UnlockDriver(deps(client));
+    await u.init();
+    await u.withTouch();
+    expect(u.get()).toMatchObject({ error: T.touchNotStarted, touchAvailable: true });
+    await u.withTouch();
+    expect(u.get()).toMatchObject({ error: T.touchNotStarted, touchAvailable: false });
+    expect(u.get().touchNotHere).toBeUndefined();
+  });
+
+  it('a press with an opener that was cancelled or not recognised: the button goes, and the words never invite another touch', async () => {
+    for (const code of ['cancelled', 'not_recognised', 'interaction_required']) {
+      readClaimFromAddress({ hash: '#open=' + 'c'.repeat(32), pathname: '/', search: '' }, { replaceState: () => undefined, state: null });
+      const u = new UnlockDriver(deps(unlockWith(refuse(409, code), { unlockEnabled: true, touchHere: false }).client));
+      await u.init();
+      await u.withTouch();
+      expect(u.get(), code).toMatchObject({ error: T.touchCannot, touchAvailable: false });
+      expect(u.get().touchNotHere, code).toBeUndefined();
+      takeOpener();
+    }
   });
 
   it('a browser that never signed in here is still told so (no failed touch before)', async () => {

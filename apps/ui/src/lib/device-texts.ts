@@ -551,7 +551,8 @@ export function textForCode(code: string | undefined, ctx: TextContext = {}): st
     // Recovery, decisions, Touch ID settings
     default:
       if (code && Object.prototype.hasOwnProperty.call(DRAFT_CODES, code)) return DRAFT_CODES[code];
-      // No text: no button, no message (item "no_biometry, helper_unavailable", "already_unlocked"; and "touch_not_here")
+      // No text of its own: "no_biometry", "already_unlocked" and "touch_not_here" are silent (isSilentCode); a touch that did not start
+      // (helper_unavailable) has its words where its button is (touchStartRefusal, owner 2026-12-30), the generic line elsewhere.
       return T.generic;
   }
 }

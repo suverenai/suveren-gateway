@@ -98,9 +98,10 @@ export class UnlockDriver extends Driver<UnlockState> {
     this.set({ ...this.state, touchBusy: true, error: undefined });
     // The opener only where the browser is not known (it is used up by the gateway, whether or not the touch happens).
     const opener = this.touchHere === false ? takeOpener() ?? undefined : undefined;
+    let openerSent = opener !== undefined;
     let r = await this.d.client.unlockPlatform(opener);
     // Forgotten here since the screen was drawn (the password changed elsewhere, 30 days passed): the opener, once.
-    if (!r.ok && r.code === 'touch_not_here' && !opener && hasOpener()) r = await this.d.client.unlockPlatform(takeOpener() ?? undefined);
+    if (!r.ok && r.code === 'touch_not_here' && !opener && hasOpener()) { openerSent = true; r = await this.d.client.unlockPlatform(takeOpener() ?? undefined); }
     if (!r.ok) {
       // Not a browser that signed in here with the password (finding 1b): no prompt was shown; the password is the way in.
       if (r.code === 'touch_not_here') {
@@ -109,10 +110,19 @@ export class UnlockDriver extends Driver<UnlockState> {
         this.set({ ...this.state, touchBusy: false, touchAvailable: false, touchNotHere: true });
         return;
       }
-      // No prompt was shown (no helper, refused, did not start): never silent. The button stays, so the person can try again.
+      // No prompt was shown (no helper, refused, did not start): never silent. The button stays where another press can work (a
+      // browser known here); after a press that used up this browser's single-use opener it goes at once (no press could work any
+      // more), and the words then sit above the password field.
       if (touchStartRefusal(r)) {
         this.touchStartFailed = true;
-        this.set({ ...this.state, touchBusy: false, error: T.touchNotStarted, errorFrom: 'touch' });
+        this.set({ ...this.state, touchBusy: false, touchAvailable: this.state.touchAvailable && !openerSent, error: T.touchNotStarted, errorFrom: 'touch' });
+        return;
+      }
+      // The opener is used up by the gateway whether or not the touch happened: after any other refusal of such a press, no touch can
+      // work in this browser now. The button goes, and the words never invite another touch (approved item 24: "… Type your password.").
+      if (openerSent && !isSilentCode(r.code)) {
+        const again = r.code === 'cancelled' || r.code === 'not_recognised' || r.code === 'interaction_required';
+        this.set({ ...this.state, touchBusy: false, touchAvailable: false, error: again ? T.touchCannot : textForCode(r.code, { screen: 'unlock', retryAfterSeconds: r.retryAfterSeconds }), errorFrom: 'touch' });
         return;
       }
       if (isSilentCode(r.code)) {
