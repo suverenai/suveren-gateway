@@ -96,7 +96,12 @@ export function JoinMemberHost({ teamId, teamName, adminName, memberName, api = 
   const hello = useHelloChoice(modes);
   const pw = usePasswordInput();
 
-  const lock = useCallback(() => { if (!locked.current) { locked.current = true; onLocked(); } }, [onLocked]);
+  // The page's callback in a ref: hosts pass a new function on every render, and the view below must be asked once per mount
+  // (and per team), not again on every render of the page. Asked again, a spent anchor (the admin added the person a moment ago,
+  // `anchored` is false then) put the compare card back on screen until the list answer caught up (owner's walk 2026-12-30).
+  const onLockedRef = useRef(onLocked);
+  onLockedRef.current = onLocked;
+  const lock = useCallback(() => { if (!locked.current) { locked.current = true; onLockedRef.current(); } }, []);
 
   useEffect(() => {
     let live = true;
