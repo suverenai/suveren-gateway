@@ -9,6 +9,20 @@ import { SPClient, type SPAttestationsResult, type SPPendingItem } from './sp-cl
 import { readPairing, fingerprintOf } from './as-pairing';
 import { issuerFromPublicKeyHex } from './issuer-from-hex';
 import type { GrantGate } from './mandate-grants';
+import { notifyControlPlane } from './cp-notify';
+import type { AgentProfile } from '@hap/core';
+
+/**
+ * A profile that reads exactly these keys, in the object's own order: for a mandate whose profile this gateway does not ship. The
+ * hash is still compared with the signed bounds_hash, so the limits taken are exactly the signed lines (a different set of keys,
+ * order or values gives a different hash); only the schema's own checks (types, ranges) are not applied.
+ */
+function profileOfKeys(id: string, bounds: Record<string, unknown>): AgentProfile {
+  const keyOrder = Object.keys(bounds);
+  return {
+    id, boundsSchema: { keyOrder, fields: Object.fromEntries(keyOrder.map(k => [k, { type: typeof bounds[k] === 'number' ? 'number' : 'string' }])) },
+  } as unknown as AgentProfile;
+}
 
 /**
  * Thrown by {@link AttestationCache.getPublicKey} when the Authority Server
@@ -510,10 +524,9 @@ export class AttestationCache {
   ): Promise<{ ok: true; bounds: Record<string, string | number>; boundsHash: string } | { ok: false; code: string; text: string }> {
     const no = (code: string, text: string) => ({ ok: false as const, code, text });
     if (!plain || typeof plain !== 'object' || Array.isArray(plain)) return no('bounds_missing', 'the Authority Server sent no limits for this mandate.');
-    const profile = getProfile(profileId);
+    const profile = getProfile(profileId) ?? profileOfKeys(profileId, plain as Record<string, unknown>);
     const named = (plain as Record<string, unknown>).profile;
     if (named !== undefined && named !== profileId) return no('bounds_mismatch', 'the Authority Server names another profile than the one signed into this mandate.');
-    if (!profile) return no('bounds_unverifiable', 'this gateway does not hold the profile this mandate names, so it cannot check its limits.');
     let hash: string;
     try { hash = computeBoundsHash(plain as Record<string, string | number>, profile); } catch { return no('bounds_mismatch', 'the limits the Authority Server sent are not the ones signed into this mandate.'); }
     if (attestations.length === 0) return no('bounds_unverifiable', 'no signed mandate was sent with these limits.');
@@ -527,7 +540,11 @@ export class AttestationCache {
       // The limits this gateway accepted when the mandate was given here: another mandate served under this id is refused.
       if (pinned && m.payload.bounds_hash !== pinned) return no('bounds_mismatch', 'the Authority Server sent another mandate than the one given on this computer.');
       if (!grantVerified) {
-        issuer ??= await this.getTrustedIssuer();
+        try { issuer ??= await this.getTrustedIssuer(); } catch (e) {
+          // Another key at the pinned address: the gateway locks (as on the ticket path) and nothing is decided here.
+          if (e instanceof AsKeyMismatchError) void notifyControlPlane('as-key-mismatch');
+          throw e;
+        }
         try { await verifyMandateSignature(m, { trustedIssuers: [issuer] }); } catch {
           return no('mandate_signature_invalid', 'this mandate is not signed by the Authority Server this gateway is paired with.');
         }

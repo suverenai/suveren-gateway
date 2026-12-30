@@ -7,6 +7,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { AttestationCache } from '../src/lib/attestation-cache';
 import { asKey, boundsProfile, signedBlob } from './helpers/signed-mandate';
+import { getProfile, type AgentProfile } from '@hap/core';
 
 const KEY = asKey();
 const OTHER = asKey();
@@ -74,15 +75,23 @@ describe('a mandate\'s limits come from what was signed, never from the server\'
     expect(cache.withheldReason('authz_r')?.code).toBe('mandate_signature_invalid');
   });
 
-  it('a profile this gateway does not hold: the limits cannot be checked, so not honoured', async () => {
-    const sp = {
-      getAttestations: async () => ({ authorization_id: 'authz_r', profile_id: 'not-here@1', bounds: { ...SIGNED, profile: 'not-here@1' }, complete: true, attestations: [{ domain: 'owner', blob: BLOB, expires_at: future }] }),
+  it('a profile this gateway does not ship: the limits are read in their own key order and must still hash to the signed bounds_hash', async () => {
+    const serve = (bounds: Record<string, unknown>, blob: string) => new AttestationCache({
+      getAttestations: async () => ({ authorization_id: 'authz_r', profile_id: 'not-here@1', bounds, complete: true, attestations: [{ domain: 'owner', blob, expires_at: future }] }),
       getAuthorizationSummary: async () => null,
       getPublicKey: async () => KEY.publicKeyHex,
-    } as unknown as ConstructorParameters<typeof AttestationCache>[0];
-    const cache = new AttestationCache(sp);
-    expect(await cache.syncAuthorization('authz_r')).toBeNull();
-    expect(cache.withheldReason('authz_r')?.code).toBe('bounds_unverifiable');
+    } as unknown as ConstructorParameters<typeof AttestationCache>[0]);
+    const here = { ...SIGNED, profile: 'not-here@1' };
+    // the profile as the server knew it; never registered on this gateway
+    const unshipped = { id: 'not-here@1', boundsSchema: { keyOrder: Object.keys(here), fields: { profile: { type: 'string' }, read_access: { type: 'string' }, write_daily_max: { type: 'number' } } } } as unknown as AgentProfile;
+    const blob = await signedBlob(KEY, unshipped, here, { profile_id: 'not-here@1' });
+    expect(getProfile('not-here@1')).toBeUndefined();
+    expect((await serve(here, blob).syncAuthorization('authz_r'))?.bounds).toEqual(here);
+    const lie = serve({ ...here, read_access: 'unlimited' }, blob);
+    expect(await lie.syncAuthorization('authz_r')).toBeNull();
+    expect(lie.withheldReason('authz_r')?.code).toBe('bounds_mismatch');
+    const reordered = serve({ read_access: 'none', profile: 'not-here@1', write_daily_max: 5 }, blob);
+    expect(await reordered.syncAuthorization('authz_r')).toBeNull();
   });
 
   it('recovery without device keys: honest again, honoured, and the refusal leaves the held-back list', async () => {
