@@ -353,7 +353,7 @@ describe('re-check R2 F1: an Authority Server that deletes the content when it i
     expect(as.proposals.get(PROPOSAL.id)!.toolArgs).toBeUndefined(); // what the real server leaves
     // the copy is sealed: the arguments are not readable on the disk
     const sealed = readFileSync(join(dir, 'approved-args.enc.json'), 'utf8');
-    expect(sealed).not.toContain('abc');
+    expect(sealed).not.toContain('o/r'); // hex never holds a slash; a short word like 'abc' can occur in hex by chance
     const gw = restartedGateway(as, dir);
     const run = (p: SPProposal) => executeCommitted(p, gw.state, gw.im);
     await recoverInterruptedProposals(gw.state, run, newRecoveryMemo());
