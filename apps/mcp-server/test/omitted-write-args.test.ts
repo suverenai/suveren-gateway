@@ -115,7 +115,7 @@ async function call(t: DiscoveredTool, a: EnrichedAuthorization, args: Record<st
     denialLog: { record: (r: Record<string, unknown>) => recorded.push(r) },
   } as unknown as SharedState;
   const callTool = vi.fn().mockResolvedValue({ content: [{ type: 'text', text: '{"ok":true}' }] });
-  const im = { getAllTools: () => [t], callTool } as unknown as IntegrationManager;
+  const im = { getAllTools: () => [t], callTool, isBuiltin: () => false } as unknown as IntegrationManager;
   const result = await createGatedToolHandler(t, im, state)(args);
   return { result, text: (result.content[0] as { text: string }).text, verifyExecution, postReceipt, submitProposal, callTool, recorded };
 }
