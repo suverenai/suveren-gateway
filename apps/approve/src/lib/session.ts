@@ -93,10 +93,12 @@ export class DeviceSession {
   private prepared: { keyId: string; at: number; result: Promise<Prepared> } | null = null;
 
   private readonly lostListeners = new Set<() => void>();
+  /** Decisions in flight that open the session again themselves (lib/decide.ts): the screens are not told meanwhile. */
+  private holds = 0;
 
   constructor(private readonly d: SessionDeps) {
     // Any call, a background read included, that the server refused as an ended session ends it here too (owner decision B3).
-    d.api.onSessionRefused((token) => { if (this.cur?.token === token) this.lost(); });
+    d.api.onSessionRefused((token) => this.lost(token));
   }
 
   current(): OpenSession | null { return this.cur; }
@@ -115,12 +117,28 @@ export class DeviceSession {
   /** A request the person made counts as use. Polling and background reads never call this. */
   noteUse(): void { this.lastUse = this.d.now(); }
 
-  /** The server said the session is over (401, SESSION_EXPIRED): forget it, and tell the screens ({@link onLost}). */
-  lost(): void {
-    const had = this.cur !== null;
+  /**
+   * The server said the session is over (401, SESSION_EXPIRED): forget it, and tell the screens ({@link onLost}), unless a decision
+   * holds the session ({@link hold}). With `token`, only when it is the open session's: a late refusal of an older session's call
+   * never drops a fresh one.
+   */
+  lost(token?: string): void {
+    if (!this.cur || (token !== undefined && this.cur.token !== token)) return;
     this.drop();
-    if (had) for (const fn of [...this.lostListeners]) fn();
+    if (this.holds === 0) for (const fn of [...this.lostListeners]) fn();
   }
+
+  /**
+   * Run a decision that opens the session again itself when the server ended it (one check, then the decision is sent again): while it
+   * runs, an ended session does not switch the screen to the open screen, so the card the person is deciding on stays and shows the result.
+   */
+  async hold<T>(fn: () => Promise<T>): Promise<T> {
+    this.holds++;
+    try { return await fn(); } finally { this.holds--; }
+  }
+
+  /** A decision holds the session ({@link hold}). */
+  held(): boolean { return this.holds > 0; }
 
   /** Called when the server ends the open session: the app then shows its open screen at once. Returns the unsubscribe. */
   onLost(fn: () => void): () => void {

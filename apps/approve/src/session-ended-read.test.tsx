@@ -122,7 +122,32 @@ describe('only an ended session ends the session', () => {
     answer = { code: 'SESSION_EXPIRED' };
     expect((await rt.api.chain('did:key:x', 'another-token')).ok).toBe(false);
     expect(rt.session.bearer()).toBe(token);
+    // A late refusal of an older session's call, reported by a reader: still not this session's end.
+    rt.session.lost('an-older-token');
+    expect(rt.session.bearer()).toBe(token);
     expect((await rt.api.chain('did:key:x', token)).ok).toBe(false);
     expect(rt.session.bearer()).toBeNull();
+  });
+});
+
+describe('a decision the server refuses as an ended session (B3 review)', () => {
+  it('the phone opens the session again with one touch and sends it again; the card stays and shows the result, never the open screen', async () => {
+    const w = await appWorld();
+    const calls = { n: 0 };
+    render(<Shell w={w} onEndedCalls={calls} />);
+    await waitFor(() => expect(screen.queryByTestId('btn-approve')).not.toBeNull(), OPT);
+    const as = w.as as unknown as { expireSessionOnDecision: boolean; decisions: unknown[] };
+    const check = (w.appRt as unknown as { check: { proved: string[] } }).check;
+    const touches = check.proved.length;
+    as.expireSessionOnDecision = true;
+    // The card is drawn again while its reads land: the tap goes to the button on screen.
+    let tapped = false;
+    await waitFor(() => { const b = screen.queryByTestId('btn-approve'); if (b && !tapped) { fireEvent.click(b); tapped = true; } expect(tapped).toBe(true); }, OPT);
+    await waitFor(() => expect(as.decisions).toHaveLength(1), OPT);
+    await waitFor(() => expect(screen.getByTestId('approval-panel').textContent).toMatch(/Approved/), OPT);
+    expect(screen.queryByTestId('open-screen')).toBeNull();
+    expect(calls.n).toBe(0);
+    expect(check.proved.length).toBe(touches + 1);
+    expect((w.appRt as unknown as { session: { bearer(): string | null } }).session.bearer()).not.toBeNull();
   });
 });

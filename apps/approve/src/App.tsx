@@ -297,9 +297,11 @@ export function Home({ rt, tab, rotate, setTab, persistent, updated, onEnded, on
   // because the grant is stored marks it again (mandate-give.ts `alreadyGiven`), but the real server stops listing a granted give.
   const [givenHere, setGivenHere] = useState<Map<string, number>>(() => new Map());
   // The server ended the session on any call, a read of any tab included (owner decision B3): the open screen at once, on every tab.
+  // Never while a decision holds the session (it opens it again with one check and the card shows its result; B3 review).
   const onEndedRef = useRef(onEnded);
   onEndedRef.current = onEnded;
-  useEffect(() => rt.session.onLost(() => onEndedRef.current()), [rt]);
+  const ended = useCallback(() => { if (!rt.session.held()) onEndedRef.current(); }, [rt]);
+  useEffect(() => rt.session.onLost(ended), [rt, ended]);
   return (
     <div className="ap-shell">
       <div {...(locked ? { inert: '', 'aria-disabled': true } : {})} data-testid="app-nav">
@@ -307,9 +309,9 @@ export function Home({ rt, tab, rotate, setTab, persistent, updated, onEnded, on
           items={[{ id: 'requests', label: P.navRequests }, { id: 'mandates', label: P.navMandates }, { id: 'tickets', label: P.navTickets }, { id: 'devices', label: P.navDevices }]} />
       </div>
       {/* One mounted request view for both tabs: the mandates read with the requests (own, held, ended notes, the End driver) and keep their state across a switch. */}
-      {(tab === 'requests' || tab === 'mandates') && <Requests rt={rt} view={tab} onEnded={onEnded} openRequest={openRequest} onOpened={onOpened} givenHere={givenHere} setGivenHere={setGivenHere} />}
+      {(tab === 'requests' || tab === 'mandates') && <Requests rt={rt} view={tab} onEnded={ended} openRequest={openRequest} onOpened={onOpened} givenHere={givenHere} setGivenHere={setGivenHere} />}
       {tab === 'tickets' && <TicketsPage />}
-      {tab === 'devices' && <Devices rt={rt} persistent={persistent} updated={updated} onAdd={() => setTab('admit')} onEnded={onEnded} onRemovedSelf={onRemovedSelf} startRotate={rotate} onLockChange={setLocked} />}
+      {tab === 'devices' && <Devices rt={rt} persistent={persistent} updated={updated} onAdd={() => setTab('admit')} onEnded={ended} onRemovedSelf={onRemovedSelf} startRotate={rotate} onLockChange={setLocked} />}
       {tab === 'admit' && <AdmitFlow rt={rt} onDone={() => setTab('devices')} />}
     </div>
   );
