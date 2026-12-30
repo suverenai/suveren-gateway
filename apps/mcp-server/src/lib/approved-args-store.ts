@@ -136,12 +136,14 @@ export class ApprovedArgsStore {
     this.entries = this.entries.filter(e => e.storedAt >= now - KEEP_SECONDS);
     if (this.entries.length === 0) {
       try { unlinkSync(this.filePath); } catch { /* not there */ }
+      this.unreadable = false;
       return;
     }
     const inner: StoreFile = { version: 1, entries: this.entries };
     const data: EncryptedStoreFile = { version: 1, blob: this.encrypt(JSON.stringify(inner)) };
     // Flushed before the rename (atomic-write.ts); the journal's `requested` row written right after flushes the folder.
     writeFileAtomic(this.filePath, JSON.stringify(data));
+    this.unreadable = false; // the file now holds what this process knows
   }
 
   private encrypt(plaintext: string): EncryptedBlob {
