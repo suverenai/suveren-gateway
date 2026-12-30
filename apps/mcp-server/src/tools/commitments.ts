@@ -29,6 +29,8 @@ import { computeContentBinding, attachTicketId } from '../lib/content-binding';
 import { encodeOutgoingArgs } from '../lib/arg-encoding';
 import { injectComputedArgs, MappingRefusal } from '../lib/time-mapping';
 import { completeAfterRun, hashToolArgs, ExecutionJournalUnreadableError } from '../lib/execution-journal';
+import { isDataFileFormatError, dataFileFormatLine } from '../../../../bundle/lib/data-format.mjs';
+import { basename } from 'node:path';
 import { previewChangedSinceSubmission } from '../lib/preview';
 import { stripSourceLink, createdRecordsOf } from '../lib/request-context';
 import { finalizeAttachmentsForExecution, stripAttachmentsSealedMeta } from '../lib/attachment-resolution';
@@ -144,14 +146,47 @@ export async function executeCommitted(
   state: SharedState,
   integrationManager: IntegrationManager | undefined,
 ): Promise<ExecutionResult> {
-  // Only before this run's "started" row is on the disk is "was not run" certain; after it, the error goes on as it is.
+  // Already running in this process (a second trigger, or a direct caller): its result, never a second run or a guess.
+  const running = runningHere.get(proposal.id);
+  if (running) return running;
+  const run = executeCommittedGuarded(proposal, state, integrationManager);
+  runningHere.set(proposal.id, run);
+  try {
+    return await run;
+  } finally {
+    runningHere.delete(proposal.id);
+  }
+}
+
+/** Proposals executeCommitted is running in this process now: a check by id waits for the result (review of #425, H1). */
+const runningHere = new Map<string, Promise<ExecutionResult>>();
+
+async function executeCommittedGuarded(
+  proposal: SPProposal,
+  state: SharedState,
+  integrationManager: IntegrationManager | undefined,
+): Promise<ExecutionResult> {
+  // "Was not run" is certain only for a proposal the server has not marked executed and before this run's "started" row is on
+  // the disk; otherwise the error goes on as it is (path-free, see ExecutionJournalUnreadableError).
   const progress = { begun: false };
   try {
     return await executeCommittedOnce(proposal, state, integrationManager, progress);
   } catch (err) {
-    if (err instanceof ExecutionJournalUnreadableError && !progress.begun) return { text: journalUnreadableText(proposal.id), isError: true };
+    if (err instanceof ExecutionJournalUnreadableError && !progress.begun && proposal.status !== 'executed') {
+      return { text: journalUnreadableText(proposal.id), isError: true };
+    }
     throw err;
   }
+}
+
+/** An error's message for the AI: a data file of a newer gateway is named by its file name only; its full path goes to the log. */
+function aiErrorMessage(err: unknown): string {
+  if (isDataFileFormatError(err)) {
+    const e = err as { message: string; path: string; found: unknown; supported: number };
+    console.error(`[Suveren MCP] ${e.message}`);
+    return dataFileFormatLine(basename(e.path), e.found, e.supported);
+  }
+  return err instanceof Error ? err.message : String(err);
 }
 
 /**
@@ -181,14 +216,18 @@ async function executeCommittedOnce(
   if (versionRefusal) {
     // An interrupted action (row 33) already has its ticket, so item 27's "No ticket was requested" is untrue for it; it runs
     // by itself once the versions are confirmed. Approved 2026-12-30 (text round addendum 2, E3 A).
-    if (versionRefusal === AS_VERSIONS_UNCONFIRMED && proposal.status === 'executed' && interruptedBeforeStart(state, proposal.id)) {
+    // Only when it will run: young enough, and its kept copy is there (or cannot be read yet). Otherwise it is not held: the resume
+    // checks below answer that nothing ran, without asking the server anything.
+    const interrupted = proposal.status === 'executed' && interruptedBeforeStart(state, proposal.id);
+    const held = !interrupted || willResume(state, proposal.id);
+    if (held && interrupted && versionRefusal === AS_VERSIONS_UNCONFIRMED) {
       return {
         text: `Proposal ${proposal.id} was approved and is waiting to run: the gateway is still checking that its Authority Server fits it. ` +
           'It runs by itself once that is done. Do not call the tool again.',
         skipped: true,
       };
     }
-    return { text: `Proposal ${proposal.id} is approved but has not run: ${versionRefusal}`, skipped: true };
+    if (held) return { text: `Proposal ${proposal.id} is approved but has not run: ${versionRefusal}`, skipped: true };
   }
 
   // Parse namespaced tool name: "<integrationId>__<toolName>"
@@ -655,7 +694,7 @@ async function executeCommittedOnce(
       };
     }
     return {
-      text: `Proposal ${proposal.id}: receipt request failed — ${err instanceof Error ? err.message : String(err)}`,
+      text: `Proposal ${proposal.id}: receipt request failed — ${aiErrorMessage(err)}`,
       isError: true,
     };
   }
@@ -1031,6 +1070,14 @@ function resumable(state: SharedState, proposalId: string, now = Math.floor(Date
   return row?.state === 'requested' && now - row.startedAt <= RESUME_MAX_AGE_SECONDS;
 }
 
+/** An interrupted proposal the resume below would run: young enough, and its kept copy is there or cannot be read yet. */
+function willResume(state: SharedState, proposalId: string): boolean {
+  if (!resumable(state, proposalId)) return false;
+  if (!state.approvedArgs || !state.approvedArgs.ready()) return true;
+  const hash = state.proposalSubmissions.get(proposalId)?.toolArgsHash;
+  return !!hash && !!state.approvedArgs.get(proposalId, hash);
+}
+
 /** The journal detail of a `requested` row closed as not run because the gateway stopped before running it. */
 export const STOPPED_BEFORE_RUN = 'stopped-before-run';
 
@@ -1360,7 +1407,8 @@ export function checkPendingCommitmentsHandler(
         if (match.status === 'executed') {
           // Row 33: this gateway asked for the ticket and stopped before anything started. It runs now, under the
           // original ticket the Authority Server gives back (see executeCommitted).
-          if (interruptedBeforeStart(state, match.id)) {
+          // Or it is running in this process right now: its real result, never "the gateway stopped" (review of #425, H1).
+          if (runningHere.has(match.id) || installedExecutor?.pending.includes(match.id) || interruptedBeforeStart(state, match.id)) {
             const { text, isError } = await runCommitted(match, state, integrationManager);
             return {
               content: [{ type: 'text' as const, text }],
@@ -1556,13 +1604,10 @@ export function checkPendingCommitmentsHandler(
         }],
       };
     } catch (err) {
-      if (err instanceof ExecutionJournalUnreadableError && args.proposal_id) {
-        return { content: [{ type: 'text' as const, text: journalUnreadableText(args.proposal_id) }], isError: true };
-      }
       return {
         content: [{
           type: 'text' as const,
-          text: `Failed to check commitments: ${err instanceof Error ? err.message : String(err)}`,
+          text: `Failed to check commitments: ${aiErrorMessage(err)}`,
         }],
         isError: true,
       };

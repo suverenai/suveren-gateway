@@ -479,17 +479,84 @@ describe('text round addendum 2 (approved 2026-12-30): what the AI is told about
       const r = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
       expect(textOf(r)).toBe(E4);
       expect(textOf(r)).not.toContain(dir);
-      // an executed one: the journal is read to learn whether it ran
+      // an executed one: whether it ran is not known, so not E4 ("was not run"); the generic line, without the path
       as.proposals.set(PROPOSAL.id, { ...PROPOSAL, status: 'executed' });
       const again = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
-      expect(textOf(again)).toBe(E4);
-      expect(textOf(again)).not.toContain(dir);
+      expect(textOf(again)).toBe('Failed to check commitments: execution journal is unreadable; refusing to execute until it is inspected');
+      // run directly: the path-free error goes on, never E4
+      await expect(executeCommitted({ ...PROPOSAL, status: 'executed' }, gw.state, gw.im)).rejects.toThrow(/^execution journal is unreadable; refusing to execute until it is inspected$/);
       // the list: no path either
       const list = await checkPendingCommitmentsHandler(gw.state, gw.im)({});
       expect(textOf(list)).not.toContain(dir);
       expect(gw.callTool).not.toHaveBeenCalled();
       expect(as.ticketRequests).toBe(0);
       // the path stays in the gateway's own log
+      expect(errors.mock.calls.some(c => String(c[0]).includes(dir))).toBe(true);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('review H1: a check while the action runs in this process waits for its result, never "the gateway stopped"', async () => {
+    const gw = restartedGateway(as, dir);
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    gw.callTool.mockImplementation(async () => { await gate; return { content: [{ type: 'text', text: 'dispatched' }] }; });
+    const running = executeCommitted(PROPOSAL, gw.state, gw.im);
+    for (let i = 0; i < 200 && gw.callTool.mock.calls.length === 0; i++) await new Promise(r => setTimeout(r, 10));
+    expect(gw.callTool).toHaveBeenCalledTimes(1);
+    expect(as.proposals.get(PROPOSAL.id)!.status).toBe('executed'); // what the AS says while it runs
+    const asked = checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+    // the check has its answer from the AS (executed) well before the tool returns
+    setTimeout(release, 500);
+    const [r, first] = await Promise.all([asked, running]);
+    expect(textOf(r)).not.toMatch(/stopped before it learned the result/);
+    expect(textOf(r)).toBe(first.text);
+    expect(textOf(r)).toMatch(/committed and executed/);
+    expect(gw.callTool).toHaveBeenCalledTimes(1);
+  });
+
+  it('review M2: E3 is not given for an interrupted action that will not run (too old, or no kept copy)', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    rmSync(join(dir, 'approved-args.enc.json')); // no kept copy
+    const gw = restartedGateway(as, dir);
+    Object.defineProperty(gw.state, 'asVersionRefusal', { get: () => AS_VERSIONS_UNCONFIRMED });
+    Object.defineProperty(gw.state, 'asVersions', { value: { ensure: async () => {} } });
+    const r = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+    expect(textOf(r)).toBe(E5_STOPPED);
+    expect(as.ticketRequests).toBe(1);
+    expect(gw.callTool).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('review M2: too old, while the versions are being checked: nothing ran, not "it runs by itself"', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    const file = join(dir, 'execution-journal.json');
+    const j = JSON.parse(readFileSync(file, 'utf8'));
+    j.entries[0].startedAt -= RESUME_MAX_AGE_SECONDS + 60;
+    writeFileSync(file, JSON.stringify(j));
+    const gw = restartedGateway(as, dir);
+    Object.defineProperty(gw.state, 'asVersionRefusal', { get: () => AS_VERSIONS_UNCONFIRMED });
+    Object.defineProperty(gw.state, 'asVersions', { value: { ensure: async () => {} } });
+    const r = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+    expect(textOf(r)).toBe(E5_STOPPED);
+    expect(as.ticketRequests).toBe(1);
+  }, 60_000);
+
+  it('review L3: a journal saved by a newer gateway: the AI is told the file\'s name, never its path (the path is in the log)', async () => {
+    writeFileSync(join(dir, 'execution-journal.json'), JSON.stringify({ version: 99, entries: [] }));
+    const gw = restartedGateway(as, dir);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const r = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+      expect(textOf(r)).not.toContain(dir);
+      expect(textOf(r)).toContain('execution-journal.json was saved by a newer version of the Suveren gateway');
+      as.proposals.set(PROPOSAL.id, { ...PROPOSAL, status: 'executed' });
+      const again = await checkPendingCommitmentsHandler(gw.state, gw.im)({ proposal_id: PROPOSAL.id });
+      expect(textOf(again)).not.toContain(dir);
+      expect(textOf(again)).toContain('Failed to check commitments: execution-journal.json was saved by a newer version');
+      expect(gw.callTool).not.toHaveBeenCalled();
       expect(errors.mock.calls.some(c => String(c[0]).includes(dir))).toBe(true);
     } finally {
       errors.mockRestore();
