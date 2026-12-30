@@ -252,7 +252,9 @@ if (caReexecNeeded) {
   const child = spawn(
     process.execPath,
     [...childNodeFlags(), THIS_FILE, ...process.argv.slice(2)],
-    { env: childEnv(process.env, { ...POLICY_REMOVED_ENV, NODE_EXTRA_CA_CERTS: effectiveCaFile, SUVEREN_CA_REEXEC_DONE: '1' }), stdio: 'inherit', windowsHide: true },
+    { env: childEnv(process.env, { ...POLICY_REMOVED_ENV, NODE_EXTRA_CA_CERTS: effectiveCaFile, SUVEREN_CA_REEXEC_DONE: '1' }),
+      // 'ipc': the re-executed supervisor stops its halves when this process dies (below, re-check R1 F2).
+      stdio: ['inherit', 'inherit', 'inherit', 'ipc'], windowsHide: true },
   );
   child.on('exit', (code, signal) => {
     if (combinedDirToClean) {
@@ -392,7 +394,9 @@ function spawnWithSecret(script) {
     // windowsHide: on Windows 11 ARM (x64 emulation) these children otherwise got
     // their own visible console windows even under a hidden parent — seen in CI
     // and in a real ARM VM. No effect on macOS/Linux; output still goes to stdio.
-    { env, stdio: ['inherit', 'inherit', 'inherit', 'pipe'], windowsHide: true },
+    // fd 4: an IPC channel the child only watches. The operating system closes it when this process dies, also by
+    // kill -9, and the child then stops (lib/supervisor-watch.ts): no half outlives its supervisor (re-check R1 F2).
+    { env, stdio: ['inherit', 'inherit', 'inherit', 'pipe', 'ipc'], windowsHide: true },
   );
   child.stdio[3].on('error', () => {}); // a child that died before reading is handled by its exit event
   child.stdio[3].end(INTERNAL_SECRET);
@@ -406,6 +410,17 @@ const children = [
   { name: 'control-plane', proc: cp },
   { name: 'mcp-server', proc: mcp },
 ];
+
+// Re-executed for a saved --ca-file (above): this process is itself a child. When the outer one dies (kill -9 of the pid
+// the login service knows), stop both halves and exit, as the halves do when this process dies (supervisor-watch.ts).
+if (process.channel) {
+  process.channel.unref();
+  process.once('disconnect', () => {
+    console.error('[suveren-gateway] The outer process is gone; stopping.');
+    for (const { proc } of children) if (proc.exitCode === null) proc.kill('SIGTERM');
+    setTimeout(() => process.exit(1), 10_000).unref();
+  });
+}
 
 // If either child dies, take down the other one and exit. Docker / launchd
 // will then decide whether to restart us.
