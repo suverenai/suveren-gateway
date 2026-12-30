@@ -451,6 +451,55 @@ describe('a refused chain: the old token goes, the page is not signed in, the MC
     expect(w.gw.mcpEvents).toEqual(['reconnecting', 'device-alarm']);
   });
 
+  it('an unlock while the Authority Server cannot be reached: the still-valid token is used, the page goes in as before', async () => {
+    const w = await setUpWorld({ discardTellsMcp: true });
+    const token = w.gw.vault.getSpCookie();
+    w.as.failChainGets = 1000; // every session POST and chain GET answers 500
+    w.gw.mcpEvents.length = 0;
+    const h = sessionHeaders(await w.gw.unlock());
+    // The page (unlock-driver.ts afterSession): status, then a sign-in when it is not signed in.
+    const status = await call(w.gw.port, 'GET', '/auth/device/status', { headers: h });
+    if (!status.body.signedIn) {
+      const signin = await call(w.gw.port, 'POST', '/auth/device/signin', { headers: h, body: {} });
+      expect(signin.status).toBe(200);
+      expect(signin.body.ok).toBe(true);
+    }
+    expect((await call(w.gw.port, 'GET', '/auth/device/status', { headers: h })).body.signedIn).toBe(true);
+    expect(w.gw.vault.getSpCookie()).toBe(token);
+    expect(w.gw.mcpEvents).not.toContain('device-refused');
+  });
+
+  it('after an unlock whose sign-in worked, a later failed renewal while the token works says nothing (the flag is cleared)', async () => {
+    const w = await setUpWorld({ discardTellsMcp: true });
+    const before = w.gw.configured.length;
+    await w.gw.unlock();
+    await until(() => w.gw.configured.length > before);
+    expect((await w.get('/auth/device/status')).body.signedIn).toBe(true);
+    const token = w.gw.vault.getSpCookie();
+    w.as.audOverride = 'not-this-computer';
+    w.gw.mcpEvents.length = 0;
+    expect((await w.post('/auth/device/signin')).body.code).toBe('aud_mismatch');
+    expect(w.gw.mcpEvents).toEqual([]);
+    expect(w.gw.vault.getSpCookie()).toBe(token);
+  });
+
+  it('a refusal at the sign-in after an unlock: the old token goes, and its end never puts reconnecting over device-refused', async () => {
+    const w = await setUpWorld({ discardTellsMcp: true });
+    w.as.audOverride = 'not-this-computer';
+    w.gw.mcpEvents.length = 0;
+    const h = sessionHeaders(await w.gw.unlock());
+    const signin = await call(w.gw.port, 'POST', '/auth/device/signin', { headers: h, body: {} });
+    expect(signin.body.code).toBe('aud_mismatch');
+    await until(() => w.gw.mcpEvents.includes('device-refused'));
+    expect(w.gw.vault.getSpCookie()).toBeNull();
+    expect((await call(w.gw.port, 'GET', '/auth/device/status', { headers: h })).body.signedIn).toBe(false);
+    expect(w.gw.mcpEvents.at(-1)).toBe('device-refused');
+    w.clock.t += 3700; // where the old token would have ended
+    const n = w.gw.mcpEvents.length;
+    await w.gw.timers.fire(() => w.gw.mcpEvents.length > n);
+    expect(w.gw.mcpEvents.slice(n)).toEqual(['device-refused']);
+  });
+
   it('a failed renewal that is no alarm, while the token works, still says nothing and keeps the token', async () => {
     const w = await setUpWorld({ discardTellsMcp: true });
     const token = w.gw.vault.getSpCookie();

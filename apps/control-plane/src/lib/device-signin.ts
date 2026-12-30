@@ -31,6 +31,7 @@ import { type DeviceAsClient, AsUnreachableError, asErrorCode } from './device-a
 import { AsTlsMismatchError } from './as-tls-pin';
 import { bearerCredential } from './as-credential';
 import type { PendingIdentityReset } from './identity-reset-alarm';
+import { signInFailedReason } from './session-reasons';
 
 /** What the gateway learned about the Authority Server before it signs anything for it. */
 export type AsKeyCheck =
@@ -182,16 +183,21 @@ export class DeviceSignin {
       if (gen !== this.gen) return r;
       if (r.ok) { this.mcpWithoutSession = false; return r; }
       if (!this.d.vault.isUnlocked() || r.code === 'locked' || r.code === 'as_tls_mismatch') return r;
-      if (DISTRUSTED.has(r.code) && (this.current !== null || this.d.vault.getSpCookie())) {
-        // This gateway does not trust the server's chain: no older token of it is used any more, here or in the MCP server.
-        // The drop is told first (`reconnecting`), the alarm after it, so the alarm is what stays.
+      const passes = signInFailedReason(r) === 'reconnecting';
+      // This gateway does not trust the server's chain (an alarm, at any sign-in), or the server refused this computer at
+      // the sign-in after an unlock: no older token is used any more, here or in the MCP server. The drop is told first
+      // (`reconnecting`), the reason after it, so the reason is what stays (and no token is left whose end overwrites it).
+      if ((DISTRUSTED.has(r.code) || (this.mcpWithoutSession && !passes)) && (this.current !== null || this.d.vault.getSpCookie())) {
         this.current = null;
-        try { await this.d.discard?.(); } catch { /* the alarm below is said anyway */ }
+        try { await this.d.discard?.(); } catch { /* the reason below is said anyway */ }
         if (gen !== this.gen) return r;
       }
       if (this.current === null || this.mcpWithoutSession) {
         try { this.d.onSignInFailed?.(r); } catch { /* telling the MCP server never fails a sign-in */ }
       }
+      // A sign-in after an unlock that could not reach the server (it passes by itself): the kept, still valid token is
+      // used as before, and the page goes in on it. The retry hands the MCP server a new session.
+      if (passes && this.mcpWithoutSession && this.current !== null) this.mcpWithoutSession = false;
       return r;
     });
     this.inflight = run;
