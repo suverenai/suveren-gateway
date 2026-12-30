@@ -75,8 +75,8 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const codeOf = (e: unknown): string => { const c = (e as { code?: unknown } | null)?.code; return typeof c === 'string' ? c : ''; };
 
 /** The Authority Server's answer to a read, as a failure. */
-function readFailure(d: TeamDeps, r: { status: number; code: string }, fallback: TeamReason): TeamFailure {
-  if (r.status === 401 || r.code === 'SESSION_EXPIRED') { d.session.lost(); return new TeamFailure('session_ended'); }
+function readFailure(d: Pick<TeamDeps, 'session' | 'bearer'>, r: { status: number; code: string }, fallback: TeamReason): TeamFailure {
+  if (r.status === 401 || r.code === 'SESSION_EXPIRED') { d.session.lost(d.bearer); return new TeamFailure('session_ended'); }
   return new TeamFailure(fallback);
 }
 
