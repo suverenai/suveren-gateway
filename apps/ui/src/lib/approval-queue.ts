@@ -4,7 +4,8 @@
  * React, no fetching.
  *
  * "For me" is exactly two sets:
- *   - review-mode proposals in my workspace queue (decided through that queue), and
+ *   - review-mode proposals in my workspace queue that still wait for a workspace decision (decided through that queue;
+ *     above the team's cap such a proposal also names its approvers), and
  *   - above-limit proposals where I am one of the required approvers.
  * Never in it: proposals waiting on OTHER people, and my own above-limit
  * proposals (the proposer can never approve their own action — TR5).
@@ -12,6 +13,7 @@
 import type { Proposal } from './sp-client';
 import { aggregateThread } from './thread-aggregator';
 import { isProposer } from './proposal-proposer';
+import { awaitsDomainDecision } from '@suveren/approval-card/lib/core-objects';
 
 export interface QueueEntry {
   id: string;
@@ -33,8 +35,10 @@ export function buildMyQueue(
   decided: ReadonlySet<string>,
   currentUserId: string | undefined,
 ): QueueEntry[] {
+  // A `review` mandate in a team carries the team's cap (protocol 0.8, Group roles, rule 7): above it the proposal names the
+  // colleagues who approve AND still waits for the owner's own decision. It stays in the owner's queue until that decision is made.
   const pendingReview = myProposals.filter(
-    (p) => p.status === 'pending' && (p.pendingApprovers?.length ?? 0) === 0,
+    (p) => p.status === 'pending' && ((p.pendingApprovers?.length ?? 0) === 0 || awaitsDomainDecision(p)),
   );
   const out: QueueEntry[] = [];
   for (const item of aggregateThread(pendingReview, [], { status: 'pending' })) {

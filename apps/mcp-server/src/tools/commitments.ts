@@ -1391,12 +1391,16 @@ async function pendingProposalText(state: SharedState, match: SPProposal): Promi
         : needed === 1
           ? `1 approval is needed; any of ${w} can give it. The person who asked cannot.`
           : `Still waiting on ${w}`;
+    // A `review` mandate above the team's cap (protocol 0.8, Group roles, rule 7): the colleagues AND the person decide.
+    // DRAFT text (owner to approve).
+    const ownerOpen = (match.pendingDomains ?? []).some(d => !(d in (match.committedBy ?? {})));
+    const owner = ownerOpen ? 'The person must approve it too; they have not yet.\n' : '';
     return {
       content: [{
         type: 'text' as const,
         text: `Proposal ${match.id} is PENDING — awaiting approval, nothing has run.\n` +
           `Approved by: ${approved === 0 ? 'nobody yet' : `${approved} colleague${approved === 1 ? '' : 's'}`}\n` +
-          `${more}\n` +
+          `${more}\n` + owner +
           `Wait for the human to approve; do not re-submit the tool call.`,
       }],
     };

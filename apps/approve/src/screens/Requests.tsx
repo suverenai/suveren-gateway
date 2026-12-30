@@ -6,7 +6,7 @@ import type { Proposal } from '@suveren/approval-card/types';
 import { P, blockedText } from '../texts';
 import { hidesArguments, type CardCheck } from '../lib/card-checks';
 import { Notice } from './Frame';
-import { ageLabel } from '@suveren/approval-card/lib/core-objects';
+import { ageLabel, awaitsDomainDecision } from '@suveren/approval-card/lib/core-objects';
 import type { ChangeItem } from '../lib/change-requests';
 import { changeTitle } from './ChangeCard';
 import type { GiveWait } from '../lib/mandate-wait';
@@ -45,6 +45,13 @@ export interface RequestsScreenProps {
   givenHere?: number;
 }
 
+/** Which card a listed request gets on this phone: the approver card where it names approvers, unless it still waits for this person's own decision as its owner. */
+export function routeOnPhone(pr: Proposal, userId: string): 'approver' | 'queue' {
+  if ((pr.pendingApprovers?.length ?? 0) === 0) return 'queue';
+  if (pr.pendingApprovers!.includes(userId)) return 'approver';
+  return awaitsDomainDecision(pr) ? 'queue' : 'approver';
+}
+
 export function RequestsScreen(p: RequestsScreenProps) {
   const waitingCount = p.waitingCount ?? 0;
   const changes = p.changes ?? [];
@@ -52,7 +59,9 @@ export function RequestsScreen(p: RequestsScreenProps) {
   // as on the gateway: the same title, "Show" menu, count line, rows and empty text.
   const queue: ApprovalsQueueState = {
     // The page's list is oldest first (the gateway's order, and the panel's); the phone's own read is newest first.
-    entries: [...(p.proposals ?? [])].sort((a, b) => a.createdAt - b.createdAt).map((pr) => ({ id: pr.id, proposal: pr, route: (pr.pendingApprovers?.length ?? 0) > 0 ? 'approver' as const : 'queue' as const })),
+    // A `review` proposal above the team's cap names approvers AND still waits for its owner's decision (Group roles, rule 7): for
+    // the owner it is a queue card (card-checks.ts routeFor decides it through the domain), for a named approver an approver card.
+    entries: [...(p.proposals ?? [])].sort((a, b) => a.createdAt - b.createdAt).map((pr) => ({ id: pr.id, proposal: pr, route: routeOnPhone(pr, liveBoundOrNull()?.userId ?? '') })),
     // Until the first read answers the list is greyed out; a failed first read shows its message instead.
     loaded: p.proposals !== null || !!p.error,
     userId: liveBoundOrNull()?.userId ?? '',
