@@ -9,9 +9,11 @@
  * Now the secret never leaves the process:
  * - **A peer proves itself before anything is signed for it.** The first call to an address is a challenge
  *   ({@link PEER_CHALLENGE_PATH}); the peer answers it, signed, with a random value it makes at every start (its
- *   boot id). Every later request is bound to that boot id, so a request a listener captured is refused by the real
- *   peer (another start, another boot id) and by any other listener. A listener on an address the caller never
- *   proved only ever sees the challenge.
+ *   boot id). Every later request is bound to that boot id, so a request a listener captured is refused by any other
+ *   listener and by the peer after its next start. A listener on an address the caller never proved only ever sees
+ *   the challenge. Known limit: a program that holds the caller's address while the real peer is reachable elsewhere
+ *   (possible only when a half listens beyond 127.0.0.1, SUVEREN_BIND_HOST) can forward calls, read the answers and
+ *   replay a request to that running peer; request bodies, the session and the keys stay sealed.
  * - **Every request is signed.** HMAC-SHA256 under a key derived from the secret, over the direction, the peer's boot
  *   id, method, path with query, a timestamp, a random nonce and the SHA-256 of the body as sent. The receiver
  *   accepts a timestamp within {@link SKEW_MS} and each nonce once. Redirects are not followed.
@@ -137,7 +139,7 @@ async function readCapped(res: globalThis.Response, url: string): Promise<Buffer
     size += value.byteLength;
     if (size > MAX_ANSWER_BYTES) {
       await reader.cancel().catch(() => {});
-      throw new InternalPeerUnproven(url, res.status);
+      throw new Error(`the answer from ${new URL(url).host} is larger than ${MAX_ANSWER_BYTES} bytes`);
     }
     parts.push(Buffer.from(value));
   }
@@ -195,7 +197,9 @@ export async function internalFetch(url: string, to: InternalPeer, secret: strin
   try {
     return await send(url, to, secret, known, init);
   } catch (err) {
-    if (!(err instanceof InternalPeerUnproven)) throw err;
+    // Resend only after a refusal (401/403 without proof: the peer restarted and no longer knows the boot id, so
+    // the route did not run). Any other unproven answer is not resent: it may come after the route ran.
+    if (!(err instanceof InternalPeerUnproven) || (err.status !== 401 && err.status !== 403)) throw err;
     proven.delete(key);
     return send(url, to, secret, await challenge(origin, to, secret, init.signal), init);
   }
