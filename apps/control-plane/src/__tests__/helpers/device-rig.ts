@@ -190,7 +190,7 @@ export interface BootOptions {
   /** Mount `/api/mandate` (the sign page's router, step 13) with the real ceremony; only the intent delivery is a recorder. */
   /** A managed gateway (IT policy `Team`) locked to this team id, wired as index.ts wires it (the real wrong-team lock). */
   managedTeam?: string;
-  mandate?: { deliver?: CeremonyDeps['deliverGateContent']; reads?: import('../../routes/mandate').MandateReads };
+  mandate?: { deliver?: CeremonyDeps['deliverGateContent']; reads?: import('../../routes/mandate').MandateReads; kept?: import('../../routes/mandate').KeptMandates };
 }
 
 export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
@@ -279,7 +279,7 @@ export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
       signedMandate: async (authorizationId: string) => { const r = await o.mandate!.reads?.signedMandate?.(authorizationId); return r && 'old' in r ? r.old : null; },
       ...(grants ? { grants } : {}),
     });
-    app.use('/api/mandate', json, guard, createMandateRouter(ceremonyDeps, o.mandate.reads));
+    app.use('/api/mandate', json, guard, createMandateRouter(ceremonyDeps, o.mandate.reads, o.mandate.kept));
     app.use('/internal', json, createInternalMandateRouter(() => 'sekret', ceremonyDeps));
   }
   const server: Server = await new Promise(r => { const sv = app.listen(0, o.listenHost ?? '127.0.0.1', () => r(sv)); });

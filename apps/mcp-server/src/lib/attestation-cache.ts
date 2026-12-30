@@ -248,13 +248,14 @@ export class AttestationCache {
    * (recheck R4 F2): it is not honoured (nothing is cached for it) and it is listed as held back with this verdict, so the page and
    * the AI can say why. The timer's re-check asks again; once the server serves it again and every check holds, it gates again.
    */
-  holdNotServed(authorizationId: string, profileId: string): void {
+  holdNotServed(authorizationId: string, profileId: string, stored?: { ownerDid?: string; mandateId?: string }): void {
     const e = this.ending.get(authorizationId);
-    // who owns it and which mandate it is, from what this gateway knew of it (the page names the person's own mandate as theirs)
+    // who owns it and which mandate it is, from what this gateway knew of it (the page names the person's own mandate as theirs);
+    // after a restart only the stored gate's own record of the mandate it verified knows (gate-store.ts GateEntry.ownerDid)
     const prev = this.withheld.get(authorizationId);
     const known = this.lastKnown.get(authorizationId);
-    const ownerDid = prev?.ownerDid ?? known?.ownerDid;
-    const mandateId = prev?.mandateId ?? known?.mandateId;
+    const ownerDid = prev?.ownerDid ?? known?.ownerDid ?? stored?.ownerDid;
+    const mandateId = prev?.mandateId ?? known?.mandateId ?? stored?.mandateId;
     const who = { ...(ownerDid ? { ownerDid } : {}), ...(mandateId ? { mandateId } : {}) };
     this.authorizations.delete(authorizationId);
     if (e === 'revoked' || e === 'expired') {
@@ -278,6 +279,35 @@ export class AttestationCache {
   /** Every mandate this gateway holds back, with the gateway's own verdict (for the page's "held back" list; read-only). */
   withheldList(): Array<{ authorizationId: string; code: string; profileId?: string; ownerDid?: string; mandateId?: string }> {
     return [...this.withheld.entries()].map(([authorizationId, w]) => ({ authorizationId, code: w.code, profileId: w.profileId, ownerDid: w.ownerDid, mandateId: w.mandateId }));
+  }
+
+  /**
+   * The person removed a kept, not-used mandate from this computer (C4, "Remove from this computer"): everything this cache holds
+   * of it goes, so the timer's re-check no longer asks the server about it. Only for the re-sync's own hold ({@link isNotServedHold});
+   * the caller checks that first (kept-gates.ts). Returns whether it was such a hold.
+   */
+  forgetKept(authorizationId: string): boolean {
+    if (!this.isNotServedHold(authorizationId)) return false;
+    // The removal wins over a sync already on its way: from now on this id is never asked about, cached or held again here.
+    this.removedHere.add(authorizationId);
+    this.dropAll(authorizationId);
+    return true;
+  }
+
+  /** Ids the person removed from this computer ({@link forgetKept}). In memory: their stored gate is gone from disk. */
+  private removedHere = new Set<string>();
+
+  /** The person gives this id on this computer again (gate-content-route.ts: a give or a renewal keeps the id): the removal no longer holds. */
+  clearRemoved(authorizationId: string): void {
+    this.removedHere.delete(authorizationId);
+  }
+
+  private dropAll(authorizationId: string): void {
+    this.withheld.delete(authorizationId);
+    this.authorizations.delete(authorizationId);
+    this.ending.delete(authorizationId);
+    this.lastKnown.delete(authorizationId);
+    this.verifiedAt.delete(authorizationId);
   }
 
   /**
@@ -561,6 +591,14 @@ export class AttestationCache {
    * Fetch attestation data from SP for a frame hash and cache it.
    */
   async syncAuthorization(authorizationId: string): Promise<CachedAuthorization | null> {
+    // Removed from this computer by the person (C4): not asked about again; and a sync that was already on its way leaves nothing behind.
+    if (this.removedHere.has(authorizationId)) return null;
+    const got = await this.syncFromServer(authorizationId);
+    if (this.removedHere.has(authorizationId)) { this.dropAll(authorizationId); return null; }
+    return got;
+  }
+
+  private async syncFromServer(authorizationId: string): Promise<CachedAuthorization | null> {
     const result = await this.spClient.getAttestations(authorizationId);
     this.ending.delete(authorizationId);
     // Not served: nothing of it is honoured from now on (not even until it would be stale).

@@ -291,6 +291,9 @@ export class SharedState {
       context?: Record<string, string | number>;
       contextLabels?: Record<string, Record<string, string>>;
       expiresAt?: number;
+      /** From the mandate this gateway verified (see GateEntry.ownerDid). */
+      ownerDid?: string;
+      mandateId?: string;
     },
   ): void {
     // Key the entry by the per-ceremony id — twins can never collide.
@@ -304,6 +307,8 @@ export class SharedState {
       context: opts?.context,
       contextLabels: opts?.contextLabels,
       ...(opts?.expiresAt !== undefined ? { expiresAt: opts.expiresAt } : {}),
+      ...(opts?.ownerDid ? { ownerDid: opts.ownerDid } : {}),
+      ...(opts?.mandateId ? { mandateId: opts.mandateId } : {}),
       storedAt: new Date().toISOString(),
     });
   }
