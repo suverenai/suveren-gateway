@@ -141,7 +141,9 @@ describe('the grant: what is signed and what is sent', () => {
     expect(g[0]).toMatchObject({ op: 'grant', version: 1, userId: 'u1', keyId: w.keyId });
     expect(g[0].check).toMatchObject({ signature: expect.any(String) });
     const shown = await w.touches.mock.results[0].value;
-    expect(shown.reason).toBe('grant the mandate for "' + SALES.id + '"');
+    // item 78: the window names the area ("Sales"), not the profile's full id
+    expect(shown.reason).toBe('grant the mandate for "Sales"');
+    expect(shown.reason).not.toContain(SALES.id);
     expect(reasonFor(Buffer.from(dk.signedBytes(g[0].grant)))).toBe(shown.reason);
     // the order: the grant is stored before the body and the body before the mandate request
     const order = w.mandates.posts.map(p => p.path.replace(/\/[A-Za-z0-9_-]{20,}\//, '/:id/'));
@@ -424,6 +426,8 @@ describe('change, renewal and revoke', () => {
     expect(w.mandates.issued.find(i => i.authorizationId === authzOf(second))!.revoked).toBe(false);
     // the legacy revoke of the replaced mandate is never sent: the Authority Server ended it
     expect(w.mandates.posts.some(p => /\/api\/authorizations\/.*\/revoke/.test(p.path))).toBe(false);
+    // the person did it here: the old mandate stops on this gateway and its stored gate goes now, not on the server's later word (R4 F2)
+    expect(w.gw.replacedCalls).toEqual([`record ${authzOf(first)} ${authzOf(second)}`, `clear ${authzOf(first)}`]);
     expect(w.touches).toHaveBeenCalledTimes(2);
     // the older body is gone at the AS
     expect(w.mandates.bodies.map(b => b.version)).toEqual([2]);

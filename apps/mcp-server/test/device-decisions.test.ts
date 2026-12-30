@@ -17,6 +17,7 @@ import { resetTeamListBackoff } from '../src/lib/device-decisions';
 import express from 'express';
 import { createServer, type Server, type IncomingMessage } from 'node:http';
 import { randomBytes, randomUUID, generateKeyPairSync, sign as cryptoSign, type KeyObject } from 'node:crypto';
+import { ApprovedArgsStore } from '../src/lib/approved-args-store';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -224,7 +225,13 @@ class FakeAs {
     }
     if (req.method === 'POST' && url.pathname === '/api/as/ticket') {
       this.tickets++;
-      if (this.refuseTicket) return json(this.refuseTicket.status, this.refuseTicket.body);
+      if (this.refuseTicket) {
+        // As the real Authority Server: a refused ticket request on a committed proposal closes the proposal (refused).
+        const id = String((JSON.parse(raw) as Record<string, unknown>).proposalId);
+        const p = this.proposals.get(id);
+        if (p) this.proposals.set(id, { ...p, status: 'refused' });
+        return json(this.refuseTicket.status, this.refuseTicket.body);
+      }
       if (this.dropTicketAnswer) {
         const body = JSON.parse(raw) as Record<string, unknown>;
         this.issue(body);
@@ -345,6 +352,8 @@ async function world(o: {
     },
     executionLog: { record: vi.fn() },
     executionJournal: new ExecutionJournal(dir),
+    // the sealed copy of the approved arguments, unlocked as on a signed-in gateway (approved-args-store.ts)
+    approvedArgs: (() => { const a = new ApprovedArgsStore(dir); a.setVaultKey(randomBytes(32)); return a; })(),
     archiveReceipt: vi.fn().mockResolvedValue(undefined),
   } as unknown as SharedState;
 
@@ -866,7 +875,7 @@ describe('above-cap proposals: the signed approvers, as many as the mandate says
     const r = await w.run();
     expect(r.isError, r.text).toBe(true);
     expect(ticketCalls(w)).toBe(1);
-    expect(r.text).toContain('the Authority Server refused its ticket');
+    expect(r.text).toContain('is CLOSED and will never run. The Authority Server\'s reason:');
     expect(r.text).toContain('no longer in the team');
     expect(r.text).toContain('Tell the person that an approver left the team; they decide who approves it now.');
     expect(r.text).not.toMatch(/higher limit/);

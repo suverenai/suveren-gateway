@@ -130,6 +130,7 @@ import { applyPendingReset } from './lib/reset-data';
 import { firstStartFragment, touchUnlockFragment, NOTIFY_OPENER_TTL_MS } from './lib/first-start-claim';
 import { handoffUrl } from '../../../bundle/lib/handoff.mjs';
 import { loadInternalSecret, internalSecret as internalSecretValue } from './lib/internal-secret';
+import { watchSupervisor } from './lib/supervisor-watch';
 import { InternalPeerUnproven, mountInternalAuth } from './lib/internal-auth';
 import { formatPinFingerprint, buildPinnedHttpsAgent, isPinCheckError, type AsFetchPinning } from './lib/as-tls-pin';
 import { asAuthHeaders } from './lib/as-credential';
@@ -268,6 +269,7 @@ const shownSnapshotStore = new ShownSnapshotStore(DATA_DIR);
 // ─── CP↔MCP shared secret (generated once per process start) ────────────
 
 loadInternalSecret(); // from the supervisor's pipe (bundle/server.js); an explicit env value still counts where an operator sets one
+watchSupervisor('[Control Plane]'); // stop when bundle/server.js is gone (lib/supervisor-watch.ts)
 const internalSecret = internalSecretValue() || randomBytes(32).toString('hex');
 setInternalSecret(internalSecret);
 

@@ -217,3 +217,13 @@ describe('requestBlockView: a record the AI wrote (B1)', () => {
     expect(v.tag).toBe('Linked by the AI');
   });
 });
+
+describe('R3-1: a colleague\'s request — request and history are not read on this computer', () => {
+  it('request and history say "not available on this computer"; the shape is one the card draws', async () => {
+    const { isRequestContext } = await import('./request-context-view');
+    expect(requestBlockView({ status: 'not_this_computer' }).note).toMatch(/not available on this computer/i);
+    expect(historyBlockView({ status: 'not_this_computer' }).note).toMatch(/not available on this computer/i);
+    expect(historyBlockView({ status: 'not_this_computer' }).items).toEqual([]);
+    expect(isRequestContext({ request: { status: 'not_this_computer' }, history: { status: 'not_this_computer' } })).toBe(true);
+  });
+});

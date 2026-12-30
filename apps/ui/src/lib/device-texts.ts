@@ -21,6 +21,7 @@ const T_BASE = liveTexts({
   passwordHint: 'At least 10 characters.', // 3
   passwordAgainLabel: 'Password again', // 4
   passwordButton: 'Set password', // 5
+  passwordNotNow: 'Not now', // text round 2026-12-31 item 5: leave the offer, keep the account-key sign-in
   passwordTooShort: 'Too short. Use at least 10 characters.', // 6
   passwordMismatch: 'The two passwords are different.', // 7
   passwordExists: 'A password is already set. Use it to unlock.', // 8
@@ -91,6 +92,9 @@ const T_BASE = liveTexts({
   unlockRetry: 'Try again',
   unlockSigningIn: 'Signing in to your account...', // 16
   unlockTouchButton: 'Unlock with Touch ID', // 18
+  /** Touch ID is on, but this browser may not ask for a touch yet (never signed in here with the password, or the
+   *  one-time key of `suveren-gateway open` is used up). Approved 2026-12-29 (text round item 23 A). */
+  unlockTouchNotHere: 'Touch ID is not offered in this browser yet. To use it here, type your unlock password once, or run `suveren-gateway open` in a terminal.',
   unlockOr: 'or', // 19
   unlockTouchPrompt: 'unlock your gateway', // 20 (the helper's Touch ID window: "Suveren is trying to unlock your gateway")
   unlockDone: 'Unlocked.', // 26
@@ -160,6 +164,8 @@ const T_BASE = liveTexts({
 /** The Windows words (lib/platform-words.ts): on a Windows gateway Windows Hello unlocks, where a Mac has Touch ID. */
 const T_WINDOWS = liveTexts({
   unlockTouchButton: 'Unlock with Windows Hello', // approved 2026-12-01
+  /** No Windows Hello wording was approved for item 23: nothing is shown on Windows (as before). */
+  unlockTouchNotHere: '',
   touchCancelled: 'Cancelled. Use Windows Hello again, or type your password.', // approved 2026-12-01
   touchNotRecognised: 'Windows Hello did not recognise you. Try again, or type your password.', // approved 2026-12-01
   touchLocked: 'Windows Hello is locked after too many tries. Type your unlock password here.', // approved 2026-12-01

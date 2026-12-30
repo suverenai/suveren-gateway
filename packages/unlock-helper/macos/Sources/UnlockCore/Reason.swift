@@ -65,8 +65,24 @@ public enum ReasonText {
     /// Approved 2026-12-23 (team approval S1): version 1 of a member list, the admin alone. Names no member: nobody is added.
     public static let startList = "start the member list of your team"
     public static func addMember(_ name: String, _ code: String) -> String { "add \(quoted(name)) to your team (code \(code))" }
-    public static func grantMandate(_ profile: String) -> String { "grant the mandate for \(quoted(profile))" }
-    public static func changeMandate(_ profile: String) -> String { "change the mandate for \(quoted(profile))" }
+    public static func grantMandate(_ profile: String) -> String { "grant the mandate for \(quoted(areaName(profile)))" }
+    public static func changeMandate(_ profile: String) -> String { "change the mandate for \(quoted(areaName(profile)))" }
+    /// The area a profile id names, derived from the id (text round 2026-12-31, item 78): the name before `@` in the id's last
+    /// path segment, first letter upper case ("…/hap-profiles/sales@0.4" -> "Sales"; the rule of the approval prompt's `approveLabel`).
+    /// Built from the signed object only. The raw name must be plain ASCII (checked BEFORE any case change, split on Unicode scalars,
+    /// so every mirror agrees byte for byte); anything else keeps the whole id, quoted as before.
+    static func areaName(_ profileId: String) -> String {
+        let scalars = Array(profileId.unicodeScalars)
+        let start = (scalars.lastIndex(of: "/").map { $0 + 1 }) ?? 0
+        var seg = Array(scalars[start...])
+        if let at = seg.firstIndex(of: "@") { seg = Array(seg[..<at]) }
+        var view = String.UnicodeScalarView(); view.append(contentsOf: seg)
+        let raw = String(view)
+        guard isPlainName(raw), let first = seg.first else { return profileId }
+        guard first.value >= 0x61 && first.value <= 0x7A, let upper = Unicode.Scalar(first.value - 0x20) else { return raw }
+        var out = String.UnicodeScalarView(); out.append(upper); out.append(contentsOf: seg.dropFirst())
+        return String(out)
+    }
 
     static let changeRequestMembers: Set<String> = ["request_id", "kind", "name", "change_hash", "gateway_key_id", "expires_at"]
     static let unlockSwitchMembers: Set<String> = ["typ", "v", "action", "nonce", "issued_at"]

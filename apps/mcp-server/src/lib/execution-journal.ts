@@ -208,6 +208,22 @@ export class ExecutionJournal {
   }
 
   /**
+   * Close a `requested` row as not run: its ticket may have been issued, but this gateway stopped before it started the
+   * action and will not start it now (no approved arguments to run, or asked too long ago). Nothing ran. Only a
+   * `requested` row is closed; any other state stays as it is.
+   */
+  closeNotRun(requestKey: string, detail: string): void {
+    const file = this.load();
+    const row = file.entries.find(e => e.requestKey === requestKey && e.state === 'requested');
+    if (!row) return;
+    row.state = 'failed';
+    row.outcome = 'not_run';
+    row.detail = detail.length > DETAIL_CAP ? detail.slice(0, DETAIL_CAP) : detail;
+    row.finishedAt = nowSec();
+    this.persist(file);
+  }
+
+  /**
    * Claim the ticket for execution — the atomic move to `intent` ("started")
    * BEFORE the downstream call (*One execution per ticket*, rule 2). Refuses
    * if a row for that ticket already exists, whatever its state — deciding

@@ -252,7 +252,7 @@ describe('the phone screens (both widths use the same markup and the same tokens
         expect(drawn(open(null))).toBe(false);
         expect(text(open(null))).toContain(P.cardChecking);
         for (const reason of ['owner_chain_unavailable', 'owner_chain_invalid', 'owner_chain_changed', 'team_unavailable', 'team_list_invalid', 'team_list_changed', 'team_anchor_missing',
-          'owner_not_in_team', 'you_not_in_team', 'not_an_approver', 'mandate_signature', 'mandate_invalid', 'mandate_not_granted', 'profile_mismatch'] as const) {
+          'owner_not_in_team', 'you_not_in_team', 'not_an_approver', 'mandate_signature', 'mandate_invalid', 'mandate_not_granted', 'colleague_mandate_not_granted', 'profile_mismatch'] as const) {
           const m = open({ ok: false, reason });
           expect(drawn(m), reason).toBe(false);
           expect(m, reason).not.toContain('anna@example.com');

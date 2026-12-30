@@ -56,6 +56,7 @@ export function UnlockScreen({ state, onPassword, onTouch, onRetry }: UnlockScre
     <DeviceScreen title={T.unlockTitle}>
       {state.notice ? <Notice kind="info">{state.notice}</Notice> : <p>{state.lockedThisRun ? T.unlockWhyLocked : T.unlockWhy}</p>}
       {state.error && <Notice kind="error">{state.error}</Notice>}
+      {state.touchNotHere && !state.passwordOnly && T.unlockTouchNotHere && <Notice kind="info"><span data-testid="unlock-touch-not-here">{T.unlockTouchNotHere.split('`').map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}</span></Notice>}
       {showTouch && (
         <>
           <button className="btn btn-primary btn-full btn-lg" onClick={onTouch} disabled={state.touchBusy || state.busy}>

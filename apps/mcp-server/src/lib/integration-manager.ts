@@ -16,7 +16,7 @@ import { isReservedCredentialName } from './reserved-credentials';
 import { homedir } from 'node:os';
 import { join, delimiter } from 'node:path';
 import { existsSync, writeFileSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { execFile } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
@@ -93,6 +93,9 @@ const OFFLINE_MODE = process.env.SUVEREN_OFFLINE === '1';
  * process-wide: two managers in one process would still collide.
  */
 let installLock: Promise<unknown> = Promise.resolve();
+
+/** One npm install in flight (IntegrationManager.installs). */
+interface InstallInFlight { child: ChildProcess; done: Promise<void>; endedByShutdown: boolean }
 
 export function withInstallLock<T>(task: () => Promise<T>): Promise<T> {
   const run = installLock.then(task, task);
@@ -442,6 +445,15 @@ export function withoutBuiltinOnlyGating<T extends { createsMandate?: unknown } 
 
 export class IntegrationManager {
   private running = new Map<string, RunningIntegration>();
+  /**
+   * The connector installs (npm) in flight. shutdown() ends them and waits: a gateway that stopped while npm was still
+   * writing into integrations/trees/<tree> left npm running, orphaned, in a folder that its next user (a restart, a
+   * clean-up) then raced.
+   */
+  private installs = new Set<InstallInFlight>();
+  private shuttingDown = false;
+  /** Set by a final shutdown (the process is ending); never reset. */
+  private finalShutdown = false;
   /** In-process tool groups (see builtin-integration.ts) — kept apart from `running` on purpose. */
   private builtins = new Map<string, { def: BuiltinIntegration; tools: DiscoveredTool[] }>();
   private onToolsChanged: (() => void) | null = null;
@@ -738,6 +750,7 @@ export class IntegrationManager {
    * nothing at all.
    */
   private async installNow(npmPackage: string, exactVersion?: string, cleanFirst = true): Promise<void> {
+    if (this.shuttingDown || this.finalShutdown) throw new Error(`Not installing ${npmPackage}: the gateway is shutting down.`);
     const willUseLock = exactVersion !== undefined && lockRefusal(npmPackage, exactVersion) === null;
     // An install from the lock goes into a fresh tree and never touches the one in use (connector-tree.ts).
     const pkgDir = join(treeRoot(), 'node_modules', ...npmPackage.split('/'));
@@ -784,7 +797,11 @@ export class IntegrationManager {
       // `--loglevel http`: one line per request, so a working install shows progress to the watch below.
       : ['install', '--ignore-scripts', '--no-fund', '--no-audit', '--loglevel', 'http', spec];
 
+    const inFlight: { entry?: InstallInFlight } = {};
+    try {
     await new Promise<void>((resolve, reject) => {
+      let exited!: () => void;
+      const done = new Promise<void>(r => { exited = r; });
       const child = execFile(
         'npm',
         npmArgs,
@@ -804,6 +821,12 @@ export class IntegrationManager {
         },
         (err, _stdout, stderr) => {
           watch.stop();
+          if (inFlight.entry) this.installs.delete(inFlight.entry);
+          exited();
+          if (inFlight.entry?.endedByShutdown) {
+            reject(new Error(`Installing ${spec} was stopped because the gateway is shutting down. Nothing was activated.`));
+            return;
+          }
           if (stalled) return;
           if (err) {
             const tail = stderr ? stderr.trim().slice(-2000) : '';
@@ -813,6 +836,8 @@ export class IntegrationManager {
           resolve();
         },
       );
+      inFlight.entry = { child, done, endedByShutdown: false };
+      this.installs.add(inFlight.entry);
       let stalled = false;
       const modules = join(installRoot, 'node_modules');
       const limit = npmInstallIdleMs();
@@ -830,8 +855,13 @@ export class IntegrationManager {
       });
       child.stdout?.on('data', () => watch.touch());
       child.stderr?.on('data', () => watch.touch());
-      child.on('error', err => { watch.stop(); reject(new Error(`Failed to run npm for ${spec}: ${err.message}`)); });
+      child.on('error', err => { watch.stop(); if (inFlight.entry) this.installs.delete(inFlight.entry); exited(); reject(new Error(`Failed to run npm for ${spec}: ${err.message}`)); });
     });
+    } catch (err) {
+      // An install that shutdown ended never activates a tree; npm has exited, so the half-written tree can go now.
+      if (inFlight.entry?.endedByShutdown && tree) this.discardTree(tree.root);
+      throw err;
+    }
 
     if (tree) {
       // The same comparison the next start makes (treeOutdatedReason): a tree accepted here is never reinstalled for it.
@@ -1086,7 +1116,7 @@ export class IntegrationManager {
     // Resolve environment variables from vault references
     const env = this.resolveEnvKeys(config);
     // A1-2: no setting the person gave may point into the gateway's data folder (vault copy, journal, databases).
-    refuseDataFolderPaths(config.id, env, DEFAULT_DATA_DIR);
+    refuseDataFolderPaths(config.name || config.id, env, DEFAULT_DATA_DIR);
     const credentialEnv = stableEnvKey(env);
 
     // Normalize the mode env var to the literal "simulation" string. The
@@ -1856,15 +1886,51 @@ export class IntegrationManager {
   }
 
   /**
-   * Gracefully shut down all running integrations.
+   * Gracefully shut down all running integrations and end every install in flight. `final`: the process is ending; no
+   * install may start afterwards.
    */
-  async shutdown(): Promise<void> {
-    const ids = Array.from(this.running.keys());
-    await Promise.allSettled(ids.map(id => this.stopIntegration(id)));
+  async shutdown(opts: { final?: boolean } = {}): Promise<void> {
+    this.shuttingDown = true;
+    if (opts.final) this.finalShutdown = true;
+    try {
+      const ids = Array.from(this.running.keys());
+      await Promise.allSettled([
+        ...ids.map(id => this.stopIntegration(id)),
+        this.endInstalls(),
+      ]);
+    } finally {
+      // The gateway process is ending (a signal): installs still queued behind the one that was ended must never start npm
+      // afterwards, so the refusal stays. Any other shutdown (/internal/stop-all-running) is followed by more starts.
+      this.shuttingDown = false;
+    }
     console.error(`[IntegrationManager] All integrations shut down`);
   }
 
   // ─── Private ──────────────────────────────────────────────────────────────
+
+  /**
+   * End every connector install in flight and wait (bounded) for npm to exit, so nothing is still writing into a tree
+   * when the gateway is gone. Windows: npm runs through a shell, so the whole process tree is ended (taskkill /T /F, as
+   * `suveren-gateway stop` does); elsewhere SIGTERM, then SIGKILL if npm has not exited after 3 s.
+   */
+  private async endInstalls(): Promise<void> {
+    const all = [...this.installs];
+    for (const entry of all) {
+      entry.endedByShutdown = true;
+      const pid = entry.child.pid;
+      if (process.platform === 'win32' && pid !== undefined) {
+        try { spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => entry.child.kill()); }
+        catch { entry.child.kill(); }
+      } else {
+        try { entry.child.kill('SIGTERM'); } catch { /* already gone */ }
+      }
+    }
+    const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms).unref());
+    await Promise.race([Promise.all(all.map(e => e.done)), wait(3000)]);
+    const alive = all.filter(e => this.installs.has(e));
+    for (const entry of alive) { try { entry.child.kill('SIGKILL'); } catch { /* already gone */ } }
+    if (alive.length) await Promise.race([Promise.all(alive.map(e => e.done)), wait(5000)]);
+  }
 
   /**
    * Resolve envKeys from serviceCredentials.

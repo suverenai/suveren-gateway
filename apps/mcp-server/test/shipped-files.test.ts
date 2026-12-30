@@ -254,7 +254,7 @@ describe('what the lock does not explain', () => {
   it('a node_modules folder above the tree is refused; one in the home folder is only logged (the loader does not look there)', async () => {
     const a = make();
     mkdirSync(join(dirname(a.tree), 'node_modules'));
-    expect(await check(a.lockDir, a.tree)).toMatch(/Node looks in it for libraries/);
+    expect(await check(a.lockDir, a.tree)).toMatch(/could feed them code that is not theirs/);
     const b = make();
     mkdirSync(join(HOME, '.node_modules'), { recursive: true });
     const lines: string[] = [];
@@ -273,7 +273,7 @@ describe('what the lock does not explain', () => {
     const linkParent = mkdtempSync(join(tmpdir(), 'shipped-files-linkparent-'));
     dirs.push(linkParent);
     symlinkSync(elsewhere, join(linkParent, 'via'));
-    expect(await check(a.lockDir, join(linkParent, 'via', 'tree'))).toMatch(/Node looks in it for libraries/);
+    expect(await check(a.lockDir, join(linkParent, 'via', 'tree'))).toMatch(/could feed them code that is not theirs/);
   });
 
   it('a node_modules above the tree that holds the gateway\'s own code is accepted', async () => {
@@ -330,9 +330,9 @@ describe('what the lock does not explain', () => {
     expect(lines.join('\n')).toMatch(/flat install of an earlier gateway/);
     // once this process has run its start clean-up, the flat install cannot be left: it was placed there, and is refused
     markOldFlatInstallRemoved();
-    try { expect(await check(a.lockDir, tree)).toMatch(/Node looks in it for libraries/); } finally { resetOldFlatInstallRemovedForTests(); }
+    try { expect(await check(a.lockDir, tree)).toMatch(/could feed them code that is not theirs/); } finally { resetOldFlatInstallRemovedForTests(); }
     mkdirSync(join(dirname(integrations), 'node_modules'));
-    expect(await check(a.lockDir, tree)).toMatch(/Node looks in it for libraries/);
+    expect(await check(a.lockDir, tree)).toMatch(/could feed them code that is not theirs/);
   });
 
   it.skipIf(process.platform === 'win32')('a FIFO in a package is refused without being opened (no hang)', async () => {

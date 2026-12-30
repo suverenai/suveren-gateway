@@ -36,6 +36,10 @@ import { shortFingerprint } from '../lib/document-preview';
 import { systemDisplayName } from '../lib/approval-view';
 import type { IntegrationManifest } from '../types';
 
+
+/** R3-1, DRAFT (text round addendum 2): an attachment of a request filed on another computer. */
+export const ATTACHMENT_NOT_THIS_COMPUTER = 'Not available on this computer.';
+
 export interface AttachmentsSealedBoxProps {
   attachments: SealedAttachmentDisplay[];
   inserts: SealedInsertDisplay[];
@@ -116,6 +120,9 @@ function AttachmentBox({ a, manifests, preview }: {
           <p className="preview-note" data-testid="attachment-changed" style={{ color: 'var(--check-failed)', fontWeight: 700 }}>
             &#10005; changed since it was sealed
           </p>
+        ) : preview.status === 'unavailable' && preview.reason === 'not_this_computer' ? (
+          // R3-1: the file is with the connector of the computer that filed the request; nothing was read here.
+          <div className="preview-note" data-testid="attachment-not-this-computer">{ATTACHMENT_NOT_THIS_COMPUTER}</div>
         ) : (
           <div className="preview-note">Preview not available.</div>
         )}

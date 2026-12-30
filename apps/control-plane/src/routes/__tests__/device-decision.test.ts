@@ -84,7 +84,7 @@ describe('a decision on the gateway page of a gateway with a device chain', () =
     w.props.add({ id: 'p1', tool: 'email__send', toolArgs: ARGS, contentHash: HASH });
     const r = await w.decide('p1', 'approve', { shown_hash: `sha256:${'a'.repeat(64)}` });
     expect(r.status).toBe(200);
-    expect(r.body).toMatchObject({ status: 'committed', receipt: { id: 'ticket-1' } });
+    expect(r.body).toMatchObject({ status: 'committed', receipt: { id: 'approval-1', type: 'action-approval' } });
     expect(w.props.proposals.get('p1')!.status).toBe('committed');
     // what the AS stored is what the gateway signed: the proposal's own fields, this computer's key, the chain head it verified
     const d = sentDecision(w).decision;

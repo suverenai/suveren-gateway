@@ -101,9 +101,10 @@ describe('Linux systemd user unit', () => {
     expect(u).toContain('Environment="SUVEREN_DATA_DIR=/home/a/My Data/.suveren"');
   });
 
-  it('A7-9: a value with a newline or a quote is refused (it would add a unit line); ExecStart is quoted; % stays literal', () => {
-    expect(() => unit('/home/a/x"\nExecStartPre=/tmp/evil')).toThrow(/newline, a quote/);
-    expect(() => unit('/home/a/x\nExecStartPre=/tmp/evil')).toThrow(/newline/);
+  it('A7-9: a value with a line break is refused (it would add a unit line); a quote is escaped; ExecStart is quoted; % stays literal', () => {
+    expect(() => unit('/home/a/x"\nExecStartPre=/tmp/evil')).toThrow(/line break/);
+    expect(unit('/home/a/x" ExecStartPre=/tmp/evil')).toContain('Environment="SUVEREN_DATA_DIR=/home/a/x\\" ExecStartPre=/tmp/evil"');
+    expect(() => unit('/home/a/x\nExecStartPre=/tmp/evil')).toThrow(/line break/);
     const u = buildSystemdUnit({ nodePath: '/home/u/my node/bin/node', serverEntry: '/s.js', logFile: '/l', dataDir: '/d', path: '/bin:%h/bin' });
     expect(u).toContain('ExecStart="/home/u/my node/bin/node" "/s.js" --autostart');
     expect(u).toContain('Environment="PATH=/bin:%%h/bin"');

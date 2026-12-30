@@ -107,6 +107,12 @@ const UNGOVERNED_SENTENCE = 'this mandate does not allow it.';
 const UNGOVERNED_ADVICE = 'Nothing ran. To allow this, grant a new mandate that sets a limit for it.';
 const UNGOVERNED_SUMMARY = 'grant a new mandate or ignore it';
 
+/** The AI asked for too many approvals (tool-proxy.ts reserveProposal): no check of the request failed, so not the check
+ *  words. Heading and advice approved 2026-12-29 (text round item 19.2 A). Keyed by the refusal code, as above. */
+const RATE_LIMITED = 'PROPOSAL_RATE_LIMITED';
+export const RATE_LIMITED_HEADING = 'Stopped: too many approval requests';
+export const RATE_LIMITED_ADVICE = 'Nothing was asked. If you expected this many, wait or raise it with the AI.';
+
 /** "Allowed domains" → "allowed domains"; a raw key "allowed_domains" → "allowed domains". */
 function lowerFirst(label: string): string {
   const words = label.includes('_') ? label.replace(/_/g, ' ') : label;
@@ -227,10 +233,10 @@ export function blockedView(
   const kind = kindOf(r);
   const label = fieldLabel(profile, r.field);
   return {
-    title: TITLE[kind],
+    title: r.code === RATE_LIMITED ? RATE_LIMITED_HEADING : TITLE[kind],
     sentence: sentenceFor(r, label, profile, names),
     sourceLine: sourceLine(r, mandateTitlesById, names),
-    whatYouCanDo: r.code === UNGOVERNED ? UNGOVERNED_ADVICE : WHAT_YOU_CAN_DO[kind],
+    whatYouCanDo: r.code === UNGOVERNED ? UNGOVERNED_ADVICE : r.code === RATE_LIMITED ? RATE_LIMITED_ADVICE : WHAT_YOU_CAN_DO[kind],
     whatYouCanDoSummary: r.code === UNGOVERNED ? UNGOVERNED_SUMMARY : 'change the mandate or ignore it',
     grantNew: r.code === UNGOVERNED,
   };
@@ -305,6 +311,7 @@ const REASON_LEAD: Record<DenialKind, string> = {
 /** The bold lead of the one ✕ line (§18.4) — one phrase per refusal kind. */
 export function reasonLead(r: DenialRecord): string {
   if (r.code === UNGOVERNED) return UNGOVERNED_LEAD;
+  if (r.code === RATE_LIMITED) return RATE_LIMITED_HEADING;
   return REASON_LEAD[kindOf(r)];
 }
 

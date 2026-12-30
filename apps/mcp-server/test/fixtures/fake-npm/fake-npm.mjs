@@ -16,6 +16,8 @@
  *                   at all, and with what spec.
  *   fail — if true, exits non-zero without writing anything, so the
  *                   test can exercise the "update failed" path.
+ *   hang — a file path: the process writes its pid there, then keeps writing into node_modules until it is killed
+ *                   (an install that is still running when the gateway stops).
  */
 import { writeFileSync, mkdirSync, appendFileSync, chmodSync, readFileSync } from 'node:fs';
 import { writeFakePackage } from './file-list.mjs';
@@ -38,6 +40,13 @@ if (control.log) {
 if (control.fail === true) {
   process.stderr.write('fake-npm: simulated registry/network failure\n');
   process.exit(1);
+}
+
+if (typeof control.hang === 'string') {
+  mkdirSync(join(process.cwd(), 'node_modules'), { recursive: true });
+  setInterval(() => { try { writeFileSync(join(process.cwd(), 'node_modules', 'still-writing'), String(Date.now())); } catch { /* folder removed */ } }, 20);
+  writeFileSync(control.hang, String(process.pid));
+  await new Promise(() => {});
 }
 
 function writePackage(root, pkg, version) { writeFakePackage(root, pkg, version); }

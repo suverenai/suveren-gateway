@@ -63,8 +63,14 @@ export function sessionEndText(code: string | null | undefined): string | null {
   return textForCode(code, { screen: 'unlock' });
 }
 
-/** Where the page goes for a path, given who is in. Pure mirror of AppRoutes' guard for the tests. */
+/** Whether the page offers the unlock password now (AppRoutes and AuthGuard). */
 export function offerSetUp(state: AccessState, signedInByAccountKey: boolean): boolean {
   // A gateway with the switch on but no password offers the password once, after a sign-in; never forced, never in other modes.
-  return state.switchOn && !state.passwordSet && signedInByAccountKey;
+  // "Not now" on the offer (text round item 5) keeps the account-key sign-in until the next sign-in.
+  return state.switchOn && !state.passwordSet && signedInByAccountKey && !offerDeclined;
 }
+
+/** Set by "Not now" on the unlock-password offer; only in this tab's memory, cleared at sign-out so the next sign-in offers again. */
+let offerDeclined = false;
+export function declineSetUpOffer(): void { offerDeclined = true; }
+export function resetSetUpOffer(): void { offerDeclined = false; }

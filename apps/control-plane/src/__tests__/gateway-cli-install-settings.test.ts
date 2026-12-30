@@ -5,7 +5,7 @@
  * per-user file or registry.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -161,12 +161,19 @@ describe('REFUSAL: config set with a bad value saves nothing', () => {
     const c = ctx();
     const dataDir = tmp();
     run(c, ['config', 'set', 'data-dir', dataDir]);
-    // A live PID (this test process) in the saved data folder's PID file.
-    writeFileSync(join(dataDir, 'gateway.pid'), String(process.pid));
-    const { status, stderr } = run(c, ['config', 'set', 'port', '15506']);
-    expect(status).toBe(1);
-    expect(stderr).toContain('Stop it first');
-    expect(saved(c).cpPort).toBeUndefined();
+    // A live gateway's PID in the saved data folder's PID file. The CLI checks that the pid is still a gateway
+    // (lib/process-identity.mjs): its command line runs server.js, so the stand-in runs a file of that name.
+    writeFileSync(join(dataDir, 'server.js'), 'setInterval(() => {}, 1000);\n');
+    const gw = spawn(process.execPath, [join(dataDir, 'server.js')], { stdio: 'ignore', windowsHide: true });
+    try {
+      writeFileSync(join(dataDir, 'gateway.pid'), String(gw.pid));
+      const { status, stderr } = run(c, ['config', 'set', 'port', '15506']);
+      expect(status).toBe(1);
+      expect(stderr).toContain('Stop it first');
+      expect(saved(c).cpPort).toBeUndefined();
+    } finally {
+      gw.kill('SIGKILL');
+    }
   });
 });
 

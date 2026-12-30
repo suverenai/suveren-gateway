@@ -252,7 +252,9 @@ if (caReexecNeeded) {
   const child = spawn(
     process.execPath,
     [...childNodeFlags(), THIS_FILE, ...process.argv.slice(2)],
-    { env: childEnv(process.env, { ...POLICY_REMOVED_ENV, NODE_EXTRA_CA_CERTS: effectiveCaFile, SUVEREN_CA_REEXEC_DONE: '1' }), stdio: 'inherit', windowsHide: true },
+    { env: childEnv(process.env, { ...POLICY_REMOVED_ENV, NODE_EXTRA_CA_CERTS: effectiveCaFile, SUVEREN_CA_REEXEC_DONE: '1' }),
+      // 'ipc': the re-executed supervisor stops its halves when this process dies (below, re-check R1 F2).
+      stdio: ['inherit', 'inherit', 'inherit', 'ipc'], windowsHide: true },
   );
   child.on('exit', (code, signal) => {
     if (combinedDirToClean) {
@@ -392,7 +394,9 @@ function spawnWithSecret(script) {
     // windowsHide: on Windows 11 ARM (x64 emulation) these children otherwise got
     // their own visible console windows even under a hidden parent — seen in CI
     // and in a real ARM VM. No effect on macOS/Linux; output still goes to stdio.
-    { env, stdio: ['inherit', 'inherit', 'inherit', 'pipe'], windowsHide: true },
+    // fd 4: an IPC channel the child only watches. The operating system closes it when this process dies, also by
+    // kill -9, and the child then stops (lib/supervisor-watch.ts): no half outlives its supervisor (re-check R1 F2).
+    { env, stdio: ['inherit', 'inherit', 'inherit', 'pipe', 'ipc'], windowsHide: true },
   );
   child.stdio[3].on('error', () => {}); // a child that died before reading is handled by its exit event
   child.stdio[3].end(INTERNAL_SECRET);
@@ -408,6 +412,19 @@ const children = [
   { name: 'mcp-server', proc: mcp },
 ];
 
+// Re-executed for a saved --ca-file (above): this process is itself a child. When the outer one dies (kill -9 of the pid
+// the login service knows), stop both halves and exit, as the halves do when this process dies (supervisor-watch.ts).
+if (process.channel) {
+  process.channel.unref();
+  process.once('disconnect', () => {
+    console.error('[suveren-gateway] The outer process is gone; stopping.');
+    stopping = true;
+    if (portRetryTimer) { clearTimeout(portRetryTimer); portRetryTimer = null; }
+    for (const { proc } of children) if (proc.exitCode === null) proc.kill('SIGTERM');
+    setTimeout(() => process.exit(1), 10_000).unref();
+  });
+}
+
 /**
  * The MCP server exits with this code when another program holds its port (apps/mcp-server/bin/http.ts PORT_HELD_EXIT;
  * keep the two equal). Then the control plane stays open, so the page can say what is wrong, and the MCP server is
@@ -419,10 +436,13 @@ let portRetries = 0;
 let portRetryTimer = null;
 let stopping = false;
 
+// If either child dies, take down the other one and exit. Docker / launchd
+// will then decide whether to restart us. One exception: the MCP server's port held by another program (above).
+let firstExitCode = null; // the first child's exit decides this process's exit code; the later exit (the one we asked for) must not change it
 function watchChild(entry) {
   entry.proc.on('exit', (code, signal) => {
-    const cpEntry = children.find((c) => c.name === 'control-plane');
-    if (!stopping && entry.name === 'mcp-server' && code === MCP_PORT_HELD_EXIT && cpEntry.proc.exitCode === null) {
+    const cpProc = children[0].proc;
+    if (!stopping && firstExitCode === null && entry.name === 'mcp-server' && code === MCP_PORT_HELD_EXIT && cpProc.exitCode === null) {
       const wait = PORT_RETRY_MS[Math.min(portRetries, PORT_RETRY_MS.length - 1)];
       portRetries += 1;
       console.error(`[suveren-gateway] Port ${MCP_PORT} is used by another program, so the AI connection is not running. ` +
@@ -435,20 +455,26 @@ function watchChild(entry) {
       }, wait);
       return;
     }
-    stopping = true;
-    if (portRetryTimer) clearTimeout(portRetryTimer);
     console.error(`[suveren-gateway] ${entry.name} exited (code=${code} signal=${signal}); shutting down`);
+    if (firstExitCode !== null) return;
+    stopping = true;
+    if (portRetryTimer) { clearTimeout(portRetryTimer); portRetryTimer = null; }
+    const exitCode = code ?? (signal ? 1 : 0);
+    firstExitCode = exitCode;
+    const waiting = [];
     for (const other of children) {
       if (other !== entry && other.proc.exitCode === null && other.proc.signalCode === null) {
+        waiting.push(new Promise((resolve) => other.proc.once('exit', resolve)));
         other.proc.kill('SIGTERM');
       }
     }
-    process.exit(code ?? (signal ? 1 : 0));
+    // Wait (at most 10 s) for the other child to finish its own shutdown: the MCP server ends a running connector install
+    // before it exits, and `suveren-gateway stop` waits only for this process.
+    if (waiting.length === 0) process.exit(exitCode);
+    const bound = setTimeout(() => process.exit(exitCode), 10_000);
+    Promise.all(waiting).then(() => { clearTimeout(bound); process.exit(exitCode); });
   });
 }
-
-// If either child dies, take down the other one and exit. Docker / launchd
-// will then decide whether to restart us. One exception: the MCP server's port held by another program (above).
 for (const entry of children) watchChild(entry);
 
 // Forward graceful-shutdown signals to children so they get a chance to

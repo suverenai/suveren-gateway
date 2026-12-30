@@ -11,7 +11,7 @@ import { ReceiptCompleteDialog } from '../../components/ReceiptCompleteDialog';
 import { EmptyState } from '../../components/EmptyState';
 import { AreaFilterPills, type AreaFilterOption } from '../../components/AreaFilterPills';
 import { useVisiblePolling } from '../../hooks/useVisiblePolling';
-import { parseTicketFilter, matchesTicketFilter, isNewTicket, groupTicketsByDay, TICKET_FILTERS, type TicketFilter } from '../../lib/core-objects';
+import { parseTicketFilter, matchesTicketFilter, isNewTicket, groupTicketsByDay, noTicketRowInView, TICKET_FILTERS, type TicketFilter } from '../../lib/core-objects';
 import { useAreaCatalog } from '../../lib/area-catalog';
 import { resolveAreaName, areaIconFor, parseAreaFilter, matchesAreaFilter } from '../../lib/area';
 import { searchState, countLine, SEARCH_TEXTS } from './search-load';
@@ -351,12 +351,13 @@ export function TicketsPage() {
 
   // "No ticket" rows ride the Approved and All views (a refused action was
   // approved by a person), only for the person's own list, under the same
-  // area filter and time range as the tickets around them.
+  // area filter and time range as the tickets around them. A request closed
+  // before anyone approved it is only under All (text round item 10).
   const noTicket = useMemo(() => {
     if (viewTab !== 'mine' || kind === 'automatic') return [] as Array<Proposal & { timestamp: number }>;
     const cutoff = timeRange === 'all' ? 0 : Math.floor(Date.now() / 1000) - (timeRange === '1d' ? 1 : timeRange === '7d' ? 7 : 30) * 86400;
     return refused
-      .filter(p => matchesAreaFilter(p.profileId, areaFilter) && p.refusal!.at >= cutoff)
+      .filter(p => noTicketRowInView(p, kind) && matchesAreaFilter(p.profileId, areaFilter) && p.refusal!.at >= cutoff)
       .map(p => ({ ...p, timestamp: p.refusal!.at }))
       .sort((a, b) => b.timestamp - a.timestamp);
   }, [refused, viewTab, kind, areaFilter, timeRange]);

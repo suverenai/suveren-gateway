@@ -21,6 +21,7 @@ import { SPClient, type SPProposal } from '../src/lib/sp-client';
 import { makeGrantGate, resyncVerdict, checkMandateGrant } from '../src/lib/mandate-grants';
 import { gateStoreHold, type BodyHold } from '../src/lib/mandate-bodies';
 import { GateStore } from '../src/lib/gate-store';
+import { resyncStoredGates } from '../src/lib/gate-resync';
 import { registerProfile, clearProfiles, computeProfileHash, computeScopeHash, computeIntentHash, encryptProposalContent, decryptProposalContent, generateReaderKeyPair, type AgentProfile } from '@hap/core';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -32,7 +33,9 @@ import { DeviceChainStore } from '../../control-plane/src/lib/device-chain-store
 import { DevicePinStore } from '../../control-plane/src/lib/device-pin-store';
 import { MandateGrantStore } from '../../control-plane/src/lib/mandate-grant-store';
 import { pinChainStub } from './helpers/cp-pin-stub';
-import { person, headOf, addDevice, removeDevice, blob, mandatePayload, grantFor, now, MANDATE_ID, AUTHZ, type Person, type GrantRow, type GrantOpts } from './helpers/device-people';
+import { asKey } from './helpers/signed-mandate';
+import { decodeMandateBlob, encodeMandateBlob, signMandate } from '@hap/core';
+import { person, headOf, addDevice, removeDevice, blob, mandatePayload, grantFor, now, MANDATE_ID, AUTHZ, TEST_PAY_PROFILE, TEST_PAY_BOUNDS, type Person, type GrantRow, type GrantOpts } from './helpers/device-people';
 import { mountInternalAuth } from '../../control-plane/src/lib/internal-auth';
 
 const open: Array<() => Promise<void>> = [];
@@ -58,6 +61,18 @@ class FakeAs {
   /** What `GET /api/mandates?authorization_id=` answers as `authorization_id` (a mix-up) */
   answerAuthz: string | null = null;
   revokedIds = new Set<string>();
+  /** The plain limits served with every mandate (a lying server changes them; the signed bounds_hash stays). */
+  bounds: Record<string, string | number> = { ...TEST_PAY_BOUNDS };
+  /** The server's own signing key: every blob it serves is signed with it (a gateway without a device grant checks that). */
+  readonly key = asKey();
+  private signedBlobs = new Map<string, string>();
+  private async signed(b: string): Promise<string> {
+    let out = this.signedBlobs.get(b);
+    if (out) return out;
+    try { out = encodeMandateBlob(await signMandate({ ...decodeMandateBlob(b).payload, issuer: this.key.issuer }, this.key.privateKeyRaw)); } catch { out = b; }
+    this.signedBlobs.set(b, out);
+    return out;
+  }
   private server!: Server;
   url = '';
 
@@ -83,6 +98,7 @@ class FakeAs {
     // NOTE: the real Authority Server has NO `GET /api/auth/session` (POST only, 405 otherwise); the gateway must not depend on one.
     if (req.method === 'GET' && url.pathname === '/api/auth/session') return json(405, { error: 'method not allowed' });
     if (req.method === 'GET' && (m = /^\/api\/authorizations\/([^/]+)$/.exec(url.pathname))) return this.noSummary ? json(404, { error: 'no' }) : json(200, { authorization_id: decodeURIComponent(m[1]), profile_id: 'test-pay@1', group_id: 'g1' });
+    if (req.method === 'GET' && url.pathname === '/api/as/pubkey') return json(200, { publicKey: this.key.publicKeyHex });
     if (req.method === 'GET' && url.pathname === '/api/devices/chain') {
       const did = url.searchParams.get('did') ?? '';
       if (this.failChain) return json(500, { error: 'boom' });
@@ -118,9 +134,9 @@ class FakeAs {
       const list = this.blobs.get(id);
       if (!list) return json(200, { authorization_id: id, mandates: [], complete: false });
       return json(200, {
-        authorization_id: this.answerAuthz ?? id, profile_id: 'test-pay@1', bounds: { profile: 'test-pay@1' }, scope_hash: 'sha256:s', complete: true, revoked: this.revokedIds.has(id),
+        authorization_id: this.answerAuthz ?? id, profile_id: 'test-pay@1', bounds: this.bounds, scope_hash: 'sha256:s', complete: true, revoked: this.revokedIds.has(id),
         required_domains: ['owner'], attested_domains: ['owner'], deferred_commitment_domains: ['owner'],
-        mandates: list.map(b => ({ domain: 'owner', blob: b, expires_at: now() + 3600 })),
+        mandates: await Promise.all(list.map(async b => ({ domain: 'owner', blob: await this.signed(b), expires_at: now() + 3600 }))),
       });
     }
     if (req.method === 'GET' && (m = /^\/api\/proposals\/([^/]+)$/.exec(url.pathname))) {
@@ -251,7 +267,7 @@ async function world(o: { as?: 'owner' | 'approver'; approvers?: Person[]; extra
   return w;
 }
 
-beforeEach(() => { process.env.SUVEREN_DEVICE_KEYS = 'on'; });
+beforeEach(() => { process.env.SUVEREN_DEVICE_KEYS = 'on'; registerProfile('test-pay@1', TEST_PAY_PROFILE); });
 afterEach(async () => {
   for (const c of open.splice(0).reverse()) await c();
   delete process.env.SUVEREN_DEVICE_KEYS;
@@ -387,7 +403,7 @@ describe('a grant that does not hold is not honoured', () => {
 describe('the sealed body on a computer that did not create the mandate: opened, compared with the grant, only then used', () => {
   const PROFILE = {
     id: 'test-pay@1', version: '1', description: 'test',
-    boundsSchema: { keyOrder: ['value_max'], actionTypes: ['pay'], fields: { value_max: { type: 'number', required: true } } },
+    boundsSchema: { keyOrder: ['profile'], actionTypes: ['pay'], fields: { profile: { type: 'string', required: true } } },
     scopeSchema: { keyOrder: ['currency'], fields: { currency: { type: 'string', required: true } } },
     executionContextSchema: { fields: {} }, requiredGates: [], ttl: { default: 1, max: 1 }, retention_minimum: 1,
   } as unknown as AgentProfile;
@@ -650,6 +666,101 @@ describe('the resync of stored gates (bin/http.ts)', () => {
     // an authorization the Authority Server no longer serves is an orphan (the existing rule)
     const none = await w.cache.syncAuthorization('authz_33333333-3333-3333-3333-333333333333');
     expect(resyncVerdict(w.cache, 'authz_33333333-3333-3333-3333-333333333333', !!none)).toBe('orphan');
+  });
+});
+
+describe('a re-sync never deletes a stored mandate on the Authority Server\'s word alone (recheck R4 F2)', () => {
+  async function stored(w: World): Promise<{ gates: GateStore; run: () => Promise<{ synced: number; orphaned: number }>; lines: string[] }> {
+    const dir = mkdtempSync(join(tmpdir(), 'gate-resync-'));
+    open.push(async () => rmSync(dir, { recursive: true, force: true }));
+    const gates = new GateStore(dir);
+    gates.set(AUTHZ, { authorizationId: AUTHZ, path: AUTHZ, profileId: 'test-pay@1', gateContent: { intent: 'pay the suppliers' }, storedAt: new Date().toISOString() });
+    const lines: string[] = [];
+    const run = () => resyncStoredGates({
+      cache: w.cache, gates, log: l => lines.push(l),
+      setGateContent: (g, auth) => gates.set(g.authorizationId, { ...g, profileId: auth.profileId, ...(auth.signedExpiresAt !== undefined ? { expiresAt: auth.signedExpiresAt } : {}) }),
+    });
+    return { gates, run, lines };
+  }
+
+  it('the server answers that it does not know the mandate: the intent stays, nothing is honoured, and it gates again once the server knows it', async () => {
+    const w = await world();
+    const s = await stored(w);
+    expect(await s.run()).toMatchObject({ synced: 1, orphaned: 0 });
+    // the answer the real Authority Server gives for an id it does not know (and a server restored from an old backup)
+    w.as.blobs.delete(AUTHZ);
+    expect(await s.run()).toMatchObject({ synced: 0, orphaned: 0 });
+    expect(s.gates.get(AUTHZ)?.gateContent.intent).toBe('pay the suppliers');
+    expect(w.cache.getAuthorization(AUTHZ)).toBeNull();
+    expect(w.cache.withheldReason(AUTHZ)?.code).toBe('mandate_unknown_at_server');
+    expect(w.cache.withheldList().map(h => h.code)).toEqual(['mandate_unknown_at_server']);
+    // the server knows it again: the same stored intent gates, the person gives nothing again
+    w.as.blobs.set(AUTHZ, [blob(w.payload)]);
+    expect(await s.run()).toMatchObject({ synced: 1, orphaned: 0 });
+    expect(w.cache.getAuthorization(AUTHZ)?.authorizationId).toBe(AUTHZ);
+    expect(w.cache.withheldReason(AUTHZ)).toBeUndefined();
+  });
+
+  it('an answer for another authorization is the same: kept, not honoured', async () => {
+    const w = await world();
+    const s = await stored(w);
+    w.as.answerAuthz = 'authz_22222222-2222-2222-2222-222222222222';
+    await s.run();
+    expect(s.gates.get(AUTHZ)).not.toBeNull();
+    expect(w.cache.withheldReason(AUTHZ)?.code).toBe('mandate_unknown_at_server');
+  });
+
+  it('the server SAYS revoked (an unsigned flag): kept, not honoured, filed as ended at the server', async () => {
+    const w = await world();
+    const s = await stored(w);
+    await s.run();
+    w.as.revokedIds.add(AUTHZ);
+    expect(await s.run()).toMatchObject({ synced: 0, orphaned: 0 });
+    expect(s.gates.get(AUTHZ)).not.toBeNull();
+    expect(w.cache.getAuthorization(AUTHZ)).toBeNull();
+    expect(w.cache.withheldReason(AUTHZ)?.code).toBe('mandate_ended_at_server');
+  });
+
+  it('a revoke the owner\'s device signed is a verified ending: the stored intent goes', async () => {
+    const w = await world();
+    const s = await stored(w);
+    await s.run();
+    w.as.grants.set(MANDATE_ID, [...w.as.grants.get(MANDATE_ID)!, await grantFor(w.owner, w.payload, { op: 'revoke', version: 1 })]);
+    expect(await s.run()).toMatchObject({ orphaned: 1 });
+    expect(s.gates.get(AUTHZ)).toBeNull();
+    // the same when the server also flags it revoked
+    const w2 = await world();
+    const s2 = await stored(w2);
+    await s2.run();
+    w2.as.grants.set(MANDATE_ID, [...w2.as.grants.get(MANDATE_ID)!, await grantFor(w2.owner, w2.payload, { op: 'revoke', version: 1 })]);
+    w2.as.revokedIds.add(AUTHZ);
+    expect(await s2.run()).toMatchObject({ orphaned: 1 });
+    expect(s2.gates.get(AUTHZ)).toBeNull();
+  });
+
+  it('the signed expiry is kept with the intent; once it has passed the stored intent goes, whatever the server says', async () => {
+    const w = await world();
+    const s = await stored(w);
+    await s.run();
+    expect(s.gates.get(AUTHZ)?.expiresAt).toBe(w.payload.expires_at);
+    w.as.blobs.delete(AUTHZ);
+    s.gates.set(AUTHZ, { ...s.gates.get(AUTHZ)!, expiresAt: now() - 1 });
+    expect(await s.run()).toMatchObject({ orphaned: 1 });
+    expect(s.gates.get(AUTHZ)).toBeNull();
+  });
+});
+
+describe('the limits are the owner-signed ones (recheck R4 F1)', () => {
+  it('with a verified grant, plain limits that do not hash to the granted bounds_hash: not honoured; honest again: honoured', async () => {
+    const w = await world();
+    expect((await w.cache.syncAuthorization(AUTHZ))?.bounds).toEqual(TEST_PAY_BOUNDS);
+    w.as.bounds = { ...TEST_PAY_BOUNDS, read_access: 'unlimited' };
+    expect(await w.cache.syncAuthorization(AUTHZ)).toBeNull();
+    expect(w.cache.getAllAuthorizations()).toEqual([]);
+    expect(w.cache.withheldReason(AUTHZ)?.code).toBe('bounds_mismatch');
+    w.as.bounds = { ...TEST_PAY_BOUNDS };
+    expect((await w.cache.syncAuthorization(AUTHZ))?.bounds).toEqual(TEST_PAY_BOUNDS);
+    expect(w.cache.withheldReason(AUTHZ)).toBeUndefined();
   });
 });
 

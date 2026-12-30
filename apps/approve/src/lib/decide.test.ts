@@ -22,7 +22,7 @@ describe('approve and reject on the phone (step 12, phone part; DEC-47)', () => 
     const r = await ready(w);
     const touches = (w.rt.check as unknown as { proved: string[] }).proved.length;
     const result = await w.rt.decider.decide(row(w), r, 'approve');
-    expect(result).toEqual({ ticketId: 'tk-1' });
+    expect(result).toEqual({});
     // no check for a tap (DEC-47): the passkey was not asked again
     expect((w.rt.check as unknown as { proved: string[] }).proved.length).toBe(touches);
     const d = w.as.decisions[0];
@@ -61,10 +61,13 @@ describe('approve and reject on the phone (step 12, phone part; DEC-47)', () => 
   it('an above-cap approver uses the approve and reject routes, with no domain', async () => {
     // the mandate names this person as an approver (the phone checks it on the approver route, whoever owns the mandate)
     const w = await cardWorld({ pendingApprovers: ['user-1'], mandate: (a) => ({ commitment_mode: 'review_above_cap', above_cap_caps: { [Object.keys((PROFILE as unknown as { boundsSchema: { fields: object } }).boundsSchema.fields)[0]]: 10 }, above_cap_approvers: [a.root_did], above_cap_approvals: 1 }) });
-    await w.rt.decider.decide(row(w), await ready(w), 'approve');
+    const result = await w.rt.decider.decide(row(w), await ready(w), 'approve');
     expect(w.as.decisions[0].route).toBe('approve');
     expect(w.as.decisions[0].body.domain).toBeUndefined();
     expect(w.as.decisions[0].body.action).toBeUndefined();
+    // The answer's `receipt` is the approver's own approval record (type action-approval), not a ticket: the stamp names
+    // no ticket. The one ticket is issued later, under its own id, when the owner's gateway runs it (0.59 kit walk).
+    expect(result).toEqual({ line: "The owner's gateway runs it now" }); // no colleague here: no name to give
   });
 
   it('the signature is the phone\'s own: a second decision is a new nonce, and the same one sent twice is refused by the server', async () => {
@@ -133,7 +136,7 @@ describe('approve and reject on the phone (step 12, phone part; DEC-47)', () => 
     w.as.clock += IDLE_LIMIT + 60; // an hour without use
     expect(w.rt.session.bearer()).toBeNull();
     const result = await w.rt.decider.decide(row(w), r, 'approve');
-    expect(result.ticketId).toBeDefined();
+    expect(result).toEqual({});
     expect(proved()).toBe(before + 1); // the one touch of the new session; none for the tap itself
     expect(w.as.decisions.length).toBe(1);
   });
@@ -145,7 +148,7 @@ describe('approve and reject on the phone (step 12, phone part; DEC-47)', () => 
     const before = proved();
     w.as.expireSessionOnDecision = true;
     const result = await w.rt.decider.decide(row(w), r, 'approve');
-    expect(result.ticketId).toBeDefined();
+    expect(result).toEqual({});
     expect(proved()).toBe(before + 1);
     expect(w.as.decisions.length).toBe(1);
   });

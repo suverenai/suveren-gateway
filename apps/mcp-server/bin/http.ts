@@ -22,6 +22,7 @@ import { checkDataDir } from '../../../bundle/lib/data-format.mjs';
 import { loadGuides, builtinGuidesDir } from '../src/lib/guides';
 import { randomUUID } from 'node:crypto';
 import { internalSecret, loadInternalSecret, requireInternalSecret } from '../src/lib/internal-secret';
+import { watchSupervisor } from '../src/lib/supervisor-watch';
 import { internalAuth, isInternalCallerAuthed, peerChallengeHandler, sealedBodyParser, PEER_CHALLENGE_PATH } from '../src/lib/internal-auth';
 import express, { Request, Response, NextFunction } from 'express';
 // eslint-disable-next-line @typescript-eslint/no-deprecated
@@ -49,8 +50,9 @@ import { loadManifests, getAllManifests, getManifest, getSignInGroups, isCompany
 import { loadCompanyConnectors, companyLoadResult, dropUntrustedSourceEnv } from '../src/lib/company-connectors';
 import { planReplacement } from '../src/lib/connector-replacement';
 import { checkRegistryAgainstManifests, entryFromRequest, customConnectorsAllowed } from '../src/lib/registry-check';
-import { buildInternalPreview } from '../src/lib/preview';
-import { buildRequestContext } from '../src/lib/request-context';
+import { buildInternalPreview, getToolPreviewConfig } from '../src/lib/preview';
+import { filedHere, requestContextFiledElsewhere, NOT_THIS_COMPUTER } from '../src/lib/card-reads-here';
+import { buildRequestContext, SOURCE_LINK_ARG } from '../src/lib/request-context';
 import { resolveAttachmentPreview } from '../src/lib/document-source';
 import { registerBuiltins } from '../src/lib/builtins';
 import { buildMandateBrief } from '../src/lib/mandate-brief';
@@ -65,7 +67,9 @@ import { controlPlaneProposalGive } from '../src/lib/cp-mandate';
 import { decryptRejectionNote } from '../src/lib/proposal-content';
 import { resolveProposalFacts, controlPlaneDevice } from '../src/lib/device-decisions';
 import { readSignedMandate, latestSigned } from '../src/lib/mandate-change';
-import { makeGrantGate, resyncVerdict } from '../src/lib/mandate-grants';
+import { makeGrantGate } from '../src/lib/mandate-grants';
+import { resyncStoredGates } from '../src/lib/gate-resync';
+import { AsKeyMismatchError } from '../src/lib/attestation-cache';
 import { checkSentArgs, resultView, headlineArgs, approvedHeadlineArgs, archivedApprovedArgs } from '../src/lib/ticket-content';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -77,6 +81,7 @@ import { VaultKeyControl } from '../src/lib/vault-key-control';
 
 // The secret for /internal/* arrives on a pipe from the supervisor (bundle/server.js), never in the environment.
 loadInternalSecret();
+watchSupervisor('[Suveren MCP]'); // stop when bundle/server.js is gone (src/lib/supervisor-watch.ts)
 // No secret, no start: /internal/* is never served without one.
 try {
   requireInternalSecret();
@@ -169,11 +174,11 @@ const reportSources: ReportSources = {
   // holds it) on the first boot after upgrading, even when the Authority
   // Server never changed. That is a strictly worse outcome than the gap it
   // tried to close: an upgrade that ALSO switches the AS in the same restart
-  // is still caught — not here, but by the existing post-sign-in resync
-  // (mcp-bridge.ts's resyncGates / the /internal/resync-gates handler), which
-  // already drops any gate whose authorizationId the new AS doesn't
-  // recognize. Only a KNOWN prior URL that disagrees with the current one is
-  // grounds to clear at boot.
+  // is still caught — not here, but by the post-sign-in resync: a gate the new
+  // AS does not know is no longer honoured (it is kept on disk, unused, since a
+  // server's "unknown" alone never deletes it: gate-resync.ts, recheck R4 F2).
+  // Only a KNOWN prior URL that disagrees with the current one is grounds to
+  // clear at boot.
   if (lastKnown !== null && lastKnown !== spUrl) {
     console.error(
       `[Suveren MCP] Authority Server changed (${lastKnown} → ${spUrl}) — ` +
@@ -290,7 +295,7 @@ app.post(PEER_CHALLENGE_PATH, internalOnly, peerChallengeHandler(() => internalS
 
 const keyControl = new VaultKeyControl(dataDir, [
   state.gateStore, state.denialLog, state.receiptArchive, state.reportStore,
-  state.outcomeOutbox, state.changeLedger, state.executionResults,
+  state.outcomeOutbox, state.changeLedger, state.executionResults, state.approvedArgs,
 ]);
 
 app.post('/internal/configure', internalOnly, (req: Request, res: Response) => {
@@ -416,7 +421,14 @@ app.post('/internal/gate-content', internalOnly, async (req: Request, res: Respo
     }
 
     // Sync the authorization from the SP so we can verify hashes
-    const auth = await state.cache.syncAuthorization(authorizationId);
+    let auth: Awaited<ReturnType<typeof state.cache.syncAuthorization>>;
+    try {
+      auth = await state.cache.syncAuthorization(authorizationId);
+    } catch (err) {
+      // The Authority Server at the pinned address signs with another key: refused, and the gateway locks (cp-notify).
+      if (err instanceof AsKeyMismatchError) { res.status(409).json({ error: err.message, code: 'as_key_mismatch' }); return; }
+      throw err;
+    }
     if (!auth) {
       // Device keys: a mandate the gateway does not honour (no grant of its owner's device) says why, and gates nothing.
       const why = state.cache.withheldReason(authorizationId);
@@ -432,12 +444,20 @@ app.post('/internal/gate-content', internalOnly, async (req: Request, res: Respo
       return;
     }
 
+    // The limits the person set (the control plane computes their hash itself) must be the ones the server signed: this is the
+    // moment the pin is made, so a server that signed other limits is refused here, not only at the next re-check (review of #412).
+    if (boundsHash !== undefined && boundsHash !== auth.boundsHash) {
+      state.cache.invalidate(authorizationId);
+      res.status(409).json({ error: 'Not honoured: the limits the Authority Server signed are not the ones set for this mandate.', code: 'bounds_mismatch' });
+      return;
+    }
+
     // Gate content is keyed by the per-ceremony id — twins can never collide.
     const path = rawPath || authorizationId;
 
-    // Store gate content (encrypted if vault key is set), passing v0.4 fields through
+    // Store gate content (encrypted if vault key is set), passing v0.4 fields through. The pinned bounds hash is the SIGNED one.
     state.setGateContent(path, authorizationId, auth.profileId, gateContent, {
-      boundsHash, contextHash, context, contextLabels,
+      boundsHash: auth.boundsHash, contextHash, context, contextLabels, expiresAt: auth.signedExpiresAt,
     });
     console.error(`[Suveren MCP] Gate content accepted for ${path}`);
 
@@ -589,47 +609,21 @@ app.post('/internal/resync-gates', internalOnly, async (_req: Request, res: Resp
     return;
   }
 
-  let synced = 0;
-  let orphaned = 0;
-  for (const gate of gates) {
-    try {
-      // Re-sync each stored grant by its per-ceremony id.
-      const authzId = gate.authorizationId;
-      const auth = await state.cache.syncAuthorization(authzId);
-      const verdict = resyncVerdict(state.cache, authzId, !!auth);
-      if (auth) {
-        state.setGateContent(auth.path, authzId, auth.profileId, gate.gateContent, {
-          boundsHash: gate.boundsHash,
-          contextHash: gate.contextHash,
-          context: gate.context,
-          // Preserve discovered display names across resyncs — the AS never
-          // sees them, so the local copy is the only one.
-          contextLabels: gate.contextLabels,
-        });
-        synced++;
-        console.error(`[Suveren MCP] Re-synced gate: ${gate.path}`);
-      } else if (verdict === 'withheld') {
-        // Device keys: the grant of this mandate does not verify right now. Not an ending: nothing is honoured, and the stored
-        // gate (the intent) is kept, so a grant that arrives or verifies later gates again without the person doing anything.
-        console.error(`[Suveren MCP] Mandate not honoured (${state.cache.withheldReason(authzId)!.code}): ${gate.path}`);
-      } else {
-        // The AS no longer serves this authorization: hard-deleted, or
-        // REVOKED (syncAuthorization drops revoked grants so they are
-        // never listed or matched). Both are explicit, permanent human
-        // decisions ending the grant, so drop the cached entry AND the
-        // stored gate (encrypted intent) — the next login starts clean
-        // and the resync log doesn't keep complaining. TTL-expired auths
-        // don't reach this branch: the AS still returns their record, so
-        // syncAuthorization succeeds and the local gate is preserved.
-        state.cache.invalidate(authzId);
-        state.gateStore.delete(authzId);
-        orphaned++;
-        console.error(`[Suveren MCP] Orphan gate purged (SP attestation deleted): ${gate.path}`);
-      }
-    } catch (err) {
-      console.error(`[Suveren MCP] Failed to re-sync gate ${gate.path}:`, err);
-    }
-  }
+  const { synced, orphaned, kept } = await resyncStoredGates({
+    cache: state.cache,
+    gates: state.gateStore,
+    log: line => console.error(`[Suveren MCP] ${line}`),
+    setGateContent: (gate, auth) => state.setGateContent(auth.path, gate.authorizationId, auth.profileId, gate.gateContent, {
+      boundsHash: gate.boundsHash,
+      contextHash: gate.contextHash,
+      context: gate.context,
+      // Preserve discovered display names across resyncs — the AS never
+      // sees them, so the local copy is the only one.
+      contextLabels: gate.contextLabels,
+      // The end date signed into the mandate: past it, a later re-sync may remove the gate (gate-resync.ts).
+      expiresAt: auth.signedExpiresAt ?? gate.expiresAt,
+    }),
+  });
 
   // Refresh tools on all active MCP sessions
   for (const [sessionId, session] of activeSessions) {
@@ -640,7 +634,7 @@ app.post('/internal/resync-gates', internalOnly, async (_req: Request, res: Resp
     }
   }
 
-  res.json({ ok: true, synced, orphaned });
+  res.json({ ok: true, synced, orphaned, kept });
 });
 
 /**
@@ -671,6 +665,13 @@ app.post('/internal/preview', internalOnly, async (req: Request, res: Response) 
   const integrationId = tool.slice(0, sep);
   const toolName = tool.slice(sep + 2);
 
+  // R3-1: read only for a request this gateway filed itself (its own submission record, same tool and arguments). A tool with no
+  // declared preview reads nothing anyway and keeps its ordinary answer.
+  if (!filedHere(state.proposalSubmissions.get(proposalId), tool, toolArgs) && getToolPreviewConfig(integrationManager, integrationId, toolName)) {
+    state.previewLog.record({ ts: Date.now(), proposalId, integrationId, tool: toolName, status: 'unavailable' });
+    res.json({ status: 'unavailable', reason: NOT_THIS_COMPUTER });
+    return;
+  }
   const result = await buildInternalPreview(integrationManager, integrationId, toolName, toolArgs);
   state.previewLog.record({
     ts: Date.now(),
@@ -746,14 +747,23 @@ app.get('/internal/tool-action-type', internalOnly, (req: Request, res: Response
  * reported as `changed`, never served as if it still matched.
  */
 app.post('/internal/document-preview', internalOnly, async (req: Request, res: Response) => {
-  const { connector, kind, id, sha256 } = req.body as {
+  const { connector, kind, id, sha256, proposalId, tool, toolArgs } = req.body as {
     connector?: string;
     kind?: string;
     id?: string;
     sha256?: string;
+    /** R3-1: set by the approval card's route; the ticket evidence page (a ticket this gateway ran) sends none. */
+    proposalId?: string;
+    tool?: string;
+    toolArgs?: Record<string, unknown>;
   };
   if (!connector || !kind || !id || !sha256) {
     res.status(400).json({ error: 'Missing connector, kind, id, or sha256' });
+    return;
+  }
+  // R3-1: a proposal's attachment is read here only when this gateway filed the proposal; this computer's copy is not the one sent.
+  if (proposalId !== undefined && !(typeof tool === 'string' && filedHere(state.proposalSubmissions.get(proposalId), tool, toolArgs))) {
+    res.json({ status: 'unavailable', reason: NOT_THIS_COMPUTER, message: 'Not available on this computer.' }); // DRAFT text
     return;
   }
   const result = await resolveAttachmentPreview(integrationManager, { connector, kind, id }, sha256);
@@ -769,9 +779,11 @@ app.post('/internal/document-preview', internalOnly, async (req: Request, res: R
  * an encrypted envelope.
  */
 app.post('/internal/request-context', internalOnly, async (req: Request, res: Response) => {
-  const { tool, toolArgs } = req.body as {
+  const { tool, toolArgs, proposalId } = req.body as {
     tool?: string;
     toolArgs?: Record<string, unknown>;
+    /** R3-1: set by the approval card's route; the mandate ceremony's own read (a Setup request being written here) sends none. */
+    proposalId?: string;
   };
   if (!tool || typeof toolArgs !== 'object' || toolArgs === null) {
     res.status(400).json({ error: 'Missing tool or toolArgs' });
@@ -789,6 +801,12 @@ app.post('/internal/request-context', internalOnly, async (req: Request, res: Re
     | { contextKeys?: Record<string, string>; sourceFromArg?: { kind: string; arg: string } }
     | null
     | undefined;
+
+  // R3-1: a proposal this gateway did not file: nothing is read here; the rows say so only where they would have read something.
+  if (proposalId !== undefined && !filedHere(state.proposalSubmissions.get(proposalId), tool, toolArgs)) {
+    res.json(requestContextFiledElsewhere(toolArgs, actionGating, SOURCE_LINK_ARG));
+    return;
+  }
 
   // AU10 F4 — only connectors actually configured on THIS gateway (the
   // persisted registry, not every manifest this build happens to ship).
@@ -1709,13 +1727,13 @@ async function startOneIntegration(
 
 process.on('SIGTERM', async () => {
   console.error('[Suveren MCP] SIGTERM received, shutting down...');
-  await integrationManager.shutdown();
+  await integrationManager.shutdown({ final: true });
   process.exit(0);
 });
 
 process.on('SIGINT', async () => {
   console.error('[Suveren MCP] SIGINT received, shutting down...');
-  await integrationManager.shutdown();
+  await integrationManager.shutdown({ final: true });
   process.exit(0);
 });
 

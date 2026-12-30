@@ -204,7 +204,7 @@ function durationWords(seconds: number): string {
 
 /**
  * The refusal of a duration above the profile's `ttl.max`, for the AI to pass on: what was asked, the longest
- * possible, in days and in `duration_hours`. DRAFT (2026-12-29, "Duration" in the text round). Exported for its test.
+ * possible, in days and in `duration_hours`. Approved 2026-12-29 (text round item 34 A). Exported for its test.
  */
 export function durationTooLongText(askedSeconds: number, maxSeconds: number, profileId: string): string {
   // duration_hours is a number of hours, so a maximum under an hour is said as a fraction (never "duration_hours 0").
@@ -977,8 +977,20 @@ async function requestGranted(ctx: StoredContext, issued: Issued, deps: Ceremony
     const retired = await retireReplaced(req.replaces, authorizationId, deps);
     return { authorizationId, plan, ...retired };
   }
-  // The Authority Server ended the authorization this one replaces in the same moment the new version was issued.
-  if (req.replaces) void deps.resyncGates?.().catch(() => {});
+  // The Authority Server ended the authorization this one replaces in the same moment the new version was issued. The person did
+  // this here, so this gateway stops the old one and removes its stored gate now: the re-sync never deletes a gate on the server's
+  // word alone (recheck R4 F2), and would otherwise keep the old intent until its signed end date.
+  if (req.replaces) {
+    if (deps.replaced) {
+      try {
+        await deps.replaced.record(req.replaces, authorizationId);
+        await deps.replaced.clear(req.replaces);   // no revoke to retry: the Authority Server ended it already
+      } catch (err) {
+        console.error('[Control Plane] could not remove the replaced mandate\'s gate locally:', err instanceof Error ? err.message : err);
+      }
+    }
+    void deps.resyncGates?.().catch(() => {});
+  }
   return { authorizationId, plan };
 }
 

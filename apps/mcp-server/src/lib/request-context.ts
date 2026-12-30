@@ -231,6 +231,8 @@ export interface RequestChainItem {
 
 export type RequestResult =
   | { status: 'none' }
+  /** R3-1: the request was not filed by this gateway; the linked record is not read here (card-reads-here.ts). */
+  | { status: 'not_this_computer' }
   | { status: 'unreadable'; reason: string }
   | { status: 'not_found' }
   | {
@@ -543,6 +545,8 @@ export interface ConnectorHistoryMatch {
 
 export type HistoryResult =
   | { status: 'no_customer_link' }
+  /** R3-1: the request was not filed by this gateway; the history is not read here (card-reads-here.ts). */
+  | { status: 'not_this_computer' }
   /** At least one identity key exists, but no loaded connector's declared
    *  `byKey` type matches any of them (e.g. a free-mail sender and every
    *  history connector matches by `email_domain` only). */
