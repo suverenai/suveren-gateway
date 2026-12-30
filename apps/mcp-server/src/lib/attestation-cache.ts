@@ -297,6 +297,11 @@ export class AttestationCache {
   /** Ids the person removed from this computer ({@link forgetKept}). In memory: their stored gate is gone from disk. */
   private removedHere = new Set<string>();
 
+  /** The person gives this id on this computer again (gate-content-route.ts: a give or a renewal keeps the id): the removal no longer holds. */
+  clearRemoved(authorizationId: string): void {
+    this.removedHere.delete(authorizationId);
+  }
+
   private dropAll(authorizationId: string): void {
     this.withheld.delete(authorizationId);
     this.authorizations.delete(authorizationId);

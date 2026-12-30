@@ -16,7 +16,7 @@ const TRANSIENT = new Set(['grants_unavailable', 'chain_unavailable', 'device_st
 
 export interface GateResyncDeps {
   cache: Pick<AttestationCache, 'syncAuthorization' | 'withheldReason' | 'invalidate' | 'endingOf' | 'holdNotServed'>;
-  gates: { getAll(): GateEntry[]; hasAuthorization(id: string): boolean; delete(id: string): void };
+  gates: { getAll(): GateEntry[]; hasAuthorization(id: string): boolean; deleteAuthorization(id: string): void };
   /** Store the gate again with what this sync verified (its signed end date among it). */
   setGateContent(entry: GateEntry, auth: NonNullable<Awaited<ReturnType<AttestationCache['syncAuthorization']>>>): void;
   log(line: string): void;
@@ -61,7 +61,7 @@ export async function resyncStoredGates(d: GateResyncDeps): Promise<{ synced: nu
       } else if (signedEndPassed || ending === 'revoked_verified' || ending === 'expired_signed' || ending === 'replaced' || d.cache.withheldReason(authzId)?.code === 'mandate_revoked') {
         // A verified ending: the owner's device signed the revoke, the person replaced it here, or its signed end date passed.
         d.cache.invalidate(authzId);
-        d.gates.delete(authzId);
+        d.gates.deleteAuthorization(authzId);
         orphaned++;
         d.log(`Ended mandate's gate removed (${signedEndPassed ? 'signed end date passed' : ending ?? 'revoked with a device signature'}): ${gate.path}`);
       } else if (verdict === 'withheld' && ending === undefined) {

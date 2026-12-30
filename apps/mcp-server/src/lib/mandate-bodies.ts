@@ -70,6 +70,9 @@ export function gateStoreHold(store: () => GateStore): BodyHold {
         // the signed end date stored with the gate (gate-resync.ts): the body's own one when later
         ...(typeof payload.expires_at === 'number' || typeof prev?.expiresAt === 'number'
           ? { expiresAt: Math.max(typeof prev?.expiresAt === 'number' ? prev.expiresAt : 0, typeof payload.expires_at === 'number' ? payload.expires_at : 0) } : {}),
+        // whose mandate it is, from the payload checked just now (gate-store.ts GateEntry.ownerDid: the owner after a restart)
+        ...(payload.mandate_owners?.[0]?.did ? { ownerDid: payload.mandate_owners[0].did } : prev?.ownerDid ? { ownerDid: prev.ownerDid } : {}),
+        ...(payload.mandate_id ? { mandateId: payload.mandate_id } : prev?.mandateId ? { mandateId: prev.mandateId } : {}),
         storedAt: new Date().toISOString(),
       });
     },

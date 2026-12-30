@@ -18,6 +18,10 @@ import { AttestationCache } from '../src/lib/attestation-cache';
 import { GateStore } from '../src/lib/gate-store';
 import { resyncStoredGates, resyncGateRecord } from '../src/lib/gate-resync';
 import { heldBackList, keptGateRemoveHandler, removeKeptGate } from '../src/lib/kept-gates';
+import { gateContentHandler } from '../src/lib/gate-content-route';
+import { hashGateContent } from '../src/lib/gate-content';
+import { gateStoreHold } from '../src/lib/mandate-bodies';
+import { decodeMandateBlob } from '@hap/core';
 import { internalAuth, isInternalCallerAuthed, peerChallengeHandler, sealedBodyParser, PEER_CHALLENGE_PATH } from '../src/lib/internal-auth';
 import { asKey, boundsProfile, signedBlob } from './helpers/signed-mandate';
 
@@ -26,6 +30,7 @@ const KEY = asKey();
 const BOUNDS = { profile: 'kept-test@1' };
 const PROFILE = boundsProfile('kept-test@1', BOUNDS);
 const KEPT = 'authz_kept';
+const GIVEN_AGAIN = 'the same mandate, given again';
 const ACTIVE = 'authz_active';
 const nowSec = () => Math.floor(Date.now() / 1000);
 let GOOD = '';
@@ -61,6 +66,7 @@ let cp: {
   call: (port: number, method: string, path: string, o?: { headers?: Record<string, string>; body?: unknown }) => Promise<{ status: number; body: Record<string, unknown>; text: string }>;
   sessionHeaders: (s: { token: string; cookie: string }) => Record<string, string>;
   getHeldBack: () => Promise<Array<{ authorizationId: string; code: string; removable?: boolean }>>;
+  pushGateContent: (d: { authorizationId: string; gateContent: { intent: string } }) => Promise<void>;
   as: { close: () => Promise<void> };
 };
 
@@ -76,6 +82,15 @@ beforeAll(async () => {
   };
   app.post(PEER_CHALLENGE_PATH, internalOnly, peerChallengeHandler(() => SECRET));
   app.get('/internal/held-back', internalOnly, (_req, res) => { res.json({ held: heldBackList(cache) }); });
+  // the person's give on this computer (bin/http.ts mounts the same handler; setGateContent as SharedState stores it)
+  app.post('/internal/gate-content', internalOnly, gateContentHandler({
+    get cache() { return cache; },
+    setGateContent: (path, authorizationId, profileId, content, opts) => gates.set(authorizationId, {
+      authorizationId, path, profileId, gateContent: content, storedAt: new Date().toISOString(),
+      ...Object.fromEntries(Object.entries(opts ?? {}).filter(([, v]) => v !== undefined)),
+    }),
+    onStored: () => {},
+  }));
   app.post('/internal/kept-mandate/remove', internalOnly, keptGateRemoveHandler({ get cache() { return cache; }, gates, onRemoved: id => refreshed.push(id) }));
   mcp = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   mcpUrl = `http://127.0.0.1:${(mcp.address() as { port: number }).port}`;
@@ -88,7 +103,7 @@ beforeAll(async () => {
   const { StubAs } = await import('../../control-plane/src/__tests__/helpers/stub-as');
   const as = await new StubAs().listen();
   const gw = await rig.bootGateway({ as, mandate: { reads: { heldBack: bridge.getHeldBack, signedMandate: bridge.getSignedMandate }, kept: { remove: bridge.removeKeptMandate } } });
-  cp = { gw, call: rig.call as never, sessionHeaders: rig.sessionHeaders, getHeldBack: bridge.getHeldBack as never, as };
+  cp = { gw, call: rig.call as never, sessionHeaders: rig.sessionHeaders, getHeldBack: bridge.getHeldBack as never, pushGateContent: bridge.pushGateContent as never, as };
   // this computer's device chain (the page's held-back list exists only with one); its root DID is the person's own
   const h = rig.sessionHeaders(await gw.unlock());
   const start = await rig.call(gw.port, 'POST', '/auth/device/setup/start', { headers: h, body: {} });
@@ -97,7 +112,7 @@ beforeAll(async () => {
   expect(fin.status, fin.text).toBe(200);
   rootDid = String(start.body.rootDid);
 
-  GOOD = await signedBlob(KEY, PROFILE, BOUNDS, { expires_at: nowSec() + 3600, mandate_owners: [{ did: rootDid }] });
+  GOOD = await signedBlob(KEY, PROFILE, BOUNDS, { expires_at: nowSec() + 3600, mandate_owners: [{ did: rootDid }], gate_content_hashes: { intent: hashGateContent(GIVEN_AGAIN) } });
   for (const id of [KEPT, ACTIVE]) gates.set(id, { authorizationId: id, path: id, profileId: 'kept-test@1', gateContent: { intent: `intent of ${id}` }, storedAt: new Date().toISOString() });
 }, 60_000);
 
@@ -177,6 +192,17 @@ describe('Remove from this computer (C4): page → control plane → signed inte
     const again = await cp.call(cp.gw.port, 'POST', '/api/mandate/held-back/remove', { headers: h, body: { authorizationId: KEPT } });
     expect([again.status, again.body.code]).toEqual([409, 'not_kept']);
   });
+
+  it('the person gives (or renews) the same mandate again after removing it: accepted, stored, honoured (review M2)', async () => {
+    known.add(KEPT);   // the server knows it again (a renewal keeps the id)
+    await cp.pushGateContent({ authorizationId: KEPT, gateContent: { intent: GIVEN_AGAIN } });
+    expect(new GateStore(dir).get(KEPT)?.gateContent.intent).toBe(GIVEN_AGAIN);
+    expect(new GateStore(dir).get(KEPT)?.ownerDid).toBe(rootDid);
+    expect(cache.getAuthorization(KEPT)?.authorizationId).toBe(KEPT);
+    const before = asks.get(KEPT) ?? 0;
+    await cache.recheckAll();
+    expect(asks.get(KEPT) ?? 0).toBeGreaterThan(before);   // asked about again like any mandate
+  });
 });
 
 describe('a removal wins against a sync already on its way (review L1) and finds a gate under any key (L2)', () => {
@@ -249,5 +275,15 @@ describe('a removal wins against a sync already on its way (review L1) and finds
     expect(removeKeptGate({ cache: w.c, gates: w.g }, X).status).toBe(200);
     expect(new GateStore(w.d).getAll()).toEqual([]);
     rmSync(w.d, { recursive: true, force: true });
+  });
+});
+
+describe('a body kept from the Authority Server records whose mandate it is (review L7)', () => {
+  it('keep() stores the owner and the mandate id from the payload it checked', () => {
+    const d = mkdtempSync(join(tmpdir(), 'kept-body-'));
+    const store = new GateStore(d);
+    gateStoreHold(() => store).keep('authz_body', decodeMandateBlob(GOOD).payload, { scope: {}, intent: GIVEN_AGAIN });
+    expect(new GateStore(d).get('authz_body')).toMatchObject({ ownerDid: rootDid, mandateId: 'mandate-test' });
+    rmSync(d, { recursive: true, force: true });
   });
 });
