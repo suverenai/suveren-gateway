@@ -40,6 +40,25 @@ import { createHash } from 'node:crypto';
  * downstream call, `done` / `failed` after. An interruption then leaves a
  * state, never nothing.
  */
+/**
+ * The journal file cannot be read: nothing may run until it is looked at. The message, which can reach the AI, names no
+ * path and no cause (a file system error repeats the path); both are in `detail` and in the gateway's own log (text round
+ * addendum 2, E4).
+ */
+export class ExecutionJournalUnreadableError extends Error {
+  readonly detail: string;
+  constructor(filePath: string, cause: unknown) {
+    super('execution journal is unreadable; refusing to execute until it is inspected');
+    this.name = 'ExecutionJournalUnreadableError';
+    this.detail = `execution journal at ${filePath} is unreadable (${cause instanceof Error ? cause.message : String(cause)})`;
+    if (!loggedUnreadable.has(filePath)) {
+      loggedUnreadable.add(filePath);
+      console.error(`[Suveren MCP] ${this.detail}; refusing to execute until it is inspected`);
+    }
+  }
+}
+const loggedUnreadable = new Set<string>();
+
 export type JournalState = 'requested' | 'intent' | 'done' | 'failed';
 
 export interface JournalEntry {
@@ -315,10 +334,7 @@ export class ExecutionJournal {
       if (isDataFileFormatError(err)) throw err;
       // An unreadable journal must not become "nothing has ever executed".
       // Fail loudly: the caller refuses to execute rather than risk a repeat.
-      throw new Error(
-        `execution journal at ${this.filePath} is unreadable (${err instanceof Error ? err.message : String(err)}); ` +
-          'refusing to execute until it is inspected',
-      );
+      throw new ExecutionJournalUnreadableError(this.filePath, err);
     }
   }
 

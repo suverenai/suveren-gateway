@@ -19,7 +19,7 @@
 import { readRefusal } from '@hap/core/refusal';
 import { closedByPersonText } from '../lib/outcome-outbox';
 import type { SharedState } from '../lib/shared-state';
-import { AS_VERSIONS_WAIT_MS } from '../lib/shared-state';
+import { AS_VERSIONS_WAIT_MS, AS_VERSIONS_UNCONFIRMED } from '../lib/shared-state';
 import { lockedNoticeNow } from '../lib/locked-notice-now';
 import { endedFromRefusal, mandateEndedProposalText, approvalImpossibleText, isApproverLeftRefusal, approverLeftText, approvalClosedText, CLOSED_LISTED_FOR_S } from '../lib/guidance';
 import type { IntegrationManager } from '../lib/integration-manager';
@@ -28,7 +28,9 @@ import { appendVerificationFooter, shouldAttachFooter } from '../lib/receipt-foo
 import { computeContentBinding, attachTicketId } from '../lib/content-binding';
 import { encodeOutgoingArgs } from '../lib/arg-encoding';
 import { injectComputedArgs, MappingRefusal } from '../lib/time-mapping';
-import { completeAfterRun, hashToolArgs } from '../lib/execution-journal';
+import { completeAfterRun, hashToolArgs, ExecutionJournalUnreadableError } from '../lib/execution-journal';
+import { isDataFileFormatError, dataFileFormatLine } from '../../../../bundle/lib/data-format.mjs';
+import { basename } from 'node:path';
 import { previewChangedSinceSubmission } from '../lib/preview';
 import { stripSourceLink, createdRecordsOf } from '../lib/request-context';
 import { finalizeAttachmentsForExecution, stripAttachmentsSealedMeta } from '../lib/attachment-resolution';
@@ -41,7 +43,7 @@ import { verifyTicket, TicketBindingMismatchError, mandateForTicket } from '../l
 import { notifyControlPlane } from '../lib/cp-notify';
 import { controlPlaneProposalGive } from '../lib/cp-mandate';
 import { resolveWhoLabel } from '../lib/who-label';
-import { resolveProposalToolArgs, decryptRejectionNote, computeProposalContentHash, ProposalContentError } from '../lib/proposal-content';
+import { resolveProposalToolArgs, decryptRejectionNote, computeProposalContentHash, ProposalContentError, ProposalContentGoneError } from '../lib/proposal-content';
 import { checkDeviceDecisions, controlPlaneDevice, signedMandateFacts, type DeviceCheck } from '../lib/device-decisions';
 import { makeGrantGate } from '../lib/mandate-grants';
 import { eligibleReviewers } from '../lib/approver-count';
@@ -144,6 +146,64 @@ export async function executeCommitted(
   state: SharedState,
   integrationManager: IntegrationManager | undefined,
 ): Promise<ExecutionResult> {
+  // Already running in this process (a second trigger, or a direct caller): its result, never a second run or a guess.
+  const running = runningHere.get(proposal.id);
+  if (running) return running;
+  const run = executeCommittedGuarded(proposal, state, integrationManager);
+  runningHere.set(proposal.id, run);
+  try {
+    return await run;
+  } finally {
+    runningHere.delete(proposal.id);
+  }
+}
+
+/** Proposals executeCommitted is running in this process now: a check by id waits for the result (review of #425, H1). */
+const runningHere = new Map<string, Promise<ExecutionResult>>();
+
+async function executeCommittedGuarded(
+  proposal: SPProposal,
+  state: SharedState,
+  integrationManager: IntegrationManager | undefined,
+): Promise<ExecutionResult> {
+  // "Was not run" is certain only for a proposal the server has not marked executed and before this run's "started" row is on
+  // the disk; otherwise the error goes on as it is (path-free, see ExecutionJournalUnreadableError).
+  const progress = { begun: false };
+  try {
+    return await executeCommittedOnce(proposal, state, integrationManager, progress);
+  } catch (err) {
+    if (err instanceof ExecutionJournalUnreadableError && !progress.begun && proposal.status !== 'executed') {
+      return { text: journalUnreadableText(proposal.id), isError: true };
+    }
+    throw err;
+  }
+}
+
+/** An error's message for the AI: a data file of a newer gateway is named by its file name only; its full path goes to the log. */
+function aiErrorMessage(err: unknown): string {
+  if (isDataFileFormatError(err)) {
+    const e = err as { message: string; path: string; found: unknown; supported: number };
+    console.error(`[Suveren MCP] ${e.message}`);
+    return dataFileFormatLine(basename(e.path), e.found, e.supported);
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * The journal file cannot be read, so nothing runs. The file's path stays in the gateway's log, never in the AI's text.
+ * Approved 2026-12-30 (text round addendum 2, E4 A).
+ */
+export function journalUnreadableText(proposalId: string): string {
+  return `Proposal ${proposalId} was not run: this gateway cannot read its own record of what ran, so it runs nothing until that is fixed. ` +
+    'Tell the person to restart the gateway; if it stays, they should contact support.';
+}
+
+async function executeCommittedOnce(
+  proposal: SPProposal,
+  state: SharedState,
+  integrationManager: IntegrationManager | undefined,
+  progress: { begun: boolean },
+): Promise<ExecutionResult> {
   if (!integrationManager) {
     return { text: `Proposal ${proposal.id} committed but integration manager unavailable for execution.`, isError: true };
   }
@@ -153,7 +213,22 @@ export async function executeCommitted(
   // the proposal stays committed and the poll picks it up again once the versions are confirmed.
   if (state.asVersionRefusal && state.asVersions) await state.asVersions.ensure(AS_VERSIONS_WAIT_MS);
   const versionRefusal = state.asVersionRefusal;
-  if (versionRefusal) return { text: `Proposal ${proposal.id} is approved but has not run: ${versionRefusal}`, skipped: true };
+  if (versionRefusal) {
+    // An interrupted action (row 33) already has its ticket, so item 27's "No ticket was requested" is untrue for it; it runs
+    // by itself once the versions are confirmed. Approved 2026-12-30 (text round addendum 2, E3 A).
+    // Only when it will run: young enough, and its kept copy is there (or cannot be read yet). Otherwise it is not held: the resume
+    // checks below answer that nothing ran, without asking the server anything.
+    const interrupted = proposal.status === 'executed' && interruptedBeforeStart(state, proposal.id);
+    const held = !interrupted || willResume(state, proposal.id);
+    if (held && interrupted && versionRefusal === AS_VERSIONS_UNCONFIRMED) {
+      return {
+        text: `Proposal ${proposal.id} was approved and is waiting to run: the gateway is still checking that its Authority Server fits it. ` +
+          'It runs by itself once that is done. Do not call the tool again.',
+        skipped: true,
+      };
+    }
+    if (held) return { text: `Proposal ${proposal.id} is approved but has not run: ${versionRefusal}`, skipped: true };
+  }
 
   // Parse namespaced tool name: "<integrationId>__<toolName>"
   const sep = proposal.tool.indexOf('__');
@@ -252,19 +327,10 @@ export async function executeCommitted(
     }
     // Too long ago to run now without the person: an action approved long before should not happen silently later.
     if (!resumable(state, proposal.id)) return { text: stoppedBeforeRunningText(proposal.id), isError: true };
-    // The connector is not running yet (right after a restart): asking for the ticket now would spend it on a call that
-    // cannot reach the connector. Nothing is asked and nothing is written; the next tick or check tries again.
-    if (!discovered) {
-      return {
-        // Approved 2026-12-29 (text round item 29.2 B).
-        text: `Proposal ${proposal.id} was approved and will run as soon as its connector is running. Do not call the tool again.`,
-        isError: true,
-      };
-    }
     // Not known yet (no vault key here yet, or its file could not be opened): wait, never close the row on that.
     if (state.approvedArgs && !state.approvedArgs.ready()) {
       return {
-        // DRAFT (re-check R2 F1 review, 2026-12-30): new AI-facing text, for the owner to approve.
+        // Approved 2026-12-30 (text round addendum 2, R2a A).
         text: `Proposal ${proposal.id} was approved and has not run yet: this gateway cannot read its kept copy until it is unlocked. It runs by itself then. Do not call the tool again.`,
         isError: true,
       };
@@ -274,7 +340,17 @@ export async function executeCommitted(
       // No copy (none was kept, it does not match, or it is unreadable): nothing can run. The row is closed as not run, so
       // nothing tries again and every later check and the Tickets page say nothing ran.
       state.executionJournal?.closeNotRun?.(proposal.id, STOPPED_BEFORE_RUN);
-      return { text: notHandedBackText(proposal.id), isError: true };
+      return { text: stoppedBeforeRunningText(proposal.id), isError: true };
+    }
+    // (After the copy checks: an action with no copy never runs, so it is never told it will — re-review of #425, L-e.)
+    // The connector is not running yet (right after a restart): asking for the ticket now would spend it on a call that
+    // cannot reach the connector. Nothing is asked and nothing is written; the next tick or check tries again.
+    if (!discovered) {
+      return {
+        // Approved 2026-12-29 (text round item 29.2 B).
+        text: `Proposal ${proposal.id} was approved and will run as soon as its connector is running. Do not call the tool again.`,
+        isError: true,
+      };
     }
   }
   // `actionType` — from the manifest's staticExecution, captured at
@@ -302,6 +378,7 @@ export async function executeCommitted(
   try {
     toolArgs = resumeArgs ?? await resolveProposalToolArgs(proposal);
   } catch (err) {
+    if (err instanceof ProposalContentGoneError) return { text: err.message, isError: true };
     const msg = err instanceof ProposalContentError ? err.message : `Could not resolve the approved content on this device: ${err instanceof Error ? err.message : String(err)}`;
     return {
       text: `Proposal ${proposal.id}: blocked — ${msg} The action was not executed.`,
@@ -490,6 +567,7 @@ export async function executeCommitted(
         isError: true,
       };
     }
+    if (err instanceof ExecutionJournalUnreadableError) throw err; // executeCommitted's answer (E4)
     const retryLater = asRetryLaterMessage(err);
     if (retryLater) {
       // Not a refusal of the request: nothing is journaled, the proposal stays as it is, and the AI is told the server's own sentence.
@@ -617,7 +695,7 @@ export async function executeCommitted(
       };
     }
     return {
-      text: `Proposal ${proposal.id}: receipt request failed — ${err instanceof Error ? err.message : String(err)}`,
+      text: `Proposal ${proposal.id}: receipt request failed — ${aiErrorMessage(err)}`,
       isError: true,
     };
   }
@@ -675,6 +753,7 @@ export async function executeCommitted(
     tool: proposal.tool,
     argsHash: hashToolArgs(toolArgs),
   });
+  progress.begun = begun.ok;
   // "Started" (or already further) is on the disk: the copy is not needed any more, and a `requested` row written by hand
   // later must find nothing to run.
   state.approvedArgs?.delete(proposal.id);
@@ -992,20 +1071,31 @@ function resumable(state: SharedState, proposalId: string, now = Math.floor(Date
   return row?.state === 'requested' && now - row.startedAt <= RESUME_MAX_AGE_SECONDS;
 }
 
+/** An interrupted proposal the resume below would run: young enough, and its kept copy is there or cannot be read yet. */
+function willResume(state: SharedState, proposalId: string): boolean {
+  if (!resumable(state, proposalId)) return false;
+  if (!state.approvedArgs || !state.approvedArgs.ready()) return true;
+  const hash = state.proposalSubmissions.get(proposalId)?.toolArgsHash;
+  return !!hash && !!state.approvedArgs.get(proposalId, hash);
+}
+
 /** The journal detail of a `requested` row closed as not run because the gateway stopped before running it. */
 export const STOPPED_BEFORE_RUN = 'stopped-before-run';
 
-/** Too old to run after a stop (RESUME_MAX_AGE_SECONDS). Approved 2026-12-29 (text round item 29.1 B). Exported for its test. */
+/**
+ * The gateway stopped between the ticket and the run and does not resume it: too old to run (RESUME_MAX_AGE_SECONDS), or no
+ * readable kept copy of the approved arguments exists (#406); a later check of a row closed so says the same. One sentence for
+ * both, true for both. Approved 2026-12-30 (text round addendum 2, E5 B); it replaces item 29.1's "too old" sentence.
+ * Exported for its test.
+ */
 export function stoppedBeforeRunningText(proposalId: string): string {
-  return `Proposal ${proposalId} was approved, but this gateway stopped before running it, and it is now too old to run. Nothing ran. ` +
-    'Tell the person; a new attempt needs a new request and approval.';
+  return `Proposal ${proposalId} was approved and its ticket was issued, but this gateway stopped before running it — nothing ran. ` +
+    'A new attempt needs a new request and approval.';
 }
 
 /**
- * The gateway stopped between the ticket and the run and cannot resume it for another reason than age: the Authority Server
- * does not hand the issued ticket back, or no readable kept copy of the approved arguments exists (#406), or the journal only
- * says it stopped before running. Not "too old", so not item 29.1's text. DRAFT (row 33, 2026-12-28): the earlier wording,
- * which no text-round item covers.
+ * The gateway stopped between the ticket and the run, and the Authority Server does not hand the issued ticket back. DRAFT
+ * (row 33, 2026-12-28): no text-round item covers this case; its words are the same as stoppedBeforeRunningText's (E5).
  */
 function notHandedBackText(proposalId: string): string {
   return `Proposal ${proposalId} was approved and its ticket was issued, but this gateway stopped before running it — nothing ran. ` +
@@ -1139,7 +1229,7 @@ function localOutcomeOfExecuted(proposal: SPProposal, state: SharedState): { tex
         // this gateway's own last guard refused to use a ticket the Authority Server issued: nothing ran, and it is closed
         // the gateway stopped between the ticket and the run, and did not resume it (no kept copy, or too old)
         : entry.outcome === 'not_run' && entry.detail === STOPPED_BEFORE_RUN
-        ? notHandedBackText(proposal.id)
+        ? stoppedBeforeRunningText(proposal.id)
         : entry.outcome === 'not_run'
         ? `Proposal ${proposal.id} was approved, but this gateway did not run it — nothing ran in ${integration}. ` +
           `A new attempt needs a new request and approval. ${NOT_RUN_TELL}` // approved 2026-12-23
@@ -1159,7 +1249,9 @@ function localOutcomeOfExecuted(proposal: SPProposal, state: SharedState): { tex
     };
   }
   return {
-    text: `Proposal ${proposal.id} was approved and started running; the outcome is not known yet. Do not call the tool again.`,
+    // Approved 2026-12-30 (text round addendum 2, E2 A).
+    text: `Proposal ${proposal.id} was approved and started, but this gateway stopped before it learned the result, so it is not known whether it happened. ` +
+      `Do not call the tool again. Check with a read in ${integration} whether it happened, then tell the person.`,
     isError: false,
   };
 }
@@ -1316,7 +1408,8 @@ export function checkPendingCommitmentsHandler(
         if (match.status === 'executed') {
           // Row 33: this gateway asked for the ticket and stopped before anything started. It runs now, under the
           // original ticket the Authority Server gives back (see executeCommitted).
-          if (interruptedBeforeStart(state, match.id)) {
+          // Or it is running in this process right now: its real result, never "the gateway stopped" (review of #425, H1).
+          if (runningHere.has(match.id) || installedExecutor?.pending.includes(match.id) || interruptedBeforeStart(state, match.id)) {
             const { text, isError } = await runCommitted(match, state, integrationManager);
             return {
               content: [{ type: 'text' as const, text }],
@@ -1515,7 +1608,7 @@ export function checkPendingCommitmentsHandler(
       return {
         content: [{
           type: 'text' as const,
-          text: `Failed to check commitments: ${err instanceof Error ? err.message : String(err)}`,
+          text: `Failed to check commitments: ${aiErrorMessage(err)}`,
         }],
         isError: true,
       };

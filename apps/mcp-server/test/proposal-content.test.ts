@@ -88,8 +88,10 @@ describe('resolveProposalToolArgs', () => {
     await expect(resolveProposalToolArgs(proposal)).rejects.toThrow(/not valid JSON/);
   });
 
-  it('refuses when a proposal carries neither toolArgs nor content', async () => {
-    await expect(resolveProposalToolArgs({ ...BASE })).rejects.toThrow(/carries neither/);
+  it('refuses when a proposal carries neither toolArgs nor content (E1 A, text round addendum 2, approved 2026-12-30)', async () => {
+    await expect(resolveProposalToolArgs({ ...BASE })).rejects.toThrow(
+      new Error(`Proposal ${BASE.id} was approved, but this gateway cannot read what was approved any more. Nothing ran. Tell the person; a new attempt needs a new request and approval.`),
+    );
   });
 });
 
