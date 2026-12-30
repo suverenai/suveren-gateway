@@ -281,6 +281,21 @@ export class AttestationCache {
   }
 
   /**
+   * The person removed a kept, not-used mandate from this computer (C4, "Remove from this computer"): everything this cache holds
+   * of it goes, so the timer's re-check no longer asks the server about it. Only for the re-sync's own hold ({@link isNotServedHold});
+   * the caller checks that first (kept-gates.ts). Returns whether it was such a hold.
+   */
+  forgetKept(authorizationId: string): boolean {
+    if (!this.isNotServedHold(authorizationId)) return false;
+    this.withheld.delete(authorizationId);
+    this.authorizations.delete(authorizationId);
+    this.ending.delete(authorizationId);
+    this.lastKnown.delete(authorizationId);
+    this.verifiedAt.delete(authorizationId);
+    return true;
+  }
+
+  /**
    * Mandates the person replaced (replaced-mandates.ts): treated exactly like
    * a revoked mandate — never listed, never matched — even while the Authority
    * Server still serves them because their revoke has not gone through yet.

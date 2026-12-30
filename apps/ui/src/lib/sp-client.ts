@@ -1114,13 +1114,26 @@ class SPClient {
   }
 
   /** Mandates this gateway holds back, with its own verdict code (step 13, screen 3). `null` when it cannot say (no chain, offline). Read-only. */
-  async getHeldBack(): Promise<Array<{ authorizationId: string; mandateId: string; code: string; profileName: string; ownerIsYou: boolean; ownerName: string | null; adminName: string | null; workspace?: 'personal' | 'team'; title?: string | null }> | null> {
+  async getHeldBack(): Promise<Array<{ authorizationId: string; mandateId: string; code: string; profileName: string; ownerIsYou: boolean; ownerName: string | null; adminName: string | null; workspace?: 'personal' | 'team'; title?: string | null; removable?: boolean }> | null> {
     try {
       const res = await this.fetch('/api/mandate/held-back');
       if (!res.ok) return null;
       const body = await res.json() as { held?: unknown };
       return Array.isArray(body.held) ? body.held as never : null;
     } catch { return null; }
+  }
+
+  /**
+   * "Remove from this computer" (C4): the gateway removes a mandate it keeps but does not use. `ok: true` only when the gateway confirmed;
+   * the page then reads the held-back list again (the card goes only when the gateway no longer lists it).
+   */
+  async removeKeptMandate(authorizationId: string): Promise<{ ok: true } | { ok: false; code: string }> {
+    try {
+      const res = await this.fetch('/api/mandate/held-back/remove', { method: 'POST', body: JSON.stringify({ authorizationId }) });
+      const body = await res.json().catch(() => ({})) as { ok?: unknown; code?: unknown };
+      if (res.ok && body.ok === true) return { ok: true };
+      return { ok: false, code: typeof body.code === 'string' ? body.code : 'other' };
+    } catch { return { ok: false, code: 'offline' }; }
   }
 
   /** The prepared change for a mandate: the gateway's diff and the team's terms before (signed) and after (settings now). Signs nothing. */

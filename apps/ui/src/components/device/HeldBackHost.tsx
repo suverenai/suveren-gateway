@@ -26,15 +26,19 @@ export function isHeldShown(r: HeldReason): boolean {
  * Nothing at all when none. `held` is the page's own load of the gateway's verdicts (the list uses the same one); `titles` are the
  * mandates' own titles from the page's list (the card's name; the area only as fallback); `onGiveAgain` and `onEnd` are the page's flows.
  */
-export function HeldBackHost({ held, titles, onGiveAgain, onEnd }: {
+export function HeldBackHost({ held, titles, onGiveAgain, onEnd, onRemove, removingId }: {
   held: HeldRaw[];
   titles?: Map<string, string>;
   onGiveAgain?: (m: HeldBackMandate) => void;
   onEnd?: (m: HeldBackMandate) => void;
+  /** "Remove from this computer" (C4), offered only where the gateway says the mandate is kept unused (`removable`). */
+  onRemove?: (m: HeldBackMandate) => void;
+  removingId?: string | null;
 }) {
   const mandates = useMemo<HeldBackMandate[]>(() => held.map(h => ({
     mandateId: h.authorizationId, profileName: h.profileName, title: titles?.get(h.authorizationId) ?? h.title ?? null,
     ownerName: h.ownerName, ownerIsYou: h.ownerIsYou, reason: hostHeldReason(h), adminName: h.adminName, workspace: h.workspace,
+    removable: h.removable === true,
   })), [held, titles]);
-  return <HeldBackList mandates={mandates} host="gateway" onGiveAgain={onGiveAgain} onEnd={onEnd} />;
+  return <HeldBackList mandates={mandates} host="gateway" onGiveAgain={onGiveAgain} onEnd={onEnd} onRemove={onRemove} removingId={removingId} />;
 }

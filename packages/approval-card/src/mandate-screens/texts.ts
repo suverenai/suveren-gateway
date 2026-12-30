@@ -121,6 +121,8 @@ const S13_BASE = liveTexts({
   heldGiveAgain: 'Give again', // DRAFT (mockup v2; was "Give it again")
   heldGiveAgainPhone: 'Give again with your touch', // DRAFT (mockup v2, phone)
   heldEnd: 'End', // the End button's word, as on the mandate list
+  /** A mandate this gateway keeps but does not use (the server no longer knows it): the person removes the kept copy (C4). */
+  heldRemove: 'Remove from this computer', // approved (owner 2026-12-30, text round addendum 2, C4)
   heldWaitTitle: 'Waiting for someone else', // DRAFT (mockup v2, case 1)
   heldWaitPill: 'Waiting', // DRAFT (mockup v2, case 1)
   heldWaitConfirm: (admin: string, owner: string): string => `Waiting for ${admin} to confirm ${owner}. Your AI cannot use this mandate until then.`, // DRAFT (mockup v2 table)

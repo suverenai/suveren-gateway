@@ -27,8 +27,13 @@ function answerRefusal(res: Response, err: unknown): void {
 
 /** What the page's read-only routes ask of the MCP server (it owns the verdicts and the signed copies). */
 export interface MandateReads {
-  heldBack(): Promise<Array<{ authorizationId: string; code: string; profileId?: string; ownerDid?: string; mandateId?: string }>>;
+  heldBack(): Promise<Array<{ authorizationId: string; code: string; profileId?: string; ownerDid?: string; mandateId?: string; removable?: boolean }>>;
   signedMandate(id: string): Promise<{ old: SignedMandate; team: { approverDids: string[]; approvals: number | null; caps: Record<string, number> } } | { refusal: string; code: string }>;
+}
+
+/** "Remove from this computer" (C4): the MCP server removes a mandate it keeps but does not use (mcp-bridge.ts removeKeptMandate). */
+export interface KeptMandates {
+  remove(authorizationId: string): Promise<{ removed: true } | { refused: 'not_kept' | 'bad_request' }>;
 }
 
 const NOT_SET_UP = { error: 'not_set_up', message: 'Device keys are not set up.', code: 'not_set_up' };
@@ -56,7 +61,7 @@ function takeCheckAuth(body: unknown): CheckAuth | undefined {
   return auth;
 }
 
-export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthorizationId'>, reads?: MandateReads): Router {
+export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthorizationId'>, reads?: MandateReads, kept?: KeptMandates): Router {
   const router = Router();
   // Every request of this router: the password leaves the body before anything reads it (see takeCheckAuth).
   router.use((req, res, next) => { res.locals.checkAuth = takeCheckAuth(req.body); next(); });
@@ -102,9 +107,24 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
           ownerName: !ownerIsYou && createdBy && g ? g.names.get(createdBy) ?? null : null,
           adminName: g?.adminName ?? null,
           workspace: g?.personal ? 'personal' : 'team',
+          // the MCP server's own word: a mandate it keeps but does not use, which the person may remove from this computer (C4)
+          removable: h.removable === true,
         });
       }
       res.json({ held: out });
+    } catch (err) { answerRefusal(res, err); }
+  });
+
+  // "Remove from this computer" (C4, owner 2026-12-30): the person removes a mandate this gateway keeps but does not use. Page session
+  // only (this router sits behind it); the MCP server decides and refuses anything else (an active mandate) with nothing removed.
+  router.post('/held-back/remove', async (req, res) => {
+    try {
+      const id = (req.body as { authorizationId?: unknown } | undefined)?.authorizationId;
+      if (!kept) { res.status(409).json(NOT_SET_UP); return; }
+      if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) { res.status(400).json({ error: 'bad_request', code: 'bad_request', message: 'Bad request.' }); return; }
+      const r = await kept.remove(id);
+      if ('removed' in r) { res.json({ ok: true }); return; }
+      res.status(r.refused === 'bad_request' ? 400 : 409).json({ error: r.refused, code: r.refused });
     } catch (err) { answerRefusal(res, err); }
   });
 

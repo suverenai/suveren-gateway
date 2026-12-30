@@ -45,6 +45,17 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
     void spClient.getHeldBack().then(r => setHeldRaw(r ?? []));
   }, [deviceEnd]);
   useEffect(() => { fetchHeld(); }, [fetchHeld, items]);
+  // "Remove from this computer" (C4): which card waits for the gateway's answer; the card goes only when the re-read list no longer has it.
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const removeKept = useCallback(async (id: string) => {
+    setRemovingId(id);
+    try {
+      const r = await spClient.removeKeptMandate(id);
+      if (!r.ok) console.warn('[Mandates] Remove from this computer refused:', r.code);
+      const again = await spClient.getHeldBack();
+      setHeldRaw(again ?? []);
+    } finally { setRemovingId(null); }
+  }, []);
   const heldIds = useMemo(() => new Set(heldRaw.filter(h => isHeldShown(hostHeldReason(h))).map(h => h.authorizationId)), [heldRaw]);
   const [changeTarget, setChangeTarget] = useState<{ id: string; changes: Record<string, unknown> } | null>(null);
   const [endTarget, setEndTarget] = useState<{ id: string; name: string; until: string | null } | null>(null);
@@ -270,6 +281,8 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
               void handleCopy(row, m.reason === 'rules_changed' ? { asEdit: true, toSign: true, giveAgain: true } : { asEdit: true, gatewayOnly: true, giveAgain: true });
             }}
             onEnd={(m) => void handleRevoke(m.mandateId)}
+            onRemove={(m) => void removeKept(m.mandateId)}
+            removingId={removingId}
           />
         )}
         {changeTarget && (

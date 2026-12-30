@@ -81,6 +81,29 @@ describe('screen 3: on hold (mockup v2)', () => {
     expect(s).not.toContain('does not match');
   });
 
+  it('C4: a mandate the gateway keeps but does not use offers "Remove from this computer"; nothing else does', () => {
+    const r = (ms: HeldBackMandate[], onRemove?: () => void) => renderToStaticMarkup(<HeldBackList mandates={ms} onGiveAgain={noop} onEnd={noop} onRemove={onRemove} />);
+    const kept = own({ reason: 'unknown', removable: true });
+    const h = r([kept], noop);
+    expect(h).toMatch(/<button[^>]*data-testid="held-remove"[^>]*>Remove from this computer<\/button>/);
+    expect(S13.heldRemove).toBe('Remove from this computer');
+    expect(text(<HeldBackList mandates={[kept]} onGiveAgain={noop} onEnd={noop} onRemove={noop} />)).toContain('This mandate is on hold. Your AI cannot use it until it is given again.');
+    // while the gateway has not answered, the button waits (the card stays until the list is read again)
+    expect(renderToStaticMarkup(<HeldBackList mandates={[kept]} onRemove={noop} removingId="m1" />)).toMatch(/data-testid="held-remove"[^>]*disabled=""|disabled=""[^>]*data-testid="held-remove"/);
+    // not without the gateway's word, not for a colleague's, not for another reason, not on a host without the action
+    expect(r([own({ reason: 'unknown' })], noop)).not.toContain('held-remove');
+    expect(r([held({ reason: 'unknown', removable: true })], noop)).not.toContain('held-remove');
+    expect(r([own({ reason: 'alarm', workspace: 'personal', removable: true })], noop)).not.toContain('held-remove');
+    expect(r([kept])).not.toContain('held-remove');
+  });
+
+  it('C4: the gateway page passes the gateway\'s `removable` and the action through to the card', async () => {
+    const { HeldBackHost } = await import('./HeldBackHost');
+    const raw = { authorizationId: 'authz_k', mandateId: 'authz_k', code: 'mandate_unknown_at_server', profileName: 'Records', ownerIsYou: true, ownerName: null, adminName: null, workspace: 'personal' as const };
+    expect(renderToStaticMarkup(<HeldBackHost held={[{ ...raw, removable: true }]} onGiveAgain={noop} onEnd={noop} onRemove={noop} />)).toContain('Remove from this computer');
+    expect(renderToStaticMarkup(<HeldBackHost held={[raw]} onGiveAgain={noop} onEnd={noop} onRemove={noop} />)).not.toContain('Remove from this computer');
+  });
+
   it('case 1: waiting for the admin to confirm a colleague is its own calm section, no button', () => {
     const w = held({ reason: 'waiting_confirm' });
     const s = t(w);

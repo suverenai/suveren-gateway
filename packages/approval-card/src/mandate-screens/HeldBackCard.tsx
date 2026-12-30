@@ -8,7 +8,7 @@ import type { HeldBackMandate } from './interface';
 import { S13 } from './texts';
 
 export type HeldHost = 'gateway' | 'phone';
-export type HeldAction = 'give_again' | 'end';
+export type HeldAction = 'give_again' | 'end' | 'remove';
 
 export interface HeldCardText {
   /** The card's name: the mandate's title for the person's own, "<area>, from <owner>" for a colleague's. */
@@ -48,19 +48,24 @@ export function heldCardText(m: HeldBackMandate): HeldCardText | null {
         ? { name, reason: S13.heldTouchMissing, step: null, alarm: false, actions: ['give_again'] }
         : { name, reason: S13.heldTouchMissingColleague(owner), step: S13.heldOnlyOwner(owner), alarm: false, actions: [] };
     case 'unknown':
+      // A mandate the gateway keeps but does not use (the server no longer knows it) can also be removed from this computer (C4).
       return own
-        ? { name, reason: S13.heldOnHold, step: null, alarm: false, actions: ['give_again', 'end'] }
+        ? { name, reason: S13.heldOnHold, step: null, alarm: false, actions: m.removable ? ['give_again', 'end', 'remove'] : ['give_again', 'end'] }
         : { name, reason: S13.heldOnHold, step: S13.heldOnlyOwner(owner), alarm: false, actions: [] };
     default:
       return null;
   }
 }
 
-export function HeldBackCard({ mandate, host = 'gateway', onGiveAgain, onEnd }: { mandate: HeldBackMandate; host?: HeldHost; onGiveAgain?: () => void; onEnd?: () => void }) {
+export function HeldBackCard({ mandate, host = 'gateway', onGiveAgain, onEnd, onRemove, removing = false }: {
+  mandate: HeldBackMandate; host?: HeldHost; onGiveAgain?: () => void; onEnd?: () => void;
+  /** "Remove from this computer" (C4); `removing` while the gateway has not answered (the card stays until the list is read again). */
+  onRemove?: () => void; removing?: boolean;
+}) {
   const t0 = heldCardText(mandate);
   if (!t0) return null;
   // A button is shown only when the host can do it (a host without a handler shows the words alone, never a dead button).
-  const t = { ...t0, actions: t0.actions.filter((a) => (a === 'give_again' ? !!onGiveAgain : !!onEnd)) };
+  const t = { ...t0, actions: t0.actions.filter((a) => (a === 'give_again' ? !!onGiveAgain : a === 'end' ? !!onEnd : !!onRemove)) };
   return (
     <div className="card" data-testid="held-card" data-reason={mandate.reason} style={{ marginBottom: '0.75rem' }}>
       <strong>{t.name}</strong>
@@ -74,6 +79,7 @@ export function HeldBackCard({ mandate, host = 'gateway', onGiveAgain, onEnd }: 
             </button>
           )}
           {t.actions.includes('end') && <button type="button" className="btn btn-secondary" data-testid="held-end" onClick={onEnd}>{S13.heldEnd}</button>}
+          {t.actions.includes('remove') && <button type="button" className="btn btn-secondary" data-testid="held-remove" disabled={removing} onClick={onRemove}>{S13.heldRemove}</button>}
         </div>
       )}
     </div>
@@ -97,8 +103,9 @@ export function HeldWaitingCard({ mandate }: { mandate: HeldBackMandate }) {
  * The lists: "Waiting for someone else", then "On hold". Nothing at all when nothing is to be shown. On the gateway a give on its
  * way (`not_received`) is never listed (a running gateway takes it in within seconds); an ended mandate belongs with the ended ones.
  */
-export function HeldBackList({ mandates, host = 'gateway', onGiveAgain, onEnd }: {
+export function HeldBackList({ mandates, host = 'gateway', onGiveAgain, onEnd, onRemove, removingId }: {
   mandates: HeldBackMandate[]; host?: HeldHost; onGiveAgain?: (m: HeldBackMandate) => void; onEnd?: (m: HeldBackMandate) => void;
+  onRemove?: (m: HeldBackMandate) => void; removingId?: string | null;
 }) {
   const waiting = mandates.filter((m) => m.reason === 'waiting_confirm');
   const held = mandates.filter((m) => heldCardText(m) !== null);
@@ -114,7 +121,7 @@ export function HeldBackList({ mandates, host = 'gateway', onGiveAgain, onEnd }:
       {held.length > 0 && (
         <section data-testid="held-list" style={{ maxWidth: 560, marginTop: '1.5rem' }}>
           <h3 className="card-title">{host === 'phone' ? S13.heldTitlePhone : S13.heldTitle}</h3>
-          {held.map((m) => <HeldBackCard key={m.mandateId} mandate={m} host={host} onGiveAgain={onGiveAgain ? () => onGiveAgain(m) : undefined} onEnd={onEnd ? () => onEnd(m) : undefined} />)}
+          {held.map((m) => <HeldBackCard key={m.mandateId} mandate={m} host={host} onGiveAgain={onGiveAgain ? () => onGiveAgain(m) : undefined} onEnd={onEnd ? () => onEnd(m) : undefined} onRemove={onRemove ? () => onRemove(m) : undefined} removing={removingId === m.mandateId} />)}
         </section>
       )}
     </>

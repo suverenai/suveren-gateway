@@ -16,7 +16,7 @@ const TRANSIENT = new Set(['grants_unavailable', 'chain_unavailable', 'device_st
 
 export interface GateResyncDeps {
   cache: Pick<AttestationCache, 'syncAuthorization' | 'withheldReason' | 'invalidate' | 'endingOf' | 'holdNotServed'>;
-  gates: { getAll(): GateEntry[]; delete(id: string): void };
+  gates: { getAll(): GateEntry[]; get(id: string): GateEntry | null; delete(id: string): void };
   /** Store the gate again with what this sync verified (its signed end date among it). */
   setGateContent(entry: GateEntry, auth: NonNullable<Awaited<ReturnType<AttestationCache['syncAuthorization']>>>): void;
   log(line: string): void;
@@ -52,6 +52,9 @@ export async function resyncStoredGates(d: GateResyncDeps): Promise<{ synced: nu
       } else if (verdict === 'withheld' && ending === undefined) {
         // A check refused it (the grant, the body, the limits...): its own verdict stands, the gate stays.
         d.log(`Mandate not honoured (${d.cache.withheldReason(authzId)!.code}): ${gate.path}`);
+      } else if (!d.gates.get(authzId)) {
+        // Removed from this computer while the server was asked ("Remove from this computer", kept-gates.ts): not held again.
+        d.log(`Mandate removed from this computer during the re-sync: ${gate.path}`);
       } else {
         // The server's word alone: not honoured, kept (see the file comment).
         d.cache.holdNotServed(authzId, gate.profileId);

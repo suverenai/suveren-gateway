@@ -69,6 +69,7 @@ import { resolveProposalFacts, controlPlaneDevice } from '../src/lib/device-deci
 import { readSignedMandate, latestSigned } from '../src/lib/mandate-change';
 import { makeGrantGate } from '../src/lib/mandate-grants';
 import { resyncStoredGates } from '../src/lib/gate-resync';
+import { heldBackList, keptGateRemoveHandler } from '../src/lib/kept-gates';
 import { AsKeyMismatchError } from '../src/lib/attestation-cache';
 import { checkSentArgs, resultView, headlineArgs, approvedHeadlineArgs, archivedApprovedArgs } from '../src/lib/ticket-content';
 import { homedir } from 'node:os';
@@ -373,10 +374,25 @@ app.post('/internal/clear-session', internalOnly, (req: Request, res: Response) 
  * Mandates this gateway holds back, with its own verdict code (the page's "held back" list; control plane only, read-only).
  * A check that could not be made (the Authority Server or control plane unreachable) is not a verdict and is not listed.
  */
-const TRANSIENT_VERDICTS = new Set(['grants_unavailable', 'chain_unavailable', 'device_state_unavailable', 'body_unavailable']);
 app.get('/internal/held-back', internalOnly, (_req: Request, res: Response) => {
-  res.json({ held: state.cache.withheldList().filter(h => !TRANSIENT_VERDICTS.has(h.code)) });
+  // `removable`: a mandate this gateway keeps but does not use (the re-sync's hold), which the person may remove (C4, lib/kept-gates.ts).
+  res.json({ held: heldBackList(state.cache) });
 });
+
+/**
+ * "Remove from this computer" (C4): the person removes a mandate this gateway keeps but does not use (lib/kept-gates.ts). Control plane
+ * only, from a page-session route; anything else (an active mandate) is refused with 409 and nothing is removed.
+ */
+app.post('/internal/kept-mandate/remove', internalOnly, keptGateRemoveHandler({
+  cache: state.cache,
+  gates: state.gateStore,
+  onRemoved: (id) => {
+    console.error(`[Suveren MCP] Kept mandate removed from this computer by the person: ${id}`);
+    for (const [, session] of activeSessions) {
+      try { session.refreshTools(); } catch { /* a closed session refreshes on reconnect */ }
+    }
+  },
+}));
 
 /**
  * The signed mandate as this gateway read it, for a change the person starts on the page: the old mandate as the change flow takes
