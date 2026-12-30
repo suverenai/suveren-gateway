@@ -29,9 +29,9 @@ function formatReadAt(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-/** R3-1, DRAFT (text round addendum 2): the preview box on a colleague's request. */
+/** R3-1 (text round addendum 2, A1, approved 2026-12-30): the preview box on a colleague's request. */
 export const PREVIEW_NOT_THIS_COMPUTER_HEADING = 'Not available on this computer';
-/** R3-1, DRAFT (text round addendum 2). */
+/** R3-1 (text round addendum 2, A1, approved 2026-12-30). */
 export const PREVIEW_NOT_THIS_COMPUTER_NOTE = 'The records this request uses are on the computer of the person who asked. Showing exactly what will be sent.';
 
 export interface PreviewStaleView {

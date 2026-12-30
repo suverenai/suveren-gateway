@@ -28,7 +28,8 @@ describe('a colleague\'s request is offered once the phone has verified the owne
       // the real signed decision, counted by the (fake) server as the real one counts a gateway-page decision
       const done = await w.rt.decider.decide(w.as.byId.get(PROPOSAL_ID) as never, c.ready, 'approve');
       // the stamp's line (approved by the owner, 2026-12-29): the owner's name from the signed member list, never a ticket id
-      expect(done).toEqual({ line: "Ben Owner's gateway runs it now" });
+      // and its own "not known" line (text round addendum 2, D3, approved 2026-12-30)
+      expect(done).toEqual({ line: "Ben Owner's gateway runs it now", unknownLine: "No answer yet. Ben Owner's gateway will run it once it gets the ticket; nothing more is needed from you." });
       expect(w.as.decisions).toHaveLength(1);
       expect(w.as.decisions[0].route).toBe('approve');
       expect(w.as.decisions[0].decision.approver_did).toBe(w.me.did);
