@@ -132,7 +132,7 @@ import { handoffUrl } from '../../../bundle/lib/handoff.mjs';
 import { loadInternalSecret, internalSecret as internalSecretValue } from './lib/internal-secret';
 import { watchSupervisor } from './lib/supervisor-watch';
 import { InternalPeerUnproven, mountInternalAuth } from './lib/internal-auth';
-import { listenForPortState, mcpPortHealth, mcpPortHeldBy, setMcpPortHeld } from './lib/mcp-port-state';
+import { inferPortHeld, listenForPortState, mcpPortHealth, mcpPortHeldBy } from './lib/mcp-port-state';
 import { formatPinFingerprint, buildPinnedHttpsAgent, isPinCheckError, type AsFetchPinning } from './lib/as-tls-pin';
 import { asAuthHeaders } from './lib/as-credential';
 import { checkDataDir } from '../../../bundle/lib/data-format.mjs';
@@ -1659,7 +1659,7 @@ holdOtherLoopback(app, port, bindHost).then((held) => app.listen(port, mainListe
         await new Promise(r => setTimeout(r, delay));
       }
     }
-    if (lastErr instanceof InternalPeerUnproven) setMcpPortHeld(Number(new URL(MCP_BASE).port) || null);
+    if (lastErr instanceof InternalPeerUnproven) inferPortHeld(Number(new URL(MCP_BASE).port) || null);
     if (mcpPortHeldBy() !== null) {
       console.error(`[Control Plane] ⚠ Another program uses port ${mcpPortHeldBy()}: it is not this gateway's MCP server, so the AI connection is not running and nothing is sent there. Find and stop that program, or choose another port (suveren-gateway config set mcp-port <number>).`);
       return;

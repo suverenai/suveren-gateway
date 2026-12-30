@@ -40,3 +40,12 @@ describe('GET /mcp/health with another program on the MCP port', () => {
     expect(await res.json()).toEqual({ error: 'MCP server unreachable', code: 'mcp_port_other_program', port: mcpPort });
   });
 });
+
+describe('without a supervisor (a test stack)', () => {
+  it('the guess from a program that cannot prove itself still counts', async () => {
+    const state = await import('../lib/mcp-port-state');
+    state.setMcpPortHeld(null);
+    state.inferPortHeld(mcpPort);
+    expect(state.mcpPortHealth()).toEqual({ mcpPortHeld: { state: 'other_program', port: mcpPort } });
+  });
+});

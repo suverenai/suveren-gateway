@@ -14,6 +14,8 @@
 import { MCP_PORT_STATE_QUERY, portStateFrom } from '../../../../bundle/lib/mcp-port-held.mjs';
 
 let heldPort: number | null = null;
+/** True once a supervisor is listened to: then only its word sets "held" (it knows; a guess could contradict it). */
+let supervised = false;
 
 export function mcpPortHeldBy(): number | null {
   return heldPort;
@@ -21,6 +23,15 @@ export function mcpPortHeldBy(): number | null {
 
 export function setMcpPortHeld(port: number | null): void {
   heldPort = port;
+}
+
+/**
+ * Without a supervisor only: a program on the port that cannot prove it is the MCP server means the port is held. With
+ * one, its word stands: a guess from an older failed call (the 60 s start-up loop) could otherwise mark the port held
+ * again just after the supervisor said it is free, and the banner would stay wrongly (review of d69653e4, low 1).
+ */
+export function inferPortHeld(port: number | null): void {
+  if (!supervised && port !== null) heldPort = port;
 }
 
 /** The additive /health field: absent while the port is ours, so every other answer stays exactly as before. */
@@ -31,6 +42,7 @@ export function mcpPortHealth(): { mcpPortHeld?: { state: 'other_program'; port:
 /** Listen to the supervisor's messages about the port and ask for the current state. False without a supervisor. */
 export function listenForPortState(proc: NodeJS.Process = process): boolean {
   if (!proc.channel || typeof proc.send !== 'function') return false;
+  supervised = true;
   proc.on('message', (m: unknown) => {
     const st = portStateFrom(m);
     if (st) setMcpPortHeld(st.held ? st.port : null);

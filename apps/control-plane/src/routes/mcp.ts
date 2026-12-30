@@ -16,7 +16,7 @@ import { eventBus } from '../lib/event-bus';
 import { mcpPublicPort } from '../lib/mcp-public-port';
 import { buildExtension, findBridge, EXTENSION_FILENAME } from '../lib/claude-desktop-extension';
 import { InternalPeerUnproven } from '../lib/internal-auth';
-import { mcpPortHeldBy, setMcpPortHeld } from '../lib/mcp-port-state';
+import { inferPortHeld, mcpPortHeldBy, setMcpPortHeld } from '../lib/mcp-port-state';
 
 /**
  * The manifests answer as the MCP server gave it. `policyFileNotice` (additive) is the MCP server's own statement that IT's policy
@@ -67,7 +67,7 @@ export function createMCPRouter(opts: { version?: () => string; bridgePath?: () 
     } catch (err) {
       // Another program answers on the MCP port (lib/internal-auth.ts: its answer carries no proof), or the supervisor
       // said so (lib/mcp-port-state.ts; also when only [::1] is held and nothing answers here): the page says so.
-      if (err instanceof InternalPeerUnproven) setMcpPortHeld(Number(new URL(MCP_BASE).port) || null);
+      if (err instanceof InternalPeerUnproven) inferPortHeld(Number(new URL(MCP_BASE).port) || null);
       const held = mcpPortHeldBy();
       if (held !== null) {
         res.status(502).json({ error: 'MCP server unreachable', code: 'mcp_port_other_program', port: held });

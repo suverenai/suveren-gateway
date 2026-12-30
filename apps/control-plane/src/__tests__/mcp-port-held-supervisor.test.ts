@@ -75,6 +75,17 @@ describe('the supervisor says another program holds the MCP port', () => {
     expect(state.mcpPortHealth()).toEqual({});
   });
 
+  it('with a supervisor, a guess from an older failed call does not mark the port held after it said free', () => {
+    // The 60 s start-up loop in index.ts ends with the last error of its tries; by then the supervisor may have said
+    // the port is free. Before: that guess set "held" again, and the banner stayed although the MCP server was up.
+    const { p } = supervisedProcess();
+    state.listenForPortState(p);
+    (p as unknown as EventEmitter).emit('message', { type: MCP_PORT_STATE_MSG, held: false, port: mcpPort });
+    state.inferPortHeld(mcpPort);
+    expect(state.mcpPortHeldBy()).toBeNull();
+    expect(state.mcpPortHealth()).toEqual({});
+  });
+
   it('a malformed message changes nothing', () => {
     const { p } = supervisedProcess();
     state.listenForPortState(p);
