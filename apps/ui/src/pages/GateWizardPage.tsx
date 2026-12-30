@@ -13,7 +13,7 @@ import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
 import { resolveAdvisoryLinks, type AdvisoryGrant } from '../lib/advisory-links';
 import type { AgentProfile, AgentBoundsParams, AgentScopeParams } from '@hap/core';
 
-import { intentPlaceholder, intentReady, START_FROM_STARTER_LABEL, STARTER_UNCHANGED_HINT } from '../lib/intent-placeholder';
+import { intentPlaceholder, intentReady, STARTER_UNCHANGED_HINT } from '../lib/intent-placeholder';
 
 interface AuthData {
   profileId: string;
@@ -103,13 +103,18 @@ export function GateWizardPage() {
 
     // Restore previous selections if user navigated back
     const gateStored = sessionStorage.getItem('agentGate');
+    let restoredIntent = false;
     if (gateStored) {
       const gate = JSON.parse(gateStored);
       if (gate.bounds) setBounds(gate.bounds);
       if (gate.context) setContext(gate.context);
-      if (gate.gateContent?.intent) setIntent(gate.gateContent.intent);
+      if (gate.gateContent?.intent) { setIntent(gate.gateContent.intent); restoredIntent = true; }
       if (Array.isArray(gate.boundsCut)) setBoundsCut(gate.boundsCut);
     }
+    // The integration's starter text is real text in the field from the start, ready to edit (owner, 2026-12-30: as a
+    // placeholder it looked like text, and the first key cleared all of it). A restored intent (Back, Give again) wins.
+    // Unchanged it still is not the intent: Continue stays off (intentReady).
+    if (!restoredIntent && data.intentHint?.trim()) setIntent(data.intentHint);
 
     spClient.getProfile(data.profileId)
       .then(p => setProfile(p))
@@ -318,20 +323,12 @@ export function GateWizardPage() {
                 className="intent-textarea"
                 aria-label="Intent"
                 value={intent}
-                placeholder={starter}
+                // Only without an integration starter text: the generic template stays a placeholder.
+                placeholder={authData.intentHint?.trim() ? undefined : starter}
                 onChange={e => handleIntentChange(e.target.value)}
               />
               <div className="intent-field-foot">
-                {intent.trim() === '' ? (
-                  <button
-                    type="button"
-                    className="btn btn-ghost intent-start-btn"
-                    data-testid="intent-start-from-starter"
-                    onClick={() => { handleIntentChange(starter); intentRef.current?.focus(); }}
-                  >
-                    {START_FROM_STARTER_LABEL}
-                  </button>
-                ) : <span />}
+                <span />
                 <div className="char-counter">{intent.length} / 2000</div>
               </div>
               {starterUnchanged && (

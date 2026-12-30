@@ -3,16 +3,15 @@
  * gateway page's texts, pinned verbatim so a later edit is deliberate.
  */
 import { describe, it, expect } from 'vitest';
-import { START_FROM_STARTER_LABEL, STARTER_UNCHANGED_HINT } from './intent-placeholder';
+import { STARTER_UNCHANGED_HINT } from './intent-placeholder';
 import { DURATION_TEXT } from '../components/DurationField';
 import { AS_VERSIONS_BANNER } from '../components/AsVersionsBanner';
 import { blockedView, reasonLead } from './blocked-view';
 import { T } from './device-texts';
 import type { DenialRecord } from './sp-client';
 
-describe('item 14 (A + A): the sample-text button and hint', () => {
+describe('item 14: the sample-text hint (the button was removed 2026-12-30: the starter text is in the field from the start)', () => {
   it('verbatim', () => {
-    expect(START_FROM_STARTER_LABEL).toBe('Start from this text');
     expect(STARTER_UNCHANGED_HINT).toBe('Change the text so it says what you want. It is signed as your words.');
   });
 });
