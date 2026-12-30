@@ -34,7 +34,7 @@ describe('SharedState#checkAsCompat', () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { protocolVersion: '0.7', supportedVersions: ['0.6'] }));
     const state = new SharedState(BASE);
     // B1: before the first answer the gateway already refuses (this line asserted `null` = compatible until B1)
-    expect(state.asVersionRefusal).toContain('not yet been able to confirm');
+    expect(state.asVersionRefusal).toContain('the gateway is still checking that its Authority Server fits it');
 
     await state.checkAsCompat();
 
@@ -98,13 +98,13 @@ describe('SharedState#checkAsCompat', () => {
   it('refuses before the first answer, and while the AS does not answer', async () => {
     const state = new SharedState(BASE);
     expect(state.asVersions.state).toBe('checking');
-    expect(state.asVersionRefusal).toContain('not yet been able to confirm');
+    expect(state.asVersionRefusal).toContain('the gateway is still checking that its Authority Server fits it');
 
     fetchMock.mockRejectedValue(new Error('network down'));
     await state.checkAsCompat();
     state.asVersions.stop();
     expect(state.asVersions.state).toBe('unreachable');
-    expect(state.asVersionRefusal).toContain('not yet been able to confirm');
+    expect(state.asVersionRefusal).toContain('the gateway is still checking that its Authority Server fits it');
     // the start message names only a final incompatibility, never the passing states
     expect(state.asIncompatibleRefusal).toBeNull();
   });
@@ -115,8 +115,8 @@ describe('SharedState#checkAsCompat', () => {
     await state.checkAsCompat();
     state.asVersions.stop();
     expect(state.asVersions.state).toBe('incompatible');
-    expect(state.asVersionRefusal).toContain('has no /api/as/compat');
-    expect(state.asIncompatibleRefusal).toContain('has no /api/as/compat');
+    expect(state.asVersionRefusal).toContain('older than every protocol version this gateway speaks');
+    expect(state.asIncompatibleRefusal).toContain('older than every protocol version this gateway speaks');
   });
 
   it('another non-200 answer or a body that is not JSON is no answer, not an incompatible server', async () => {
@@ -172,7 +172,8 @@ describe('SharedState#checkAsCompat', () => {
     await expect(state.checkAsCompat()).resolves.toBeUndefined();
 
     expect(state.asVersionRefusal).not.toBeNull();
-    expect(state.asVersionRefusal).toContain('0.6');
+    // Text round item 28.3 B: the AI is told the fact, not the endpoint or its answer (the log has those).
+    expect(state.asVersionRefusal).toBe('This Authority Server does not say which protocol versions it speaks. No action under a mandate can run. Tell the person: the gateway or the Authority Server needs an update; the gateway checks again every 10 minutes.');
   });
 });
 
@@ -230,7 +231,7 @@ describe('createGatedToolHandler — V7 fail-closed on asVersionRefusal', () => 
     const result = await createGatedToolHandler(TOOL, im, state)({ amount: 50 });
 
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain('not yet been able to confirm');
+    expect(result.content[0].text).toContain('the gateway is still checking that its Authority Server fits it');
     expect(postReceipt).not.toHaveBeenCalled();
     expect(callTool).not.toHaveBeenCalled();
   });
@@ -276,7 +277,7 @@ describe('B1 (review findings 3 and 5): the other ways in', () => {
     const r = await createGatedToolHandler(READ_TOOL, im, state)({});
     state.asVersions.stop();
     expect(r.isError).toBe(true);
-    expect(r.content[0].text).toContain('not yet been able to confirm');
+    expect(r.content[0].text).toContain('the gateway is still checking that its Authority Server fits it');
     expect(callTool).not.toHaveBeenCalled();
   });
 
@@ -311,7 +312,7 @@ describe('B1 (review findings 3 and 5): the other ways in', () => {
     const r = await executeCommitted(proposal, state, im);
     state.asVersions.stop();
     expect(r.skipped).toBe(true);
-    expect(r.text).toContain('not yet been able to confirm');
+    expect(r.text).toContain('the gateway is still checking that its Authority Server fits it');
     expect(postReceipt).not.toHaveBeenCalled();
     expect(callTool).not.toHaveBeenCalled();
   });

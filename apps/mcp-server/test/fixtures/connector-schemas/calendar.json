@@ -1,14 +1,14 @@
 {
   "integration": "calendar",
   "npmPackage": "@humanagencyp/google-calendar-mcp",
-  "npmVersion": "0.1.2",
+  "npmVersion": "0.2.0",
   "tools": {
     "create_event": {
       "type": "object",
       "properties": {
         "calendarId": {
-          "type": "string",
-          "description": "Calendar ID (default: \"primary\")"
+          "description": "Calendar ID (default: \"primary\")",
+          "type": "string"
         },
         "summary": {
           "type": "string",
@@ -24,18 +24,17 @@
           "type": "object",
           "properties": {
             "dateTime": {
-              "type": "string",
-              "description": "RFC3339 timestamp for timed events"
+              "description": "RFC3339 timestamp for timed events",
+              "type": "string"
             },
             "date": {
-              "type": "string",
-              "description": "YYYY-MM-DD for all-day events"
+              "description": "YYYY-MM-DD for all-day events",
+              "type": "string"
             },
             "timeZone": {
               "type": "string"
             }
           },
-          "additionalProperties": false,
           "description": "Event start (exactly one of dateTime or date)"
         },
         "end": {
@@ -51,17 +50,18 @@
               "type": "string"
             }
           },
-          "additionalProperties": false,
           "description": "Event end (exactly one of dateTime or date)"
         },
         "duration_minutes": {
           "type": "integer",
           "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
           "description": "Event duration in minutes. Agent must compute this from start/end — it is checked against the HAP booking_duration_max bound."
         },
         "lookahead_days": {
           "type": "integer",
           "minimum": 0,
+          "maximum": 9007199254740991,
           "description": "Number of days from today until the event starts (0 = today). Checked against the HAP lookahead_days_max bound."
         },
         "attendees": {
@@ -71,23 +71,23 @@
             "properties": {
               "email": {
                 "type": "string",
-                "format": "email"
+                "format": "email",
+                "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
               }
             },
             "required": [
               "email"
-            ],
-            "additionalProperties": false
+            ]
           }
         },
         "sendUpdates": {
+          "description": "Who to notify (default: none)",
           "type": "string",
           "enum": [
             "all",
             "externalOnly",
             "none"
-          ],
-          "description": "Who to notify (default: none)"
+          ]
         }
       },
       "required": [
@@ -97,34 +97,32 @@
         "duration_minutes",
         "lookahead_days"
       ],
-      "additionalProperties": false,
       "$schema": "http://json-schema.org/draft-07/schema#"
     },
     "delete_event": {
       "type": "object",
       "properties": {
         "calendarId": {
-          "type": "string",
-          "description": "Calendar ID (default: \"primary\")"
+          "description": "Calendar ID (default: \"primary\")",
+          "type": "string"
         },
         "eventId": {
           "type": "string",
           "description": "Event ID to delete"
         },
         "sendUpdates": {
+          "description": "Who to notify (default: none)",
           "type": "string",
           "enum": [
             "all",
             "externalOnly",
             "none"
-          ],
-          "description": "Who to notify (default: none)"
+          ]
         }
       },
       "required": [
         "eventId"
       ],
-      "additionalProperties": false,
       "$schema": "http://json-schema.org/draft-07/schema#"
     },
     "free_busy": {
@@ -139,26 +137,25 @@
           "description": "Upper bound (RFC3339)"
         },
         "calendarIds": {
+          "description": "Calendar IDs to query (default: [\"primary\"])",
           "type": "array",
           "items": {
             "type": "string"
-          },
-          "description": "Calendar IDs to query (default: [\"primary\"])"
+          }
         }
       },
       "required": [
         "timeMin",
         "timeMax"
       ],
-      "additionalProperties": false,
       "$schema": "http://json-schema.org/draft-07/schema#"
     },
     "get_event": {
       "type": "object",
       "properties": {
         "calendarId": {
-          "type": "string",
-          "description": "Calendar ID (default: \"primary\")"
+          "description": "Calendar ID (default: \"primary\")",
+          "type": "string"
         },
         "eventId": {
           "type": "string",
@@ -168,7 +165,6 @@
       "required": [
         "eventId"
       ],
-      "additionalProperties": false,
       "$schema": "http://json-schema.org/draft-07/schema#"
     },
     "list_calendars": {
@@ -180,30 +176,30 @@
       "type": "object",
       "properties": {
         "calendarId": {
-          "type": "string",
-          "description": "Calendar ID (default: \"primary\")"
+          "description": "Calendar ID (default: \"primary\")",
+          "type": "string"
         },
         "timeMin": {
-          "type": "string",
-          "description": "Lower bound (RFC3339, e.g. 2026-04-22T00:00:00Z)"
+          "description": "Lower bound (RFC3339, e.g. 2026-04-22T00:00:00Z)",
+          "type": "string"
         },
         "timeMax": {
-          "type": "string",
-          "description": "Upper bound (RFC3339)"
+          "description": "Upper bound (RFC3339)",
+          "type": "string"
         },
         "q": {
-          "type": "string",
-          "description": "Free-text search"
+          "description": "Free-text search",
+          "type": "string"
         },
         "maxResults": {
+          "description": "Max events to return (default: 25)",
           "type": "integer",
           "minimum": 1,
-          "maximum": 250,
-          "description": "Max events to return (default: 25)"
+          "maximum": 250
         },
         "singleEvents": {
-          "type": "boolean",
-          "description": "Expand recurring events into instances (default: true)"
+          "description": "Expand recurring events into instances (default: true)",
+          "type": "boolean"
         },
         "orderBy": {
           "type": "string",
@@ -213,15 +209,14 @@
           ]
         }
       },
-      "additionalProperties": false,
       "$schema": "http://json-schema.org/draft-07/schema#"
     },
     "update_event": {
       "type": "object",
       "properties": {
         "calendarId": {
-          "type": "string",
-          "description": "Calendar ID (default: \"primary\")"
+          "description": "Calendar ID (default: \"primary\")",
+          "type": "string"
         },
         "eventId": {
           "type": "string",
@@ -248,8 +243,7 @@
             "timeZone": {
               "type": "string"
             }
-          },
-          "additionalProperties": false
+          }
         },
         "end": {
           "type": "object",
@@ -263,8 +257,7 @@
             "timeZone": {
               "type": "string"
             }
-          },
-          "additionalProperties": false
+          }
         },
         "attendees": {
           "type": "array",
@@ -273,13 +266,13 @@
             "properties": {
               "email": {
                 "type": "string",
-                "format": "email"
+                "format": "email",
+                "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
               }
             },
             "required": [
               "email"
-            ],
-            "additionalProperties": false
+            ]
           }
         },
         "sendUpdates": {
@@ -294,7 +287,6 @@
       "required": [
         "eventId"
       ],
-      "additionalProperties": false,
       "$schema": "http://json-schema.org/draft-07/schema#"
     }
   }

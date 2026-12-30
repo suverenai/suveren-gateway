@@ -84,6 +84,8 @@ export function MandateTechnicalBody({ proposal, version, legendNote }: { propos
 
 /** The label over the intent of a proposal an AI wrote. */
 export const INTENT_BY_AI = 'Intent — written by the AI, becomes your words when you sign';
+/** The mandate's title on a proposal card: the AI wrote it (approved 2026-12-29, text round item 26 A). */
+export const MANDATE_TITLE_BY_AI = 'Title, written by the AI';
 
 // ─── The card ─────────────────────────────────────────────────────────────────
 
@@ -104,6 +106,8 @@ export interface MandateCardModel {
   intent: string | null;
   /** Over the intent; default says the AI wrote it. A host whose mandate the person wrote says so instead (the phone's own gives). */
   intentLabel?: string;
+  /** Beside the title; default says the AI wrote it (text round item 26 A). A host whose mandate the person wrote says "Title". */
+  titleLabel?: string;
   /** "30 days (until 26 Dec 2026, 14:20)" ('' = not known). */
   valid: string;
   limits: MandateFact[];
@@ -196,7 +200,7 @@ export function MandateProposalBody({ model, slots = {}, titleTestId = 'approval
         {(model.workspace || model.name) && (
           <dl className="av3-mandate-rows" data-testid="mandate-applies-to">
             {model.workspace && <><dt>Applies to</dt><dd data-testid="mandate-workspace">{model.workspace}</dd></>}
-            {model.name && <><dt>Title</dt><dd data-testid="mandate-title">{model.name}</dd></>}
+            {model.name && <><dt data-testid="mandate-title-label">{model.titleLabel ?? MANDATE_TITLE_BY_AI}</dt><dd data-testid="mandate-title">{model.name}</dd></>}
           </dl>
         )}
       </section>

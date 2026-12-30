@@ -108,3 +108,52 @@ export function carryContextForward(
 ): Record<string, string | number> {
   return carryParamsForward(oldContext, newProfile.scopeSchema);
 }
+
+/** One carried limit that is not signed as it was: shown to the person before signing, never cut silently. */
+export interface BoundCut {
+  field: string;
+  /** The old mandate's value. */
+  from: string | number;
+  /** What the form now starts from. */
+  to: string | number;
+  /**
+   * `maximum`: above the field's declared `maximum`. `not_offered`: an enum value the profile no longer lists (set to the STRICTEST
+   * value, the last of the permissive-first `values`, never to a wider one). `team_cap`: above the team's hard limit (the host adds these).
+   */
+  why: 'maximum' | 'not_offered' | 'team_cap';
+}
+
+interface FitField { type?: unknown; maximum?: unknown; boundType?: { kind?: unknown; values?: unknown } }
+
+/**
+ * Fit carried limits (Copy, Edit, Give again) to the profile they will be signed under, from its schema alone (`maximum`, an enum's
+ * `values`; the rules the issuance check applies, hap-core `checkBoundsValues`). A value the profile allows is kept (a number written
+ * as text becomes the number); one it does not is set to the nearest allowed value that is never wider (the maximum; an enum's
+ * strictest value) and reported in `cuts`, so the page shows the change and its reason. Never per field or per profile in code.
+ */
+export function fitBoundsToProfile(
+  bounds: Record<string, string | number>,
+  schema: { fields: Record<string, unknown> } | undefined,
+): { bounds: Record<string, string | number>; cuts: BoundCut[] } {
+  const out: Record<string, string | number> = { ...bounds };
+  const cuts: BoundCut[] = [];
+  for (const [field, v] of Object.entries(bounds)) {
+    const def = schema?.fields[field] as FitField | undefined;
+    if (!def) continue;
+    const max = typeof def.maximum === 'number' && Number.isFinite(def.maximum) ? def.maximum : undefined;
+    if (def.type === 'number' || max !== undefined) {
+      const n = typeof v === 'number' ? v : Number(v);
+      if (Number.isFinite(n) && typeof v === 'string' && v.trim() !== '') out[field] = n;
+      if (max !== undefined && Number.isFinite(n) && n > max) { out[field] = max; cuts.push({ field, from: v, to: max, why: 'maximum' }); }
+    }
+    const bt = def.boundType;
+    if (bt?.kind === 'enum' && Array.isArray(bt.values) && bt.values.length > 0) {
+      const values = bt.values.map(String);
+      if (values.includes(String(out[field]))) continue;
+      const to = values[values.length - 1];
+      out[field] = to;
+      cuts.push({ field, from: v, to, why: 'not_offered' });
+    }
+  }
+  return { bounds: out, cuts };
+}

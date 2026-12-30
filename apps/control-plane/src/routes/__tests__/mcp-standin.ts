@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, vi } from 'vitest';
 import { MCP_BASE } from '../../lib/mcp-bridge';
+import { asMcpPeer } from '../../__tests__/helpers/internal-peer';
 
 /**
  * Sign-in only succeeds once the MCP server has accepted the session (503 mcp_handoff_failed
@@ -11,13 +12,13 @@ import { MCP_BASE } from '../../lib/mcp-bridge';
 export function useMcpStandIn(): void {
   beforeEach(() => {
     const realFetch = globalThis.fetch;
-    vi.stubGlobal('fetch', (input: unknown, init?: RequestInit) => {
+    vi.stubGlobal('fetch', asMcpPeer((input: unknown, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url;
       if (url.startsWith(`${MCP_BASE}/internal/`)) {
         return Promise.resolve(new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }));
       }
       return realFetch(input as Parameters<typeof fetch>[0], init);
-    });
+    }));
   });
   afterEach(() => { vi.unstubAllGlobals(); });
 }

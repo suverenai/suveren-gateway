@@ -44,6 +44,7 @@ const { testReceiptKeypair, makeSignedReceipt, echoTicketRequest } = await impor
 import type { SharedState, EnrichedAuthorization } from '../src/lib/shared-state';
 import type { SPProposal } from '../src/lib/sp-client';
 import type { ReportSources } from '../src/lib/report';
+import { asCpPeer } from './helpers/internal-peer';
 
 // Grading run (and the brief's "Done when") sets SUVEREN_PROFILES_DIR to
 // temp/profiles-dl04, which carries delegation 0.4 + sales 0.4 alongside
@@ -257,13 +258,13 @@ describe('setup__create_mandate', () => {
   function stubControlPlane(answer: (dryRun: boolean, request: any) => { status: number; body: any }) {
     const seen: Array<{ dryRun: boolean; request: any; secret: string | null }> = [];
     const realFetch = globalThis.fetch;
-    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    vi.stubGlobal('fetch', asCpPeer(async (url: string, init: RequestInit) => {
       if (!String(url).endsWith('/internal/mandate')) return realFetch(url, init);
       const { dryRun, request } = JSON.parse(String(init.body));
       seen.push({ dryRun, request, secret: (init.headers as Record<string, string>)['X-Internal-Secret'] ?? null });
       const a = answer(dryRun, request);
       return new Response(JSON.stringify(a.body), { status: a.status, headers: { 'Content-Type': 'application/json' } });
-    });
+    }));
     return seen;
   }
   const ARGS = { profile: 'sales', limits: { value_max: 1000 }, scope: { currency: 'EUR' }, intent: 'Why — test.', mode: 'automatic', duration_hours: 24 };
@@ -286,7 +287,8 @@ describe('setup__create_mandate', () => {
     expect(r.content[0].text).toMatch(/Refused: Only Sales's approvers/);
     expect(r.content[0].text).toMatch(/No ticket was requested/);
     expect(submitProposal).not.toHaveBeenCalled();
-    expect(seen).toEqual([expect.objectContaining({ dryRun: true, secret: 'sec' })]);
+    // Signed under the secret, never carrying it (re-check R1 F1): the stand-in sees no secret header.
+    expect(seen).toEqual([expect.objectContaining({ dryRun: true, secret: null })]);
   });
 
   it('a valid request becomes a proposal; the mandate is created only after approval', async () => {
@@ -479,12 +481,12 @@ describe('setup__describe_mandate_proposal (AU3 internal preview — DL1 Interfa
   function stubControlPlane(answer: (dryRun: boolean, request: any) => { status: number; body: any }) {
     process.env.SUVEREN_INTERNAL_SECRET = 'sec';
     const realFetch = globalThis.fetch;
-    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    vi.stubGlobal('fetch', asCpPeer(async (url: string, init: RequestInit) => {
       if (!String(url).endsWith('/internal/mandate')) return realFetch(url, init);
       const { dryRun, request } = JSON.parse(String(init.body));
       const a = answer(dryRun, request);
       return new Response(JSON.stringify(a.body), { status: a.status, headers: { 'Content-Type': 'application/json' } });
-    });
+    }));
   }
 
   afterEach(() => { vi.unstubAllGlobals(); delete process.env.SUVEREN_INTERNAL_SECRET; });

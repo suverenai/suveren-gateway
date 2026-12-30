@@ -6,8 +6,12 @@
  *
  * Nothing is handed over while the vault is locked, while no session is held (the sign-in that follows hands it over
  * itself), or while a move to a fresh vault key is unfinished (lib/rekey-retry.ts gives the session once it is done).
- * In the shipped bundle both processes stop and start together (bundle/server.js), so there this is a no-op: the vault
- * is locked when the MCP server starts.
+ * In the shipped bundle both processes usually stop and start together (bundle/server.js), so the vault is locked when
+ * the MCP server starts; not so when the two halves are started apart, or after the supervisor died alone.
+ *
+ * The notice proves nothing by itself: `configure` first sends a fresh challenge and gives the session and the key only
+ * when the program on the MCP port answers it under the shared secret (lib/internal-auth.ts provePeer). A program that
+ * took the port meanwhile gets nothing.
  */
 import type { Vault } from './vault';
 import { handOffToMcp } from './mcp-handoff';

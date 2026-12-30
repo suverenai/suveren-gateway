@@ -1,7 +1,8 @@
 name: Dependency audit
 
-# Fails on any high or critical advisory in the production dependencies that
-# is not on .github/audit-allowlist.json (with a reason and a review date).
+# Fails on any high or critical advisory in the production dependencies (the
+# pnpm workspace AND the connector lock in content/connector-locks/) that is
+# not on .github/audit-allowlist.json (with a reason and a review date).
 # Weekly as well: new advisories are published without any change here.
 # See scripts/audit-check.mjs.
 
@@ -31,6 +32,6 @@ jobs:
         with:
           node-version: 22
 
-      # pnpm audit reads the lockfile; no install needed.
-      - name: Audit production dependencies
+      # Both audits read the lockfile only; no install needed.
+      - name: Audit production dependencies (workspace + connector lock)
         run: node scripts/audit-check.mjs

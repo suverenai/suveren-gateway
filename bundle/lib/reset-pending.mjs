@@ -24,7 +24,7 @@ export const RESET_MARKER = 'reset-pending.json';
  * Without this file the gateway would quietly fall back to the default Authority Server after a reset.
  */
 export const SETTINGS_FILE = 'config.json';
-const STAY = new Set([SETTINGS_FILE, 'gateway.pid', 'gateway.log', 'integrations', 'install-method.json', RESET_MARKER]);
+const STAY = new Set([SETTINGS_FILE, 'gateway.pid', 'gateway.pid-start', 'gateway.log', 'integrations', 'install-method.json', RESET_MARKER]);
 
 export function writeResetMarker(dataDir, now = () => new Date()) {
   writeFileSync(join(dataDir, RESET_MARKER), JSON.stringify({ version: 1, at: now().toISOString() }), { mode: 0o600 });

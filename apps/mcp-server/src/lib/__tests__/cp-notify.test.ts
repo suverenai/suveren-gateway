@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { asCpPeer } from '../../../test/helpers/internal-peer';
 
 /**
  * The ping that the v0.7.0 notification feature was missing. Its job is to be
@@ -11,7 +12,7 @@ describe('notifyControlPlane', () => {
   beforeEach(() => {
     vi.resetModules();
     fetchMock = vi.fn().mockResolvedValue({ ok: true });
-    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('fetch', asCpPeer(fetchMock));
     process.env.SUVEREN_INTERNAL_SECRET = 'shared-secret';
     delete process.env.SUVEREN_CP_INTERNAL_URL;
     delete process.env.SUVEREN_CP_PORT;
@@ -33,11 +34,22 @@ describe('notifyControlPlane', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('http://127.0.0.1:3402/internal/event');
-    expect(init.headers['X-Internal-Secret']).toBe('shared-secret');
-
-    // Presence, never content: the body has exactly one key.
+    // Presence, never content: the body (as the control plane opens it) has exactly one key.
     const body = JSON.parse(init.body as string);
     expect(body).toEqual({ type: 'proposal-added' });
+  });
+
+  it('never sends the secret itself: the call is signed and its body sealed (re-check R1 F1)', async () => {
+    const wire = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', wire);
+    const notify = await load();
+    await notify('proposal-added');
+    const [, init] = wire.mock.calls[0];
+    const headers = init.headers as Record<string, string>;
+    expect(Object.keys(headers).map(k => k.toLowerCase())).not.toContain('x-internal-secret');
+    expect(JSON.stringify(headers)).not.toContain('shared-secret');
+    expect(headers['x-suveren-sig']).toMatch(/^[0-9a-f]{64}$/);
+    expect(Buffer.from(init.body as Uint8Array).toString('latin1')).not.toContain('proposal-added');
   });
 
   it('stays silent when the two processes were never wired together', async () => {

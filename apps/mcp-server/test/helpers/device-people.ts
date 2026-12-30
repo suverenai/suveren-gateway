@@ -5,6 +5,7 @@
  */
 import { randomBytes, generateKeyPairSync, sign as cryptoSign, type KeyObject } from 'node:crypto';
 import * as dk from '@hap/core/device-keys';
+import { computeBoundsHash, computeProfileHash, type AgentProfile } from '@hap/core';
 
 export const now = (): number => Math.floor(Date.now() / 1000);
 
@@ -74,11 +75,22 @@ export const blob = (payload: Record<string, unknown>): string => Buffer.from(JS
 export const MANDATE_ID = 'mandate-grant-1';
 export const AUTHZ = 'authz_11111111-1111-1111-1111-111111111111';
 
+/**
+ * The limits the stand-in Authority Server serves with these mandates, the profile they are read with, and their hash (the
+ * gateway takes plain limits only when they hash to the signed bounds_hash, recheck R4 F1). Register the profile in the test.
+ */
+export const TEST_PAY_BOUNDS: Record<string, string | number> = { profile: 'test-pay@1' };
+export const TEST_PAY_PROFILE = {
+  id: 'test-pay@1', version: '1', description: 'test', boundsSchema: { keyOrder: ['profile'], fields: { profile: { type: 'string', required: true } } },
+} as unknown as AgentProfile;
+export const TEST_PAY_BOUNDS_HASH = computeBoundsHash(TEST_PAY_BOUNDS, TEST_PAY_PROFILE);
+export const TEST_PAY_PROFILE_HASH = computeProfileHash(TEST_PAY_PROFILE);
+
 /** A v0.8 mandate payload as the Authority Server would sign it. */
 export function mandatePayload(owner: Person, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    version: '0.8', mandate_id: MANDATE_ID, profile_id: 'test-pay@1', profile_hash: `sha256:${'1'.repeat(64)}`, commitment_mode: 'review', issuer: 'did:key:as',
-    issued_at: now(), bounds_hash: `sha256:${'2'.repeat(64)}`, scope_hash: `sha256:${'3'.repeat(64)}`, execution_context_hash: `sha256:${'4'.repeat(64)}`,
+    version: '0.8', mandate_id: MANDATE_ID, profile_id: 'test-pay@1', profile_hash: TEST_PAY_PROFILE_HASH, commitment_mode: 'review', issuer: 'did:key:as',
+    issued_at: now(), bounds_hash: TEST_PAY_BOUNDS_HASH, scope_hash: `sha256:${'3'.repeat(64)}`, execution_context_hash: `sha256:${'4'.repeat(64)}`,
     gate_content_hashes: { intent: `sha256:${'5'.repeat(64)}` }, expires_at: now() + 3600, mandate_owners: [{ did: owner.did }], ...extra,
   };
 }

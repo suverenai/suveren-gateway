@@ -8,12 +8,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { MandateActions, MandateActionsContext, MandateRow } from '@suveren/approval-card/pages-host/mandates/host';
 import type { GateContentEntry } from '@suveren/approval-card/types';
-import { newestProfileOf, carryBoundsForward, carryContextForward } from '@suveren/approval-card/lib/profile-upgrade';
+import { newestProfileOf, carryBoundsForward, carryContextForward, fitBoundsToProfile } from '@suveren/approval-card/lib/profile-upgrade';
 import { spClient } from '../lib/sp-client';
 import { useAuth } from '../contexts/AuthContext';
 import { deviceClient } from '../lib/device-client';
 import { endIsDeviceSigned } from '../lib/end-mandate';
 import { AuthorizePicker } from './AuthorizePicker';
+import { seedBoundValue } from './BoundsEditor';
 import { ExtendAuthModal } from './ExtendAuthModal';
 import { EndMandateHost } from './device/EndMandateHost';
 import { ChangeMandateHost } from './device/ChangeMandateHost';
@@ -64,7 +65,7 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
    *   signature freezes bounds/scope/intent), so "edit" is always
    *   replace-then-revoke — never mutation.
    */
-  const handleCopy = async (item: MandateRow, opts?: { asEdit?: boolean; gatewayOnly?: boolean; toSign?: boolean }) => {
+  const handleCopy = async (item: MandateRow, opts?: { asEdit?: boolean; gatewayOnly?: boolean; toSign?: boolean; giveAgain?: boolean }) => {
     if (!groupId) {
       alert('No active group; cannot copy mandate.');
       return;
@@ -77,10 +78,10 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
         entry = await spClient.getGateContent(lookupKey);
       }
 
-      // `gatewayOnly` (On-hold mockup v2, "Give again" on a mandate whose server copy does not match what the person confirmed):
-      // nothing the server holds now is carried over — only the intent and scope this gateway verified when the mandate was given.
-      // The limits are the person's to set again.
-      const bounds = opts?.gatewayOnly ? {} : Object.fromEntries(
+      // `gatewayOnly` ("Give again" on a mandate this gateway holds back, e.g. given without the person's touch): the intent and scope
+      // are the ones this gateway verified when the mandate was given. Text round 2026-12-31, item 77 (decided B): the old limits and
+      // the title are filled in too, for the person to check on the limits page before signing; the mode stays "Review Each Action".
+      const bounds = Object.fromEntries(
         Object.entries(item.frame).filter(([k]) => k !== 'profile' && k !== 'path')
       );
       const context = entry?.context ?? {};
@@ -92,7 +93,8 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
       // duration the human chose last time, not the profile default.
       const createdMs = Date.parse(item.created_at);
       const expiryMs = item.earliest_expiry ? Date.parse(item.earliest_expiry) : NaN;
-      const templateTtl = opts?.gatewayOnly ? undefined :
+      // Give again too (item 77): the old duration, cut to the profile's maximum with the cut shown (the give page's rule, #380).
+      const templateTtl =
         Number.isFinite(createdMs) && Number.isFinite(expiryMs) && expiryMs > createdMs
           ? Math.round((expiryMs - createdMs) / 1000)
           : undefined;
@@ -110,12 +112,33 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
       let upgradedFromProfileId: string | undefined;
       const catalog = await spClient.listProfiles();
       const newest = newestProfileOf(item.profile_id, catalog);
+      let signProfile;
       if (newest && newest.id !== item.profile_id) {
         const newProfile = await spClient.getProfile(newest.id);
         resolvedProfileId = newest.id;
         resolvedBounds = carryBoundsForward(bounds, newProfile);
         resolvedContext = carryContextForward(context, newProfile);
         upgradedFromProfileId = item.profile_id;
+        signProfile = newProfile;
+      } else {
+        signProfile = await spClient.getProfile(resolvedProfileId);
+      }
+      // Item 77: a carried limit the profile does not allow as it was is set to what it allows, and the page says so (never silently).
+      const fitted = fitBoundsToProfile(resolvedBounds, signProfile.boundsSchema);
+      resolvedBounds = fitted.bounds;
+      // A team's hard limit cuts too, said the same way (the limits form would otherwise lower it without a word).
+      if (!group?.isPersonal) {
+        const config = await spClient.getTeamProfileConfig(groupId, resolvedProfileId).catch(() => null);
+        for (const [k, v] of Object.entries(resolvedBounds)) {
+          const def = signProfile.boundsSchema?.fields?.[k];
+          if (!def) continue;
+          const seeded = seedBoundValue(k, def as never, String(v), config);
+          if (seeded !== String(v)) {
+            const to = typeof v === 'number' ? Number(seeded) : seeded;
+            resolvedBounds = { ...resolvedBounds, [k]: to };
+            fitted.cuts.push({ field: k, from: v, to, why: 'team_cap' });
+          }
+        }
       }
 
       sessionStorage.setItem('agentAuth', JSON.stringify({
@@ -132,6 +155,9 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
         gateContent: { intent },
         templateMode,
         templateTtl,
+        boundsCut: fitted.cuts,
+        // Item 77: Give again keeps the old mandate's title (the person can change it on the give page).
+        ...(opts?.giveAgain && item.title ? { templateTitle: item.title } : {}),
       }));
       if (opts?.asEdit) {
         sessionStorage.setItem('agentEditReplaces', item.authorization_id);
@@ -241,7 +267,7 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
               // Rules changed: the mandate itself is the one the person gave (its grant verified), carried to the new rules and given
               // again in its place. Any other reason: only what this gateway verified when it was given (mockup v2, never what the
               // server holds now).
-              void handleCopy(row, m.reason === 'rules_changed' ? { asEdit: true, toSign: true } : { asEdit: true, gatewayOnly: true });
+              void handleCopy(row, m.reason === 'rules_changed' ? { asEdit: true, toSign: true, giveAgain: true } : { asEdit: true, gatewayOnly: true, giveAgain: true });
             }}
             onEnd={(m) => void handleRevoke(m.mandateId)}
           />

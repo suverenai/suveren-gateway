@@ -4,10 +4,13 @@
  * All calls go to http://127.0.0.1:3431/internal/* (local dev) or :3030 (Docker).
  * The dev script overrides via SUVEREN_MCP_INTERNAL_URL since dev MCP runs
  * on 3431 (npm CLI keeps 3430 to stay parallel-runnable).
- * Each request includes an X-Internal-Secret header for authentication.
+ * Every request is signed and its body sealed under the shared secret, and every answer must carry the MCP
+ * server's signature (lib/internal-auth.ts). The secret itself is never sent. The session and the vault keys go out
+ * only after a fresh challenge the MCP server answered (provePeer).
  */
 
 import { isGatewayOwnCredential } from './gateway-own-credentials';
+import { internalFetch, provePeer, type InternalInit } from './internal-auth';
 import type { McpSessionReason } from './session-reasons';
 import type { InternalPreviewResult } from './preview-types';
 import type { RequestContextResult } from './request-context-types';
@@ -21,20 +24,28 @@ export function setInternalSecret(secret: string): void {
   internalSecret = secret;
 }
 
-function internalHeaders(): Record<string, string> {
-  return {
-    'Content-Type': 'application/json',
-    'X-Internal-Secret': internalSecret,
-  };
+/** The secret calls are signed with (test stand-ins of the MCP server sign their answers with it). */
+export function getInternalSecret(): string {
+  return internalSecret;
+}
+
+/** `fetch` to the MCP server: signed, body sealed, answer checked (lib/internal-auth.ts). Headers given are ignored. */
+function mcpFetch(url: string, init: InternalInit & { headers?: unknown } = {}): Promise<globalThis.Response> {
+  return internalFetch(url, 'mcp', internalSecret, { method: init.method, body: init.body, signal: init.signal ?? undefined });
+}
+
+/** Before the session or a vault key leaves: the program on the MCP port must answer a fresh challenge. */
+function proveMcp(): Promise<void> {
+  return provePeer(MCP_BASE, 'mcp', internalSecret);
 }
 
 export async function configure(sessionCookie: string, vaultKeyHex?: string): Promise<void> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5_000);
   try {
-    const res = await fetch(`${MCP_BASE}/internal/configure`, {
+    await proveMcp();
+    const res = await mcpFetch(`${MCP_BASE}/internal/configure`, {
       method: 'POST',
-      headers: internalHeaders(),
       body: JSON.stringify({ sessionCookie, vaultKeyHex }),
       signal: controller.signal,
     });
@@ -68,9 +79,9 @@ export async function configure(sessionCookie: string, vaultKeyHex?: string): Pr
  * step; safe to repeat. Throws unless it answered 200.
  */
 export async function rekeyMcp(oldKeyHex: string, newKeyHex: string): Promise<void> {
-  const res = await fetch(`${MCP_BASE}/internal/rekey`, {
+  await proveMcp();
+  const res = await mcpFetch(`${MCP_BASE}/internal/rekey`, {
     method: 'POST',
-    headers: internalHeaders(),
     body: JSON.stringify({ oldKeyHex, newKeyHex }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -79,9 +90,9 @@ export async function rekeyMcp(oldKeyHex: string, newKeyHex: string): Promise<vo
 
 /** Which of the two keys the MCP server's stores are sealed with, as the server itself reports it. */
 export async function mcpKeyState(oldKeyHex: string, newKeyHex: string): Promise<{ sealedWith: 'old' | 'new' | 'mixed' | 'empty' }> {
-  const res = await fetch(`${MCP_BASE}/internal/key-state`, {
+  await proveMcp();
+  const res = await mcpFetch(`${MCP_BASE}/internal/key-state`, {
     method: 'POST',
-    headers: internalHeaders(),
     body: JSON.stringify({ oldKeyHex, newKeyHex }),
     signal: AbortSignal.timeout(10_000),
   });
@@ -101,9 +112,8 @@ export const mcpRekeyClient = { state: mcpKeyState, rekey: rekeyMcp };
  * this computer's sign-in for good, none = the session ended (the default there). See session-reasons.ts.
  */
 export async function unconfigureSession(reason?: McpSessionReason): Promise<void> {
-  const res = await fetch(`${MCP_BASE}/internal/clear-session`, {
+  const res = await mcpFetch(`${MCP_BASE}/internal/clear-session`, {
     method: 'POST',
-    headers: internalHeaders(),
     body: JSON.stringify({ reason }),
     // A hanging MCP server must not hold a sign-in answer or a logout.
     signal: AbortSignal.timeout(5_000),
@@ -122,9 +132,8 @@ export async function pushGateContent(data: {
   path?: string;
   gateContent: Record<string, string>;
 }): Promise<void> {
-  const res = await fetch(`${MCP_BASE}/internal/gate-content`, {
+  const res = await mcpFetch(`${MCP_BASE}/internal/gate-content`, {
     method: 'POST',
-    headers: internalHeaders(),
     body: JSON.stringify(data),
   });
   if (!res.ok) {
@@ -139,9 +148,9 @@ export async function pushServiceCredentials(
 ): Promise<void> {
   // The gateway's own credentials (reading key, AI provider key, group sign-ins) never go to the MCP server (A1-1).
   if (isGatewayOwnCredential(serviceId)) return;
-  const res = await fetch(`${MCP_BASE}/internal/service-credentials`, {
+  await proveMcp();
+  const res = await mcpFetch(`${MCP_BASE}/internal/service-credentials`, {
     method: 'POST',
-    headers: internalHeaders(),
     body: JSON.stringify({ serviceId, credentials }),
   });
   if (!res.ok) {
@@ -159,9 +168,8 @@ export async function pushServiceCredentials(
  * path would miss.
  */
 export async function startPendingIntegrations(): Promise<{ running: string[] }> {
-  const res = await fetch(`${MCP_BASE}/internal/start-pending-integrations`, {
+  const res = await mcpFetch(`${MCP_BASE}/internal/start-pending-integrations`, {
     method: 'POST',
-    headers: internalHeaders(),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: 'Unknown error' }));
@@ -171,9 +179,8 @@ export async function startPendingIntegrations(): Promise<{ running: string[] }>
 }
 
 export async function resyncGates(): Promise<{ synced: number }> {
-  const res = await fetch(`${MCP_BASE}/internal/resync-gates`, {
+  const res = await mcpFetch(`${MCP_BASE}/internal/resync-gates`, {
     method: 'POST',
-    headers: internalHeaders(),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: 'Unknown error' }));
@@ -193,9 +200,8 @@ export interface ReplacedMandateEntry {
 }
 
 async function replacedCall(method: string, path: string, body?: unknown): Promise<unknown> {
-  const res = await fetch(`${MCP_BASE}/internal/replaced-mandates${path}`, {
+  const res = await mcpFetch(`${MCP_BASE}/internal/replaced-mandates${path}`, {
     method,
-    headers: internalHeaders(),
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
   if (!res.ok) {
@@ -233,17 +239,15 @@ export async function clearReplacedMandate(authorizationId: string): Promise<voi
  * a 5-minute backup and changes arrive as {@link runCommittedProposals} nudges; down, it polls every 5 s as before.
  */
 export async function setLiveStatus(up: boolean): Promise<void> {
-  await fetch(`${MCP_BASE}/internal/live-status`, {
+  await mcpFetch(`${MCP_BASE}/internal/live-status`, {
     method: 'POST',
-    headers: { ...internalHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ up }),
+        body: JSON.stringify({ up }),
   });
 }
 
 export async function runCommittedProposals(): Promise<void> {
-  await fetch(`${MCP_BASE}/internal/run-committed`, {
+  await mcpFetch(`${MCP_BASE}/internal/run-committed`, {
     method: 'POST',
-    headers: internalHeaders(),
   });
 }
 
@@ -255,9 +259,8 @@ export async function runCommittedProposals(): Promise<void> {
  * the page. Throws when it cannot say.
  */
 export async function getProposalFacts(p: { proposalId: string; authorizationId: string; tool: string; reportedActionType?: string; approverDid?: string }): Promise<{ mandateId: string; actionType: string }> {
-  const res = await fetch(`${MCP_BASE}/internal/proposal-facts`, {
+  const res = await mcpFetch(`${MCP_BASE}/internal/proposal-facts`, {
     method: 'POST',
-    headers: internalHeaders(),
     body: JSON.stringify(p),
     signal: AbortSignal.timeout(10_000),
   });
@@ -271,7 +274,7 @@ export async function getProposalFacts(p: { proposalId: string; authorizationId:
 
 /** The mandates this gateway holds back, with its own verdict code (read-only; the MCP server owns the verdicts). */
 export async function getHeldBack(): Promise<Array<{ authorizationId: string; code: string; profileId?: string; ownerDid?: string; mandateId?: string }>> {
-  const res = await fetch(`${MCP_BASE}/internal/held-back`, { headers: internalHeaders(), signal: AbortSignal.timeout(10_000) });
+  const res = await mcpFetch(`${MCP_BASE}/internal/held-back`, { signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw new Error(`MCP held-back failed: ${res.status}`);
   const body = await res.json() as { held?: unknown };
   return Array.isArray(body.held) ? body.held as never : [];
@@ -279,7 +282,7 @@ export async function getHeldBack(): Promise<Array<{ authorizationId: string; co
 
 /** The signed mandate as the MCP server read it, plus the team terms the owner signed. A refusal comes back as `{ refusal, code }`. */
 export async function getSignedMandate(authorizationId: string): Promise<{ old: import('./mandate-ceremony').SignedMandate; team: { approverDids: string[]; approvals: number | null; caps: Record<string, number> } } | { refusal: string; code: string }> {
-  const res = await fetch(`${MCP_BASE}/internal/signed-mandate`, { method: 'POST', headers: internalHeaders(), body: JSON.stringify({ authorizationId }), signal: AbortSignal.timeout(10_000) });
+  const res = await mcpFetch(`${MCP_BASE}/internal/signed-mandate`, { method: 'POST', body: JSON.stringify({ authorizationId }), signal: AbortSignal.timeout(10_000) });
   const body = await res.json().catch(() => ({})) as Record<string, unknown>;
   if (res.status === 409) return { refusal: String(body.error ?? 'not readable'), code: String(body.code ?? 'MANDATE_NOT_READABLE') };
   if (!res.ok) throw new Error(`MCP signed-mandate failed: ${res.status}`);
@@ -290,23 +293,21 @@ export async function getSignedMandate(authorizationId: string): Promise<{ old: 
 
 /** Argument schemas + approvalView hints per tool, for the approval screen. */
 export async function getToolDisplay(): Promise<unknown> {
-  const res = await fetch(`${MCP_BASE}/internal/tool-display`, { headers: internalHeaders() });
+  const res = await mcpFetch(`${MCP_BASE}/internal/tool-display`);
   if (!res.ok) throw new Error(`MCP tool-display failed: ${res.status}`);
   return res.json();
 }
 
 export async function getIntegrations(): Promise<unknown> {
-  const res = await fetch(`${MCP_BASE}/internal/integrations`, {
-    headers: internalHeaders(),
+  const res = await mcpFetch(`${MCP_BASE}/internal/integrations`, {
   });
   if (!res.ok) throw new Error('Failed to fetch integrations');
   return res.json();
 }
 
 export async function addIntegration(config: unknown): Promise<unknown> {
-  const res = await fetch(`${MCP_BASE}/internal/add-integration`, {
+  const res = await mcpFetch(`${MCP_BASE}/internal/add-integration`, {
     method: 'POST',
-    headers: internalHeaders(),
     body: JSON.stringify(config),
   });
   if (!res.ok) {
@@ -409,9 +410,8 @@ export async function stopAndRemoveAllIntegrations(): Promise<void> {
  * the human is away from the UI.
  */
 export async function stopAllRunning(): Promise<unknown> {
-  const res = await fetch(`${MCP_BASE}/internal/stop-all-running`, {
+  const res = await mcpFetch(`${MCP_BASE}/internal/stop-all-running`, {
     method: 'POST',
-    headers: internalHeaders(),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: 'Unknown error' }));
@@ -421,8 +421,7 @@ export async function stopAllRunning(): Promise<unknown> {
 }
 
 export async function getManifests(): Promise<unknown> {
-  const res = await fetch(`${MCP_BASE}/internal/manifests`, {
-    headers: internalHeaders(),
+  const res = await mcpFetch(`${MCP_BASE}/internal/manifests`, {
   });
   if (!res.ok) throw new Error('Failed to fetch manifests');
   return res.json();
@@ -436,10 +435,9 @@ export async function getManifests(): Promise<unknown> {
 export async function replaceIntegration(
   from: string, to: string, opts: { enableTarget: boolean },
 ): Promise<{ removedOld: boolean; targetAction: string }> {
-  const res = await fetch(`${MCP_BASE}/internal/replace-integration`, {
+  const res = await mcpFetch(`${MCP_BASE}/internal/replace-integration`, {
     method: 'POST',
-    headers: { ...internalHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from, to, enableTarget: opts.enableTarget }),
+        body: JSON.stringify({ from, to, enableTarget: opts.enableTarget }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: 'Unknown error' }));
@@ -449,9 +447,8 @@ export async function replaceIntegration(
 }
 
 export async function removeIntegration(id: string): Promise<unknown> {
-  const res = await fetch(`${MCP_BASE}/internal/remove-integration/${encodeURIComponent(id)}`, {
+  const res = await mcpFetch(`${MCP_BASE}/internal/remove-integration/${encodeURIComponent(id)}`, {
     method: 'DELETE',
-    headers: internalHeaders(),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: 'Unknown error' }));
@@ -465,10 +462,9 @@ export async function removeIntegration(id: string): Promise<unknown> {
  * fall back to the signed grant bound.
  */
 export async function setReadPolicy(id: string, readAgeDays: number | null): Promise<unknown> {
-  const res = await fetch(`${MCP_BASE}/internal/integration/${encodeURIComponent(id)}/read-policy`, {
+  const res = await mcpFetch(`${MCP_BASE}/internal/integration/${encodeURIComponent(id)}/read-policy`, {
     method: 'PATCH',
-    headers: { ...internalHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ readAgeDays }),
+        body: JSON.stringify({ readAgeDays }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: 'Unknown error' }));
@@ -479,16 +475,14 @@ export async function setReadPolicy(id: string, readAgeDays: number | null): Pro
 
 export async function getGateContent(path?: string): Promise<unknown> {
   const qs = path ? `?path=${encodeURIComponent(path)}` : '';
-  const res = await fetch(`${MCP_BASE}/internal/gate-content${qs}`, {
-    headers: internalHeaders(),
+  const res = await mcpFetch(`${MCP_BASE}/internal/gate-content${qs}`, {
   });
   if (!res.ok) throw new Error('Failed to fetch gate content');
   return res.json();
 }
 
 export async function getEnrichedAuthorizations(): Promise<unknown> {
-  const res = await fetch(`${MCP_BASE}/internal/authorizations`, {
-    headers: internalHeaders(),
+  const res = await mcpFetch(`${MCP_BASE}/internal/authorizations`, {
   });
   if (!res.ok) throw new Error('Failed to fetch authorizations');
   return res.json();
@@ -500,8 +494,7 @@ export async function getEnrichedAuthorizations(): Promise<unknown> {
  * check-pending-commitments' list view.
  */
 export async function getSkippedCommitments(): Promise<unknown> {
-  const res = await fetch(`${MCP_BASE}/internal/skipped-commitments`, {
-    headers: internalHeaders(),
+  const res = await mcpFetch(`${MCP_BASE}/internal/skipped-commitments`, {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => null) as { code?: unknown } | null;
@@ -524,8 +517,7 @@ export class McpAnswerError extends Error {
  * (the AS has no creator-scoped proposal query yet).
  */
 export async function getMyPendingProposals(): Promise<unknown> {
-  const res = await fetch(`${MCP_BASE}/internal/my-pending-proposals`, {
-    headers: internalHeaders(),
+  const res = await mcpFetch(`${MCP_BASE}/internal/my-pending-proposals`, {
   });
   if (!res.ok) throw new Error('Failed to fetch my pending proposals');
   return res.json();
@@ -537,8 +529,7 @@ export async function getMyPendingProposals(): Promise<unknown> {
  * the copy that must survive the AS disappearing.
  */
 export async function getLocalEvidence(): Promise<Record<string, unknown>> {
-  const res = await fetch(`${MCP_BASE}/internal/evidence`, {
-    headers: internalHeaders(),
+  const res = await mcpFetch(`${MCP_BASE}/internal/evidence`, {
   });
   if (!res.ok) throw new Error(`Failed to fetch local evidence: ${res.status}`);
   return res.json() as Promise<Record<string, unknown>>;
@@ -553,8 +544,7 @@ export async function getTicketContent(ticketId: string): Promise<{
   sentArgsCheck: 'match' | 'mismatch' | 'unchecked';
   result: { ok: boolean; text: string; structuredContent?: Record<string, unknown>; truncated?: boolean } | null;
 } | null> {
-  const res = await fetch(`${MCP_BASE}/internal/evidence/ticket/${encodeURIComponent(ticketId)}`, {
-    headers: internalHeaders(),
+  const res = await mcpFetch(`${MCP_BASE}/internal/evidence/ticket/${encodeURIComponent(ticketId)}`, {
   });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Failed to fetch ticket content: ${res.status}`);
@@ -573,7 +563,7 @@ export async function getTicketHeadlines(): Promise<{
   headlines: Record<string, Record<string, unknown>>;
   approved: Record<string, Record<string, unknown>>;
 }> {
-  const res = await fetch(`${MCP_BASE}/internal/evidence/headlines`, { headers: internalHeaders() });
+  const res = await mcpFetch(`${MCP_BASE}/internal/evidence/headlines`);
   if (!res.ok) throw new Error(`Failed to fetch ticket headlines: ${res.status}`);
   const data = (await res.json()) as {
     headlines?: Record<string, Record<string, unknown>>;
@@ -584,8 +574,7 @@ export async function getTicketHeadlines(): Promise<{
 
 /** The approved toolArgs of a proposal this gateway executed, from its archive; `null` = no local copy. */
 export async function getArchivedProposalArgs(proposalId: string): Promise<Record<string, unknown> | null> {
-  const res = await fetch(`${MCP_BASE}/internal/evidence/proposal/${encodeURIComponent(proposalId)}`, {
-    headers: internalHeaders(),
+  const res = await mcpFetch(`${MCP_BASE}/internal/evidence/proposal/${encodeURIComponent(proposalId)}`, {
   });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Failed to fetch archived proposal: ${res.status}`);
@@ -609,7 +598,7 @@ export class McpLockedError extends Error {
 }
 
 async function reportRequest(path: string, init?: RequestInit): Promise<unknown> {
-  const res = await fetch(`${MCP_BASE}${path}`, { ...init, headers: internalHeaders() });
+  const res = await mcpFetch(`${MCP_BASE}${path}`, { method: init?.method, body: typeof init?.body === 'string' ? init.body : undefined });
   if (res.status === 503) {
     const err = await res.json().catch(() => ({ error: 'Vault locked' }));
     throw new McpLockedError((err as { error?: string }).error ?? 'Vault locked');
@@ -645,8 +634,7 @@ export async function recheckReport(): Promise<unknown> {
  * equivalent of its own.
  */
 export async function exportReport(gatewayVersion: string): Promise<{ html: string; filename: string }> {
-  const res = await fetch(`${MCP_BASE}/internal/report/export?gatewayVersion=${encodeURIComponent(gatewayVersion)}`, {
-    headers: internalHeaders(),
+  const res = await mcpFetch(`${MCP_BASE}/internal/report/export?gatewayVersion=${encodeURIComponent(gatewayVersion)}`, {
   });
   if (res.status === 503) {
     const err = await res.json().catch(() => ({ error: 'Vault locked' }));
@@ -679,9 +667,8 @@ export async function getToolPreview(data: {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12_000);
   try {
-    const res = await fetch(`${MCP_BASE}/internal/preview`, {
+    const res = await mcpFetch(`${MCP_BASE}/internal/preview`, {
       method: 'POST',
-      headers: internalHeaders(),
       body: JSON.stringify(data),
       signal: controller.signal,
     });
@@ -708,9 +695,8 @@ export async function getToolRequestContext(data: {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12_000);
   try {
-    const res = await fetch(`${MCP_BASE}/internal/request-context`, {
+    const res = await mcpFetch(`${MCP_BASE}/internal/request-context`, {
       method: 'POST',
-      headers: internalHeaders(),
       body: JSON.stringify(data),
       signal: controller.signal,
     });
@@ -733,9 +719,8 @@ export async function getAddedLinePreview(data: {
   toolArgs: Record<string, unknown>;
   authorizationId?: string;
 }): Promise<{ field: string; text: string } | null> {
-  const res = await fetch(`${MCP_BASE}/internal/added-line-preview`, {
+  const res = await mcpFetch(`${MCP_BASE}/internal/added-line-preview`, {
     method: 'POST',
-    headers: internalHeaders(),
     body: JSON.stringify(data),
     signal: AbortSignal.timeout(10_000),
   });
@@ -764,9 +749,8 @@ export async function getAttachmentPreview(ref: SealedAttachmentRef): Promise<At
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), ATTACHMENT_PREVIEW_TIMEOUT_MS);
   try {
-    const res = await fetch(`${MCP_BASE}/internal/document-preview`, {
+    const res = await mcpFetch(`${MCP_BASE}/internal/document-preview`, {
       method: 'POST',
-      headers: internalHeaders(),
       body: JSON.stringify(ref),
       signal: controller.signal,
     });
@@ -782,8 +766,7 @@ export async function getAttachmentPreview(ref: SealedAttachmentRef): Promise<At
 
 /** Has a person's AI ever connected to this gateway — see mcp-server agent-contact.ts. */
 export async function getAgentContact(): Promise<unknown> {
-  const res = await fetch(`${MCP_BASE}/internal/agent-contact`, {
-    headers: internalHeaders(),
+  const res = await mcpFetch(`${MCP_BASE}/internal/agent-contact`, {
   });
   if (!res.ok) throw new Error('Failed to fetch agent contact');
   return res.json();
@@ -792,7 +775,7 @@ export async function getAgentContact(): Promise<unknown> {
 export async function getMcpHealth(): Promise<unknown> {
   // `check=connectors`: the MCP server first runs each connector's own status
   // check, so the integration status carries what the connector says now.
-  const res = await fetch(`${MCP_BASE}/health?check=connectors`, { headers: internalHeaders() });
+  const res = await mcpFetch(`${MCP_BASE}/health?check=connectors`);
   if (!res.ok) throw new Error('MCP server unreachable');
   const body = await res.json() as Record<string, unknown>;
   // Only the control plane's own request carries the credential names: without them the secret was not taken (A4-5).
@@ -805,8 +788,7 @@ export async function getMcpHealth(): Promise<unknown> {
  * receive as `instructions`. Used by the Agent Brief UI for the preview pane.
  */
 export async function getBrief(): Promise<{ brief: string }> {
-  const res = await fetch(`${MCP_BASE}/internal/brief`, {
-    headers: internalHeaders(),
+  const res = await mcpFetch(`${MCP_BASE}/internal/brief`, {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: 'Unknown error' }));
@@ -817,7 +799,7 @@ export async function getBrief(): Promise<{ brief: string }> {
 
 /** What the MCP server's own gating declares for `tool`: its action type, and whether it creates a mandate (and which kind). Null: no such tool. */
 export async function getToolFacts(tool: string): Promise<{ actionType: string; createsMandate?: 'create' | 'change' } | null> {
-  const res = await fetch(`${MCP_BASE}/internal/tool-action-type?tool=${encodeURIComponent(tool)}`, { headers: internalHeaders(), signal: AbortSignal.timeout(5_000) });
+  const res = await mcpFetch(`${MCP_BASE}/internal/tool-action-type?tool=${encodeURIComponent(tool)}`, { signal: AbortSignal.timeout(5_000) });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`MCP tool-action-type failed: ${res.status}`);
   const b = await res.json() as { actionType?: unknown; createsMandate?: unknown };

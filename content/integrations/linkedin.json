@@ -7,7 +7,7 @@
   "icon": "share",
   "profile": "publish",
   "npmPackage": "@humanagencyp/linkedin-mcp",
-  "npmVersion": "1.0.7",
+  "npmVersion": "1.0.8",
   "mcp": {
     "command": "linkedin-mcp",
     "args": []

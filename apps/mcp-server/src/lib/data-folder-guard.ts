@@ -82,12 +82,16 @@ export function pathsTouchingDataFolder(env: Record<string, string>, dataDir: st
   return hits;
 }
 
-/** Throws, naming the setting, when a connector setting points at the data folder. */
-export function refuseDataFolderPaths(connectorId: string, env: Record<string, string>, dataDir: string): void {
+/**
+ * Throws when a connector setting points at the data folder. `name` is the connector's own name ("Files"). Approved
+ * 2026-12-29 (text round item 25.2 B), worded for Files, the shipped connector with a folder setting; the setting's code
+ * name is not said.
+ */
+export function refuseDataFolderPaths(name: string, env: Record<string, string>, dataDir: string): void {
   const hits = pathsTouchingDataFolder(env, dataDir);
   if (hits.length === 0) return;
   throw new Error(
-    `${connectorId}: not started. A setting (${hits.join(', ')}) names the gateway's data folder, a folder inside it or a ` +
-    `folder that contains it. Choose a place outside ${dataDir}.`,
+    `${name} is not started: its shared folder may not be the gateway's own data folder, or inside or around it. ` +
+    `Choose a folder outside ${dataDir}.`,
   );
 }
