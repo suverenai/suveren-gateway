@@ -573,6 +573,17 @@ async function stop() {
   }
 }
 
+/**
+ * The page is open, but the AI connection may not be: another program holds its port (/health `mcpPortHeld`, re-check
+ * R1 F3). `status` must not read as all fine then. Nothing for a gateway that does not report it.
+ */
+function printAiConnection(body) {
+  const held = body?.mcpPortHeld;
+  if (!held || held.state !== 'other_program' || !Number.isInteger(held.port)) return;
+  // DRAFT (re-check R1 F3, low "status says running"): wording not yet the owner's.
+  console.log(`  AI connection: not running — another program uses port ${held.port}`);
+}
+
 async function status() {
   const pid = readPid();
   if (!pid) {
@@ -591,6 +602,7 @@ async function status() {
         console.log(`  Vault:        ${body.vaultUnlocked ? 'unlocked' : 'locked'}`);
         console.log(`  Simulation:   ${body.simulation ? 'on — real systems are blocked' : 'off'}`);
         console.log(`  Version:      ${body.version ?? 'unknown'} (running)`);
+        printAiConnection(body);
         console.log(`  Service:      suveren-gateway service status`);
         return;
       }
@@ -620,6 +632,7 @@ async function status() {
     console.log(`  Simulation:   ${body.simulation ? 'on — real systems are blocked' : 'off'}`);
     console.log(`  Version:      ${body.version ?? 'unknown'} (running)`);
     if (CLI_VERSION) console.log(`                ${CLI_VERSION} (installed CLI)`);
+    printAiConnection(body);
     if (CLI_VERSION && body.version && body.version !== CLI_VERSION && body.version !== 'dev') {
       console.log('');
       console.log(`  ⚠  Running version differs from the installed CLI.`);

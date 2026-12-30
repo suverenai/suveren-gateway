@@ -99,14 +99,14 @@ export function IntegrationsPage() {
       <ConnectorsGated>
       {/* At the top, above the connector list: what the company's IT set up but this gateway did not load. */}
       <CompanyRefusals info={companyConnectors} notice={policyFileNotice} />
-      {mcpServerUp === false ? (
+      {mcpServerUp === false && mcpPortHeldBy !== null ? (
+        // Another program holds the AI's port: the banner above every page says so (McpPortHeldBanner), once.
+        null
+      ) : mcpServerUp === false ? (
         <div className="status-banner status-banner-error">
           <span className="status-banner-icon">!</span>
           <span className="status-banner-text">
-            {mcpPortHeldBy !== null
-              // DRAFT (re-check R1 F3, text-round addendum 2): wording is the owner's.
-              ? `DRAFT: Another program is using the port of the gateway's AI connection${typeof mcpPortHeldBy === 'number' ? ` (${mcpPortHeldBy})` : ''}, so your AI cannot reach the gateway. Close that program; the gateway tries again by itself.`
-              : 'The gateway can\'t reach its connectors. Restart the gateway.'}
+            The gateway can't reach its connectors. Restart the gateway.
           </span>
         </div>
       ) : grouped.grouped ? (

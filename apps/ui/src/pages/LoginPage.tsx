@@ -5,6 +5,7 @@ import { TopNav } from '../components/TopNav';
 import { UpdateBanner } from '../components/UpdateBanner';
 import { SimulationBanner } from '../components/SimulationBanner';
 import { HumanOnlyNote } from '../components/HumanOnlyNote';
+import { McpPortHeldBanner } from '../components/McpPortHeldBanner';
 import { AuthorityServerInUseLine } from '../components/AuthorityServerInUse';
 import { isAutomatedBrowser, AUTOMATION_REFUSAL } from '@suveren/approval-card/lib/automation';
 import { DifferentAccountError, type DifferentAccountSummary } from '../lib/sp-client';
@@ -96,6 +97,8 @@ export function LoginPage() {
               </div>
             </div>
 
+            {/* Another program holds the AI's port: signing in cannot finish, so say why here (re-check R1 F3, M1). */}
+            <McpPortHeldBanner />
             <HumanOnlyNote what="sign-in" />
             {automated && <div className="error-message">{AUTOMATION_REFUSAL}</div>}
             {error && <div className="error-message">{error}</div>}

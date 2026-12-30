@@ -19,6 +19,8 @@
 import '../../../bundle/lib/no-debug-signal.mjs';
 import { policyFileNotice } from '../src/lib/policy-file-notice';
 import { checkDataDir } from '../../../bundle/lib/data-format.mjs';
+import { MCP_PORT_HELD_EXIT, MCP_LISTENING_MSG } from '../../../bundle/lib/mcp-port-held.mjs';
+import type { Server as HttpServer } from 'node:http';
 import { loadGuides, builtinGuidesDir } from '../src/lib/guides';
 import { randomUUID } from 'node:crypto';
 import { internalSecret, loadInternalSecret, requireInternalSecret } from '../src/lib/internal-secret';
@@ -1740,14 +1742,14 @@ process.on('SIGINT', async () => {
 // ─── Start server ───────────────────────────────────────────────────────────
 
 /**
- * Exit code for "another program holds this server's port" (re-check R1 F3). bundle/server.js reads it: it keeps the
- * control plane open, which tells the page, and tries again later instead of restarting both halves in a loop.
- * Keep equal to MCP_PORT_HELD_EXIT in bundle/server.js.
+ * Exit code for "another program holds this server's port" (re-check R1 F3; bundle/lib/mcp-port-held.mjs). bundle/server.js
+ * reads it: it keeps the control plane open, which tells the page, and tries again later instead of restarting both halves
+ * in a loop.
  */
-const PORT_HELD_EXIT = 78;
+const PORT_HELD_EXIT = MCP_PORT_HELD_EXIT;
 
 /** The main listener could not take its port: say so plainly (not a stack trace) and exit with {@link PORT_HELD_EXIT}. */
-function sayIfPortHeld(server: import('node:http').Server): import('node:http').Server {
+function sayIfPortHeld(server: HttpServer): HttpServer {
   server.once('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'EADDRINUSE') {
       console.error(`[Suveren MCP] Port ${port} is already used by another program, so the gateway's AI connection cannot start. ` +
@@ -1838,6 +1840,8 @@ async function startupChecks(): Promise<void> {
 // reach another program on [::1]. Taken by someone else: do not start.
 startupChecks().then(() => holdOtherLoopback(app, port, bindHost)).then((held) => sayIfPortHeld(app.listen(port, mainListenHost(bindHost), () => {
   console.error(`[Suveren MCP] HTTP server listening on http://${bindHost}:${port}${held ? ` (also holds ${otherLoopback(bindHost)} on the same port)` : ''}`);
+  // The supervisor learns that the port is ours now: a later exit is no longer "the port is held at start" (lib/mcp-port-held.mjs).
+  if (process.send && process.connected) { try { process.send({ type: MCP_LISTENING_MSG }); } catch { /* no supervisor */ } }
   console.error(`[Suveren MCP]   SSE:        http://${bindHost}:${port}/sse`);
   console.error(`[Suveren MCP]   Streamable: http://${bindHost}:${port}/mcp`);
   console.error(`[Suveren MCP]   Agent token: ${agentToken ? 'required' : 'not set (this machine only)'}`);

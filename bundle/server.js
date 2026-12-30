@@ -27,6 +27,7 @@ import { tightenLogFile } from './lib/log-file.mjs';
 import { childNodeFlags } from './lib/child-node-flags.mjs';
 import { checkDataDir, isDataFileFormatError } from './lib/data-format.mjs';
 import { secureDataDir, DataDirRefused } from './lib/data-dir-secure.mjs';
+import { portHeldRetryMs, MCP_LISTENING_MSG, MCP_PORT_STATE_MSG, MCP_PORT_STATE_QUERY } from './lib/mcp-port-held.mjs';
 
 // Docker and the login service start this file directly, not through the CLI,
 // so it checks the Node version too (see lib/node-version.mjs).
@@ -425,26 +426,42 @@ if (process.channel) {
   });
 }
 
-/**
- * The MCP server exits with this code when another program holds its port (apps/mcp-server/bin/http.ts PORT_HELD_EXIT;
- * keep the two equal). Then the control plane stays open, so the page can say what is wrong, and the MCP server is
- * tried again later: no restart loop of both halves that hides the reason (re-check R1 F3).
- */
-const MCP_PORT_HELD_EXIT = 78;
-const PORT_RETRY_MS = [15_000, 30_000, 60_000, 120_000, 300_000];
+// The MCP server's port held by another program (lib/mcp-port-held.mjs, re-check R1 F3): the control plane stays open,
+// is told so (it shows it on the page), and the MCP server is tried again later — no restart loop of both halves that
+// hides the reason. Only before the MCP server ever listened.
 let portRetries = 0;
 let portRetryTimer = null;
+let portHeld = false;
+let mcpEverListened = false;
 let stopping = false;
+
+function tellControlPlane() {
+  const cpProc = children[0].proc;
+  if (!cpProc.connected) return;
+  try { cpProc.send({ type: MCP_PORT_STATE_MSG, held: portHeld, port: Number(MCP_PORT) }); } catch { /* it is exiting */ }
+}
+cp.on('message', (m) => { if (m && m.type === MCP_PORT_STATE_QUERY) tellControlPlane(); });
 
 // If either child dies, take down the other one and exit. Docker / launchd
 // will then decide whether to restart us. One exception: the MCP server's port held by another program (above).
 let firstExitCode = null; // the first child's exit decides this process's exit code; the later exit (the one we asked for) must not change it
 function watchChild(entry) {
+  if (entry.name === 'mcp-server') {
+    entry.proc.on('message', (m) => {
+      if (!m || m.type !== MCP_LISTENING_MSG) return;
+      mcpEverListened = true;
+      if (portHeld) { portHeld = false; tellControlPlane(); }
+    });
+  }
   entry.proc.on('exit', (code, signal) => {
     const cpProc = children[0].proc;
-    if (!stopping && firstExitCode === null && entry.name === 'mcp-server' && code === MCP_PORT_HELD_EXIT && cpProc.exitCode === null) {
-      const wait = PORT_RETRY_MS[Math.min(portRetries, PORT_RETRY_MS.length - 1)];
+    const wait = entry.name === 'mcp-server' && firstExitCode === null
+      ? portHeldRetryMs({ code, stopping, controlPlaneAlive: cpProc.exitCode === null && cpProc.signalCode === null, mcpEverListened, retries: portRetries })
+      : null;
+    if (wait !== null) {
       portRetries += 1;
+      portHeld = true;
+      tellControlPlane();
       console.error(`[suveren-gateway] Port ${MCP_PORT} is used by another program, so the AI connection is not running. ` +
         `The page stays open and says so. Trying again in ${wait / 1000} s.`);
       portRetryTimer = setTimeout(() => {
