@@ -912,7 +912,9 @@ export function AgentReviewPage() {
         {/* Every refusal of the give sits right above the button that was pressed, never at the top of a long form (owner,
             2026-12-30; GiveTouch.tsx): read out at once (role="alert"), and the button is offered again below it. */}
         {error && <div className="error-message" role="alert" data-testid="give-error">{error}</div>}
-        {giveBlockedReason && !error && (phoneGive.s === 'offered' || phoneGive.s === 'refused') && (
+        {/* Shown wherever a give button is offered (the phone footer has one in "offered" and "stopped"), and also under an
+            older refusal: that one is about the last attempt, this one about why the button is off now. */}
+        {giveBlockedReason && giveBlockedReason !== error && (phoneGive.s === 'offered' || phoneGive.s === 'stopped') && (
           <p role="alert" className="msg-error" data-testid="give-blocked-reason" style={{ margin: '0 0 0.5rem' }}>{giveBlockedReason}</p>
         )}
 
