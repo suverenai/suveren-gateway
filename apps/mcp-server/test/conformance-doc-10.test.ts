@@ -38,3 +38,40 @@ describe('CONFORMANCE.md: the approved 1.0 sentences', () => {
     ]) expect(doc).not.toContain(s);
   });
 });
+
+/**
+ * Addendum 2 (owner, 2026-12-30): D5 replaces five decided sentences the review found untrue (items 48, 50, 52, 53, 68),
+ * and R1b (Rec. A) states how the two halves check each other. Pinned verbatim in every file that carries them.
+ */
+const read = (...p: string[]) => readFileSync(join(import.meta.dirname, '..', '..', '..', ...p), 'utf8');
+const security = read('docs', 'security.md');
+const securityTop = read('SECURITY.md');
+
+describe('addendum 2: D5 and R1b sentences', () => {
+  const item50 = 'credentials are not in a shipped connector\'s environment; custom and company connectors still get them there.';
+  it('48: the page session reaches only the page\'s routes', () => {
+    expect(security).toContain('reaches only the routes the page itself uses; it cannot request a ticket or change a device.');
+    expect(security).not.toContain('cannot reach ticket, mandate or device routes');
+  });
+  it('50: only a shipped connector has no credentials in its environment (security.md, SECURITY.md, CONFORMANCE.md)', () => {
+    for (const d of [security, securityTop, doc]) {
+      expect(d).toContain(item50);
+      expect(d).not.toContain('credentials are not in a connector\'s environment');
+    }
+  });
+  it('52: the debugger claim names its systems and Node version', () => {
+    expect(security).toContain('On macOS and Linux with Node 22.14 or newer, its debugger cannot be opened from outside.');
+    expect(security).not.toContain('do not show them, and its debugger cannot be opened from outside');
+  });
+  it('53: only the Docker image is named as without the gap', () => {
+    expect(security).toContain('The Docker image does not have that gap.');
+    expect(security).not.toContain('The Windows installer and the Docker image do not have that gap.');
+  });
+  it('68: the restart loop is on macOS and Linux', () => {
+    expect(security).toContain('On macOS and Linux, a gateway that refuses to start because of a newer data file is restarted again and again by autostart;');
+  });
+  it('R1b: the shared secret is never sent', () => {
+    expect(security).toContain('- **Shared secret, never sent** — the installed gateway makes a random one at every start and hands it to the control plane and the MCP server over a pipe (file descriptor 3). Every call between the two is signed with it and its content encrypted; every answer is signed; before the session or a vault key is handed over, the other part must answer a fresh challenge. A program that takes either port learns nothing it can use. The secret is in no environment and on no command line, and connectors never receive it. An operator who starts the two halves by hand (a test stack) may set `SUVEREN_INTERNAL_SECRET` and send it as `X-Internal-Secret`.');
+    expect(security).not.toContain('validated via the `X-Internal-Secret` header');
+  });
+});
