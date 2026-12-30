@@ -9,7 +9,7 @@
  * After set-up this is how the gateway talks to the Authority Server: with the
  * bearer token, never the account key. The token is renewed by a fresh sign-in
  * before it ends. A restart signs in again after unlock (routes/password.ts
- * calls {@link DeviceSignin.signInInBackground}).
+ * calls {@link DeviceSignin.signInAfterUnlock}).
  *
  * What the gateway does not take on trust from the AS:
  *  - `aud`: it must be the key the gateway verified the AS holds (the challenge
@@ -75,9 +75,11 @@ export interface DeviceSigninDeps {
    */
   discard?: () => void | Promise<void>;
   /**
-   * A sign-in did not succeed while the vault is unlocked and no session is held: what the AI is told until the next
-   * one works. Not called for a lock (`locked`) or a TLS pin mismatch (that locks the gateway with its own reason), and
-   * not while an older token still works (a failed renewal of a live session changes nothing yet).
+   * A sign-in did not succeed while the vault is unlocked and the MCP server holds no session: what the AI is told until
+   * the next one works. Not called for a lock (`locked`) or a TLS pin mismatch (that locks the gateway with its own
+   * reason), and not while an older token still works there (a failed renewal of a live session changes nothing yet).
+   * After an unlock the MCP server was told `reconnecting` ({@link DeviceSignin.signInAfterUnlock}), so it holds no
+   * session even while an older token is still held here: the failure is said then too.
    */
   onSignInFailed?: (r: Extract<SignInResult, { ok: false }>) => void;
   /** A chain alarm (rollback, fork, device removed): the seam for session-lock reasons of step 14. */
@@ -124,6 +126,12 @@ export class DeviceSignin {
   /** Epoch seconds at which the next sign-in is due; null: none planned. */
   private nextAt: number | null = null;
   private current: { expiresAt: number; head: ChainHeadRef } | null = null;
+  /**
+   * The MCP server was told `reconnecting` after an unlock and holds no session until a sign-in succeeds, even while
+   * `current` still holds an older token. Without this a sign-in refused after an unlock (a rolled-back chain, recheck
+   * R4 F3) left the AI with "cannot reach … reconnecting" for as long as the older token lasted.
+   */
+  private mcpWithoutSession = false;
   /** Counts locks. A sign-in that began before a lock never hands anything over after it. */
   private gen = 0;
   private readonly now: () => number;
@@ -156,6 +164,7 @@ export class DeviceSignin {
     this.retries = 0;
     this.current = null;
     this.inflight = null;
+    this.mcpWithoutSession = false;
   }
 
   /** Sign in with the chain this gateway stored. One at a time: a second call shares the first. */
@@ -163,7 +172,9 @@ export class DeviceSignin {
     if (this.inflight) return this.inflight;
     const gen = this.gen;
     const run = this.run().then(r => {
-      if (!r.ok && gen === this.gen && this.current === null && this.d.vault.isUnlocked() && r.code !== 'locked' && r.code !== 'as_tls_mismatch') {
+      if (gen !== this.gen) return r;
+      if (r.ok) { this.mcpWithoutSession = false; return r; }
+      if ((this.current === null || this.mcpWithoutSession) && this.d.vault.isUnlocked() && r.code !== 'locked' && r.code !== 'as_tls_mismatch') {
         try { this.d.onSignInFailed?.(r); } catch { /* telling the MCP server never fails a sign-in */ }
       }
       return r;
@@ -171,6 +182,15 @@ export class DeviceSignin {
     this.inflight = run;
     void run.finally(() => { if (this.inflight === run) this.inflight = null; });
     return run;
+  }
+
+  /**
+   * After an unlock, once the MCP server was told `reconnecting`: sign in in the background, and say a failure to the MCP
+   * server even while an older token is still held here (it no longer holds one).
+   */
+  signInAfterUnlock(): void {
+    this.mcpWithoutSession = true;
+    this.signInInBackground();
   }
 
   /** After unlock: sign in without making the unlock wait for the Authority Server. */

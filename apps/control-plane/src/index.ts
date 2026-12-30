@@ -380,7 +380,8 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
     discard: () => { vault.clearSpCookie(); return unconfigureSession(discardReason(vault)); },
     reconnecting: () => unconfigureSession('reconnecting'),
     // A sign-in that failed with no session held: `reconnecting` while it can still work by itself (the Authority Server
-    // unreachable, a 5xx, rate limited), `device-refused` when it will not (refused, chain invalid, device removed, ...).
+    // unreachable, a 5xx, rate limited), `device-refused` when it will not (refused, chain invalid, device removed, ...),
+    // `device-alarm` when this gateway refused the Authority Server's chain (rolled back, forked).
     onSignInFailed: (r) => {
       void unconfigureSession(signInFailedReason(r)).catch(err => console.error('[Control Plane] Failed to tell the MCP server why the sign-in failed:', err));
     },

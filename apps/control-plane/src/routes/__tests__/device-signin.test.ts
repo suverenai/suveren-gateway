@@ -362,6 +362,61 @@ describe('the answer of the Authority Server is verified', () => {
   });
 });
 
+/**
+ * Text round addendum 2, B1 (recheck R4 F3): when this gateway refuses the chain the Authority Server shows (rolled back,
+ * forked), the MCP server is told `device-alarm`, never left at "reconnecting". The R4 run unlocked a gateway that still
+ * held a working token: the unlock told the MCP server `reconnecting`, and the refused sign-in said nothing more.
+ */
+describe('a refused chain reaches the MCP server as device-alarm', () => {
+  it('an unlock while an older token is still held, then a rolled-back chain: reconnecting, then device-alarm', async () => {
+    const w = await setUpWorld();
+    await w.as.appendEntry(await w.rootAdds('Second Mac', 1));
+    expect((await w.post('/auth/device/signin')).status).toBe(200);
+    w.as.truncateStateBy = 1;
+    w.gw.mcpEvents.length = 0;
+    await w.gw.unlock(); // the vault is open already: the password is checked, then the sign-in runs again
+    await until(() => w.gw.mcpEvents.length >= 2);
+    expect(w.gw.alarms).toContain('chain_rollback');
+    expect(w.gw.mcpEvents).toEqual(['reconnecting', 'device-alarm']);
+  });
+
+  it('the same after an unlock for a forked chain', async () => {
+    const w = await setUpWorld();
+    await w.as.appendEntry(await w.rootAdds('Second Mac', 1));
+    expect((await w.post('/auth/device/signin')).status).toBe(200);
+    const genesis = (w.as.chainEntries() as ChainEntry[])[0];
+    await w.as.setEntries([genesis, await w.rootAdds('Somebody else', 1)]);
+    w.gw.mcpEvents.length = 0;
+    await w.gw.unlock();
+    await until(() => w.gw.mcpEvents.length >= 2);
+    expect(w.gw.alarms).toContain('chain_fork');
+    expect(w.gw.mcpEvents).toEqual(['reconnecting', 'device-alarm']);
+  });
+
+  it('a rolled-back chain at a sign-in with no session held: device-alarm, not device-refused', async () => {
+    const w = await setUpWorld();
+    await w.as.appendEntry(await w.rootAdds('Second Mac', 1));
+    expect((await w.post('/auth/device/signin')).status).toBe(200);
+    w.as.truncateStateBy = 1;
+    w.clock.t += 3700; // the token ended: the next look drops it and signs in again
+    w.gw.mcpEvents.length = 0;
+    await w.gw.timers.fire(() => w.gw.mcpEvents.length > 0);
+    expect(w.gw.mcpEvents).toEqual(['device-alarm']);
+  });
+
+  it('after an unlock that signs in again, a later failed renewal while the token works still says nothing', async () => {
+    const w = await setUpWorld();
+    await w.as.appendEntry(await w.rootAdds('Second Mac', 1));
+    const before = w.gw.configured.length;
+    await w.gw.unlock();
+    await until(() => w.gw.configured.length > before);
+    w.as.truncateStateBy = 1;
+    w.gw.mcpEvents.length = 0;
+    expect((await w.post('/auth/device/signin')).body.code).toBe('chain_rollback');
+    expect(w.gw.mcpEvents).toEqual([]);
+  });
+});
+
 describe('logout and the proxy', () => {
   it('logout ends a device session where it was opened, and locks', async () => {
     const w = await setUpWorld();

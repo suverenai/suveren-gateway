@@ -246,7 +246,7 @@ export function mountDeviceKeyRoutes(app: Express, o: DeviceKeyMountOptions): {
   // starts. In this order, so the "reconnecting" push can never clear the session the sign-in hands over.
   const signInAfterUnlock = (dev: NonNullable<typeof device>): void => {
     if (!dev.store.exists()) return;
-    void Promise.resolve(o.device?.reconnecting?.()).catch(() => { /* the sign-in still runs */ }).finally(() => dev.signin.signInInBackground());
+    void Promise.resolve(o.device?.reconnecting?.()).catch(() => { /* the sign-in still runs */ }).finally(() => dev.signin.signInAfterUnlock());
   };
   app.use('/auth', json, createPasswordRouter({
     vault: o.vault,

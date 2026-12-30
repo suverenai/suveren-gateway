@@ -13,6 +13,9 @@ describe('signInFailedReason', () => {
       expect(signInFailedReason({ code })).toBe('device-refused');
     }
   });
+  it('device-alarm when this gateway does not trust the chain the Authority Server showed (rolled back, forked)', () => {
+    for (const code of ['chain_rollback', 'chain_fork']) expect(signInFailedReason({ code })).toBe('device-alarm');
+  });
 });
 
 describe('discardReason', () => {
