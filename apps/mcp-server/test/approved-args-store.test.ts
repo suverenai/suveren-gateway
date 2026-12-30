@@ -61,4 +61,28 @@ describe('ApprovedArgsStore', () => {
     expect(s.get('p1', hashToolArgs(ARGS))).toBeUndefined();
     rmSync(d, { recursive: true, force: true });
   });
+  it('a copy older than the resume limit is never used, also when an old file is put back (review F1)', () => {
+    const d = tmp();
+    const key = randomBytes(32);
+    const s = new ApprovedArgsStore(d); s.setVaultKey(key);
+    const now = Math.floor(Date.now() / 1000);
+    s.put({ proposalId: 'p1', tool: 't', toolArgs: ARGS }, now - 24 * 60 * 60 - 60);
+    expect(s.get('p1', hashToolArgs(ARGS), now)).toBeUndefined();
+    s.put({ proposalId: 'p2', tool: 't', toolArgs: ARGS }, now);
+    expect(s.get('p2', hashToolArgs(ARGS), now)).toEqual(ARGS);
+    expect(s.get('p2', hashToolArgs(ARGS), now + 24 * 60 * 60 + 60)).toBeUndefined();
+    rmSync(d, { recursive: true, force: true });
+  });
+
+  it('says it is not ready without the key or with a file it cannot open, so a resume waits (review F2)', () => {
+    const d = tmp();
+    const s = new ApprovedArgsStore(d);
+    expect(s.ready()).toBe(false);
+    s.setVaultKey(randomBytes(32));
+    expect(s.ready()).toBe(true);
+    s.put({ proposalId: 'p1', tool: 't', toolArgs: ARGS });
+    const other = new ApprovedArgsStore(d); other.setVaultKey(randomBytes(32));
+    expect(other.ready()).toBe(false);
+    rmSync(d, { recursive: true, force: true });
+  });
 });

@@ -246,6 +246,8 @@ export async function executeCommitted(
   let resumeArgs: Record<string, unknown> | undefined;
   if (proposal.status === 'executed') {
     if (!interruptedBeforeStart(state, proposal.id)) {
+      // Not a resume (it started, ran, or was never ours): a copy left behind (a crash before its delete) goes now.
+      state.approvedArgs?.delete(proposal.id);
       return localOutcomeOfExecuted(proposal, state) ?? { text: `Proposal ${proposal.id} has already been executed by another request.` };
     }
     // Too long ago to run now without the person: an action approved long before should not happen silently later.
@@ -259,6 +261,14 @@ export async function executeCommitted(
       return {
         // DRAFT (row 33, 2026-12-28): new AI-facing text, for the owner to approve.
         text: `Proposal ${proposal.id} was approved; its connector is not running yet, so this gateway runs it once it is. Do not call the tool again.`,
+        isError: true,
+      };
+    }
+    // Not known yet (no vault key here yet, or its file could not be opened): wait, never close the row on that.
+    if (state.approvedArgs && !state.approvedArgs.ready()) {
+      return {
+        // DRAFT (re-check R2 F1 review, 2026-12-30): new AI-facing text, for the owner to approve.
+        text: `Proposal ${proposal.id} was approved and has not run yet: this gateway cannot read its kept copy until it is unlocked. It runs by itself then. Do not call the tool again.`,
         isError: true,
       };
     }
