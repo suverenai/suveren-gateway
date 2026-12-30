@@ -250,4 +250,33 @@ describe('the member view after the admin used the anchor (owner\'s walk 2026-12
       expect(after).toMatchObject({ ok: true, anchored: false, compared: false, list: 'listed' });
     } finally { srv.close(); }
   });
+
+  it('the fresh check runs once per spent anchor: a person not on the list, page open, does not verify against the server on every poll', async () => {
+    const { buildAnchor } = await import('@hap/core/device-keys');
+    const as = new AnchorAs();
+    const verifies: number[] = [];
+    const call = as.client.call;
+    (as.client as unknown as { call: typeof call }).call = async (m: string, path: string) => {
+      if (path.startsWith(`/api/teams/${TEAM}/trust?from=2147483647`)) verifies.push(1);
+      return call(m, path);
+    };
+    const A = await person(); const M = await person();
+    as.serve(A); as.serve(M);
+    const v1 = await listOf({ version: 1, prev: null, members: [A], admin: A });
+    as.lists = [v1];
+    const anchor = buildAnchor({ member_did: M.did, team_id: TEAM, admin_did: A.did, version: 1, prev: null, key_id: M.record.key_id, chain_seq: M.head.seq, chain_head: M.head.hash, created_at: NOW, nonce: b64uEncode(randomBytes(16)) });
+    as.anchorEnv = { anchor, sig: await signObject(anchor, M.seed), check: await checkOver(M.checkPriv, await objectHash(anchor)) };
+    // The anchor was used (admitted in version 2), but the list the server serves does not name M (taken off it again).
+    as.admitted = 2;
+    const g = await boot(M, as);
+    expect(await g.joinScreens.memberView(TEAM)).toMatchObject({ list: 'unlisted' });
+    expect(verifies.length).toBe(1);
+    // Two more polls, 5 s apart, inside the 30 s hold: no verification against the server.
+    g.clock.t += 5; expect(await g.joinScreens.memberView(TEAM)).toMatchObject({ list: 'unlisted' });
+    g.clock.t += 5; expect(await g.joinScreens.memberView(TEAM)).toMatchObject({ list: 'unlisted' });
+    expect(verifies.length).toBe(1);
+    // After the hold the normal refresh runs again.
+    g.clock.t += 30; await g.joinScreens.memberView(TEAM);
+    expect(verifies.length).toBe(2);
+  });
 });

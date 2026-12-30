@@ -149,6 +149,8 @@ export class TeamJoin {
   private readonly now: () => number;
   readonly memberGate: CodeGate;
   readonly adminGate: CodeGate;
+  /** The spent anchors whose one fresh list check already ran (team, person, list version it admitted in): after that, the 30 s hold. */
+  private readonly freshChecked = new Set<string>();
 
   constructor(readonly d: TeamJoinDeps) {
     this.now = d.now ?? (() => Math.floor(Date.now() / 1000));
@@ -241,13 +243,18 @@ export class TeamJoin {
     const mine = await this.ownAnchorOf(s, teamId);
     // A spent anchor: the admin used it to add this person (owner's walk 2026-12-30). A refusal this gateway recorded before the add
     // ("not on the list") may still be held for up to 30 s; it must not answer here, or the page offers the compare step again.
+    // Once per spent anchor (per list version it admitted in): a person later taken off the list, page open, polls every 5 s, and each
+    // poll must not become a full verification against the Authority Server; after the one fresh check the normal hold applies.
     const spent = !!mine && mine.anchor.member_did === s.stored.rootDid && mine.anchor.admin_did === adminDid && mine.admitted !== null;
+    const freshKey = spent ? `${teamId}:${s.stored.rootDid}:${mine!.admitted}` : '';
+    const fresh = spent && !this.freshChecked.has(freshKey);
+    if (fresh) this.freshChecked.add(freshKey);
     return {
       yourCode: await dk.identityCode(s.stored.rootDid),
       triesLeft: this.memberGate.triesLeft(key),
       compared: this.memberGate.matched(key),
       anchored: !!mine && mine.anchor.admin_did === adminDid && mine.admitted === null,
-      list: await this.listStateOf(s, teamId, spent),
+      list: await this.listStateOf(s, teamId, fresh),
     };
   }
 
