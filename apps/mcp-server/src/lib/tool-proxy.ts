@@ -2822,7 +2822,7 @@ function createGatedToolHandlerInner(
                 }],
               };
             } catch (proposalErr) {
-              if (!filed && err instanceof SPProposalError) slot.release(); // the Authority Server answered and refused: not filed, not counted
+              if (!filed && proposalErr instanceof SPProposalError) slot.release(); // the Authority Server answered and refused: not filed, not counted
               const refusedNote = proposalRefusalNote(proposalErr, auth);
               if (refusedNote) return retryWithoutThisMandate(refusedNote);
               if (!state.spClient.isUnlocked()) {
