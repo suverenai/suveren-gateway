@@ -7,6 +7,7 @@ import { S13 } from './texts';
 import { AUTOMATION_REFUSAL } from '../lib/automation';
 import { formatLimitValue } from '../lib/bound-format';
 import { listItems, listText } from '../lib/mandate-facts';
+import { touchNotStarted } from '../lib/touch-start';
 
 export interface FieldLike { displayName?: string; unit?: string }
 export interface SchemaLike { fields?: Record<string, FieldLike> }
@@ -64,7 +65,7 @@ export function giveErrorText(e: GiveError): string {
     case 'as_unreachable': case 'as_tls_mismatch': return S13.endOffline;
     case 'approver_has_no_chain': return e.approverNames && e.approverNames.length > 0 ? S13.giveErrNoChainNamed(e.approverNames) : S13.giveErrNoChain;
     case 'no_check_key': return S13.giveErrNoCheckKey;
-    case 'check_failed': return e.reason === 'user_cancelled' ? S13.giveErrCancelled : S13.giveErrTouch;
+    case 'check_failed': return e.reason === 'user_cancelled' ? S13.giveErrCancelled : touchNotStarted(e.reason) ? S13.giveErrTouchNotStarted : S13.giveErrTouch;
     case 'changed_since_prepare': case 'prepare_required': return S13.giveErrChanged;
     case 'delivery_failed': return S13.giveErrNotDelivered;
     case 'approver_not_in_team_list': return S13.giveErrApproverNotInList;

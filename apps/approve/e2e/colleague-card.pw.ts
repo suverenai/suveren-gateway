@@ -28,6 +28,25 @@ test('approve a colleague\'s request: the checks pass, the card says whose it is
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/colleague-2-approved.png` });
 });
 
+// Text round addendum 2, D2 (owner, 2026-12-30): after a colleague's approval the stamp says the owner's gateway runs it; once the Authority
+// Server reports the proposal `executed` (it issued the ticket to the owner's gateway), it says the gateway got the ticket. Never "ran":
+// nothing reports the run back. The card learns it by reading the proposal again (OUTCOME_POLL_MS), as on the gateway page.
+test('a colleague\'s approval: "runs it now" while committed, "got the ticket." once the Authority Server issued it (D2)', async ({ page }) => {
+  await open(page, 'ok');
+  await expect(page.getByTestId('card-colleague')).toBeVisible({ timeout: 20_000 });
+  const owner = await page.evaluate(() => (window as never as { __colleague: { ownerName: string } }).__colleague.ownerName);
+  await page.getByRole('button', { name: /^approve/i }).first().click();
+  const waiting = page.getByTestId('decision-waiting');
+  await expect(waiting).toContainText(`${owner}'s gateway runs it now`, { timeout: 15_000 });
+  await expect(page.getByText(/got the ticket/)).toHaveCount(0);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/colleague-d2-1-runs-it-now.png` });
+  await page.evaluate(() => (window as never as { __colleague: { issueTicket(): void } }).__colleague.issueTicket());
+  const stamp = page.getByTestId('decision-stamp');
+  await expect(stamp).toContainText(`${owner}'s gateway got the ticket.`, { timeout: 15_000 });
+  await expect(stamp).not.toContainText(/\bran\b|runs it now/);
+  if (SHOTS) { await page.waitForTimeout(900); await page.screenshot({ path: `${SHOTS}/colleague-d2-2-got-the-ticket.png` }); }
+});
+
 test('the admin\'s own phone approves a member\'s request too (the admin has no anchor, their own chain is the root)', async ({ page }) => {
   await open(page, 'admin_me');
   await expect(page.getByTestId('card-colleague')).toBeVisible({ timeout: 20_000 });

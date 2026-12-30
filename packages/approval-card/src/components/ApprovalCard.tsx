@@ -34,7 +34,7 @@ import {
 } from '../lib/approval-outcome';
 import { useVisiblePolling } from '../hooks/useVisiblePolling';
 import { APPROVE_GATE_TEXTS } from '../lib/approve-gate';
-import { approveRoute, workingWord, stampWord, stampLine, announceApprovalGone, isNoLongerWaiting, isAlreadyDecidedRefusal, isUnclearFailure, serverHoldsKind, DECIDED_ELSEWHERE, type DecisionKind, type DecisionResult } from '../lib/approval-flow';
+import { approveRoute, workingWord, stampWord, stampLine, announceApprovalGone, isNoLongerWaiting, isAlreadyDecidedRefusal, isUnclearFailure, serverHoldsKind, resultAfterTicket, DECIDED_ELSEWHERE, type DecisionKind, type DecisionResult } from '../lib/approval-flow';
 
 /** How often an open, undecided card asks whether its proposal is still waiting. */
 const GONE_CHECK_MS = 5_000;
@@ -285,6 +285,8 @@ export function ApprovalCard({
   // success. Only what the server says is shown.
   const [refusedAfter, setRefusedAfter] = useState<Proposal | null>(null);
   const [settled, setSettled] = useState(false);
+  // The Authority Server read the proposal `executed`: it issued the ticket (D2). Only what the server says, never assumed.
+  const [ticketIssued, setTicketIssued] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
   const awaits = phase.t === 'done' && decisionAwaitsOutcome(phase.kind, phase.result);
   const outcome: ApprovalOutcome = phase.t !== 'done' ? 'none'
@@ -299,7 +301,7 @@ export function ApprovalCard({
       .then((p) => {
         const o = outcomeOfProposal(p);
         if (o === 'refused') setRefusedAfter(p);
-        else if (o === 'done') setSettled(true);
+        else if (o === 'done') { setSettled(true); if (p.status === 'executed') setTicketIssued(true); }
       })
       .catch(() => { /* the card stays at what the server last confirmed */ });
   };
@@ -329,7 +331,7 @@ export function ApprovalCard({
       .then((p) => {
         const o = outcomeOfProposal(p);
         if (o === 'refused') setRefusedAfter(p);
-        else if (o === 'done') setSettled(true);
+        else if (o === 'done') { setSettled(true); if (p.status === 'executed') setTicketIssued(true); }
       })
       .catch(() => { /* still not known: the card says so */ })
       .finally(() => { setChecking(false); setCheckedOnce(true); });
@@ -491,7 +493,7 @@ export function ApprovalCard({
       )}
       {outcome === 'unknown' && phase.t === 'done' && <ResultFoot check={{ busy: checking, checkedOnce, onCheck: checkAgain }} dismiss={dismiss} />}
       {outcome === 'done' && phase.t === 'done' && (
-        <DecisionStamp kind={phase.kind} isMandate={isMandate} result={phase.result}>
+        <DecisionStamp kind={phase.kind} isMandate={isMandate} result={ticketIssued ? resultAfterTicket(phase.result) : phase.result}>
           {nextProposal && <StampNext><ApprovalSummary proposal={nextProposal} manifests={manifests} /></StampNext>}
         </DecisionStamp>
       )}

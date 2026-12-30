@@ -627,8 +627,6 @@ export function AgentReviewPage() {
           </div>
         )}
 
-        {error && <div className="error-message">{error}</div>}
-
         {/* Replacing a signed mandate: the differences, as on the change card. */}
         {editDiff && (
           <div className="info-block" data-testid="edit-diff">
@@ -889,6 +887,10 @@ export function AgentReviewPage() {
             {approverBlocked && <> <button type="button" className="info-edit" onClick={() => setPrepareTick(0)}>{S13.heldCheckAgain}</button></>}
           </p>
         )}
+
+        {/* Every refusal of the give sits right above the button that was pressed, never at the top of a long form (owner,
+            2026-12-30; GiveTouch.tsx): read out at once (role="alert"), and the button is offered again below it. */}
+        {error && <div className="error-message" role="alert" data-testid="give-error">{error}</div>}
 
         {phoneOffered || phoneGive.s !== 'offered' ? (
           <div className={phoneGive.s === 'given' ? 'card av3-card av3-given-alone' : 'card av3-card'} data-testid="give-phone-card" style={{ position: 'relative' }}>

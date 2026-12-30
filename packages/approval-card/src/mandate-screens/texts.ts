@@ -19,6 +19,7 @@ const S13_WINDOWS = liveTexts({
   giveBusy: 'Waiting for Windows Hello...', // approved 2026-12-01
   giveTouchNote: 'Windows Hello asks you to confirm. It does not show the mandate ({area}); the details are on this page.', // approved 2026-12-01
   giveErrTouch: 'Windows Hello did not work this time. Nothing changed. Try again, or use your unlock password.', // approved 2026-12-01
+  giveErrTouchNotStarted: 'Windows Hello did not start. Type your unlock password instead.', // approved 2026-12-30 (owner: "as you recommend")
   changeWhenTouch: 'When you confirm with Windows Hello, the new mandate starts and the old one ends.', // approved 2026-12-01
   changeButton: 'Change with Windows Hello', // approved 2026-12-01
   extendButton: 'Extend with Windows Hello', // approved 2026-12-01
@@ -79,6 +80,8 @@ const S13_BASE = liveTexts({
   giveNoCheckKeyOpen: 'Open Settings',
   giveErrCancelled: 'Cancelled. Nothing changed.', // 221
   giveErrTouch: 'Touch ID did not work this time. Nothing changed. Try again.', // 222
+  /** No prompt was shown: the helper could not be used (lib/touch-start.ts). A Mac's Touch ID check key has no password to fall back on. */
+  giveErrTouchNotStarted: 'Touch ID did not start. Nothing changed. Try again.', // approved 2026-12-30 (owner: "as you recommend"), give wording
   giveErrChanged: 'What would be granted changed since you looked. Look at it again.', // DRAFT
   giveErrNotAccepted: 'suveren.ai did not accept the mandate. Try again.', // 223
   giveErrApproverNotInList: 'One of the approvers is not on the member list. Nothing changed. Ask your admin to add them (Team page) or to choose other approvers.', // approved (owner, 2026-12-23)

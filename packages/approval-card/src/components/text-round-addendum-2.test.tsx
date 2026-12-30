@@ -64,3 +64,17 @@ describe('D3: a colleague\'s approval, no outcome after the wait', () => {
     expect(colleagueApprovedResult('Anna').line).toBe("Anna's gateway runs it now");
   });
 });
+
+describe('D2: the colleague\'s stamp once the Authority Server issued the ticket (owner, 2026-12-30: "as you recommend")', () => {
+  it('"<Owner>\'s gateway got the ticket.", and "The owner\'s gateway got the ticket." without a name; never "ran"', async () => {
+    const { ownerGotTicketLine, resultAfterTicket, stampLine } = await import('../lib/approval-flow');
+    expect(ownerGotTicketLine('Anna')).toBe("Anna's gateway got the ticket.");
+    expect(ownerGotTicketLine(null)).toBe("The owner's gateway got the ticket.");
+    expect(ownerGotTicketLine('  ')).toBe("The owner's gateway got the ticket.");
+    // Only after the server reads `executed` does the stamp say it; before, D1 stands.
+    expect(stampLine('approve', colleagueApprovedResult('Anna'))).toBe("Anna's gateway runs it now");
+    expect(stampLine('approve', resultAfterTicket(colleagueApprovedResult('Anna')))).toBe("Anna's gateway got the ticket.");
+    // The owner's own approval has no such line: "Recorded" stays.
+    expect(stampLine('approve', resultAfterTicket({}))).toBe('Recorded');
+  });
+});

@@ -140,11 +140,13 @@ export function useCardChangeGive(proposal: { id: string; tool: string }, args: 
   if (!chain || !args || !mandateId || !sealedDiff) return null;
 
   const back = () => { fired.current = false; setStarted(false); setOnPhone(false); setPhone({ s: 'offered' }); setTouch({ s: 'offered' }); setError(''); };
+  // A change on the phone that did not go through: at the top of the card (DEC-88). One on this computer: right above its button,
+  // which is offered again (owner, 2026-12-30: the error goes next to the control that failed).
   const problem = givenId || byPassword ? null
     : phone.s === 'refused' ? phone.message || S13.giveErrNotAccepted
     : phone.s === 'stopped' ? S13.givePhoneStopped
-    : !onPhone && error ? error
     : null;
+  const touchError = !givenId && !onPhone && !byPassword && touch.s === 'offered' && error ? error : undefined;
   const footer = givenId
     ? createElement(GiveTouchFooter, { view: { s: 'given' }, onGive: () => {}, onBack: () => {}, onClose: o.onClose })
     : problem !== null
@@ -158,13 +160,13 @@ export function useCardChangeGive(proposal: { id: string; tool: string }, args: 
       })
     : byPassword
     ? createElement(GivePasswordFooter, { view: touch, error: error || undefined, onGive: pw => { void giveHere(pw); }, onBack: back, onClose: o.onClose, helloOffered })
-    : createElement(GiveTouchFooter, { view: touch, disabled: touchHere === null, onGive: () => { void giveHere(); }, onBack: back, onClose: o.onClose });
+    : createElement(GiveTouchFooter, { view: touch, disabled: touchHere === null, error: touchError, onGive: () => { void giveHere(); }, onBack: back, onClose: o.onClose });
   return {
     start: () => { fired.current = false; setStarted(true); },
     active: started,
     footer,
     problem,
     via: touchHere === null || (byPassword && !helloOffered) ? null : byPassword || touchHere ? 'touch' : 'phone',
-    keepsCard: byPassword && !onPhone && !givenId && touch.s === 'offered',
+    keepsCard: (byPassword || touchError !== undefined) && !onPhone && !givenId && touch.s === 'offered',
   };
 }

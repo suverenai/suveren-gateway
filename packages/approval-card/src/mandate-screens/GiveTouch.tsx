@@ -4,7 +4,8 @@
  *   touch    → one line with the spinner: "Waiting for your touch…" (the system's own window has the Cancel)
  *   working  → one line with the spinner, the step the gateway reports: signing, sending to suveren.ai, getting it ready here
  *   given    → the gateway's result stamp (check mark, "Signed", "Recorded") and one full-width "Close"
- * A refusal stays on the page as today's error above the footer and brings the offer back. Presentational: the host drives it.
+ * A refusal brings the offer back with its words right above the button (`error`, role="alert"; owner 2026-12-30: next to the control
+ * that failed, never far from it), or the host draws them right above this footer. Presentational: the host drives it.
  */
 import { S13 } from './texts';
 import { ResultStamp } from '../components/ResultStamp';
@@ -29,8 +30,10 @@ export function afterProgress(view: GiveTouchView, stage: unknown): GiveTouchVie
   return view;
 }
 
-export function GiveTouchFooter({ view, onGive, onBack, onClose, disabled }: {
+export function GiveTouchFooter({ view, onGive, onBack, onClose, disabled, error }: {
   view: GiveTouchView;
+  /** The last refusal, in words: shown above the button at the offer. */
+  error?: string;
   onGive: () => void;
   onBack: () => void;
   onClose: () => void;
@@ -57,6 +60,7 @@ export function GiveTouchFooter({ view, onGive, onBack, onClose, disabled }: {
   }
   return (
     <footer className="av3-foot" data-testid="give-touch">
+      {error && <p role="alert" data-testid="give-touch-error" className="msg-error">{error}</p>}
       <div style={{ display: 'flex', gap: '0.5rem' }}>
         <button type="button" className="btn btn-ghost" onClick={onBack}>Back</button>
         <button type="button" className="btn btn-primary btn-lg" style={{ flex: 1 }} onClick={onGive} disabled={disabled} data-testid="give-touch-button">{S13.giveButton}</button>

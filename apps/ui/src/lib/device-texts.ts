@@ -12,6 +12,7 @@
 import { liveTexts } from '@suveren/approval-card/lib/as-host';
 import { onWindows } from '@suveren/approval-card/lib/platform-words';
 import { APPROVE_GATE_TEXTS } from '@suveren/approval-card/lib/approve-gate';
+import { touchNotStarted } from '@suveren/approval-card/lib/touch-start';
 
 const T_BASE = liveTexts({
   // Screen 1: password
@@ -160,6 +161,10 @@ const T_BASE = liveTexts({
   touchLocked: 'Touch ID is locked. Use your Mac password, or the unlock password here.', // 23
   touchCannot: 'Touch ID cannot open the gateway right now. Type your password.', // 24 (B)
   touchNoAsk: 'Touch ID could not ask for your touch. Bring this window to the front and try again.', // 25
+  /** No prompt was shown: the helper could not be used (approval-card lib/touch-start.ts). Approved 2026-12-30 (owner: "as you recommend"). */
+  touchNotStarted: 'Touch ID did not start. Type your unlock password instead.',
+  /** The same on "Turn on Touch ID" (Settings): the password there is for turning it on, so it cannot be typed "instead". */
+  touchOnNotStarted: 'Touch ID did not start. Nothing changed. Try again.',
 
   // The Touch ID window's own sentences (sent by the helper; kept here so the screens and the helper agree)
   touchWindowReplace: (name: string): string => `replace the login of "${name}"`, // 78
@@ -176,6 +181,8 @@ const T_WINDOWS = liveTexts({
   touchLocked: 'Windows Hello is locked after too many tries. Type your unlock password here.', // approved 2026-12-01
   touchCannot: 'Windows Hello cannot open the gateway right now. Type your password.', // approved 2026-12-01
   touchNoAsk: 'Windows Hello could not ask you. Bring this window to the front and try again.', // approved 2026-12-01
+  touchNotStarted: 'Windows Hello did not start. Type your unlock password instead.', // approved 2026-12-30
+  touchOnNotStarted: 'Windows Hello did not start. Nothing changed. Try again.',
 });
 export const T = onWindows(T_BASE, T_WINDOWS as unknown as Partial<typeof T_BASE>);
 
@@ -544,7 +551,8 @@ export function textForCode(code: string | undefined, ctx: TextContext = {}): st
     // Recovery, decisions, Touch ID settings
     default:
       if (code && Object.prototype.hasOwnProperty.call(DRAFT_CODES, code)) return DRAFT_CODES[code];
-      // No text: no button, no message (item "no_biometry, helper_unavailable", "already_unlocked"; and "touch_not_here")
+      // No text of its own: "no_biometry", "already_unlocked" and "touch_not_here" are silent (isSilentCode); a touch that did not start
+      // (helper_unavailable) has its words where its button is (touchStartRefusal, owner 2026-12-30), the generic line elsewhere.
       return T.generic;
   }
 }
@@ -576,7 +584,20 @@ export function touchScreenReason(code: string, retryAfterSeconds?: number): str
  */
 export function isSilentCode(code: string | undefined): boolean {
   // touch_not_here: this browser has not signed in here with the password yet (finding 1b); no prompt was shown.
-  return code === 'no_biometry' || code === 'helper_unavailable' || code === 'already_unlocked' || code === 'touch_not_here';
+  // Not `helper_unavailable` (owner, 2026-12-30: never fail silently): the person pressed the button, so they are told the touch
+  // did not start ({@link touchStartRefusal}).
+  return code === 'no_biometry' || code === 'already_unlocked' || code === 'touch_not_here';
+}
+
+/**
+ * A refusal of a Touch ID / Windows Hello route that means the touch never started (the helper could not be used, so no prompt
+ * was shown): `helper_unavailable` (any reason), or `helper_failed` whose `helperCode` is a start failure. Reads the refusal as
+ * device-client.ts gives it (`code`, `extra`).
+ */
+export function touchStartRefusal(r: { code: string; extra?: Record<string, unknown> }): boolean {
+  if (r.code === 'helper_unavailable') return true;
+  const h = r.extra?.helperCode;
+  return r.code === 'helper_failed' && typeof h === 'string' && touchNotStarted(h);
 }
 
 /** Hours until a request for a new identity takes effect, from epoch seconds; never below 0. */
