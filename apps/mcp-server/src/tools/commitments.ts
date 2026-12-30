@@ -34,7 +34,7 @@ import { basename } from 'node:path';
 import { previewChangedSinceSubmission } from '../lib/preview';
 import { stripSourceLink, createdRecordsOf } from '../lib/request-context';
 import { finalizeAttachmentsForExecution, stripAttachmentsSealedMeta } from '../lib/attachment-resolution';
-import type { CommittedExecutor, ExecutionResult } from '../lib/committed-executor';
+import { processGone, type CommittedExecutor, type ExecutionResult } from '../lib/committed-executor';
 import { ContentBindingError, getProfile } from '@hap/core';
 import { cumulativeSumValue } from '../lib/tool-proxy';
 import { AsKeyMismatchError } from '../lib/attestation-cache';
@@ -326,7 +326,10 @@ async function executeCommittedOnce(
       return localOutcomeOfExecuted(proposal, state) ?? { text: `Proposal ${proposal.id} has already been executed by another request.` };
     }
     // Too long ago to run now without the person: an action approved long before should not happen silently later.
-    if (!resumable(state, proposal.id)) return { text: stoppedBeforeRunningText(proposal.id), isError: true };
+    if (!resumable(state, proposal.id)) {
+      state.executionJournal?.closeNotRun?.(proposal.id, STOPPED_BEFORE_RUN);
+      return { text: stoppedBeforeRunningText(proposal.id), isError: true };
+    }
     // Not known yet (no vault key here yet, or its file could not be opened): wait, never close the row on that.
     if (state.approvedArgs && !state.approvedArgs.ready()) {
       return {
@@ -495,6 +498,7 @@ async function executeCommittedOnce(
   // moments ago) already got this far. Not by itself proof the tool ran;
   // the execution journal below is.
   let replayed = false;
+  let priorRequested: { pid: number; startedAt: number } | undefined;
   let binding: ReturnType<typeof computeContentBinding>;
   let receipt: Record<string, unknown>;
   try {
@@ -514,6 +518,10 @@ async function executeCommittedOnce(
     // Re-check R2 F1: the approved arguments are kept, sealed, BEFORE the `requested` row, so a resume after a stop
     // between the ticket and "started" has them (the Authority Server may delete its copy with the ticket).
     if (!resumeArgs) state.approvedArgs?.put({ proposalId: proposal.id, tool: proposal.tool, toolArgs });
+    // The `requested` row as it was before this call wrote one: an earlier attempt's. Only such a row is evidence that a
+    // PROPOSAL_ALREADY_EXECUTED below is final (review of #410, low 1).
+    const before = state.executionJournal?.findByProposal?.(proposal.id);
+    priorRequested = before?.state === 'requested' ? before : undefined;
     state.executionJournal?.requested?.({
       requestKey: proposal.id, proposalId: proposal.id, tool: proposal.tool, argsHash: hashToolArgs(toolArgs),
     });
@@ -587,6 +595,17 @@ async function executeCommittedOnce(
       if (code === 'PROPOSAL_ALREADY_EXECUTED') {
         // This gateway asked for the ticket and never started (row 33), and the Authority Server will not give it back.
         if (interruptedBeforeStart(state, proposal.id)) {
+          // The Authority Server will not give the ticket back. Final, and closed as not run, only when no other process can
+          // be about to run it: this call is a resume (the proposal was already `executed` when it began, so this is no race
+          // for a first ticket), the row was left by an earlier attempt (not written by this call or a concurrent one), and
+          // the process that wrote it is this one (its calls run one at a time) or gone. Two processes asking at once for a
+          // first ticket (the executor's loop and a check by id in a second process) get one ticket and one
+          // PROPOSAL_ALREADY_EXECUTED; closing the row then made the winner's begin() refuse, and the approved action never
+          // ran (review of #410, low 1).
+          if (proposal.status === 'executed' && priorRequested && writerGone(priorRequested)) {
+            state.approvedArgs?.delete(proposal.id);
+            state.executionJournal?.closeNotRun?.(proposal.id, STOPPED_BEFORE_RUN);
+          }
           return { text: notHandedBackText(proposal.id), isError: true };
         }
         const local = localOutcomeOfExecuted(proposal, state);
@@ -1055,6 +1074,19 @@ async function executeCommittedOnce(
  * row for the proposal is `requested`. That row proves the tool was never called here: `intent` is written to disk
  * before every downstream call.
  */
+/** This process's start, in journal seconds. */
+const PROCESS_STARTED_AT = Math.floor(Date.now() / 1000 - process.uptime());
+
+/**
+ * The process that wrote this row will not touch it again: it is this process (its calls run one at a time), it is gone,
+ * or the row is older than this process. The last one covers a reboot, where the old pid can now belong to another
+ * program (review of #410 at 34b920a1, L1). Risk accepted: a second gateway process that started before this one and is
+ * still resuming the same row; both processes on one data folder, and a resume that differs in its request.
+ */
+function writerGone(row: { pid: number; startedAt: number }): boolean {
+  return row.pid === process.pid || processGone(row.pid) || row.startedAt < PROCESS_STARTED_AT;
+}
+
 function interruptedBeforeStart(state: SharedState, proposalId: string): boolean {
   return state.executionJournal?.findByProposal?.(proposalId)?.state === 'requested';
 }
@@ -1128,12 +1160,29 @@ export async function recoverInterruptedProposals(
   if (!journal?.getAll) return;
   const ids = new Set<string>();
   for (const row of journal.getAll()) {
-    if (row.state === 'requested' && row.proposalId && !memo.done.has(row.proposalId)) ids.add(row.proposalId);
+    if (row.state === 'requested' && row.proposalId) ids.add(row.proposalId);
   }
   for (const id of ids) {
+    if (memo.done.has(id)) continue;
+    // Too old to run by itself: closed as not run (re-check R2 F2), so every later check and the Tickets page say
+    // nothing ran. Only once the Authority Server says the ticket was issued (`executed`): a proposal still
+    // `committed` (the first ticket request never arrived) is the normal loop's and keeps its row; one not reachable
+    // now is asked again on the next tick (review of #410, F1).
+    // The close itself goes through `run` (the one executor; executeCommitted closes a too-old row): a resume of the same
+    // proposal that started before the row turned 24 h old finishes first, and its row is then no longer `requested`
+    // (review of #410, low 3).
     if (!resumable(state, id)) {
+      let old: SPProposal | null;
+      try { old = await state.spClient.getProposalById(id); } catch { continue; }
+      if (old?.status === 'committed') continue;
+      if (old?.status !== 'executed') { memo.done.add(id); continue; }
+      let closed: ExecutionResult | undefined;
+      try { closed = await run(old); } catch { /* the row stays as it is; logged below */ }
+      // held back because the Authority Server's protocol versions are not confirmed: asked again on a later tick
+      if (closed?.skipped && state.asVersionRefusal) continue;
       memo.done.add(id);
-      log(`[Suveren MCP] Proposal ${id}: its ticket was asked for too long ago to run it now; a check by id says it did not run.`);
+      const row = journal.findByProposal?.(id);
+      log(`[Suveren MCP] Proposal ${id}: its ticket was issued too long ago to run it now; ${row?.state === 'failed' && row.outcome === 'not_run' ? 'closed as not run' : `left as ${row?.state ?? 'no record'}`}.`);
       continue;
     }
     const tried = memo.tries.get(id);

@@ -33,6 +33,8 @@ import type { PreviewResponse, ProposalOutcome } from '../lib/preview-types';
 import type { RequestContextResult } from '../lib/request-context-types';
 import { computeShownHash, type ShownSnapshotStore } from '../lib/shown-snapshot';
 import { asAuthHeaders } from '../lib/as-credential';
+import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 
 const AS_FETCH_TIMEOUT_MS = 10_000;
 
@@ -229,7 +231,9 @@ export function createProposalStatusRouter(
         return;
       }
       if (entry.state === 'intent') {
-        const intent: ProposalOutcome = { state: 'intent', at: entry.startedAt };
+        // Started, and the process that started it is gone (a crash, a power cut): it never wrote how it ended, and no
+        // one ever will. Said as such (re-check R2 F2), never as "executed" or as running.
+        const intent: ProposalOutcome = { state: 'intent', at: entry.startedAt, ...(runOrphaned(dataDir, entry) ? { unknown: true as const } : {}) };
         res.json(intent);
         return;
       }
@@ -242,6 +246,8 @@ export function createProposalStatusRouter(
         state: 'failed',
         at: entry.finishedAt ?? entry.startedAt,
         ...(entry.outcome ? { outcome: entry.outcome } : {}),
+        // not run because the gateway stopped between the ticket and the run (commitments.ts STOPPED_BEFORE_RUN)
+        ...(entry.outcome === 'not_run' && entry.detail === 'stopped-before-run' ? { cause: 'stopped' as const } : {}),
         // the gateway's own refusal to run an approved action is told by the page in its own words; its internal sentence stays here
         ...(entry.detail && entry.outcome !== 'not_run' ? { detail: entry.detail } : {}),
       };
@@ -302,4 +308,26 @@ export function createProposalStatusRouter(
   });
 
   return router;
+}
+
+/**
+ * Did the run of this `intent` row end without anyone left to finish it? The process that started it is gone, or the
+ * gateway's executor started after the run did (executor.lock, rewritten at every start: committed-executor.ts). The
+ * second catches what a pid alone misses: Docker gives the same pids at every start, and a reboot reuses them (review
+ * of #410, F2).
+ */
+export function runOrphaned(dataDir: string, entry: { pid?: number; startedAt: number }): boolean {
+  if (processGone(entry.pid)) return true;
+  try {
+    const lock = JSON.parse(readFileSync(join(dataDir, 'executor.lock'), 'utf8')) as { startedAt?: unknown };
+    return typeof lock.startedAt === 'number' && lock.startedAt > entry.startedAt;
+  } catch {
+    return false; // no lock file: only the pid decides, as before
+  }
+}
+
+/** True when no process with this id runs (ESRCH). Another user's process (EPERM) counts as running; no id counts as running. */
+export function processGone(pid: number | undefined): boolean {
+  if (!pid || !Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return false; } catch (err) { return (err as NodeJS.ErrnoException).code === 'ESRCH'; }
 }
