@@ -112,7 +112,7 @@ function buildState(ticketOverrides: Record<string, unknown> = {}) {
 
 function buildIntegrationManager() {
   const callTool = vi.fn().mockResolvedValue({ content: [{ type: 'text', text: '{"id":"tr_1"}' }] });
-  return { integrationManager: { getAllTools: () => [TOOL], callTool } as unknown as IntegrationManager, callTool };
+  return { integrationManager: { getAllTools: () => [TOOL], callTool, isBuiltin: () => false } as unknown as IntegrationManager, callTool };
 }
 
 beforeEach(() => registerProfile(PROFILE_ID, PROFILE));

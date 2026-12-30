@@ -2238,6 +2238,20 @@ function createGatedToolHandlerInner(
               // best effort — proceed with just the domain members
             }
             recipientUserIds = [...new Set(recipientUserIds)];
+            // AU4 — snapshot a preview read NOW, for a tool whose declared
+            // preview carries no `version` (the connector has no revision
+            // enforcement of its own). undefined for everything else — see
+            // computeSubmissionPreviewHash's doc comment. Taken BEFORE the
+            // filing (it needs no proposal id): once the proposal is on the
+            // Authority Server, the local record below follows with no
+            // connector read in between, or the owner's own card would read
+            // nothing meanwhile (R3-1, card-reads-here.ts).
+            const previewHash = await computeSubmissionPreviewHash(
+              integrationManager,
+              tool.integrationId,
+              tool.originalName,
+              enrichedArgs,
+            );
             const { proposal, unreadableFor, unreadableReaders } = await state.spClient.submitProposal({
               authorizationId: authzId,
               profileId: auth.profileId,
@@ -2255,16 +2269,6 @@ function createGatedToolHandlerInner(
               ...cardContextArg(integrationManager, tool, addedLinePreview(tool, enrichedArgs, auth.subjects?.[0]), mappedAtMs, completedForCard),
             });
             filed = true;
-            // AU4 — snapshot a preview read NOW, for a tool whose declared
-            // preview carries no `version` (the connector has no revision
-            // enforcement of its own). undefined for everything else — see
-            // computeSubmissionPreviewHash's doc comment.
-            const previewHash = await computeSubmissionPreviewHash(
-              integrationManager,
-              tool.integrationId,
-              tool.originalName,
-              enrichedArgs,
-            );
             // Record what WE submitted — ticket-verify.ts / commitments.ts
             // compares against this at execution time rather than trusting
             // the AS's echoed-back tool/args at face value.
@@ -2752,6 +2756,13 @@ function createGatedToolHandlerInner(
               // Item 7 — never put scope-constrained values on the wire;
               // see wireExecutionContext's doc comment.
               const wireExecCtx = wireExecutionContext(auth.profileId, execution);
+              // AU4 — see the deferred-commitment branch above for why, and why before the filing.
+              const previewHash = await computeSubmissionPreviewHash(
+                integrationManager,
+                tool.integrationId,
+                tool.originalName,
+                enrichedArgs,
+              );
               const { proposal, unreadableFor, unreadableReaders } = await state.spClient.submitProposal({
                 authorizationId: authzId,
                 profileId: auth.profileId,
@@ -2771,13 +2782,6 @@ function createGatedToolHandlerInner(
                 ...cardContextArg(integrationManager, tool, addedLinePreview(tool, enrichedArgs, auth.subjects?.[0]), mappedAtMs, completedForCard),
               });
               filed = true;
-              // AU4 — see the deferred-commitment branch above for why.
-              const previewHash = await computeSubmissionPreviewHash(
-                integrationManager,
-                tool.integrationId,
-                tool.originalName,
-                enrichedArgs,
-              );
               state.proposalSubmissions.record({
                 proposalId: proposal.id,
                 tool: tool.namespacedName,

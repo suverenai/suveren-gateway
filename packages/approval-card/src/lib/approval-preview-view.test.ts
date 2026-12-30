@@ -397,3 +397,15 @@ describe('the change heading and changes in a list of reads', () => {
     expect(sealedTileHeading(undefined, true)).toBe('You sign this');
   });
 });
+
+describe('R3-1: a colleague\'s request — nothing read on this computer', () => {
+  it('says the records are not available here and carries no system values, no change and no version sentence', () => {
+    const v = previewBoxView({ status: 'unavailable', reason: 'not_this_computer' }, 'ERP', { quote_id: 'A-2026-002' });
+    expect(v.heading).toMatch(/not available on this computer/i);
+    expect(v.creation).toBeUndefined();
+    expect(v.change).toBeUndefined();
+    expect(v.rendered).toBeUndefined();
+    expect(v.versionNote).toBeUndefined();
+    expect(`${v.heading} ${v.note}`).not.toMatch(/from ERP|Unchanged|You approve/);
+  });
+});

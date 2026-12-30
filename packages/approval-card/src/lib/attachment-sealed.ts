@@ -136,7 +136,8 @@ export function attachmentCheckEntries(toolArgs: Record<string, unknown> | null 
 export type AttachmentPreviewResult =
   | { status: 'ok'; filename: string; contentType: string; contentBase64: string; sha256: string; bytes: number; warnings?: string[] }
   | { status: 'changed'; message: string }
-  | { status: 'unavailable'; message: string }
+  /** `reason: 'not_this_computer'` (R3-1): the request was filed on another computer; this one read nothing. */
+  | { status: 'unavailable'; message: string; reason?: 'not_this_computer' }
   | { status: 'not_found'; message: string }
   | { status: 'error'; message: string };
 
