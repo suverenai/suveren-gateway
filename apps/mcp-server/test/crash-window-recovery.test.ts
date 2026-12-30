@@ -294,6 +294,24 @@ describe('the crash window: the gateway dies after the ticket was issued and bef
     expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)).toMatchObject({ state: 'failed', outcome: 'not_run', detail: 'stopped-before-run' });
   }, 60_000);
 
+  it('a row older than the resume limit whose proposal is still committed (the first ticket request never arrived) is left to the normal loop, which runs it once (review of #410, F1)', async () => {
+    const crash = await runAndCrash(as, dir);
+    expect(crash.killed, crash.out).toBe(true);
+    // As if the first ticket request had failed in transit: the Authority Server never issued, the proposal waits.
+    const p = as.proposals.get(PROPOSAL.id)!;
+    p.status = 'committed';
+    as.original.delete(PROPOSAL.id);
+    const file = join(dir, 'execution-journal.json');
+    const j = JSON.parse(readFileSync(file, 'utf8'));
+    j.entries[0].startedAt -= RESUME_MAX_AGE_SECONDS + 60;
+    writeFileSync(file, JSON.stringify(j));
+    const gw = restartedGateway(as, dir);
+    await recoverInterruptedProposals(gw.state, (q) => executeCommitted(q, gw.state, gw.im), newRecoveryMemo());
+    expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)?.state).toBe('requested'); // not closed
+    const r = await executeCommitted(as.proposals.get(PROPOSAL.id)!, gw.state, gw.im);
+    expect(gw.callTool, JSON.stringify(r)).toHaveBeenCalledTimes(1);
+  }, 60_000);
+
   it('the Authority Server will not replay (a different request): nothing runs, and the answer says the ticket was issued and nothing ran', async () => {
     const crash = await runAndCrash(as, dir);
     expect(crash.killed, crash.out).toBe(true);

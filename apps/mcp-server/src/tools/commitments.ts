@@ -986,15 +986,21 @@ export async function recoverInterruptedProposals(
     if (row.state === 'requested' && row.proposalId) ids.add(row.proposalId);
   }
   for (const id of ids) {
+    if (memo.done.has(id)) continue;
     // Too old to run by itself: closed as not run (re-check R2 F2), so every later check and the Tickets page say
-    // nothing ran, instead of the action's label alone. Also for a proposal given up on earlier in this process.
+    // nothing ran. Only once the Authority Server says the ticket was issued (`executed`): a proposal still
+    // `committed` (the first ticket request never arrived) is the normal loop's and keeps its row; one not reachable
+    // now is asked again on the next tick (review of #410, F1).
     if (!resumable(state, id)) {
+      let old: SPProposal | null;
+      try { old = await state.spClient.getProposalById(id); } catch { continue; }
+      if (old?.status === 'committed') continue;
       memo.done.add(id);
+      if (old?.status !== 'executed') continue;
       journal.closeNotRun?.(id, STOPPED_BEFORE_RUN);
-      log(`[Suveren MCP] Proposal ${id}: its ticket was asked for too long ago to run it now; closed as not run.`);
+      log(`[Suveren MCP] Proposal ${id}: its ticket was issued too long ago to run it now; closed as not run.`);
       continue;
     }
-    if (memo.done.has(id)) continue;
     const tried = memo.tries.get(id);
     if (tried && now() - tried.at < RESUME_TRY_EVERY_MS) continue;
     let proposal: SPProposal | null;
