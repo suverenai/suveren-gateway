@@ -30,9 +30,9 @@ import type { AsVersionsCheck, AsVersionsState } from '@hap/core/as-versions';
 
 /** The page's words for the two refusals and the banner. */
 export const AS_VERSIONS_TEXTS = {
-  // DRAFT (B1)
-  unconfirmed: 'The gateway cannot yet confirm that its Authority Server fits this gateway. Until it can, nothing can be given, approved or changed here. It keeps checking by itself.',
-  // DRAFT (B1)
+  // approved 2026-12-29 (text round item 17.1 B)
+  unconfirmed: 'Checking that this gateway and its Authority Server fit together. Until then, nothing can be given, approved or changed. This usually takes a minute.',
+  // approved 2026-12-29 (text round item 17.2 A)
   incompatible: 'This gateway and its Authority Server do not fit together: they speak different protocol versions. Nothing can be given, approved or changed until one of them is updated. The gateway checks again every 10 minutes.',
 } as const;
 

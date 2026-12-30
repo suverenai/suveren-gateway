@@ -69,7 +69,7 @@ export function giveModel(item: GiveItem, nowSeconds: number): MandateCardModel 
   });
   return {
     area, areaIcon: <AreaIcon icon={areaIcon(item.profile.id)} />, age: ageLabel(item.preparedAt * 1000, nowSeconds * 1000), mode: item.payload.commitment_mode, name: item.title,
-    summary: facts.summary, intent: item.intent, ...(item.proposalId ? {} : { intentLabel: P.giveWhy }),
+    summary: facts.summary, intent: item.intent, ...(item.proposalId ? {} : { intentLabel: P.giveWhy, titleLabel: 'Title' }),
     valid: facts.valid, limits: facts.limits, scope: facts.scope, ...(item.workspace ? { workspace: item.workspace } : {}),
     technical: { one: `New mandate · ${area} · ${version}`, proposal: `New mandate · ${area}`, version },
   };

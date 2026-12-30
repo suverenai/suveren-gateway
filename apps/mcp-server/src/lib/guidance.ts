@@ -905,7 +905,7 @@ export function mandateEndedProposalText(proposalId: string, ended: MandateEnded
 export function approvalImpossibleText(proposalId: string, reason: string | undefined): string {
   const why = reason?.trim() ? ` The Authority Server's reason: ${reason.trim()}` : '';
   return `Proposal ${proposalId} is CLOSED and will never run.${why} ` +
-    // DRAFT (0.59 text round): the next step for a request closed because too few people who may approve it are left. True for every
+    // Approved 2026-12-29 (text round item 36 A): the next step for a request closed because too few people who may approve it are left. True for every
     // message the AS sends with this code (someone left; give the mandate again; the team admin adds an approver), so it names none.
     'Do not wait for it. Tell the person the reason above; a new request can only be approved once what it names is done.';
 }
@@ -929,9 +929,12 @@ export function isApproverLeftRefusal(code: string | undefined, message: string 
   return code === 'APPROVAL_REQUIRED' && /no longer in the team/.test(message ?? '');
 }
 
-/** approved by the owner (2026-12-23): the Authority Server states the fact; this is the one next step. */
+/**
+ * approved by the owner (2026-12-23): the Authority Server states the fact; this is the one next step. The lead is the
+ * one of every closed request (approved 2026-12-29, text round item 37 A): no ticket was ever asked for.
+ */
 export function approverLeftText(proposalId: string, message: string): string {
-  return `Proposal ${proposalId}: the Authority Server refused its ticket — ${message} ` +
+  return `Proposal ${proposalId} is CLOSED and will never run. The Authority Server's reason: ${message} ` +
     'Tell the person that an approver left the team; they decide who approves it now.';
 }
 

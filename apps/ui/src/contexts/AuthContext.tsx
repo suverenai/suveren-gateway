@@ -2,7 +2,7 @@ import { createContext, useContext, useState, useCallback, useEffect, useRef, ty
 import { setAsHost, asHost as currentAsHost } from '@suveren/approval-card/lib/as-host';
 import { spClient, DifferentAccountError, deviceDecisionsFromHealth, SESSION_GONE_EVENT, sessionEvents, type SessionGoneDetail, type SPUser, type SPGroup, type GroupMember, type PendingJoinRequest } from '../lib/sp-client';
 import { deviceClient } from '../lib/device-client';
-import { accessFromProbe, LEGACY, sessionLockedText, RESTARTED_OR_ENDED, type Access, type AccessState } from '../lib/access';
+import { accessFromProbe, LEGACY, sessionLockedText, RESTARTED_OR_ENDED, resetSetUpOffer, type Access, type AccessState } from '../lib/access';
 
 export type GatewayMode = 'personal' | 'team';
 
@@ -232,6 +232,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       spClient.setApiKey(apiKey);
       hasApiKey.current = true;
       const u = await spClient.login(apiKey, opts);
+      resetSetUpOffer(); // a new sign-in offers the unlock password again, even if "Not now" was chosen before (item 5)
       setUser(u);
       // Sync ref so refreshGroups (called below) reads the latest userId
       // synchronously, before React has propagated the setUser update.

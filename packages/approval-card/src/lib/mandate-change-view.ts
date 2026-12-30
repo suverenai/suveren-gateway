@@ -163,13 +163,11 @@ export function gatewayFacts(facts: ChangeFacts | null, diff: MandateDiff, manif
   for (const f of facts?.limitReached ?? []) {
     lines.push(`The limit of ${f.limit} was reached on ${plural(f.days, 'day', 'days')} of the last ${f.ofDays}.`);
   }
-  if (diff.versionMove) {
-    lines.push(`Today's count restarts: this change moves to a newer version of the area.`);
-  } else {
-    const many = (facts?.today ?? []).length > 1;
-    for (const t of facts?.today ?? []) {
-      lines.push(`Today's count stays: ${t.current} already used${many ? ` (${t.label})` : ''}.`);
-    }
+  // A move to a newer version of the area keeps the count too: the Authority Server counts every version of one area
+  // together (AS 0.6.2, security review A6-1), and so does the gateway's own log (execution-log.ts sumByWindow).
+  const many = (facts?.today ?? []).length > 1;
+  for (const t of facts?.today ?? []) {
+    lines.push(`Today's count stays: ${t.current} already used${many ? ` (${t.label})` : ''}.`);
   }
   return lines;
 }

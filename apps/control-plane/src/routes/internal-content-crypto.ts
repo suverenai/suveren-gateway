@@ -13,7 +13,6 @@
  * identity (same source /internal/mandate uses for "who is this mandate for").
  */
 import { Router } from 'express';
-import { timingSafeEqual } from 'node:crypto';
 import { encryptProposalContent, decryptProposalContent, decryptProposalContext, NoWrapError, type V08Readers } from '../lib/content-crypto';
 import type { CardContext } from '../lib/content-wraps';
 import { loadOrGenerateKeyPair, getPublicKey } from '../lib/e2e-key-manager';
@@ -21,6 +20,7 @@ import type { Vault } from '../lib/vault';
 import type { DeviceReaders } from '../lib/device-readers';
 import type { ProposalRewrap } from '../lib/proposal-rewrap';
 import type { DeviceChainStore } from '../lib/device-chain-store';
+import { isInternalCallerAuthed } from '../lib/internal-auth';
 
 /** Device keys, step 8: present only on a gateway that set up a device chain. */
 export interface DeviceContentDeps {
@@ -46,12 +46,6 @@ function cardContextOf(v: unknown): CardContext | null {
 /** The wire contract's cap (PE1 brief): ≤ 50 recipients per proposal. */
 const MAX_RECIPIENTS = 50;
 
-function secretMatches(provided: string | undefined, expected: string): boolean {
-  if (!expected || !provided) return false;
-  const a = Buffer.from(provided);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
 
 export function createInternalContentCryptoRouter(
   getSecret: () => string,
@@ -63,7 +57,7 @@ export function createInternalContentCryptoRouter(
   const router = Router();
 
   router.post('/encrypt-content', async (req, res) => {
-    if (!secretMatches(req.header('X-Internal-Secret') ?? undefined, getSecret())) {
+    if (!isInternalCallerAuthed(req, getSecret())) {
       res.status(401).json({ error: 'unauthorized' });
       return;
     }
@@ -128,7 +122,7 @@ export function createInternalContentCryptoRouter(
   });
 
   router.post('/decrypt-content', async (req, res) => {
-    if (!secretMatches(req.header('X-Internal-Secret') ?? undefined, getSecret())) {
+    if (!isInternalCallerAuthed(req, getSecret())) {
       res.status(401).json({ error: 'unauthorized' });
       return;
     }
@@ -180,7 +174,7 @@ export function createInternalContentCryptoRouter(
 
   // Device keys, step 8: wrap the open proposals' content keys for this person's other devices (lib/proposal-rewrap.ts).
   router.post('/rewrap-proposals', async (req, res) => {
-    if (!secretMatches(req.header('X-Internal-Secret') ?? undefined, getSecret())) {
+    if (!isInternalCallerAuthed(req, getSecret())) {
       res.status(401).json({ error: 'unauthorized' });
       return;
     }

@@ -25,6 +25,7 @@ import { PageSessions, createOsSignalHook, IDLE_LIMIT_MS, SESSION_COOKIE, SESSIO
 import { UnlockLimiter, FREE_ATTEMPTS, BASE_LOCKOUT_MS } from '../../lib/unlock-limiter';
 import { ChangeConfirmations, CONFIRMATION_TTL_MS, CONFIRMATION_HEADER, createLoginChangeGate } from '../../lib/change-confirmation';
 import { setInternalSecret } from '../../lib/mcp-bridge';
+import { asMcpPeer } from '../../__tests__/helpers/internal-peer';
 
 // There is no default Authority Server: these routes are tested against a set one (the SUVEREN_AS_URL tier), as on an
 // installed gateway. auth.ts refuses every route with `as_not_configured` without one (as-not-configured.test.ts).
@@ -84,12 +85,12 @@ const CAL: OAuthManifestEntry = {
 
 /** No test may reach a real MCP server or provider: every outgoing fetch is answered here. */
 function stubNetwork(extra?: (url: string) => unknown) {
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+  vi.stubGlobal('fetch', asMcpPeer(vi.fn(async (url: string) => {
     const special = extra?.(String(url));
     if (special) return special as Response;
     if (String(url).includes('provider.example/token')) return { ok: true, status: 200, json: async () => ({ refresh_token: 'new-refresh-token' }) } as unknown as Response;
     return { ok: true, status: 200, json: async () => ({ manifests: MANIFESTS }) } as unknown as Response;
-  }));
+  })));
   setInternalSecret('test-secret');
 }
 

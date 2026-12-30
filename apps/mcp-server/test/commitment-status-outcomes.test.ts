@@ -11,6 +11,7 @@ import { checkPendingCommitmentsHandler } from '../src/tools/commitments';
 import type { SharedState } from '../src/lib/shared-state';
 import type { SPProposal } from '../src/lib/sp-client';
 import { buildScenario } from './report/fixtures/scenario';
+import { asCpPeer } from './helpers/internal-peer';
 
 const BASE: SPProposal = {
   id: 'p1',
@@ -66,7 +67,7 @@ describe('rejected — domain-owner path', () => {
       rejectedBy: { domain: 'owner', userId: 'maria', at: 0, outcome: 'change_needed', note: 'Lower the discount' },
     });
     expect(text).toBe(
-      'Proposal p1 was SENT BACK FOR A CHANGE by the person: "Lower the discount". The action did not run. ' +
+      '[Suveren gateway] Proposal p1 was SENT BACK FOR A CHANGE by the person: "Lower the discount". The action did not run. ' +
       'You may adjust it and propose again — a new proposal the person approves again. Do not resend the same values.',
     );
   });
@@ -89,7 +90,7 @@ describe('replaced — an AI-proposed mandate or change the person GAVE (on the 
   const withGateway = async (answer: unknown, proposal: SPProposal) => {
     const prevSecret = process.env.SUVEREN_INTERNAL_SECRET;
     process.env.SUVEREN_INTERNAL_SECRET = 'sekret';
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => { asked.push(String(url)); return new Response(JSON.stringify(answer), { status: 200 }); }));
+    vi.stubGlobal('fetch', asCpPeer(vi.fn(async (url: string) => { asked.push(String(url)); return new Response(JSON.stringify(answer), { status: 200 }); })));
     try { return await textOf(proposal); } finally { vi.unstubAllGlobals(); if (prevSecret === undefined) delete process.env.SUVEREN_INTERNAL_SECRET; else process.env.SUVEREN_INTERNAL_SECRET = prevSecret; }
   };
   const change = { ...BASE, tool: 'setup__change_mandate', rejectedBy: { domain: 'owner', userId: 'maria', at: 0, outcome: 'replaced' } } as SPProposal;

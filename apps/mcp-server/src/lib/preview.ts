@@ -648,6 +648,8 @@ export type InternalPreviewResult = (
   /** `no_target`: a preview is declared, but the action names no record to read. */
   | { status: 'none'; reason?: 'no_target' }
   | { status: 'unavailable'; reason: 'no_connector' | 'connector_error' | 'timeout'; message?: string }
+  /** R3-1: the request was not filed by this gateway; nothing was read here (card-reads-here.ts). */
+  | { status: 'unavailable'; reason: 'not_this_computer' }
   | { status: 'not_found'; message?: string }
   | { status: 'refused'; message?: string }
   | {

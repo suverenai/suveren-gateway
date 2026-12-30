@@ -417,9 +417,9 @@ export function refusedArgNames(names: Iterable<string>): string[] {
   return [...names].filter((n) => REFUSED_ACTION_ARG_NAMES.has(n));
 }
 
-/** DRAFT text (owner's text round): why a tool that acts and offers such a name is left out. Log line, `{names}` quoted. */
+/** Why a tool that acts and offers such a name is left out. Log line, `{names}` quoted. Approved 2026-12-29 (text round item 47 B). */
 export const REFUSED_ARG_NAME_REASON = (names: string[]): string =>
-  `it changes something and takes ${names.map((n) => `"${n}"`).join(', ')}, a name the gateway does not accept for a tool that changes something`; // DRAFT
+  `left out: it changes something and takes ${names.map((n) => `"${n}"`).join(', ')}, which the gateway does not accept there`;
 
 function refusedArgNameProblem(tool: { inputSchema?: unknown; gating?: ToolKind | null }): string | null {
   if (!toolActs(tool.gating)) return null;

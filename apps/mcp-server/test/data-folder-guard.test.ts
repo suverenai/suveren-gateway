@@ -47,9 +47,11 @@ describe('a connector setting that names the data folder is refused', () => {
     if (rel.startsWith('.')) expect(hits).toContain('REL');
   });
 
-  it('the start is refused with a message that names the setting', () => {
+  it('the start is refused with the approved message (text round item 25.2 B: the setting\'s code name is not said)', () => {
     const w = world();
-    expect(() => refuseDataFolderPaths('files', { FILES_FOLDER: w.data }, w.data)).toThrow(/files: not started.*FILES_FOLDER/);
+    expect(() => refuseDataFolderPaths('Files', { FILES_FOLDER: w.data }, w.data)).toThrow(
+      `Files is not started: its shared folder may not be the gateway's own data folder, or inside or around it. Choose a folder outside ${w.data}.`,
+    );
     expect(() => refuseDataFolderPaths('files', { FILES_FOLDER: join(w.home, 'shared') }, w.data)).not.toThrow();
   });
 });
@@ -81,7 +83,7 @@ describe('IntegrationManager does not start such a connector', () => {
 
   it('refused with the data folder, started with a folder beside it', async () => {
     im = new IntegrationManager(new Map([['folder-conn', { sharedFolder: dataDir }]]));
-    await expect(im.startIntegration(config())).rejects.toThrow(/not started.*FILES_FOLDER/);
+    await expect(im.startIntegration(config())).rejects.toThrow(/is not started: its shared folder may not be the gateway's own data folder/);
     expect(im.isRunning('folder-conn')).toBe(false);
     await im.shutdown();
     im = new IntegrationManager(new Map([['folder-conn', { sharedFolder: `${dataDir}-shared` }]]));

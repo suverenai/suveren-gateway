@@ -8,7 +8,8 @@
  * and the key back by itself.
  *
  * Not the whole control plane (src/index.ts starts a server on import): the router, hand-over and bridge it wires.
- * In the shipped bundle both processes stop together (bundle/server.js), so a person does not hit this there.
+ * In the shipped bundle both processes usually stop together (bundle/server.js). mcp-port-squatter.test.ts covers the
+ * same hand-over when another program, not the MCP server, is on the port.
  */
 import { describe, it, expect, afterAll, beforeAll } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -19,6 +20,7 @@ import express from 'express';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Vault } from '../lib/vault';
+import { mountInternalAuth } from '../lib/internal-auth';
 
 import { execFileSync } from 'node:child_process';
 /** A port nobody listens on now, found before the bridge reads its address (no fixed port to collide with a parallel run). */
@@ -114,6 +116,7 @@ beforeAll(async () => {
 
   const handOver = createMcpRestartHandover({ vault, configure, log: () => {}, handoffDelaysMs: [100, 300, 600] });
   const app = express();
+  mountInternalAuth(app, () => SECRET, 'cp'); // as src/index.ts mounts it
   app.use('/internal', express.json(), createInternalEventsRouter(() => SECRET, undefined, undefined, undefined, () => { void handOver(); }));
   cp = await new Promise<Server>(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   cpUrl = `http://127.0.0.1:${(cp.address() as AddressInfo).port}`;

@@ -10,8 +10,13 @@ import { join } from 'node:path';
 import { AttestationCache } from '../attestation-cache';
 import { ReplacedMandates } from '../replaced-mandates';
 import type { SPClient, SPAttestationsResult } from '../sp-client';
+import { asKey, boundsProfile, signedBlob } from '../../../test/helpers/signed-mandate';
 
 const now = Math.floor(Date.now() / 1000);
+// A mandate the Authority Server really signed: the cache takes limits only when they are the signed ones (recheck R4 F1).
+const KEY = asKey();
+const PROFILE = boundsProfile('sales@1.0', { profile: 'sales@1.0' });
+let BLOB = '';
 
 /** The AS still serves every authorization — as after a failed revoke. */
 function asStillServing(): SPClient {
@@ -19,21 +24,22 @@ function asStillServing(): SPClient {
     async getAttestations(authorizationId: string): Promise<SPAttestationsResult> {
       return {
         authorization_id: authorizationId,
-        attestations: [{ domain: 'owner', blob: '', expires_at: now + 3600 }],
+        attestations: [{ domain: 'owner', blob: BLOB, expires_at: now + 3600 }],
         complete: true,
         profile_id: 'sales@1.0',
-        bounds: {},
+        bounds: { profile: 'sales@1.0' },
         required_domains: ['owner'],
         attested_domains: ['owner'],
       };
     },
     async getAuthorizationSummary() { return null; },
+    async getPublicKey() { return KEY.publicKeyHex; },
   } as unknown as SPClient;
 }
 
 describe('replaced mandates are not honoured locally', () => {
   let dir: string;
-  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'replaced-')); });
+  beforeEach(async () => { dir = mkdtempSync(join(tmpdir(), 'replaced-')); BLOB ||= await signedBlob(KEY, PROFILE, { profile: 'sales@1.0' }); });
 
   it('the AS still serves the old mandate, but the cache neither syncs, lists nor matches it', async () => {
     const store = new ReplacedMandates(dir);

@@ -17,6 +17,7 @@ import { resetTeamListBackoff } from '../src/lib/device-decisions';
 import express from 'express';
 import { createServer, type Server, type IncomingMessage } from 'node:http';
 import { randomBytes, randomUUID, generateKeyPairSync, sign as cryptoSign, type KeyObject } from 'node:crypto';
+import { ApprovedArgsStore } from '../src/lib/approved-args-store';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -36,6 +37,7 @@ import { DeviceChainStore } from '../../control-plane/src/lib/device-chain-store
 import { DevicePinStore } from '../../control-plane/src/lib/device-pin-store';
 import { pinChainStub } from './helpers/cp-pin-stub';
 import { MandateGrantStore } from '../../control-plane/src/lib/mandate-grant-store';
+import { mountInternalAuth } from '../../control-plane/src/lib/internal-auth';
 
 // ─── people with real device chains ──────────────────────────────────────
 
@@ -223,7 +225,13 @@ class FakeAs {
     }
     if (req.method === 'POST' && url.pathname === '/api/as/ticket') {
       this.tickets++;
-      if (this.refuseTicket) return json(this.refuseTicket.status, this.refuseTicket.body);
+      if (this.refuseTicket) {
+        // As the real Authority Server: a refused ticket request on a committed proposal closes the proposal (refused).
+        const id = String((JSON.parse(raw) as Record<string, unknown>).proposalId);
+        const p = this.proposals.get(id);
+        if (p) this.proposals.set(id, { ...p, status: 'refused' });
+        return json(this.refuseTicket.status, this.refuseTicket.body);
+      }
       if (this.dropTicketAnswer) {
         const body = JSON.parse(raw) as Record<string, unknown>;
         this.issue(body);
@@ -283,13 +291,14 @@ async function world(o: {
   const listed: World['listed'] = { dids: new Set((o.deciders ?? []).map(d => d.did)), locked: false };
   const app = express();
   app.use(express.json());
-  app.use((req, _res, next) => { cpHits.push(`${req.method} ${req.path}`); next(); });
+  app.use((req, _res, next) => { if (req.path !== '/internal/peer-challenge') cpHits.push(`${req.method} ${req.path}`); next(); });
   const realStateFn = store.state.bind(store);
   store.state = () => (own.state === 'present' ? realStateFn() : own.state);
   // the grant memory is the real one too; the receipt signer is the real route's job (tested in the control plane), a recorder here
   const receipts: Array<{ mandateId: string; version: number }> = [];
   const grantStore = new MandateGrantStore(vault as never);
   const pinStore = new DevicePinStore(vault as never, store);
+  mountInternalAuth(app, () => 'sekret', 'cp'); // as the control plane mounts it
   app.use('/internal', createInternalDeviceRouter(() => 'sekret', store, pinStore, {
     store: grantStore, grants: { receipt: async (r: { mandateId: string; version: number }) => { receipts.push(r); return { sent: true }; }, ownerStandingFresh: async (d: string, team?: string) => { standingTeams.push(team); if (d === owner.did) return { known: true, verified: true }; if (listed.locked) throw new Error('locked'); if (!listed.dids) return { known: false, verified: false }; return { known: listed.dids.has(d), verified: true }; }, verifyHeld: async () => ({}), pinChain: pinChainStub(as.chains, pinStore, owner.did) } as never,
   }));
@@ -343,6 +352,8 @@ async function world(o: {
     },
     executionLog: { record: vi.fn() },
     executionJournal: new ExecutionJournal(dir),
+    // the sealed copy of the approved arguments, unlocked as on a signed-in gateway (approved-args-store.ts)
+    approvedArgs: (() => { const a = new ApprovedArgsStore(dir); a.setVaultKey(randomBytes(32)); return a; })(),
     archiveReceipt: vi.fn().mockResolvedValue(undefined),
   } as unknown as SharedState;
 
@@ -864,7 +875,7 @@ describe('above-cap proposals: the signed approvers, as many as the mandate says
     const r = await w.run();
     expect(r.isError, r.text).toBe(true);
     expect(ticketCalls(w)).toBe(1);
-    expect(r.text).toContain('the Authority Server refused its ticket');
+    expect(r.text).toContain('is CLOSED and will never run. The Authority Server\'s reason:');
     expect(r.text).toContain('no longer in the team');
     expect(r.text).toContain('Tell the person that an approver left the team; they decide who approves it now.');
     expect(r.text).not.toMatch(/higher limit/);

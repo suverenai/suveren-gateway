@@ -10,6 +10,7 @@
  * mcp-bridge.ts (which runs CP → MCP).
  */
 import { internalSecret } from './internal-secret';
+import { internalFetch } from './internal-auth';
 
 /*
  * Same port-default reasoning as cp-notify.ts: must match the control
@@ -66,9 +67,8 @@ async function postInternal(path: string, body: unknown): Promise<Record<string,
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(`${CP_BASE}${path}`, {
+    const res = await internalFetch(`${CP_BASE}${path}`, 'cp', secret, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': secret },
       body: JSON.stringify(body),
       signal: controller.signal,
     });

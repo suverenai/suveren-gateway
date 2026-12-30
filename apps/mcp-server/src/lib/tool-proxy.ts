@@ -663,7 +663,7 @@ function reserveProposal(
   if (proposalRate.shouldRecord(r.scope === 'mandate' ? authzId : '*')) {
     recordBlocked(state, tool, {
       kind: 'check',
-      // DRAFT (text round "Security review: boundary/team/device"): shown to the person under the page's recent blocks.
+      // Approved 2026-12-29 (text round item 19.1): shown to the person under the page's recent blocks.
       detail: `The AI asked for too many approvals ${r.scope === 'mandate' ? 'under this mandate' : 'on this gateway'}: more than ${r.max} in ${rateSpanText(r.windowMs)}. The gateway refused the rest.`,
       ...(r.scope === 'mandate' ? { mandateId: authzId } : {}),
       who: 'gateway',
@@ -976,13 +976,15 @@ export function createGatedToolHandler(
     const quoted = names.map(n => `"${n}"`).join(', ');
     recordBlocked(state, tool, {
       kind: 'unsealed_arg',
-      detail: `Argument ${quoted} is not accepted for a tool that changes something.`, // DRAFT
+      // Approved 2026-12-29 (text round item 20 B): the Blocked page's line.
+      detail: `Blocked: the request carried ${quoted}, which the gateway does not accept for an action that changes something.`,
       field: names[0],
       who: 'gateway',
       code: 'REFUSED_ARG_NAME',
     });
     return {
-      content: [{ type: 'text', text: `Refused: "${tool.namespacedName}" may not be called with ${quoted}. Nothing was done and no ticket was requested.` }], // DRAFT
+      // Approved 2026-12-29 (text round item 30.1).
+      content: [{ type: 'text', text: `Refused: "${tool.namespacedName}" may not be called with ${quoted}. Nothing was done and no ticket was requested.` }],
       isError: true,
     };
   };
@@ -2236,6 +2238,20 @@ function createGatedToolHandlerInner(
               // best effort — proceed with just the domain members
             }
             recipientUserIds = [...new Set(recipientUserIds)];
+            // AU4 — snapshot a preview read NOW, for a tool whose declared
+            // preview carries no `version` (the connector has no revision
+            // enforcement of its own). undefined for everything else — see
+            // computeSubmissionPreviewHash's doc comment. Taken BEFORE the
+            // filing (it needs no proposal id): once the proposal is on the
+            // Authority Server, the local record below follows with no
+            // connector read in between, or the owner's own card would read
+            // nothing meanwhile (R3-1, card-reads-here.ts).
+            const previewHash = await computeSubmissionPreviewHash(
+              integrationManager,
+              tool.integrationId,
+              tool.originalName,
+              enrichedArgs,
+            );
             const { proposal, unreadableFor, unreadableReaders } = await state.spClient.submitProposal({
               authorizationId: authzId,
               profileId: auth.profileId,
@@ -2253,16 +2269,6 @@ function createGatedToolHandlerInner(
               ...cardContextArg(integrationManager, tool, addedLinePreview(tool, enrichedArgs, auth.subjects?.[0]), mappedAtMs, completedForCard),
             });
             filed = true;
-            // AU4 — snapshot a preview read NOW, for a tool whose declared
-            // preview carries no `version` (the connector has no revision
-            // enforcement of its own). undefined for everything else — see
-            // computeSubmissionPreviewHash's doc comment.
-            const previewHash = await computeSubmissionPreviewHash(
-              integrationManager,
-              tool.integrationId,
-              tool.originalName,
-              enrichedArgs,
-            );
             // Record what WE submitted — ticket-verify.ts / commitments.ts
             // compares against this at execution time rather than trusting
             // the AS's echoed-back tool/args at face value.
@@ -2750,6 +2756,13 @@ function createGatedToolHandlerInner(
               // Item 7 — never put scope-constrained values on the wire;
               // see wireExecutionContext's doc comment.
               const wireExecCtx = wireExecutionContext(auth.profileId, execution);
+              // AU4 — see the deferred-commitment branch above for why, and why before the filing.
+              const previewHash = await computeSubmissionPreviewHash(
+                integrationManager,
+                tool.integrationId,
+                tool.originalName,
+                enrichedArgs,
+              );
               const { proposal, unreadableFor, unreadableReaders } = await state.spClient.submitProposal({
                 authorizationId: authzId,
                 profileId: auth.profileId,
@@ -2769,13 +2782,6 @@ function createGatedToolHandlerInner(
                 ...cardContextArg(integrationManager, tool, addedLinePreview(tool, enrichedArgs, auth.subjects?.[0]), mappedAtMs, completedForCard),
               });
               filed = true;
-              // AU4 — see the deferred-commitment branch above for why.
-              const previewHash = await computeSubmissionPreviewHash(
-                integrationManager,
-                tool.integrationId,
-                tool.originalName,
-                enrichedArgs,
-              );
               state.proposalSubmissions.record({
                 proposalId: proposal.id,
                 tool: tool.namespacedName,

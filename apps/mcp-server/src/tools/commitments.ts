@@ -241,8 +241,13 @@ export async function executeCommitted(
   // asked for, nothing started: the gateway stopped in between). Then the ticket request below gets the original ticket
   // back, and the run continues as it would have (v0.8, One execution per ticket, rule 2). Any other record, or none
   // (a replay that is not ours), is never run: its outcome is reported as it stands.
+  // Row 33 resume: the approved arguments come from this gateway's own sealed copy (approved-args-store.ts), never from
+  // the Authority Server, which (device keys on) deleted the content when it issued the ticket (re-check R2 F1).
+  let resumeArgs: Record<string, unknown> | undefined;
   if (proposal.status === 'executed') {
     if (!interruptedBeforeStart(state, proposal.id)) {
+      // Not a resume (it started, ran, or was never ours): a copy left behind (a crash before its delete) goes now.
+      state.approvedArgs?.delete(proposal.id);
       return localOutcomeOfExecuted(proposal, state) ?? { text: `Proposal ${proposal.id} has already been executed by another request.` };
     }
     // Too long ago to run now without the person: an action approved long before should not happen silently later.
@@ -251,10 +256,25 @@ export async function executeCommitted(
     // cannot reach the connector. Nothing is asked and nothing is written; the next tick or check tries again.
     if (!discovered) {
       return {
-        // DRAFT (row 33, 2026-12-28): new AI-facing text, for the owner to approve.
-        text: `Proposal ${proposal.id} was approved; its connector is not running yet, so this gateway runs it once it is. Do not call the tool again.`,
+        // Approved 2026-12-29 (text round item 29.2 B).
+        text: `Proposal ${proposal.id} was approved and will run as soon as its connector is running. Do not call the tool again.`,
         isError: true,
       };
+    }
+    // Not known yet (no vault key here yet, or its file could not be opened): wait, never close the row on that.
+    if (state.approvedArgs && !state.approvedArgs.ready()) {
+      return {
+        // DRAFT (re-check R2 F1 review, 2026-12-30): new AI-facing text, for the owner to approve.
+        text: `Proposal ${proposal.id} was approved and has not run yet: this gateway cannot read its kept copy until it is unlocked. It runs by itself then. Do not call the tool again.`,
+        isError: true,
+      };
+    }
+    resumeArgs = state.approvedArgs?.get(proposal.id, submitted.toolArgsHash);
+    if (!resumeArgs) {
+      // No copy (none was kept, it does not match, or it is unreadable): nothing can run. The row is closed as not run, so
+      // nothing tries again and every later check and the Tickets page say nothing ran.
+      state.executionJournal?.closeNotRun?.(proposal.id, STOPPED_BEFORE_RUN);
+      return { text: notHandedBackText(proposal.id), isError: true };
     }
   }
   // `actionType` — from the manifest's staticExecution, captured at
@@ -280,7 +300,7 @@ export async function executeCommitted(
   // `proposal.toolArgs`/`proposal.content` directly.
   let toolArgs: Record<string, unknown>;
   try {
-    toolArgs = await resolveProposalToolArgs(proposal);
+    toolArgs = resumeArgs ?? await resolveProposalToolArgs(proposal);
   } catch (err) {
     const msg = err instanceof ProposalContentError ? err.message : `Could not resolve the approved content on this device: ${err instanceof Error ? err.message : String(err)}`;
     return {
@@ -315,7 +335,8 @@ export async function executeCommitted(
   // Nothing is requested, so the proposal stays committed and runs once the tool is offered again.
   if (!discovered) {
     return {
-      text: `Proposal ${proposal.id}: not run — "${proposal.tool}" is not available on this gateway right now. Nothing ran and no ticket was requested.`, // DRAFT
+      // Approved 2026-12-29 (text round item 30.2).
+      text: `Proposal ${proposal.id}: not run — "${proposal.tool}" is not available on this gateway right now. Nothing ran and no ticket was requested.`,
       isError: true,
     };
   }
@@ -336,8 +357,9 @@ export async function executeCommitted(
     const refusedNow = refusedArgNames(Object.keys(toolArgs).filter(k => !fromSettings.has(k)));
     if (refusedNow.length > 0) {
       return {
+        // Approved 2026-12-29 (text round item 30.3 B): the AI reads it, so it makes the new request itself.
         text: `Proposal ${proposal.id}: blocked — the request carries ${refusedNow.map(x => `"${x}"`).join(', ')}, a name the gateway does not accept for a tool that changes something. ` +
-          `Nothing ran and no ticket was requested. Ask the AI for a new request without it.`, // DRAFT
+          `Nothing ran and no ticket was requested. Make a new request without it.`,
         isError: true,
       };
     }
@@ -412,6 +434,9 @@ export async function executeCommitted(
     // v0.8 — One execution per ticket, rule 1: the `requested` row, keyed on
     // the proposal, is written BEFORE the ticket request leaves the machine.
     // (`?.` only for SharedState test doubles that predate the requested state.)
+    // Re-check R2 F1: the approved arguments are kept, sealed, BEFORE the `requested` row, so a resume after a stop
+    // between the ticket and "started" has them (the Authority Server may delete its copy with the ticket).
+    if (!resumeArgs) state.approvedArgs?.put({ proposalId: proposal.id, tool: proposal.tool, toolArgs });
     state.executionJournal?.requested?.({
       requestKey: proposal.id, proposalId: proposal.id, tool: proposal.tool, argsHash: hashToolArgs(toolArgs),
     });
@@ -472,10 +497,19 @@ export async function executeCommitted(
     }
     if (err instanceof SPReceiptError) {
       const code = readRefusal(err.body).code;
+      // No refusal code and not a final client answer (5xx, 429, 401, 408): the server did not refuse this request, it
+      // could not answer it. Nothing is closed and the kept copy stays: the proposal is still committed, and the next
+      // try gets the ticket (re-check R2 follow-up review, finding 1: closing here spent the ticket and lost the run).
+      if (!code && (err.statusCode >= 500 || err.statusCode === 429 || err.statusCode === 401 || err.statusCode === 408)) {
+        return {
+          text: `Proposal ${proposal.id}: receipt request failed — ${err.message}`,
+          isError: true,
+        };
+      }
       if (code === 'PROPOSAL_ALREADY_EXECUTED') {
         // This gateway asked for the ticket and never started (row 33), and the Authority Server will not give it back.
         if (interruptedBeforeStart(state, proposal.id)) {
-          return { text: stoppedBeforeRunningText(proposal.id), isError: true };
+          return { text: notHandedBackText(proposal.id), isError: true };
         }
         const local = localOutcomeOfExecuted(proposal, state);
         if (local) return local;
@@ -488,6 +522,7 @@ export async function executeCommitted(
       // refused by the Authority Server — a terminal state, same footing as
       // PROPOSAL_ALREADY_EXECUTED above. Never retried.
       if (code === 'PROPOSAL_REFUSED') {
+        state.approvedArgs?.delete(proposal.id); // refused: no ticket, nothing to resume
         // Close this attempt's `requested` row: the ticket never came.
         state.executionJournal?.refusedBeforeTicket?.(proposal.id, 'as_refused', `${code}: ${err.message}`);
         // Closed meanwhile because of who may approve it (a removal, a leave, another gateway's ticket request): its own line, read
@@ -528,6 +563,35 @@ export async function executeCommitted(
       // the proposalId (there is no ticketId — none was ever issued), not by
       // a real ticket: `begin()`'s dedup on that synthetic id keeps a second
       // identical write here a no-op rather than an error.
+      // Final only when the Authority Server closed the proposal. Its own 500s (INTERNAL_ERROR, …), a proxy's bare 403/404
+      // and some coded answers leave it committed: closing the row then lost the run, because the next try gets and counts
+      // the ticket and the closed row refuses it (re-check R2, second follow-up review). Still committed, or not readable
+      // now: nothing is closed, the kept copy stays, and the next try asks again.
+      {
+        let after: SPProposal | null = null;
+        let read = false;
+        try { after = (await state.spClient.getProposalById?.(proposal.id)) ?? null; read = true; } catch { read = false; }
+        // Closed only on evidence: a proposal read back whose status is no longer committed, or "not found" said both by
+        // the refusal and by the read. A null read alone (a proxy's 403/404 on the read too) proves nothing.
+        const closedByServer = read && (after ? after.status !== 'committed' : code === 'PROPOSAL_NOT_FOUND');
+        if (!closedByServer) {
+          // A coded refusal of this request (MANDATE_REVOKED, ...): the server's own reason and the one step; nothing is
+          // closed, so the request runs if the cause goes away. No code, or a server error: it could not answer.
+          // (Not a sign-in, version or rate answer: 401, 408, 426, 429 are about this gateway, not the values.)
+          if (code && err.statusCode >= 400 && err.statusCode < 500 && ![401, 408, 426, 429].includes(err.statusCode)) {
+            return {
+              text: `Proposal ${proposal.id}: the Authority Server refused its ticket — ${err.message} Nothing ran. ` +
+                `Do not retry the same values; ask the person (e.g. for a higher limit).`,
+              isError: true,
+            };
+          }
+          return {
+            text: `Proposal ${proposal.id}: receipt request failed — ${err.message}`,
+            isError: true,
+          };
+        }
+      }
+      state.approvedArgs?.delete(proposal.id); // refused: no ticket, nothing to resume
       if (proposal.id) {
         state.executionJournal?.refusedBeforeTicket?.(proposal.id, 'as_refused', `${code ?? 'TICKET_REFUSED'}: ${err.message}`);
         const asRefusedTicketId = `as_refused:${proposal.id}`;
@@ -563,6 +627,7 @@ export async function executeCommitted(
   // row is begun under the ticket id and completed as failed with this text (as the ticket-verify failure below does). A later check
   // then says approved, nothing ran, a new request is needed; never "already executed".
   if (lastGuard) {
+    state.approvedArgs?.delete(proposal.id);
     // Closed under the ticket's id; a ticket without one is closed under a key of the proposal's, so a later check never hears "executed".
     const guardTicket = receiptId ?? `not_run:${proposal.id}`;
     const guardRow = state.executionJournal.begin({ ticketId: guardTicket, requestKey: proposal.id, proposalId: proposal.id, tool: proposal.tool, argsHash: hashToolArgs(toolArgs) });
@@ -610,6 +675,9 @@ export async function executeCommitted(
     tool: proposal.tool,
     argsHash: hashToolArgs(toolArgs),
   });
+  // "Started" (or already further) is on the disk: the copy is not needed any more, and a `requested` row written by hand
+  // later must find nothing to run.
+  state.approvedArgs?.delete(proposal.id);
   if (!begun.ok) {
     const prior = begun.existing;
     const when = new Date(prior.startedAt * 1000).toISOString();
@@ -924,8 +992,22 @@ function resumable(state: SharedState, proposalId: string, now = Math.floor(Date
   return row?.state === 'requested' && now - row.startedAt <= RESUME_MAX_AGE_SECONDS;
 }
 
-/** DRAFT (row 33, 2026-12-28): new AI-facing text, for the owner to approve. */
-function stoppedBeforeRunningText(proposalId: string): string {
+/** The journal detail of a `requested` row closed as not run because the gateway stopped before running it. */
+export const STOPPED_BEFORE_RUN = 'stopped-before-run';
+
+/** Too old to run after a stop (RESUME_MAX_AGE_SECONDS). Approved 2026-12-29 (text round item 29.1 B). Exported for its test. */
+export function stoppedBeforeRunningText(proposalId: string): string {
+  return `Proposal ${proposalId} was approved, but this gateway stopped before running it, and it is now too old to run. Nothing ran. ` +
+    'Tell the person; a new attempt needs a new request and approval.';
+}
+
+/**
+ * The gateway stopped between the ticket and the run and cannot resume it for another reason than age: the Authority Server
+ * does not hand the issued ticket back, or no readable kept copy of the approved arguments exists (#406), or the journal only
+ * says it stopped before running. Not "too old", so not item 29.1's text. DRAFT (row 33, 2026-12-28): the earlier wording,
+ * which no text-round item covers.
+ */
+function notHandedBackText(proposalId: string): string {
   return `Proposal ${proposalId} was approved and its ticket was issued, but this gateway stopped before running it — nothing ran. ` +
     'A new attempt needs a new request and approval.';
 }
@@ -985,6 +1067,8 @@ export async function recoverInterruptedProposals(
     // like an unreachable server this spends no try, so the proposal still runs once the versions are confirmed. The time
     // is kept, so it is still tried at most once a minute.
     if (result?.skipped && state.asVersionRefusal) { memo.tries.set(id, { n: tried?.n ?? 0, at: now() }); continue; }
+    // Waiting for the vault key (the kept copy cannot be read yet): no try spent, so it runs once the key is there.
+    if (state.approvedArgs && !state.approvedArgs.ready()) { memo.tries.set(id, { n: tried?.n ?? 0, at: now() }); continue; }
     // A fixed label only, from the journal (the result's text can carry what the connector answered).
     const after = journal.findByProposal?.(id)?.state;
     if (after !== 'requested') {
@@ -1053,6 +1137,9 @@ function localOutcomeOfExecuted(proposal: SPProposal, state: SharedState): { tex
         ? `Proposal ${proposal.id} was approved, but the Authority Server refused its ticket — nothing ran. ` +
           `Do not retry the same values; ask the person (e.g. for a higher limit).${reasonSuffix}`
         // this gateway's own last guard refused to use a ticket the Authority Server issued: nothing ran, and it is closed
+        // the gateway stopped between the ticket and the run, and did not resume it (no kept copy, or too old)
+        : entry.outcome === 'not_run' && entry.detail === STOPPED_BEFORE_RUN
+        ? notHandedBackText(proposal.id)
         : entry.outcome === 'not_run'
         ? `Proposal ${proposal.id} was approved, but this gateway did not run it — nothing ran in ${integration}. ` +
           `A new attempt needs a new request and approval. ${NOT_RUN_TELL}` // approved 2026-12-23
@@ -1306,7 +1393,8 @@ export function checkPendingCommitmentsHandler(
             return {
               content: [{
                 type: 'text' as const,
-                text: `Proposal ${match.id} was SENT BACK FOR A CHANGE by ${who}: "${note ?? ''}". ` +
+                // [Suveren gateway]: the gateway's own line, so a connector cannot pass the same sentence off as it (text round item 40 A).
+                text: `[Suveren gateway] Proposal ${match.id} was SENT BACK FOR A CHANGE by ${who}: "${note ?? ''}". ` +
                   `The action did not run. You may adjust it and propose again — a new proposal the ` +
                   `person approves again. Do not resend the same values.`,
               }],

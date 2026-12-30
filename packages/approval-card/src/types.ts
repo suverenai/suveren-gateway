@@ -121,6 +121,8 @@ export interface PreviewReadSection {
 export type PreviewResponse = (
   | { status: 'none'; reason?: 'no_target' }
   | { status: 'unavailable'; reason: 'no_connector' | 'connector_error' | 'timeout'; message?: string }
+  /** R3-1: a colleague's request — the records are on the owner's computer; the gateway read nothing here. */
+  | { status: 'unavailable'; reason: 'not_this_computer'; message?: string }
   | { status: 'not_found'; message?: string }
   | { status: 'refused'; message?: string }
   | {
@@ -170,6 +172,8 @@ export interface RequestChainItem {
 
 export type RequestResult =
   | { status: 'none' }
+  /** R3-1: a colleague's request — the linked record is on the owner's computer; nothing was read here. */
+  | { status: 'not_this_computer' }
   | { status: 'unreadable'; reason: string }
   | { status: 'not_found' }
   | {
@@ -205,6 +209,8 @@ export interface ConnectorHistoryMatch {
 
 export type HistoryResult =
   | { status: 'no_customer_link' }
+  /** R3-1: a colleague's request — the history is on the owner's computer; nothing was read here. */
+  | { status: 'not_this_computer' }
   | { status: 'no_match' }
   | { status: 'unreachable'; connectorIds: string[] }
   | { status: 'ok'; matches: ConnectorHistoryMatch[]; unreachableConnectorIds: string[] };

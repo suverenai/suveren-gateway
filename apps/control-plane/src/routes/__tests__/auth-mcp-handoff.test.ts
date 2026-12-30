@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { Vault } from '../../lib/vault';
 import { createAuthRouter } from '../auth';
 import { setInternalSecret } from '../../lib/mcp-bridge';
+import { asMcpPeer } from '../../__tests__/helpers/internal-peer';
 
 // There is no default Authority Server: these routes are tested against a set one (the SUVEREN_AS_URL tier), as on an
 // installed gateway. auth.ts refuses every route with `as_not_configured` without one (as-not-configured.test.ts).
@@ -47,7 +48,7 @@ const closed = () => Object.assign(new TypeError('fetch failed'), { cause: Objec
 function stub(serverUrl: string, failures: number) {
   let configureCalls = 0;
   const seen: string[] = [];
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+  vi.stubGlobal('fetch', asMcpPeer(vi.fn(async (url: string, init?: RequestInit) => {
     if (url.startsWith(serverUrl)) return realFetch(url, init);
     if (url.includes('/api/auth/session')) {
       return { ok: true, status: 200, headers: { getSetCookie: () => ['hap-session=abc; Path=/; HttpOnly'] }, json: async () => ({ user: { id: 'u1' }, sessionExpiresAt: 1_800_000_000 }) } as unknown as Response;
@@ -58,7 +59,7 @@ function stub(serverUrl: string, failures: number) {
       if (configureCalls <= failures) throw closed();
     }
     return { ok: true, status: 200, json: async () => ({}) } as unknown as Response;
-  }));
+  })));
   setInternalSecret('test-secret');
   return { calls: () => configureCalls, seen };
 }

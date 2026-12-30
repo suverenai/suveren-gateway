@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SPClient } from '../src/lib/sp-client';
 import { writePairing } from '../src/lib/as-pairing';
+import { asCpPeer } from './helpers/internal-peer';
 
 function jsonResponse(status: number, body: unknown): Response {
   return { ok: status >= 200 && status < 300, status, json: async () => body } as unknown as Response;
@@ -39,7 +40,7 @@ beforeEach(() => {
     }
     throw new Error(`unexpected global fetch to ${url} — the AS call should go through undici, not here`);
   });
-  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('fetch', asCpPeer(fetchMock));
   process.env.SUVEREN_INTERNAL_SECRET = 'test-secret';
 });
 
@@ -108,10 +109,12 @@ describe('SPClient — TLS mismatch notify flag resets on a fresh session', () =
     // Episode 1, call 1: mismatch, notified once.
     await expect(client.getPublicKey()).rejects.toThrow();
     expect(client.getLockReason()).toBe('as-tls-mismatch');
-    expect(notifyCalls).toHaveLength(1);
+    // The notice is sent in the background (cp-notify.ts: the peer is proven first, then the signed event).
+    await vi.waitFor(() => expect(notifyCalls).toHaveLength(1));
 
     // Episode 1, call 2 (same session, no re-sign-in): single-flight — NOT notified again.
     await expect(client.getPublicKey()).rejects.toThrow();
+    await new Promise(r => setTimeout(r, 200)); // time for a notice that must not come
     expect(notifyCalls).toHaveLength(1);
 
     // Re-sign-in — a fresh session must re-arm the notify flag.
@@ -121,6 +124,6 @@ describe('SPClient — TLS mismatch notify flag resets on a fresh session', () =
     // Episode 2: the relay is still there (same mismatching cert) — notified AGAIN.
     await expect(client.getPublicKey()).rejects.toThrow();
     expect(client.getLockReason()).toBe('as-tls-mismatch');
-    expect(notifyCalls, 'tlsMismatchNotified was not reset on re-sign-in — the second episode never told the control plane').toHaveLength(2);
+    await vi.waitFor(() => expect(notifyCalls, 'tlsMismatchNotified was not reset on re-sign-in — the second episode never told the control plane').toHaveLength(2));
   });
 });

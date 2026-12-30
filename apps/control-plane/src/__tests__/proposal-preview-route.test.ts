@@ -19,6 +19,7 @@ import { computeProposalContentHash } from '../lib/content-crypto';
 import { ShownSnapshotStore } from '../lib/shown-snapshot';
 import type { Vault } from '../lib/vault';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { asMcpPeer } from './helpers/internal-peer';
 
 const SP_URL = 'https://as.example.test';
 
@@ -77,7 +78,7 @@ describe('GET /proposal-status/:id/added-line', () => {
 
   it('asks the MCP server for the line of the proposal\'s tool and arguments (a v0.7 proposal has no sealed context)', async () => {
     let asked: Record<string, unknown> | undefined;
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    vi.stubGlobal('fetch', asMcpPeer(vi.fn(async (url: string, init?: RequestInit) => {
       if (url.includes('/api/proposals/')) {
         return new Response(JSON.stringify({ proposal: { tool: 'zeta__note_send', authorizationId: 'auth-1', toolArgs: { memo: 'Hello' } } }), { status: 200 });
       }
@@ -86,7 +87,7 @@ describe('GET /proposal-status/:id/added-line', () => {
         return new Response(JSON.stringify({ addedLine: { field: 'memo', text: '-- Sent by an AI agent via Suveren. Ticket: https://as.example.test/t/(number after approval)' } }), { status: 200 });
       }
       throw new Error(`unexpected fetch: ${url}`);
-    }));
+    })));
     const dir = mkdtempSync(join(tmpdir(), 'preview-route-'));
     try {
       await withServer(dir, 'cookie', async (base) => {
@@ -101,10 +102,10 @@ describe('GET /proposal-status/:id/added-line', () => {
   });
 
   it('answers null when the tool has no line', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    vi.stubGlobal('fetch', asMcpPeer(vi.fn(async (url: string) => {
       if (url.includes('/api/proposals/')) return new Response(JSON.stringify({ proposal: { tool: 'zeta__note_drop', toolArgs: {} } }), { status: 200 });
       return new Response(JSON.stringify({ addedLine: null }), { status: 200 });
-    }));
+    })));
     const dir = mkdtempSync(join(tmpdir(), 'preview-route-'));
     try {
       await withServer(dir, 'cookie', async (base) => {
@@ -121,7 +122,7 @@ describe('GET /proposal-status/:id/preview', () => {
 
   it('401s with no Authority Server session — never reaches the network', async () => {
     const fetchSpy = vi.fn();
-    vi.stubGlobal('fetch', fetchSpy);
+    vi.stubGlobal('fetch', asMcpPeer(fetchSpy));
     const dir = mkdtempSync(join(tmpdir(), 'preview-route-'));
     try {
       await withServer(dir, null, async (base) => {
@@ -135,10 +136,10 @@ describe('GET /proposal-status/:id/preview', () => {
   });
 
   it('propagates a proposal-fetch failure as a non-200 (contract: "always 200 unless auth/proposal fetch fails")', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    vi.stubGlobal('fetch', asMcpPeer(vi.fn(async (url: string) => {
       expect(url).toContain('/api/proposals/prop-404');
       return new Response(JSON.stringify({ error: 'Proposal not found' }), { status: 404 });
-    }));
+    })));
     const dir = mkdtempSync(join(tmpdir(), 'preview-route-'));
     try {
       await withServer(dir, 'cookie', async (base) => {
@@ -151,7 +152,7 @@ describe('GET /proposal-status/:id/preview', () => {
   });
 
   it('relays the MCP server\'s "none" verbatim', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    vi.stubGlobal('fetch', asMcpPeer(vi.fn(async (url: string) => {
       if (url.includes('/api/proposals/')) {
         return new Response(JSON.stringify({ proposal: { tool: 'erp__create_quote', toolArgs: { value: 100 } } }), { status: 200 });
       }
@@ -159,7 +160,7 @@ describe('GET /proposal-status/:id/preview', () => {
         return new Response(JSON.stringify({ status: 'none' }), { status: 200 });
       }
       throw new Error(`unexpected fetch: ${url}`);
-    }));
+    })));
     const dir = mkdtempSync(join(tmpdir(), 'preview-route-'));
     try {
       await withServer(dir, 'cookie', async (base) => {
@@ -179,7 +180,7 @@ describe('GET /proposal-status/:id/preview', () => {
       tool: 'get_quote',
       body: { structured: { id: 'Q1', revision: 1 } },
     };
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    vi.stubGlobal('fetch', asMcpPeer(vi.fn(async (url: string) => {
       if (url.includes('/api/proposals/')) {
         return new Response(
           JSON.stringify({ proposal: { tool: 'erp__send_quote', toolArgs: { id: 'Q1', revision: 1, value: 100 } } }),
@@ -190,7 +191,7 @@ describe('GET /proposal-status/:id/preview', () => {
         return new Response(JSON.stringify(okBody), { status: 200 });
       }
       throw new Error(`unexpected fetch: ${url}`);
-    }));
+    })));
     const dir = mkdtempSync(join(tmpdir(), 'preview-route-'));
     const before = Date.now();
     try {
@@ -220,7 +221,7 @@ describe('GET /proposal-status/:id/preview', () => {
       hash: computeProposalContentHash(toolArgs),
     };
 
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    vi.stubGlobal('fetch', asMcpPeer(vi.fn(async (url: string, init?: RequestInit) => {
       if (url.includes('/api/proposals/')) {
         return new Response(JSON.stringify({ proposal: { tool: 'erp__send_quote', content } }), { status: 200 });
       }
@@ -231,7 +232,7 @@ describe('GET /proposal-status/:id/preview', () => {
         return new Response(JSON.stringify({ status: 'ok', integration: 'erp', tool: 'get_quote', body: { structured: { id: 'Q1', revision: 1 } } }), { status: 200 });
       }
       throw new Error(`unexpected fetch: ${url}`);
-    }));
+    })));
     try {
       await withServer(dir, 'cookie', async (base) => {
         const res = await realFetch(`${base}/prop-1/preview`);
@@ -254,12 +255,12 @@ describe('GET /proposal-status/:id/preview', () => {
       keys: { alice: { ct: 'YQ==', enc: 'YQ==' } }, // no wrap for "mallory"
       hash: 'sha256:0000000000000000000000000000000000000000000000000000000000000000',
     };
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    vi.stubGlobal('fetch', asMcpPeer(vi.fn(async (url: string) => {
       if (url.includes('/api/proposals/')) {
         return new Response(JSON.stringify({ proposal: { tool: 'erp__send_quote', content } }), { status: 200 });
       }
       throw new Error(`unexpected fetch: ${url}`);
-    }));
+    })));
     try {
       await withServer(dir, 'cookie', async (base) => {
         const res = await realFetch(`${base}/prop-1/preview`);
@@ -525,13 +526,13 @@ describe('GET /proposal-status/:id/attachment-preview/:sha256', () => {
 
   it('404s on a sha256 not sealed on this proposal at all — never calls the MCP server', async () => {
     const mcpFetch = vi.fn();
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    vi.stubGlobal('fetch', asMcpPeer(vi.fn(async (url: string, init?: RequestInit) => {
       if (url.includes('/api/proposals/')) {
         return new Response(JSON.stringify({ proposal: { tool: 'gmail__send_message', toolArgs: toolArgsWithAttachment } }), { status: 200 });
       }
       if (url.includes('/internal/document-preview')) { mcpFetch(url, init); return new Response('{}', { status: 200 }); }
       throw new Error(`unexpected fetch: ${url}`);
-    }));
+    })));
     const dir = mkdtempSync(join(tmpdir(), 'attachment-preview-route-'));
     try {
       await withServer(dir, 'cookie', async (base) => {
@@ -545,17 +546,17 @@ describe('GET /proposal-status/:id/attachment-preview/:sha256', () => {
   });
 
   it('resolves the connector/kind/id from the sealed meta and relays the MCP server\'s "ok" result', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    vi.stubGlobal('fetch', asMcpPeer(vi.fn(async (url: string, init?: RequestInit) => {
       if (url.includes('/api/proposals/')) {
         return new Response(JSON.stringify({ proposal: { tool: 'gmail__send_message', toolArgs: toolArgsWithAttachment } }), { status: 200 });
       }
       if (url.includes('/internal/document-preview')) {
         const body = JSON.parse(String(init?.body)) as { connector: string; kind: string; id: string; sha256: string };
-        expect(body).toEqual({ connector: 'erp', kind: 'invoice-pdf', id: 'inv-1', sha256: SEALED_SHA });
+        expect(body).toMatchObject({ connector: 'erp', kind: 'invoice-pdf', id: 'inv-1', sha256: SEALED_SHA });
         return new Response(JSON.stringify({ status: 'ok', filename: 'Rechnung-2026-0003.pdf', contentType: 'application/pdf', contentBase64: 'AA==', sha256: SEALED_SHA, bytes: 100 }), { status: 200 });
       }
       throw new Error(`unexpected fetch: ${url}`);
-    }));
+    })));
     const dir = mkdtempSync(join(tmpdir(), 'attachment-preview-route-'));
     try {
       await withServer(dir, 'cookie', async (base) => {
@@ -569,7 +570,7 @@ describe('GET /proposal-status/:id/attachment-preview/:sha256', () => {
   });
 
   it('relays a "changed" result from the MCP server verbatim — never serves bytes under a stale fingerprint', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    vi.stubGlobal('fetch', asMcpPeer(vi.fn(async (url: string) => {
       if (url.includes('/api/proposals/')) {
         return new Response(JSON.stringify({ proposal: { tool: 'gmail__send_message', toolArgs: toolArgsWithAttachment } }), { status: 200 });
       }
@@ -577,7 +578,7 @@ describe('GET /proposal-status/:id/attachment-preview/:sha256', () => {
         return new Response(JSON.stringify({ status: 'changed', message: 'changed since it was sealed' }), { status: 200 });
       }
       throw new Error(`unexpected fetch: ${url}`);
-    }));
+    })));
     const dir = mkdtempSync(join(tmpdir(), 'attachment-preview-route-'));
     try {
       await withServer(dir, 'cookie', async (base) => {
@@ -586,6 +587,47 @@ describe('GET /proposal-status/:id/attachment-preview/:sha256', () => {
         const data = await res.json() as { status: string };
         expect(data.status).toBe('changed');
       });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// R3-1 (re-check 2026-12-29): the MCP server decides from its own submission record whether a card's read may run on this computer
+// (a request it did not file is a colleague's, or the same person's from another computer). This route must hand it the proposal id
+// on every read and relay its not_this_computer answer; it never decides from the Authority Server's unsigned createdBy.
+describe('the card\'s reads carry the proposal id to the MCP server (R3-1)', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const sealedSha = 'c'.repeat(64);
+  const args = {
+    quote_id: 'A-2026-002',
+    _attachmentsSealed: { attachments: [{ connector: 'erp', kind: 'invoice-pdf', id: 'inv-1', filename: 'R.pdf', contentType: 'application/pdf', sha256: sealedSha, bytes: 1 }], inserts: [] },
+  };
+
+  it('preview, request context and attachment each send the proposal id, tool and arguments, and relay not_this_computer', async () => {
+    const asked: Record<string, Record<string, unknown>> = {};
+    vi.stubGlobal('fetch', asMcpPeer(vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/proposals/')) {
+        // createdBy names THIS session: it must not make the reads run (it is the server's unsigned word)
+        return new Response(JSON.stringify({ proposal: { tool: 'erp__create_invoice', toolArgs: args, createdBy: 'u-ben' } }), { status: 200 });
+      }
+      const route = url.slice(url.indexOf('/internal/'));
+      asked[route] = JSON.parse(String(init?.body));
+      if (route === '/internal/request-context') return new Response(JSON.stringify({ request: { status: 'not_this_computer' }, history: { status: 'not_this_computer' } }), { status: 200 });
+      if (route === '/internal/document-preview') return new Response(JSON.stringify({ status: 'unavailable', reason: 'not_this_computer', message: 'Not available on this computer.' }), { status: 200 });
+      return new Response(JSON.stringify({ status: 'unavailable', reason: 'not_this_computer' }), { status: 200 });
+    })));
+    const dir = mkdtempSync(join(tmpdir(), 'preview-route-colleague-'));
+    try {
+      await withServer(dir, 'cookie', async (base) => {
+        expect(await (await realFetch(`${base}/prop-1/preview`)).json()).toEqual({ status: 'unavailable', reason: 'not_this_computer' });
+        expect(await (await realFetch(`${base}/prop-1/request-context`)).json()).toEqual({ request: { status: 'not_this_computer' }, history: { status: 'not_this_computer' } });
+        expect(await (await realFetch(`${base}/prop-1/attachment-preview/${sealedSha}`)).json()).toMatchObject({ status: 'unavailable', reason: 'not_this_computer' });
+      }, fakeVault('cookie', { id: 'u-ben', did: 'did:key:zBen' }));
+      expect(asked['/internal/preview']).toMatchObject({ proposalId: 'prop-1', tool: 'erp__create_invoice', toolArgs: args });
+      expect(asked['/internal/request-context']).toMatchObject({ proposalId: 'prop-1', tool: 'erp__create_invoice', toolArgs: args });
+      expect(asked['/internal/document-preview']).toMatchObject({ connector: 'erp', kind: 'invoice-pdf', id: 'inv-1', sha256: sealedSha, proposalId: 'prop-1', tool: 'erp__create_invoice', toolArgs: args });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -15,10 +15,10 @@ describe('the card\'s fixed sentences', () => {
   it('states how often the limit was reached and that today\'s count stays', () => {
     expect(gatewayFacts(facts, empty)).toEqual(['The limit of 5 was reached on 3 days of the last 7.', 'Today\'s count stays: 5 already used.']);
   });
-  it('a version move says the count restarts, never that it stays', () => {
+  it('a version move keeps today\'s count (the AS counts every version of an area together since 0.6.2), never says it restarts', () => {
     const lines = gatewayFacts(facts, { ...empty, versionMove: { from: 'a@1', to: 'a@2' } });
-    expect(lines).toContainEqual(expect.stringMatching(/restarts/));
-    expect(lines.some((l) => /stays/.test(l))).toBe(false);
+    expect(lines).toContain('Today\'s count stays: 5 already used.');
+    expect(lines.some((l) => /restarts/.test(l))).toBe(false);
   });
   it('warns about waiting requests, in the singular too, and only when there are any', () => {
     expect(waitingWarning(2)).toBe('2 waiting requests under the old mandate will be closed.');
