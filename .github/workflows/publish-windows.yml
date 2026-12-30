@@ -634,7 +634,7 @@ jobs:
           $data = Join-Path $env:USERPROFILE '.suveren'
           $handoff = Join-Path $data 'handoff'
           $pages = @(Get-ChildItem -Path $handoff -Filter '*.html' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt (Get-Date).AddMinutes(-5) })
-          if ($pages.Count -eq 0) { throw "open-ui wrote no hand-off page in $handoff: the Start-menu page would come without an opener" }
+          if ($pages.Count -eq 0) { throw "open-ui wrote no hand-off page in ${handoff}: the Start-menu page would come without an opener" }
           $re = [regex]('location\.replace\("http://localhost:' + $env:SUVEREN_CP_PORT + '/#open=([A-Za-z0-9_-]{16,64})"\)')
           $sha = [System.Security.Cryptography.SHA256]::Create()
           $firstStart = Join-Path $data 'first-start-openers'
