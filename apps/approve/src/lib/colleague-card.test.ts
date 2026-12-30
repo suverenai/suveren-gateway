@@ -97,8 +97,11 @@ describe('refusals: the owner\'s device chain', () => {
 });
 
 describe('refusals: the owner\'s grant of this mandate (against the owner\'s chain, not this person\'s)', () => {
-  it('a colleague\'s mandate with no grant is not offered', async () => {
-    expect(await reason(await world({ noGrant: true }))).toBe('mandate_not_granted');
+  it('a colleague\'s mandate with no grant is not offered, and the sentence names the colleague, not this person (recheck R5 F5)', async () => {
+    expect(await reason(await world({ noGrant: true }))).toBe('colleague_mandate_not_granted');
+    const { blockedText } = await import('../texts');
+    expect(blockedText('colleague_mandate_not_granted')).not.toMatch(/\bYou did not confirm\b/);
+    expect(blockedText('colleague_mandate_not_granted')).not.toBe(blockedText('reads_failed'));
   });
 
   it('a grant signed by another person (not the owner) does not count', async () => {
@@ -106,7 +109,7 @@ describe('refusals: the owner\'s grant of this mandate (against the owner\'s cha
     // the stranger's grant of the same mandate: this person's own device signs it, which is not the owner's chain
     const { signGrant } = await import('./card-world');
     w.as.grants.set(w.payload.mandate_id, [await signGrant(w.rt, w.payload as never, { chainDids: [w.me.did], groupId: TEAM_ID })]);
-    expect(await reason(w)).toBe('mandate_not_granted');
+    expect(await reason(w)).toBe('colleague_mandate_not_granted');
   });
 
   it('a revoke by the owner ends it', async () => {
