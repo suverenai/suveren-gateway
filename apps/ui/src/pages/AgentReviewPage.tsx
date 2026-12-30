@@ -605,7 +605,7 @@ export function AgentReviewPage() {
     <>
       <StepIndicator currentStep={4} onStepClick={s => {
         if (s <= 3 && !giveLocked) navigate(`/mandates/new/intent?step=${s}`);
-      }} />
+      }} disabled={giveLocked} />
 
       {/* DEC-98: the whole review card appears once the profile and its team rules are in. */}
       <LoadGate parts={['give']}>
@@ -618,7 +618,7 @@ export function AgentReviewPage() {
         {chain && giveSummary && <p className="sum-line" data-testid="mandate-summary">{giveSummary}</p>}
         {/* From the press until the give finishes, nothing that is signed can change (owner decision 2026-12-30): every field, choice and
             "edit in step" link below is off. A cancel or a refusal unlocks it with the form as it was. */}
-        <fieldset disabled={giveLocked} aria-busy={giveLocked} data-testid="give-form" data-locked={giveLocked ? 'true' : 'false'} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, opacity: giveLocked ? 0.6 : 1, transition: 'opacity 120ms' }}>
+        <fieldset disabled={giveLocked} aria-busy={giveLocked} data-testid="give-form" data-locked={giveLocked ? 'true' : 'false'} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
 
         {/* Copy/Edit moved this mandate to a newer profile version — the AS
             refuses to sign a new one under the old version it was pinned to
@@ -949,7 +949,7 @@ export function AgentReviewPage() {
           </div>
         ) : (
         <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <button className="btn btn-ghost" onClick={() => navigate('/mandates/new/intent')}>Back</button>
+            <button className="btn btn-ghost" disabled={submitting} onClick={() => navigate('/mandates/new/intent')}>Back</button>
             <button
               className="btn btn-primary btn-lg"
               style={{ flex: 1 }}

@@ -79,16 +79,17 @@ export function DurationField({ seconds, max, customText, customUnit, cutFrom, n
           {/* The unit as two buttons, never a <select>: a focused select changes with the arrow keys (Windows, Linux) and with the
               letters h and d (everywhere), so "365 days" could become "365 hours" by a key press (owner decision 2026-12-30). Each
               button is reached with Tab and pressed with Enter or Space; no key steps between them. */}
-          <div role="group" aria-label="Custom duration unit" data-testid="duration-unit" style={{ display: 'inline-flex', border: '1px solid var(--border)', borderRadius: '0.375rem', overflow: 'hidden' }}>
+          <div role="group" aria-label="Custom duration unit" data-testid="duration-unit" style={{ display: 'inline-flex', border: '1px solid var(--border)', borderRadius: '0.375rem' }}>
             {(['hours', 'days'] as const).map((unit, i) => (
               <button
                 key={unit}
                 type="button"
                 aria-pressed={customUnit === unit}
                 data-testid={`duration-unit-${unit}`}
+                className="duration-unit-btn"
                 onClick={() => { if (unit !== customUnit) onCustom(customText, unit, customSeconds(customText, unit)); }}
                 style={{
-                  padding: '0.45rem 0.7rem', fontSize: '0.85rem', fontFamily: 'inherit', cursor: 'pointer', border: 0,
+                  padding: '0.45rem 0.7rem', borderRadius: i === 0 ? '0.375rem 0 0 0.375rem' : '0 0.375rem 0.375rem 0', fontSize: '0.85rem', fontFamily: 'inherit', cursor: 'pointer', border: 0,
                   borderLeft: i > 0 ? '1px solid var(--border)' : 0,
                   background: customUnit === unit ? 'var(--accent-subtle)' : 'var(--bg-elevated)',
                   color: 'var(--text-primary)', fontWeight: customUnit === unit ? 600 : 400,
