@@ -66,7 +66,9 @@ export type CardReason =
   | 'session_ended' | 'reads_failed' | 'proposal_invalid'
   // a colleague's request (team approval, slice S3)
   | 'owner_chain_unavailable' | 'owner_chain_invalid' | 'owner_chain_changed'
-  | 'team_unavailable' | 'team_list_invalid' | 'team_list_changed' | 'team_anchor_missing' | 'you_not_in_team' | 'owner_not_in_team';
+  | 'team_unavailable' | 'team_list_invalid' | 'team_list_changed' | 'team_anchor_missing' | 'you_not_in_team' | 'owner_not_in_team'
+  // a colleague's mandate whose owner's grant does not verify: the sentence names the owner's devices, not this person's
+  | 'colleague_mandate_not_granted';
 
 /** Which of the Authority Server's routes carries this decision. */
 export type DecisionRoute =
@@ -100,7 +102,7 @@ export interface ReadyCard {
  * the mandate is theirs, whether the rules are the ones it was made under). Harmless states (already decided, session ended, a server that
  * could not be reached) keep the arguments. While the checks run nothing is drawn either (RequestCard).
  */
-const HIDE = new Set<CardReason>(['not_an_approver', 'mandate_signature', 'mandate_invalid', 'mandate_not_granted', 'profile_mismatch', 'owner_not_in_team', 'you_not_in_team']);
+const HIDE = new Set<CardReason>(['not_an_approver', 'mandate_signature', 'mandate_invalid', 'mandate_not_granted', 'colleague_mandate_not_granted', 'profile_mismatch', 'owner_not_in_team', 'you_not_in_team']);
 export function hidesArguments(reason: CardReason): boolean {
   return HIDE.has(reason) || reason.startsWith('owner_chain_') || reason.startsWith('team_');
 }
@@ -257,9 +259,10 @@ export async function checkCard(d: CheckDeps, proposal: Proposal): Promise<CardC
   try {
     granted = await checkGrantPinned(d.accounts, { payload: full, authorizationId: proposal.authorizationId, chain: ownerChain, rows });
   } catch {
-    return no('mandate_not_granted');
+    return no(mine ? 'mandate_not_granted' : 'colleague_mandate_not_granted');
   }
-  if (!granted.ok) return no(granted.code === 'mandate_revoked' ? 'mandate_ended' : 'mandate_not_granted');
+  // Whose grant is missing decides the sentence (recheck R5 F5): this person's own, or the colleague's who made the request.
+  if (!granted.ok) return no(granted.code === 'mandate_revoked' ? 'mandate_ended' : mine ? 'mandate_not_granted' : 'colleague_mandate_not_granted');
 
   // 6b. a colleague's mandate: both of us are on the team's verified member list (the team is the one the owner's signed grant names)
   let colleague: { name: string; firstCheck: boolean } | undefined;
