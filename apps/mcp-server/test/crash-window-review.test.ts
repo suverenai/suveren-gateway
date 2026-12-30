@@ -68,6 +68,8 @@ class ReviewAs {
   ticketRequests = 0;
   failNext = 0;
   failBody: unknown = {};
+  /** The next proposal read answers 403 too (a proxy in front of both). */
+  failReadOnce = false;
   /** Device keys on (AS v0.6.2 `executeProposalAtomic` → `deleteEndedContent`): the proposal's content is deleted in the
    *  same step that issues the ticket. Only the content hash stays, so a replay still matches. */
   deleteContentOnTicket = false;
@@ -90,6 +92,7 @@ class ReviewAs {
     const json = (status: number, body: unknown): void => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
     let m: RegExpExecArray | null;
     if (req.method === 'GET' && (m = /^\/api\/proposals\/([^/]+)$/.exec(url.pathname))) {
+      if (this.failReadOnce) { this.failReadOnce = false; return json(403, {}); }
       const p = this.proposals.get(decodeURIComponent(m[1]));
       return p ? json(200, { proposal: p }) : json(404, { error: 'Proposal not found' });
     }
@@ -204,21 +207,20 @@ describe('review repro', () => {
     expect(as.original.size).toBe(1);
   }, 60_000);
 
-  it('the Authority Server\'s own 500 (a code, INTERNAL_ERROR) and a proxy\'s bare 403 leave the proposal committed: nothing closed, the retry runs it once', async () => {
-    for (const [status, body] of [[500, { errors: [{ code: 'INTERNAL_ERROR', message: 'Internal error' }] }], [403, {}]] as const) {
-      as.proposals.set(PROPOSAL.id, { ...PROPOSAL });
-      as.original.clear();
-      const d = mkdtempSync(join(tmpdir(), 'hap-rev-'));
-      const gw = restartedGateway(as, d);
-      as.failNext = status; as.failBody = body;
+  for (const [label, status, body, readBlocked] of [
+    ['the Authority Server\'s own 500 (with a code, INTERNAL_ERROR)', 500, { errors: [{ code: 'INTERNAL_ERROR', message: 'Internal error' }] }, false],
+    ['a proxy\'s bare 403', 403, {}, false],
+    ['a proxy\'s bare 403 that blocks the proposal read too', 403, {}, true],
+  ] as const) {
+    it(`${label} leaves the proposal committed: nothing closed, the retry runs it once`, async () => {
+      const gw = restartedGateway(as, dir);
+      as.failNext = status; as.failBody = body; as.failReadOnce = readBlocked;
       await executeCommitted(as.proposals.get(PROPOSAL.id)!, gw.state, gw.im);
       expect(gw.state.executionJournal.findByProposal(PROPOSAL.id)?.state).toBe('requested');
       await executeCommitted(as.proposals.get(PROPOSAL.id)!, gw.state, gw.im);
-      expect(gw.callTool, `${status}`).toHaveBeenCalledTimes(1);
-      as.failBody = {};
-      rmSync(d, { recursive: true, force: true });
-    }
-  }, 60_000);
+      expect(gw.callTool).toHaveBeenCalledTimes(1);
+    }, 60_000);
+  }
 
   it('the sweep spends no try while the store has no key; once the key arrives it runs once', async () => {
     const crash = await runAndCrash(as, dir); expect(crash.killed).toBe(true);
