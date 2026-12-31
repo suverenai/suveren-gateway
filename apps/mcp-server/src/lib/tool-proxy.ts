@@ -2284,11 +2284,18 @@ function createGatedToolHandlerInner(
               mandateId: auth.mandateId,
             });
             integrationManager.builtinProposed?.(tool, enrichedArgs, proposal.id);
+            // Who decides, in words the AI can pass on: never a domain (an account id). A `review` mandate above the team's cap
+            // also needs the colleagues the Authority Server named (protocol 0.8, Group roles, rule 7): the owner AND them.
+            const deciders = auth.deferredCommitmentDomains.length > 1 ? `the approval of ${auth.deferredCommitmentDomains.length} people` : 'the person\'s approval';
+            const colleaguesToo = (proposal.pendingApprovers?.length ?? 0) > 0 ? (() => {
+              const n = signedMandateFacts(auth.attestations, auth.mandateId)?.aboveCapApprovals ?? 1;
+              return ` It is above the team's limit, so ${n === 1 ? 'a colleague' : `${n} colleagues`} must approve it too.`;
+            })() : '';
             return {
               content: [{
                 type: 'text',
-                text: `Awaiting commitment from domain${auth.deferredCommitmentDomains.length > 1 ? 's' : ''} ` +
-                  `"${auth.deferredCommitmentDomains.join('", "')}" for tool ${tool.originalName}.\n` +
+                // DRAFT text (owner to approve): "from domain <account id>" replaced by the area and who decides.
+                text: `Awaiting commitment: ${tool.originalName} (${areaName(auth.profileId)}) waits for ${deciders}.${colleaguesToo}\n` +
                   `Proposal ID: ${proposal.id}. Check status with check-pending-commitments(proposal_id: "${proposal.id}").` +
                   (await unreadableForNote(unreadableFor ?? [], state)) +
                   unreadableReadersNote(unreadableReaders) +

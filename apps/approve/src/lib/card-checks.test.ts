@@ -232,6 +232,10 @@ describe('which route decides a request, and how the card is laid out', () => {
     expect(routeFor(p({ pendingDomains: ['u1', 'owner'] }), 'u1')).toEqual({ kind: 'domain', domain: 'u1' });
     expect(routeFor(p({ pendingDomains: [] }), 'u1')).toBeNull();
   });
+  it('an owner on the team\'s approver list decides her own review proposal above the cap as its owner, until she did', () => {
+    expect(routeFor(p({ pendingApprovers: ['anna', 'ben'], pendingDomains: ['anna'], committedBy: {} }), 'anna')).toEqual({ kind: 'domain', domain: 'anna' });
+    expect(routeFor(p({ pendingApprovers: ['anna', 'ben'], pendingDomains: ['anna'], committedBy: {} }), 'ben')).toEqual({ kind: 'approver' });
+  });
 
   it('display hints become labels, order and money of top-level arguments only; nothing is hidden', () => {
     const d = toolDisplayOf({ labels: { 'a.b': 'x', subject: 'Subject' }, order: ['subject', 'lines[].qty'], hidden: ['body'], percent: ['p'] }, MAPPING, { subject: 's', body: 'b' });
