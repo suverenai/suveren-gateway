@@ -24,8 +24,8 @@ on:
       - 'content/**'
       - 'Dockerfile'
       - '.github/workflows/bundle-smoke.yml'
-  # The merge queue: every check runs on the queued merge commit (main + the pull requests ahead of it) before it lands.
-  # No path filter here: a queued commit always runs the whole workflow.
+  # The merge queue: this workflow also runs on the queued merge commit (main + the pull requests ahead of it). Only the
+  # ruleset's required checks hold the merge back. No path filter here: a queued commit runs the whole workflow.
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
@@ -36,6 +36,9 @@ on:
 concurrency:
   group: bundle-smoke-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   # Deliberately a SEPARATE job from `smoke`. The smoke job sets a fixed

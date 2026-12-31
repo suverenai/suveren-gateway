@@ -36,6 +36,10 @@ concurrency:
   group: publish-windows-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Read-only by default; the release job (tags only) asks for its own write permissions.
+permissions:
+  contents: read
+
 jobs:
   # ─── Build the offline payload: bundled Node + gateway bundle + every
   #     manifest-pinned connector, installed with THAT Node build. ──────────
