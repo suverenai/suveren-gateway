@@ -459,6 +459,11 @@ jobs:
       # Points at nothing — proves no step below ever needs the registry.
       npm_config_registry: 'http://127.0.0.1:9'
     steps:
+      - name: This account's login task name (Suveren-<SID>; one task per person)
+        shell: pwsh
+        run: |
+          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          Add-Content -Path $env:GITHUB_ENV -Value "SUVEREN_TASK=Suveren-$sid"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -492,6 +497,9 @@ jobs:
             throw "msiexec /i exited $($p.ExitCode)"
           }
           Write-Host "installed, exit code $($p.ExitCode)"
+          # The two actions that set the gateway up must never be "translated to success" (that hid failures from the person).
+          if (Select-String -Path $log -Pattern '(RegisterGatewayTask|StartGatewayAfterInstall) returned actual error code \d+ but will be translated' -Quiet) { throw "a gateway setup action returned an error in a successful install" }
+          if (-not (Select-String -Path $log -Pattern 'Action start .*: RegisterGatewayTask' -Quiet)) { throw "RegisterGatewayTask did not run" }
 
       - name: Installed files present
         shell: pwsh
@@ -553,7 +561,7 @@ jobs:
           # Clean up before the rest of this job's scenarios run — they
           # assume the default ports and the scheduled task's run state are
           # free/fresh.
-          schtasks /End /TN Suveren 2>$null | Out-Null
+          schtasks /End /TN $env:SUVEREN_TASK 2>$null | Out-Null
           Start-Sleep -Seconds 1
           Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
             Where-Object { $_.CommandLine -like '*gateway\server.js*' } |
@@ -652,7 +660,7 @@ jobs:
           Write-Host "confirmed: open-ui handed the browser a hand-off page with a first-start opener ($ok of $($pages.Count) fresh page(s)); no command line carries an opener."
           & bundle\windows\ci-assert-no-console-window.ps1   # while the gateway is still running
           # Clean up before the rest of this job's scenarios run.
-          schtasks /End /TN Suveren 2>$null | Out-Null
+          schtasks /End /TN $env:SUVEREN_TASK 2>$null | Out-Null
           Start-Sleep -Seconds 1
           Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
             Where-Object { $_.CommandLine -like '*gateway\server.js*' } |
@@ -774,7 +782,7 @@ jobs:
         run: |
           & "$env:LOCALAPPDATA\Programs\Suveren\suveren-gateway.cmd" service install
           if ($LASTEXITCODE -ne 0) { throw "service install exited $LASTEXITCODE" }
-          $t = Get-ScheduledTask -TaskName 'Suveren' -ErrorAction Stop
+          $t = Get-ScheduledTask -TaskName $env:SUVEREN_TASK -ErrorAction Stop
           Write-Host "scheduled task present: $($t.TaskName), state $($t.State)"
 
           # The task must run the LAUNCHER (`run`), not node.exe + server.js
@@ -796,7 +804,7 @@ jobs:
           # on the default ports and default data dir, since nothing here
           # overrides them for the task. The interactive gateway from the
           # earlier step is on 15400/15430, so there's no port clash.
-          schtasks /Run /TN Suveren
+          schtasks /Run /TN $env:SUVEREN_TASK
           if ($LASTEXITCODE -ne 0) { throw "schtasks /Run exited $LASTEXITCODE" }
 
           # Control plane — for installMethod. The MCP server's own /health
@@ -856,8 +864,8 @@ jobs:
         run: |
           & "$env:LOCALAPPDATA\Programs\Suveren\suveren-gateway.cmd" service uninstall
           if ($LASTEXITCODE -ne 0) { throw "service uninstall exited $LASTEXITCODE" }
-          $t = Get-ScheduledTask -TaskName 'Suveren' -ErrorAction SilentlyContinue
-          if ($t) { throw "scheduled task 'Suveren' still present after service uninstall" }
+          $t = Get-ScheduledTask -TaskName $env:SUVEREN_TASK -ErrorAction SilentlyContinue
+          if ($t) { throw "scheduled task '$env:SUVEREN_TASK' still present after service uninstall" }
           Write-Host "scheduled task removed"
 
       - name: service install again — so the final uninstall is tested WITHOUT a prior CLI service uninstall
@@ -870,7 +878,7 @@ jobs:
           # Product.wxs), not the CLI path already proved above.
           & "$env:LOCALAPPDATA\Programs\Suveren\suveren-gateway.cmd" service install
           if ($LASTEXITCODE -ne 0) { throw "service install exited $LASTEXITCODE" }
-          $t = Get-ScheduledTask -TaskName 'Suveren' -ErrorAction Stop
+          $t = Get-ScheduledTask -TaskName $env:SUVEREN_TASK -ErrorAction Stop
           Write-Host "scheduled task re-registered: $($t.TaskName), state $($t.State)"
 
       - name: Uninstall the msi — WITHOUT a prior service uninstall or stop; the MSI's own cleanup must do both
@@ -897,8 +905,8 @@ jobs:
 
           $root = "$env:LOCALAPPDATA\Programs\Suveren"
           if (Test-Path $root) { throw "install dir still present after uninstall: $root" }
-          $t = Get-ScheduledTask -TaskName 'Suveren' -ErrorAction SilentlyContinue
-          if ($t) { throw "scheduled task 'Suveren' still present after msi uninstall (no prior CLI service uninstall ran — the MSI's own cleanup custom action must remove it)" }
+          $t = Get-ScheduledTask -TaskName $env:SUVEREN_TASK -ErrorAction SilentlyContinue
+          if ($t) { throw "scheduled task '$env:SUVEREN_TASK' still present after msi uninstall (no prior CLI service uninstall ran — the MSI's own cleanup custom action must remove it)" }
 
           # No gateway process of ANY kind should survive — neither the
           # interactive one (left running on purpose, into this uninstall)
@@ -949,6 +957,11 @@ jobs:
       # the upgrade.
       npm_config_registry: 'http://127.0.0.1:9'
     steps:
+      - name: This account's login task name (Suveren-<SID>; one task per person)
+        shell: pwsh
+        run: |
+          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          Add-Content -Path $env:GITHUB_ENV -Value "SUVEREN_TASK=Suveren-$sid"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -1028,6 +1041,13 @@ jobs:
           & "$env:LOCALAPPDATA\Programs\Suveren\suveren-gateway.cmd" service install
           if ($LASTEXITCODE -ne 0) { throw "service install exited $LASTEXITCODE" }
 
+          # An update from a version with the one shared task name: turn this person's task into the old
+          # "Suveren" (same definition), so the upgrade below has to migrate it.
+          $xml = Export-ScheduledTask -TaskName $env:SUVEREN_TASK
+          Unregister-ScheduledTask -TaskName $env:SUVEREN_TASK -Confirm:$false
+          Register-ScheduledTask -TaskName 'Suveren' -Xml $xml | Out-Null
+          if (Get-ScheduledTask -TaskName $env:SUVEREN_TASK -ErrorAction SilentlyContinue) { throw "per-person task still there" }
+
           schtasks /Run /TN Suveren
           if ($LASTEXITCODE -ne 0) { throw "schtasks /Run exited $LASTEXITCODE" }
 
@@ -1058,6 +1078,10 @@ jobs:
             throw "msiexec /i (upgrade) exited $($proc.ExitCode)"
           }
           Write-Host "upgrade install completed, exit code $($proc.ExitCode)"
+          # The old shared task moved to this person's own name: exactly one Suveren task, and it is the per-person one.
+          $tasks = @(Get-ScheduledTask | Where-Object { $_.TaskName -like 'Suveren*' })
+          if ($tasks.Count -ne 1 -or $tasks[0].TaskName -ne $env:SUVEREN_TASK) { throw "after the upgrade the Suveren tasks are: $($tasks.TaskName -join ', '), expected only $env:SUVEREN_TASK" }
+          Write-Host "migration confirmed: only $env:SUVEREN_TASK remains"
 
       - name: a) Upload the upgrade install log on failure
         if: failure() && steps.upgrade.outputs.log != ''
@@ -1104,7 +1128,7 @@ jobs:
       - name: a) Assert the scheduled task survived the upgrade and still points at the launcher
         shell: pwsh
         run: |
-          $t = Get-ScheduledTask -TaskName 'Suveren' -ErrorAction Stop
+          $t = Get-ScheduledTask -TaskName $env:SUVEREN_TASK -ErrorAction Stop
           $action = $t.Actions[0]
           Write-Host "action: $($action.Execute) $($action.Arguments)"
           # Runs headless: conhost.exe --headless "<launcher>" run — <Hidden> alone does not hide a console window.
@@ -1147,8 +1171,8 @@ jobs:
 
           $root = "$env:LOCALAPPDATA\Programs\Suveren"
           if (Test-Path $root) { throw "install dir still present after uninstall: $root" }
-          $t = Get-ScheduledTask -TaskName 'Suveren' -ErrorAction SilentlyContinue
-          if ($t) { throw "scheduled task 'Suveren' still present after uninstall" }
+          $t = Get-ScheduledTask -TaskName $env:SUVEREN_TASK -ErrorAction SilentlyContinue
+          if ($t) { throw "scheduled task '$env:SUVEREN_TASK' still present after uninstall" }
           $leftover = Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
             Where-Object { $_.ExecutablePath -and $_.ExecutablePath.ToLower().StartsWith("$($root.ToLower())\") }
           if ($leftover) { throw "node.exe still running under the (now-deleted) install dir: $($leftover.ProcessId -join ', ')" }
@@ -1191,6 +1215,11 @@ jobs:
     env:
       npm_config_registry: 'http://127.0.0.1:9'
     steps:
+      - name: This account's login task name (Suveren-<SID>; one task per person)
+        shell: pwsh
+        run: |
+          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          Add-Content -Path $env:GITHUB_ENV -Value "SUVEREN_TASK=Suveren-$sid"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -1305,13 +1334,13 @@ jobs:
 
           # Next logon: end the task's run, run it again — the login task has no
           # environment, so only the registry can bring it back on 15600.
-          schtasks /End /TN Suveren | Out-Null
+          schtasks /End /TN $env:SUVEREN_TASK | Out-Null
           Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
             Where-Object { $_.CommandLine -like '*gateway\server.js*' } |
             ForEach-Object { taskkill /PID $_.ProcessId /T /F 2>$null }
           $global:LASTEXITCODE = 0
           Start-Sleep -Seconds 2
-          schtasks /Run /TN Suveren
+          schtasks /Run /TN $env:SUVEREN_TASK
           $h = Wait-Gateway
           Write-Host "login task brought it back on 15600/15630"
 
@@ -1395,6 +1424,82 @@ jobs:
             ForEach-Object { taskkill /PID $_.ProcessId /T /F 2>$null }
           $global:LASTEXITCODE = 0
 
+  # ─── The installer must not hide a failed setup, and must not install as System. ─────────────────
+  failure-and-system-test:
+    name: setup failure is reported, SYSTEM context is refused
+    needs: build-msi
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-msi-unsigned
+          path: msi
+
+      - name: Setup that cannot finish fails the install (msiexec exits non-zero, nothing is left behind)
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path msi\suveren-gateway.msi).Path
+          $log = "$env:RUNNER_TEMP\fail-install.log"
+          # The data folder sits UNDER a file, so `service install` cannot create it: the real failure, no test hook.
+          $blocker = Join-Path $env:RUNNER_TEMP 'blocker.txt'
+          Set-Content -Path $blocker -Value 'a file, not a folder'
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart DATA_DIR=`"$blocker\data`" /l*v `"$log`"" -Wait -PassThru
+          Write-Host "msiexec /i exited $($p.ExitCode)"
+          Select-String -Path $log -Pattern 'RegisterGatewayTask|StartGatewayAfterInstall|translated to success' | ForEach-Object { Write-Host $_.Line }
+          $why = Join-Path $env:TEMP 'suveren-gateway-setup.log'
+          if (Test-Path $why) { Write-Host "setup log: $(Get-Content $why -Raw)" }
+          if ($p.ExitCode -eq 0) { throw "msiexec exited 0 although the gateway could not be set up" }
+          if (-not (Select-String -Path $log -Pattern 'Action ended [^:]*: RegisterGatewayTask\. Return value 3' -Quiet)) { throw "the log does not show RegisterGatewayTask failing (Return value 3)" }
+          if (Select-String -Path $log -Pattern 'RegisterGatewayTask returned actual error code \d+ but will be translated' -Quiet) { throw "the failure was translated to success" }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\Suveren") { throw "install dir left behind after the failed install" }
+          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          if (Get-ScheduledTask -TaskName "Suveren-$sid" -ErrorAction SilentlyContinue) { throw "a login task was left behind" }
+          Write-Host "confirmed: install failed visibly (exit $($p.ExitCode)), rolled back, no task left"
+
+      - name: As SYSTEM (Intune device context) the install is refused, with the owner's text
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path msi\suveren-gateway.msi).Path
+          $dir = Join-Path $env:RUNNER_TEMP 'systest'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $log = Join-Path $dir 'system-install.log'
+          $result = Join-Path $dir 'result.txt'
+          $script = Join-Path $dir 'run.ps1'
+          @"
+          `$p = Start-Process msiexec.exe -ArgumentList '/i "$msi" /qn /norestart /l*v "$log"' -Wait -PassThru
+          `$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          "`$(`$p.ExitCode) `$sid" | Set-Content -Path "$result"
+          "@ | Set-Content -Path $script
+          schtasks /Create /TN SuverenSystemTest /TR "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$script`"" /SC ONCE /ST 23:59 /RU SYSTEM /RL HIGHEST /F
+          if ($LASTEXITCODE -ne 0) { throw "could not create the SYSTEM task" }
+          schtasks /Run /TN SuverenSystemTest
+          if ($LASTEXITCODE -ne 0) { throw "could not run the SYSTEM task" }
+          $deadline = (Get-Date).AddMinutes(8)
+          while (-not (Test-Path $result) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 3 }
+          schtasks /Delete /TN SuverenSystemTest /F | Out-Null
+          if (-not (Test-Path $result)) { throw "the SYSTEM run never finished" }
+          $r = (Get-Content $result).Trim()
+          Write-Host "exit code and account: $r"
+          if (Test-Path $log) { Select-String -Path $log -Pattern 'Install Suveren as|UserSID|Return value 3' | ForEach-Object { Write-Host $_.Line } }
+          $code, $sid = $r -split ' '
+          if ($sid -ne 'S-1-5-18') { throw "the test did not run as SYSTEM (ran as $sid)" }
+          if ($code -eq '0') { throw "msiexec /qn as SYSTEM exited 0" }
+          if (-not (Select-String -Path $log -SimpleMatch -Pattern 'Install Suveren as the person who uses this computer, not as System. In Intune, set the install behaviour to User.' -Quiet)) { throw "the owner's text is not in the log" }
+          if (Test-Path 'C:\Windows\System32\config\systemprofile\AppData\Local\Programs\Suveren') { throw "SYSTEM profile got an install" }
+          $global:LASTEXITCODE = 0
+          Write-Host "confirmed: SYSTEM install refused (exit $code) with the approved text; nothing installed"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: failure-and-system-logs
+          path: |
+            ${{ runner.temp }}/fail-install.log
+            ${{ runner.temp }}/systest/system-install.log
+          if-no-files-found: warn
+
   # ─── Attach unsigned msi + signing kit to the GitHub Release for the tag.
   #     Tag pushes and manual dispatch only — never on a PR. ─────────────────
   release:
@@ -1404,7 +1509,7 @@ jobs:
     # from a branch without a tag (see bundle/windows/* development), and
     # must never have a side effect of creating a release or a tag.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-payload, build-msi, install-test, prove-signing-kit, upgrade-test, settings-test]
+    needs: [build-payload, build-msi, install-test, prove-signing-kit, upgrade-test, settings-test, failure-and-system-test]
     runs-on: windows-latest
     timeout-minutes: 15
     permissions:
