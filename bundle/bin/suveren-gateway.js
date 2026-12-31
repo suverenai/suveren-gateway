@@ -1627,8 +1627,7 @@ function windowsSetupFailed(lines) {
 
 async function serviceInstallWindows() {
   try { ensureDataDir(); } catch (e) {
-    // DRAFT wording (owner decides).
-    windowsSetupFailed([`Could not set up the gateway: its data folder ${DATA_DIR} cannot be created.`, String(e && e.message || e)]);
+    windowsSetupFailed([`Setup stopped: Suveren cannot create its data folder ${DATA_DIR}. Pick a folder you can write to.`, String(e && e.message || e)]);
   }
   safeUnlink(AUTOSTART_REMOVED_FILE);
 
@@ -1665,8 +1664,7 @@ async function serviceInstallWindows() {
   let taskName;
   try { taskName = windowsOwnTaskName(); } catch (e) {
     safeUnlink(xmlPath);
-    // DRAFT wording (owner decides).
-    windowsSetupFailed(['Could not set up the login task: ' + e.message]);
+    windowsSetupFailed(['Setup stopped: your Windows account could not be identified.', String(e && e.message || e)]);
   }
   const r = runQuiet('schtasks', ['/Create', '/TN', taskName, '/XML', xmlPath, '/F']);
   safeUnlink(xmlPath);
@@ -1681,9 +1679,8 @@ async function serviceInstallWindows() {
   if (windowsLegacyTaskIsOurs()) {
     const d = runQuiet('schtasks', ['/Delete', '/TN', WINDOWS_LEGACY_TASK_NAME, '/F']);
     if (d.status !== 0) {
-      // DRAFT wording (owner decides).
       // A warning, not a failure: the new task works; a failed install would only roll the update back.
-      console.error(`Your new login task is in place, but the old task "${WINDOWS_LEGACY_TASK_NAME}" could not be removed.`);
+      console.error(`Your login task works. An old task named "${WINDOWS_LEGACY_TASK_NAME}" is still there. Remove it in Task Scheduler.`);
       console.error((d.stderr || d.stdout || '').trim());
     }
   }
