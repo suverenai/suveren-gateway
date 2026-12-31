@@ -824,7 +824,7 @@ describe('give on the phone', () => {
     const done = await w.get(`/api/mandate/give-on-phone/${String(r.body.mandateId)}`);
     expect(done.body).toMatchObject({ state: 'done' });
     // after: the mandate the proposal put in force, named for the AI
-    expect((await given('prop_change_0001')).body).toEqual({ given: { authorizationId: done.body.authorizationId, op: 'change' } });
+    expect((await given('prop_change_0001')).body).toEqual({ given: { authorizationId: done.body.authorizationId, op: 'change', via: 'phone' } });
     expect((await given('prop_unknown_01')).body).toEqual({});
     expect((await call(w.gw.port, 'GET', '/internal/mandate/given/prop_change_0001', {})).status).toBe(401);
   });
