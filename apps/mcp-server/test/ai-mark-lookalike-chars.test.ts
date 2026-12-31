@@ -250,12 +250,14 @@ describe('A4-1, second round of the independent review', () => {
 
   // Linear, not quadratic, measured by growth (helpers/growth.ts), not by a fixed limit in ms: the 400 ms limit this
   // test had failed on a slow runner (423 ms, gateway PR #436, a change that does not touch this code).
-  const UNCLOSED: Record<string, (k: number) => string> = {
+  const UNCLOSED: Record<string, (k: 1 | 4) => string> = {
     '<': (k) => '<'.repeat(25_000 * k),
     '<br': (k) => '<br'.repeat(8_333 * k),
     '< ': (k) => '< '.repeat(12_500 * k),
     '<p and a line break': (k) => '<p \n'.repeat(6_250 * k),
     '&#': (k) => '&#'.repeat(12_500 * k),
+    // "&" makes the text read as HTML, so every "<a" reaches asRenderedHtml, which looks for a ">" only once (receipt-footer.ts).
+    '&amp; then many "<a"': (k) => '&amp;' + '<a'.repeat(12_500 * k),
   };
   for (const [name, make] of Object.entries(UNCLOSED)) {
     it(`unclosed "${name}" stays linear: four times the text takes under ten times as long`, () => {
