@@ -8,7 +8,7 @@ import { Router, type Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { createMandate, renewMandate, renewOnPhone, prepareMandate, planMandateChange, changeMandate, changeOnPhone, giveOnPhone, pollPhoneGive, cancelPhoneGive, dropProposalGive, noteProposalGiven, notePageWaiting, notePageDone, MandateRefused, type CeremonyDeps, type MandateRequest, type RenewRequest, type SignedMandate } from '../lib/mandate-ceremony';
 import { approvalCapsOf, limitsOf, memberLabel, type TeamTerms } from '../lib/mandate-change-view';
-import { GrantRefusal } from '../lib/mandate-grants';
+import { GrantRefusal, type GiveVia } from '../lib/mandate-grants';
 import { checkAuthFrom, type CheckAuth } from '../lib/platform-checks';
 import { eventBus } from '../lib/event-bus';
 
@@ -181,10 +181,11 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       const got = await readOld(b.authorizationId);
       if (!changes || 'bad' in got || !b.sealedDiff || typeof b.sealedDiff !== 'object') { res.status(400).json({ error: 'bad_request', code: 'bad_request', message: 'Bad request.' }); return; }
       if ('refusal' in got) { res.status(422).json({ error: 'mandate_refused', code: 'mandate_not_active', message: got.refusal?.refusal }); return; }
-      const full: CeremonyDeps = { ...d, newAuthorizationId: () => `authz_${randomUUID()}`, ...authOf(res) };
+      let via: GiveVia | undefined;
+      const full: CeremonyDeps = { ...d, newAuthorizationId: () => `authz_${randomUUID()}`, onIssued: (i) => { via = i.via; }, ...authOf(res) };
       const r = await changeMandate({ old: got.ok.old, changes: changes as never, sealedDiff: b.sealedDiff as never }, full);
       // Given here with Touch ID: the same proposal no longer waits on the phone (it would give it a second time).
-      if (proposalId) { dropProposalGive(proposalId, full); noteProposalGiven(proposalId, r.authorizationId, 'change'); }
+      if (proposalId) { dropProposalGive(proposalId, full); noteProposalGiven(proposalId, r.authorizationId, 'change', via); }
       void d.resyncGates?.().catch(() => {});
       res.json({ ok: true, authorizationId: r.authorizationId });
     } catch (err) { answerRefusal(res, err); }
@@ -223,9 +224,10 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
   router.post('/sign', async (req, res) => {
     const proposalId = takeProposalId(req.body);
     const request = (req.body ?? {}) as MandateRequest;
+    let via: GiveVia | undefined;
     try {
       // The page shows each step of a give with Touch ID (never a silent wait): the stage only, no content.
-      const d: CeremonyDeps = { ...deps(), newAuthorizationId: () => `authz_${randomUUID()}`, progress: (stage) => eventBus.emit('give-progress', { stage }), ...authOf(res) };
+      const d: CeremonyDeps = { ...deps(), newAuthorizationId: () => `authz_${randomUUID()}`, progress: (stage) => eventBus.emit('give-progress', { stage }), onIssued: (i) => { via = i.via; }, ...authOf(res) };
       // A chain gateway gives only what was prepared for this page: the request is prepared again here and must hash to what the page echoed.
       if (d.grants?.active()) {
         const echoed = (req.body as { planHash?: unknown } | undefined)?.planHash;
@@ -235,7 +237,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       }
       const { authorizationId, revokeError, oldStoppedLocally } = await createMandate(request, d);
       // Given here with Touch ID: the same proposal no longer waits on the phone (it would give it a second time).
-      if (proposalId) { dropProposalGive(proposalId, d); noteProposalGiven(proposalId, authorizationId, 'grant'); }
+      if (proposalId) { dropProposalGive(proposalId, d); noteProposalGiven(proposalId, authorizationId, 'grant', via); }
       res.json({ ok: true, authorizationId, ...(revokeError ? { revokeError } : {}), ...(oldStoppedLocally ? { oldStoppedLocally } : {}) });
     } catch (err) { answerRefusal(res, err); }
   });
