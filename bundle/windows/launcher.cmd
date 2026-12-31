@@ -90,8 +90,16 @@ rem Used by the Start Menu shortcut. Registers autostart on first use (so a
 rem silent, IT-driven install plus "the user opens it once" is enough to
 rem survive a reboot without anyone having to run `service install` by hand);
 rem safe to repeat — `schtasks /Create /F` is idempotent.
-schtasks /Query /TN "Suveren" >nul 2>&1
-if errorlevel 1 (
+rem The task is per person (Suveren-<SID>): a task name is machine-wide, so one fixed
+rem name belonged to whoever installed first. whoami's CSV is "DOMAIN\user","S-1-5-...".
+set "SUVEREN_SID="
+rem (A Windows user name cannot contain a comma, so splitting on it is safe.)
+for /f "usebackq tokens=2 delims=," %%S in (`whoami /user /fo csv /nh`) do set "SUVEREN_SID=%%~S"
+set "SUVEREN_TASK="
+if defined SUVEREN_SID set "SUVEREN_TASK=Suveren-%SUVEREN_SID%"
+set "SUVEREN_HAVE_TASK="
+if defined SUVEREN_TASK schtasks /Query /TN "%SUVEREN_TASK%" >nul 2>&1 && set "SUVEREN_HAVE_TASK=1"
+if not defined SUVEREN_HAVE_TASK (
   "%HERE%node\node.exe" "%HERE%gateway\bin\suveren-gateway.js" service install
 )
 
