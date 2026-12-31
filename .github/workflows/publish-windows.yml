@@ -1450,7 +1450,7 @@ jobs:
           $why = Join-Path $env:TEMP 'suveren-gateway-setup.log'
           if (Test-Path $why) { Write-Host "setup log: $(Get-Content $why -Raw)" }
           if ($p.ExitCode -eq 0) { throw "msiexec exited 0 although the gateway could not be set up" }
-          if (-not (Select-String -Path $log -Pattern 'Action ended [^:]*: RegisterGatewayTask\. Return value 3' -Quiet)) { throw "the log does not show RegisterGatewayTask failing (Return value 3)" }
+          if (-not (Select-String -Path $log -Pattern 'Error 1722\..*Action RegisterGatewayTask' -Quiet)) { throw "the log does not show RegisterGatewayTask failing (Error 1722)" }
           if (Select-String -Path $log -Pattern 'RegisterGatewayTask returned actual error code \d+ but will be translated' -Quiet) { throw "the failure was translated to success" }
           if (Test-Path "$env:LOCALAPPDATA\Programs\Suveren") { throw "install dir left behind after the failed install" }
           $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
