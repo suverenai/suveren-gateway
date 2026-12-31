@@ -248,14 +248,23 @@ describe('A4-1, second round of the independent review', () => {
     }
   });
 
-  it('unclosed "<" stays linear', () => {
-    for (const text of ['<'.repeat(100_000), '<br'.repeat(33_333), '< '.repeat(50_000), '<p \n'.repeat(25_000), '&#'.repeat(50_000)]) {
-      const t0 = performance.now();
-      markLikeLine(text);
-      trimMessageText(text);
-      expect(performance.now() - t0).toBeLessThan(400);
-    }
-  });
+  // Linear, not quadratic, measured by growth (helpers/growth.ts), not by a fixed limit in ms: the 400 ms limit this
+  // test had failed on a slow runner (423 ms, gateway PR #436, a change that does not touch this code).
+  const UNCLOSED: Record<string, (k: 1 | 4) => string> = {
+    '<': (k) => '<'.repeat(25_000 * k),
+    '<br': (k) => '<br'.repeat(8_333 * k),
+    '< ': (k) => '< '.repeat(12_500 * k),
+    '<p and a line break': (k) => '<p \n'.repeat(6_250 * k),
+    '&#': (k) => '&#'.repeat(12_500 * k),
+    // "&" makes the text read as HTML, so every "<a" reaches asRenderedHtml, which looks for a ">" only once (receipt-footer.ts).
+    '&amp; then many "<a"': (k) => '&amp;' + '<a'.repeat(12_500 * k),
+  };
+  for (const [name, make] of Object.entries(UNCLOSED)) {
+    it(`unclosed "${name}" stays linear: four times the text takes under ten times as long`, () => {
+      const { ratio, detail } = growthOnFourTimesTheInput(make, (text) => { markLikeLine(text); trimMessageText(text); });
+      expect(ratio, detail).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    }, 60_000);
+  }
 });
 
 describe('A4-1, third round of the independent review', () => {
