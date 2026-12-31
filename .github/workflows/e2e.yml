@@ -1,0 +1,136 @@
+name: E2E (suveren-e2e)
+
+# Runs suveren-e2e's two suites against THIS gateway commit and reports each as a check here, on the gateway commit:
+#   e2e: Protocol conformance E2E   = suveren-e2e e2e.yml     (real Authority Server, real gateway, real connectors)
+#   e2e: Touch ID journeys (macOS)  = suveren-e2e touchid.yml (macOS runner, the unlock helper's debug build)
+# Until now both were dispatched and watched by hand.
+#
+# How: each job dispatches the suite's workflow on suveren-e2e's main with gateway_ref = the full commit SHA under test
+# (the pull request's head commit, or the merge-queue commit), gets the run's id back from the dispatch call
+# (return_run_details), waits for that run, and passes only when the run concluded success AND every named job in it
+# concluded success. A run that fails, is cancelled, is skipped, never starts or lacks a named job fails this check.
+# The e2e side is suveren-e2e's own workflow at main, unchanged; the Authority Server and the profiles are their main.
+#
+# Secret: E2E_DISPATCH_TOKEN, a token that can ONLY dispatch and read workflow runs in suverenai/suveren-e2e
+# (fine-grained: repository suverenai/suveren-e2e only, permission "Actions: read and write"; nothing else). No code
+# from the pull request runs in these jobs: there is no checkout and no third-party action, only `gh` calls written here.
+# Pull requests from forks get no secrets from GitHub; for them the check FAILS with a message (never skips: a skipped
+# job would count as passed). A maintainer runs the suite for such a change from a branch in this repository.
+
+on:
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+permissions: {}
+
+# Only superseded commits of the SAME pull request cancel each other; every other event gets a group of its own.
+concurrency:
+  group: e2e-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  suite:
+    name: 'e2e: ${{ matrix.title }}'
+    runs-on: ubuntu-24.04
+    # The suites take 15-60 minutes once they run; a macOS runner can take hours to come. GitHub's limit for a job is 6 h.
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - title: Protocol conformance E2E
+            workflow: e2e.yml
+            inputs: '{"as_ref":"main","profiles_ref":"main","device_keys":"both","as_mode":"source"}'
+            # The run passes only when each of these jobs ran and passed (the shard jobs are checked by the leg jobs).
+            jobs: |
+              Offline conformance (no Authority Server)
+              Full suite, device keys off, Authority Server from source (needs the Suveren Authority Server)
+              Full suite, device keys on, Authority Server from source (needs the Suveren Authority Server)
+          - title: Touch ID journeys (macOS)
+            workflow: touchid.yml
+            inputs: '{"as_ref":"main","profiles_ref":"main","device_keys":"on"}'
+            jobs: |
+              Touch ID journeys (macOS, debug helper)
+    env:
+      E2E_REPO: suverenai/suveren-e2e
+      E2E_REF: main
+      WORKFLOW: ${{ matrix.workflow }}
+      INPUTS: ${{ matrix.inputs }}
+      REQUIRED_JOBS: ${{ matrix.jobs }}
+      # The commit under test: a pull request's head commit, else the commit this run is for (merge queue, dispatch).
+      GATEWAY_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Refuse a pull request from a fork (no secrets there)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "::error::This pull request comes from a fork, and fork pull requests get no secrets. The e2e suites did not run. A maintainer runs them from a branch in suverenai/suveren-gateway."
+          exit 1
+
+      - name: Dispatch the suite and wait for it
+        env:
+          GH_TOKEN: ${{ secrets.E2E_DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::error::The secret E2E_DISPATCH_TOKEN is not set (or not available to this event). The e2e suite did not run."
+            exit 1
+          fi
+          if ! [[ "$GATEWAY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Not a full commit SHA: '$GATEWAY_SHA'"; exit 1
+          fi
+
+          body=$(jq -cn --arg ref "$E2E_REF" --arg sha "$GATEWAY_SHA" --argjson inputs "$INPUTS" \
+            '{ref: $ref, inputs: ($inputs + {gateway_ref: $sha}), return_run_details: true}')
+          resp=$(gh api -X POST "repos/$E2E_REPO/actions/workflows/$WORKFLOW/dispatches" --input - <<< "$body")
+          run_id=$(jq -r '.workflow_run_id // empty' <<< "$resp")
+          run_url=$(jq -r '.html_url // empty' <<< "$resp")
+          if ! [[ "$run_id" =~ ^[0-9]+$ ]]; then
+            echo "::error::The dispatch returned no run id. The e2e suite cannot be followed, so this check fails."; exit 1
+          fi
+          echo "$run_id" > "$RUNNER_TEMP/e2e-run-id"
+          echo "suveren-e2e $WORKFLOW at $E2E_REF, gateway $GATEWAY_SHA: $run_url"
+          echo "**suveren-e2e \`$WORKFLOW\`** at \`$E2E_REF\` for gateway \`$GATEWAY_SHA\`: $run_url" >> "$GITHUB_STEP_SUMMARY"
+
+          # Wait. A transient API error is retried; the job's own time limit ends a run that never finishes.
+          status=""
+          while :; do
+            if run=$(gh api "repos/$E2E_REPO/actions/runs/$run_id" 2>/dev/null); then
+              status=$(jq -r .status <<< "$run")
+              [ "$status" = completed ] && break
+            fi
+            sleep 60
+          done
+
+          conclusion=$(jq -r '.conclusion // "none"' <<< "$run")
+          event=$(jq -r .event <<< "$run")
+          branch=$(jq -r .head_branch <<< "$run")
+          echo "run $run_id: $status / $conclusion (event $event, ref $branch)"
+          fail=0
+          [ "$event" = workflow_dispatch ] && [ "$branch" = "$E2E_REF" ] || { echo "::error::Run $run_id is not the dispatched run ($event, $branch)."; fail=1; }
+          [ "$conclusion" = success ] || { echo "::error::suveren-e2e $WORKFLOW concluded $conclusion: $run_url"; fail=1; }
+
+          # Every named job must have run and passed: a run can conclude success with a job skipped.
+          gh api --paginate "repos/$E2E_REPO/actions/runs/$run_id/jobs?filter=latest&per_page=100" \
+            --jq '.jobs[] | [.name, (.conclusion // .status)] | @tsv' > "$RUNNER_TEMP/jobs.tsv"
+          while IFS= read -r name; do
+            [ -n "$name" ] || continue
+            result=$(awk -F'\t' -v n="$name" '$1 == n { print $2 }' "$RUNNER_TEMP/jobs.tsv")
+            echo "${name}: ${result:-missing}"
+            echo "- ${name}: ${result:-missing}" >> "$GITHUB_STEP_SUMMARY"
+            [ "$result" = success ] || fail=1
+          done <<< "$REQUIRED_JOBS"
+          exit "$fail"
+
+      # This check was cancelled (a newer commit of the same pull request, or by hand): stop the e2e run it started, so it
+      # does not hold runners for a commit nobody waits for.
+      - name: Cancel the e2e run this check started
+        if: cancelled()
+        env:
+          GH_TOKEN: ${{ secrets.E2E_DISPATCH_TOKEN }}
+        run: |
+          if [ -s "$RUNNER_TEMP/e2e-run-id" ] && [ -n "${GH_TOKEN}" ]; then
+            gh api -X POST "repos/$E2E_REPO/actions/runs/$(cat "$RUNNER_TEMP/e2e-run-id")/cancel" >/dev/null || true
+            echo "cancelled suveren-e2e run $(cat "$RUNNER_TEMP/e2e-run-id")"
+          fi
