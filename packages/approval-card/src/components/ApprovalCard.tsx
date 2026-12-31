@@ -15,6 +15,7 @@
  */
 import { LoadGate, Gated, SkelArea, SkelBlock, SkelLine, useNetworkSettled } from './LoadGate';
 import { S13 } from '../mandate-screens/texts';
+import { giveLabel } from '../mandate-screens/give-view';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ProposalLink } from '../lib/proposal-links';
 import type { IntegrationManifest, Proposal, ShownSnapshotPayload } from '../types';
@@ -100,9 +101,14 @@ type Phase =
   | { t: 'working'; kind: DecisionKind }
   | { t: 'done'; kind: DecisionKind; result: DecisionResult };
 
-/** The card's give button says how the mandate is given on this computer (maintainer 2026-11-22): with Touch ID, or on the phone. */
-export function giveButtonText(via: 'touch' | 'phone' | null | undefined): string {
-  return via === 'touch' ? S13.giveButton : via === 'phone' ? S13.giveCardPhoneButton : S13.giveCardButton;
+/**
+ * The card's give button says how the mandate is given on this computer (maintainer 2026-11-22): with Touch ID, or on the phone; and,
+ * once the gateway has checked the plan, for how long (`seconds`, the ttl_seconds that will be signed; owner decision 2026-12-30).
+ */
+export function giveButtonText(via: 'touch' | 'phone' | null | undefined, seconds?: number | null): string {
+  return via === 'touch' ? giveLabel(S13.giveButton, S13.giveButtonFor, seconds)
+    : via === 'phone' ? giveLabel(S13.giveCardPhoneButton, S13.giveCardPhoneButtonFor, seconds)
+    : giveLabel(S13.giveCardButton, S13.giveCardButtonFor, seconds);
 }
 
 export function ApprovalCard({
@@ -368,7 +374,7 @@ export function ApprovalCard({
   // A chain account gives a mandate with its device touch (DEC-80): same words as the review step, shared text module.
   const giveWording = (approvalHost().useGiveWording ?? (() => false))();
   const approveWord = giveWording
-    ? (isMandate && hostGive ? giveButtonText(hostGive.via) : isChange ? S13.giveCardApprove : isMandate ? giveButtonText(hostGive?.via) : 'Approve')
+    ? (isMandate && hostGive ? giveButtonText(hostGive.via, hostGive.seconds) : isChange ? S13.giveCardApprove : isMandate ? giveButtonText(hostGive?.via, hostGive?.seconds) : 'Approve')
     : isChange ? 'Approve and sign' : isMandate ? 'Sign mandate' : 'Approve';
   const approveLabel = gate ? gate.label : approveWord;
   const describedBy = `human-only-${proposal.id}`;

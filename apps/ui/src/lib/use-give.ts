@@ -34,6 +34,13 @@ export interface GiveRequest {
 
 export interface GiveDriver {
   prepared: PreparedMandate | null;
+  /**
+   * The duration a give now would sign, in seconds: the checked plan's ttl_seconds while it is the request's own (a stale plan is
+   * refused at the give, `changed_since_prepare`). Null otherwise. The give button names it (owner decision 2026-12-30).
+   */
+  signedSeconds: number | null;
+  /** A give is under way (the touch, the password, the steps after it, or the wait for the phone): what is signed must not change. */
+  locked: boolean;
   prepareError: string;
   /** Look at the plan again (an approver confirmed, the plan changed). */
   recheck: () => void;
@@ -214,5 +221,7 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phoneGive.s]);
 
-  return { prepared, prepareError, recheck, touchView, phoneGive, phoneOffered, givenId, error, blockedNames, busy, give, giveOnPhone, stopPhone, resetPhone };
+  const signedSeconds = prepared && request && prepared.ttlSeconds === request.ttlSeconds && prepared.ttlSeconds > 0 ? prepared.ttlSeconds : null;
+  const locked = busy || touchView.s === 'touch' || touchView.s === 'working' || phoneGive.s === 'sending' || phoneGive.s === 'waiting';
+  return { prepared, signedSeconds, locked, prepareError, recheck, touchView, phoneGive, phoneOffered, givenId, error, blockedNames, busy, give, giveOnPhone, stopPhone, resetPhone };
 }

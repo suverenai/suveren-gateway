@@ -61,29 +61,47 @@ export function DurationField({ seconds, max, customText, customUnit, cutFrom, n
           </button>
         ))}
         <div style={{ display: 'flex', gap: '0.375rem', alignItems: 'center' }}>
+          {/* A text field for digits, never type="number": a number field steps a day per arrow key (and, in some browsers,
+              per scroll), so keys pressed to scroll the page changed what is signed (owner walkthrough 2026-12-30: 400 typed
+              became 372, a Setup "for 1 year" was signed for 294 days). What is typed is what counts (customSeconds). */}
           <input
-            type="number"
-            min={1}
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            autoComplete="off"
+            maxLength={6}
             className="form-input"
             aria-label="Custom duration"
             style={{ width: '5rem', padding: '0.45rem 0.6rem', fontSize: '0.85rem' }}
             placeholder="Custom"
             value={customText}
-            onChange={e => onCustom(e.target.value, customUnit, customSeconds(e.target.value, customUnit))}
+            // Digits only: a letter (or anything else) typed here is not taken, so it changes nothing (owner decision 2026-12-30).
+            onChange={e => { const t = e.target.value; if (/^\d*$/.test(t)) onCustom(t, customUnit, customSeconds(t, customUnit)); }}
           />
-          <select
-            className="form-input"
-            aria-label="Custom duration unit"
-            style={{ padding: '0.45rem 0.5rem', fontSize: '0.85rem' }}
-            value={customUnit}
-            onChange={e => {
-              const unit = e.target.value as 'hours' | 'days';
-              onCustom(customText, unit, customSeconds(customText, unit));
-            }}
-          >
-            <option value="hours">hours</option>
-            <option value="days">days</option>
-          </select>
+          {/* The unit as two buttons, never a <select>: a focused select changes with the arrow keys (Windows, Linux) and with the
+              letters h and d (everywhere), so "365 days" could become "365 hours" by a key press (owner decision 2026-12-30). Each
+              button is reached with Tab and pressed with Enter or Space; no key steps between them. */}
+          <div role="group" aria-label="Custom duration unit" data-testid="duration-unit" style={{ display: 'inline-flex', border: '1px solid var(--border)', borderRadius: '0.375rem' }}>
+            {(['hours', 'days'] as const).map((unit, i) => (
+              <button
+                key={unit}
+                type="button"
+                aria-pressed={customUnit === unit}
+                data-testid={`duration-unit-${unit}`}
+                className="duration-unit-btn"
+                onClick={() => { if (unit !== customUnit) onCustom(customText, unit, customSeconds(customText, unit)); }}
+                style={{
+                  padding: '0.45rem 0.7rem', borderRadius: i === 0 ? '0.375rem 0 0 0.375rem' : '0 0.375rem 0.375rem 0', fontSize: '0.85rem', fontFamily: 'inherit', cursor: 'pointer', border: 0,
+                  borderLeft: i > 0 ? '1px solid var(--border)' : 0,
+                  background: customUnit === unit ? 'var(--accent-subtle)' : 'var(--bg-elevated)',
+                  color: 'var(--text-primary)', fontWeight: customUnit === unit ? 600 : 400,
+                  boxShadow: customUnit === unit ? 'inset 0 0 0 2px var(--accent)' : 'none',
+                }}
+              >
+                {unit}
+              </button>
+            ))}
+          </div>
         </div>
         {max !== null && (
           <p className="cta-helper" data-testid="duration-longest" style={{ width: '100%', margin: 0 }}>{DURATION_TEXT.longest(durationLabel(max))}</p>

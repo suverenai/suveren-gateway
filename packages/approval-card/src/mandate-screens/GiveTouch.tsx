@@ -9,6 +9,7 @@
  */
 import { S13 } from './texts';
 import { ResultStamp } from '../components/ResultStamp';
+import { giveLabel } from './give-view';
 
 export type GiveStage = 'touched' | 'requesting' | 'delivering';
 export type GiveTouchView =
@@ -30,7 +31,7 @@ export function afterProgress(view: GiveTouchView, stage: unknown): GiveTouchVie
   return view;
 }
 
-export function GiveTouchFooter({ view, onGive, onBack, onClose, disabled, error }: {
+export function GiveTouchFooter({ view, onGive, onBack, onClose, disabled, error, seconds }: {
   view: GiveTouchView;
   /** The last refusal, in words: shown above the button at the offer. */
   error?: string;
@@ -39,6 +40,8 @@ export function GiveTouchFooter({ view, onGive, onBack, onClose, disabled, error
   onClose: () => void;
   /** The give is not possible yet (no title, a block, …). */
   disabled?: boolean;
+  /** The duration that will be signed (the checked plan's ttl_seconds): the button names it. Absent: today's words. */
+  seconds?: number | null;
 }) {
   if (view.s === 'given') {
     // The stamp fills the card's free area above the pinned Close and sits in its middle (UI spec §17: the stamp over
@@ -63,7 +66,7 @@ export function GiveTouchFooter({ view, onGive, onBack, onClose, disabled, error
       {error && <p role="alert" data-testid="give-touch-error" className="msg-error">{error}</p>}
       <div style={{ display: 'flex', gap: '0.5rem' }}>
         <button type="button" className="btn btn-ghost" onClick={onBack}>Back</button>
-        <button type="button" className="btn btn-primary btn-lg" style={{ flex: 1 }} onClick={onGive} disabled={disabled} data-testid="give-touch-button">{S13.giveButton}</button>
+        <button type="button" className="btn btn-primary btn-lg" style={{ flex: 1 }} onClick={onGive} disabled={disabled} data-testid="give-touch-button">{giveLabel(S13.giveButton, S13.giveButtonFor, seconds)}</button>
       </div>
     </footer>
   );

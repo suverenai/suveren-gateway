@@ -40,6 +40,19 @@ export function durationText(seconds: number): string {
   return m === 0 ? hours : `${hours} ${m} ${m === 1 ? 'minute' : 'minutes'}`;
 }
 
+/**
+ * The duration a give button names (owner decision 2026-12-30): "1 year" for exactly 365 days, else the card's words ("30 days",
+ * "1 day", "8 hours"). Always from the seconds that will be signed (ttl_seconds), never from what a field says.
+ */
+export function givenDuration(seconds: number): string {
+  return seconds === 31_536_000 ? '1 year' : durationText(seconds);
+}
+
+/** A give button's words: with the signed duration when it is known (`seconds` > 0), else today's words. */
+export function giveLabel(base: string, withDuration: (duration: string) => string, seconds: number | null | undefined): string {
+  return typeof seconds === 'number' && seconds > 0 && Number.isFinite(seconds) ? withDuration(givenDuration(seconds)) : base;
+}
+
 export function endDateText(nowMs: number, seconds: number): string {
   return new Date(nowMs + seconds * 1000).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
