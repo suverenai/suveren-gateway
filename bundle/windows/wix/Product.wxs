@@ -442,6 +442,16 @@
       Impersonate="yes"
       Return="ignore" />
 
+    <!-- The launcher unpacks runtime.zip into folders Windows Installer does not track; a fresh install
+         that rolls back (RegisterGatewayTask failed) must not leave them behind. -->
+    <CustomAction
+      Id="RollbackRuntime"
+      Directory="INSTALLFOLDER"
+      ExeCommand="cmd.exe /c rmdir /s /q &quot;[INSTALLFOLDER]integrations&quot; &amp; rmdir /s /q &quot;[INSTALLFOLDER]gateway\node_modules&quot; &amp; rmdir /s /q &quot;[INSTALLFOLDER]runtime.lock&quot; &amp; del /q &quot;[INSTALLFOLDER]runtime.extracted&quot;"
+      Execute="rollback"
+      Impersonate="yes"
+      Return="ignore" />
+
     <!-- RegisterGatewayTask — DEFERRED, before InstallFinalize, Return="check": it registers this
          person's own login task (`service install`; the task is named after the user's SID, so
          two people on one PC both get one). When that fails — the data folder cannot be created,
@@ -489,6 +499,7 @@
       <!-- Commit: runs only once the whole transaction has succeeded, but must be SCHEDULED before
            InstallFinalize (After="InstallFinalize" failed every install with error 2762). -->
       <Custom Action="RollbackGatewayTask" Before="RegisterGatewayTask" Condition="NOT REMOVE=&quot;ALL&quot; AND NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="RollbackRuntime" Before="RegisterGatewayTask" Condition="NOT REMOVE=&quot;ALL&quot; AND NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="RegisterGatewayTask" Before="InstallFinalize" Condition="NOT REMOVE=&quot;ALL&quot;" />
       <Custom Action="StartGatewayAfterInstall" After="RegisterGatewayTask" Condition="NOT REMOVE=&quot;ALL&quot;" />
     </InstallExecuteSequence>
