@@ -1,6 +1,6 @@
 import { BoundsCutNotice } from '../components/BoundsCutNotice';
 import type { BoundCut } from '@suveren/approval-card/lib/profile-upgrade';
-import { useState, useEffect, useRef, type ReactNode } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { spClient, type ProfileConfig } from '../lib/sp-client';
 import { StepIndicator } from '../components/StepIndicator';
@@ -13,7 +13,7 @@ import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
 import { resolveAdvisoryLinks, type AdvisoryGrant } from '../lib/advisory-links';
 import type { AgentProfile, AgentBoundsParams, AgentScopeParams } from '@hap/core';
 
-import { intentPlaceholder, intentReady, START_FROM_STARTER_LABEL, STARTER_UNCHANGED_HINT } from '../lib/intent-placeholder';
+import { intentPlaceholder, intentReady, STARTER_UNCHANGED_HINT } from '../lib/intent-placeholder';
 
 interface AuthData {
   profileId: string;
@@ -72,7 +72,6 @@ export function GateWizardPage() {
   // stored with the local gate entry so IDs render as names everywhere.
   const [contextLabels, setContextLabels] = useState<Record<string, Record<string, string>>>({});
   const [intent, setIntent] = useState('');
-  const intentRef = useRef<HTMLTextAreaElement>(null);
   const [chatOpenMobile, setChatOpenMobile] = useState(false);
   // The AI helper beside the intent only exists with an AI assistant set up
   // (Settings) — without one it is an empty box. null until known.
@@ -103,13 +102,18 @@ export function GateWizardPage() {
 
     // Restore previous selections if user navigated back
     const gateStored = sessionStorage.getItem('agentGate');
+    let restoredIntent = false;
     if (gateStored) {
       const gate = JSON.parse(gateStored);
       if (gate.bounds) setBounds(gate.bounds);
       if (gate.context) setContext(gate.context);
-      if (gate.gateContent?.intent) setIntent(gate.gateContent.intent);
+      if (gate.gateContent?.intent) { setIntent(gate.gateContent.intent); restoredIntent = true; }
       if (Array.isArray(gate.boundsCut)) setBoundsCut(gate.boundsCut);
     }
+    // The integration's starter text is real text in the field from the start, ready to edit (owner, 2026-12-30: as a
+    // placeholder it looked like text, and the first key cleared all of it). A restored intent (Back, Give again) wins.
+    // Unchanged it still is not the intent: Continue stays off (intentReady).
+    if (!restoredIntent && data.intentHint?.trim()) setIntent(data.intentHint);
 
     spClient.getProfile(data.profileId)
       .then(p => setProfile(p))
@@ -172,12 +176,15 @@ export function GateWizardPage() {
     setStep(3);
   };
 
-  /** The integration's starter text: the placeholder, and what "Start from this text" copies in to edit. */
+  /** The starter text: the integration's own (in the field from the start, to edit), else the generic placeholder. */
   const starter = intentPlaceholder(authData?.intentHint);
   /** True when the person has written something of their own. The starter text alone never counts as the intent
    *  (it is signed as the person's words); copied in, it has to be changed first. Gates Continue. */
   const intentChanged = intentReady(intent, starter);
   const starterUnchanged = intent.trim() !== '' && !intentChanged;
+  /** What the AI helper is told the person's draft is: nothing while the field holds only the starter text unchanged
+   *  (the person did not write it). */
+  const aiDraftText = intentChanged ? intent : '';
 
   const handleApplyDraft = (text: string) => {
     if (intentChanged && !confirm('Replace your current intent with the AI draft?')) return;
@@ -302,7 +309,7 @@ export function GateWizardPage() {
                 profileId: authData.profileId,
                 bounds: boundsString || undefined,
               }}
-              currentText={intent}
+              currentText={aiDraftText}
               onApply={handleApplyDraft}
             />
           </div>}
@@ -314,24 +321,14 @@ export function GateWizardPage() {
             <div className="field-editable" style={{ marginBottom: 0 }}>
               <div className="field-label"><span className="pen">✎</span> Intent — your words, signed with the grant</div>
               <textarea
-                ref={intentRef}
                 className="intent-textarea"
                 aria-label="Intent"
                 value={intent}
-                placeholder={starter}
+                // Only without an integration starter text: the generic template stays a placeholder.
+                placeholder={authData.intentHint?.trim() ? undefined : starter}
                 onChange={e => handleIntentChange(e.target.value)}
               />
               <div className="intent-field-foot">
-                {intent.trim() === '' ? (
-                  <button
-                    type="button"
-                    className="btn btn-ghost intent-start-btn"
-                    data-testid="intent-start-from-starter"
-                    onClick={() => { handleIntentChange(starter); intentRef.current?.focus(); }}
-                  >
-                    {START_FROM_STARTER_LABEL}
-                  </button>
-                ) : <span />}
                 <div className="char-counter">{intent.length} / 2000</div>
               </div>
               {starterUnchanged && (
@@ -434,7 +431,7 @@ export function GateWizardPage() {
                 profileId: authData.profileId,
                 bounds: boundsString || undefined,
               }}
-              currentText={intent}
+              currentText={aiDraftText}
               onApply={(text) => {
                 handleApplyDraft(text);
                 setChatOpenMobile(false);
