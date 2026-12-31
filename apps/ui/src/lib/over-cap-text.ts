@@ -49,7 +49,7 @@ export function overCapText(i: OverCapInput): OverCapText {
   const within = 'Within-cap actions run per the mode you chose above.';
   if (i.mode === 'automatic') {
     const s = aboveCapAutomatic(i.approvalCapText, i.otherApprovers, i.approvals);
-    return { subLine: `Within-cap actions run per the mode you choose above. ${s}`, bottomNote: `${s} ${within}` };
+    return { subLine: s, bottomNote: s }; // owner 2026-12-31: exactly (b), nothing after it
   }
   // DRAFT (earlier text, true under review: the person decides every action, above the cap the approvers too;
   // "regardless of your mode" dropped, it is not true under Automatic)

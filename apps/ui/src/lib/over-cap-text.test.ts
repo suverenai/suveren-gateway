@@ -7,8 +7,8 @@ const within = 'Within-cap actions run per the mode you chose above.';
 describe('overCapText: what is true per mode x cap', () => {
   it('automatic + cap: only the approver decides above the cap; the person giving is not named', () => {
     const t = overCapText({ ...base, mode: 'automatic' });
-    expect(t.bottomNote).toBe(`Above 100 EUR, Ben must approve each action before it runs. ${within}`);
-    expect(t.subLine).toBe('Within-cap actions run per the mode you choose above. Above 100 EUR, Ben must approve each action before it runs.');
+    expect(t.bottomNote).toBe('Above 100 EUR, Ben must approve each action before it runs.');
+    expect(t.subLine).toBe(t.bottomNote);
     expect(t.bottomNote + t.subLine).not.toMatch(/you and|regardless/i);
   });
   it('automatic + cap, several approvers: the count and the names as the page names them (DRAFT)', () => {
