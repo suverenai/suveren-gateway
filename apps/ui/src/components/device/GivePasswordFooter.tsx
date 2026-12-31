@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { GiveTouchFooter, S13, type GiveTouchView } from '@suveren/approval-card/mandate-screens';
+import { GiveTouchFooter, S13, giveLabel, type GiveTouchView } from '@suveren/approval-card/mandate-screens';
 import { PW } from '../../lib/device-texts';
 import { WITH_HELLO, type CheckSecret } from '../../lib/check-secret';
 import { PasswordField, usePasswordInput } from './PasswordField';
@@ -14,7 +14,7 @@ import { PasswordField, usePasswordInput } from './PasswordField';
  * first, with "Use my unlock password instead" below it; the password field comes only on that choice (and can go back). `onGive`
  * then receives `WITH_HELLO` in place of a password.
  */
-export function GivePasswordFooter({ view, disabled, error, hint, onGive, onBack, onClose, helloOffered }: {
+export function GivePasswordFooter({ view, disabled, error, hint, onGive, onBack, onClose, helloOffered, seconds }: {
   view: GiveTouchView;
   disabled?: boolean;
   /** The last refusal, in words. */
@@ -25,6 +25,8 @@ export function GivePasswordFooter({ view, disabled, error, hint, onGive, onBack
   onBack: () => void;
   onClose: () => void;
   helloOffered?: boolean;
+  /** The duration that will be signed (the checked plan's ttl_seconds): the button names it. Absent: today's words. */
+  seconds?: number | null;
 }) {
   const pw = usePasswordInput();
   const [usePassword, setUsePassword] = useState(false);
@@ -37,7 +39,7 @@ export function GivePasswordFooter({ view, disabled, error, hint, onGive, onBack
           <p className="form-hint">{PW.helloHint}</p>
           <div style={{ display: 'flex', gap: '0.5rem' }}>
             <button type="button" className="btn btn-ghost" onClick={onBack}>Back</button>
-            <button type="button" className="btn btn-primary btn-lg" style={{ flex: 1 }} onClick={() => { if (!disabled) onGive(WITH_HELLO); }} disabled={disabled} data-testid="give-hello-button">{S13.giveButton}</button>
+            <button type="button" className="btn btn-primary btn-lg" style={{ flex: 1 }} onClick={() => { if (!disabled) onGive(WITH_HELLO); }} disabled={disabled} data-testid="give-hello-button">{giveLabel(S13.giveButton, S13.giveButtonFor, seconds)}</button>
           </div>
           <button type="button" className="btn btn-ghost" style={{ marginTop: '0.25rem' }} onClick={() => setUsePassword(true)} data-testid="give-use-password">{PW.helloUsePassword}</button>
         </footer>
@@ -50,7 +52,7 @@ export function GivePasswordFooter({ view, disabled, error, hint, onGive, onBack
         <PasswordField id="give-password" value={pw.value} onChange={pw.set} hint={hint ?? PW.giveHint} onEnter={go} />
         <div style={{ display: 'flex', gap: '0.5rem' }}>
           <button type="button" className="btn btn-ghost" onClick={onBack}>Back</button>
-          <button type="button" className="btn btn-primary btn-lg" style={{ flex: 1 }} onClick={go} disabled={disabled || !pw.value} data-testid="give-password-button">{PW.giveButton}</button>
+          <button type="button" className="btn btn-primary btn-lg" style={{ flex: 1 }} onClick={go} disabled={disabled || !pw.value} data-testid="give-password-button">{giveLabel(PW.giveButton, PW.giveButtonFor, seconds)}</button>
         </div>
         {helloOffered === true && <button type="button" className="btn btn-ghost" style={{ marginTop: '0.25rem' }} onClick={() => setUsePassword(false)} data-testid="give-use-hello">{PW.helloUseHello}</button>}
       </footer>

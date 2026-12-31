@@ -364,6 +364,8 @@ export function AgentReviewPage() {
   const fromProposal = sessionStorage.getItem('agentReplacesProposal') || undefined;
   const driver = useGive(chain ? giveRequest : null, { chain, fromProposal, userId: user?.id ?? '' });
   const { prepared, prepareError, touchView, phoneGive } = driver;
+  // A give under way (chain gateways: the driver; the plain path: `submitting`) locks the form (owner decision 2026-12-30).
+  const giveLocked = driver.locked || submitting;
   const setPrepareTick = (_: unknown) => driver.recheck();
   const unconfirmedIds: Set<string> | null = prepared?.team ? new Set(prepared.team.approvers.filter(a => !a.isYou && !a.confirmed).map(a => a.userId)) : prepared ? new Set() : null;
 
@@ -602,8 +604,8 @@ export function AgentReviewPage() {
   return (
     <>
       <StepIndicator currentStep={4} onStepClick={s => {
-        if (s <= 3) navigate(`/mandates/new/intent?step=${s}`);
-      }} />
+        if (s <= 3 && !giveLocked) navigate(`/mandates/new/intent?step=${s}`);
+      }} disabled={giveLocked} />
 
       {/* DEC-98: the whole review card appears once the profile and its team rules are in. */}
       <LoadGate parts={['give']}>
@@ -614,6 +616,9 @@ export function AgentReviewPage() {
           Review your mandate details before signing.
         </p>
         {chain && giveSummary && <p className="sum-line" data-testid="mandate-summary">{giveSummary}</p>}
+        {/* From the press until the give finishes, nothing that is signed can change (owner decision 2026-12-30): every field, choice and
+            "edit in step" link below is off. A cancel or a refusal unlocks it with the form as it was. */}
+        <fieldset disabled={giveLocked} aria-busy={giveLocked} data-testid="give-form" data-locked={giveLocked ? 'true' : 'false'} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
 
         {/* Copy/Edit moved this mandate to a newer profile version — the AS
             refuses to sign a new one under the old version it was pinned to
@@ -871,6 +876,7 @@ export function AgentReviewPage() {
           </div>
         ) : null}
 
+        </fieldset>
         {atLeastOneUnmet.length > 0 && profile && (
           <p className="cta-helper" data-testid="at-least-one-needed" style={{ marginBottom: '0.5rem' }}>
             {atLeastOneSignHint(profile, atLeastOneUnmet[0])}
@@ -897,6 +903,7 @@ export function AgentReviewPage() {
             <GivePhoneFooter
               view={phoneGive.s === 'refused' ? { s: 'refused', message: phoneGive.message } : { s: phoneGive.s }}
               disabled={!giveRequest || !prepared || approverBlocked || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || ttlExceedsMax || atLeastOneUnmet.length > 0}
+              seconds={driver.signedSeconds}
               onGive={() => { void handleGiveOnPhone(); }}
               onStop={handleStopPhone}
               onClose={() => {
@@ -922,6 +929,7 @@ export function AgentReviewPage() {
               view={touchView}
               disabled={submitting || approverBlocked || !prepared || !!prepared.blocked || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || ttlExceedsMax || atLeastOneUnmet.length > 0}
               // A refusal (a wrong password too) shows in the page's error line above, and the footer stays at its offer.
+              seconds={driver.signedSeconds}
               onGive={pw => { void handleCommit(pw); }}
               onBack={() => navigate('/mandates/new/intent')}
               onClose={() => {}}
@@ -933,6 +941,7 @@ export function AgentReviewPage() {
             <GiveTouchFooter
               view={touchView}
               disabled={submitting || approverBlocked || !prepared || !!prepared.blocked || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || ttlExceedsMax || atLeastOneUnmet.length > 0}
+              seconds={driver.signedSeconds}
               onGive={() => { void handleCommit(); }}
               onBack={() => navigate('/mandates/new/intent')}
               onClose={() => {}}
@@ -940,7 +949,7 @@ export function AgentReviewPage() {
           </div>
         ) : (
         <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <button className="btn btn-ghost" onClick={() => navigate('/mandates/new/intent')}>Back</button>
+            <button className="btn btn-ghost" disabled={submitting} onClick={() => navigate('/mandates/new/intent')}>Back</button>
             <button
               className="btn btn-primary btn-lg"
               style={{ flex: 1 }}

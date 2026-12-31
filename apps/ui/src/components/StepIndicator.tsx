@@ -5,6 +5,8 @@ const STEP_LABELS = ['Scope & Limits', 'Intent', 'Sign'];
 interface Props {
   currentStep: number; // 2-4: scope+limits, intent, authorize
   onStepClick?: (step: number) => void;
+  /** A give under way: no step and no Cancel can be pressed (owner decision 2026-12-30: the form is locked while giving). */
+  disabled?: boolean;
 }
 
 /**
@@ -14,7 +16,7 @@ interface Props {
  * inline-flex version centred the connector on circle+label and hung it off
  * the label's edge, so it sat too low and ran into the current step's ring.
  */
-export function StepIndicator({ currentStep, onStepClick }: Props) {
+export function StepIndicator({ currentStep, onStepClick, disabled = false }: Props) {
   const navigate = useNavigate();
 
   return (
@@ -26,7 +28,7 @@ export function StepIndicator({ currentStep, onStepClick }: Props) {
           const isCurrent = step === currentStep;
           // The connector into this step is "done" once the previous step is.
           const reached = step - 1 < currentStep;
-          const clickable = isCompleted && !!onStepClick;
+          const clickable = isCompleted && !!onStepClick && !disabled;
           return (
             <li
               key={step}
@@ -53,6 +55,7 @@ export function StepIndicator({ currentStep, onStepClick }: Props) {
         type="button"
         className="btn btn-ghost btn-sm wizard-cancel"
         onClick={() => navigate('/mandates?new=1')}
+        disabled={disabled}
       >
         Cancel
       </button>

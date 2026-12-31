@@ -5,6 +5,7 @@
  */
 import { S13 } from './texts';
 import { ResultStamp } from '../components/ResultStamp';
+import { giveLabel } from './give-view';
 
 export type GivePhoneView =
   | { s: 'offered' }
@@ -14,13 +15,15 @@ export type GivePhoneView =
   | { s: 'stopped' }
   | { s: 'refused'; message: string };
 
-export function GivePhoneFooter({ view, onGive, onStop, onClose, disabled }: {
+export function GivePhoneFooter({ view, onGive, onStop, onClose, disabled, seconds }: {
   view: GivePhoneView;
   onGive: () => void;
   onStop: () => void;
   onClose: () => void;
   /** The give itself is not possible yet (no title, no duration, …): the offer is shown but cannot be sent. */
   disabled?: boolean;
+  /** The duration that will be signed (the checked plan's ttl_seconds): the button names it. Absent: today's words. */
+  seconds?: number | null;
 }) {
   if (view.s === 'given') {
     // The shared result stamp over the whole card, centred above the pinned Close (UI spec §17), as after a give with Touch ID.
@@ -35,7 +38,7 @@ export function GivePhoneFooter({ view, onGive, onStop, onClose, disabled }: {
         <>
           <p className="form-hint" style={{ margin: '0 0 var(--space-2)' }}>{S13.givePhoneOffer}</p>
           <div className="av3-btns av3-btns-give">
-            <button type="button" className="av3-btn av3-btn-primary" onClick={onGive} disabled={disabled || view.s === 'sending'} data-testid="give-phone-send">{S13.givePhoneButton}</button>
+            <button type="button" className="av3-btn av3-btn-primary" onClick={onGive} disabled={disabled || view.s === 'sending'} data-testid="give-phone-send">{giveLabel(S13.givePhoneButton, S13.givePhoneButtonFor, seconds)}</button>
             <button type="button" className="av3-btn" onClick={onClose} disabled={view.s === 'sending'} data-testid="give-phone-cancel">{S13.givePhoneCancel}</button>
           </div>
         </>
