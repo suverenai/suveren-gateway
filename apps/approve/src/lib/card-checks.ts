@@ -162,6 +162,11 @@ export function toolDisplayOf(display: unknown, executionMapping: Record<string,
 
 /** Which route decides this proposal for this person (`pendingApprovers` names them: above-cap; else their own queue). */
 export function routeFor(proposal: Proposal, userId: string): DecisionRoute | null {
+  // The owner's own open decision first (protocol 0.8, Group roles, rule 7): an owner who is also on the team's approver list is
+  // named among the approvers of her own `review` proposal above the cap, but decides it as its owner (the approver route refuses her).
+  const committed = proposal.committedBy ?? {};
+  const own = (proposal.pendingDomains ?? []).find((d) => d === userId && !(d in committed));
+  if (own && (proposal.pendingApprovers?.length ?? 0) > 0) return { kind: 'domain', domain: own };
   if ((proposal.pendingApprovers ?? []).includes(userId)) return { kind: 'approver' };
   const domains = proposal.pendingDomains ?? [];
   // The Personal domain is the account id or the placeholder `owner` (the AS accepts both for the owner).
