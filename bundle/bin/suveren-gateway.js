@@ -14,10 +14,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createConnection } from 'node:net';
 import { secureDataDir, DataDirRefused } from '../lib/data-dir-secure.mjs';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, unlinkSync, statSync, renameSync } from 'node:fs';
-import { homedir, platform, userInfo } from 'node:os';
+import { homedir, platform, tmpdir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { buildLaunchAgentPlist, buildMacLauncher, buildSystemdUnit, buildWindowsTaskXml, serviceOwnsInstall } from '../lib/autostart-templates.mjs';
+import { buildLaunchAgentPlist, buildMacLauncher, buildSystemdUnit, buildWindowsTaskXml, serviceOwnsInstall, parseWhoamiSid, windowsTaskName, WINDOWS_LEGACY_TASK_NAME } from '../lib/autostart-templates.mjs';
 import { keepUsedAuthorityServer, keptAuthorityServerLine } from '../lib/as-url-migration.mjs';
 import { asInUseLine } from '../lib/as-in-use-words.mjs';
 import { describeAsUrl, testServerStartNote, readConfig, writeConfig, validateAsUrl, validateCaFile, validateAppOrigin, validateProxyUrl, validatePinTls, resolveProxyUrl, resolveAsUrl, resolveAsUrlWithSource, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation, resolveDeviceKeys } from '../lib/config.mjs';
@@ -1258,8 +1258,10 @@ function serviceRunning() {
     // every non-English machine as stopped, and restart silently falls back to
     // the manual path. Get-ScheduledTask's State is a .NET enum; its name is
     // English on every locale.
+    let taskName;
+    try { taskName = windowsActiveTaskName(); } catch { return false; }
     const p = runQuiet('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-      `(Get-ScheduledTask -TaskName '${WIN_TASK_NAME}' -ErrorAction Stop).State`]);
+      `(Get-ScheduledTask -TaskName '${taskName}' -ErrorAction Stop).State`]);
     if (p.status === 0 && /^Running/m.test((p.stdout || '').trim())) return true;
     // Installed again while the instance of the earlier task still runs: the
     // new task is "Ready", the gateway it will replace is serving.
@@ -1276,7 +1278,7 @@ function serviceRunning() {
  * outlives its task.
  */
 function serviceInstalled() {
-  if (platform() === 'win32') return runQuiet('schtasks', ['/Query', '/TN', WIN_TASK_NAME]).status === 0;
+  if (platform() === 'win32') { try { return windowsTaskExists(windowsActiveTaskName()); } catch { return false; } }
   return serviceDefinitionText() != null;
 }
 
@@ -1385,7 +1387,7 @@ function serviceRestart() {
       `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | ` +
       `Where-Object { $_.CommandLine -like '*${like}*' } | ` +
       `ForEach-Object { taskkill.exe /PID $_.ProcessId /T /F } | Out-Null`]);
-    runQuiet('schtasks', ['/Run', '/TN', WIN_TASK_NAME]);
+    runQuiet('schtasks', ['/Run', '/TN', windowsActiveTaskName()]); // serviceInstalled() already proved the name resolves
   } else {
     runQuiet('systemctl', ['--user', 'restart', SYSTEMD_UNIT]);
   }
@@ -1546,7 +1548,59 @@ async function serviceStatusMac() {
 
 // ─── Windows: Task Scheduler (ONLOGON) ──────────────────────────────────
 
-const WIN_TASK_NAME = 'Suveren';
+let windowsSidCache = null;
+
+/**
+ * This account's SID (`whoami /user`, whose CSV output is the same on every
+ * locale). Throws when it cannot be read: the task name is derived from it, and
+ * falling back to a shared name is exactly the bug this replaces.
+ */
+function windowsSid() {
+  if (windowsSidCache) return windowsSidCache;
+  const r = runQuiet(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'whoami.exe'), ['/user', '/fo', 'csv', '/nh']);
+  const sid = r.status === 0 ? parseWhoamiSid(r.stdout) : null;
+  if (!sid) throw new Error(`could not read this Windows account's id (whoami exited ${r.status}): ${(r.stderr || r.stdout || '').trim()}`);
+  windowsSidCache = sid;
+  return sid;
+}
+
+/** The task of THIS account: Suveren-<SID>. */
+function windowsOwnTaskName() {
+  return windowsTaskName(windowsSid());
+}
+
+function windowsTaskExists(name) {
+  return runQuiet('schtasks', ['/Query', '/TN', name]).status === 0;
+}
+
+/**
+ * Is the old, machine-wide task "Suveren" THIS account's? Earlier versions
+ * registered every account's task under that one name; whoever came first owned
+ * it. Ours only if it exists and its principal resolves to our SID. Another
+ * account's task, or one we cannot read, is never ours and is never touched.
+ */
+function windowsLegacyTaskIsOurs() {
+  if (!windowsTaskExists(WINDOWS_LEGACY_TASK_NAME)) return false;
+  const p = runQuiet('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+    `$u = (Get-ScheduledTask -TaskName '${WINDOWS_LEGACY_TASK_NAME}' -ErrorAction Stop).Principal.UserId; ` +
+    `if (-not $u) { exit 3 }; ` +
+    `try { ([Security.Principal.NTAccount]$u).Translate([Security.Principal.SecurityIdentifier]).Value } catch { $u }`]);
+  if (p.status !== 0) return false;
+  const owner = (p.stdout || '').trim().toUpperCase();
+  // A SID, or the name we registered it under (windowsUserId); Entra ID and some domain names do not translate.
+  return owner === windowsSid().toUpperCase() || owner === windowsUserId().toUpperCase();
+}
+
+/**
+ * The task name every status / restart / uninstall works on: this account's own;
+ * or, before the first `service install` after an update, the old shared one
+ * when it is ours.
+ */
+function windowsActiveTaskName() {
+  const own = windowsOwnTaskName();
+  if (windowsTaskExists(own)) return own;
+  return windowsLegacyTaskIsOurs() ? WINDOWS_LEGACY_TASK_NAME : own;
+}
 
 /**
  * Who the login task runs as, as `DOMAIN\user` when a domain is known.
@@ -1564,8 +1618,17 @@ function windowsUserId() {
   return domain ? `${domain}\\${name}` : name;
 }
 
+/** A failed setup: say it, and leave the reason where a silent installer's log can be found (best effort). */
+function windowsSetupFailed(lines) {
+  for (const l of lines) console.error(l);
+  try { writeFileSync(join(tmpdir(), 'suveren-gateway-setup.log'), lines.join('\n') + '\n'); } catch { /* best effort */ }
+  process.exit(1);
+}
+
 async function serviceInstallWindows() {
-  ensureDataDir();
+  try { ensureDataDir(); } catch (e) {
+    windowsSetupFailed([`Setup stopped: Suveren cannot create its data folder ${DATA_DIR}. Pick a folder you can write to.`, String(e && e.message || e)]);
+  }
   safeUnlink(AUTOSTART_REMOVED_FILE);
 
   // Deliberately does NOT stop the running gateway — see the macOS note.
@@ -1598,13 +1661,28 @@ async function serviceInstallWindows() {
   writeFileSync(xmlPath, '\ufeff' + xml, { encoding: 'utf16le' });
 
   // /F overwrites an existing task, so install is idempotent.
-  const r = runQuiet('schtasks', ['/Create', '/TN', WIN_TASK_NAME, '/XML', xmlPath, '/F']);
+  let taskName;
+  try { taskName = windowsOwnTaskName(); } catch (e) {
+    safeUnlink(xmlPath);
+    windowsSetupFailed(['Setup stopped: your Windows account could not be identified.', String(e && e.message || e)]);
+  }
+  const r = runQuiet('schtasks', ['/Create', '/TN', taskName, '/XML', xmlPath, '/F']);
   safeUnlink(xmlPath);
 
   if (r.status !== 0) {
-    console.error('Could not register the scheduled task.');
-    console.error(r.stderr || r.stdout || '');
-    process.exit(1);
+    windowsSetupFailed(['Could not register the scheduled task.', (r.stderr || r.stdout || '').trim()]);
+  }
+
+  // Migration: an update from a version that registered the one shared task
+  // "Suveren". Our own task now exists, so remove the old one — but only if it
+  // is ours; another account's is never touched. Never two tasks for one person.
+  if (windowsLegacyTaskIsOurs()) {
+    const d = runQuiet('schtasks', ['/Delete', '/TN', WINDOWS_LEGACY_TASK_NAME, '/F']);
+    if (d.status !== 0) {
+      // A warning, not a failure: the new task works; a failed install would only roll the update back.
+      console.error(`Your login task works. An old task named "${WINDOWS_LEGACY_TASK_NAME}" is still there. Remove it in Task Scheduler.`);
+      console.error((d.stderr || d.stdout || '').trim());
+    }
   }
 
   console.log('✓ Suveren gateway installed as a login task.');
@@ -1613,33 +1691,50 @@ async function serviceInstallWindows() {
   if (await isAlreadyRunning()) console.log('  Your current gateway keeps running — nothing was interrupted.');
   printAfterRestart();
   console.log('');
-  console.log(`  Task:       ${WIN_TASK_NAME} (Task Scheduler, current user)`);
+  console.log(`  Task:       ${taskName} (Task Scheduler, current user)`);
   console.log('  Status:     suveren-gateway service status');
   console.log('  Remove:     suveren-gateway service uninstall');
 }
 
 async function serviceUninstallWindows() {
   recordUninstalledInstance(windowsAutostartPids());
-  const r = runQuiet('schtasks', ['/Delete', '/TN', WIN_TASK_NAME, '/F']);
-  if (r.status !== 0 && !/cannot find/i.test(r.stderr + r.stdout)) {
-    console.error('Could not remove the scheduled task.');
-    console.error(r.stderr || r.stdout || '');
+  // This account's own task, and the old shared one only if it is ours.
+  const names = [];
+  try {
+    const own = windowsOwnTaskName();
+    if (windowsTaskExists(own)) names.push(own);
+    if (windowsLegacyTaskIsOurs()) names.push(WINDOWS_LEGACY_TASK_NAME);
+  } catch (e) {
+    console.error('Could not remove the scheduled task: ' + e.message);
     process.exit(1);
+  }
+  for (const name of names) {
+    const r = runQuiet('schtasks', ['/Delete', '/TN', name, '/F']);
+    if (r.status !== 0) {
+      console.error('Could not remove the scheduled task.');
+      console.error(r.stderr || r.stdout || '');
+      process.exit(1);
+    }
   }
   console.log('✓ Login task removed. The gateway will no longer start on login.');
   console.log('  (A currently-running instance keeps running until you `suveren-gateway stop`.)');
 }
 
 async function serviceStatusWindows() {
-  const r = runQuiet('schtasks', ['/Query', '/TN', WIN_TASK_NAME, '/FO', 'LIST']);
-  const installed = r.status === 0;
+  let name;
+  try { name = windowsActiveTaskName(); } catch (e) {
+    console.log('Login service: not installed');
+    console.log(`  (${e.message})`);
+    return;
+  }
+  const installed = windowsTaskExists(name);
   console.log(`Login service: ${installed ? 'installed' : 'not installed'}`);
   if (installed) {
-    console.log(`  Task:   ${WIN_TASK_NAME}`);
+    console.log(`  Task:   ${name}`);
     // Locale-independent state (see serviceRunning): the schtasks LIST value
     // is localized; the PowerShell enum name is not.
     const st = runQuiet('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-      `(Get-ScheduledTask -TaskName '${WIN_TASK_NAME}' -ErrorAction Stop).State`]);
+      `(Get-ScheduledTask -TaskName '${name}' -ErrorAction Stop).State`]);
     const state = (st.stdout || '').trim();
     if (st.status === 0 && state) console.log(`  State:  ${state}`);
   }

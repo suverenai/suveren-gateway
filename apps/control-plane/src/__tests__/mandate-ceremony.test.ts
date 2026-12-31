@@ -482,6 +482,31 @@ describe('changing a mandate: built from the signed old one, never from what the
   });
 });
 
+describe('a give on a device chain tells what it was given with (onIssued carries the signing path\'s own answer)', () => {
+  const chain = (via?: string) => ({
+    active: () => true,
+    issue: async () => ({ mandateId: 'm1', mandateVersion: 1, expiresAt: 2_000_000_000, request: { mandate_id: 'm1', mandate_version: 1, expires_at: 2_000_000_000 }, approvers: [], ...(via ? { via } : {}) }),
+    revoke: async () => { throw new Error('must not be asked'); },
+  }) as unknown as CeremonyDeps['grants'];
+
+  const asWithDisclosure = (): CeremonyDeps['as'] => {
+    const base = fakeAs().as;
+    return async (m, path, body) => path === '/api/users/me/identity-disclosure' ? { status: 200, body: { verified: false } } : base(m, path, body);
+  };
+
+  it.each(['touch-id', 'windows-hello', 'password'])('%s reaches onIssued', async (via) => {
+    const told: unknown[] = [];
+    await createMandate(REQ, { ...deps(asWithDisclosure(), { grants: chain(via) }).d, onIssued: (i) => told.push(i) });
+    expect(told).toEqual([{ mandateId: 'm1', via }]);
+  });
+
+  it('a signing path that reports no method tells none', async () => {
+    const told: unknown[] = [];
+    await createMandate(REQ, { ...deps(asWithDisclosure(), { grants: chain() }).d, onIssued: (i) => told.push(i) });
+    expect(told).toEqual([{ mandateId: 'm1' }]);
+  });
+});
+
 describe('device keys (step 13): a gateway without a device chain creates mandates exactly as before', () => {
   const inactive = { active: () => false, issue: async () => { throw new Error('must not be asked'); }, revoke: async () => { throw new Error('must not be asked'); } } as unknown as CeremonyDeps['grants'];
 
