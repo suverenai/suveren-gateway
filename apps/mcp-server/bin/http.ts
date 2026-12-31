@@ -1893,7 +1893,7 @@ startupChecks().then(() => holdOtherLoopback(app, port, bindHost)).then((held) =
         if (entry.outcome === 'replaced' && (proposal.tool === 'setup__create_mandate' || proposal.tool === 'setup__change_mandate')) {
           const g = await controlPlaneProposalGive(proposal.id);
           if (g.waiting) continue;
-          if (g.given) entry.given = { authorizationId: g.given.authorizationId, isChange: proposal.tool === 'setup__change_mandate' };
+          if (g.given) entry.given = { authorizationId: g.given.authorizationId, isChange: proposal.tool === 'setup__change_mandate', ...(g.given.via ? { via: g.given.via } : {}) };
         }
         state.outcomeOutbox.recordIfNew(entry);
       }

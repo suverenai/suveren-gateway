@@ -204,6 +204,15 @@
     <SetProperty Id="MCP_PORT" Action="DefaultMcpPort" Value="3430" After="RememberMcpPort" Sequence="ui" Condition="NOT MCP_PORT" />
     <SetProperty Id="DATA_DIR" Action="DefaultDataDir" Value="[%USERPROFILE]\.suveren" After="RememberDataDir" Sequence="ui" Condition="NOT DATA_DIR" />
 
+    <!-- Refuse to install as LocalSystem (SID S-1-5-18). Intune's "device context" runs msiexec as
+         SYSTEM; this per-user package would then install into SYSTEM's own profile, and its start
+         step failed with nobody to see it. Only that one account is refused: a normal user, and an
+         administrator (elevated or not) have their own SID. "Installed" keeps a removal possible as
+         SYSTEM, so a wrong install made this way can still be taken off. The text is owner-approved. -->
+    <Launch
+      Condition="Installed OR UserSID &lt;&gt; &quot;S-1-5-18&quot;"
+      Message="Install Suveren as the person who uses this computer, not as System. In Intune, set the install behaviour to User." />
+
     <Launch
       Condition="Installed OR ($(var.SettingsValid))"
       Message="Invalid gateway settings. AS_URL must start with https:// (http:// only for localhost); PORT and MCP_PORT must be numbers from 1024 to 65535 and differ from each other (defaults 3400 and 3430); DATA_DIR must be a full path such as D:\Suveren." />
@@ -398,25 +407,25 @@
          UPGRADINGPRODUCTCODE): an upgrade keeps the task, whose launcher path is the same
          across versions.
 
-         StartGatewayAfterInstall — COMMIT action (runs only after the whole transaction
-         succeeded), scheduled Before="InstallFinalize" (After="InstallFinalize" failed every
-         install with 2762). Through the launcher it first unpacks runtime.zip (`prepare`),
-         then registers autostart (`service install`, idempotent) and runs the task, so the gateway is up after a fresh install and after an upgrade — silently, no
-         browser (the interactive Finish checkbox opens the browser separately).
+         RegisterGatewayTask + StartGatewayAfterInstall — see below: deferred, Return="check". Through the
+         launcher `service install` first unpacks runtime.zip (`prepare`), then registers THIS person's login
+         task (Suveren-<SID>; an old shared task "Suveren" of this person is moved), and the task is run, so the
+         gateway is up after a fresh install and after an upgrade — silently, no browser (the interactive
+         Finish checkbox opens the browser separately).
 
-         All Return="ignore": a gateway that is not running or a missing task must never fail
-         the install. -->
+         StopGateway and the task removal are Return="ignore": a gateway that is not running or a missing task
+         must never fail the install. The two setup actions are NOT ignored: a failure there fails the install. -->
     <CustomAction
       Id="StopGateway"
       Directory="INSTALLFOLDER"
-      ExeCommand="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;$ErrorActionPreference='SilentlyContinue'; schtasks.exe /End /TN Suveren 2&gt;$null; $p=('[INSTALLFOLDER]').TrimEnd('\').ToLower()+'\'; Get-Process -Name node | Where-Object { $_.Path -and $_.Path.ToLower().StartsWith($p) } | Stop-Process -Force&quot;"
+      ExeCommand="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;$ErrorActionPreference='SilentlyContinue'; $s=(&amp; $env:SystemRoot\System32\whoami.exe /user /fo csv /nh) -replace '^.*\x22(S-1-\d+(-\d+)+)\x22.*$','$1'; schtasks.exe /End /TN ('Suveren-'+$s) 2&gt;$null; $p=(Get-Location).Path.TrimEnd('\').ToLower()+'\'; if ((Get-ScheduledTask -TaskName 'Suveren').Actions.Arguments.ToLower().Contains($p)) { schtasks.exe /End /TN Suveren 2&gt;$null }; Get-Process -Name node | Where-Object { $_.Path -and $_.Path.ToLower().StartsWith($p) } | Stop-Process -Force&quot;"
       Execute="immediate"
       Return="ignore" />
 
     <CustomAction
       Id="RemoveScheduledTaskOnUninstall"
       Directory="INSTALLFOLDER"
-      ExeCommand="schtasks.exe /Delete /TN Suveren /F"
+      ExeCommand="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;$ErrorActionPreference='SilentlyContinue'; $s=(&amp; $env:SystemRoot\System32\whoami.exe /user /fo csv /nh) -replace '^.*\x22(S-1-\d+(-\d+)+)\x22.*$','$1'; schtasks.exe /Delete /TN ('Suveren-'+$s) /F; $p=(Get-Location).Path.TrimEnd('\').ToLower()+'\'; if ((Get-ScheduledTask -TaskName 'Suveren').Actions.Arguments.ToLower().Contains($p)) { schtasks.exe /Delete /TN Suveren /F }; exit 0&quot;"
       Execute="deferred"
       Impersonate="yes"
       Return="ignore" />
@@ -433,13 +442,51 @@
       Impersonate="yes"
       Return="ignore" />
 
+    <!-- The launcher unpacks runtime.zip into folders Windows Installer does not track; a fresh install
+         that rolls back (RegisterGatewayTask failed) must not leave them behind. -->
+    <CustomAction
+      Id="RollbackRuntime"
+      Directory="INSTALLFOLDER"
+      ExeCommand="cmd.exe /c rmdir /s /q &quot;[INSTALLFOLDER]integrations&quot; &amp; rmdir /s /q &quot;[INSTALLFOLDER]gateway\node_modules&quot; &amp; rmdir /s /q &quot;[INSTALLFOLDER]runtime.lock&quot; &amp; del /q &quot;[INSTALLFOLDER]runtime.extracted&quot;"
+      Execute="rollback"
+      Impersonate="yes"
+      Return="ignore" />
+
+    <!-- RegisterGatewayTask — DEFERRED, before InstallFinalize, Return="check": it registers this
+         person's own login task (`service install`; the task is named after the user's SID, so
+         two people on one PC both get one). When that fails — the data folder cannot be created,
+         Task Scheduler refuses — the install FAILS and rolls back (msiexec exits 1603 and the log
+         shows the action's return value), instead of "translated to success" with no gateway and
+         nobody told. The CLI's own message goes to its output and, best effort, to suveren-gateway-setup.log in the temp folder. -->
+    <CustomAction
+      Id="RegisterGatewayTask"
+      Directory="INSTALLFOLDER"
+      ExeCommand="cmd.exe /c &quot;&quot;[INSTALLFOLDER]suveren-gateway.cmd&quot; service install&quot;"
+      Execute="deferred"
+      Impersonate="yes"
+      Return="check" />
+
+    <!-- Undo of the above on a fresh install that rolls back: the task would point at a launcher that is gone. -->
+    <CustomAction
+      Id="RollbackGatewayTask"
+      Directory="INSTALLFOLDER"
+      ExeCommand="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;$ErrorActionPreference='SilentlyContinue'; $s=(&amp; $env:SystemRoot\System32\whoami.exe /user /fo csv /nh) -replace '^.*\x22(S-1-\d+(-\d+)+)\x22.*$','$1'; schtasks.exe /End /TN ('Suveren-'+$s); schtasks.exe /Delete /TN ('Suveren-'+$s) /F; exit 0&quot;"
+      Execute="rollback"
+      Impersonate="yes"
+      Return="ignore" />
+
+    <!-- StartGatewayAfterInstall — DEFERRED right after RegisterGatewayTask, Return="check": starts this
+         person's task. Not a commit action: a failing commit action cannot roll back (the install would
+         stay on the machine, reported as failed) and is skipped when rollback is disabled. The only thing
+         left after it is InstallFinalize. Its exit code is schtasks' own, so a task that cannot be started
+         fails the install visibly. -->
     <CustomAction
       Id="StartGatewayAfterInstall"
       Directory="INSTALLFOLDER"
-      ExeCommand="cmd.exe /c &quot;[INSTALLFOLDER]suveren-gateway.cmd&quot; service install &amp; schtasks.exe /Run /TN Suveren"
-      Execute="commit"
+      ExeCommand="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;$s=(&amp; $env:SystemRoot\System32\whoami.exe /user /fo csv /nh) -replace '^.*\x22(S-1-\d+(-\d+)+)\x22.*$','$1'; schtasks.exe /Run /TN ('Suveren-'+$s); exit $LASTEXITCODE&quot;"
+      Execute="deferred"
       Impersonate="yes"
-      Return="ignore" />
+      Return="check" />
 
     <InstallExecuteSequence>
       <!-- Immediate, before InstallValidate: no gateway process may hold files when Windows Installer
@@ -451,7 +498,10 @@
       <Custom Action="RemoveRuntimeOnUninstall" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <!-- Commit: runs only once the whole transaction has succeeded, but must be SCHEDULED before
            InstallFinalize (After="InstallFinalize" failed every install with error 2762). -->
-      <Custom Action="StartGatewayAfterInstall" Before="InstallFinalize" Condition="NOT REMOVE=&quot;ALL&quot;" />
+      <Custom Action="RollbackGatewayTask" Before="RegisterGatewayTask" Condition="NOT REMOVE=&quot;ALL&quot; AND NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="RollbackRuntime" Before="RegisterGatewayTask" Condition="NOT REMOVE=&quot;ALL&quot; AND NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="RegisterGatewayTask" Before="InstallFinalize" Condition="NOT REMOVE=&quot;ALL&quot;" />
+      <Custom Action="StartGatewayAfterInstall" After="RegisterGatewayTask" Condition="NOT REMOVE=&quot;ALL&quot;" />
     </InstallExecuteSequence>
 
   </Package>

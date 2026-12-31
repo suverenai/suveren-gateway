@@ -299,7 +299,7 @@ jobs:
         run: |
           suveren-gateway service install
           if ($LASTEXITCODE -ne 0) { throw "service install exited $LASTEXITCODE" }
-          $t = Get-ScheduledTask -TaskName 'Suveren' -ErrorAction Stop
+          $t = Get-ScheduledTask -TaskName "Suveren-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)" -ErrorAction Stop
           $a = $t.Actions[0]
           Write-Host "action: $($a.Execute) $($a.Arguments)"
           if ($a.Execute -notlike '*\System32\conhost.exe') { throw "Command '$($a.Execute)', expected conhost.exe" }
@@ -319,7 +319,7 @@ jobs:
         shell: pwsh
         run: |
           . .github/autostart/wait-health.ps1
-          schtasks /Run /TN Suveren
+          schtasks /Run /TN "Suveren-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
           if ($LASTEXITCODE -ne 0) { throw "schtasks /Run exited $LASTEXITCODE" }
           $h = Wait-Health $env:CP_PORT 180
           Wait-Health $env:MCP_PORT 90 | Out-Null
@@ -372,7 +372,7 @@ jobs:
           . .github/autostart/wait-health.ps1
           suveren-gateway service uninstall
           if ($LASTEXITCODE -ne 0) { throw "service uninstall exited $LASTEXITCODE" }
-          if (Get-ScheduledTask -TaskName 'Suveren' -ErrorAction SilentlyContinue) { throw "task still registered" }
+          if (Get-ScheduledTask -TaskName "Suveren-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)" -ErrorAction SilentlyContinue) { throw "task still registered" }
           $s = suveren-gateway service status | Out-String
           if ($s -notmatch 'not installed') { throw "service status: $s" }
           $marker = Join-Path $env:USERPROFILE '.suveren\autostart-removed.json'
@@ -395,7 +395,7 @@ jobs:
           . .github/autostart/wait-health.ps1
           suveren-gateway service install
           if ($LASTEXITCODE -ne 0) { throw "service install exited $LASTEXITCODE" }
-          schtasks /Run /TN Suveren
+          schtasks /Run /TN "Suveren-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
           if ($LASTEXITCODE -ne 0) { throw "schtasks /Run exited $LASTEXITCODE" }
           Wait-Health $env:CP_PORT 180 | Out-Null
           suveren-gateway service uninstall
@@ -409,13 +409,103 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "stop exited $LASTEXITCODE" }
           Wait-Down $env:CP_PORT 30
 
+      - name: Two people on one PC, and the move from the old shared task "Suveren"
+        # Windows PowerShell 5.1: Start-Process -Credential (a second local user) is reliable there.
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # One install both people can read: the runner's profile is closed to a second account.
+          $shared = 'C:\suveren-shared'
+          New-Item -ItemType Directory -Force $shared | Out-Null
+          $tarball = (Get-ChildItem $env:RUNNER_TEMP -Filter '*.tgz' | Select-Object -First 1).FullName
+          if (-not $tarball) { throw "no packed tarball in $env:RUNNER_TEMP" }
+          npm install -g --prefix $shared --no-audit --no-fund $tarball
+          if ($LASTEXITCODE -ne 0) { throw "npm install exited $LASTEXITCODE" }
+          $cli = (Get-ChildItem $shared -Recurse -Filter suveren-gateway.js | Where-Object { $_.FullName -like '*\bin\suveren-gateway.js' } | Select-Object -First 1).FullName
+          if (-not $cli) { throw "CLI not found under $shared" }
+          $node = (Get-Command node).Source
+          $out = Join-Path $shared 'out'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          icacls $shared /grant 'Users:(OI)(CI)M' | Out-Null
+
+          $userA = "$env:USERDOMAIN\$env:USERNAME"
+          $sidA = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $pw = 'Aa1!' + [guid]::NewGuid().ToString('N')
+          Write-Host "::add-mask::$pw"
+          New-LocalUser -Name suvB -Password (ConvertTo-SecureString $pw -AsPlainText -Force) -AccountNeverExpires -PasswordNeverExpires | Out-Null
+          Add-LocalGroupMember -Group 'Users' -Member 'suvB'
+          $sidB = (New-Object Security.Principal.NTAccount("$env:COMPUTERNAME\suvB")).Translate([Security.Principal.SecurityIdentifier]).Value
+          $cred = New-Object Management.Automation.PSCredential("$env:COMPUTERNAME\suvB", (ConvertTo-SecureString $pw -AsPlainText -Force))
+          Write-Host "A = $userA ($sidA); B = suvB ($sidB)"
+
+          function Invoke-Cli($who, [string[]]$cliArgs) {
+            $o = Join-Path $out "$who.out"; $e = Join-Path $out "$who.err"
+            $a = @{ FilePath = $node; ArgumentList = (@("`"$cli`"") + $cliArgs); Wait = $true; PassThru = $true; NoNewWindow = $true; RedirectStandardOutput = $o; RedirectStandardError = $e }
+            if ($who -eq 'B') { $a.Remove('NoNewWindow'); $a.Credential = $cred; $a.LoadUserProfile = $true; $a.WorkingDirectory = 'C:\' }
+            $p = Start-Process @a
+            $text = (Get-Content $o -Raw) + (Get-Content $e -Raw)
+            Write-Host "--- $who : service $($cliArgs -join ' ') -> exit $($p.ExitCode)"; Write-Host $text
+            [pscustomobject]@{ Code = $p.ExitCode; Text = $text }
+          }
+          function Task($name) { Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue }
+
+          try {
+            # Person A has the OLD task: the one shared name, as earlier versions registered it.
+            $act = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument "--headless `"$node`" `"$shared\old\server.js`" --autostart"
+            Register-ScheduledTask -TaskName 'Suveren' -Action $act -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $userA) `
+              -Principal (New-ScheduledTaskPrincipal -UserId $userA -LogonType Interactive -RunLevel Limited) | Out-Null
+            if (-not (Task 'Suveren')) { throw "could not set up the old task" }
+
+            # B installs: before the fix this was "Access is denied" (A owns the name), with nothing for B.
+            $r = Invoke-Cli 'B' @('service','install')
+            if ($r.Code -ne 0) { throw "B: service install exited $($r.Code)" }
+            $tb = Task "Suveren-$sidB"
+            if (-not $tb) { throw "B has no task Suveren-$sidB" }
+            if ($tb.Principal.UserId -notmatch 'suvB') { throw "B's task runs as '$($tb.Principal.UserId)'" }
+            $legacy = Task 'Suveren'
+            if (-not $legacy) { throw "B's install removed A's old task" }
+            if ($legacy.Principal.UserId -notmatch [regex]::Escape($env:USERNAME)) { throw "A's old task changed owner: $($legacy.Principal.UserId)" }
+            $r = Invoke-Cli 'B' @('service','status')
+            if ($r.Text -notmatch "Suveren-$sidB") { throw "B's status does not name B's own task" }
+
+            # A: status already finds the old task of A's; install moves to the per-person name and removes the old one.
+            $r = Invoke-Cli 'A' @('service','status')
+            if ($r.Text -notmatch 'installed' -or $r.Text -match 'not installed') { throw "A's status does not find A's old task" }
+            $r = Invoke-Cli 'A' @('service','install')
+            if ($r.Code -ne 0) { throw "A: service install exited $($r.Code)" }
+            if (-not (Task "Suveren-$sidA")) { throw "A has no task Suveren-$sidA" }
+            if (Task 'Suveren') { throw "A's old task 'Suveren' is still there: two tasks for one person" }
+            if (-not (Task "Suveren-$sidB")) { throw "A's install touched B's task" }
+            $mine = @(Get-ScheduledTask | Where-Object { $_.TaskName -like 'Suveren*' })
+            if ($mine.Count -ne 2) { throw "expected exactly 2 Suveren tasks (A and B), found $($mine.Count): $($mine.TaskName -join ', ')" }
+            # Install again: idempotent, still two.
+            $r = Invoke-Cli 'A' @('service','install')
+            if ($r.Code -ne 0) { throw "A: second service install exited $($r.Code)" }
+            if (@(Get-ScheduledTask | Where-Object { $_.TaskName -like 'Suveren*' }).Count -ne 2) { throw "a second install changed the task count" }
+
+            # B removes B's; A's stays.
+            $r = Invoke-Cli 'B' @('service','uninstall')
+            if ($r.Code -ne 0) { throw "B: service uninstall exited $($r.Code)" }
+            if (Task "Suveren-$sidB") { throw "B's task is still there" }
+            if (-not (Task "Suveren-$sidA")) { throw "B's uninstall removed A's task" }
+            $r = Invoke-Cli 'A' @('service','uninstall')
+            if ($r.Code -ne 0) { throw "A: service uninstall exited $($r.Code)" }
+            if (Task "Suveren-$sidA") { throw "A's task is still there" }
+            Write-Host "confirmed: two people on one PC each have their own task; A's old task moved, B's was never touched"
+          } finally {
+            $ErrorActionPreference = 'Continue'
+            Get-ScheduledTask | Where-Object { $_.TaskName -like 'Suveren*' } | Unregister-ScheduledTask -Confirm:$false
+            Remove-LocalUser -Name suvB
+            $global:LASTEXITCODE = 0
+          }
+
       - name: Clean up and log on failure
         if: always()
         shell: pwsh
         run: |
           Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*server.js*--autostart*' } |
             ForEach-Object { taskkill.exe /PID $_.ProcessId /T /F | Out-Null }
-          schtasks /Delete /TN Suveren /F 2>$null | Out-Null
+          Get-ScheduledTask | Where-Object { $_.TaskName -like 'Suveren*' } | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue
           $log = Join-Path $env:USERPROFILE '.suveren\gateway.log'
           if (Test-Path $log) { Get-Content $log -Tail 200 }
           $global:LASTEXITCODE = 0
