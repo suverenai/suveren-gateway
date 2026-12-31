@@ -42,6 +42,11 @@ import { DurationField, DURATION_TEXT } from '../components/DurationField';
 import { ttlMaxOf, prefillDuration, customFieldFor, exceedsMax, durationLabel } from '../lib/duration-choice';
 import { useSpUrl, teamSettingsHref, ENABLE_IN_TEAM_SETTINGS } from '../lib/use-sp-url';
 
+/** Under Commitment, and above the give button, when the profile allows no mode at all. */
+const NO_MODE_TEXT = 'This profile allows no commitment mode, so no mandate can be signed under it. Its publisher must fix the profile.';
+/** Above the give button when the title field is empty. DRAFT: wording not yet approved by the owner. */
+export const GIVE_TITLE_NEEDED = 'Give this mandate a title.';
+
 /** An existing active grant under the same profile, with its local scope. */
 interface ExistingGrant {
   authorizationId: string;
@@ -610,6 +615,22 @@ export function AgentReviewPage() {
 
   const giveDisabled = submitting || approverBlocked || (chain && (!prepared || !!prepared.blocked)) || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || ttlExceedsMax || atLeastOneUnmet.length > 0;
 
+  // Owner, 2026-12-30: a reason that keeps the give button off is said right above the button too, not only at its
+  // field further up (a duration of 372 days left "Give this mandate with Touch ID" off with the reason out of sight).
+  // The same sentence as at the field. The refusals of a give (prepare, AS, touch) and the at-least-one hint already
+  // sit above the button and are not repeated here.
+  const firstUnconfirmed = approverBlocked
+    ? approverLines(approverIds.map((id, i) => ({ userId: id, name: approverNames[i] ?? id })), unconfirmedIds).find(a => a.userId !== user?.id && a.state === 'unconfirmed')
+    : undefined;
+  const giveBlockedReason: string | null =
+    blockedByTeamGate ? [right.reason, right.fix].filter(Boolean).join(' ')
+    : noModeAllowed ? NO_MODE_TEXT
+    : firstUnconfirmed ? `${S13.giveUnconfirmedReason(firstUnconfirmed.name, adminName || S13.heldAdminUnknown)} ${S13.giveUnconfirmedStep(adminName || S13.heldAdminUnknown)}`
+    : !authTitle.trim() ? GIVE_TITLE_NEEDED
+    : ttlSeconds <= 0 ? DURATION_TEXT.needed
+    : ttlExceedsMax && ttlMax !== null ? DURATION_TEXT.tooLong(durationText(ttlSeconds), durationLabel(ttlMax))
+    : null;
+
   return (
     <>
       <StepIndicator currentStep={4} onStepClick={s => {
@@ -696,7 +717,7 @@ export function AgentReviewPage() {
           )}
           {noModeAllowed && (
             <div className="msg-error" style={{ fontSize: '0.75rem', marginTop: '0.25rem' }}>
-              This profile allows no commitment mode, so no mandate can be signed under it. Its publisher must fix the profile.
+              {NO_MODE_TEXT}
             </div>
           )}
         </div>
@@ -908,6 +929,11 @@ export function AgentReviewPage() {
         {/* Every refusal of the give sits right above the button that was pressed, never at the top of a long form (owner,
             2026-12-30; GiveTouch.tsx): read out at once (role="alert"), and the button is offered again below it. */}
         {error && <div className="error-message" role="alert" data-testid="give-error">{error}</div>}
+        {/* Shown wherever a give button is offered (the phone footer has one in "offered" and "stopped"), and also under an
+            older refusal: that one is about the last attempt, this one about why the button is off now. */}
+        {giveBlockedReason && giveBlockedReason !== error && (phoneGive.s === 'offered' || phoneGive.s === 'stopped') && (
+          <p role="alert" className="msg-error" data-testid="give-blocked-reason" style={{ margin: '0 0 0.5rem' }}>{giveBlockedReason}</p>
+        )}
 
         {phoneOffered || phoneGive.s !== 'offered' ? (
           <div className={phoneGive.s === 'given' ? 'card av3-card av3-given-alone' : 'card av3-card'} data-testid="give-phone-card" style={{ position: 'relative' }}>

@@ -9,6 +9,8 @@ import { durationPresets, customSeconds, exceedsMax, durationLabel } from '../li
 export const DURATION_TEXT = {
   /** Always under the buttons once the profile's maximum is known. Item 15.1. */
   longest: (max: string): string => `Longest possible: ${max}.`,
+  /** No duration chosen yet (or the custom field is empty or unreadable): Sign stays off. */
+  needed: 'Choose how long this mandate should last.',
   /** The person typed more than the maximum: nothing is signed until they choose less. Item 15.2. */
   tooLong: (asked: string, max: string): string => `${asked} is too long. This mandate can last at most ${max}. Choose ${max} or less.`,
   /** The server refused the duration and the page does not know the maximum (the profile did not load). Item 15.6. */
@@ -105,7 +107,7 @@ export function DurationField({ seconds, max, customText, customUnit, cutFrom, n
           <p className="cta-helper" data-testid="duration-longest" style={{ width: '100%', margin: 0 }}>{DURATION_TEXT.longest(durationLabel(max))}</p>
         )}
         {seconds <= 0 && (
-          <p className="cta-helper" data-testid="duration-needed" style={{ width: '100%', margin: 0 }}>Choose how long this mandate should last.</p>
+          <p className="cta-helper" data-testid="duration-needed" style={{ width: '100%', margin: 0 }}>{DURATION_TEXT.needed}</p>
         )}
         {tooLong && max !== null && (
           <p className="msg-error" role="alert" data-testid="duration-too-long" style={{ width: '100%', margin: 0, fontSize: '0.8rem' }}>
