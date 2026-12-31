@@ -184,7 +184,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       let via: GiveVia | undefined;
       const full: CeremonyDeps = { ...d, newAuthorizationId: () => `authz_${randomUUID()}`, onIssued: (i) => { via = i.via; }, ...authOf(res) };
       const r = await changeMandate({ old: got.ok.old, changes: changes as never, sealedDiff: b.sealedDiff as never }, full);
-      // Given here with Touch ID: the same proposal no longer waits on the phone (it would give it a second time).
+      // Given here on this computer: the same proposal no longer waits on the phone (it would give it a second time).
       if (proposalId) { dropProposalGive(proposalId, full); noteProposalGiven(proposalId, r.authorizationId, 'change', via); }
       void d.resyncGates?.().catch(() => {});
       res.json({ ok: true, authorizationId: r.authorizationId });
@@ -236,7 +236,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
         if (now.planHash !== echoed) { res.status(422).json({ error: 'mandate_refused', code: 'changed_since_prepare', message: 'What would be granted changed since it was shown; nothing was signed. Look at it again.' }); return; }
       }
       const { authorizationId, revokeError, oldStoppedLocally } = await createMandate(request, d);
-      // Given here with Touch ID: the same proposal no longer waits on the phone (it would give it a second time).
+      // Given here on this computer: the same proposal no longer waits on the phone (it would give it a second time).
       if (proposalId) { dropProposalGive(proposalId, d); noteProposalGiven(proposalId, authorizationId, 'grant', via); }
       res.json({ ok: true, authorizationId, ...(revokeError ? { revokeError } : {}), ...(oldStoppedLocally ? { oldStoppedLocally } : {}) });
     } catch (err) { answerRefusal(res, err); }

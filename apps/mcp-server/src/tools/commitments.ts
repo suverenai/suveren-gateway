@@ -1565,7 +1565,7 @@ export function checkPendingCommitmentsHandler(
             if (match.tool === 'setup__create_mandate' || match.tool === 'setup__change_mandate') {
               const g = await controlPlaneProposalGive(match.id);
               if (g.given || g.waiting) return { content: [{ type: 'text' as const, text: proposalGivenText(match.id, match.tool === 'setup__change_mandate', g) }] };
-              // Closed as `replaced` while this gateway knows no give (a restart, Touch ID given here, an edited version, a phone give not
+              // Closed as `replaced` while this gateway knows no give (a restart, given on this computer without a recorded method, an edited version, a phone give not
               // yet in): a mandate may be in force. Never say they signed their own version, that nothing was created, or where.
               return { content: [{ type: 'text' as const, text: closedByPersonText(match.id) }] };
             }

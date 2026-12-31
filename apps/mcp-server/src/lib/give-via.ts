@@ -3,11 +3,12 @@
  * (control plane: the Touch ID helper, Windows Hello standing in for the password, the typed unlock password, or the phone),
  * never from a guess about the operating system. Owner-approved wording, 2026-12-31.
  */
+/** Mirrors `GiveVia` of the control plane (lib/mandate-grants.ts): the two sides cannot import each other; a new method needs both and a line in give-via.test.ts. */
 export type GiveVia = 'touch-id' | 'windows-hello' | 'password' | 'phone';
 
 const VIAS: readonly string[] = ['touch-id', 'windows-hello', 'password', 'phone'];
 
-/** An untrusted value from the control plane's answer or a stored entry: a known method, or undefined. */
+/** A value from the control plane's answer: a known method, or undefined. (A stored outbox entry is not checked on load; `givenWith` is a closed switch, so any other value reads as unknown.) */
 export function giveViaOf(v: unknown): GiveVia | undefined {
   return typeof v === 'string' && VIAS.includes(v) ? (v as GiveVia) : undefined;
 }
