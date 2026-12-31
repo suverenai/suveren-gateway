@@ -38,6 +38,15 @@ export function closedBeforeApproval(p: Pick<Proposal, 'status' | 'refusal' | 'p
   return !(domainsDecided && approversDecided);
 }
 
+/**
+ * A workspace decision (a pending domain, the owner's own) has not been given yet. A `review` proposal above the team's cap names
+ * approvers AND waits for this (protocol 0.8, Group roles, rule 7); an above-cap proposal of a `review_above_cap` mandate has none.
+ */
+export function awaitsDomainDecision(p: Pick<Proposal, 'pendingDomains' | 'committedBy'>): boolean {
+  const committed = p.committedBy ?? {};
+  return (p.pendingDomains ?? []).some((d) => !(d in committed));
+}
+
 /** Whether a refused request's "No ticket" row belongs in a Tickets view (item 10: never under "Approved" unless it was approved). */
 export function noTicketRowInView(p: Parameters<typeof closedBeforeApproval>[0], kind: TicketFilter): boolean {
   if (kind === 'automatic') return false;
