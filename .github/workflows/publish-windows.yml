@@ -24,7 +24,17 @@ on:
       - 'bundle/lib/helper-check.mjs'
       - 'packages/unlock-helper/windows/**'
       - '.github/workflows/publish-windows.yml'
+  # Not on merge_group on purpose: this workflow is no required check, and on a queued commit it would build and install
+  # the MSI for every pull request (a merge_group trigger here would carry no path filter). It runs on the pull requests that touch the
+  # installer, as before, and on release tags.
   workflow_dispatch:
+
+# Only superseded commits of the SAME pull request cancel each other (the group is the PR's ref). Every other event
+# (push to main or a release branch, a merge-queue group, a tag, a dispatch, the schedule) gets a group of its own
+# (run_id), so a later run never cancels it and never leaves it pending.
+concurrency:
+  group: publish-windows-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # ─── Build the offline payload: bundled Node + gateway bundle + every

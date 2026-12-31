@@ -43,6 +43,10 @@ on:
       - '.github/workflows/upgrade-going-back.yml'
   push:
     branches: ['release/**']
+  # The merge queue: every check runs on the queued merge commit (main + the pull requests ahead of it) before it lands.
+  # No path filter here: a queued commit always runs the whole workflow.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
     inputs:
       old_version:
@@ -59,9 +63,12 @@ on:
         required: false
         default: 'main'
 
+# Only superseded commits of the SAME pull request cancel each other (the group is the PR's ref). Every other event
+# (push to main or a release branch, a merge-queue group, a tag, a dispatch, the schedule) gets a group of its own
+# (run_id), so a later run never cancels it and never leaves it pending.
 concurrency:
-  group: upgrade-going-back-${{ github.ref }}
-  cancel-in-progress: true
+  group: upgrade-going-back-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
