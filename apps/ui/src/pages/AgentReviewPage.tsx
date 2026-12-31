@@ -12,6 +12,8 @@ import { StepIndicator } from '../components/StepIndicator';
 import { DomainBadge } from '../components/DomainBadge';
 import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
 import { offeredCommitModes, settleCommitMode, toProtocolMode } from '../lib/commit-mode';
+import { overCapText } from '../lib/over-cap-text';
+import { effectiveCapKind } from '../lib/team-caps';
 import { scopesOverlap } from '../lib/scope-overlap';
 import { formatScopeFieldValue } from '../lib/scope-labels';
 import { useSourceManifests } from '@suveren/approval-card/lib/source-manifests';
@@ -517,13 +519,6 @@ export function AgentReviewPage() {
   const approverNamesStr = approverNames.length > 0
     ? approverNames.join(', ')
     : (profileConfig?.approvers ?? []).join(', ');
-  const approversSubLine = hasCaps
-    ? `Within-cap actions run per the mode you choose above. Over-cap actions will require approval from you and ${approverNamesStr}, regardless of your mode.`
-    : `No caps set — they won't gate any action, but your intent is encrypted and shared with them as an accountability record.`;
-  const bottomNote = hasCaps
-    ? `Over-cap actions will be reviewed by you and ${approverNamesStr}. Within-cap actions run per the mode you chose above.`
-    : `Approvers ${approverNamesStr} can read your intent but won't gate any action — no caps configured on this profile.`;
-  const showBottomNote = !!(profileConfig?.approvers?.length);
   // The AS's team authority gate (PROFILE_NOT_ENABLED_FOR_GROUP /
   // OWNER_NOT_APPROVER), same rule as the profile picker — block the button
   // and say why, instead of letting the person sign into a refusal.
@@ -540,6 +535,20 @@ export function AgentReviewPage() {
   const blockedByTeamGate = !right.can;
   const giveCaps = Object.entries(profileConfig?.caps ?? {}).map(([k, v]) => ({ label: profile?.boundsSchema?.fields?.[k]?.displayName ?? k, value: limitValueText(profile?.boundsSchema?.fields?.[k], v) }));
   const giveCapText = giveCaps.length === 0 ? null : giveCaps.length === 1 ? giveCaps[0].value : giveCaps.map(c => `${c.label} ${c.value}`).join(', ');
+  // Only caps an approver clears count here: a hard cap, an enum cap or a read limit is refused, never routed to anyone.
+  const approvalCaps = profileConfig ? Object.entries(profileConfig.caps ?? {}).filter(([k]) => effectiveCapKind(profileConfig, profile?.boundsSchema?.fields?.[k] as never, k) === 'approval') : [];
+  const approvalCapText = approvalCaps.length === 0 ? null : approvalCaps.length === 1
+    ? limitValueText(profile?.boundsSchema?.fields?.[approvalCaps[0][0]], approvalCaps[0][1])
+    : approvalCaps.map(([k, v]) => `${limitLabel(k)} ${limitValueText(profile?.boundsSchema?.fields?.[k], v)}`).join(', ');
+  const { subLine: approversSubLine, bottomNote } = overCapText({
+    mode: toProtocolMode(commitMode),
+    anyCap: hasCaps,
+    approvalCapText,
+    otherApprovers: approverNames.filter((_, i) => approverIds[i] !== user?.id),
+    allApprovers: approverNamesStr,
+    approvals: profileConfig?.approvals ?? 1,
+  });
+  const showBottomNote = !!(profileConfig?.approvers?.length) && bottomNote !== '';
   const approverBlocked = chain && giveBlocked(approverLines(approverIds.map(id => ({ userId: id, name: id })), unconfirmedIds), user?.id);
   // The profile may allow only some modes (e.g. review only); offer exactly
   // those — the AS refuses any other (commitment_mode_not_allowed).
@@ -839,9 +848,11 @@ export function AgentReviewPage() {
                 ) : (
                   <>
                     {approverNamesStr}
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginTop: '0.125rem' }}>
-                      {approversSubLine}
-                    </div>
+                    {approversSubLine && (
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginTop: '0.125rem' }}>
+                        {approversSubLine}
+                      </div>
+                    )}
                   </>
                 )}
               </dd>
