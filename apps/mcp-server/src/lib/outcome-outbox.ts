@@ -29,6 +29,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import type { ProposalOutcome } from './sp-client';
+import { givenWith, type GiveVia } from './give-via';
 
 /**
  * What the AI hears of an AI-proposed mandate (or change) that was closed as `replaced` while this gateway knows nothing of a give:
@@ -53,7 +54,7 @@ export interface OutcomeOutboxEntry {
   deliveredAt?: number;
   /** A `replaced` AI mandate (or change) proposal the person GAVE as proposed (the gateway knows: GET /internal/mandate/given):
    *  the mandate it put in force. Absent = the person's own version (Edit before signing), or not known here. */
-  given?: { authorizationId: string; isChange: boolean };
+  given?: { authorizationId: string; isChange: boolean; via?: GiveVia };
   /** The proposal was an AI-proposed mandate or change (setup__create_mandate / setup__change_mandate): a `replaced` one may be the person's give. */
   mandateProposal?: boolean;
 }
@@ -247,7 +248,7 @@ export function formatOutcomeLine(e: OutcomeOutboxEntry): string {
   if (e.outcome === 'replaced' && !e.given && e.mandateProposal) return `[Suveren gateway] Since your last call: ${closedByPersonText(e.proposalId)}`;
   const what =
     e.outcome === 'change_needed' ? `SENT BACK FOR A CHANGE by ${e.who}: "${e.note ?? ''}"`
-    : e.outcome === 'replaced' && e.given ? `GIVEN: the person gave ${e.given.isChange ? 'the change' : 'the mandate'} you proposed with their touch, exactly as proposed. It is in force now as ${e.given.authorizationId}`
+    : e.outcome === 'replaced' && e.given ? `GIVEN: the person gave ${e.given.isChange ? 'the change' : 'the mandate'} you proposed ${givenWith(e.given.via)}, exactly as proposed. It is in force now as ${e.given.authorizationId}`
     : e.outcome === 'replaced' ? `REPLACED by the person's own mandate`
     : `REJECTED by ${e.who}`;
   return `[Suveren gateway] Since your last call: proposal ${e.proposalId} was ${what}.`;

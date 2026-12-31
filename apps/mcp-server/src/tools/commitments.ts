@@ -46,6 +46,7 @@ import { resolveWhoLabel } from '../lib/who-label';
 import { resolveProposalToolArgs, decryptRejectionNote, computeProposalContentHash, ProposalContentError, ProposalContentGoneError } from '../lib/proposal-content';
 import { checkDeviceDecisions, controlPlaneDevice, signedMandateFacts, type DeviceCheck } from '../lib/device-decisions';
 import { makeGrantGate } from '../lib/mandate-grants';
+import { givenWith, type GiveVia } from '../lib/give-via';
 import { eligibleReviewers } from '../lib/approver-count';
 import { limitText, resultLimitFor, CONNECTOR_RESULT_MAX_BYTES, refusedArgNames } from '../lib/connector-limits';
 import { getManifest } from '../lib/manifest-loader';
@@ -1564,7 +1565,7 @@ export function checkPendingCommitmentsHandler(
             if (match.tool === 'setup__create_mandate' || match.tool === 'setup__change_mandate') {
               const g = await controlPlaneProposalGive(match.id);
               if (g.given || g.waiting) return { content: [{ type: 'text' as const, text: proposalGivenText(match.id, match.tool === 'setup__change_mandate', g) }] };
-              // Closed as `replaced` while this gateway knows no give (a restart, Touch ID given here, an edited version, a phone give not
+              // Closed as `replaced` while this gateway knows no give (a restart, given on this computer without a recorded method, an edited version, a phone give not
               // yet in): a mandate may be in force. Never say they signed their own version, that nothing was created, or where.
               return { content: [{ type: 'text' as const, text: closedByPersonText(match.id) }] };
             }
@@ -1680,10 +1681,10 @@ export function checkPendingCommitmentsHandler(
   };
 }
 
-/** The AI's line for its mandate (or change) proposal that the person gave with their touch. */
-export function proposalGivenText(id: string, isChange: boolean, g: { given?: { authorizationId: string }; waiting?: boolean }): string {
+/** The AI's line for its mandate (or change) proposal that the person gave (Touch ID, Windows Hello, their unlock password or their phone). */
+export function proposalGivenText(id: string, isChange: boolean, g: { given?: { authorizationId: string; via?: GiveVia }; waiting?: boolean }): string {
   const what = isChange ? 'the change you proposed' : 'the mandate you proposed';
   return g.given
-    ? `Proposal ${id} was GIVEN: the person gave ${what} with their touch, exactly as proposed. It is in force now as ${g.given.authorizationId}. Check list-authorizations before you use it.`
+    ? `Proposal ${id} was GIVEN: the person gave ${what} ${givenWith(g.given.via)}, exactly as proposed. It is in force now as ${g.given.authorizationId}. Check list-authorizations before you use it.`
     : `Proposal ${id} was GIVEN on the person's phone: ${what} comes into force in a moment. Check list-authorizations shortly before you use it.`;
 }

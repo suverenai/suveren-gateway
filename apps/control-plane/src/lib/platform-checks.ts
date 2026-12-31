@@ -30,6 +30,13 @@ import {
 export type CheckWith = 'touch' | 'password';
 
 /**
+ * What the person really used for ONE check, known from the signing path that ran: the Touch ID helper, Windows Hello standing in
+ * for the password, or the unlock password typed. Never guessed from the operating system. (`phone` is the fourth way to give; it
+ * is set where a phone's grant is accepted, not here.)
+ */
+export type CheckVia = 'touch-id' | 'windows-hello' | 'password';
+
+/**
  * What a page request brings for ONE check: the unlock password the person typed for it, or `withPlatform` (Windows: confirm with
  * Windows Hello instead of typing it). Only page routes build this, from their own request body ({@link checkAuthFrom}); MCP and
  * /internal routes never do, so a password check key cannot sign there, with the password or with Windows Hello. A Touch ID key
@@ -338,12 +345,13 @@ export class PlatformChecks {
    * `auth`: the unlock password typed for THIS action. Required by the password check key (checked against the vault under the
    * password limiter before anything is signed); ignored by a Touch ID key.
    */
-  async sign(key: StoredCheckKey, object: Uint8Array, focus?: string, previous?: Uint8Array, auth?: CheckAuth): Promise<{ signature: string; reason: string }> {
+  async sign(key: StoredCheckKey, object: Uint8Array, focus?: string, previous?: Uint8Array, auth?: CheckAuth): Promise<{ signature: string; reason: string; via: CheckVia }> {
     const digest = sha256Hash(object);
     if (isPasswordCheckKey(key)) {
       if (!this.password) throw new CheckError('no_check_key');
       let signature: string;
       let reason: string;
+      let via: CheckVia = 'password';
       try {
         // The helper's own rules for what may be checked, run here because no helper stands in front of this key: a known kind of
         // object, and a member list that follows `previous` by hash and differs from it in one describable way (focus included).
@@ -355,6 +363,7 @@ export class PlatformChecks {
         if (auth?.withPlatform === true && auth.password === undefined) {
           if (!this.presence) throw new CheckError('platform_presence_unavailable');
           await this.presence.confirm();
+          via = 'windows-hello';
         } else {
           await requireUnlockPassword(this.password, auth?.password);
         }
@@ -364,7 +373,7 @@ export class PlatformChecks {
       }
       const dk = await deviceKeys();
       if (!await dk.verifyCheck(platformCheckKey(key.publicKey), digest, platformCheckProof(signature))) throw new CheckError('check_invalid');
-      return { signature, reason };
+      return { signature, reason, via };
     }
     let signed;
     try {
@@ -377,7 +386,7 @@ export class PlatformChecks {
     if (signed.publicKey !== key.publicKey) throw new CheckError('check_invalid');
     const dk = await deviceKeys();
     if (!await dk.verifyCheck(platformCheckKey(key.publicKey), digest, platformCheckProof(signed.signature))) throw new CheckError('check_invalid');
-    return { signature: signed.signature, reason: signed.reason };
+    return { signature: signed.signature, reason: signed.reason, via: 'touch-id' };
   }
 }
 

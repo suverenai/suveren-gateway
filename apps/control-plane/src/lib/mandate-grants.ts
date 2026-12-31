@@ -35,7 +35,7 @@ import { MandateGrantStore } from './mandate-grant-store';
 import { PhoneGiveStore } from './phone-give-store';
 import { BLOCKING_CODES, type TeamTrustStore, type TeamTrustCode, type VerifiedTeam } from './team-trust-store';
 import { ensureTeamTrust, refreshTeamTrust, honouredTeam, teamTrustFresh, type TeamTrustEnv } from './team-trust';
-import { CheckError, passwordCheckRefusal, isPasswordCheckKey, type CheckAuth, type CheckKeyStore, type PlatformChecks } from './platform-checks';
+import { CheckError, passwordCheckRefusal, isPasswordCheckKey, type CheckAuth, type CheckVia, type CheckKeyStore, type PlatformChecks } from './platform-checks';
 
 /** Trust in the team's list is refused, blocked, or older than the grace window: the join screens do not build on it. `code` is a TeamTrustCode or 'stale'. */
 export class TeamTrustUnavailable extends Error {
@@ -159,7 +159,12 @@ export interface Issued {
   approvers: Array<{ userId: string; did: string; identityCode: string }>;
   /** A new mandate in place of one from before this chain (`replaces` names it): the ceremony ends the old one after delivery. */
   retiresReplaced?: true;
+  /** What the person gave it with, from the signing path that ran (never guessed); unset when the path does not report it. */
+  via?: GiveVia;
 }
+
+/** How a give was made: the check the signing path used, or the phone. */
+export type GiveVia = CheckVia | 'phone';
 
 /** The version a change continues, as this computer holds it (plaintext); the phone checks it against that version's grant. */
 export interface PhonePrevious {
@@ -702,7 +707,7 @@ export class MandateGrants {
 
     // 8. what the ceremony adds to its request (a renewal names `replaces` as the grant before it did: the AS checks the grant against it)
     const request = this.requestOf(i, { mandateId, version, expiresAt, team, carries, replaces });
-    return { mandateId, mandateVersion: version, expiresAt, request, approvers: team.identities, ...(retiresReplaced ? { retiresReplaced: true as const } : {}) };
+    return { mandateId, mandateVersion: version, expiresAt, request, approvers: team.identities, ...(retiresReplaced ? { retiresReplaced: true as const } : {}), ...(check.via ? { via: check.via } : {}) };
   }
 
   /** What the ceremony adds to its mandate request for a planned give (step 8 of `issue`). */
@@ -791,7 +796,7 @@ export class MandateGrants {
     }
     const hash = await dk.grantHash(grant);
     try { d.grants.observe(p.mandateId, p.mandateVersion, hash, p.op); } catch { return refuse('grant_not_recorded', 'This computer could not record the grant.'); }
-    return { mandateId: p.mandateId, mandateVersion: p.mandateVersion, expiresAt: p.expiresAt, request: p.request, approvers: p.approvers, ...(p.retiresReplaced ? { retiresReplaced: true as const } : {}) };
+    return { mandateId: p.mandateId, mandateVersion: p.mandateVersion, expiresAt: p.expiresAt, request: p.request, approvers: p.approvers, ...(p.retiresReplaced ? { retiresReplaced: true as const } : {}), via: 'phone' };
   }
 
   // ─── revoke: device-signed and final ─────────────────────────────────────

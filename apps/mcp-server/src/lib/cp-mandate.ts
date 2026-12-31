@@ -5,6 +5,7 @@
  * page's steps; this process only relays the request.
  */
 import { internalSecret } from './internal-secret';
+import { giveViaOf, type GiveVia } from './give-via';
 import { internalFetch } from './internal-auth';
 import { approvalNotReadyText, teamLimitText, localiseApproval, type WireApproval } from './approval-guidance';
 import { getProfile } from '@hap/core';
@@ -98,14 +99,14 @@ export async function controlPlaneMandateOffer(o: { proposalId: string; tool: 'c
 }
 
 /** What became of an AI proposal's give, as the control plane knows it (GET /internal/mandate/given/:id). Empty when unknown or unreachable. */
-export async function controlPlaneProposalGive(proposalId: string): Promise<{ given?: { authorizationId: string; op: 'grant' | 'change' }; waiting?: boolean }> {
+export async function controlPlaneProposalGive(proposalId: string): Promise<{ given?: { authorizationId: string; op: 'grant' | 'change'; via?: GiveVia }; waiting?: boolean }> {
   const secret = internalSecret();
   if (!secret) return {};
   try {
     const res = await internalFetch(`${CP_BASE}/internal/mandate/given/${encodeURIComponent(proposalId)}`, 'cp', secret, { signal: AbortSignal.timeout(5_000) });
     if (!res.ok) return {};
-    const b = (await res.json().catch(() => ({}))) as { given?: { authorizationId?: unknown; op?: unknown }; waiting?: unknown };
-    if (b.given && typeof b.given.authorizationId === 'string') return { given: { authorizationId: b.given.authorizationId, op: b.given.op === 'change' ? 'change' : 'grant' } };
+    const b = (await res.json().catch(() => ({}))) as { given?: { authorizationId?: unknown; op?: unknown; via?: unknown }; waiting?: unknown };
+    if (b.given && typeof b.given.authorizationId === 'string') return { given: { authorizationId: b.given.authorizationId, op: b.given.op === 'change' ? 'change' : 'grant', ...(giveViaOf(b.given.via) ? { via: giveViaOf(b.given.via) } : {}) } };
     return b.waiting === true ? { waiting: true } : {};
   } catch {
     return {};

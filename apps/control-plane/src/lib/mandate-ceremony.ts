@@ -34,7 +34,7 @@ import {
 import { readRefusal } from '@hap/core/refusal';
 import { carryValues, computeMandateDiff, diffIsEmpty, type MandateDiff } from '@hap/core/mandate-change';
 import { atLeastOneBuildRefusal, unmetForMandate } from '@hap/core/scope-rules';
-import type { MandateGrants, Issued, IssueInput, PreparedGrant, PhoneGive, PhonePrevious } from './mandate-grants';
+import type { MandateGrants, GiveVia, Issued, IssueInput, PreparedGrant, PhoneGive, PhonePrevious } from './mandate-grants';
 import { createHash } from 'node:crypto';
 import { canonicalize } from '@hap/core';
 import { GrantRefusal } from './mandate-grants';
@@ -132,7 +132,7 @@ export interface CeremonyDeps {
    */
   progress?: (stage: 'touched' | 'requesting' | 'delivering') => void;
   /** Told the moment the Authority Server ACCEPTED a mandate request of a device-chain ceremony: from here a retry would make a second live mandate. */
-  onIssued?: (info: { mandateId: string }) => void;
+  onIssued?: (info: { mandateId: string; /** What the give was made with (the signing path that ran); unset where it is not reported. */ via?: GiveVia }) => void;
   /** The mandate id a NEW mandate must get (chosen when the approval was claimed); undefined: the grant picks one. */
   newMandateId?: () => string | undefined;
   /** This computer's copy of a mandate it holds (limits, scope, intent, end): what a change on the phone shows as the previous version. */
@@ -740,16 +740,16 @@ export function isFinalGrantRefusal(err: unknown): boolean {
  * it was ITS proposal that went into force, not a version of the person's own. Kept a day in this process: a restart forgets it and
  * the AI then hears the generic "replaced" line, which names list-authorizations.
  */
-const givenForProposal = new Map<string, { at: number; authorizationId: string; op: 'grant' | 'change' }>();
+const givenForProposal = new Map<string, { at: number; authorizationId: string; op: 'grant' | 'change'; via?: GiveVia }>();
 const GIVEN_KEEP_MS = 24 * 3600_000;
-export function noteProposalGiven(proposalId: string, authorizationId: string, op: 'grant' | 'change'): void {
-  givenForProposal.set(proposalId, { at: Date.now(), authorizationId, op });
+export function noteProposalGiven(proposalId: string, authorizationId: string, op: 'grant' | 'change', via?: GiveVia): void {
+  givenForProposal.set(proposalId, { at: Date.now(), authorizationId, op, ...(via ? { via } : {}) });
   for (const [id, g] of givenForProposal) if (Date.now() - g.at >= GIVEN_KEEP_MS) givenForProposal.delete(id);
 }
 /** What became of an AI proposal's give: in force (`given`), still waiting on the phone (`waiting`), or nothing known here. */
-export function proposalGiveState(proposalId: string, deps: CeremonyDeps): { given: { authorizationId: string; op: 'grant' | 'change' } } | { waiting: true } | Record<string, never> {
+export function proposalGiveState(proposalId: string, deps: CeremonyDeps): { given: { authorizationId: string; op: 'grant' | 'change'; via?: GiveVia } } | { waiting: true } | Record<string, never> {
   const g = givenForProposal.get(proposalId);
-  if (g && Date.now() - g.at < GIVEN_KEEP_MS) return { given: { authorizationId: g.authorizationId, op: g.op } };
+  if (g && Date.now() - g.at < GIVEN_KEEP_MS) return { given: { authorizationId: g.authorizationId, op: g.op, ...(g.via ? { via: g.via } : {}) } };
   return deps.grants?.phoneGives.byProposal(proposalId) ? { waiting: true } : {};
 }
 /** Gives finished in this process, kept a little while so a later ask (the page after the background, or the reverse) hears "done". */
@@ -793,7 +793,7 @@ async function pollPhoneGiveOnce(mandateId: string, deps: CeremonyDeps): Promise
   }
   store.drop(mandateId);
   phoneGiveDone.set(mandateId, { at: Date.now(), authorizationId: r.authorizationId, ...(r.revokeError ? { revokeError: r.revokeError } : {}) });
-  if (p.proposalId) noteProposalGiven(p.proposalId, r.authorizationId, (p.give as { op?: unknown }).op === 'change' ? 'change' : 'grant');
+  if (p.proposalId) noteProposalGiven(p.proposalId, r.authorizationId, (p.give as { op?: unknown }).op === 'change' ? 'change' : 'grant', 'phone');
   for (const [id, d] of phoneGiveDone) if (Date.now() - d.at >= PHONE_GIVE_DONE_KEEP_MS) phoneGiveDone.delete(id);
   return { state: 'done', authorizationId: r.authorizationId, ...(r.revokeError ? { revokeError: r.revokeError } : {}) };
 }
@@ -958,7 +958,7 @@ async function requestGranted(ctx: StoredContext, issued: Issued, deps: Ceremony
   if (res.status >= 300) {
     refuse(`The Authority Server refused the mandate: ${readRefusal(res.body, `status ${res.status}`).message}`);
   }
-  deps.onIssued?.({ mandateId: issued.mandateId });
+  deps.onIssued?.({ mandateId: issued.mandateId, ...(issued.via ? { via: issued.via } : {}) });
   deps.progress?.('delivering');
   try {
     await deps.deliverGateContent({
