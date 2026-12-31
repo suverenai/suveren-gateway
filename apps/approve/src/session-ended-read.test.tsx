@@ -14,6 +14,7 @@ import { Home, useSessionWatch, type HomeTab } from './App';
 import { OpenSessionScreen } from './screens/OpenSession';
 import { P } from './texts';
 import { appWorld, type AppWorld } from './lib/app-world';
+import type { PushControl } from './lib/push';
 
 vi.hoisted(() => {
   const m = new Map<string, string>();
@@ -140,6 +141,12 @@ describe('a decision the server refuses as an ended session (B3 review)', () => 
     const check = (w.appRt as unknown as { check: { proved: string[] } }).check;
     const touches = check.proved.length;
     as.expireSessionOnDecision = true;
+    // The decision reads the list again (App.tsx handleDecided -> load); applying a read ends with push.settle. The test ends only
+    // once every list read from here on was applied, or a read lands on a page already taken down (the late write behind gateway CI
+    // 52965461080 in approvals-page.test.tsx; here it was not the file's last test, so it did not crash yet).
+    const rtx = w.appRt as unknown as { push: PushControl; reader: { list: (...a: never[]) => unknown } };
+    const reads = vi.spyOn(rtx.reader, 'list');
+    const settled = vi.spyOn(rtx.push, 'settle');
     // The card is drawn again while its reads land: the tap goes to the button on screen.
     let tapped = false;
     await waitFor(() => { const b = screen.queryByTestId('btn-approve'); if (b && !tapped) { fireEvent.click(b); tapped = true; } expect(tapped).toBe(true); }, OPT);
@@ -149,6 +156,8 @@ describe('a decision the server refuses as an ended session (B3 review)', () => 
     expect(calls.n).toBe(0);
     expect(check.proved.length).toBe(touches + 1);
     expect((w.appRt as unknown as { session: { bearer(): string | null } }).session.bearer()).not.toBeNull();
+    await waitFor(() => { expect(reads).toHaveBeenCalled(); expect(settled.mock.calls.length).toBeGreaterThanOrEqual(reads.mock.calls.length); }, OPT);
+    await act(async () => { await Promise.all(settled.mock.results.map((x) => x.value)); });
   });
 });
 

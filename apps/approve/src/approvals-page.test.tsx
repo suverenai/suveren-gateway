@@ -25,8 +25,17 @@ function Host({ w }: { w: AppWorld }) {
   const [tab, setTab] = useState<HomeTab>('requests');
   return <Home rt={w.appRt} tab={tab} setTab={setTab} persistent={true} updated={false} onEnded={() => undefined} onRemovedSelf={() => undefined} openRequest={null} onOpened={() => undefined} />;
 }
-/** The panel opens on the waiting request by itself; "Later" leaves the list. */
-const toList = async () => { const later = await screen.findByTestId('approval-later', undefined, OPT); fireEvent.click(later); };
+/**
+ * The panel opens on the waiting request by itself and reads and checks it; "Later" leaves the list. Later is tapped only once
+ * the check is done (its buttons come only after a passed check, as in app-flow.test.tsx): tapped before, the check outlived
+ * the test and wrote its result into a page already taken down — after the file's last test, into a test environment
+ * already gone ("window is not defined" at App.tsx readCard, gateway CI 52965461080).
+ */
+const toList = async () => {
+  const later = await screen.findByTestId('approval-later', undefined, OPT);
+  await screen.findByTestId('btn-change-needed', undefined, OPT);
+  fireEvent.click(later);
+};
 const show = (v: 'me' | 'others' | 'all') => fireEvent.change(screen.getByTestId('queue-view'), { target: { value: v } });
 const other = (w: AppWorld, id: string, over: Record<string, unknown> = {}) => ({
   ...(w.as.pending[0] as Record<string, unknown>), id, tool: 'email__send_message', status: 'pending', pendingApprovers: ['someone-else'], approvedBy: {}, createdBy: 'user-me', createdAt: w.as.clock - 3600, ...over,
