@@ -16,7 +16,7 @@ import { queueDomains, mergeProposals } from './my-queue';
 import { checkBody, type CheckSecret } from './check-secret';
 import { APPROVE_GATE_TEXTS } from '@suveren/approval-card/lib/approve-gate';
 import { isAutomatedBrowser, AUTOMATION_REFUSAL } from '@suveren/approval-card/lib/automation';
-import type { MemberJoinApi, AdminJoinApi, JoinResult, TeamChangesApi, TeamChangesView } from '@suveren/approval-card/mandate-screens';
+import type { MemberJoinApi, AdminJoinApi, JoinResult, RepairShown, TeamChangesApi, TeamChangesView } from '@suveren/approval-card/mandate-screens';
 import type { TicketHeadlineMaps, ShownSnapshotResponse, LocalAuthorization, SignatureStatus, LocalReceiptEntry, SentArgsCheck, TicketResult } from '@suveren/approval-card/pages-host/tickets/types';
 export type { TicketHeadlineMaps, ShownSnapshotResponse, LocalAuthorization, SignatureStatus, LocalReceiptEntry, SentArgsCheck, TicketResult } from '@suveren/approval-card/pages-host/tickets/types';
 import type { AttachmentPreviewResult } from '@suveren/approval-card/lib/attachment-sealed';
@@ -496,6 +496,8 @@ export interface PreparedMandate {
   blocked: { code: string; message: string; approvers?: Array<{ userId: string; did: string; identityCode: string }>; approverIds?: string[] } | null;
   /** Another active device of the person's chain can grant it (DEC-90): the page offers "Give on your phone" when this computer cannot. */
   onPhone?: boolean;
+  /** The phone still holds an earlier version of this request (the AI's, or one sent before an edit): nothing else can be sent there. */
+  phoneHoldsOther?: 'mandate' | 'change';
 }
 
 /** A refused `/api/mandate/sign`: the same message as before, plus the gateway's code (and, for unconfirmed approvers, who). */
@@ -551,6 +553,7 @@ export type TeamChangesPasswordApi = TeamChangesApi & {
   remove(teamId: string, did: string, password?: CheckSecret): ReturnType<TeamChangesApi['remove']>;
   replace(teamId: string, userId: string, oldDid: string, password?: CheckSecret): ReturnType<TeamChangesApi['replace']>;
   resign(teamId: string, password?: CheckSecret): ReturnType<TeamChangesApi['resign']>;
+  repair(teamId: string, shown: RepairShown, password?: CheckSecret): ReturnType<TeamChangesApi['repair']>;
   handoverBuild(teamId: string, password?: CheckSecret): ReturnType<TeamChangesApi['handoverBuild']>;
   handoverSign(teamId: string, password?: CheckSecret): ReturnType<TeamChangesApi['handoverSign']>;
 };
@@ -1100,6 +1103,8 @@ class SPClient {
     replaceCheck: (teamId, userId, oldDid, code) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/replace/${encodeURIComponent(userId)}/check`, { oldDid, code }),
     replace: (teamId: string, userId: string, oldDid: string, password?: CheckSecret) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/replace/${encodeURIComponent(userId)}`, { oldDid, ...passwordBody(password) }),
     resign: (teamId: string, password?: CheckSecret) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/resign`, passwordBody(password)),
+    repairCheck: (teamId, shown, code) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/repair/check`, { shown, code }),
+    repair: (teamId: string, shown: RepairShown, password?: CheckSecret) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/repair`, { shown, ...passwordBody(password) }),
     handoverOffer: (teamId, did) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/handover`, { did }),
     handoverBuild: (teamId: string, password?: CheckSecret) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/handover/build`, passwordBody(password)),
     handoverSign: (teamId: string, password?: CheckSecret) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/handover/sign`, passwordBody(password)),
@@ -1115,14 +1120,38 @@ class SPClient {
     return { ok: false, code: typeof data?.code === 'string' ? data.code : 'other' } as JoinResult<{ left: true; listVersion: number }>;
   }
 
+  /**
+   * What this gateway verified about the team (its signed member list): who the admin is and whether this computer's account is the admin.
+   * `null` when the gateway cannot say (device keys off, locked, offline). Read-only.
+   */
+  async getVerifiedTeam(): Promise<{ state?: string; self?: string; adminName?: string } | null> {
+    try {
+      const res = await this.fetch('/api/mandate/team-trust');
+      if (!res.ok) return null;
+      const b = await res.json() as Record<string, unknown>;
+      return { ...(typeof b.state === 'string' ? { state: b.state } : {}), ...(typeof b.self === 'string' ? { self: b.self } : {}), ...(typeof b.adminName === 'string' ? { adminName: b.adminName } : {}) };
+    } catch { return null; }
+  }
+
   /** Mandates this gateway holds back, with its own verdict code (step 13, screen 3). `null` when it cannot say (no chain, offline). Read-only. */
-  async getHeldBack(): Promise<Array<{ authorizationId: string; mandateId: string; code: string; profileName: string; ownerIsYou: boolean; ownerName: string | null; adminName: string | null; workspace?: 'personal' | 'team'; title?: string | null; removable?: boolean }> | null> {
+  async getHeldBack(): Promise<Array<{ authorizationId: string; mandateId: string; code: string; profileName: string; ownerIsYou: boolean; ownerName: string | null; adminName: string | null; workspace?: 'personal' | 'team'; title?: string | null; removable?: boolean; listedByServer?: boolean }> | null> {
     try {
       const res = await this.fetch('/api/mandate/held-back');
       if (!res.ok) return null;
       const body = await res.json() as { held?: unknown };
       return Array.isArray(body.held) ? body.held as never : null;
     } catch { return null; }
+  }
+
+  /**
+   * What a mandate given on a removed device said (Give again): each part only when it is what that device signed, null when it cannot be
+   * read or checked here. Nothing is given by this. Throws when the gateway cannot say.
+   */
+  async getGiveAgainContent(authorizationId: string): Promise<{ profileId: string; ttlSeconds: number; bounds: Record<string, string | number> | null; scope: Record<string, string | number> | null; intent: string | null; otherThanSeen?: boolean }> {
+    const res = await this.fetch(`/api/mandate/give-again/${encodeURIComponent(authorizationId)}`);
+    const body = await res.json().catch(() => ({})) as { message?: unknown };
+    if (!res.ok) throw new Error(typeof body.message === 'string' ? body.message : 'The mandate could not be read. Try again.');
+    return body as never;
   }
 
   /**
@@ -1153,7 +1182,7 @@ class SPClient {
   }
 
   /** Sign the change with this computer's check (Touch ID). `sealedDiff` is the diff that was shown: a different change is refused. */
-  async changeMandate(authorizationId: string, changes: Record<string, unknown>, sealedDiff: unknown, fromProposal?: string, password?: CheckSecret): Promise<{ ok: true } | { ok: false; code: 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'touch_not_started' | 'no_check_key' | 'automation' | PasswordRefusal | 'other'; retryAfterSeconds?: number }> {
+  async changeMandate(authorizationId: string, changes: Record<string, unknown>, sealedDiff: unknown, fromProposal?: string, password?: CheckSecret): Promise<{ ok: true } | { ok: false; code: 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'touch_not_started' | 'no_check_key' | 'automation' | 'given_already' | 'phone_unchecked' | PasswordRefusal | 'other'; retryAfterSeconds?: number }> {
     // Signing is for a person only: automation that announces itself may not change a mandate (defense in depth, lib/automation.ts).
     if (isAutomatedBrowser()) return { ok: false, code: 'automation' };
     let res: Response;
@@ -1168,7 +1197,7 @@ class SPClient {
     if (body.grantCode === 'check_failed') return { ok: false, code: touchNotStarted(body.reason) ? 'touch_not_started' : 'cancelled' };
     if (body.grantCode === 'no_check_key') return { ok: false, code: 'no_check_key' };
     const c = body.code;
-    return { ok: false, code: c === 'changed_since_proposal' || c === 'no_change' || c === 'not_your_mandate' || c === 'mandate_not_active' ? c : 'other' };
+    return { ok: false, code: c === 'changed_since_proposal' || c === 'no_change' || c === 'not_your_mandate' || c === 'mandate_not_active' || c === 'given_already' || c === 'phone_unchecked' ? c : 'other' };
   }
 
   /** The same change sent to the phone (DEC-90): this computer has no Touch ID. Then wait with `pollGiveOnPhone`. A refusal throws. */
@@ -2499,7 +2528,7 @@ class SPClient {
    * Give on the phone (DEC-90): the same prepared plan as `signMandate` (echo `planHash`), sealed to the person's devices; nothing is granted
    * here. A refusal throws {@link MandateSignError} like a give.
    */
-  async giveOnPhone(request: Record<string, unknown> & { planHash: string; fromProposal?: string }): Promise<{ mandateId: string; mandateVersion: number; expiresAt: number }> {
+  async giveOnPhone(request: Record<string, unknown> & { planHash: string; fromProposal?: string; personsWords?: string[] }): Promise<{ mandateId: string; mandateVersion: number; expiresAt: number }> {
     const res = await this.fetch('/api/mandate/give-on-phone', { method: 'POST', body: JSON.stringify(request) });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -2522,8 +2551,12 @@ class SPClient {
 
 
   /** Stop waiting for the phone on this page. The prepared request runs out at the Authority Server by itself. */
-  async cancelGiveOnPhone(mandateId: string): Promise<void> {
-    await this.fetch(`/api/mandate/give-on-phone/${encodeURIComponent(mandateId)}`, { method: 'DELETE' }).catch(() => {});
+  /** `true`: the gateway keeps the give, so the phone can still give it (an AI proposal). */
+  async cancelGiveOnPhone(mandateId: string): Promise<boolean> {
+    try {
+      const res = await this.fetch(`/api/mandate/give-on-phone/${encodeURIComponent(mandateId)}`, { method: 'DELETE' });
+      return ((await res.json()) as { kept?: unknown }).kept === true;
+    } catch { return false; }
   }
 
   /** Extend a mandate: only its expiry moves. */

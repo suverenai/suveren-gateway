@@ -5,6 +5,9 @@
  *
  *   admin:   remove someone (they left, were removed) · replace someone who took a new identity (a new join: codes compared again, a new
  *            anchor) · sign the same members again when the device that signed the list is gone (re-sign) · hand over (3 steps).
+ *            The same for a computer that cannot check the list by itself, because the device that signed it is gone (a recovery with
+ *            the master code, a new computer after the signing one was removed): the REPAIR. The admin sees every name, types the code
+ *            of the list that a member's Team page shows, and signs exactly the list shown, without the people who left.
  *   member:  see that the admin changed (compare the new admin's code and anchor again: step 4's member screen does it).
  *
  * Deferred (DEC-82): a take-over by a member when the admin took a new identity (needs the two-person support confirmation first; removed).
@@ -16,6 +19,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import type { MemberList, TeamMember } from '@hap/core/device-keys';
+import { teamListCode, type ListToConfirm } from '@suveren/team-trust-walk';
 import { deviceKeys, isDeviceKeysError } from './device-keys-lazy';
 import { asErrorCode } from './device-as-client';
 import { GrantRefusal, type Session, TeamTrustUnavailable } from './mandate-grants';
@@ -81,6 +85,23 @@ export interface AdminChanges {
   handover: HandoverView | null;
   /** Other members of the verified list a hand-over can name. */
   candidates: { did: string; name: string }[];
+  /** The code of the list this gateway verified (24 digits). */
+  listCode: string;
+}
+/** The list this computer could not verify, for the admin to confirm in person. Nothing is honoured because of it. */
+export interface RepairChanges {
+  role: 'repair';
+  /** Exactly this list is signed again: the page sends version and hash back. */
+  version: number;
+  hash: string;
+  /** Everyone who stays, this person first. */
+  members: { did: string; name: string; since: number; you: boolean }[];
+  /** Still named, but they left or were removed: taken off in the same step. */
+  off: RemoveOffer[];
+  /** Somebody else stays on the list: a member's list code must match before anything is signed. */
+  codeNeeded: boolean;
+  compared: boolean;
+  triesLeft: number;
 }
 export interface MemberChanges {
   role: 'member';
@@ -90,8 +111,10 @@ export interface MemberChanges {
   adminGone: boolean;
   /** This person is the proposed new admin of a hand-over. */
   handover: HandoverView | null;
+  /** The code of the list this gateway verified, for the admin to ask for after they set up a new computer. null: no verified list here. */
+  listCode: string | null;
 }
-export type TeamChanges = AdminChanges | MemberChanges;
+export type TeamChanges = AdminChanges | MemberChanges | RepairChanges;
 
 export interface TeamChangesDeps {
   join: TeamJoin;
@@ -164,11 +187,17 @@ export class TeamListChanges {
     if (!head || head.list.admin_did !== s.stored.rootDid) {
       const anchor = await this.ownAnchorAdmin(s, teamId);
       const asAdmin = typeof offers.admin_did === 'string' ? offers.admin_did : null;
+      if (!head && asAdmin === s.stored.rootDid) {
+        const c = await this.repairOf(s, teamId, offers);
+        if (c) return c.view;
+      }
       return {
         role: 'member',
-        adminChanged: !!asAdmin && !!anchor && anchor !== asAdmin,
+        // (A person is never asked to compare codes with themselves: an admin whose list cannot be checked here is not "a new admin".)
+        adminChanged: !!asAdmin && !!anchor && anchor !== asAdmin && asAdmin !== s.stored.rootDid,
         adminGone: offers.admin_gone === true,
         handover: hand && hand.you === 'new_admin' ? handView(hand) : null,
+        listCode: head ? await teamListCode(teamId, head.hash) : null,
       };
     }
     const names = new Map(head.list.members.map(m => [m.did, m.name]));
@@ -194,7 +223,77 @@ export class TeamListChanges {
       resign: !dk.isActive(s.own, head.list.key_id),
       handover: hand && hand.you === 'old_admin' ? handView(hand, names) : null,
       candidates: head.list.members.filter(m => m.did !== s.stored.rootDid).map(m => ({ did: m.did, name: m.name })),
+      listCode: await teamListCode(teamId, head.hash),
     };
+  }
+
+  // ─── the repair: a list this computer cannot verify, because the device that signed it is gone ───
+
+  /** The tries count per team, whatever list the server shows. A match counts for this list with these people taken off: when either changes, the code is asked again. */
+  private repairTries(teamId: string): string { return `l:${teamId}`; }
+  private repairKey(teamId: string, hash: string, off: string[]): string { return `l:${teamId}:${hash}:${[...off].sort().join(',')}`; }
+
+  /** The list to confirm as it is NOW, and what the page shows of it. null: there is none (nothing to repair, or something else is wrong). */
+  private async repairOf(s: Session, teamId: string, offers: Record<string, any>): Promise<{ list: ListToConfirm; view: RepairChanges } | null> {
+    const list = await this.join.d.trust.forRepair?.(teamId, s) ?? null;
+    if (!list) return null;
+    const me = s.stored.rootDid;
+    const gone = new Map<string, RemoveReason>();
+    for (const o of Array.isArray(offers.remove) ? offers.remove : []) {
+      if (isObj(o) && typeof o.did === 'string' && o.did !== me) gone.set(o.did, o.reason === 'left' || o.reason === 'removed' ? o.reason : 'not_member');
+    }
+    for (const did of list.left) if (did !== me) gone.set(did, 'left');   // their own signed leave, checked here
+    const stay = list.members.filter(m => !gone.has(m.did));
+    const off = list.members.filter(m => gone.has(m.did)).map(m => ({ did: m.did, name: m.name, reason: gone.get(m.did)! }));
+    const key = this.repairKey(teamId, list.hash, off.map(o => o.did));
+    const view: RepairChanges = {
+      role: 'repair', version: list.version, hash: list.hash,
+      members: [...stay.filter(m => m.did === me), ...stay.filter(m => m.did !== me)].map(m => ({ ...m, you: m.did === me })),
+      off,
+      codeNeeded: stay.some(m => m.did !== me),
+      compared: this.join.adminGate.matched(key), triesLeft: this.join.adminGate.triesLeft(this.repairTries(teamId)),
+    };
+    return { list, view };
+  }
+
+  /** The list to confirm, and only if it is still exactly the one the page showed (version, hash and who is taken off). */
+  private async repairShown(s: Session, teamId: string, shown: unknown): Promise<{ list: ListToConfirm; view: RepairChanges }> {
+    if (!isObj(shown) || typeof shown.version !== 'number' || typeof shown.hash !== 'string' || !Array.isArray(shown.off) || !shown.off.every(d => typeof d === 'string')) return refuse('bad_request', 400);
+    if (await this.verifiedHead(s, teamId)) return refuse('resign_not_needed', 409);
+    const offers = await this.offersOf(s, teamId);
+    if (offers.admin_did !== s.stored.rootDid) return refuse('not_admin', 403);
+    const c = await this.repairOf(s, teamId, offers);
+    if (!c) return refuse('trust_unavailable', 422);
+    const off = new Set(shown.off as string[]);
+    if (c.view.version !== shown.version || c.view.hash !== shown.hash || off.size !== c.view.off.length || !c.view.off.every(o => off.has(o.did))) return refuse('list_changed', 409);
+    return c;
+  }
+
+  /** The code a member read from their Team page, against the code of the list shown here. Three tries, as for an identity code. */
+  async repairCheck(teamIdIn: unknown, shown: unknown, typed: unknown): Promise<{ match: true } | { match: false; triesLeft: number }> {
+    const teamId = this.join.teamId(teamIdIn);
+    if (typeof typed !== 'string' || typed.length > 64) return refuse('bad_request', 400);
+    const s = await this.join.session();
+    const c = await this.repairShown(s, teamId, shown);
+    return this.join.adminGate.attempt(this.repairTries(teamId), await teamListCode(teamId, c.list.hash), typed, this.repairKey(teamId, c.list.hash, c.view.off.map(o => o.did)));
+  }
+
+  /**
+   * The admin confirmed the names (and a member's code matched): the next version on exactly the list shown, with the same entries minus the
+   * people who left, signed by this computer. The Authority Server and every member's gateway then check it as any other version.
+   */
+  async repairSign(teamIdIn: unknown, shown: unknown, auth?: CheckAuth): Promise<{ version: number }> {
+    const teamId = this.join.teamId(teamIdIn);
+    const s = await this.join.session();
+    const c = await this.repairShown(s, teamId, shown);
+    const key = this.repairKey(teamId, c.list.hash, c.view.off.map(o => o.did));
+    if (c.view.codeNeeded && !this.join.adminGate.matched(key)) return refuse('list_code_needed', 409);
+    const off = new Set(c.view.off.map(o => o.did));
+    const next = await this.signNext(s, { list: c.list.head, hash: c.list.hash }, c.list.head.members.filter(m => !off.has(m.did)), {}, auth);
+    await this.post(s, this.path(teamId, off.size > 0 ? '/members/remove' : '/members/resign'), next);
+    this.join.adminGate.forget(key);
+    this.join.adminGate.forget(this.repairTries(teamId));
+    return { version: next.list.version };
   }
 
   private async ownAnchorAdmin(s: Session, teamId: string): Promise<string | null> {

@@ -103,14 +103,15 @@ describe('replaced — an AI-proposed mandate or change the person GAVE (on the 
   });
 
   it.each([
-    ['windows-hello', 'with Windows Hello'],
-    ['password', 'with their unlock password'],
-    ['phone', 'on their phone'],
-    [undefined, 'with their touch'],   // DRAFT: method not known (old sentence kept)
-    ['made-up', 'with their touch'],   // an unknown value from the control plane is never repeated
+    ['windows-hello', ' with Windows Hello'],
+    ['password', ' with their unlock password'],
+    ['phone', ' on their phone'],
+    [undefined, ''],   // method not known: no method named (text round 2027-01-01)
+    ['made-up', ''],   // an unknown value from the control plane is never repeated
   ])('given via %s: the AI is told "%s"', async (via, phrase) => {
     const text = await withGateway({ given: { authorizationId: 'authz_new', op: 'grant', ...(via ? { via } : {}) } }, change);
-    expect(text).toContain(`the person gave the change you proposed ${phrase}, exactly as proposed.`);
+    expect(text).toContain(`the person gave the change you proposed${phrase}, exactly as proposed.`);
+    expect(text).not.toContain('touch,');
   });
 
   it('given on the phone, not yet in force: it comes in a moment', async () => {

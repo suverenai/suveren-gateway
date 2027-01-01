@@ -5,6 +5,7 @@ import { hostData } from '../host';
 import { ticketsHost } from '../pages/tickets/tickets-host';
 import { useProposalContent } from '../lib/use-proposal-content';
 import { ticketHeadline } from '../lib/ticket-what-was-done';
+import { SummaryLine } from './SummaryLine';
 import { headlineSourceFor } from '../lib/ticket-headline-source';
 
 /** One proposal fetch per page load, shared by every ticket that came from it. */
@@ -52,7 +53,7 @@ export function resetTicketHeadlineCaches(): void {
 
 function FromProposal({ proposal, tool, manifests, label }: { proposal: Proposal; tool: string; manifests: IntegrationManifest[]; label: string }) {
   const content = useProposalContent(proposal);
-  return <>{ticketHeadline({ tool, manifests, label, approved: true, proposalArgs: content.toolArgs })}</>;
+  return <SummaryLine summary={ticketHeadline({ tool, manifests, label, approved: true, proposalArgs: content.toolArgs })} />;
 }
 
 type Source =
@@ -64,7 +65,7 @@ type Source =
 /**
  * A ticket's headline (UI spec §13.4): for an approved ticket, the sentence
  * the approver saw, built from the manifest's summary template ("Payment link
- * of 0.10 EUR: Suveren test charge"). Its values come first from this
+ * of 0.10 EUR", then the AI's words, labelled). Its values come first from this
  * gateway's own archive — the approved toolArgs kept when it executed the
  * ticket — because the Authority Server deletes a proposal's content once its
  * ticket is issued (DEC-22). Only when this device's archive has no entry (a
@@ -103,11 +104,11 @@ export function TicketHeadline({ ticketId, timestamp, proposalId, tool, manifest
     case 'loading':
       return <>{label}</>;
     case 'archive-approved':
-      return <>{ticketHeadline({ tool, manifests, label, approved: true, proposalArgs: src.args })}</>;
+      return <SummaryLine summary={ticketHeadline({ tool, manifests, label, approved: true, proposalArgs: src.args })} />;
     case 'proposal':
       if (!src.proposal) return <>{label}</>;
       return <FromProposal proposal={src.proposal} tool={tool} manifests={manifests} label={label} />;
     case 'archive-automatic':
-      return <>{ticketHeadline({ tool, manifests, label, approved: false, sentArgs: src.args })}</>;
+      return <SummaryLine summary={ticketHeadline({ tool, manifests, label, approved: false, sentArgs: src.args })} />;
   }
 }

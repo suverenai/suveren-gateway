@@ -78,8 +78,9 @@ export function resultView(entry: ExecutionResultEntry | undefined): TicketResul
 /**
  * Trim every string inside `value` to `max` characters — for the Tickets
  * list's headlines, which need a template's few values and never a whole
- * email body. A summary sentence is capped at 140 characters anyway
- * (UI approval-summary.ts), so nothing a headline can show is lost.
+ * email body. A headline and the AI's words beside it are each capped at 140
+ * characters anyway (approval-summary.ts), and no value the headline itself may show is a
+ * text that long.
  */
 export function trimForHeadline(value: unknown, max = 200): unknown {
   if (typeof value === 'string') return value.length > max ? value.slice(0, max) : value;

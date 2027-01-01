@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { T, DRAFT, PW, DRAFT_CODE_LIST, textForCode, minutesText, hoursLeft, identityResetText, changeSentence, changeButton, changeDone, isSilentCode, isDecisionCode } from './device-texts';
+import { T, DT, PW, EXTRA_CODE_LIST, textForCode, minutesText, hoursLeft, identityResetText, changeSentence, changeButton, changeDone, isSilentCode, isDecisionCode } from './device-texts';
 import { DEVICE_MESSAGES } from '../../../control-plane/src/routes/device-setup';
 import { PASSWORD_MESSAGES } from '../../../control-plane/src/routes/password';
 import { PLATFORM_MESSAGES } from '../../../control-plane/src/routes/platform';
@@ -28,7 +28,7 @@ describe('every code of the control plane has a text of its own', () => {
           expect(text, `${code} fell through to the generic text`).not.toBe(T.generic);
         }
         // ... and the control plane's placeholder is never what the person reads, unless the final text happens to equal it.
-        if (text === placeholder) expect(Object.values(T).includes(text as never) || Object.values(DRAFT).includes(text as never) || DRAFT_CODE_LIST.includes(code)).toBe(true);
+        if (text === placeholder) expect(Object.values(T).includes(text as never) || Object.values(DT).includes(text as never) || EXTRA_CODE_LIST.includes(code)).toBe(true);
       }
     });
   }
@@ -115,7 +115,7 @@ describe('the final texts, exactly (wording-recommendation.md, DEC-70)', () => {
     expect(textForCode('key_invalid', { screen: 'confirm' })).toBe(T.confirmTouchBroken);
   });
   it('a refused Connect for an account that already has a device chain says to add the computer from a device (plan 20.18 point 6)', () => {
-    expect(textForCode('connect_refused', { screen: 'connect', asCode: 'CHAIN_EXISTS' })).toBe(DRAFT.connectChainExists);
+    expect(textForCode('connect_refused', { screen: 'connect', asCode: 'CHAIN_EXISTS' })).toBe(DT.connectChainExists);
     expect(textForCode('connect_refused', { screen: 'connect' })).toBe(T.connectRefused);
     expect(textForCode('connect_refused', { screen: 'connect', asCode: 'SOMETHING_ELSE' })).toBe(T.connectRefused);
   });
@@ -156,7 +156,7 @@ describe('the unlock password texts and the master code, as the owner approved t
   });
   it('the master code reasons', () => {
     expect(T.codeWhy).toBe('This code is the master key to your account. With it you add new devices and replace lost ones. Suveren cannot make it again.');
-    expect(DRAFT.deviceCardBody).toBe('This code is the master key to your account.');
+    expect(DT.deviceCardBody).toBe('This code is the master key to your account.');
   });
 });
 

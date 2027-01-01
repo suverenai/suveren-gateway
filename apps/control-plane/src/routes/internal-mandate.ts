@@ -19,7 +19,7 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { getToolRequestContext } from '../lib/mcp-bridge';
-import { planMandate, createMandate, checkMandateRight, planMandateChange, changeMandate, giveOnPhone, changeOnPhone, proposalGiveState, dropWaitingIfProposalEnded, MandateRefused, type CeremonyDeps, type MandateChangeRequest, type MandateRequest } from '../lib/mandate-ceremony';
+import { planMandate, createMandate, checkMandateRight, planMandateChange, changeMandate, giveOnPhone, asCardSends, changeOnPhone, proposalGiveState, dropWaitingIfProposalEnded, MandateRefused, type CeremonyDeps, type MandateChangeRequest, type MandateRequest } from '../lib/mandate-ceremony';
 import { eventBus } from '../lib/event-bus';
 import { approvalFactsFor, approvalGate } from '../lib/approval-facts';
 import { verifyCommitted, CommittedRefused, type CommittedDeps } from '../lib/committed-mandate';
@@ -177,7 +177,7 @@ export function createInternalMandateRouter(
     try {
       const r = b.tool === 'change'
         ? await changeOnPhone(changeRequestFrom(args, b.old).change, d, { proposalId: b.proposalId })
-        : await giveOnPhone(createRequestFrom(args), d, { proposalId: b.proposalId, requestContext: await requestContextOf(args) });
+        : await giveOnPhone(await asCardSends(createRequestFrom(args), d), d, { proposalId: b.proposalId, requestContext: await requestContextOf(args) });
       res.json({ ok: true, ...r });
     } catch (err) {
       // Not offered (no phone that can give, the plan refused): the card on the computer still gives it; the phone shows the request.

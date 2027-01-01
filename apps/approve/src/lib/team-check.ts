@@ -29,10 +29,11 @@
  */
 import * as dk from '@hap/core/device-keys';
 import { verifyChain, verifyAnchor, anchorHash, type ChainState, type TeamPin } from '@hap/core/device-keys';
-import { readHistory, verifyAsAdmin, verifyAsMember, WalkFailure, type WalkEnv, type WalkPage } from '@suveren/team-trust-walk';
+import { readHistory, verifyAsAdmin, verifyAsAdminByHandover, verifyAsMember, WalkFailure, type WalkEnv, type WalkPage } from '@suveren/team-trust-walk';
 import type { AsApi } from './as-api';
 import { HeadRefusedError, type AccountStore } from './account-store';
 import type { DeviceSession } from './session';
+import { setReader } from '@suveren/approval-card/lib/tell-admin';
 
 /** The reasons this module gives; card-checks.ts carries them on to the card. */
 export type TeamReason =
@@ -191,16 +192,18 @@ export async function verifyTeam(d: TeamDeps, teamId: string, owner: Watched): P
   let anchorPin: TeamPin | undefined;
   try {
     if (env) {
-      let anchor;
+      let anchor = null;
       try { anchor = await verifyAnchor({ anchor: env.anchor, sig: env.sig, check: env.check ?? undefined }, { chain: d.own, pin: toPin(pins?.anchor), expect: { team_id: teamId } }); } catch (e) {
-        throw new TeamFailure(codeOf(e) === 'ROLLBACK' || codeOf(e) === 'FORK' ? 'team_list_changed' : 'team_list_invalid');
+        const changed = codeOf(e) === 'ROLLBACK' || codeOf(e) === 'FORK';
+        // An admin who got the team by a hand-over, with an anchor signed by a device that is gone: their own signatures decide (as on the gateway).
+        if (changed || head.data.admin_did !== d.ownDid) throw new TeamFailure(changed ? 'team_list_changed' : 'team_list_invalid');
       }
-      if (anchor.admin_did === null) throw new TeamFailure('team_anchor_missing');
+      if (anchor && anchor.admin_did === null) throw new TeamFailure('team_anchor_missing');
       const history = await readHistory(dk, teamId, (from) => fetchWindow(d, teamId, from));
       // A NEWER anchor than the one the pinned list was accepted under: this person decided again, and the walk may start at the anchored
       // admin's latest run above the pin. Otherwise it starts at that admin's first run (a former admin never takes the team back alone).
-      w = await verifyAsMember(walkEnv, history, anchor.admin_did, pin, { anchorNewer: !!pins?.anchor && anchor.version > pins.anchor.version });
-      anchorPin = { version: anchor.version, hash: await anchorHash(anchor) };
+      w = !anchor || anchor.admin_did === null ? await verifyAsAdminByHandover(walkEnv, history, pin) : await verifyAsMember(walkEnv, history, anchor.admin_did, pin, { anchorNewer: !!pins?.anchor && anchor.version > pins.anchor.version });
+      if (anchor) anchorPin = { version: anchor.version, hash: await anchorHash(anchor) };
     } else if (head.data.admin_did === d.ownDid) {
       const history = await readHistory(dk, teamId, (from) => fetchWindow(d, teamId, from));
       w = await verifyAsAdmin(walkEnv, history, pin);
@@ -217,5 +220,7 @@ export async function verifyTeam(d: TeamDeps, teamId: string, owner: Watched): P
     // a pin that could not be written does not fail the check
   }
   if (w.rejected) throw new TeamFailure('team_list_changed');
+  // Who reads, for the ending of a message: from the list this phone just verified (the name is the one the admin signed in it).
+  setReader(d.ownDid === w.adminDid ? { kind: 'admin' } : { kind: 'member', adminName: w.members.find((m) => m.did === w.adminDid)?.name });
   return { firstCheck: pins === null, teamId, adminDid: w.adminDid, version: w.version, hash: w.hash, members: w.members };
 }

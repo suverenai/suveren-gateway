@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { T, DRAFT, touchScreenReason } from '../../lib/device-texts';
+import { T, DT, touchScreenReason } from '../../lib/device-texts';
 import { deviceClient } from '../../lib/device-client';
 import { turnOnTouchUnlock, touchNeedsNotice, retryCanWork } from '../../lib/touch-unlock';
 import { DeviceScreen, Notice } from './DeviceScreen';
@@ -34,12 +34,12 @@ export function TouchNotOnYet({ password, reason: first, onContinue }: { passwor
   return (
     <DeviceScreen>
       {busy
-        ? <Notice kind="info">{DRAFT.touchSetupWaiting}</Notice>
+        ? <Notice kind="info">{DT.touchSetupWaiting}</Notice>
         : <>
             <Notice kind="info"><span data-testid="touch-not-on-yet">
               {canRetry
-                ? <>{DRAFT.touchNotOnYet}{' '}<button type="button" className="btn btn-secondary btn-sm" style={{ margin: '0 0.25rem' }} onClick={() => void retry()}>{DRAFT.tryAgain}</button>{' '}{DRAFT.touchOnLater}</>
-                : DRAFT.touchNotOnYetLater}
+                ? <>{DT.touchNotOnYet}{' '}<button type="button" className="btn btn-secondary btn-sm" style={{ margin: '0 0.25rem' }} onClick={() => void retry()}>{DT.tryAgain}</button>{' '}{DT.touchOnLater}</>
+                : DT.touchNotOnYetLater}
             </span></Notice>
             {reason?.code && !waited && <Notice kind="error">{touchScreenReason(reason.code, reason.retryAfterSeconds)}</Notice>}
           </>}

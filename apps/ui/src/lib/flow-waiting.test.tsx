@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { fakeClient } from './device-test-kit';
-import { DRAFT, T, textForCode } from './device-texts';
+import { DT, T, textForCode } from './device-texts';
 import { FlowWaitingNotice, FLOW_PAGE, liveFlowKind } from '../components/device/FlowWaitingBanner';
 import { RecoverDriver } from './recover-driver';
 
@@ -20,11 +20,11 @@ describe('an email-link flow waiting while the person is elsewhere (after an unl
   });
 
   it('the notice names the flow and links to the same page the link\'s callback goes to', () => {
-    for (const [kind, text] of [['rotate', DRAFT.flowWaitingRotate], ['set', DRAFT.flowWaitingSet], ['reset', DRAFT.flowWaitingReset]] as const) {
+    for (const [kind, text] of [['rotate', DT.flowWaitingRotate], ['set', DT.flowWaitingSet], ['reset', DT.flowWaitingReset]] as const) {
       const h = html(<FlowWaitingNotice kind={kind} />);
       expect(h).toContain(text);
       expect(h).toContain(`href="${FLOW_PAGE[kind]}"`);
-      expect(h).toContain(`>${DRAFT.flowWaitingContinue}<`);
+      expect(h).toContain(`>${DT.flowWaitingContinue}<`);
     }
     expect(FLOW_PAGE).toEqual({ reset: '/device-setup', rotate: '/device-recovery-code', set: '/device-check-key' });
     expect(html(<FlowWaitingNotice kind={null} />)).toBe('');
@@ -36,7 +36,7 @@ describe('an email-link flow waiting while the person is elsewhere (after an unl
     expect(h).not.toContain('Touch ID');
     expect(h).toContain('href="/device-check-key"');
     // the other flows keep their words
-    expect(html(<FlowWaitingNotice kind="rotate" passwordCheck />)).toContain(DRAFT.flowWaitingRotate);
+    expect(html(<FlowWaitingNotice kind="rotate" passwordCheck />)).toContain(DT.flowWaitingRotate);
     expect(html(<FlowWaitingNotice kind="set" />)).toContain('Turning on Touch ID is waiting for you.');
   });
 
@@ -46,18 +46,18 @@ describe('an email-link flow waiting while the person is elsewhere (after an unl
       const line = src.split('\n').find(l => l.trimStart().startsWith(`${key}:`));
       expect(line, key).toMatch(/\/\/ approved 2026-11-30/);
     }
-    expect(DRAFT.flowWaitingSetPassword).toBe('Letting this computer give mandates is waiting for you.');
-    expect(DRAFT.recoverOtherWindow).toBe('This was started in another window of the gateway. Finish it there, or cancel it here.');
-    expect(DRAFT.flowWaitingRotate).toBe('Replacing your master code is waiting for you.');
-    expect(DRAFT.flowWaitingSet).toBe('Turning on Touch ID is waiting for you.');
-    expect(DRAFT.flowWaitingReset).toBe('A recovery is waiting for you.');
-    expect(DRAFT.flowWaitingContinue).toBe('Continue');
+    expect(DT.flowWaitingSetPassword).toBe('Letting this computer give mandates is waiting for you.');
+    expect(DT.recoverOtherWindow).toBe('This was started in another window of the gateway. Finish it there, or cancel it here.');
+    expect(DT.flowWaitingRotate).toBe('Replacing your master code is waiting for you.');
+    expect(DT.flowWaitingSet).toBe('Turning on Touch ID is waiting for you.');
+    expect(DT.flowWaitingReset).toBe('A recovery is waiting for you.');
+    expect(DT.flowWaitingContinue).toBe('Continue');
   });
 });
 
 describe('the master-code screens never show the Connect texts for another window', () => {
   it('connect_other_session on a recover screen is the flow\'s own sentence; on Connect it stays Connect\'s', () => {
-    expect(textForCode('connect_other_session', { screen: 'recover' })).toBe(DRAFT.recoverOtherWindow);
+    expect(textForCode('connect_other_session', { screen: 'recover' })).toBe(DT.recoverOtherWindow);
     expect(textForCode('connect_other_session', { screen: 'recover' })).not.toBe(T.connectOtherWindow);
     expect(textForCode('connect_other_session', { screen: 'connect' })).toBe(T.connectOtherWindow);
   });

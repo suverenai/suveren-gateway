@@ -16,10 +16,11 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync, chmodSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, chmodSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { descendants, removeDataDirOnceStopped } from './lib/gateway-processes.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER = process.env.SMOKE_SERVER ?? join(ROOT, 'bundle', 'dist', 'server.js');
@@ -32,29 +33,6 @@ const fail = (m) => { console.error(`::error::port-held smoke: ${m}`); failed = 
 
 const WIN = process.platform === 'win32';
 
-/** pid, parent pid and command line of every process. */
-function processTable() {
-  if (WIN) {
-    const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-      'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.CommandLine)" }'],
-    { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
-    return (r.stdout ?? '').split(/\r?\n/).filter(Boolean).map((l) => { const [pid, ppid, ...c] = l.split('\t'); return { pid: Number(pid), ppid: Number(ppid), cmd: c.join('\t') }; });
-  }
-  const r = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
-  return (r.stdout ?? '').split('\n').filter((l) => l.trim()).map((l) => { const m = l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/); return m ? { pid: Number(m[1]), ppid: Number(m[2]), cmd: m[3] } : null; }).filter(Boolean);
-}
-
-/** The pids below `root` (not `root` itself). */
-function descendants(root, table = processTable()) {
-  const out = [];
-  const queue = [root];
-  while (queue.length) {
-    const p = queue.shift();
-    for (const row of table) if (row.ppid === p && row.pid !== root && !out.includes(row.pid)) { out.push(row.pid); queue.push(row.pid); }
-  }
-  return out;
-}
-
 /** Stop the gateway the way the product does on this platform (bundle/bin/suveren-gateway.js stop): on Windows a
  * signal is TerminateProcess of server.js alone, so the whole tree goes with taskkill /T; elsewhere SIGTERM, and
  * server.js stops both halves. */
@@ -64,29 +42,6 @@ async function stopGateway(sup) {
   else sup.kill('SIGTERM');
   await Promise.race([gone, sleep(15_000)]);
   if (sup.exitCode === null && sup.signalCode === null) { fail('server.js did not stop within 15 s'); try { sup.kill('SIGKILL'); } catch { /* gone */ } }
-}
-
-/** Wait (bounded) until none of `pids`, nor anything below them or below `root`, runs any more; what is left. */
-async function waitGone(pids, root, ms) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const table = processTable();
-    const watch = new Set([...pids, ...descendants(root, table)]);
-    for (const pid of [...watch]) for (const d of descendants(pid, table)) watch.add(d);
-    const left = table.filter((row) => watch.has(row.pid));
-    if (!left.length || Date.now() > end) return left;
-    await sleep(500);
-  }
-}
-
-/** Remove the data folder; on Windows a handle can be released a moment after its process ended: retry, bounded. */
-async function removeDir(path) {
-  for (let i = 0; ; i++) {
-    try { rmSync(path, { recursive: true, force: true }); return; } catch (err) {
-      if (i >= 20 || !['EBUSY', 'EPERM', 'ENOTEMPTY'].includes(err.code)) throw err;
-      await sleep(500);
-    }
-  }
 }
 
 async function health(port) {
@@ -133,7 +88,7 @@ async function main() {
     }
     // Review low: `status` must not read as all fine in the wait state.
     const st = spawnSync(process.execPath, [CLI, 'status'], { env: { ...process.env, SUVEREN_DATA_DIR: dir, SUVEREN_CP_PORT: String(CP), SUVEREN_MCP_PORT: String(MCP) }, encoding: 'utf8', windowsHide: true });
-    if (!st.stdout.includes(`AI connection: not running — another program uses port ${MCP}`)) fail(`\`status\` does not say the AI connection is not running:\n${st.stdout}${st.stderr}`);
+    if (!st.stdout.includes(`AI connection: not working. Another program uses port ${MCP}, so your AI cannot reach the gateway.`)) fail(`\`status\` does not say the AI connection is not running:\n${st.stdout}${st.stderr}`);
     else console.log('port-held smoke: `status` says the AI connection is not running, and why');
     const restarts = (out.match(/\] Start-up checks done/g) ?? []).length;
     console.log(`port-held smoke: MCP server start attempts so far: ${restarts}`);
@@ -158,12 +113,8 @@ async function main() {
     // stop: none may outlive it. Windows keeps the parent id of an orphan, so the tree is found there after the stop too.
     const tree = new Set(descendants(sup.pid));
     if (!exited) await stopGateway(sup);
-    const left = await waitGone(tree, sup.pid, 20_000);
-    if (left.length) {
-      fail(`processes of the gateway still run after it stopped: ${left.map((p) => `${p.pid} ${p.cmd}`).join(' | ')}`);
-      for (const p of left) { try { process.kill(p.pid, 'SIGKILL'); } catch { /* gone */ } }
-    }
-    await removeDir(dir);
+    const left = await removeDataDirOnceStopped(dir, tree, sup.pid);
+    if (left.length) fail(`processes of the gateway still run after it stopped: ${left.join(' | ')}`);
   }
   if (failed) process.exit(1);
   console.log('port-held smoke: passed');

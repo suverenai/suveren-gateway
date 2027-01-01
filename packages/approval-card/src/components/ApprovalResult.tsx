@@ -10,7 +10,7 @@ import type { IntegrationManifest, Proposal } from '../types';
 import { RefusalResult } from './RefusalResult';
 import { WarnIcon } from './WarnIcon';
 
-// DRAFT texts (UI review, DEC-88).
+// Texts of the UI review (DEC-88), settled in the text round of 2027-01-01.
 export const RESULT_TEXT = {
   checkAgain: 'Check again',
   checking: 'Checking…',

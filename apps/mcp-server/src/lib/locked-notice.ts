@@ -68,6 +68,7 @@
 
 import { unlockWith } from '../../../../bundle/lib/unlock-words.mjs';
 import { asHostOf as asHostOfUrl, asHostText } from '../../../../bundle/lib/as-host-words.mjs';
+import { onOwnServer, offOwnServer } from './own-server-admin';
 
 /** Why the gateway is locked right now. */
 export type LockedReason = 'restart' | 'expired' | 'locked' | 'reconnecting' | 'device-refused' | 'device-alarm' | 'as-key-mismatch' | 'as-tls-mismatch' | 'as-url-changed' | 'managed-wrong-team' | 'as-not-configured';
@@ -186,10 +187,10 @@ function asKeyMismatchNotice(what: string): string {
     `configured to use presented a signing key that does not match the one ` +
     `pinned when this gateway last signed in. This is NOT an ended sign-in — ` +
     `signing in again will be refused until the mismatch is resolved.\n\n` +
-    `TELL THE USER: this needs an operator to check whether the Authority ` +
-    `Server's key changed intentionally (e.g. a reinstall) or something else ` +
-    `is answering at that address on the Suveren Gateway page. Nothing ran under the ` +
-    `unrecognized key.`
+    `TELL THE USER: Nothing ran. The gateway is locked because the Authority Server's key is not the one this computer remembers: ` +
+    `the server may have been set up again, or something else is answering at that address.` +
+    onOwnServer('Their administrator, who runs the Authority Server, confirms whether the key changed on purpose. Only then is the old pairing cleared on this computer, and they sign in again.') +
+    offOwnServer('They should not sign in again. Nothing was signed in, and no credentials were sent.')
   );
 }
 
@@ -198,9 +199,10 @@ function asTlsMismatchNotice(what: string): string {
     `${what} Suveren gateway is LOCKED because a connection to the Authority Server presented a TLS ` +
     `certificate that does not match the one pinned when this gateway last signed in (opt-in pin-tls). ` +
     `This is NOT an ended sign-in — signing in again will be refused until the mismatch is resolved.\n\n` +
-    `TELL THE USER: this needs an operator to check whether the Authority Server's certificate changed ` +
-    `intentionally (e.g. a new TLS key, not just a renewal) or something else is answering at that ` +
-    `address on the Suveren Gateway page. Nothing was sent under the unrecognized certificate.`
+    `TELL THE USER: Nothing ran. The gateway is locked because the Authority Server's certificate is not the one this computer remembers: ` +
+    `the server may have a new TLS key, or something else is answering at that address.` +
+    onOwnServer('Their administrator, who runs the Authority Server, confirms whether the certificate changed on purpose. Only then is the old pairing cleared on this computer, and they sign in again.') +
+    offOwnServer('They should not sign in again. Nothing was signed in, and no credentials were sent.')
   );
 }
 

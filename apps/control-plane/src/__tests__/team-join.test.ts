@@ -63,7 +63,7 @@ const MEMBER = 'did:key:z6MkMemberMemberMemberMemberMemberMember22222';
 function rig(own: string, as: (method: string, path: string) => { status: number; body: unknown }) {
   const calls: string[] = [];
   const grants = {
-    approvalSession: async () => ({ credential: 'Bearer x', stored: { rootDid: own, keyId: 'k1' }, own: { devices: {}, head: { seq: 0, hash: 'h' } } }),
+    approvalSession: async () => ({ credential: 'Bearer x', stored: { rootDid: own, keyId: 'k1' }, own: { devices: { k1: { key_id: 'k1', removed_seq: null }, k0: { key_id: 'k0', removed_seq: 1 } }, head: { seq: 0, hash: 'h' } } }),
     asCall: async (_s: unknown, method: string, path: string) => { calls.push(`${method} ${path}`); return as(method, path); },
     verifiedChainOf: async () => { throw new Error('not reached in these tests'); },
   } as unknown as MandateGrants;
@@ -320,7 +320,7 @@ describe('the first member list and existing members (S1 of team approval)', () 
 describe('member: one match, one anchor (owner\'s walk 2026-12-30)', () => {
   it('the match is used up once the anchor is stored: the view no longer offers the touch step, a spent anchor never re-opens it', async () => {
     const dk = await deviceKeys();
-    const anchor = { anchor: { member_did: MEMBER, team_id: 't1', admin_did: ADMIN, version: 1 }, hash: 'sha256:a', sig: 's' };
+    const anchor = { anchor: { member_did: MEMBER, team_id: 't1', admin_did: ADMIN, version: 1, key_id: 'k1' }, hash: 'sha256:a', sig: 's' };
     let admitted: number | null = null;
     const { join, calls } = rig(MEMBER, (method, path) => {
       if (path.endsWith('/trust')) return { status: 200, body: { team_id: 't1', admin_did: ADMIN, head: null } };
@@ -338,5 +338,16 @@ describe('member: one match, one anchor (owner\'s walk 2026-12-30)', () => {
     admitted = 2;
     expect(await join.memberView('t1')).toMatchObject({ anchored: false, compared: false });
     await expect(join.memberAnchor('t1')).rejects.toMatchObject({ code: 'not_compared' });
+  });
+
+  it('an unused anchor signed by a device that is gone is no answer: the next one is signed (security review 2027-01-01)', async () => {
+    const dk = await deviceKeys();
+    const { join } = rig(MEMBER, (_method, path) => (path.endsWith('/trust')
+      ? { status: 200, body: { team_id: 't1', admin_did: ADMIN, head: null } }
+      : { status: 200, body: { anchor: { anchor: { member_did: MEMBER, team_id: 't1', admin_did: ADMIN, version: 1, key_id: 'k0' }, hash: 'sha256:' + 'a'.repeat(64), sig: 's' } } }));
+    expect((await join.memberView('t1')).anchored, 'not "waiting for the admin"').toBe(false);
+    await join.memberCheck('t1', await dk.identityCode(ADMIN));
+    // It goes on to sign (this stand-in has no check key), instead of answering "stored" with nothing signed.
+    await expect(join.memberAnchor('t1')).rejects.toMatchObject({ code: expect.not.stringMatching(/^not_compared$/) });
   });
 });

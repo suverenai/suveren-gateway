@@ -33,11 +33,11 @@ const OPT = { timeout: 8000 };
 /** The panel opens on whatever was read first (and stays on it); the give is one step away at most. */
 const showGive = async (n = 'mandate-g-0001') => {
   await waitFor(() => {
-    if (!text('give-title').includes(n)) {
+    if (!text('mandate-title').includes(n)) {
       const prev = tid('approval-prev') as HTMLButtonElement | null;
       if (prev && !prev.disabled) fireEvent.click(prev);
     }
-    expect(text('give-title')).toContain(n);
+    expect(text('mandate-title')).toContain(n);
   }, OPT);
 };
 vi.setConfig({ testTimeout: 30_000 });
@@ -66,16 +66,16 @@ describe('F1: the give being signed is never swapped, whatever the list reads sa
     await waitFor(() => expect(w.as.postedGrants).toHaveLength(1), OPT);
     // the server stopped listing the give; the 2 s reads run meanwhile: the card stays this give, "Signing…"
     await act(async () => { await sleep(2600); });
-    expect(text('give-title')).toContain('mandate-g-0001');
+    expect(text('mandate-title')).toContain('mandate-g-0001');
     expect(['checking', 'sending']).toContain(giveStep());
     // a list read now sees the grant stored: the give is gone from the server's list and its request is out of the open list
     await foreground();
-    expect(text('give-title')).toContain('mandate-g-0001');
+    expect(text('mandate-title')).toContain('mandate-g-0001');
     await w.receipt('mandate-g-0001');
     await waitFor(() => expect(giveStep()).toBe('signed'), OPT);
     await act(async () => { await sleep(700); });
     expect(giveStep()).toBe('signed');
-    expect(text('give-title')).toContain('mandate-g-0001');
+    expect(text('mandate-title')).toContain('mandate-g-0001');
     expect(w.as.postedGrants).toHaveLength(1);
   });
 });
@@ -150,11 +150,11 @@ describe('a timer that closes a give never closes another one', () => {
     fireEvent.click(screen.getByTestId('approval-later'));
     const rows = await screen.findAllByTestId('give-row');
     fireEvent.click(rows.find((r) => r.getAttribute('data-key')?.includes('mandate-g-0002'))!.querySelector('button')!);
-    await waitFor(() => expect(text('give-title')).toContain('mandate-g-0002'), OPT);
+    await waitFor(() => expect(text('mandate-title')).toContain('mandate-g-0002'), OPT);
     fireEvent.click(screen.getByTestId('btn-change-needed'));
     fireEvent.change(await screen.findByTestId('change-note'), { target: { value: 'typed' } });
     await act(async () => { await sleep(2000); });
-    expect(text('give-title')).toContain('mandate-g-0002');
+    expect(text('mandate-title')).toContain('mandate-g-0002');
     expect((screen.getByTestId('change-note') as HTMLTextAreaElement).value).toBe('typed');
   });
 });

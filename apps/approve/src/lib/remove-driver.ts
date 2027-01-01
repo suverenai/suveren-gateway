@@ -29,11 +29,12 @@ import type { AsApi } from './as-api';
 import type { AccountStore } from './account-store';
 import type { DeviceSession } from './session';
 import { deviceRows, type DeviceRow } from './chain-view';
+import { readOwnMandates } from './mandate-end';
 import { errorText } from '../texts';
 
 export type RemoveState =
   | { step: 'idle' }
-  | { step: 'confirm'; target: DeviceRow; after: DeviceRow[]; self: boolean; /** After this, exactly one device that can confirm changes is left (read from this person's own verified chain). */ lastButOne: boolean }
+  | { step: 'confirm'; target: DeviceRow; after: DeviceRow[]; self: boolean; /** After this, exactly one device that can confirm changes is left (read from this person's own verified chain). */ lastButOne: boolean; /** The active mandates given on that device, verified on this phone; absent while it is read or when it could not be. */ mandates?: number; /** That device signed the newest member list of a team this person runs: the list must be signed again afterwards. */ signedTeam?: boolean }
   | { step: 'refused'; target: DeviceRow; self: boolean; error: string }
   | { step: 'checking'; target: DeviceRow; self: boolean; error?: string }
   | { step: 'sending'; target: DeviceRow; self: boolean }
@@ -94,7 +95,38 @@ export class RemoveDriver extends Driver<RemoveState> {
     // Only the person's own verified chain decides this, never the server: one device left that can confirm changes is a warning, not a block
     // (a lost or stolen device must always be removable).
     const lastButOne = activeDevices(s.chain).find((d) => d.key_id === targetKeyId)?.check != null && grantingLeft(s.chain, targetKeyId) === 1;
-    this.set({ step: 'confirm', target, after: rows.filter((r) => r.keyId !== targetKeyId), self, lastButOne });
+    const confirm: Extract<RemoveState, { step: 'confirm' }> = { step: 'confirm', target, after: rows.filter((r) => r.keyId !== targetKeyId), self, lastButOne };
+    this.set(confirm);
+    // How many mandates stop with it, from the mandates this phone verifies. Read beside the screen: a lost device can be removed at once.
+    const own = await readOwnMandates({ keys: this.d.keys, api: this.d.api, accounts: this.d.accounts, session: this.d.session, now: this.d.now }, { only: 'active' }).catch(() => null);
+    if (own?.ok) this.amend(targetKeyId, { mandates: own.items.filter((m) => m.givenByKey === targetKeyId).length });
+    const teams = own?.ok ? [...new Set(own.list.map((m) => (m as { groupId?: unknown } | null)?.groupId).filter((x): x is string => typeof x === 'string'))] : [];
+    if (await this.signedTeamList(teams, targetKeyId, account.root_did).catch(() => false)) this.amend(targetKeyId, { signedTeam: true });
+  }
+
+  /** Something read beside the confirm screen arrived: added only while the same device's screen is open. */
+  private amend(targetKeyId: string, more: { mandates?: number; signedTeam?: boolean }): void {
+    const st = this.state;
+    if (st.step === 'confirm' && st.target.keyId === targetKeyId) this.set({ ...st, ...more });
+  }
+
+  /**
+   * Did this device sign the newest member list of a team this person runs? `teams`: the workspaces of their active mandates (the phone may not
+   * ask for its teams; a person without any active mandate there does not get the sentence). The Authority Server's word is enough here: it only decides
+   * whether a sentence shows, and nothing is honoured or refused because of it.
+   */
+  private async signedTeamList(teams: string[], keyId: string, ownDid: string): Promise<boolean> {
+    const bearer = this.d.session.bearer();
+    if (!bearer) return false;
+    for (const t of teams) {
+      const head = await this.d.api.teamTrust(t, { from: 2147483647, leavesLimit: 1 }, bearer);
+      const version = head.ok && head.data.admin_did === ownDid ? (head.data.head as { version?: unknown } | null)?.version : null;
+      if (typeof version !== 'number') continue;
+      const last = await this.d.api.teamTrust(t, { from: version, leavesLimit: 1 }, bearer);
+      const lists = last.ok && Array.isArray(last.data.lists) ? (last.data.lists as Array<{ list?: { key_id?: unknown } }>) : [];
+      if (lists.at(-1)?.list?.key_id === keyId) return true;
+    }
+    return false;
   }
 
   cancel(): void {

@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { CASES } from './cases';
+import { headlineTemplates } from '../headline-templates.vite';
 
 // One page that draws the same mandate proposal on the gateway's approval card and in the phone app's give (real components, real CSS),
 // for the parity test (e2e/card-parity.spec.ts). Profiles: $SUVEREN_PROFILES_DIR or the hap-profiles checkout next to this repository.
@@ -17,7 +18,7 @@ profiles['delegation@0.6'] = JSON.parse(readFileSync(join(dir, 'delegation', '0.
 
 export default defineConfig({
   root,
-  plugins: [react()],
+  plugins: [react(), headlineTemplates()],
   // The colleague page (colleague.tsx) loads the real app, which names an Authority Server at build time; nothing is ever sent to it (an in-memory one answers).
   define: { __PROFILES__: JSON.stringify(profiles), 'import.meta.env.VITE_AS_URL': JSON.stringify('https://as.test'), 'import.meta.env.VITE_BUILD_COMMIT': JSON.stringify('fixture') },
   publicDir: join(root, 'public'),

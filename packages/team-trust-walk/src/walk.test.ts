@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { webcrypto } from 'node:crypto';
 import * as dk from '@hap/core/device-keys';
 import type { ChainState, DeviceRecord, MemberList, TeamPin } from '@hap/core/device-keys';
-import { LIMITS, readHistory, verifyAsAdmin, verifyAsMember, WalkFailure, type LeafEntry, type WalkEnv, type WalkPage } from './index';
+import { LIMITS, listToConfirm, readHistory, teamListCode, verifyAsAdmin, verifyAsAdminByHandover, verifyAsMember, WalkFailure, type LeafEntry, type WalkEnv, type WalkPage } from './index';
 
 const TEAM = 'team_one';
 const now0 = 1_800_000_000;
@@ -375,5 +375,135 @@ describe('the shared team walk', () => {
     const t = await team();
     const endless = async (from: number): Promise<WalkPage> => ({ lists: [t.v1, t.v2], truncated: true, lastVersion: from + 1, leaves: [] });
     expect(await refused(readHistory(dk, TEAM, endless))).toBe('gap');
+  });
+});
+
+describe('the admin signs the list again after the signing device is gone', () => {
+  /** Anna (admin) adds a second device, which then removes the first: the one that signed every list so far. */
+  async function signerGone(t: Awaited<ReturnType<typeof team>>) {
+    const second = await t.A.addDevice();
+    await t.A.removeDevice(second, t.A.devices[0]);
+    return second;
+  }
+
+  it('the ordinary check refuses the list; the list to confirm names everybody with the date since; signed again, the ordinary check accepts it', async () => {
+    const t = await team();
+    const second = await signerGone(t);
+    const hist = await readHistory(dk, TEAM, paging([t.v1, t.v2], []));
+    expect(await refused(verifyAsAdmin(await envFor(t.A, [t.M]), hist, null))).toBe('invalid');
+    const c = (await listToConfirm(await envFor(t.A, [t.M]), hist, null))!;
+    expect([c.version, c.hash]).toEqual([2, await dk.memberListHash(t.v2.list)]);
+    expect(c.members.find((m) => m.did === t.M.did)).toEqual({ did: t.M.did, name: 'Name of Max', since: t.v2.list.created_at });
+    expect(c.members.find((m) => m.did === t.A.did)!.since).toBe(t.v1.list.created_at);
+    const v3 = await listOf({ version: 3, prev: t.v2.list, members: [t.A, t.M], admin: t.A, signer: second });
+    const after = await readHistory(dk, TEAM, paging([t.v1, t.v2, v3], []));
+    expect((await verifyAsAdmin(await envFor(t.A, [t.M]), after, null)).version).toBe(3);
+    expect((await verifyAsMember(await envFor(t.M, [t.A]), after, t.A.did, await pinOf(t.v2))).version).toBe(3);
+    expect(await listToConfirm(await envFor(t.A, [t.M]), after, null), 'nothing to repair any more').toBeNull();
+  });
+
+  it('a list whose signer is still a device of the admin is never offered', async () => {
+    const t = await team();
+    expect(await listToConfirm(await envFor(t.A, [t.M]), await readHistory(dk, TEAM, paging([t.v1, t.v2], [])), null)).toBeNull();
+  });
+
+  it('a pin is kept to: an older list is a rollback, another list at the pinned version a fork, a newer one that contains it is offered', async () => {
+    const t = await team();
+    const v3 = await listOf({ version: 3, prev: t.v2.list, members: [t.A, t.M], admin: t.A });
+    const fork = await listOf({ version: 3, prev: t.v2.list, members: [t.A], admin: t.A });
+    await signerGone(t);
+    const e = await envFor(t.A, [t.M]);
+    expect(await refused(listToConfirm(e, await readHistory(dk, TEAM, paging([t.v1, t.v2], [])), await pinOf(v3)))).toBe('rollback');
+    expect(await refused(listToConfirm(e, await readHistory(dk, TEAM, paging([t.v1, t.v2, fork], [])), await pinOf(v3)))).toBe('fork');
+    expect((await listToConfirm(e, await readHistory(dk, TEAM, paging([t.v1, t.v2, v3], [])), await pinOf(t.v2)))!.version).toBe(3);
+  });
+
+  it('hostile: a list by a key that was never the admin\'s, one that names a point after the removal, and a broken link are refused', async () => {
+    const t = await team();
+    const stranger = await device('a stranger');
+    const byStranger = await listOf({ version: 3, prev: t.v2.list, members: [t.A, t.M], admin: t.A, signer: stranger });
+    const old = t.A.devices[0];
+    await signerGone(t);
+    const e = await envFor(t.A, [t.M]);
+    expect(await refused(listToConfirm(e, await readHistory(dk, TEAM, paging([t.v1, t.v2, byStranger], [])), null))).toBe('invalid');
+    const afterRemoval = await listOf({ version: 3, prev: t.v2.list, members: [t.A, t.M], admin: t.A, signer: old });
+    expect(await refused(listToConfirm(e, await readHistory(dk, TEAM, paging([t.v1, t.v2, afterRemoval], [])), null))).toBe('invalid');
+    const noLink = await listOf({ version: 3, prev: t.v1.list, members: [t.A, t.M], admin: t.A, signer: old });
+    expect(await refused(listToConfirm(e, await readHistory(dk, TEAM, paging([t.v1, t.v2, { ...noLink, list: { ...noLink.list, version: 3 } }], [])), null))).toBe('invalid');
+  });
+
+  it('hostile: a removed device signs a false member on top, back-dated. No machine check sees it; the list code of a member\'s true list does not match', async () => {
+    const t = await team();
+    const X = await Person.make('Mallory');
+    const back = await listOf({ version: 3, prev: t.v2.list, members: [t.A, t.M, X], admin: t.A });   // names the head from before the removal
+    await signerGone(t);
+    const c = (await listToConfirm(await envFor(t.A, [t.M, X]), await readHistory(dk, TEAM, paging([t.v1, t.v2, back], [])), null))!;
+    expect(c.members.map((m) => m.name)).toContain('Name of Mallory');
+    const member = await verifyAsMember(await envFor(t.M, [t.A]), await readHistory(dk, TEAM, paging([t.v1, t.v2], [])), t.A.did, await pinOf(t.v2));
+    expect(await teamListCode(TEAM, member.hash)).not.toBe(await teamListCode(TEAM, c.hash));
+    // and the member's own gateway, shown the false list, accepts nothing newer than what it had
+    expect((await verifyAsMember(await envFor(t.M, [t.A]), await readHistory(dk, TEAM, paging([t.v1, t.v2, back], [])), t.A.did, await pinOf(t.v2))).rejected).toMatchObject({ version: 3 });
+  });
+
+  it('hostile: an older list on a computer without a pin is offered, and its code is not the one of the members\' newer list', async () => {
+    const t = await team();
+    const v3 = await listOf({ version: 3, prev: t.v2.list, members: [t.A], admin: t.A });   // Max was removed
+    await signerGone(t);
+    const c = (await listToConfirm(await envFor(t.A, [t.M]), await readHistory(dk, TEAM, paging([t.v1, t.v2], [])), null))!;
+    expect(await teamListCode(TEAM, c.hash)).not.toBe(await teamListCode(TEAM, await dk.memberListHash(v3.list)));
+  });
+
+  it('somebody whose signed leave applies is named as left', async () => {
+    const t = await team();
+    const leave = await leaveOf(t.M, 2);
+    await signerGone(t);
+    const c = (await listToConfirm(await envFor(t.A, [t.M]), await readHistory(dk, TEAM, paging([t.v1, t.v2], [leave])), null))!;
+    expect([...c.left]).toEqual([t.M.did]);
+  });
+
+  it('the code: 6 groups of 4 digits, another one for another list and for another team', async () => {
+    const h = `sha256:${'ab'.repeat(32)}`;
+    const code = await teamListCode(TEAM, h);
+    expect(code).toMatch(/^(\d{4} ){5}\d{4}$/);
+    expect(await teamListCode(TEAM, h)).toBe(code);
+    expect(await teamListCode('team_two', h)).not.toBe(code);
+    expect(await teamListCode(TEAM, `sha256:${'ab'.repeat(31)}ac`)).not.toBe(code);
+  });
+});
+
+describe('an admin who got the team by a hand-over, without a valid anchor of their own', () => {
+  async function handed() {
+    const t = await team();
+    const v3 = await listOf({ version: 3, prev: t.v2.list, members: [t.A, t.M], admin: t.M, handover: t.A });
+    return { ...t, v3 };
+  }
+
+  it('their own device chain is the root; after the signing device went, the list is offered, and signed again it verifies', async () => {
+    const t = await handed();
+    expect((await verifyAsAdminByHandover(await envFor(t.M, [t.A]), await readHistory(dk, TEAM, paging([t.v1, t.v2, t.v3], [])), null)).version).toBe(3);
+    const second = await t.M.addDevice();
+    await t.M.removeDevice(second, t.M.devices[0]);
+    const hist = await readHistory(dk, TEAM, paging([t.v1, t.v2, t.v3], []));
+    expect(await refused(verifyAsAdminByHandover(await envFor(t.M, [t.A]), hist, null))).toBe('invalid');
+    expect((await listToConfirm(await envFor(t.M, [t.A]), hist, null))!.version).toBe(3);
+    const v4 = await listOf({ version: 4, prev: t.v3.list, members: [t.A, t.M], admin: t.M, signer: second });
+    expect(await verifyAsAdminByHandover(await envFor(t.M, [t.A]), await readHistory(dk, TEAM, paging([t.v1, t.v2, t.v3, v4], [])), null)).toMatchObject({ version: 4, adminDid: t.M.did });
+  });
+
+  it('a change of admin with only their own signature is refused (the one-signature exception is for an anchor only), in both checks', async () => {
+    const t = await team();
+    const alone = await listOf({ version: 3, prev: t.v2.list, members: [t.A, t.M], admin: t.M });
+    expect(await refused(verifyAsAdminByHandover(await envFor(t.M, [t.A]), await readHistory(dk, TEAM, paging([t.v1, t.v2, alone], [])), null))).toBe('invalid');
+    const second = await t.M.addDevice();
+    await t.M.removeDevice(second, t.M.devices[0]);
+    expect(await refused(listToConfirm(await envFor(t.M, [t.A]), await readHistory(dk, TEAM, paging([t.v1, t.v2, alone], [])), null))).toBe('invalid');
+  });
+
+  it('somebody who never was admin, and one who handed the team on, get nothing from these checks', async () => {
+    const t = await handed();
+    expect(await refused(verifyAsAdminByHandover(await envFor(t.A, [t.M]), await readHistory(dk, TEAM, paging([t.v1, t.v2, t.v3], [])), null))).toBe('anchor_missing');
+    expect(await refused(listToConfirm(await envFor(t.A, [t.M]), await readHistory(dk, TEAM, paging([t.v1, t.v2, t.v3], [])), null))).toBe('anchor_missing');
+    const S = await Person.make('Stranger');
+    expect(await refused(listToConfirm(await envFor(S, [t.A, t.M]), await readHistory(dk, TEAM, paging([t.v1, t.v2], [])), null))).toBe('anchor_missing');
   });
 });

@@ -8,12 +8,14 @@
  *  - `alarm`: what arrived does not match what the owner confirmed (the security alarm);
  *  - `rules_changed`: the rules (profile) changed after it was given;
  *  - `touch_missing`: it was given without the owner's touch;
+ *  - `device_removed`: nothing is wrong with it, but the device it was given on is no longer in the person's account (removed, or a
+ *    recovery with the master code); it is given again, as a new mandate;
  *  - `waiting_confirm`: the owner is not yet confirmed by the team's admin (a calm waiting state, not on hold);
  *  - `not_received`: still on its way to this device (never shown on the gateway; the phone says so after 10 minutes);
  *  - `ended`: the owner ended it (not on hold: it belongs with the ended mandates);
  *  - `unknown`: any other code (neutral wording).
  */
-export type HeldReason = 'alarm' | 'rules_changed' | 'touch_missing' | 'waiting_confirm' | 'not_received' | 'ended' | 'unknown';
+export type HeldReason = 'alarm' | 'rules_changed' | 'touch_missing' | 'device_removed' | 'waiting_confirm' | 'not_received' | 'ended' | 'unknown';
 
 export interface HeldBackMandate {
   mandateId: string;
@@ -31,6 +33,8 @@ export interface HeldBackMandate {
   workspace?: 'personal' | 'team';
   /** The gateway's own word: it keeps this mandate but does not use it, and the person may remove it from this computer (C4). */
   removable?: boolean;
+  /** Never given on this computer: it is only on the Authority Server's list. The card names that server until the person gives it again. */
+  listedBy?: string;
 }
 
 /**
@@ -40,6 +44,7 @@ export interface HeldBackMandate {
 export function heldReason(code: string): HeldReason {
   if (code === 'mandate_body_not_received' || code === 'body_not_received' || code === 'no_grant') return 'not_received';
   if (code === 'grant_check_required' || code === 'mandate_not_granted' || code === 'CHECK_REQUIRED' || code === 'check_required') return 'touch_missing';
+  if (code === 'given_on_removed_device') return 'device_removed';
   if (code === 'owner_unknown' || code === 'owner_not_this_person') return 'waiting_confirm';
   if (code === 'profile_hash_mismatch') return 'rules_changed';
   // The Authority Server says it ended, without proof the gateway accepts: the gateway keeps it and uses nothing of it (recheck R4 F2).
@@ -75,7 +80,7 @@ export type JoinResult<T = object> = ({ ok: true } & T) | { ok: false; code: str
 
 export interface MemberJoinApi {
   /** The member's own code and where this side stands (survives a reload: the gateway remembers). */
-  view(teamId: string): Promise<JoinResult<{ yourCode: string; triesLeft: number; compared: boolean; anchored: boolean; list: 'none' | 'listed' | 'unlisted' }>>;
+  view(teamId: string): Promise<JoinResult<{ yourCode: string; triesLeft: number; compared: boolean; anchored: boolean; list: 'none' | 'listed' | 'unlisted' | 'again' }>>;
   /** The admin's code as typed; compared by the gateway with the one it computes from the admin's DID. */
   check(teamId: string, code: string): Promise<JoinResult<JoinCheck>>;
   /** The touch: signs the anchor. Only after a match. */
@@ -113,9 +118,19 @@ export interface AdminChangesView {
   role: 'admin'; version: number; yourCode: string;
   remove: RemoveOfferView[]; replace: ReplaceOfferView[]; resign: boolean; handover: HandoverStateView | null;
   candidates: Array<{ did: string; name: string }>;
+  /** The code of the list this gateway verified (24 digits). */
+  listCode?: string;
 }
-export interface MemberChangesView { role: 'member'; adminChanged: boolean; adminGone: boolean; handover: HandoverStateView | null }
-export type TeamChangesView = AdminChangesView | MemberChangesView;
+export interface MemberChangesView { role: 'member'; adminChanged: boolean; adminGone: boolean; handover: HandoverStateView | null; /** As for the admin; null without a verified list. */ listCode?: string | null }
+/** The admin's computer cannot verify the list, because the device that signed it is gone: to read, compare and sign again. */
+export interface RepairChangesView {
+  role: 'repair'; version: number; hash: string;
+  members: Array<{ did: string; name: string; since: number; you: boolean }>;
+  off: RemoveOfferView[]; codeNeeded: boolean; compared: boolean; triesLeft: number;
+}
+/** What the page showed, sent back with the code and the signature: the gateway signs only exactly this. */
+export interface RepairShown { version: number; hash: string; off: string[] }
+export type TeamChangesView = AdminChangesView | MemberChangesView | RepairChangesView;
 
 export interface TeamChangesApi {
   view(teamId: string): Promise<{ ok: true; changes: TeamChangesView } | { ok: false; code: string }>;
@@ -127,6 +142,10 @@ export interface TeamChangesApi {
   replace(teamId: string, userId: string, oldDid: string): Promise<JoinResult<{ version: number }>>;
   /** The touch: the same members again, signed by a device that stays. */
   resign(teamId: string): Promise<JoinResult<{ version: number }>>;
+  /** The list code a member read, as typed; compared by the gateway with the code of the list shown. */
+  repairCheck(teamId: string, shown: RepairShown, code: string): Promise<JoinResult<JoinCheck>>;
+  /** The touch: the next version on exactly the list shown, without the people who left. */
+  repair(teamId: string, shown: RepairShown): Promise<JoinResult<{ version: number }>>;
   /** The old admin names the new admin (no touch). */
   handoverOffer(teamId: string, did: string): Promise<JoinResult>;
   /** The new admin builds and signs the list (touch). */

@@ -8,6 +8,8 @@
  *   POST /:teamId/replace/:userId/check { oldDid, code }  the NEW identity's code, compared here (3 tries), for that old identity
  *   POST /:teamId/replace/:userId { oldDid }   the touch: list with the old DID replaced by the new one
  *   POST /:teamId/resign                       the touch: the same members again, by a device that stays
+ *   POST /:teamId/repair/check  { shown, code }  the list code a member read, against the list this page showed (3 tries)
+ *   POST /:teamId/repair        { shown }      the touch: exactly the list shown again, without the people who left
  *   POST /:teamId/handover      { did }        the old admin names the new admin and her device (no touch)
  *   POST /:teamId/handover/build               the new admin builds and signs the list (touch)
  *   POST /:teamId/handover/sign                the old admin adds her signature (touch)
@@ -35,7 +37,7 @@ export function createTeamChangesRouter(c: TeamListChanges): Router {
     if (!c.active()) { res.status(409).json({ ok: false, error: 'not_set_up', code: 'not_set_up' }); return; }
     next();
   });
-  const b = (req: { body?: unknown }): { code?: unknown; did?: unknown; oldDid?: unknown } => (req.body ?? {}) as { code?: unknown; did?: unknown; oldDid?: unknown };
+  const b = (req: { body?: unknown }): { code?: unknown; did?: unknown; oldDid?: unknown; shown?: unknown } => (req.body ?? {}) as { code?: unknown; did?: unknown; oldDid?: unknown; shown?: unknown };
   const run = (fn: (req: any) => Promise<object>) => async (req: any, res: Response) => {
     try { res.json({ ok: true, ...(await fn(req)) }); } catch (e) { answer(res, e); }
   };
@@ -45,6 +47,8 @@ export function createTeamChangesRouter(c: TeamListChanges): Router {
   router.post('/:teamId/replace/:userId/check', run(req => c.replaceCheck(req.params.teamId, req.params.userId, b(req).oldDid, b(req).code)));
   router.post('/:teamId/replace/:userId', run(req => c.replaceMember(req.params.teamId, req.params.userId, b(req).oldDid, checkAuthFrom(req.body))));
   router.post('/:teamId/resign', run(req => c.resign(req.params.teamId, checkAuthFrom(req.body))));
+  router.post('/:teamId/repair/check', run(req => c.repairCheck(req.params.teamId, b(req).shown, b(req).code)));
+  router.post('/:teamId/repair', run(req => c.repairSign(req.params.teamId, b(req).shown, checkAuthFrom(req.body))));
   router.post('/:teamId/handover', run(req => c.handoverOffer(req.params.teamId, b(req).did)));
   router.post('/:teamId/handover/build', run(req => c.handoverBuild(req.params.teamId, checkAuthFrom(req.body))));
   router.post('/:teamId/handover/sign', run(req => c.handoverSign(req.params.teamId, checkAuthFrom(req.body))));

@@ -59,14 +59,17 @@ export class CodeGate {
   private readonly matches = new Map<string, number>();
   constructor(private readonly now: () => number = () => Date.now(), private readonly max = MAX_TRIES, private readonly ttlMs = MATCH_TTL_MS) {}
 
-  /** `key` names the side, the team and the other person's DID: a match for one DID never counts for another. */
-  attempt(key: string, expectedCode: string, typed: string): { match: true } | { match: false; triesLeft: number } {
+  /**
+   * `key` names the side, the team and the other person's DID: a match for one DID never counts for another. `matchKey`: where a match is kept
+   * when it must be narrower than what the tries are counted for.
+   */
+  attempt(key: string, expectedCode: string, typed: string, matchKey = key): { match: true } | { match: false; triesLeft: number } {
     const used = this.tries.get(key) ?? 0;
     if (used >= this.max) return refuse('tries_used', 423, { triesLeft: 0 });
     const t = digitsOf(typed);
     if (t.length > 0 && t === digitsOf(expectedCode)) {
       this.tries.delete(key);
-      this.matches.set(key, this.now() + this.ttlMs);
+      this.matches.set(matchKey, this.now() + this.ttlMs);
       return { match: true };
     }
     this.tries.set(key, used + 1);
@@ -115,9 +118,10 @@ export interface MemberView {
   /**
    * Where the team's member list stands for this person, as THIS gateway verified it: `none` (no list yet, or it cannot be verified
    * yet), `listed` (the verified list names this person), `unlisted` (a verified list exists and does not name this person: an
-   * existing member the admin has not added yet).
+   * existing member the admin has not added yet), `again` (this person's own statement about the admin was signed by a device they no
+   * longer have: they compare the admin's code and sign it again; the admin does nothing).
    */
-  list: 'none' | 'listed' | 'unlisted';
+  list: 'none' | 'listed' | 'unlisted' | 'again';
 }
 
 export interface AdminRequest {
@@ -253,17 +257,19 @@ export class TeamJoin {
       yourCode: await dk.identityCode(s.stored.rootDid),
       triesLeft: this.memberGate.triesLeft(key),
       compared: this.memberGate.matched(key),
-      anchored: !!mine && mine.anchor.admin_did === adminDid && mine.admitted === null,
+      // (A statement signed by a device that is gone counts for nobody: the person is not waiting for the admin, they sign it again.)
+      anchored: !!mine && mine.anchor.admin_did === adminDid && mine.admitted === null && dk.isActive(s.own, mine.anchor.key_id),
       list: await this.listStateOf(s, teamId, fresh),
     };
   }
 
   /** What this gateway's own verification says about the list and this person. Never the Authority Server's word. */
-  private async listStateOf(s: Session, teamId: string, fresh = false): Promise<'none' | 'listed' | 'unlisted'> {
+  private async listStateOf(s: Session, teamId: string, fresh = false): Promise<'none' | 'listed' | 'unlisted' | 'again'> {
     let head;
     try { head = await this.d.trust.head(teamId, s, fresh ? { fresh: true } : undefined); } catch (e) {
       if (e instanceof TeamTrustUnavailable) {
         // A list exists but this person cannot verify it yet: no anchor of their own (never compared the admin) or not named on it.
+        if (e.code === 'team_anchor_invalid') return 'again';
         return e.code === 'team_anchor_missing' || e.code === 'team_not_a_member' ? 'unlisted' : 'none';
       }
       throw e;
@@ -294,7 +300,8 @@ export class TeamJoin {
     // A new identity (another root DID) starts a new line: version 1, prev null (the Authority Server and hap-core refuse a prev of another member DID).
     const prev = head && head.anchor.member_did === s.stored.rootDid ? head : null;
     // One match, one anchor: the match is used up once the anchor is stored, so a spent anchor never re-opens the touch step.
-    if (prev && prev.anchor.admin_did === adminDid && prev.admitted === null) { this.memberGate.forget(key); return { stored: true }; }   // already said and not used yet; nothing new to sign (a spent anchor: removed and added again, sign the next one)
+    // (Only while the device that signed it is still one of this person's: after it is gone nobody accepts that statement, and the next one is signed.)
+    if (prev && prev.anchor.admin_did === adminDid && prev.admitted === null && dk.isActive(s.own, prev.anchor.key_id)) { this.memberGate.forget(key); return { stored: true }; }   // already said and not used yet; nothing new to sign (a spent anchor: removed and added again, sign the next one)
     const anchor = dk.buildAnchor({
       member_did: s.stored.rootDid, team_id: teamId, admin_did: adminDid,
       version: prev ? prev.anchor.version + 1 : 1, prev: prev ? prev.hash : null,
@@ -307,6 +314,7 @@ export class TeamJoin {
     if (r.status === 409 && asErrorCode(r.body) === 'CHAIN_HEAD_MOVED') r = await this.call(s, 'POST', `/api/teams/${encodeURIComponent(teamId)}/anchor`, body);
     if (r.status !== 200 && r.status !== 201) return refuse(asErrorCode(r.body) ?? 'anchor_refused', r.status === 409 ? 409 : 422);
     this.memberGate.forget(key);
+    await this.verifyAgain();   // a member who signed again accepts the team at once, not after the 30 s an older refusal is kept
     return { stored: true };
   }
 

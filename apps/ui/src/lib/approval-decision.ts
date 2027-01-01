@@ -8,7 +8,7 @@ import { spClient, type Proposal } from './sp-client';
 import { resolveDomainFor } from './my-queue';
 import { rejectOutcomeArgs } from '@suveren/approval-card/lib/reject-outcome';
 import { contentHashForDecision, noteRecipients } from '@suveren/approval-card/lib/use-proposal-content';
-import { colleagueApprovedResult, unreadableNoteLine, type DecisionKind, type DecisionResult } from '@suveren/approval-card/lib/approval-flow';
+import { colleagueApprovedResult, colleagueApprovedOwnerOpen, unreadableNoteLine, type DecisionKind, type DecisionResult } from '@suveren/approval-card/lib/approval-flow';
 
 interface Args {
   kind: DecisionKind;
@@ -108,6 +108,11 @@ export async function decideAsApprover(
       // The server's own status first: v0.8 commits on the signed count, which the counts need not show. Committed: the
       // owner's gateway runs it now. Still pending: the counts say how many more.
       if (result.status === 'committed') return colleagueApprovedResult(ownerNameOf(ctx.names));
+      // Still pending with no colleague left to approve: a Review mandate's owner approves too (never "nothing more is needed").
+      if (result.status === 'pending') {
+        const ownerOpen = colleagueApprovedOwnerOpen(proposal, ownerNameOf(ctx.names), stillNeeded);
+        if (ownerOpen) return ownerOpen;
+      }
       if (stillNeeded !== undefined && stillNeeded > 0) {
         return { detail: `${stillNeeded} more approval${stillNeeded === 1 ? '' : 's'} still needed` };
       }

@@ -101,6 +101,12 @@ export interface ApprovalHost {
   useServerEvent(type: string, handler: (payload: unknown) => void): void;
   /** True when the mandate is given with a device touch (chain account): the card says "Give this mandate" and "Approve". Absent = today's words. */
   useGiveWording?(): boolean;
+  /**
+   * A host that holds no connector manifests (the phone): the headline sentences built into the host's own code. Never anything that
+   * came with a request. The card then takes a headline from these alone, and only for a tool in the proposal's own area; a scope
+   * value, which such a host has not compared with the mandate, counts as the AI's text. Absent = the manifests the card was given.
+   */
+  builtInHeadlines?: IntegrationManifest[];
   /** The gateway-wide simulation flag; null until known. */
   useSimulationMode(): boolean | null;
   /**

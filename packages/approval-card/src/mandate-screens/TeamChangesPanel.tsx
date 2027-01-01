@@ -1,6 +1,6 @@
 /**
  * Changes to a team's member list after the join (DEC-73 step 5). Pure: no network, no timers; the host owns what is typed, what is
- * busy and what was answered, so the gateway page and the phone app run the same screen. Texts: ./texts (all DRAFT).
+ * busy and what was answered, so the gateway page and the phone app run the same screen. Texts: ./texts.
  *
  *   admin:  someone left / was removed -> [Remove X with Touch ID]; someone took a new identity -> type the new code, [Confirm ... with Touch ID]
  *           (button off until the person's new anchor verified); the signer device is gone -> [Sign the list again with Touch ID];
@@ -8,6 +8,7 @@
  *   member: the admin changed -> compare again (the host shows the join screen); the admin took a new identity -> a note only (take-over deferred, DEC-82); a hand-over to this person -> [Take over]
  */
 import { S13 } from './texts';
+import { TeamListCode } from './TeamListRepair';
 import type { AdminChangesView, MemberChangesView, ReplaceOfferView, RemoveOfferView } from './interface';
 
 export interface TeamChangesActions {
@@ -35,8 +36,8 @@ export interface TeamChangesPanelProps {
   /** The colleague the admin picked to remove (team approval S2). */
   removeChosen?: string;
   /** The sentence of the last answer, if any, and whether it was a success. `near: 'remove'`: the answer to a removal, shown right under
-   * the "Remove a colleague" box (where the person pressed), not at the end of the panel (owner walk 2026-12-28, finding 6). */
-  result: { text: string; ok: boolean; near?: 'remove' } | null;
+   * the "Remove a colleague" box, `near: 'top'` under the title (where the person pressed), not at the end of the panel (owner walk 2026-12-28, finding 6). */
+  result: { text: string; ok: boolean; near?: 'remove' | 'top' } | null;
   /** Per person: the wrong-code sentence, when the last check did not match. */
   wrong: Record<string, string>;
   actions: TeamChangesActions;
@@ -73,7 +74,7 @@ function ReplaceRow({ o, p }: { o: ReplaceOfferView; p: TeamChangesPanelProps })
                 {o.anchor === 'ok' ? S13.joinAnchorThere(o.name) : o.anchor === 'invalid' ? S13.joinAnchorInvalid(o.name) : S13.changesNewIdentityAnchorWaiting(o.name)}
               </p>
               <button type="button" data-testid="changes-replace-sign" className="btn btn-primary btn-full" disabled={p.busy || !canSign} onClick={() => p.actions.replace(o.userId, o.oldDid)}>
-                {p.busy ? S13.giveBusy : p.byPassword ? S13.changesNewIdentityPasswordButton(o.name) : S13.changesNewIdentityButton(o.name)}
+                {p.busy ? busyText(p) : p.byPassword ? S13.changesNewIdentityPasswordButton(o.name) : S13.changesNewIdentityButton(o.name)}
               </button>
             </>
           )}
@@ -83,6 +84,8 @@ function ReplaceRow({ o, p }: { o: ReplaceOfferView; p: TeamChangesPanelProps })
   );
 }
 
+/** While a confirmation runs: "Waiting for your touch" only where a touch is asked; a computer that signs with the unlock password says "Signing" (as JoinCompare does). */
+const busyText = (p: TeamChangesPanelProps): string => (p.byPassword ? S13.joinBusyPassword : S13.giveBusy);
 const removeButton = (p: TeamChangesPanelProps, name: string): string => (p.byPassword ? S13.changesRemovePasswordButton(name) : S13.changesRemoveButton(name));
 
 export function TeamChangesPanel(p: TeamChangesPanelProps) {
@@ -91,7 +94,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
   const result = p.result && <p role={p.result.ok ? 'status' : 'alert'} data-testid="changes-result" className={p.result.ok ? 'msg-success' : 'msg-error'}>{p.result.text}</p>;
   if (c.role === 'member') {
     const h = c.handover;
-    if (!c.adminGone && !h) return result ?? null;
+    if (!c.adminGone && !h) return result || c.listCode ? <section className="ob-part tm-stack">{result}{c.listCode && <TeamListCode code={c.listCode} />}</section> : null;
     return (
       <section className="tm-stack" data-testid="team-changes">
         <h3 className="card-title">{S13.changesTitle}</h3>
@@ -99,12 +102,13 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
           <div className="card tm-stack" data-testid="changes-handover-incoming">
             <p>{S13.changesHandoverIncoming}</p>
             {h.stage === 'named'
-              ? <button type="button" data-testid="changes-handover-build" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.handoverBuild}>{p.busy ? S13.giveBusy : p.byPassword ? S13.changesHandoverBuildPassword : S13.changesHandoverBuild}</button>
+              ? <button type="button" data-testid="changes-handover-build" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.handoverBuild}>{p.busy ? busyText(p) : p.byPassword ? S13.changesHandoverBuildPassword : S13.changesHandoverBuild}</button>
               : <p role="status">{S13.changesHandoverWaitingOld}</p>}
           </div>
         )}
         {c.adminGone && <p role="status" data-testid="changes-admin-gone">{S13.changesAdminGone}</p>}
         {result}
+        {c.listCode && <TeamListCode code={c.listCode} />}
       </section>
     );
   }
@@ -113,13 +117,15 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
   const nothing = c.remove.length === 0 && c.replace.length === 0 && !c.resign && !c.handover;
   const h = c.handover;
   const nearRemove = p.result?.near === 'remove';
+  const atTop = p.result?.near === 'top';
   return (
     <section className="tm-stack" data-testid="team-changes">
       <h3 className="card-title">{S13.changesTitle}</h3>
+      {atTop && result}
       {c.remove.map(o => (
         <div key={o.did} className="card tm-stack" data-testid="changes-remove">
           <p>{removeIntro(o)}</p>
-          <button type="button" data-testid="changes-remove-button" className="btn btn-primary btn-full" disabled={p.busy} onClick={() => a.remove(o.did)}>{p.busy ? S13.giveBusy : removeButton(p, o.name)}</button>
+          <button type="button" data-testid="changes-remove-button" className="btn btn-primary btn-full" disabled={p.busy} onClick={() => a.remove(o.did)}>{p.busy ? busyText(p) : removeButton(p, o.name)}</button>
         </div>
       ))}
       {c.replace.map(o => <ReplaceRow key={o.userId} o={o} p={p} />)}
@@ -133,7 +139,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
             {c.candidates.map(m => <option key={m.did} value={m.did}>{m.name}</option>)}
           </select>
           <button type="button" data-testid="changes-remove-member-button" className="btn btn-primary btn-full" disabled={p.busy || !p.removeChosen} onClick={() => a.remove(p.removeChosen!)}>
-            {p.busy ? S13.giveBusy : !p.removeChosen ? (p.byPassword ? S13.changesRemoveNonePasswordButton : S13.changesRemoveNoneButton) : removeButton(p, c.candidates.find(m => m.did === p.removeChosen)?.name ?? '')}
+            {p.busy ? busyText(p) : !p.removeChosen ? (p.byPassword ? S13.changesRemoveNonePasswordButton : S13.changesRemoveNoneButton) : removeButton(p, c.candidates.find(m => m.did === p.removeChosen)?.name ?? '')}
           </button>
         </div>
       )}
@@ -141,7 +147,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
       {c.resign && (
         <div className="card tm-stack" data-testid="changes-resign">
           <p>{S13.changesResignIntro}</p>
-          <button type="button" data-testid="changes-resign-button" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.resign}>{p.busy ? S13.giveBusy : p.byPassword ? S13.changesResignPasswordButton : S13.changesResignButton}</button>
+          <button type="button" data-testid="changes-resign-button" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.resign}>{p.busy ? busyText(p) : p.byPassword ? S13.changesResignPasswordButton : S13.changesResignButton}</button>
         </div>
       )}
       <div className="card tm-stack" data-testid="changes-handover">
@@ -163,13 +169,14 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
         {h && h.stage === 'signed' && (
           <>
             <p>{S13.changesHandoverSignedOld(h.newAdminName ?? '')}</p>
-            <button type="button" data-testid="changes-handover-sign" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.handoverSign}>{p.busy ? S13.giveBusy : p.byPassword ? S13.changesHandoverSignOldPassword : S13.changesHandoverSignOld}</button>
+            <button type="button" data-testid="changes-handover-sign" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.handoverSign}>{p.busy ? busyText(p) : p.byPassword ? S13.changesHandoverSignOldPassword : S13.changesHandoverSignOld}</button>
           </>
         )}
         {h && <button type="button" data-testid="changes-handover-withdraw" className="btn" disabled={p.busy} onClick={a.handoverWithdraw}>{S13.changesHandoverWithdraw}</button>}
       </div>
       {nothing && <p style={{ color: 'var(--text-secondary)' }} data-testid="changes-none">{S13.changesNone}</p>}
-      {!nearRemove && result}
+      {!nearRemove && !atTop && result}
+      {c.listCode && <TeamListCode admin code={c.listCode} />}
     </section>
   );
 }

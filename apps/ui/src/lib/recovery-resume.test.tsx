@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { fakeClient, refuse } from './device-test-kit';
 import { RecoverDriver } from './recover-driver';
 import { CheckKeyDriver } from './check-key-driver';
-import { T, DRAFT, textForCode } from './device-texts';
+import { T, DT, textForCode } from './device-texts';
 import { RecoverScreen } from '../components/device/RecoverScreens';
 import { CheckKeyScreen } from '../components/device/CheckKeyScreens';
 
@@ -195,7 +195,7 @@ describe('screens', () => {
       const h = html(el);
       expect(h).toContain(T.connectCancel);
       expect(h).toContain(err);
-      expect(h).not.toContain(DRAFT.recoverWaiting);
+      expect(h).not.toContain(DT.recoverWaiting);
     }
   });
   it('the unlock-password step shows a password field and the button', () => {

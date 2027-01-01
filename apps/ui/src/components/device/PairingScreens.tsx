@@ -2,7 +2,7 @@
  * The pairing screens of the gateway page (device-keys plan 4.3, step 11 gateway part; DEC-47, DEC-83, DEC-84): the Devices list,
  * "Add a phone" and "Add this computer". The frame, the notices, the code boxes, the QR and the rows are the SHARED components
  * of packages/approval-card (the phone app draws the same ones): no markup of their own beyond what is gateway-specific here.
- * Pure: a screen is its props, so a test renders every state. Words: lib/pairing-texts.ts (all DRAFT).
+ * Pure: a screen is its props, so a test renders every state. Words: lib/pairing-texts.ts.
  */
 import { useState } from 'react';
 import { PasswordField, usePasswordInput } from './PasswordField';

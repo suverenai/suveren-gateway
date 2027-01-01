@@ -12,7 +12,7 @@ import { AUTOMATION_REFUSAL } from '../lib/automation';
 import { tagWord, type TeamRow } from './team-diff';
 
 export type ChangeState = { phase: 'review' } | { phase: 'busy' } | { phase: 'done' } | { phase: 'error'; code: ChangeError };
-export type ChangeError = 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'touch_not_started' | 'automation' | 'other';
+export type ChangeError = 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'touch_not_started' | 'automation' | 'given_already' | 'phone_unchecked' | 'other';
 
 export function changeErrorText(code: ChangeError): string {
   switch (code) {
@@ -24,7 +24,9 @@ export function changeErrorText(code: ChangeError): string {
     // No prompt was shown (the helper could not be used): never "Cancelled" (owner, 2026-12-30).
     case 'touch_not_started': return S13.giveErrTouchNotStarted;
     case 'automation': return AUTOMATION_REFUSAL;
-    default: return S13.endOther; // DRAFT text, see texts.ts
+    case 'given_already': return S13.giveErrGivenAlready;
+    case 'phone_unchecked': return S13.giveErrPhoneUnchecked;
+    default: return S13.endOther;
   }
 }
 

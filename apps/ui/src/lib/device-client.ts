@@ -177,8 +177,9 @@ export class DeviceClient {
   startOpen(claim?: string, opener?: string) { return this.go<{ startToken: string; resumed?: boolean }>('/auth/start/open', json(opener ? { opener } : { claim })); }
   startConnect(token: string) { return this.go<ConnectStarted>('/auth/start/connect', { ...json({}), headers: { [START_HEADER]: token } }); }
   startConnectStatus(token: string) { return this.go<ConnectStatus>('/auth/start/connect/status', { headers: { [START_HEADER]: token } }); }
-  startPassword(token: string, password: string) {
-    return this.go<{ sessionToken: string; account: ConnectAccount }>('/auth/start/password', { ...json({ password }), headers: { [START_HEADER]: token } });
+  /** `withoutConnect`: the account already has a device; the person goes on by adding this computer from it or with the master code. */
+  startPassword(token: string, password: string, withoutConnect = false) {
+    return this.go<{ sessionToken: string; account?: ConnectAccount }>('/auth/start/password', { ...json({ password, ...(withoutConnect ? { withoutConnect } : {}) }), headers: { [START_HEADER]: token } });
   }
 
   // Device status and sign-in
@@ -194,7 +195,7 @@ export class DeviceClient {
   setupFinish(setupId: string) { return this.go<SetupFinished>('/auth/device/setup/finish', json({ setupId })); }
 
   // Recovery with the master code, replacing it, cancelling a request for a new identity
-  recoverStart(code: string, label?: string, checkKey?: boolean, password?: string) { return this.go<HandoffStarted>('/auth/device/recover/start', json({ code, ...(label ? { label } : {}), ...(checkKey !== undefined ? { checkKey } : {}), ...withPassword(password) })); }
+  recoverStart(code: string, label?: string, checkKey?: boolean, password?: string, checkWith?: 'password') { return this.go<HandoffStarted>('/auth/device/recover/start', json({ code, ...(label ? { label } : {}), ...(checkKey !== undefined ? { checkKey } : {}), ...(checkWith ? { checkWith } : {}), ...withPassword(password) })); }
   recoverStatus(recoveryId: string) { return this.go<HandoffStatus>(`/auth/device/recover/status?recoveryId=${encodeURIComponent(recoveryId)}`); }
   recoverFinish(recoveryId: string) { return this.go<RecoverFinished>('/auth/device/recover/finish', json({ recoveryId })); }
   recoverCancel() { return this.go<{ cancelled?: true }>('/auth/device/recover/cancel', json({})); }

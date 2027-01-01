@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { StubAs } from '../../__tests__/helpers/stub-as';
 import { bootGateway, call, sessionHeaders, sessionOf, tmpDir, type Reply } from '../../__tests__/helpers/device-rig';
-import { CLAIMED_MARKER, START_COOKIE, START_HEADER, RESUME_WINDOW_MS } from '../../lib/first-start';
+import { CLAIMED_MARKER, NO_ACCOUNT_YET, START_COOKIE, START_HEADER, RESUME_WINDOW_MS } from '../../lib/first-start';
 import { DeviceChainStore } from '../../lib/device-chain-store';
 import { writeOpener } from '../../../../../bundle/lib/first-start-opener.mjs';
 
@@ -92,6 +92,62 @@ describe('DEC-93: a gateway nobody has used starts at Connect, without an accoun
     expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toEqual({ available: false, claimRequired: false, platform: process.platform });
     // The password opens the vault after a restart.
     expect(readFileSync(join(w.dir, 'vault.enc.json'), 'utf-8')).toContain('"password"');
+  });
+
+  it('an account that already has a device: the password without a Connect, then the master code or a phone; same setup code, nothing bound, the start access gone', async () => {
+    const w = await pristine();
+    // No session, or one that is not this gateway's start session: refused, nothing created.
+    expect((await call(w.gw.port, 'POST', '/auth/start/password', { body: { password: NEW_PW, withoutConnect: true } })).status).toBe(401);
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: 'WRONG-CODE' } })).status).toBe(403);
+    expect(w.gw.vault.hasPassword()).toBe(false);
+    const h = startHeaders(startSessionOf(await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })));
+    // A Connect open in another tab: it must not claim this gateway after the person went the other way.
+    const c = await call(w.gw.port, 'POST', '/auth/start/connect', { headers: h, body: {} });
+    const state = new URL(String(c.body.authorizeUrl)).searchParams.get('state')!;
+    expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: 'short', withoutConnect: true } })).body.code).toBe('password_invalid');
+    // Without the flag the password still needs the Connect.
+    expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } })).body.code).toBe('connect_not_ready');
+    const pw = await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW, withoutConnect: true } });
+    expect(pw.status, JSON.stringify(pw.body)).toBe(200);
+    expect(pw.body).not.toHaveProperty('account');
+    expect(w.gw.vault.getPasswordAccountId()).toBe(NO_ACCOUNT_YET);
+    const page = sessionHeaders(sessionOf(pw));
+    const status = await call(w.gw.port, 'GET', '/auth/device/status', { headers: page });
+    expect(status.body).toMatchObject({ setUp: false });
+    expect(status.body).not.toHaveProperty('preConnected');
+    // Both ways are open now: the computer's own QR for a phone, and the master code (a wrong one is refused as such, not as "locked").
+    expect((await call(w.gw.port, 'POST', '/auth/device/recover/start', { headers: page, body: { code: 'not a code' } })).body.code).toBe('recovery_code_invalid');
+    // The start access is gone: no second password, no late Connect, no new start session.
+    expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW, withoutConnect: true } })).status).toBe(401);
+    await call(w.gw.port, 'GET', `/connect/callback?state=${state}&code=abc`, { origin: null });
+    expect(existsSync(join(w.dir, CLAIMED_MARKER))).toBe(false);
+    expect((await call(w.gw.port, 'GET', '/auth/start/status')).body).toMatchObject({ available: false });
+    expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })).status).toBe(409);
+  });
+
+  it('a Connect that comes back while the password is set without it claims nothing', async () => {
+    const w = await pristine();
+    const h = startHeaders(startSessionOf(await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })));
+    const c = await call(w.gw.port, 'POST', '/auth/start/connect', { headers: h, body: {} });
+    const q = Object.fromEntries(new URL(String(c.body.authorizeUrl)).searchParams) as { port: string; state: string; code_challenge: string };
+    const back = new URL(w.as.authorize(q)!);
+    const [pw] = await Promise.all([
+      call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW, withoutConnect: true } }),
+      call(w.gw.port, 'GET', `${back.pathname}${back.search}`, {}),
+    ]);
+    // Either way round there is one outcome: the password without a Connect and no claim, or (the Connect was first) a refusal and a claim.
+    expect(existsSync(join(w.dir, CLAIMED_MARKER))).toBe(pw.status !== 200);
+    expect(w.gw.vault.hasPassword()).toBe(pw.status === 200);
+  });
+
+  it('the password without a Connect is refused on a gateway a Connect already claimed', async () => {
+    const w = await pristine();
+    const { h } = await connected(w);
+    const r = await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW, withoutConnect: true } });
+    expect(r.status).toBe(409);
+    expect(w.gw.vault.hasPassword()).toBe(false);
+    expect((await call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW } })).status).toBe(200);
+    expect(w.gw.vault.getPasswordAccountId()).toBe('u1');
   });
 
   it('the start session reaches nothing but the start routes', async () => {

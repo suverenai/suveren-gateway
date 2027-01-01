@@ -24,6 +24,7 @@ import type { AccountStore } from './account-store';
 import { readMandateIntent } from './mandate-intent';
 import { phoneProfiles, phoneReceiptsPage, phoneAuthorizationUsage } from './page-host/mandates';
 import { phonePages } from './page-host';
+import { PHONE_HEADLINES } from './headline-templates';
 import { setPageBound } from './page-host/bound';
 
 /** What the host needs once the phone has a session. Set by the app after sign-in, cleared when the session ends. */
@@ -103,6 +104,8 @@ export const phoneHost: ApprovalHost = {
   // No event stream: the list refreshes by timer and on the person's action.
   useServerEvent: () => { /* nothing */ },
   // Unknown on a phone: the card treats null as "not known yet".
+  // The headline's sentences: built into this app, never sent with a request (headline-templates.ts says why).
+  builtInHeadlines: PHONE_HEADLINES,
   useSimulationMode: () => null,
   useOpenMandateScreen: () => null,
   Link: PhoneLink,

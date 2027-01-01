@@ -192,8 +192,9 @@ async function adminChainsOf(env: WalkEnv, seen: Entry[], anchored: string | nul
  * and the new admin; the `start` list is the one this person's anchor vouches for). A list a later one hash-links to may have a signer
  * removed since (it is endorsed by the later list); the newest accepted one must be strictly valid or be the pin.
  * `only`: a list of another admin ends the walk (admin path: this person handed over, or something is wrong).
+ * `byAnchor`: the start list may be a change of admin with one signature, because this person's anchor vouches for it.
  */
-async function walk(env: WalkEnv, seen: Entry[], start: number, chains: Record<string, ChainState>, pin: TeamPin | null, only: string | null): Promise<{ accepted: number; rejected: Verified['rejected'] }> {
+async function walk(env: WalkEnv, seen: Entry[], start: number, chains: Record<string, ChainState>, pin: TeamPin | null, only: string | null, byAnchor = only === null): Promise<{ accepted: number; rejected: Verified['rejected'] }> {
   const strict: boolean[] = [];
   let lastOk = start - 1;
   let walkError: unknown = null;
@@ -216,7 +217,7 @@ async function walk(env: WalkEnv, seen: Entry[], start: number, chains: Record<s
     if (!chain || (list.handover && !oldChain)) { walkError = new WalkFailure('admin_chain_invalid', list.version); break; }
     const step = i > 0 ? { prev: seen[i - 1].list } : { prev: null };
     // `anchored` (a change of admin with one signature, because the members' own statements stand in) only for the list the anchor vouches for.
-    const base = { chain, ...(oldChain ? { oldAdminChain: oldChain } : {}), ...step, anchored: only === null && i === start, ...(pin ? { pin } : {}) };
+    const base = { chain, ...(oldChain ? { oldAdminChain: oldChain } : {}), ...step, anchored: byAnchor && i === start, ...(pin ? { pin } : {}) };
     try {
       await env.dk.verifyMemberList(e, { ...base, linked: false });
       strict[i] = true;
@@ -319,4 +320,81 @@ export async function verifyAsAdmin(env: WalkEnv, history: History, pin: TeamPin
   const chains = await adminChainsOf(env, seen, env.ownDid);
   const { accepted, rejected } = await walk(env, seen, 0, chains, pin, env.ownDid);
   return conclude(env, history, accepted, pin, rejected);
+}
+
+/**
+ * The check of an admin who GOT the team by a hand-over and whose own anchor (to the admin before) no longer verifies, because the device
+ * that signed it is gone. Their own device chain is the root, as for the founding admin: the walk starts at the first list this person
+ * signed as admin. When that list took the team over, it must carry the hand-over signed by both (never the one-signature exception an
+ * anchor allows), and the lists below it are carried by the hash links. The accepted head must name this person as admin and be signed by a
+ * device they have now (or be the pin). Everything else is the ordinary walk.
+ */
+export async function verifyAsAdminByHandover(env: WalkEnv, history: History, pin: TeamPin | null): Promise<Verified> {
+  const { seen } = history;
+  const start = seen.findIndex((x) => x.list.admin_did === env.ownDid);
+  if (start < 0) throw new WalkFailure('anchor_missing');
+  const chains = await adminChainsOf(env, seen, env.ownDid);
+  const { accepted, rejected } = await walk(env, seen, start, chains, pin, null, false);
+  if (seen[accepted].list.admin_did !== env.ownDid) throw new WalkFailure('anchor_missing', seen[accepted].list.version);
+  return conclude(env, history, accepted, pin, rejected);
+}
+
+/** A list the admin may confirm in person and sign again. It is NOT verified: nothing may be honoured because of it. */
+export interface ListToConfirm {
+  version: number;
+  hash: string;
+  head: MemberList;
+  /** Everyone the head names, with the date (epoch s, as signed) of the version since which every list has named them. */
+  members: { did: string; name: string; since: number }[];
+  /** Members whose own signed leave applies. */
+  left: Set<string>;
+}
+
+/**
+ * The newest list of a team whose admin is this person, when only ONE thing is wrong with it: the device that signed it is no longer
+ * theirs (a recovery with the master code, or the signing computer was removed). Everything a machine can check is checked:
+ * every list from this person's first one on, signature, check and the point in the device list it names (hap-core's rule for a list that
+ * a later one endorses), every hand-over with both signatures, every hash link down to version 1, and this gateway's pin when it has one.
+ *
+ * What it cannot see, and why a person must confirm: a hostile server that shows an OLDER list, and a list that a removed device signed
+ * later with an older date. So the caller shows the names, asks for a member's {@link teamListCode}, and signs the next version on exactly
+ * this hash. null: the list stands as it is (its signer is still a device of this person), there is nothing to repair.
+ */
+export async function listToConfirm(env: WalkEnv, history: History, pin: TeamPin | null): Promise<ListToConfirm | null> {
+  const { seen } = history;
+  const last = seen.length - 1;
+  const start = seen.findIndex((x) => x.list.admin_did === env.ownDid);
+  if (start < 0 || seen[last].list.admin_did !== env.ownDid) throw new WalkFailure('anchor_missing');
+  const signer = env.own.devices[seen[last].list.key_id];
+  if (!signer) throw new WalkFailure('invalid', seen[last].list.version);
+  if (signer.removed_seq === null) return null;
+  const chains = await adminChainsOf(env, seen, env.ownDid);
+  for (let i = start; i <= last; i++) {
+    const { list, env: e } = seen[i];
+    const chain = chains[list.admin_did];
+    const oldAdminChain = list.handover ? chains[list.handover.admin_did] : undefined;
+    if (!chain || (list.handover && !oldAdminChain)) throw new WalkFailure('admin_chain_invalid', list.version);
+    try {
+      await env.dk.verifyMemberList(e, { chain, ...(oldAdminChain ? { oldAdminChain } : {}), prev: i > 0 ? seen[i - 1].list : null, ...(pin ? { pin } : {}), linked: true });
+    } catch (err) { throw reasonOf(err); }
+  }
+  const v = await conclude(env, history, last, pin, null);
+  const members = v.head.members.map((m) => {
+    let i = last;
+    while (i > 0 && seen[i - 1].list.members.some((x) => x.did === m.did)) i--;
+    return { did: m.did, name: m.name, since: seen[i].list.created_at };
+  });
+  return { version: v.version, hash: v.hash, head: v.head, members, left: v.left };
+}
+
+/**
+ * The code of one member list: 24 digits in groups of four, as an identity code, from the team id and the hash of the WHOLE list under a
+ * label of its own (`sha256("suveren-team-list-code-v1" || 0x00 || team_id || 0x00 || list_hash)`, first 10 bytes, mod 10^24). A list has freely chosen
+ * parts (dates, names, a nonce), so a short code could be matched by trying variants; 24 digits cannot.
+ */
+export async function teamListCode(teamId: string, listHash: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`suveren-team-list-code-v1\u0000${teamId}\u0000${listHash}`)));
+  let n = 0n;
+  for (let i = 0; i < 10; i++) n = (n << 8n) | BigInt(digest[i]);
+  return ((n % 10n ** 24n).toString().padStart(24, '0').match(/.{4}/g) as string[]).join(' ');
 }

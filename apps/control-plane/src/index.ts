@@ -338,9 +338,14 @@ const signInSweep = createSignInSweep(vault, { getManifests, replaceIntegration,
 
 // A device session's end (a bearer token) is answered by a new sign-in, never a lock: bound after the device routes exist.
 let deviceSessionEnded: () => void = () => {};
-const lockExpiredSession = createSessionLock({ vault, port, onDeviceSessionEnded: () => deviceSessionEnded() });
+let signsInByDeviceKey: () => boolean = () => false;
+const lockExpiredSession = createSessionLock({ vault, port, onDeviceSessionEnded: () => deviceSessionEnded(), signsInByDeviceKey: () => signsInByDeviceKey() });
 const lockAsKeyMismatch = createAsKeyMismatchLock({ vault, port });
 const lockAsTlsMismatch = createAsTlsMismatchLock({ vault, port });
+// After every sign-in (and its hourly renewal) the team's signed member list is read and remembered, not only when a mandate needs it: when
+// the computer that signed it is removed later, a computer that remembers the list signs it again on its own; one that never read it needs
+// the list code of a member. Answers from what it knows when that is younger than 5 minutes; a failure changes nothing, the next question reads it.
+const rememberTeamList = (): void => { setTimeout(() => { if (deviceGrants?.active()) void deviceGrants.teamTrustStatus().catch(() => {}); }, 0); };
 const lockManagedWrongTeam = createManagedWrongTeamLock({ vault, port });
 const sessionExpiryScheduler = new SessionExpiryScheduler(
   () => vault.getSessionExpiresAt(),
@@ -371,7 +376,7 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
       vault,
       mcpRekey: mcpRekeyClient,
       configure: configureMcp,
-      onSessionEstablished: () => sessionExpiryScheduler.reschedule(),
+      onSessionEstablished: () => { sessionExpiryScheduler.reschedule(); rememberTeamList(); },
       // IT policy `Team`: the account's team is checked when the session is established (Connect, unlock), not only every 5 minutes.
       ...(POLICY_LOCKED_TEAM ? { managedTeam: { teamId: POLICY_LOCKED_TEAM, activeTeam: (credential: string) => activeTeamId(SP_URL, credential, asPinning(SP_URL, DATA_DIR)), lock: lockManagedWrongTeam } } : {}),
       sweep: signInSweep,
@@ -403,7 +408,11 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
     },
   } : undefined,
 });
-if (deviceSignin) deviceSessionEnded = () => deviceSignin.sessionLost();
+if (deviceSignin) {
+  deviceSessionEnded = () => deviceSignin.sessionLost();
+  // `unreadable` counts too: a chain is stored here. The sign-in then says so; it never runs without one.
+  signsInByDeviceKey = () => deviceChainState !== undefined && deviceChainState() !== 'none';
+}
 // An unfinished move to a fresh vault key is retried in the background, with backoff.
 if (deviceKeys) new RekeyRetrier(vault, mcpRekeyClient, Date.now, async () => {
   // The sign-in that ran during the unfinished move gave the MCP server no session: give it now.
