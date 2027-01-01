@@ -38,9 +38,9 @@ For example: when 0.53.x is current, 0.52.x is the previous release.
 
 ## Known limits
 
-A harmful connector is not fully contained in 1.0. Each connector runs as you, so another program running as you can still get at a running connector on some systems. 1.0 removes the easy routes: credentials are not in a shipped connector's environment; custom and company connectors still get them there. A changed shipped connector does not start. Full separation comes in 1.1.
+A harmful connector is not fully contained. Each connector runs as you, so another program running as you can still get at a running connector on some systems. Since 0.59.0 the easy routes are closed: credentials are not in the environment a shipped connector starts with; custom and company connectors still get them there. A shipped connector whose files were changed does not start; on an npm install, a program running as you can also change the list it is checked against. Full separation is planned for a later release.
 
-The phone app's checks run in code loaded from its web address (app.suveren.ai, or your company's own server). Whoever controls that address could ship code that approves, gives a mandate or adds a device with one Face ID touch, without showing you what it signs. The gateway still runs only what it worked out itself. A signed app that does not depend on its host comes later.
+The phone app's checks run in code loaded from its web address (app.suveren.ai, or your company's own server). Whoever controls that address could ship code that approves, gives a mandate or adds a device with one Face ID touch, without showing you what it signs. The gateway still runs exactly the action it prepared; the phone cannot change that action's content. A signed app that does not depend on its host comes later.
 
 The other known limits are in [docs/security.md](docs/security.md).
 
