@@ -1602,7 +1602,7 @@ export function checkPendingCommitmentsHandler(
         // Pending, but the mandate is dead: it can never be approved. Drop the cached
         // mandate too, so list-authorizations stops offering it.
         if (match.mandateEnded) {
-          state.cache.invalidate(match.authorizationId);
+          state.cache.invalidate(match.authorizationId, match.mandateEnded === 'revoked' ? 'MANDATE_REVOKED' : 'MANDATE_EXPIRED');
           return {
             content: [{ type: 'text' as const, text: mandateEndedProposalText(match.id, match.mandateEnded) }],
             isError: true,

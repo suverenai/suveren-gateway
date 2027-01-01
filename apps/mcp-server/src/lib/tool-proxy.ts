@@ -2155,7 +2155,7 @@ function createGatedToolHandlerInner(
         // from THIS call's pool and select again among the rest; when none is
         // left, one refusal with the real reason(s) and no proposal anywhere.
         const retryWithoutThisMandate = (note: ProposalRefusalNote): Promise<ToolResult> => {
-          if (note.kind === 'dead-mandate') state.cache.invalidate(auth.authorizationId);
+          if (note.kind === 'dead-mandate') state.cache.invalidate(auth.authorizationId, note.code);
           const remaining = candidates.filter(c => c.authorizationId !== auth.authorizationId);
           const notes = [...earlier, note];
           if (remaining.length === 0) {
@@ -2645,8 +2645,8 @@ function createGatedToolHandlerInner(
             // THIS call's candidate pool and recurse. A sibling call already
             // in flight keeps its own pool, so this never cross-cancels
             // another invocation's in-progress selection.
-            state.cache.invalidate(auth.authorizationId);
             const staleErr = (err.body?.errors as Array<{ code?: unknown }> | undefined)?.[0];
+            state.cache.invalidate(auth.authorizationId, staleErr?.code);
             const code = staleErr?.code ?? 'unknown';
             const remaining = candidates.filter(c => c.authorizationId !== auth.authorizationId);
             if (remaining.length === 0) {
@@ -2864,7 +2864,7 @@ function createGatedToolHandlerInner(
             // Matched on the canonical code, never the free-text message.
             const errors403 = err.body?.errors as Array<{ code?: unknown; field?: unknown; expected?: unknown; actual?: unknown }> | undefined;
             if (errors403?.[0]?.code === 'MANDATE_REVOKED') {
-              state.cache.invalidate(auth.authorizationId);
+              state.cache.invalidate(auth.authorizationId, 'MANDATE_REVOKED');
             }
             recordAsRefusal(state, tool, auth.authorizationId, errors403?.[0]);
             return {
