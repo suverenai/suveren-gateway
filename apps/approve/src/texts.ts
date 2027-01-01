@@ -373,7 +373,7 @@ const ERRORS: Record<string, string> = liveTexts({
   as_answer_invalid: 'suveren.ai had a problem. Nothing changed. Try again later.', // = T.asProblem (94)
   as_error: 'suveren.ai had a problem. Nothing changed. Try again later.', // = T.asProblem (94)
   rate_limited: 'Too many tries. Wait a few minutes, then try again.', // (T 87)
-  signin_refused: 'suveren.ai did not let this phone in. Try again later.' + TELL_ADMIN, // = T.signinRefused (98)
+  signin_refused: 'suveren.ai did not let this phone in. You can try again.' + TELL_ADMIN, // = T.signinRefused (98)
   session_ended: 'The app locked itself. Open it again with your screen lock.',
   // The chain
   chain_invalid: 'Your list of devices could not be checked. Nothing was saved.' + TELL_ADMIN, // (T.chainMismatch 95)
@@ -406,7 +406,7 @@ const ERRORS: Record<string, string> = liveTexts({
   // A decision (decide.ts): the Authority Server's codes, lower-cased. None of them tells the person a code or the server's words.
   not_pending: 'This request was already decided, or it ran out. Nothing changed.',
   content_changed: 'This request changed while you looked at it. Nothing was decided. Open it again.',
-  content_mismatch: 'What suveren.ai holds for this request is not what you saw. Nothing was decided. Do not approve it.' + TELL_ADMIN,
+  content_mismatch: 'What suveren.ai holds for this request is not what you saw. Nothing was decided. Do not try to approve it again.' + TELL_ADMIN,
   device_decision_required: 'suveren.ai needs this phone\'s signature on the decision, and it was missing. Nothing was decided. Try again later.' + TELL_ADMIN,
   device_mismatch: 'suveren.ai did not accept this phone for this decision. Nothing was decided. Try again later.' + TELL_ADMIN,
   not_active: 'This phone is no longer one of your devices. Nothing was decided.',
@@ -428,7 +428,7 @@ const ERRORS: Record<string, string> = liveTexts({
   push_dismissed: 'Notifications stay off. You can turn them on here at any time.',
   push_subscribe_failed: 'The phone did not set up notifications. Nothing changed. Try again.',
   push_not_configured: 'suveren.ai does not send notifications yet. Open the app now and then to see what waits.',
-  push_endpoint_not_allowed: 'suveren.ai did not accept this phone\'s notification service. Nothing changed. Open the app now and then to see what waits.' + TELL_ADMIN,
+  push_endpoint_not_allowed: 'suveren.ai could not turn on notifications for this phone. Open the app now and then to see what waits for you.' + TELL_ADMIN,
   // Removing a device (stage D3)
   last_granting_self: 'This phone is the only one of your devices that can confirm changes. Nothing changed. Add a device that can, then remove this phone.', // (mockup C3)
   last_granting: 'Then none of your devices could confirm changes. Add a device that can first. Nothing changed.',
