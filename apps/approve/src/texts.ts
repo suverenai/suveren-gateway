@@ -90,7 +90,7 @@ export const P = liveTexts({
   // ─── Join: this phone is added to an account that exists ──────────────────────
   joinTitle: 'Add this phone to your account',
   joinIntro: 'This phone becomes one of your devices. Here you read what your AI wants to do, and you approve or reject it.', // (DEC-83: the start screen is this one)
-  joinScanWhy: 'On the gateway page on your computer, open the settings, then Your devices, and choose Add a phone. It shows a code. Scan it here.',
+  joinScanWhy: 'On your computer, open the gateway page. Press Devices, Add a phone, then Show the code. Scan that code here.',
   reviewTitle: SP.reviewTitle, // shared (approval-card pairing-texts)
   reviewIdentity: SP.reviewIdentity, // shared (approval-card pairing-texts)
   reviewIdentityNote: SP.reviewIdentityNote, // shared (approval-card pairing-texts)
