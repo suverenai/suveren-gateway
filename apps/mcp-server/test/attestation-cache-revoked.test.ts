@@ -151,7 +151,8 @@ describe('why a mandate is missing from the list (the change note reads it)', ()
   it('a stored gate the server did not answer about after a restart is asked about again, until it answers', async () => {
     let answer: 'offline' | 'revoked' = 'offline';
     let asked = 0;
-    const sp = { getPublicKey: async () => KEY.publicKeyHex, getAttestations: async () => {
+    let workspace = 0;
+    const sp = { getActiveTeamGroupId: async () => { workspace++; return null; }, getPublicKey: async () => KEY.publicKeyHex, getAttestations: async () => {
       asked++;
       if (answer === 'offline') throw new Error('fetch failed');
       return { ...baseResult(true), authorization_id: 'authz_act' };
@@ -165,6 +166,7 @@ describe('why a mandate is missing from the list (the change note reads it)', ()
     expect(cache.whyGone('authz_act')).toBe('revoked');
     await cache.recheckAll();
     expect(asked).toBe(2); // answered: not asked for ever
+    expect(workspace).toBe(2); // the active workspace is learned first, each time a stored gate is asked about
   });
 
   it('dropped after a refusal: the code says why, anything else is "unusable"', async () => {

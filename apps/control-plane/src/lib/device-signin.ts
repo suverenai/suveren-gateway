@@ -253,9 +253,19 @@ export class DeviceSignin {
     this.signInInBackground(() => this.d.discard?.());
   }
 
+  /**
+   * No token is held and the Authority Server refused a request for that reason: a sign-in must be running or planned. Starts one
+   * only when neither is (an earlier attempt ended without a retry, e.g. the vault file could not be read once).
+   */
+  ensureSignIn(): void {
+    if (!this.d.vault.isUnlocked() || this.inflight || this.nextAt !== null || this.current !== null) return;
+    this.signInInBackground();
+  }
+
   private async run(): Promise<SignInResult> {
     const gen = this.gen;
     if (!this.d.vault.isUnlocked()) return { ok: false, code: 'locked', transient: false };
+    this.nextAt = null; // this is the planned attempt; the returns below without a retry leave none (ensureSignIn)
     let stored;
     try {
       stored = this.d.store.read();
@@ -322,7 +332,8 @@ export class DeviceSignin {
 
       // Never makes a key: a vault without one cannot be this computer.
       let signing;
-      try { signing = loadDeviceSigningKey(d.vault); } catch { return locked(); }
+      // Unreadable with the vault open is a failed read, tried again; `locked` would end the retries and tell nobody.
+      try { signing = loadDeviceSigningKey(d.vault); } catch { return d.vault.isUnlocked() ? { ok: false, code: 'key_unreadable', transient: true } : locked(); }
       if (!signing) return { ok: false, code: 'key_missing', transient: false };
       if ((await dk.keyIdOf(signing.publicKey)) !== ref.keyId) return { ok: false, code: 'key_mismatch', transient: false };
 

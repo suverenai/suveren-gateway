@@ -235,7 +235,9 @@ export class AttestationCache {
     // then ended (revoked or replaced) would stay on the page's held-back list until the gateway restarts.
     // And stored gates the server never answered about (the re-sync after the sign-in failed on them): without them such a mandate
     // neither comes back nor is its revocation ever learned.
-    const unanswered = this.storedGateIds().filter(id => !this.ending.has(id));
+    const unanswered = this.storedGateIds().filter(id => !this.ending.has(id) && !this.authorizations.has(id) && !this.withheld.has(id));
+    // As the re-sync does before it asks: which workspace is active, so a mandate of another one is not honoured.
+    if (unanswered.length > 0) await this.refreshActiveWorkspace();
     for (const id of new Set([...this.authorizations.keys(), ...this.withheld.keys(), ...unanswered])) {
       try { await this.syncAuthorization(id); } catch { /* kept until stale */ }
     }

@@ -161,7 +161,8 @@ export class SharedState {
     this.gateStore = new GateStore(gateStorePath);
     this.replacedMandates = new ReplacedMandates(gateStorePath);
     this.cache.useReplacedMandates((id) => this.replacedMandates.has(id));
-    this.cache.useStoredGates(() => this.gateStore.getAll().map(g => g.authorizationId));
+    // Only with a sign-in: without one the server answers nothing about them.
+    this.cache.useStoredGates(() => (this.spClient.isUnlocked() ? this.gateStore.getAll().map(g => g.authorizationId) : []));
     this.cache.usePinnedBounds((id) => this.gateStore.get(id)?.boundsHash);
     this.executionLog = new ExecutionLog(gateStorePath);
     this.denialLog = new DenialLog(gateStorePath);
