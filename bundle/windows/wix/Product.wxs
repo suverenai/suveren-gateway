@@ -328,16 +328,7 @@
 
       <Publish Dialog="SuverenSettingsDlg" Control="Back" Event="NewDialog" Value="LicenseAgreementDlg" />
       <Publish Dialog="SuverenSettingsDlg" Control="Next" Property="SUVEREN_SETTINGS_CHECKED" Value="1" Order="1" />
-      <!-- Can this go through? (CheckFilesFree, CheckDataFolder.) If not: say why and stay on this page; Next tries again. -->
-      <Publish Dialog="SuverenSettingsDlg" Control="Next" Property="SUVEREN_BLOCKED" Value="{}" Order="2" Condition="NOT Installed AND $(var.SettingsValid)" />
-      <Publish Dialog="SuverenSettingsDlg" Control="Next" Event="DoAction" Value="SetSUVEREN_PS" Order="3" Condition="NOT Installed AND $(var.SettingsValid)" />
-      <Publish Dialog="SuverenSettingsDlg" Control="Next" Event="DoAction" Value="SetSUVEREN_REG" Order="4" Condition="NOT Installed AND $(var.SettingsValid)" />
-      <Publish Dialog="SuverenSettingsDlg" Control="Next" Event="DoAction" Value="CheckFilesFree" Order="5" Condition="NOT Installed AND $(var.SettingsValid)" />
-      <Publish Dialog="SuverenSettingsDlg" Control="Next" Event="DoAction" Value="NoteDataFolder" Order="6" Condition="NOT Installed AND $(var.SettingsValid)" />
-      <Publish Dialog="SuverenSettingsDlg" Control="Next" Event="DoAction" Value="CheckDataFolder" Order="7" Condition="NOT Installed AND $(var.SettingsValid)" />
-      <Publish Dialog="SuverenSettingsDlg" Control="Next" Event="DoAction" Value="AppSearch" Order="8" Condition="NOT Installed AND $(var.SettingsValid)" />
-      <Publish Dialog="SuverenSettingsDlg" Control="Next" Event="SpawnDialog" Value="SuverenBlockedDlg" Order="9" Condition="SUVEREN_BLOCKED" />
-      <Publish Dialog="SuverenSettingsDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="10" Condition="($(var.SettingsValid)) AND NOT SUVEREN_BLOCKED" />
+      <Publish Dialog="SuverenSettingsDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="2" Condition="$(var.SettingsValid)" />
 
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="SuverenSettingsDlg" Order="1" Condition="NOT Installed" />
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2" Condition="Installed AND NOT PATCH" />
@@ -351,13 +342,6 @@
       <Property Id="ARPNOMODIFY" Value="1" />
 
       <!-- The settings page. Same frame as WiX's own InstallDirDlg (banner, lines, buttons). -->
-      <Dialog Id="SuverenBlockedDlg" Width="300" Height="120" Title="!(loc.InstallDirDlg_Title)">
-        <Control Id="Text" Type="Text" X="15" Y="15" Width="270" Height="70" NoPrefix="yes" Text="[SUVEREN_BLOCKED]" />
-        <Control Id="OK" Type="PushButton" X="122" Y="92" Width="56" Height="17" Default="yes" Cancel="yes" Text="!(loc.WixUIOK)">
-          <Publish Event="EndDialog" Value="Return" />
-        </Control>
-      </Dialog>
-
       <Dialog Id="SuverenSettingsDlg" Width="370" Height="270" Title="!(loc.InstallDirDlg_Title)">
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" />
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />
@@ -559,7 +543,7 @@
     <Property Id="SUVEREN_BLOCKED">
       <RegistrySearch Id="BlockedSearch" Root="HKCU" Key="Software\Suveren\Installer" Name="Blocked" Type="raw" />
     </Property>
-    <SetProperty Id="SUVEREN_PS" Action="SetSUVEREN_PS" Value="[System64Folder]WindowsPowerShell\v1.0\powershell.exe" Before="CheckFilesFree" Sequence="execute" />
+    <SetProperty Id="SUVEREN_PS" Action="SetSUVEREN_PS" Value="[System64Folder]WindowsPowerShell\v1.0\powershell.exe" Before="CheckFilesFree" Sequence="both" />
     <CustomAction Id="CheckFilesFree" Property="SUVEREN_PS" Execute="immediate" Return="ignore"
       ExeCommand="-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command &quot;[SUVEREN_CHECK_FILES]&quot;" />
     <!-- The folder goes through the registry, never into a command line that PowerShell reads: it may hold an apostrophe.
@@ -576,11 +560,20 @@
     <CustomAction Id="CheckDataFolder" Property="SUVEREN_PS" Execute="immediate" Return="ignore"
       ExeCommand="-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command &quot;[SUVEREN_CHECK_DATA]&quot;" />
     <CustomAction Id="StopBlocked" Error="[SUVEREN_BLOCKED]" />
-    <!-- Installer window: the same checks run when the person leaves the settings page (SuverenSettingsDlg), because only then
-         the data folder is known, and AppSearch does not run a second time in the execute sequence. This is the last look after
-         "Install": our text in a message box, then Windows' own "1722". Rare, and better than a rollback. -->
-    <CustomAction Id="CheckFilesFreeWindow" Property="SUVEREN_PS" Execute="immediate" Return="check"
-      ExeCommand="-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command &quot;[SUVEREN_CHECK_FILES]; [\[]void[\]](New-Object -ComObject WScript.Shell).Popup($t,0,'Suveren Gateway',48); exit 1&quot;" />
+    <!-- Installer window: files are checked when it opens (InstallUISequence), and files and data folder again right after "Install".
+         Windows Installer keeps the result of its first registry search, so that second answer is shown by ShowBlocked: our text
+         in a message box, then the run ends, before anything is changed. Windows then adds its error 1722; its own text tells
+         people to contact support, so it gets ours. -->
+    <Property Id="SUVEREN_SHOW_BLOCKED" Value="$t=(Get-ItemProperty 'HKCU:\Software\Suveren\Installer' -ErrorAction SilentlyContinue).Blocked; if ($t) { (New-Object -ComObject WScript.Shell).Popup($t,0,'Suveren Gateway',48) | Out-Null; exit 1 }; exit 0" />
+    <CustomAction Id="ShowBlocked" Property="SUVEREN_PS" Execute="immediate" Return="check"
+      ExeCommand="-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command &quot;[SUVEREN_SHOW_BLOCKED]&quot;" />
+    <UI>
+      <Error Id="1722" Message="The setup was stopped. Action [2] did not finish. {{Location: [3], command: [4]}}" />
+    </UI>
+    <InstallUISequence>
+      <Custom Action="CheckFilesFree" Before="AppSearch" Condition="NOT Installed AND NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND UserSID &lt;&gt; &quot;S-1-5-18&quot; AND ($(var.SettingsValid))" />
+      <Custom Action="StopBlocked" After="AppSearch" Condition="SUVEREN_BLOCKED AND NOT Installed AND NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND UserSID &lt;&gt; &quot;S-1-5-18&quot; AND ($(var.SettingsValid))" />
+    </InstallUISequence>
 
     <!-- An update whose files are in place is not undone because the login task or the start failed (the rollback above is
          worse): the update stands, and the problem is reported. IT: HKCU\Software\Suveren\Installer "UpdateProblem", a warning
@@ -596,11 +589,11 @@
 
     <InstallExecuteSequence>
       <!-- Not for the SYSTEM account or invalid settings: those are refused below with their own text, untouched by a check. -->
-      <Custom Action="CheckFilesFree" Before="AppSearch" Condition="UILevel &lt; 4 AND NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND UserSID &lt;&gt; &quot;S-1-5-18&quot; AND ($(var.SettingsValid))" />
-      <Custom Action="NoteDataFolder" After="CheckFilesFree" Condition="UILevel &lt; 4 AND NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND UserSID &lt;&gt; &quot;S-1-5-18&quot; AND ($(var.SettingsValid))" />
-      <Custom Action="CheckDataFolder" After="NoteDataFolder" Condition="UILevel &lt; 4 AND NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND UserSID &lt;&gt; &quot;S-1-5-18&quot; AND ($(var.SettingsValid))" />
-      <Custom Action="StopBlocked" After="AppSearch" Condition="SUVEREN_BLOCKED AND UILevel &lt; 4 AND NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND UserSID &lt;&gt; &quot;S-1-5-18&quot; AND ($(var.SettingsValid))" />
-      <Custom Action="CheckFilesFreeWindow" Before="StopGateway" Condition="UILevel &gt;= 4 AND NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="CheckFilesFree" Before="AppSearch" Condition="NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND UserSID &lt;&gt; &quot;S-1-5-18&quot; AND ($(var.SettingsValid))" />
+      <Custom Action="NoteDataFolder" After="CheckFilesFree" Condition="NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND UserSID &lt;&gt; &quot;S-1-5-18&quot; AND ($(var.SettingsValid))" />
+      <Custom Action="CheckDataFolder" After="NoteDataFolder" Condition="NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND UserSID &lt;&gt; &quot;S-1-5-18&quot; AND ($(var.SettingsValid))" />
+      <Custom Action="StopBlocked" After="AppSearch" Condition="UILevel &lt; 4 AND SUVEREN_BLOCKED AND NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND UserSID &lt;&gt; &quot;S-1-5-18&quot; AND ($(var.SettingsValid))" />
+      <Custom Action="ShowBlocked" Before="StopGateway" Condition="UILevel &gt;= 4 AND NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND UserSID &lt;&gt; &quot;S-1-5-18&quot; AND ($(var.SettingsValid))" />
       <!-- Immediate, before InstallValidate: no gateway process may hold files when Windows Installer
            checks for files in use, removes the old version (major upgrade, RemoveExistingProducts
            afterInstallInitialize) or removes files on uninstall. An immediate action is the only kind
