@@ -21,7 +21,7 @@ import { mkdtempSync, chmodSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { descendants, removeDataDirOnceStopped } from './lib/gateway-processes.mjs';
+import { descendants, removeDataDirOnceStopped, onlyConnectorInstall } from './lib/gateway-processes.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER = process.env.SMOKE_SERVER ?? join(ROOT, 'bundle', 'dist', 'server.js');
@@ -100,8 +100,7 @@ async function round(label, withCaFile) {
     const left = await removeDataDirOnceStopped(dir, tree, sup.pid);
     // Known on Windows, not fixed: Windows ends the MCP server together with the supervisor (job object), so it cannot end a
     // connector install it was running, and that npm runs on by itself. Said loudly, ended here. Anything else left fails.
-    const npmOnly = WIN && left.some((p) => p.includes('npm-cli.js')) && left.every((p) => /npm-cli\.js|\\conhost\.exe/i.test(p));
-    if (npmOnly) console.error(`::warning::supervisor smoke (${label}): a connector install (npm) outlived the killed gateway: ${left.join(' | ')}`);
+    if (WIN && onlyConnectorInstall(left)) console.error(`::warning::supervisor smoke (${label}): a connector install (npm) outlived the killed gateway: ${left.join(' | ')}`);
     else if (left.length) {
       failed = true;
       console.error(`::error::supervisor smoke (${label}): still running after the supervisor died: ${left.join(' | ')}`);
@@ -110,7 +109,21 @@ async function round(label, withCaFile) {
   return !failed;
 }
 
+/** The one tolerated leftover, checked on every run: a real one appears only now and then. */
+function checkTolerated() {
+  const npm = '"C:\\node\\node.exe" "C:\\node\\node_modules\\npm\\bin\\npm-cli.js"';
+  const install = `12 ${npm} ci --ignore-scripts --no-fund --no-audit --loglevel http`;
+  const conhost = '13 \\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4';
+  const cases = [
+    [[install], true], [[install, conhost], true],
+    [[], false], [[conhost], false], [[`12 ${npm} exec some-server`], false], [[`12 ${npm} ci`], false],
+    [[install, '14 "C:\\node\\node.exe" server.js'], false], [[install, '15 node records-mcp/dist/index.js'], false],
+  ];
+  for (const [left, want] of cases) if (onlyConnectorInstall(left) !== want) throw new Error(`onlyConnectorInstall(${JSON.stringify(left)}) is not ${want}`);
+}
+
 async function main() {
+  checkTolerated();
   const plain = await round('plain start', false);
   const withCa = await round('saved CA file, two supervisor layers', true);
   if (!plain || !withCa) process.exit(1);

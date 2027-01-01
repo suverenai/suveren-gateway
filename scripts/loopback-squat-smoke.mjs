@@ -137,7 +137,7 @@ async function main() {
       } else {
         console.log(`  ${what} port: start refused beside a program on [::1]:${port}: ${(r.stderr || r.stdout).trim().split('\n')[0]}`);
       }
-    } finally { await sq.stop(); rmSync(dir, { recursive: true, force: true }); } // no gateway ran here
+    } finally { await sq.stop(); rmSync(dir, { recursive: true, force: true }); } // the refused start left no gateway; a start that wrongly worked was stopped above
   }
 
   // 3: the login-service path has no CLI check: each server itself must refuse (page port: control plane; MCP port: MCP server).
