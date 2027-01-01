@@ -4489,6 +4489,8 @@ video.document-preview-media { width: 100%; }
 .av3-btn:hover { background: var(--border); }
 .av3-btn-primary { background: var(--btn-primary-bg); color: var(--btn-primary-fg); font-weight: 600; }
 .av3-btn-primary:hover { background: var(--btn-primary-bg-hover); }
+/* A give that cannot be sent now looks it: the reason stands right above it. */
+.av3-btns-give .av3-btn:disabled { opacity: 0.45; cursor: default; }
 .av3-btn .short { display: none; }
 .av3-chg-l { display: block; font-size: var(--text-caption); color: var(--text-muted); margin-bottom: var(--space-1); }
 .av3-chg textarea {

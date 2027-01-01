@@ -100,6 +100,11 @@ const S13_BASE = liveTexts({
   givePhoneOffer: 'This computer has no Touch ID. Give this mandate on your phone: it shows you the same, and you give it there with your touch.', // DRAFT
   givePhoneButton: 'Give this mandate on your phone', // maintainer 2026-11-22 (was "Give on your phone")
   givePhoneButtonFor: (duration: string): string => `Give for ${duration} on your phone`, // approved 2026-12-30 (pattern)
+  /** The phone holds an earlier version than the one on this page (owner's order 2027-01-01: never sign something else without being told). */
+  givePhoneHoldsOther: 'Your phone still shows an earlier version of this mandate, without your changes. Reject it there first. Then you can send this one.',
+  giveErrGivenAlready: 'You already gave this mandate on your phone. Nothing more was given.',
+  giveErrPhoneUnchecked: 'The gateway could not check whether your phone has given this mandate already. Nothing was given. Try again.',
+  givePhoneStoppedKept: 'This page stopped waiting. Nothing was given. Your phone still shows the request, and you can give it there.',
   givePhoneWaiting: 'Waiting for your phone… Open Suveren on your phone and give it there.', // DRAFT
   givePhoneWaitingNote: 'Nothing is given until you touch on your phone. You can close this page; you can give it on your phone later.', // approved 2026-12-01
   givePhoneStop: 'Stop waiting', // DRAFT

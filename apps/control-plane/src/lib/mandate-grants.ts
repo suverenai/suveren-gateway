@@ -769,6 +769,21 @@ export class MandateGrants {
   }
 
   /**
+   * Would a give of this input be the one `sendToPhone` planned as `p`? Every member the phone signs is planned again and compared, except
+   * those that are new each time and say nothing about the mandate: its authorization id, the hash over a fresh encryption of the intent,
+   * and the end, which moves with the clock (`sameDuration`: the caller compares the duration; an end that stays put, as in a change, counts too).
+   */
+  async plansSame(i: IssueInput, p: PhoneGive, sameDuration: boolean): Promise<boolean> {
+    const dk = await deviceKeys();
+    const plan = await this.planGrant(i, await this.session(), dk, false);
+    if (plan.op !== p.op || plan.version !== p.mandateVersion) return false;
+    if (!sameDuration && Math.abs(plan.expiresAt - p.expiresAt) > 2) return false;
+    const fresh = new Set(['authorization_id', 'intent_disclosure_hash', 'expires_at']);
+    const said = (m: Record<string, unknown>) => dk.jcs(Object.fromEntries(Object.entries(m).filter(([k, v]) => !fresh.has(k) && v !== undefined)) as never);
+    return said(plan.members) === said(p.members);
+  }
+
+  /**
    * Has the phone given the mandate `sendToPhone` prepared? `null` while no grant of that version is stored. A grant is accepted only when
    * it verifies against THIS gateway's own verified chain (a granting device's signature and its check over exactly that grant) with every
    * member equal to the members planned here; anything else is refused and never used.

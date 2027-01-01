@@ -90,6 +90,7 @@ async function phoneRefusalText(e: unknown, team: string): Promise<{ code: strin
   return { code: e.code, text: givePhoneRefusalText(e.code, giveErrorText({ code: e.code, reason: e.reason, approverNames: names })) };
 }
 
+const PHONE_HOLDS_RECHECK_MS = 3000;
 const closeProblemText = (problem: string) => `Your mandate is given and active. The AI's proposal could not be withdrawn (${problem}) — reject it under Approvals.`;
 
 export function useGive(request: GiveRequest | null, o: { chain: boolean; fromProposal?: string; userId: string; onGiven?: () => void }): GiveDriver {
@@ -112,7 +113,7 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
     if (!o.chain || !request) { setPrepared(null); return; }
     let live = true;
     const t = setTimeout(() => {
-      void spClient.prepareMandate(request as unknown as Record<string, unknown>).then(r => {
+      void spClient.prepareMandate({ ...request, ...(o.fromProposal ? { fromProposal: o.fromProposal } : {}) }).then(r => {
         if (!live) return;
         if (r.ok) { setPrepared(r.prepared); setPrepareError(''); } else { setPrepared(null); setPrepareError(r.message); }
       });
@@ -131,6 +132,13 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [noChainKey, request?.team]);
   const recheck = useCallback(() => setTick(t => t + 1), []);
+  // The phone holds an earlier version: the page looks again until the person has rejected it there; the button comes back by itself.
+  const phoneHoldsOther = prepared?.phoneHoldsOther === true;
+  useEffect(() => {
+    if (!phoneHoldsOther) return;
+    const t = setInterval(recheck, PHONE_HOLDS_RECHECK_MS);
+    return () => clearInterval(t);
+  }, [phoneHoldsOther, recheck]);
 
   const give = async (password?: CheckSecret) => {
     if (!request || !prepared || busy) return;
@@ -178,7 +186,7 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
       setPhoneGive({ s: 'waiting', mandateId: r.mandateId, expiresAt: r.expiresAt });
     } catch (e) {
       const code = e instanceof MandateSignError ? e.code : undefined;
-      if (code === 'changed_since_prepare' || code === 'prepare_required') recheck();
+      if (code === 'changed_since_prepare' || code === 'prepare_required' || code === 'phone_holds_other') recheck();
       const r = await phoneRefusalText(e, request.team);
       // The page may have moved on while the names were read.
       if (!mounted.current) return;

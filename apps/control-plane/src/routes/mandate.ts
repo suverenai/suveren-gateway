@@ -6,7 +6,7 @@
  */
 import { Router, type Response } from 'express';
 import { randomUUID } from 'node:crypto';
-import { createMandate, renewMandate, renewOnPhone, prepareMandate, planMandateChange, changeMandate, changeOnPhone, giveOnPhone, pollPhoneGive, cancelPhoneGive, dropProposalGive, noteProposalGiven, notePageWaiting, notePageDone, MandateRefused, type CeremonyDeps, type MandateRequest, type RenewRequest, type SignedMandate } from '../lib/mandate-ceremony';
+import { createMandate, renewMandate, renewOnPhone, prepareMandate, planMandateChange, changeMandate, changeOnPhone, giveOnPhone, pollPhoneGive, cancelPhoneGive, giveHereInstead, phoneHoldsOther, notePageWaiting, notePageDone, MandateRefused, type CeremonyDeps, type MandateRequest, type RenewRequest, type SignedMandate } from '../lib/mandate-ceremony';
 import { approvalCapsOf, limitsOf, memberLabel, type TeamTerms } from '../lib/mandate-change-view';
 import { GrantRefusal, type GiveVia } from '../lib/mandate-grants';
 import { checkAuthFrom, type CheckAuth } from '../lib/platform-checks';
@@ -183,9 +183,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       if ('refusal' in got) { res.status(422).json({ error: 'mandate_refused', code: 'mandate_not_active', message: got.refusal?.refusal }); return; }
       let via: GiveVia | undefined;
       const full: CeremonyDeps = { ...d, newAuthorizationId: () => `authz_${randomUUID()}`, onIssued: (i) => { via = i.via; }, ...authOf(res) };
-      const r = await changeMandate({ old: got.ok.old, changes: changes as never, sealedDiff: b.sealedDiff as never }, full);
-      // Given here on this computer: the same proposal no longer waits on the phone (it would give it a second time).
-      if (proposalId) { dropProposalGive(proposalId, full); noteProposalGiven(proposalId, r.authorizationId, 'change', via); }
+      const r = await giveHereInstead(proposalId, 'change', full, () => changeMandate({ old: got.ok.old, changes: changes as never, sealedDiff: b.sealedDiff as never }, full), () => via);
       void d.resyncGates?.().catch(() => {});
       res.json({ ok: true, authorizationId: r.authorizationId });
     } catch (err) { answerRefusal(res, err); }
@@ -216,8 +214,13 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
     try {
       const d = deps();
       if (!d.grants?.active()) { res.status(409).json(NOT_SET_UP); return; }
+      const proposalId = takeProposalId(req.body);
       const request = (req.body ?? {}) as MandateRequest;
-      res.json(await prepareMandate(request, { ...d, newAuthorizationId: () => `authz_${randomUUID()}` }));
+      const full: CeremonyDeps = { ...d, newAuthorizationId: () => `authz_${randomUUID()}` };
+      const prepared = await prepareMandate(request, full);
+      // The phone may hold an earlier version of this very request: the page says so before its button is pressed.
+      const other = proposalId && prepared.onPhone ? await phoneHoldsOther(proposalId, request, full).catch(() => false) : false; // the send itself refuses
+      res.json({ ...prepared, ...(other ? { phoneHoldsOther: true } : {}) });
     } catch (err) { answerRefusal(res, err); }
   });
 
@@ -235,9 +238,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
         const now = await prepareMandate(request, d);
         if (now.planHash !== echoed) { res.status(422).json({ error: 'mandate_refused', code: 'changed_since_prepare', message: 'What would be granted changed since it was shown; nothing was signed. Look at it again.' }); return; }
       }
-      const { authorizationId, revokeError, oldStoppedLocally } = await createMandate(request, d);
-      // Given here on this computer: the same proposal no longer waits on the phone (it would give it a second time).
-      if (proposalId) { dropProposalGive(proposalId, d); noteProposalGiven(proposalId, authorizationId, 'grant', via); }
+      const { authorizationId, revokeError, oldStoppedLocally } = await giveHereInstead(proposalId, 'grant', d, () => createMandate(request, d), () => via);
       res.json({ ok: true, authorizationId, ...(revokeError ? { revokeError } : {}), ...(oldStoppedLocally ? { oldStoppedLocally } : {}) });
     } catch (err) { answerRefusal(res, err); }
   });

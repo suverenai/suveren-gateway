@@ -8,7 +8,7 @@
  * WebAuthn assertion the way the app does; the app's own code is tested in apps/approve).
  */
 import { titleSealing } from '../../lib/mandate-grants';
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { webcrypto, randomBytes as nodeRandom } from 'node:crypto';
@@ -20,12 +20,15 @@ import { StubMandates } from '../../__tests__/helpers/stub-as-mandates';
 import { bootGateway, call, sessionHeaders, type GatewayRig } from '../../__tests__/helpers/device-rig';
 import { generateKeyPair } from '../../lib/e2e-crypto';
 import { asAuthHeaders } from '../../lib/as-credential';
+import { PlatformHelper } from '../../lib/platform-helper';
+import { fileURLToPath } from 'node:url';
 
 const profilesDir = process.env.SUVEREN_PROFILES_DIR ?? join(import.meta.dirname, '..', '..', '..', '..', '..', '..', 'hap-profiles');
 const SALES = JSON.parse(readFileSync(join(profilesDir, 'sales', '0.4.profile.json'), 'utf8'));
 const LIMITS = { read_access: 'unlimited', value_max: 1000, discount_max: 10, order_value_daily_max: 5000, quote_daily_max: 10, send_daily_max: 10, order_daily_max: 0, setup_daily_max: 0 };
 const REQ = { profile: 'sales', limits: LIMITS, scope: { currency: 'EUR' }, intent: 'Why: quotes wait two days.', mode: 'review', ttlSeconds: 3600, title: 'Quotes', team: 'personal' };
 const RP = 'approve.test';
+const FAKE = fileURLToPath(new URL('../../../../../packages/unlock-helper/test/fake-helper.mjs', import.meta.url));
 const { grantMembersOf } = createGrantMembers(buildMandateProjection);
 
 const open: Array<{ close: () => Promise<void> }> = [];
@@ -53,7 +56,13 @@ async function makePhone() {
 }
 type Phone = Awaited<ReturnType<typeof makePhone>>;
 
-async function world() {
+const fakeHelper = (): PlatformHelper => {
+  const h = new PlatformHelper({ platform: 'darwin', locate: () => ({ spec: { command: process.execPath, args: [FAKE], env: { ...process.env }, files: [] } }), idleMs: 30, touchTimeoutMs: 20_000 });
+  open.push({ close: async () => { h.close(); } });
+  return h;
+};
+/** `touchHere`: this computer has a check key too (the repository's fake helper: software keys, no real touch), so both could give. */
+async function world(o: { touchHere?: boolean } = {}) {
   const as = await new StubAs().listen();
   open.push(as);
   // One clock for this gateway and the stub Authority Server: a test moves it to let time pass.
@@ -64,12 +73,12 @@ async function world() {
   const held = new Map<string, Record<string, unknown>>();
   const reads = { heldBack: async () => [] as never, signedMandate: async (id: string) => (held.has(id) ? { old: held.get(id), team: { approverDids: [], approvals: null, caps: {} } } : { refusal: 'none', code: 'MANDATE_NOT_ACTIVE' }) as never };
   // No native helper: this computer has no check key, so it cannot give a mandate itself.
-  const gw: GatewayRig = await bootGateway({ as, clock, mandate: { deliver: async a => { delivered.push(a); }, reads } });
+  const gw: GatewayRig = await bootGateway({ as, clock, ...(o.touchHere ? { platform: fakeHelper() } : {}), mandate: { deliver: async a => { delivered.push(a); }, reads } });
   open.push(gw);
   const h = sessionHeaders(await gw.unlock());
   const post = (path: string, body: unknown = {}) => call(gw.port, 'POST', path, { headers: h, body });
   const get = (path: string) => call(gw.port, 'GET', path, { headers: h });
-  const start = await post('/auth/device/setup/start', {});
+  const start = await post('/auth/device/setup/start', o.touchHere ? { checkKey: true } : {});
   expect(start.status, start.text).toBe(200);
   const fin = await post('/auth/device/setup/finish', { setupId: start.body.setupId, enrolmentCode: as.issueEnrolmentCode() });
   expect(fin.status, fin.text).toBe(200);
@@ -558,31 +567,239 @@ describe('give on the phone', () => {
     const phone = await makePhone();
     await w.addPhone(phone);
     const t = asTrouble(w);
-    t.proposals.set('prop_ai_0000001', 'rejected');
+    t.proposals.set('prop_ai_0000001', 'pending');
     const p = await w.post('/api/mandate/prepare', REQ);
     const sent = await w.post('/api/mandate/give-on-phone', { planHash: p.body.planHash, ...REQ, fromProposal: 'prop_ai_0000001' });
+    t.proposals.set('prop_ai_0000001', 'rejected');
     const ask = () => call(w.gw.port, 'GET', '/internal/mandate/given/prop_ai_0000001', { headers: { 'X-Internal-Secret': 'sekret' } });
     expect((await ask()).body).toEqual({});
     expect(w.gw.ceremony!().grants!.phoneGives.get(String(sent.body.mandateId))).toBeNull();
+    t.proposals.set('prop_ai_0000001', 'pending');
     const p2 = await w.post('/api/mandate/prepare', { ...REQ, intent: 'Why: second.' });
     await w.post('/api/mandate/give-on-phone', { planHash: p2.body.planHash, ...REQ, intent: 'Why: second.', fromProposal: 'prop_ai_0000001' });
     const { c } = await phoneOpens(w, phone);
     expect((await phoneSigns(w, phone, c)).status).toBe(201);
+    t.proposals.set('prop_ai_0000001', 'rejected');
     expect((await ask()).body).toEqual({ waiting: true });
   });
 
-  it('a second send for the same AI proposal reuses the waiting give, whatever it carries: the phone shows one give and it is what it signs, never dropped for a replacement', async () => {
+  // ─── one proposal, one version: never an edit that is dropped without a word ───
+  // A proposal id is never used twice: each test has its own.
+  let P = '';
+  let n = 0;
+  beforeEach(() => { n += 1; P = `prop_edit_${String(n).padStart(5, '0')}`; });
+  const sendFor = async (w: W, req: Record<string, unknown>) => {
+    const p = await w.post('/api/mandate/prepare', { ...req, fromProposal: P });
+    expect(p.status, p.text).toBe(200);
+    return { p, sent: await w.post('/api/mandate/give-on-phone', { planHash: p.body.planHash, ...req, fromProposal: P }) };
+  };
+  const waitingFor = (w: W) => w.gw.ceremony!().grants!.phoneGives.byProposal(P)?.mandateId;
+
+  const EDITS: Array<[string, Record<string, unknown>]> = [
+    ['a limit', { limits: { ...LIMITS, value_max: 500 } }], ['the scope', { scope: { currency: 'CHF' } }], ['the mode', { mode: 'automatic' }],
+    ['the duration', { ttlSeconds: 1800 }], ['the intent', { intent: 'Why: only small quotes.' }], ['the title', { title: 'Small quotes' }],
+  ];
+  for (const [what, edit] of EDITS) {
+    it(`the phone holds another version than the one now confirmed (${what}): refused with its own code, nothing sent, the earlier give stays as it is`, async () => {
+      const w = await world();
+      await w.addPhone(await makePhone());
+      asTrouble(w).proposals.set(P, 'pending');
+      const { sent: first } = await sendFor(w, REQ);
+      expect(first.status, first.text).toBe(200);
+      const { p, sent } = await sendFor(w, { ...REQ, ...edit });
+      expect(p.body.phoneHoldsOther, 'known before the button is pressed').toBe(true);
+      expect(sent.status, sent.text).toBe(422);
+      expect(sent.body.code).toBe('phone_holds_other');
+      expect(w.mandates.bodies, 'no second card on the phone').toHaveLength(1);
+      expect(waitingFor(w)).toBe(first.body.mandateId);
+    });
+  }
+
+  it('the verified name shown or not is part of what is given: another choice is another version', async () => {
     const w = await world();
     await w.addPhone(await makePhone());
-    const p = await w.post('/api/mandate/prepare', REQ);
-    const first = await w.post('/api/mandate/give-on-phone', { planHash: p.body.planHash, ...REQ, fromProposal: 'prop_edit_00001' });
+    asTrouble(w).proposals.set(P, 'pending');
+    w.mandates.identity = { verified: true, always: false };
+    expect((await sendFor(w, { ...REQ, discloseIdentity: true })).sent.status).toBe(200);
+    const { sent } = await sendFor(w, { ...REQ, discloseIdentity: false });
+    expect(sent.body.code, sent.text).toBe('phone_holds_other');
+  });
+
+  it('the same content is the give that already waits, also later and written differently (order, blanks); another person\'s form without a proposal is not compared', async () => {
+    const w = await world();
+    await w.addPhone(await makePhone());
+    asTrouble(w).proposals.set(P, 'pending');
+    const { sent: first } = await sendFor(w, REQ);
+    w.clock.t += 600;
+    const { p, sent } = await sendFor(w, { ...REQ, intent: ` ${REQ.intent}\n`, limits: Object.fromEntries(Object.entries(LIMITS).reverse()) });
+    expect(p.body.phoneHoldsOther).toBeUndefined();
+    expect(sent.status, sent.text).toBe(200);
+    expect(sent.body.mandateId).toBe(first.body.mandateId);
+    expect(w.mandates.bodies).toHaveLength(1);
+  });
+
+  it('the earlier version rejected on the phone: the edited one goes there as the person\'s own give, and only it can become a mandate', async () => {
+    const w = await world();
+    const phone = await makePhone();
+    await w.addPhone(phone);
+    const t = asTrouble(w);
+    t.proposals.set(P, 'pending');
+    await sendFor(w, REQ);
+    const { c: old } = await phoneOpens(w, phone);
     const edited = { ...REQ, limits: { ...LIMITS, value_max: 500 } };
-    const pe = await w.post('/api/mandate/prepare', edited);
-    const second = await w.post('/api/mandate/give-on-phone', { planHash: pe.body.planHash, ...edited, fromProposal: 'prop_edit_00001' });
-    expect(second.status, second.text).toBe(200);
-    expect(second.body.mandateId).toBe(first.body.mandateId);
-    expect(w.mandates.bodies, 'nothing prepared a second time').toHaveLength(1);
-    expect(w.gw.ceremony!().grants!.phoneGives.byProposal('prop_edit_00001')?.mandateId).toBe(first.body.mandateId);
+    expect((await sendFor(w, edited)).sent.body.code).toBe('phone_holds_other');
+    t.proposals.set(P, 'rejected');
+    const { p, sent } = await sendFor(w, edited);
+    expect(p.body.phoneHoldsOther, 'the button is on again').toBeUndefined();
+    expect(sent.status, sent.text).toBe(200);
+    const { c } = await phoneOpens(w, phone);
+    expect(c.give.bounds.value_max).toBe(500);
+    expect(c.give.proposal_id, 'a closed request would hide the give on the phone').toBeUndefined();
+    // A phone that still signs the old version (an old screen): its grant is stored at the server and no mandate ever comes of it.
+    expect((await phoneSigns(w, phone, old)).status).toBe(201);
+    await tick(w);
+    expect(w.mandates.issued).toHaveLength(0);
+    expect((await phoneSigns(w, phone, c)).status).toBe(201);
+    w.clock.t += 2;
+    await tick(w);
+    expect(w.mandates.issued).toHaveLength(1);
+    expect(w.mandates.issued[0].payload.bounds_hash).toBe(computeBoundsHash({ ...edited.limits, profile: SALES.id } as never, SALES));
+  });
+
+  it('given on the phone already, not yet in force: an edited send is told so, never that the phone can reject it', async () => {
+    const w = await world();
+    const phone = await makePhone();
+    await w.addPhone(phone);
+    asTrouble(w).proposals.set(P, 'pending');
+    await sendFor(w, REQ);
+    const { c } = await phoneOpens(w, phone);
+    expect((await phoneSigns(w, phone, c)).status).toBe(201);
+    const { sent } = await sendFor(w, { ...REQ, title: 'Small quotes' });
+    expect(sent.body.code, sent.text).toBe('given_already');
+    await tick(w);
+    expect(w.mandates.issued).toHaveLength(1);
+    expect((await sendFor(w, { ...REQ, title: 'Small quotes' })).sent.body.code, 'and after it is in force').toBe('given_already');
+    expect(w.mandates.bodies).toHaveLength(1);
+  });
+
+  it('"Stop waiting" for an AI proposal ends the page\'s wait only: the phone still holds it, so an edit is still refused and the phone can still give', async () => {
+    const w = await world();
+    const phone = await makePhone();
+    await w.addPhone(phone);
+    asTrouble(w).proposals.set(P, 'pending');
+    const { sent: first } = await sendFor(w, REQ);
+    await w.del(`/api/mandate/give-on-phone/${String(first.body.mandateId)}`);
+    expect((await sendFor(w, { ...REQ, title: 'Small quotes' })).sent.body.code).toBe('phone_holds_other');
+    expect((await sendFor(w, REQ)).sent.body.mandateId).toBe(first.body.mandateId);
+    const { c } = await phoneOpens(w, phone);
+    expect((await phoneSigns(w, phone, c)).status).toBe(201);
+    await tick(w);
+    expect(w.mandates.issued).toHaveLength(1);
+  });
+
+  describe('the same proposal on both devices: one mandate, never two', () => {
+    const EDITED = { ...REQ, limits: { ...LIMITS, value_max: 500 } };
+    const signHere = async (w: W, req: Record<string, unknown>) => {
+      const p = await w.post('/api/mandate/prepare', { ...req, fromProposal: P });
+      expect(p.body.blocked, p.text).toBeNull();
+      return w.post('/api/mandate/sign', { ...req, planHash: p.body.planHash, fromProposal: P });
+    };
+    /** The AI's version waits on the phone, as the offer puts it there. */
+    const offered = async () => {
+      const w = await world({ touchHere: true });
+      const phone = await makePhone();
+      await w.addPhone(phone);
+      asTrouble(w).proposals.set(P, 'pending');
+      expect((await sendFor(w, REQ)).sent.status).toBe(200);
+      const { c } = await phoneOpens(w, phone);
+      return { w, phone, old: c };
+    };
+    const limitsIssued = (w: W) => w.mandates.issued.map(i => i.payload.bounds_hash);
+    const hashOf = (limits: Record<string, unknown>) => computeBoundsHash({ ...limits, profile: SALES.id } as never, SALES);
+
+    it('edited and given on the computer: a phone that signs the AI\'s version afterwards gives nothing', async () => {
+      const { w, phone, old } = await offered();
+      const r = await signHere(w, EDITED);
+      expect(r.status, r.text).toBe(200);
+      expect((await phoneSigns(w, phone, old)).status).toBe(201);
+      w.clock.t += 2;
+      await tick(w);
+      expect(limitsIssued(w)).toEqual([hashOf(EDITED.limits)]);
+    });
+
+    it('given on the phone first, not yet in force: the computer refuses before the touch, and the phone\'s version comes into force', async () => {
+      const { w, phone, old } = await offered();
+      expect((await phoneSigns(w, phone, old)).status).toBe(201);
+      const r = await signHere(w, EDITED);
+      expect(r.status, r.text).toBe(422);
+      expect(r.body.code).toBe('given_already');
+      await tick(w);
+      expect(limitsIssued(w)).toEqual([hashOf(REQ.limits)]);
+      expect((await signHere(w, EDITED)).body.code, 'also once it is in force').toBe('given_already');
+      expect(w.mandates.issued).toHaveLength(1);
+    });
+
+    it('the phone signs while the person is confirming on the computer: only the computer\'s becomes a mandate', async () => {
+      const { w, phone, old } = await offered();
+      const prev = w.as.extraRoutes!;
+      let raced = false;
+      w.as.extraRoutes = async c => {
+        if (!raced && c.method === 'POST' && /\/grants$/.test(c.path)) {
+          raced = true;   // the computer's grant arrives: the touch is given, the mandate is not requested yet
+          expect((await phoneSigns(w, phone, old)).status).toBe(201);
+          await tick(w);
+        }
+        return prev(c);
+      };
+      const r = await signHere(w, EDITED);
+      expect(raced).toBe(true);
+      expect(r.status, r.text).toBe(200);
+      w.clock.t += 2;
+      await tick(w);
+      expect(limitsIssued(w)).toEqual([hashOf(EDITED.limits)]);
+    });
+
+    it('the Authority Server does not say whether the phone gave it: nothing is given here, and the page can try again', async () => {
+      const { w } = await offered();
+      const t = asTrouble(w);
+      t.proposals.set(P, 'pending');
+      t.fail.grants = 503;
+      expect((await signHere(w, EDITED)).body.code).toBe('phone_unchecked');
+      expect(w.mandates.issued).toHaveLength(0);
+      t.fail.grants = 0;
+      expect((await signHere(w, EDITED)).status).toBe(200);
+    });
+  });
+
+  it('two sends at the same moment prepare one give', async () => {
+    const w = await world();
+    await w.addPhone(await makePhone());
+    asTrouble(w).proposals.set(P, 'pending');
+    const p = await w.post('/api/mandate/prepare', REQ);
+    const go = () => w.post('/api/mandate/give-on-phone', { planHash: p.body.planHash, ...REQ, fromProposal: P });
+    const [a, b] = await Promise.all([go(), go()]);
+    expect(a.body.mandateId, a.text + b.text).toBe(b.body.mandateId);
+    expect(w.mandates.bodies).toHaveLength(1);
+  });
+
+  it('what the AI path offers is what the card sends for the same proposal (defaults of the area, name shown, no title): the card waits for that give', async () => {
+    const w = await world();
+    await w.addPhone(await makePhone());
+    asTrouble(w).proposals.set(P, 'pending');
+    w.mandates.identity = { verified: true, always: false };
+    // The AI leaves out what the area has a default for.
+    const fields = SALES.boundsSchema.fields as Record<string, { default?: unknown }>;
+    const named = Object.fromEntries(Object.entries(LIMITS).filter(([k]) => fields[k]?.default === undefined));
+    expect(Object.keys(named).length, 'the area has defaults to fill').toBeLessThan(Object.keys(LIMITS).length);
+    const args = { profile: 'sales', limits: named, scope: { currency: 'EUR' }, intent: REQ.intent, mode: 'review', duration_hours: 1 };
+    const offer = await call(w.gw.port, 'POST', '/internal/mandate/offer', { headers: { 'X-Internal-Secret': 'sekret' }, body: { proposalId: P, tool: 'create', args } });
+    expect(offer.body.ok, offer.text).toBe(true);
+    // As the page builds it (apps/ui lib/card-give.tsx): every field of the area, its default where the AI named none.
+    const withDefaults = (v: Record<string, unknown>, s: { keyOrder: string[]; fields: Record<string, { default?: unknown }> }) => Object.fromEntries(s.keyOrder.filter(k => k !== 'profile' && k !== 'path').map(k => [k, v[k] ?? s.fields[k]?.default]).filter(([, x]) => typeof x === 'string' || typeof x === 'number'));
+    const card = { team: 'personal', profile: SALES.id, limits: withDefaults(args.limits, SALES.boundsSchema), scope: withDefaults(args.scope, SALES.scopeSchema), intent: REQ.intent, mode: 'review', ttlSeconds: 3600, title: '', discloseIdentity: true };
+    const { sent } = await sendFor(w, card);
+    expect(sent.status, sent.text).toBe(200);
+    expect(sent.body.mandateId).toBe(offer.body.mandateId);
   });
 
   it('a sign-in that ran out (401) on the mandate request keeps the give; a non-final trouble is written to the log once per give and reason', async () => {

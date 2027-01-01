@@ -144,7 +144,7 @@ export function useCardChangeGive(proposal: { id: string; tool: string }, args: 
   // which is offered again (owner, 2026-12-30: the error goes next to the control that failed).
   const problem = givenId || byPassword ? null
     : phone.s === 'refused' ? phone.message || S13.giveErrNotAccepted
-    : phone.s === 'stopped' ? S13.givePhoneStopped
+    : phone.s === 'stopped' ? S13.givePhoneStoppedKept
     : null;
   const touchError = !givenId && !onPhone && !byPassword && touch.s === 'offered' && error ? error : undefined;
   const footer = givenId
