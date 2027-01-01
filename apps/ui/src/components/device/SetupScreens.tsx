@@ -259,7 +259,8 @@ export function NotSetUpScreen({ client = deviceClient, way }: { client?: Device
     return () => { live = false; };
   }, [client, view]);
   if (view === 'checking') return <DeviceScreen title={T.unlockTitle}>{null}</DeviceScreen>;
-  if (view === 'connect') return <SetupPage onOtherWays={() => setView('choose')} />;
+  // Not SetupPage: that one reads `?way=` from the address, and a person who chose the wrong way could then never reach Connect.
+  if (view === 'connect') return <SetUpThisComputer client={client} onOtherWays={() => setView('choose')} />;
   if (view === 'key') return <LoginPage />;
   if (view === 'recover') return <RecoverPage kind="reset" onBack={() => setView('choose')} />;
   if (view === 'add') return <AddThisComputer onBack={() => setView('choose')} />;

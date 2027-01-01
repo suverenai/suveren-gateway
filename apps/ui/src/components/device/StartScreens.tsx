@@ -161,6 +161,7 @@ export function StartPage() {
     return (
       <>
         <PasswordScreen busy={st.busy} error={st.error} success={st.success} onSubmit={(p, a) => void setPassword(p, a)} />
+        {st.way && !st.busy && <button className="btn btn-ghost btn-full" style={{ maxWidth: 416, margin: '0 auto', display: 'block' }} data-testid="start-way-back" onClick={() => setSt({ step: 'connect', busy: false })}>{DRAFT.recoverBack}</button>}
         {st.account && <p className="text-muted" style={{ textAlign: 'center' }}>{T.startConnectedAs(st.account.name, st.account.email)}</p>}
       </>
     );

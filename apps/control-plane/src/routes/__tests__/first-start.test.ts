@@ -125,6 +125,21 @@ describe('DEC-93: a gateway nobody has used starts at Connect, without an accoun
     expect((await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })).status).toBe(409);
   });
 
+  it('a Connect that comes back while the password is set without it claims nothing', async () => {
+    const w = await pristine();
+    const h = startHeaders(startSessionOf(await call(w.gw.port, 'POST', '/auth/start/open', { body: { claim: CLAIM } })));
+    const c = await call(w.gw.port, 'POST', '/auth/start/connect', { headers: h, body: {} });
+    const q = Object.fromEntries(new URL(String(c.body.authorizeUrl)).searchParams) as { port: string; state: string; code_challenge: string };
+    const back = new URL(w.as.authorize(q)!);
+    const [pw] = await Promise.all([
+      call(w.gw.port, 'POST', '/auth/start/password', { headers: h, body: { password: NEW_PW, withoutConnect: true } }),
+      call(w.gw.port, 'GET', `${back.pathname}${back.search}`, {}),
+    ]);
+    // Either way round there is one outcome: the password without a Connect and no claim, or (the Connect was first) a refusal and a claim.
+    expect(existsSync(join(w.dir, CLAIMED_MARKER))).toBe(pw.status !== 200);
+    expect(w.gw.vault.hasPassword()).toBe(pw.status === 200);
+  });
+
   it('the password without a Connect is refused on a gateway a Connect already claimed', async () => {
     const w = await pristine();
     const { h } = await connected(w);
