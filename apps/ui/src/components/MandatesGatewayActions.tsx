@@ -173,6 +173,7 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
         templateMode,
         templateTtl,
         boundsCut: fitted.cuts,
+        ...(former?.otherThanSeen ? { oldOtherThanSeen: true } : {}),
         ...(former && !former.bounds ? { oldLimitsUnread: true } : {}),
         ...(former && !former.scope ? { oldScopeUnread: true } : {}),
         ...(former && former.intent === null ? { oldIntentUnread: true } : {}),
@@ -284,7 +285,8 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
             server={asHost}
             onGiveAgain={(m) => {
               const row = items.find(i => i.authorization_id === m.mandateId);
-              if (!row) return;
+              // The list and the cards are read separately: a card whose mandate the list does not have yet asks for the list again.
+              if (!row) { ctx.reloadMine(); return; }
               // Rules changed: the mandate itself is the one the person gave (its grant verified), carried to the new rules and given
               // again in its place. Any other reason: only what this gateway verified when it was given (mockup v2, never what the
               // server holds now).

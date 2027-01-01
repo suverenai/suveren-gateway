@@ -1129,7 +1129,7 @@ class SPClient {
    * What a mandate given on a removed device said (Give again): each part only when it is what that device signed, null when it cannot be
    * read or checked here. Nothing is given by this. Throws when the gateway cannot say.
    */
-  async getGiveAgainContent(authorizationId: string): Promise<{ profileId: string; ttlSeconds: number; bounds: Record<string, string | number> | null; scope: Record<string, string | number> | null; intent: string | null }> {
+  async getGiveAgainContent(authorizationId: string): Promise<{ profileId: string; ttlSeconds: number; bounds: Record<string, string | number> | null; scope: Record<string, string | number> | null; intent: string | null; otherThanSeen?: boolean }> {
     const res = await this.fetch(`/api/mandate/give-again/${encodeURIComponent(authorizationId)}`);
     const body = await res.json().catch(() => ({})) as { message?: unknown };
     if (!res.ok) throw new Error(typeof body.message === 'string' ? body.message : 'The mandate could not be read. Try again.');

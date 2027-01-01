@@ -581,6 +581,8 @@ export class MandateGrants {
   async formerContent(authorizationId: string, profileOf: (id: string) => Promise<AgentProfile | null>): Promise<{
     profileId: string; ttlSeconds: number;
     bounds: Record<string, string | number> | null; scope: Record<string, string | number> | null; intent: string | null;
+    /** The server serves another version than the one this computer last checked: nothing of it is filled in, and the page says why. */
+    otherThanSeen?: true;
   }> {
     const s = await this.session();
     const h = await this.held(authorizationId, s);
@@ -590,7 +592,7 @@ export class MandateGrants {
     // A removed device's keys may be in other hands, and they can still sign and name an old head. Where this computer recorded the grant it
     // verified while the device counted, only exactly that one is filled in; another one under this mandate is not "what you gave".
     const seen = this.d.grants.get(h.mandateId);
-    if (seen && (seen.version !== h.version || seen.grantHash !== await (await deviceKeys()).grantHash(h.grant))) return { profileId: String(g.profile_id), ttlSeconds: 0, bounds: null, scope: null, intent: null };
+    if (seen && (seen.version !== h.version || seen.grantHash !== await (await deviceKeys()).grantHash(h.grant))) return { profileId: String(g.profile_id), ttlSeconds: 0, bounds: null, scope: null, intent: null, otherThanSeen: true };
     const profileId = String(g.profile_id);
     // The area's definition the mandate was signed under, byte for byte; any other copy cannot tell what was signed.
     const read = await profileOf(profileId);

@@ -309,7 +309,11 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       const r = await d.grants.revoke(authorizationId);
       void d.resyncGates?.().catch(() => {});
       res.json({ ok: true, mandateId: r.mandateId, version: r.version });
-    } catch (err) { answerRefusal(res, err); }
+    } catch (err) {
+      // Already ended by another device: the gate here learns it now, not at its next check in up to five minutes.
+      if ((err as { code?: unknown })?.code === 'mandate_revoked') void deps().resyncGates?.().catch(() => {});
+      answerRefusal(res, err);
+    }
   });
   // The person compared another person's identity code (their own screen against this one): that DID is then one this gateway
   // honours mandates of, and names as an approver. Page session only (this router sits behind it); never the AI path.

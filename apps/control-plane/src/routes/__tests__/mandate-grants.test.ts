@@ -758,7 +758,7 @@ describe('a mandate given on a device that was removed since: never valid again,
     await givenOnSecondDevice(w);
     const r = await giveAgain(w, old);
     expect(r.status, r.text).toBe(200);
-    expect(r.body).toMatchObject({ bounds: null, scope: null, intent: null });
+    expect(r.body).toMatchObject({ bounds: null, scope: null, intent: null, otherThanSeen: true });
   });
 
   it('a mandate whose device is still in the account is not listed, and its content is not served this way', async () => {
