@@ -124,7 +124,7 @@ const ERRORS_BASE: Record<string, string> = liveTexts({
   check_cancelled: 'Cancelled on the phone. Nothing was added.',
   cancelled_by_phone: 'The phone ended this. Nothing was added.',
   store_failed: 'suveren.ai has added this computer, but this computer could not keep the account. Use your master code to set it up again.', // (= P.store_failed)
-  passkey_required: 'suveren.ai did not accept the passkey of the phone. Nothing changed. Try again later.' + TELL_ADMIN, // (= P.passkey_required)
+  passkey_required: 'suveren.ai did not accept the passkey of the phone. Nothing changed. Try again later.', // (= P.passkey_required)
   too_many_tries: 'Too many tries. Wait a few minutes, then try again.',
   no_user_verification: 'The phone did not check that it was you (Face ID, fingerprint or PIN). Nothing was added.',
   helper_unavailable: 'This computer cannot ask for Touch ID right now. Nothing changed.',

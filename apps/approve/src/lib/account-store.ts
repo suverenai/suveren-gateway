@@ -33,7 +33,11 @@ export interface StoredAccount {
 }
 
 /** The highest verified `(version, hash)` of a team's member list, the admin it was signed by, and this phone's own anchor line. */
-export interface TeamPins { version: number; hash: string; admin_did: string; anchor?: { version: number; hash: string } }
+/**
+ * `member: false`: the last list this phone verified does not name this account (the person left the team). The pin stays, so an
+ * older list can still never be taken for a newer one; it only no longer counts for whom this phone reads as (`teamStanding`).
+ */
+export interface TeamPins { version: number; hash: string; admin_did: string; anchor?: { version: number; hash: string }; member?: boolean }
 
 export class HeadRefusedError extends Error {
   constructor(readonly reason: 'rollback' | 'fork') {
@@ -124,18 +128,19 @@ export class AccountStore {
     const t = v && typeof v === 'object' ? (v[teamId] as Record<string, unknown> | undefined) : undefined;
     if (!t || !isInt(t.version) || !isHash(t.hash) || typeof t.admin_did !== 'string') return null;
     const a = t.anchor as Record<string, unknown> | undefined;
-    return { version: t.version as number, hash: t.hash as string, admin_did: t.admin_did, ...(a && isInt(a.version) && isHash(a.hash) ? { anchor: { version: a.version as number, hash: a.hash as string } } : {}) };
+    return { version: t.version as number, hash: t.hash as string, admin_did: t.admin_did, ...(a && isInt(a.version) && isHash(a.hash) ? { anchor: { version: a.version as number, hash: a.hash as string } } : {}), ...(t.member === false ? { member: false } : {}) };
   }
 
   /**
-   * Whether this phone has verified a team's list, and on whose side: 'admin' (it verified a list its own account signed), 'member' (another's),
-   * null (it never checked a team, so it cannot say). Only the pins count, which this phone wrote after its own verification. A read error is null.
+   * Whether this phone has verified a team's list that names this account, and on whose side: 'admin' (a list its own account signed),
+   * 'member' (another's), null (no such team: never checked one, or left every team it checked). Only the pins count, which this phone
+   * wrote after its own verification. A read error is null.
    */
   async teamStanding(ownDid: string): Promise<'admin' | 'member' | null> {
     try {
       const v = await this.kv.get<Record<string, unknown>>(K_TEAM_PINS);
       if (!v || typeof v !== 'object') return null;
-      const pins = Object.keys(v).map((id) => this.teamPinOf(v[id])).filter((p): p is TeamPins => p !== null);
+      const pins = Object.keys(v).map((id) => this.teamPinOf(v[id])).filter((p): p is TeamPins => p !== null && p.member !== false);
       if (pins.length === 0) return null;
       return pins.some((p) => p.admin_did === ownDid) ? 'admin' : 'member';
     } catch { return null; }
@@ -144,7 +149,7 @@ export class AccountStore {
   private teamPinOf(raw: unknown): TeamPins | null {
     const t = raw as Record<string, unknown> | undefined;
     if (!t || !isInt(t.version) || !isHash(t.hash) || typeof t.admin_did !== 'string') return null;
-    return { version: t.version as number, hash: t.hash as string, admin_did: t.admin_did };
+    return { version: t.version as number, hash: t.hash as string, admin_did: t.admin_did, ...(t.member === false ? { member: false } : {}) };
   }
 
   /** Remember a verified list version (and the anchor line's head when this phone is a member); only forward. The caller has already refused a rollback or a fork. */

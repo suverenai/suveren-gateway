@@ -49,6 +49,7 @@ import { getIdentityDirectory } from './report/identity';
 import { encodeOutgoingArgs } from './arg-encoding';
 import { checkAddressArgs, addressRefusalText } from './address-safety';
 import { safeName, whoPhrase } from './safe-name';
+import { onOwnServer } from './own-server-admin';
 import { completeMappingArgs, injectComputedArgs, mappingRefusalText, MappingRefusal } from './time-mapping';
 import { normalizeIncomingArgs } from './arg-normalization';
 import { selectAuthorization } from './scope-specificity';
@@ -2234,7 +2235,7 @@ function createGatedToolHandlerInner(
               text: `Refusing to execute ${tool.originalName}: the signed authorization requires review ` +
                 `(commitment_mode="${auth.signedCommitmentMode}") but the Authority Server returned no pending ` +
                 `approvers. This inconsistency (a possible commitment-mode downgrade) is rejected fail-closed. ` +
-                `Nothing ran. Tell the person: they open the mandate under **Mandates** and sign it again, or contact the Authority Server operator.`,
+                `Nothing ran. Tell the person to open the mandate under **Mandates** and give it again.` + onOwnServer('If it happens again, the person tells their administrator, who runs the Authority Server.'),
             }],
             isError: true,
           };

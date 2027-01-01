@@ -22,12 +22,15 @@ function tsxFiles(dir: string): string[] {
   return out;
 }
 
+/** Sending the person to someone at Suveren by another name: "the (Authority Server) operator", "contact us", "contact Suveren". */
+const CONTACT_PHRASE = /\b(ask|contact|tell|call|email|needs?|must)\s+(an?\s+|the\s+)?(authority server\s+|as\s+|server\s+)?operator\b|\boperator must\b|\bcontact\s+(us|suveren)\b/i;
+
 function sourceFiles(dir: string): string[] {
   const out: string[] = [];
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
     if (statSync(p).isDirectory()) { if (!['node_modules', 'fixture', '__tests__', 'test', 'dist'].includes(name)) out.push(...sourceFiles(p)); }
-    else if (/\.(tsx?|mjs|js)$/.test(p) && !/\.(test|spec)\.[tj]sx?$/.test(p) && !p.endsWith('.d.mts')) out.push(p);
+    else if (/\.(tsx?|mjs|cjs|js|ps1|cmd|sh)$/.test(p) && !/\.(test|spec)\.[tj]sx?$/.test(p) && !p.endsWith('.d.mts')) out.push(p);
   }
   return out;
 }
@@ -70,15 +73,22 @@ describe('no host word as bare JSX text', () => {
     expect(bareHostWords(`const a = <p>{hostText('Tell support.')}</p>;`)).toHaveLength(0);
     expect(bareHostWords(`// Tell support\nconst a = <p>{T.x}</p>;`)).toHaveLength(0);
   });
+  it('the contact scan knows the other names for "support"', () => {
+    for (const t of ['or contact the Authority Server operator.', 'this needs an operator to check', 'an operator must clear it', 'Contact us.', 'contact Suveren']) expect(CONTACT_PHRASE.test(t), t).toBe(true);
+    for (const t of ['a dangling operator', 'OPERATOR_NAME', 'where an operator sets one']) expect(CONTACT_PHRASE.test(t), t).toBe(false);
+  });
   it('no source line of the product promises "support" or names a Suveren contact address (owner decision 2027-01-01)', () => {
-    const roots = [...ROOTS, ...['../../../../apps/mcp-server/src', '../../../../apps/control-plane/src', '../../../../bundle/bin', '../../../../bundle/lib'].map((r) => join(__dirname, r))];
+    const repo = join(__dirname, '../../../..');
+    const packages = readdirSync(join(repo, 'packages')).map((d) => join(repo, 'packages', d, 'src')).filter((d) => { try { return statSync(d).isDirectory(); } catch { return false; } });
+    const roots = [...ROOTS, ...packages, ...['apps/mcp-server/src', 'apps/mcp-server/bin', 'apps/control-plane/src', 'bundle/bin', 'bundle/lib', 'bundle/scripts', 'bundle/windows'].map((r) => join(repo, r)).filter((d) => { try { return statSync(d).isDirectory(); } catch { return false; } })];
+    const files = [...new Set(roots.flatMap((r) => sourceFiles(r))), join(repo, 'bundle/server.js')];
     const found: string[] = [];
-    for (const root of roots) {
-      for (const file of sourceFiles(root)) {
+    {
+      for (const file of files) {
         readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
           if (/^\s*(\/\/|\*|\/\*|\{\/\*)/.test(line)) return;   // a comment
           const code = line.replace(/Application Support/g, '');
-          if (/\bsupport\b/i.test(code) || /[\w.-]+@suveren\.ai|mailto:|suveren\.ai\/(support|contact|help)/i.test(code)) found.push(`${file}:${i + 1}: ${line.trim()}`);
+          if (/\bsupport\b/i.test(code) || /[\w.-]+@suveren\.ai|mailto:|suveren\.ai\/(support|contact|help)/i.test(code) || CONTACT_PHRASE.test(code)) found.push(`${file}:${i + 1}: ${line.trim()}`);
         });
       }
     }

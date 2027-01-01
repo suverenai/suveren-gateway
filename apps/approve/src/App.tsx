@@ -218,9 +218,10 @@ function Screens() {
     }
     const account = await rt.accounts.read();
     if (!account) { locked(errorText('not_paired')); return; }
-    // Who reads, for the ending of a message: only what this phone's own checks left (a team list it verified); else not known.
+    // Who reads, for the ending of a message: only what this phone's own checks left (a team list it verified that names this
+    // account); signed in with none: alone, no ending. "In a company, tell your administrator." only before sign-in.
     const standing = await rt.accounts.teamStanding(account.root_did);
-    setReader(standing === 'admin' ? { kind: 'admin' } : standing === 'member' ? { kind: 'member' } : { kind: 'unknown' });
+    setReader(standing === 'admin' ? { kind: 'admin' } : standing === 'member' ? { kind: 'member' } : { kind: 'personal' }); // signed in, no team this phone verified: alone (review 2027-01-01)
     bindPhoneHost({ api: rt.api, reader: rt.reader, keys: rt.keys, ownKeyId: account.key_id, userId: r.session.user.id, bearer: () => rt.session.bearer(), session: rt.session, accounts: rt.accounts });
     // Notifications that are on send their subscription again (renewed by the browser, or deleted after a 410). Quiet.
     const bearer = rt.session.bearer();

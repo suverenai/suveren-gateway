@@ -1,19 +1,27 @@
 /**
  * Where a message sends the person when nothing they can do here helps: the ending of a sentence, in one place.
  *
- * Suveren gives no support and shows no Suveren contact. A text that may need someone else ends with `TELL_ADMIN`; the text is
- * read through `hostText` / `liveTexts` (as-host.ts), which replaces that marker by the sentence for the reader:
+ * Suveren gives no support and shows no Suveren contact. A text whose state an admin can fix, or must know about (a security
+ * warning, team membership), ends with `TELL_ADMIN`; a state only a company's own server's administrator can change (a suspended
+ * account) ends with `OWN_SERVER_ADMIN`. A temporary failure ends with neither ("Try again later." and nothing else). The text is
+ * read through `hostText` / `liveTexts` (as-host.ts), which replaces the marker by the sentence for the reader:
  *
+ *   TELL_ADMIN:
  *   own server             "Contact your administrator."  (the company runs the server; whoever the reader is)
  *   alone (personal)       nothing: the text says what the person can do and what is safe, and stops
  *   the team's admin       nothing (there is no one above them to tell)
  *   team member            "Tell {name}, your team admin."  with the name, else "Tell your team admin."
- *   not known yet          "In a company, tell your administrator."  (sign-in failed, or nothing is held yet)
+ *   not known yet          "In a company, tell your administrator."  (before sign-in: the account is not known)
+ *   OWN_SERVER_ADMIN:      "Contact your administrator." on an own server; nothing elsewhere.
  *
- * The reader is set by each surface (`setReader`) ONLY from what this device already holds verified: never from the Authority
- * Server's answer, least of all in the states where that server is the one not trusted (as_unverified, as_key_mismatch,
- * aud_mismatch, a chain alarm, a content or context mismatch). The name is the one the team's admin signed in the member list this
- * device verified. A surface that holds no verified name passes none and the text says "your team admin".
+ * Who reads, and where it comes from:
+ *   - the admin's NAME only from the member list the team's admin signed and this device verified (the gateway's control plane,
+ *     the phone's own team check): never from an Authority Server record, so also not in the states where that server is the one
+ *     not trusted (as_unverified, as_key_mismatch, aud_mismatch, a chain alarm, a content or context mismatch). Without one:
+ *     "your team admin";
+ *   - the reader's KIND (alone, admin, member) from that verified list where the device has one, else from the signed-in session
+ *     the surface already holds (on the gateway page the account's team as the Authority Server reported it at sign-in). So a
+ *     server can at most add or leave out the ending; it can never put a name or words into it.
  *
  * Pure: no React, no network.
  */
@@ -21,6 +29,9 @@
 /** Put at the END of a text (after its last sentence). Never shown: `hostText` always resolves it. */
 export const TELL_ADMIN = ' {{tell-admin}}';
 const MARKER = /\s?\{\{tell-admin\}\}/g;
+/** Put at the END of a text whose state only an own server's administrator can change. */
+export const OWN_SERVER_ADMIN = ' {{own-server-admin}}';
+const OWN_MARKER = /\s?\{\{own-server-admin\}\}/g;
 
 export type Reader =
   | { kind: 'unknown' }
@@ -39,7 +50,7 @@ export const ADMIN_NAME_MAX = 40;
  */
 export function sanitizeAdminName(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
-  const kept = Array.from(raw.normalize('NFC')).filter((c) => /^[\p{L}\p{M}\p{N} .'’-]$/u.test(c)).join('');
+  const kept = Array.from(raw.normalize('NFC').replace(/\s/g, ' ')).filter((c) => /^[\p{L}\p{M}\p{N} .'’-]$/u.test(c)).join('');
   const name = Array.from(kept.replace(/\s+/g, ' ').trim()).slice(0, ADMIN_NAME_MAX).join('').trim();
   return name || undefined;
 }
@@ -69,7 +80,9 @@ export function tellAdminSentence(ownServer: boolean): string {
 
 /** Replace the marker in a text. A name is inserted as it is (sanitised already), never looked at again. */
 export function resolveTellAdmin(text: string, ownServer: boolean): string {
-  if (!text.includes('{{tell-admin}}')) return text;
+  let out = text;
+  if (out.includes('{{own-server-admin}}')) out = out.replace(OWN_MARKER, () => (ownServer ? ' Contact your administrator.' : ''));
+  if (!out.includes('{{tell-admin}}')) return out;
   const sentence = tellAdminSentence(ownServer);
-  return text.replace(MARKER, () => (sentence ? ` ${sentence}` : ''));
+  return out.replace(MARKER, () => (sentence ? ` ${sentence}` : ''));
 }

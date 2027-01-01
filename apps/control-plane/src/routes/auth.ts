@@ -198,8 +198,8 @@ export async function checkAsKeyBeforeLogin(asUrl: string, dataDir: string): Pro
           message:
             `The Authority Server at ${asUrl} does not match the one pinned when this gateway last ` +
             `signed in (pinned fingerprint ${fingerprintOf(pinnedKey)}) — its signing-key challenge did ` +
-            `not verify (${err.message}). Refusing to sign in. If the AS's key changed intentionally, ` +
-            `an operator must clear the old pairing before signing in again.`,
+            `not verify (${err.message}). Sign-in was refused. Nothing was sent. Do not sign in again: this gateway keeps refusing while the key is different.` +
+            (isOwnAsUrl(asUrl) ? ' Your administrator, who runs the Authority Server, can check whether it changed on purpose, for example after a reinstall.' : ''),
         };
       }
       return {
@@ -807,4 +807,10 @@ export function createAuthRouter(
   });
 
   return router;
+}
+
+/** A company's own Authority Server (known, and not suveren.ai): only there a text names its administrator (no support, 2027-01-01). */
+function isOwnAsUrl(url: string | undefined): boolean {
+  if (!url) return false;
+  try { const h = new URL(url).host.toLowerCase(); return h !== '' && h !== 'suveren.ai' && h !== 'www.suveren.ai'; } catch { return false; }
 }

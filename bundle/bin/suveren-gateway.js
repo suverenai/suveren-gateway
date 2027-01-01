@@ -139,8 +139,11 @@ function currentTlsFingerprintHex(dataDir, asUrl) {
 function printFingerprintHowTo(asUrl) {
   let host = asUrl;
   try { host = new URL(asUrl).host; } catch { /* keep the raw string */ }
-  console.error(`Obtain the Authority Server's OWN fingerprint independently — e.g. ask the operator over`);
-  console.error(`the phone, or run this yourself on a network you already trust:`);
+  // A company's own server: its administrator can read the fingerprint out. suveren.ai: no one to ask, the person checks it.
+  const ownServer = host !== 'suveren.ai' && host !== 'www.suveren.ai';
+  console.error(ownServer
+    ? `Obtain the Authority Server's OWN fingerprint independently — e.g. ask your administrator over\nthe phone, or run this yourself on a network you already trust:`
+    : `Obtain the Authority Server's OWN fingerprint independently: run this yourself on a network\nyou already trust:`);
   console.error(``);
   console.error(`  openssl s_client -connect ${host} </dev/null 2>/dev/null \\`);
   console.error(`    | openssl x509 -pubkey -noout \\`);

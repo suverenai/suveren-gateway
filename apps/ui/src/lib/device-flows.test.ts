@@ -741,7 +741,7 @@ describe('the alarm for a pending request for a new identity', () => {
     const d = new ResetDriver(client);
     await d.refresh(); await d.cancel();
     expect(d.get().pending).not.toBeNull();
-    expect(d.get().error).toBe('suveren.ai refused the cancel. Try again later. In a company, tell your administrator.');
+    expect(d.get().error).toBe('suveren.ai refused the cancel. Try again later.');
     setAsHost(undefined);
     await d.refresh();
     expect(d.get().pending).not.toBeNull();

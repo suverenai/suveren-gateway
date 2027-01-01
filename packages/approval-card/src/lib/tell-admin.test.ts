@@ -50,12 +50,21 @@ describe('the ending of a message, by who reads', () => {
     expect(L.f('{{tell-admin}}')).toBe('Could not do {{tell-admin}}. Tell Berta, your team admin.');
   });
   it('a name cannot break the sentence: control, bidi and markup characters go, the length is capped', () => {
-    expect(sanitizeAdminName('Berta\u0000 Hu\u202Ebe\nr')).toBe('Berta Huber');
+    expect(sanitizeAdminName('Berta\u0000 Hu\u202Ebe\nr')).toBe('Berta Hube r'); // a line break is a space, never a new line
     expect(sanitizeAdminName('  Anne-Marie  O\'Neil ')).toBe('Anne-Marie O\'Neil');
     expect(sanitizeAdminName('<b>x</b>{{tell-admin}}')).toBe('bxbtell-admin');
     expect(sanitizeAdminName('a'.repeat(200))).toHaveLength(ADMIN_NAME_MAX);
     expect(sanitizeAdminName('\u0001\u0002')).toBeUndefined();
     expect(sanitizeAdminName(42)).toBeUndefined();
     expect(sanitizeAdminName('Ünal Çelik')).toBe('Ünal Çelik');
+  });
+  it('OWN_SERVER_ADMIN: "Contact your administrator." only on an own server, nothing on suveren.ai whoever reads', async () => {
+    const { OWN_SERVER_ADMIN } = await import('./tell-admin');
+    const t = 'This account is suspended. Nothing was changed.' + OWN_SERVER_ADMIN;
+    setReader({ kind: 'member', adminName: 'Berta' });
+    setAsHost('https://www.suveren.ai');
+    try { expect(hostText(t)).toBe('This account is suspended. Nothing was changed.'); } finally { setAsHost(undefined); }
+    setAsHost('https://as.example.com');
+    try { expect(hostText(t)).toBe('This account is suspended. Nothing was changed. Contact your administrator.'); } finally { setAsHost(undefined); setReader({ kind: 'unknown' }); }
   });
 });

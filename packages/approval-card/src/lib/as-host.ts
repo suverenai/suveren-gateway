@@ -119,9 +119,10 @@ function nameServer(text: string): string {
 
 /** An argument passed into a text keeps its own "suveren.ai" (an email, a name) and is never read as the ending's marker: hidden while the text is rewritten. */
 const HIDDEN_HOST = 'suveren\u0000ai';
-const HIDDEN_MARKER = '{{tell\u0000admin}}';
-const hide = (a: unknown): unknown => (typeof a === 'string' ? a.split(HOSTED_AS_HOST).join(HIDDEN_HOST).split('{{tell-admin}}').join(HIDDEN_MARKER) : a);
-const unhide = (s: string): string => s.split(HIDDEN_HOST).join(HOSTED_AS_HOST).split(HIDDEN_MARKER).join('{{tell-admin}}');
+// Any "{{" in an argument is hidden, so no argument can become a marker (tell-admin, own-server-admin, or one added later).
+const HIDDEN_BRACES = '{\u0000{';
+const hide = (a: unknown): unknown => (typeof a === 'string' ? a.split(HOSTED_AS_HOST).join(HIDDEN_HOST).split('{{').join(HIDDEN_BRACES) : a);
+const unhide = (s: string): string => s.split(HIDDEN_HOST).join(HOSTED_AS_HOST).split(HIDDEN_BRACES).join('{{');
 
 /**
  * A texts object whose strings (and the strings its functions return) name the server in use at the moment they are read,

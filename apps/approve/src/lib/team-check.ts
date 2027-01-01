@@ -210,15 +210,19 @@ export async function verifyTeam(d: TeamDeps, teamId: string, owner: Watched): P
     }
   } catch (e) { throw reasonOf(e); }
 
+  // Does the list this phone just verified name this account? Not: the person left the team (the pin says so, see TeamPins).
+  const inList = d.ownDid === w.adminDid || w.members.some((m) => m.did === d.ownDid);
   // A pin that would go down is a rollback or a fork whatever the walk said.
   try {
-    await d.accounts.noteTeamPin(teamId, { version: w.version, hash: w.hash, admin_did: w.adminDid, ...(anchorPin ? { anchor: anchorPin } : pins?.anchor ? { anchor: pins.anchor } : {}) });
+    await d.accounts.noteTeamPin(teamId, { version: w.version, hash: w.hash, admin_did: w.adminDid, ...(anchorPin ? { anchor: anchorPin } : pins?.anchor ? { anchor: pins.anchor } : {}), ...(inList ? {} : { member: false }) });
   } catch (e) {
     if (e instanceof HeadRefusedError) throw new TeamFailure('team_list_changed');
     // a pin that could not be written does not fail the check
   }
   if (w.rejected) throw new TeamFailure('team_list_changed');
   // Who reads, for the ending of a message: from the list this phone just verified (the name is the one the admin signed in it).
-  setReader(d.ownDid === w.adminDid ? { kind: 'admin' } : { kind: 'member', adminName: w.members.find((m) => m.did === w.adminDid)?.name });
+  // Not on it: as the other teams this phone verified say, or alone (signed in, no team).
+  if (!inList) { const standing = await d.accounts.teamStanding(d.ownDid); setReader(standing === 'admin' ? { kind: 'admin' } : standing === 'member' ? { kind: 'member' } : { kind: 'personal' }); }
+  else setReader(d.ownDid === w.adminDid ? { kind: 'admin' } : { kind: 'member', adminName: w.members.find((m) => m.did === w.adminDid)?.name });
   return { firstCheck: pins === null, teamId, adminDid: w.adminDid, version: w.version, hash: w.hash, members: w.members };
 }
