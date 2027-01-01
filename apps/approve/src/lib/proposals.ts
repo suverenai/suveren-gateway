@@ -18,6 +18,18 @@ import type { DeviceSession } from './session';
 
 export type ReadResult<T> = { ok: true; data: T } | { ok: false; code: 'session_ended' | 'as_unreachable' | 'as_error' | 'refused' };
 
+/**
+ * What the server sends as a request, without plain `toolArgs`: this app shows arguments only from sealed content it opened itself
+ * (content.ts), in the rows as on the card.
+ */
+function sealedOnly(p: unknown): Proposal | null {
+  if (!p || typeof (p as Proposal).id !== 'string') return null;
+  return { ...(p as Proposal), toolArgs: undefined };
+}
+function sealedOnlyList(ps: unknown[]): Proposal[] {
+  return ps.map(sealedOnly).filter((p): p is Proposal => p !== null);
+}
+
 export class ProposalReader {
   constructor(
     private readonly api: AsApi,
@@ -49,10 +61,7 @@ export class ProposalReader {
     const seen = new Map<string, Proposal>();
     for (const r of [own, personal, approver]) {
       if (!r.ok) continue;
-      for (const p of r.data.proposals) {
-        const prop = p as Proposal;
-        if (prop && typeof prop.id === 'string' && !seen.has(prop.id)) seen.set(prop.id, prop);
-      }
+      for (const prop of sealedOnlyList(r.data.proposals)) if (!seen.has(prop.id)) seen.set(prop.id, prop);
     }
     return { ok: true, data: [...seen.values()].sort((a, b) => b.createdAt - a.createdAt) };
   }
@@ -66,8 +75,8 @@ export class ProposalReader {
       if (r.status === 401 || r.code === 'SESSION_EXPIRED') { this.session.lost(bearer); return { ok: false, code: 'session_ended' }; }
       return { ok: false, code: r.status === 0 ? 'as_unreachable' : r.status >= 500 ? 'as_error' : 'refused' };
     }
-    const p = (r.data as { proposal?: Proposal }).proposal;
-    if (!p || typeof p.id !== 'string') return { ok: false, code: 'as_error' };
+    const p = sealedOnly((r.data as { proposal?: Proposal }).proposal);
+    if (!p) return { ok: false, code: 'as_error' };
     return { ok: true, data: p };
   }
   // ─── The Approvals page's reads (the shared page; same session, same limits as `list`) ──────────────
@@ -82,7 +91,7 @@ export class ProposalReader {
         if (r.status === 401 || r.code === 'SESSION_EXPIRED') { this.session.lost(bearer); return { ok: false, code: 'session_ended' }; }
         return { ok: false, code: r.status === 0 ? 'as_unreachable' : r.status >= 500 ? 'as_error' : 'refused' };
       }
-      lists.push(r.data.proposals.filter((p): p is Proposal => !!p && typeof (p as Proposal).id === 'string'));
+      lists.push(sealedOnlyList(r.data.proposals));
     }
     return { ok: true, data: lists };
   }
@@ -103,7 +112,7 @@ export class ProposalReader {
     const own = await this.readLists([(b) => this.api.listPending(me, b), (b) => this.api.listPending(PERSONAL_DOMAIN, b)], false);
     if (!own.ok) return own;
     const approvedByMe = own.data.flat().filter((p) => p.status === 'pending' && !!p.pendingApprovers && p.pendingApprovers.includes(me) && !!p.approvedBy && me in p.approvedBy);
-    const createdByMe = created.ok ? created.data.proposals.filter((p): p is Proposal => !!p && typeof (p as Proposal).id === 'string') : [];
+    const createdByMe = created.ok ? sealedOnlyList(created.data.proposals) : [];
     const seen = new Map<string, Proposal>();
     for (const p of [...approvedByMe, ...createdByMe]) if (!seen.has(p.id)) seen.set(p.id, p);
     return { ok: true, data: [...seen.values()].sort((a, b) => b.createdAt - a.createdAt) };

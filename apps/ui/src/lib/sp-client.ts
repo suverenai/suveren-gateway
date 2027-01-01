@@ -2526,7 +2526,7 @@ class SPClient {
    * Give on the phone (DEC-90): the same prepared plan as `signMandate` (echo `planHash`), sealed to the person's devices; nothing is granted
    * here. A refusal throws {@link MandateSignError} like a give.
    */
-  async giveOnPhone(request: Record<string, unknown> & { planHash: string; fromProposal?: string }): Promise<{ mandateId: string; mandateVersion: number; expiresAt: number }> {
+  async giveOnPhone(request: Record<string, unknown> & { planHash: string; fromProposal?: string; personsWords?: string[] }): Promise<{ mandateId: string; mandateVersion: number; expiresAt: number }> {
     const res = await this.fetch('/api/mandate/give-on-phone', { method: 'POST', body: JSON.stringify(request) });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {

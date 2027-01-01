@@ -53,7 +53,7 @@
         "category": "disabled"
       },
       "create_record": {
-        "summary": "New {type}: {title|short}",
+        "summary": "New record[ ({type})]: {title|short}",
         "executionMapping": {},
         "staticExecution": {
           "action_type": "write"

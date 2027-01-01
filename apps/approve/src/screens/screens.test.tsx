@@ -213,7 +213,7 @@ describe('the phone screens (both widths use the same markup and the same tokens
       expect(m).toContain('data-testid="approval-row"');
       expect(m).toContain("av3-rows");
       expect(m).toContain('av3-row');
-      expect(text(m)).toContain('Send message');
+      expect(text(m)).toContain('send_message');
       expect(text(m)).toContain('Other area'); // the gateway row's own area line, from the proposal's profile
     });
 
@@ -248,7 +248,7 @@ describe('the phone screens (both widths use the same markup and the same tokens
       });
 
       it('no arguments are drawn while the checks run, nor after a refusal that leaves the request without a verified author (S3 review)', () => {
-        const drawn = (m: string) => text(m).includes('Send message');
+        const drawn = (m: string) => text(m).includes('send_message');
         expect(drawn(open(null))).toBe(false);
         expect(text(open(null))).toContain(P.cardChecking);
         for (const reason of ['owner_chain_unavailable', 'owner_chain_invalid', 'owner_chain_changed', 'team_unavailable', 'team_list_invalid', 'team_list_changed', 'team_anchor_missing',

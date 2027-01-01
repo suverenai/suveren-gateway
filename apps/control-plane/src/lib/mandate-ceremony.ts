@@ -39,6 +39,7 @@ import { createHash } from 'node:crypto';
 import { canonicalize } from '@hap/core';
 import { GrantRefusal } from './mandate-grants';
 import type { PhoneGiveStore } from './phone-give-store';
+import type { PersonsWord } from './mandate-grants';
 import type { CheckAuth } from './platform-checks';
 
 export interface MandateRequest {
@@ -648,7 +649,7 @@ type StoredContext = Omit<GrantedContext, 'issueInput'>;
  * the same plan and the same grant members as `createMandate` on this gateway, sealed to the person's devices. Nothing is requested from
  * the Authority Server until the phone's grant is here and matches (`pollPhoneGive`). The wait is kept in the vault across a restart.
  */
-export async function giveOnPhone(req: MandateRequest, deps: CeremonyDeps, o: { proposalId?: string; requestContext?: Record<string, unknown> } = {}): Promise<{ mandateId: string; mandateVersion: number; expiresAt: number }> {
+export async function giveOnPhone(req: MandateRequest, deps: CeremonyDeps, o: { proposalId?: string; /** The words that are the person's, although this give carries out an AI proposal (edited before signing). */ personsWords?: PersonsWord[]; requestContext?: Record<string, unknown> } = {}): Promise<{ mandateId: string; mandateVersion: number; expiresAt: number }> {
   if (!deps.grants?.active()) refuse('This gateway has no device chain, so there is no phone to give the mandate on.');
   // One give per AI proposal: the one already waiting (offered when the proposal arrived, or sent from the card) is the one the phone shows,
   // and it is always reused: the phone must show exactly what it signs, and the Authority Server cannot withdraw a prepared row, so a
@@ -669,6 +670,7 @@ export async function giveOnPhone(req: MandateRequest, deps: CeremonyDeps, o: { 
       workspace: plan.groupName,
       ...(req.replaces ? { previous: await previousOf(req.replaces, deps) } : {}),
       ...(o.proposalId ? { proposalId: o.proposalId } : {}),
+      ...(o.personsWords?.length ? { personsWords: o.personsWords } : {}),
       ...(o.requestContext ? { requestContext: o.requestContext } : {}),
     });
   } catch (err) { return grantRefused(err); }

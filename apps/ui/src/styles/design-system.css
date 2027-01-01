@@ -4359,6 +4359,18 @@ video.document-preview-media { width: 100%; }
   background: var(--neutral); color: var(--bg-elevated); font-size: var(--text-micro); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
 }
 .av3-title { font-size: 1.2rem; font-weight: 600; line-height: 1.3; letter-spacing: -0.012em; margin: 0 0 var(--space-4); border: 0; padding: 0; text-wrap: pretty; overflow-wrap: anywhere; }
+/* What the AI wrote, apart from the title: its label first, in words (never by colour alone), then the text. */
+.av3-title:has(+ .av3-ai) { margin-bottom: var(--space-1); }
+.av3-ai { margin: 0 0 var(--space-4); color: var(--prov-ai); overflow-wrap: anywhere; }
+.av3-ai-l { display: block; font-size: var(--text-micro); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.5; }
+.av3-ai-t { display: block; font-size: var(--text-body); line-height: 1.4; }
+/* The same in a one-line place: after the sentence, or on one shortened line of its own in an approval row. */
+.sum-ai { color: var(--prov-ai); font-weight: 400; overflow-wrap: anywhere; }
+.sum-ai-l { font-weight: 600; }
+/* A tool's bare name as the headline: a name, not a sentence. */
+.sum-tool { font-size: 0.92em; font-weight: 600; overflow-wrap: anywhere; }
+.av3-own, .sum-own { color: var(--text-secondary); }
+.av3-row-title .sum-ai { display: block; font-size: var(--text-body-sm); letter-spacing: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 /* Failed check, over-limit block, notice: only when present */
 .av3-body .card-checks-top { margin: 0 0 var(--space-4); }
@@ -4728,6 +4740,8 @@ video.document-preview-media { width: 100%; }
 .dash-cols .core-col-empty { padding: var(--space-1) 0 0; }
 /* The rows inside a white box: the grey of the page, no shadow of their own. */
 .dash-cols .ob-card.dash-row, .dash-cols .av3-row { background: var(--bg-sunken); box-shadow: none; border-radius: var(--radius-md); padding: var(--space-3); }
+/* On the sunken surface the AI's colour alone falls below 4.5:1 in the light theme. */
+.dash-cols .sum-ai:not(.sum-own) { color: color-mix(in srgb, var(--prov-ai) 85%, var(--text-primary)); }
 .dash-cols a.dash-row:hover, .dash-cols .dash-row:not([open]):hover { box-shadow: none; background: var(--border); }
 .dash-cols .av3-row .av3-row-head { padding: var(--space-3); }
 .dash-cols .av3-row:hover { box-shadow: none; }

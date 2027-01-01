@@ -7,8 +7,12 @@
  * the preview's field names only; no per-profile code.
  */
 import { COMMITMENT_LABEL, COMMITMENT_REVIEW, COMMITMENT_AUTOMATIC, COMMITMENT_REVIEW_ABOVE_LIMIT } from './commitment-words';
+import { S13 } from '../mandate-screens/texts';
+import { cutText, shownText } from './shown-text';
+import type { Summary } from './approval-summary';
 
 export const CREATE_MANDATE_TOOL = 'setup__create_mandate';
+export const CHANGE_MANDATE_TOOL = 'setup__change_mandate';
 
 /** Preview fields that leave the tile (each has another place on the card). */
 // `title` is left out of the preview rows and shown after "Applies to" (§17.3 pt 6 order).
@@ -60,16 +64,46 @@ export function mandateTechnicalLine(p: MandatePreviewParts): string {
   return [p.proposal, p.profileVersion].filter(Boolean).join(' · ') || 'new mandate';
 }
 
-/** The mandate proposal's title parts: the area, and the AI-proposed name (amber on the card). */
-export function mandateTitleParts(areaName: string, args: object | null | undefined): { area: string; name: string | null } {
-  const t = (args as Record<string, unknown> | null | undefined)?.title;
-  return { area: areaName, name: typeof t === 'string' && t.trim() ? t.trim() : null };
+/** The label of a mandate's own title where it stands beside a headline. */
+export const MANDATE_TITLE_LABEL = 'Title';
+
+export function isMandateTool(tool: string): boolean {
+  return tool === CREATE_MANDATE_TOOL || tool === CHANGE_MANDATE_TOOL;
 }
 
-/** Plain-text form: "Sales · Quotes to customers", or "Sales · new mandate" without a name. */
-export function mandateTitleText(areaName: string, args: object | null | undefined): string {
-  const p = mandateTitleParts(areaName, args);
-  return `${p.area} · ${p.name ?? 'new mandate'}`;
+/** "New mandate for Email"; "New mandate" while the area is not known. */
+export function newMandateHeadline(area: string | null): string {
+  return area ? `New mandate for ${area}` : 'New mandate';
+}
+/** "Change the mandate for Email", as the give screens say it. */
+export function changeMandateHeadline(area: string | null): string {
+  return area ? S13.changeTitle(area) : 'Change a mandate';
+}
+
+/** A title worth a line of its own: cleaned, cut, and not a repetition of the area or of the name the gateway gives a mandate without a title. */
+export function ownMandateTitle(title: unknown, area: string | null, max = TITLE_MAX): string | undefined {
+  const t = typeof title === 'string' ? shownText(title) : '';
+  if (!t || (area !== null && [area, untitledMandate(area)].some((x) => x.toLowerCase() === t.toLowerCase()))) return undefined;
+  return cutText(t, max);
+}
+const TITLE_MAX = 140;
+/** The longest title the gateway keeps: the person's own is never cut on a change card, which shows it nowhere else. */
+const OWN_TITLE_MAX = 200;
+/** The title the gateway gives a mandate the AI proposed without one (control-plane mandate-ceremony.ts `planMandate`). */
+export function untitledMandate(area: string): string { return `${area} (proposed by AI)`; }
+
+/**
+ * A mandate proposal as a headline: the action and the area, nothing else. A new mandate's title is the AI's text; a changed mandate
+ * keeps the title the person gave it (the gateway reads it from the signed mandate, the AI cannot send one).
+ */
+export function mandateSummary(tool: string, args: object | null | undefined, area: string | null): Summary {
+  const a = args as Record<string, unknown> | null | undefined;
+  if (tool === CHANGE_MANDATE_TOOL) {
+    const title = ownMandateTitle(a?.mandate_title, area, OWN_TITLE_MAX);
+    return { headline: changeMandateHeadline(area), ...(title ? { title } : {}) };
+  }
+  const aiText = ownMandateTitle(a?.title, area);
+  return { headline: newMandateHeadline(area), ...(aiText ? { aiText } : {}) };
 }
 
 /** The area a mandate proposal is about: the profile it targets, else the profile it rides on. */

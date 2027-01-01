@@ -538,12 +538,15 @@ export function invalidDisplayHintsReason(toolName: string, entry: unknown): str
 /**
  * UI spec §6.1 / §12.2 — an override's optional `summary`: the template the
  * gateway fills from the proposal's sealed values to write the approval's
- * one-sentence summary (apps/ui/src/lib/approval-summary.ts renders it, same
- * grammar). Shape-only: {path}, {a,b}, {path|money|percent|list|short|date},
- * optional parts in [ ]. Never AI text — the template is the manifest's.
+ * one-sentence summary (packages/approval-card/src/lib/approval-summary.ts renders it, same
+ * grammar). Shape-only: {path}, {a,b}, {path|money|percent|list|short|date|ref|id|scope},
+ * optional parts in [ ]. The template is the manifest's; the values are the AI's, so a value the format does not
+ * vouch for leaves the headline and is shown on its own line, "Written by the AI" (no manifest has to say so).
  */
-// `ref`: an id the card can name from its attached read — "Name (id)".
-const SUMMARY_FORMATS = ['money', 'percent', 'list', 'short', 'date', 'ref'];
+// `ref`: an id the card can name from its attached read. `id`: an identifier, shown in full. `scope`: a value of a
+// required, checked scope field — so the executionMapping must map that argument straight to one (the field itself is
+// checked against the profile in invalidSummaryScopeReason).
+const SUMMARY_FORMATS = ['money', 'percent', 'list', 'short', 'date', 'ref', 'id', 'scope'];
 export function invalidSummaryReason(toolName: string, entry: unknown): string | null {
   if (entry === null || typeof entry !== 'object') return null;
   const summary = (entry as { summary?: unknown }).summary;
@@ -568,6 +571,11 @@ export function invalidSummaryReason(toolName: string, entry: unknown): string |
       return `${at} {${m[1]}} has an invalid field path`;
     }
     if (fmt !== undefined && !SUMMARY_FORMATS.includes(fmt)) return `${at} {${m[1]}} has unknown format "${fmt}"`;
+    if (fmt === 'scope') {
+      const mapping = (entry as { executionMapping?: Record<string, unknown> | null }).executionMapping;
+      const loose = paths.split(',').map((p) => p.trim()).find((p) => typeof mapping?.[p] !== 'string');
+      if (loose !== undefined) return `${at} {${m[1]}} is not a scope value: executionMapping does not map "${loose}" straight to a field`;
+    }
   }
   return null;
 }
@@ -1764,6 +1772,30 @@ export function invalidManifestOverrideProfilesReason(
   return null;
 }
 
+/**
+ * `{x|scope}` in a `summary` says "the scope checks this value", so the field it maps to must be a required scope field
+ * with a constraint in the tool's own profile. Any other target (a limit, an optional field) is refused. Like
+ * invalidManifestOverrideProfilesReason, nothing is checked while no profile is registered (an isolated test).
+ */
+export function invalidSummaryScopeReason(manifest: Pick<IntegrationManifest, 'profile' | 'toolGating'>): string | null {
+  for (const [toolName, entry] of Object.entries(manifest.toolGating?.overrides ?? {})) {
+    const { summary, executionMapping } = (entry ?? {}) as { summary?: unknown; executionMapping?: Record<string, unknown> | null };
+    if (typeof summary !== 'string') continue;
+    const profile = getProfile(overrideProfile(entry) ?? manifest.profile);
+    if (!profile) continue;
+    for (const m of summary.matchAll(/\{([^{}|]+)\|\s*scope\s*\}/g)) {
+      for (const arg of m[1].split(',').map((p) => p.trim())) {
+        const field = executionMapping?.[arg];
+        const def = typeof field === 'string' ? (profile.scopeSchema?.fields as Record<string, { required?: boolean; constraint?: { enforceable?: unknown[] } }> | undefined)?.[field] : undefined;
+        if (!def?.required || !def.constraint?.enforceable?.length) {
+          return `override "${toolName}".summary {${m[0].slice(1, -1)}} is not a scope value: "${String(field)}" is not a required, checked scope field of ${profile.id}`;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 // ─── D6 — read-gate coverage for the profile's enum switches ───────────────
 
 /**
@@ -2297,6 +2329,10 @@ export function manifestRefusalReason(manifest: IntegrationManifest, loaded: Int
   const overrideProfilesReason = invalidManifestOverrideProfilesReason(manifest);
   if (overrideProfilesReason) {
     return overrideProfilesReason;
+  }
+  const summaryScopeReason = invalidSummaryScopeReason(manifest);
+  if (summaryScopeReason) {
+    return summaryScopeReason;
   }
   const readGateReason = invalidManifestReadGateReason(manifest);
   if (readGateReason) {

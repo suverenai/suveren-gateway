@@ -11,6 +11,7 @@ import { approvalCapsOf, limitsOf, memberLabel, type TeamTerms } from '../lib/ma
 import { GrantRefusal, type GiveVia } from '../lib/mandate-grants';
 import { checkAuthFrom, type CheckAuth } from '../lib/platform-checks';
 import { eventBus } from '../lib/event-bus';
+import type { PersonsWord } from '../lib/mandate-grants';
 
 function answerRefusal(res: Response, err: unknown): void {
   if (err instanceof MandateRefused) {
@@ -45,6 +46,15 @@ function takeProposalId(body: unknown): string | undefined {
   const id = b.fromProposal;
   delete b.fromProposal;
   return typeof id === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(id) ? id : undefined;
+}
+
+/** Which words of this give are the person's own (the form says so). Taken out of the body, like the proposal id. */
+export function takePersonsWords(body: unknown): PersonsWord[] {
+  if (!body || typeof body !== 'object') return [];
+  const b = body as { personsWords?: unknown };
+  const said = Array.isArray(b.personsWords) ? b.personsWords : [];
+  delete b.personsWords;
+  return (['title', 'intent'] as const).filter((w) => said.includes(w));
 }
 
 /**
@@ -263,6 +273,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
   // Give on the phone (plan 4.4 "Transport", DEC-86): the same prepared plan as /sign, sealed to the person's devices; the phone grants it.
   router.post('/give-on-phone', async (req, res) => {
     const proposalId = takeProposalId(req.body);
+    const personsWords = takePersonsWords(req.body);
     const request = (req.body ?? {}) as MandateRequest;
     try {
       const d: CeremonyDeps = { ...deps(), newAuthorizationId: () => `authz_${randomUUID()}` };
@@ -271,7 +282,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       if (typeof echoed !== 'string') { res.status(422).json({ error: 'mandate_refused', code: 'prepare_required', message: 'The mandate was not prepared on this page; nothing was sent.' }); return; }
       const now = await prepareMandate(request, d);
       if (now.planHash !== echoed) { res.status(422).json({ error: 'mandate_refused', code: 'changed_since_prepare', message: 'What would be granted changed since it was shown; nothing was sent. Look at it again.' }); return; }
-      const sent = await giveOnPhone(request, d, { proposalId });
+      const sent = await giveOnPhone(request, d, { proposalId, personsWords });
       // This page waits for it from now on (its first poll comes 2 s later; the phone can be quicker).
       notePageWaiting(sent.mandateId);
       res.json({ ok: true, ...sent });

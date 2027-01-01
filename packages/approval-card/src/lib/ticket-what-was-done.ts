@@ -23,7 +23,7 @@
  */
 import { compactValue } from '@suveren/approval-card/lib/preview-render';
 import { argRows, humanizeKey, type ArgRow, type ExecutionMappingValue, type ToolDisplay } from '@suveren/approval-card/lib/approval-view';
-import { sealedSummary } from '@suveren/approval-card/lib/approval-summary';
+import { sealedSummary, type Summary } from '@suveren/approval-card/lib/approval-summary';
 import type { IntegrationManifest } from '../types';
 import type { SentArgsCheck, TicketResult } from '../pages/tickets/types';
 
@@ -36,7 +36,8 @@ import type { SentArgsCheck, TicketResult } from '../pages/tickets/types';
  * approved ticket never borrows the automatic source, and vice versa: the
  * sentence must come from what that kind of ticket actually rests on. No
  * template, a missing value, or nothing readable here → the manifest's
- * past-tense `label` ("Contact created").
+ * past-tense `label` ("Contact created"). The AI's own words come apart from
+ * the sentence (`aiText`), as on the approval card.
  */
 export function ticketHeadline(opts: {
   tool: string;
@@ -45,9 +46,9 @@ export function ticketHeadline(opts: {
   approved: boolean;
   proposalArgs?: Record<string, unknown> | null;
   sentArgs?: Record<string, unknown> | null;
-}): string {
+}): Summary {
   const args = opts.approved ? opts.proposalArgs : opts.sentArgs;
-  return sealedSummary(opts.tool, args ?? null, opts.manifests) ?? opts.label;
+  return sealedSummary(opts.tool, args ?? null, opts.manifests, opts.label);
 }
 
 // ─── Level (§14.1, §14.3) ────────────────────────────────────────────────────

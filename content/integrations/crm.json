@@ -107,7 +107,7 @@
     },
     "overrides": {
       "create_contact": {
-        "summary": "New contact {name}[ ({company})]",
+        "summary": "New contact[ {name}][ ({company})]",
         "executionMapping": {
           "type": "contact_type"
         },
@@ -128,7 +128,7 @@
         }
       },
       "update_contact": {
-        "summary": "Change contact {name,id}",
+        "summary": "Change contact[ {name,id}]",
         "executionMapping": {
           "contact_type": "contact_type"
         },
@@ -158,7 +158,7 @@
         }
       },
       "delete_contact": {
-        "summary": "Archive a {contact_type} contact",
+        "summary": "Archive a[ {contact_type|scope}] contact",
         "executionMapping": {
           "contact_type": "contact_type"
         },
@@ -188,7 +188,7 @@
         }
       },
       "restore_contact": {
-        "summary": "Restore a {contact_type} contact",
+        "summary": "Restore a[ {contact_type|scope}] contact",
         "executionMapping": {
           "contact_type": "contact_type"
         },
@@ -248,7 +248,7 @@
         }
       },
       "log_activity": {
-        "summary": "Log {type}: {summary|short}",
+        "summary": "Log activity[ ({type})]: {summary|short}",
         "actionLabel": "Activity logged",
         "executionMapping": {
           "contact_type": "contact_type"

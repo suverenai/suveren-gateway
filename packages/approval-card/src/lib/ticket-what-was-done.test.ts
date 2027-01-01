@@ -19,27 +19,27 @@ describe('ticketHeadline — which values the sentence is built from', () => {
     expect(ticketHeadline({
       tool: 'crm__create_contact', manifests, label: 'Contact created', approved: false,
       sentArgs: { name: 'Anna Auto', company: 'Drautal Maschinenbau' },
-    })).toBe('New contact Anna Auto (Drautal Maschinenbau)');
+    })).toEqual({ headline: 'New contact …', aiText: 'Anna Auto · Drautal Maschinenbau' });
   });
 
   it('approved: from the proposal the approver saw — never from the sent copy', () => {
     expect(ticketHeadline({
       tool: 'crm__create_contact', manifests, label: 'Contact created', approved: true,
       proposalArgs: { name: 'Approved Name' }, sentArgs: { name: 'Other' },
-    })).toBe('New contact Approved Name');
+    })).toEqual({ headline: 'New contact …', aiText: 'Approved Name' });
   });
 
   it('automatic never borrows proposal args', () => {
     expect(ticketHeadline({
       tool: 'crm__create_contact', manifests, label: 'Contact created', approved: false,
       proposalArgs: { name: 'X' }, sentArgs: null,
-    })).toBe('Contact created');
+    })).toEqual({ headline: 'Contact created' });
   });
 
   it('falls back to the past-tense label: nothing kept (older ticket), no template, or a value missing', () => {
-    expect(ticketHeadline({ tool: 'crm__create_contact', manifests, label: 'Contact created', approved: false, sentArgs: null })).toBe('Contact created');
-    expect(ticketHeadline({ tool: 'crm__delete_contact', manifests, label: 'Contact deleted', approved: false, sentArgs: { id: 'c-1' } })).toBe('Contact deleted');
-    expect(ticketHeadline({ tool: 'crm__create_contact', manifests, label: 'Contact created', approved: false, sentArgs: { company: 'only' } })).toBe('Contact created');
+    expect(ticketHeadline({ tool: 'crm__create_contact', manifests, label: 'Contact created', approved: false, sentArgs: null })).toEqual({ headline: 'Contact created' });
+    expect(ticketHeadline({ tool: 'crm__delete_contact', manifests, label: 'Contact deleted', approved: false, sentArgs: { id: 'c-1' } })).toEqual({ headline: 'Contact deleted' });
+    expect(ticketHeadline({ tool: 'crm__create_contact', manifests, label: 'Contact created', approved: false, sentArgs: { company: 'only' } })).toEqual({ headline: 'Contact created' });
   });
 });
 

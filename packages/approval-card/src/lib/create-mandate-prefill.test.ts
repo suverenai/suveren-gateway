@@ -8,6 +8,7 @@ import { describe, it, expect } from 'vitest';
 import {
   scalarRecord,
   mandatePrefillGate,
+  personsWordsOf,
   shouldWithdrawProposalAfter,
   type CreateMandateProposalArgs,
 } from './create-mandate-prefill';
@@ -113,7 +114,17 @@ describe('shouldWithdrawProposalAfter', () => {
 describe('the card path hands the give page exactly the proposed values (same input → same prepare, same grant members)', () => {
   it('limits, scope, intent, mode and duration of the proposal are what a person typing the same values would hand the give page', () => {
     const args = { profile: 'records', limits: { read_access: 'unlimited', write_daily_max: 50, delete_access: 'none', archive_access: 'none' }, scope: {}, intent: 'Keep the notes.', mode: 'review' as const, duration_hours: 720 };
-    const byHand = { bounds: { read_access: 'unlimited', write_daily_max: 50, delete_access: 'none', archive_access: 'none' }, context: {}, gateContent: { intent: 'Keep the notes.' }, templateMode: 'review', templateTtl: 720 * 3600 };
+    // `aiIntent` only says whose words the intent is; no value of the give comes from it.
+    const byHand = { aiIntent: 'Keep the notes.', bounds: { read_access: 'unlimited', write_daily_max: 50, delete_access: 'none', archive_access: 'none' }, context: {}, gateContent: { intent: 'Keep the notes.' }, templateMode: 'review', templateTtl: 720 * 3600 };
     expect(mandatePrefillGate(args)).toEqual(byHand);
+  });
+});
+
+describe('personsWordsOf: whose words a give from the form carries', () => {
+  it('the AI\'s intent stays the AI\'s until the person changes it; the form\'s title is never the AI\'s', () => {
+    const { aiIntent } = mandatePrefillGate({ intent: 'Answer guests.', title: 'Approved by Anna' });
+    expect(personsWordsOf(' Answer guests.\n', aiIntent)).toEqual(['title']);
+    expect(personsWordsOf('Answer guests on weekdays.', aiIntent)).toEqual(['title', 'intent']);
+    expect(personsWordsOf('My own words.', undefined)).toEqual(['title', 'intent']);
   });
 });
