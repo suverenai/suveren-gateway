@@ -18,11 +18,12 @@ const PROFILE = {
   id: PROFILE_ID, name: 'Example', version: '0.3',
   commitment_modes: ['review', 'automatic'],
   boundsSchema: {
-    keyOrder: ['profile', 'amount_max', 'daily_total'],
+    keyOrder: ['profile', 'amount_max', 'daily_total', 'read_access'],
     fields: {
       profile: { type: 'string', required: true },
       amount_max: { type: 'number', displayName: 'Amount', unit: 'EUR' },
       daily_total: { type: 'number', displayName: 'Daily total', unit: 'EUR' },
+      read_access: { type: 'string', displayName: 'Read access', boundType: { kind: 'enum', values: ['unlimited', 'recent', 'none'] } },
     },
   },
   scopeSchema: { keyOrder: [], fields: {} },
@@ -132,6 +133,21 @@ describe('give page in a team: what the caps sentences say', () => {
   it('above a cap an approver can clear: the server signs it (review above the cap), so the give is not blocked', async () => {
     config = { caps: { amount_max: 100 }, capKinds: { amount_max: 'approval' }, approvers: ['u-ben'], approvals: 1, grantors: 'all' };
     await open({ amount_max: 500 });
+    expect(screen.queryByTestId('limit-above-hard-cap')).toBeNull();
+    expect(giveButton().disabled).toBe(false);
+  });
+
+  it('a choice above a choice cap: names the choices that are allowed, never "or less"', async () => {
+    config = { caps: { read_access: 'recent' }, approvers: ['u-ben'], approvals: 1, grantors: 'all' };
+    await open({ read_access: 'unlimited' });
+    const t = screen.getByTestId('limit-above-hard-cap').textContent ?? '';
+    expect(t).toMatch(/^Read access is [^.]+\. Your team allows at most [^,]+, and nobody can approve more\. Set Read access to .+ or .+ to give this mandate\.$/);
+    expect(t).not.toMatch(/or less/);
+    expect(giveButton().disabled).toBe(true);
+  });
+  it('a choice at the choice cap or below it: allowed', async () => {
+    config = { caps: { read_access: 'recent' }, approvers: ['u-ben'], approvals: 1, grantors: 'all' };
+    await open({ read_access: 'none' });
     expect(screen.queryByTestId('limit-above-hard-cap')).toBeNull();
     expect(giveButton().disabled).toBe(false);
   });

@@ -45,7 +45,7 @@ export function heldCardText(m: HeldBackMandate): HeldCardText | null {
         : { name, reason: S13.heldRulesChangedColleague(m.profileName, owner), step: S13.heldOnlyOwner(owner), alarm: false, actions: [] };
     case 'touch_missing':
       return own
-        ? { name, reason: S13.heldTouchMissing, step: null, alarm: false, actions: ['give_again'] }
+        ? { name, reason: S13.heldTouchMissing, step: S13.heldTouchMissingStep, alarm: false, actions: ['give_again', 'end'] }
         : { name, reason: S13.heldTouchMissingColleague(owner), step: S13.heldOnlyOwner(owner), alarm: false, actions: [] };
     case 'unknown':
       // A mandate the gateway keeps but does not use (the server no longer knows it) can also be removed from this computer (C4).
@@ -70,7 +70,7 @@ export function HeldBackCard({ mandate, host = 'gateway', onGiveAgain, onEnd, on
     <div className="card" data-testid="held-card" data-reason={mandate.reason} style={{ marginBottom: '0.75rem' }}>
       <strong>{t.name}</strong>
       <p style={{ margin: '0.5rem 0', fontWeight: t.alarm ? 700 : undefined }} data-testid="held-reason">{t.reason}</p>
-      {t.step && <p style={{ margin: '0.5rem 0', color: 'var(--text-secondary)' }} data-testid="held-step">{t.step}</p>}
+      {t.step && <p style={{ margin: '0.5rem 0', color: 'var(--text-secondary)' }} data-testid="held-step">{host === 'phone' && t.step === S13.heldTouchMissingStep ? S13.heldTouchMissingStepPhone : t.step}</p>}
       {t.actions.length > 0 && (
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
           {t.actions.includes('give_again') && (
