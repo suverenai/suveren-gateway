@@ -575,16 +575,30 @@ export function AgentReviewPage() {
   // also with caps and no approver at all; the note under the button only where the row does not (independent review 2027-01-01).
   const approversRowSaysIt = profileConfigLoaded && right.can;
   const showBottomNote = !authData.isPersonal && bottomNote !== '' && !approversRowSaysIt;
-  // A limit of this mandate above a team cap nobody can approve past: the Authority Server refuses the give itself (0.7
-  // cap_exceeded, 0.8 GROUP_CAP_EXCEEDED). Only the caps that are hard on BOTH wires (team-caps effectiveCapKind, the 0.7 rule;
-  // 0.8 adds cumulative and unreachable caps), compared as the server compares them (number with number, enum by its order), so a
-  // give the server would accept is never blocked.
+  // A limit of this mandate above a team cap nobody can approve past: the Authority Server refuses the give itself. Blocked here
+  // only for the caps this page classifies as hard (team-caps effectiveCapKind, the same rule as the Authority Server's: no
+  // approvers, a gatekeeper-enforced field, a choice (enum) field, or a cap stored as hard), compared as the server compares
+  // them (number with number, a choice by its order). The server refuses a limit above such a cap on both wires (0.7 checkCaps
+  // cap_exceeded, 0.8 checkGroupCeilings GROUP_CAP_EXCEEDED), so a give the server would accept is never blocked. 0.8 also
+  // treats cumulative caps and caps nobody can reach as hard; those the page leaves to the server.
   // A gateway with device keys prepares the give in its control plane, which refuses the same limits there (planGrant
   // cap_exceeded, shown as prepared.blocked): the page adds nothing of its own on that path.
   const limitAboveHardCap = !chain && profileConfig ? Object.keys(profileConfig.caps ?? {}).map((k) => {
     const requested = gateData.bounds[k];
-    const v = capViolation(profileConfig, k, profile?.boundsSchema?.fields?.[k] as never, requested as number | string | undefined);
-    return v && v.kind === 'hard' ? { label: limitLabel(k), value: limitValueText(profile?.boundsSchema?.fields?.[k], requested as string | number), cap: limitValueText(profile?.boundsSchema?.fields?.[k], v.cap) } : null;
+    const fieldDef = profile?.boundsSchema?.fields?.[k] as { boundType?: { kind?: string; values?: readonly string[] } } | undefined;
+    const v = capViolation(profileConfig, k, fieldDef as never, requested as number | string | undefined);
+    if (!v || v.kind !== 'hard') return null;
+    const values = fieldDef?.boundType?.kind === 'enum' ? fieldDef.boundType.values ?? [] : [];
+    const at = typeof v.cap === 'string' ? values.indexOf(v.cap) : -1;
+    const text = (x: string | number) => limitValueText(fieldDef as never, x);
+    return {
+      label: limitLabel(k), value: text(requested as string | number), cap: text(v.cap),
+      opts: {
+        ...(at >= 0 ? { allowed: values.slice(at).map(text) } : {}),
+        // not listed (simulation-only): the wizard's limits step seeds it at the cap (BoundsEditor seedBoundValue)
+        ...(hiddenLimits.has(k) ? { hiddenStep: shownStepNumber(WIZARD_STEP.limits) } : {}),
+      },
+    };
   }).find((x) => x !== null) ?? null : null;
   const approverBlocked = chain && giveBlocked(approverLines(approverIds.map(id => ({ userId: id, name: id })), unconfirmedIds), user?.id);
   // The profile may allow only some modes (e.g. review only); offer exactly
@@ -661,7 +675,7 @@ export function AgentReviewPage() {
     : undefined;
   const giveBlockedReason: string | null =
     blockedByTeamGate ? [right.reason, right.fix].filter(Boolean).join(' ')
-    : limitAboveHardCap ? S13.giveLimitAboveHardCap(limitAboveHardCap.label, limitAboveHardCap.value, limitAboveHardCap.cap)
+    : limitAboveHardCap ? S13.giveLimitAboveHardCap(limitAboveHardCap.label, limitAboveHardCap.value, limitAboveHardCap.cap, limitAboveHardCap.opts)
     : noModeAllowed ? NO_MODE_TEXT
     : firstUnconfirmed ? `${S13.giveUnconfirmedReason(firstUnconfirmed.name, adminName || S13.heldAdminUnknown)} ${S13.giveUnconfirmedStep(adminName || S13.heldAdminUnknown)}`
     : !authTitle.trim() ? GIVE_TITLE_NEEDED
@@ -833,7 +847,7 @@ export function AgentReviewPage() {
             </dl>
             {limitAboveHardCap && (
               <p role="alert" className="msg-error" data-testid="limit-above-hard-cap" style={{ margin: '0.5rem 0 0' }}>
-                {S13.giveLimitAboveHardCap(limitAboveHardCap.label, limitAboveHardCap.value, limitAboveHardCap.cap)}
+                {S13.giveLimitAboveHardCap(limitAboveHardCap.label, limitAboveHardCap.value, limitAboveHardCap.cap, limitAboveHardCap.opts)}
               </p>
             )}
           </div>

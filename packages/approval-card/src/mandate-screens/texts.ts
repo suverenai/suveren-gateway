@@ -70,7 +70,14 @@ const S13_BASE = liveTexts({
   /** The header for a cap that counts over time (`several` false) or several caps, labelled (text round 2027-01-01, Fable check). */
   giveApproversOver: (caps: string, n: number, several: boolean): string => `When an action goes over ${several ? 'a cap' : 'the cap'} (${caps}), ${n} of these people must approve it first:`,
   /** A limit of the mandate above a team cap nobody can approve past: the server refuses the give; the button is off (2027-01-01). */
-  giveLimitAboveHardCap: (label: string, value: string, cap: string): string => `${label} is ${value}, above your team's cap of ${cap}. Nobody can approve more than that cap. Lower ${label} to ${cap} or less to give this mandate.`,
+  // A limit of the mandate above a team cap nobody can approve past (the Authority Server refuses the give). `allowed`: for a
+  // choice (enum) cap, the choices at or below it, in the profile's order; absent for a number. `hiddenStep`: the limit is not
+  // listed on this page (only test-data tools use it) and the wizard's step with this number lowers it to the cap itself.
+  giveLimitAboveHardCap: (label: string, value: string, cap: string, o: { allowed?: readonly string[]; hiddenStep?: number } = {}): string => {
+    if (o.hiddenStep !== undefined) return `${label} is ${value}. Your team allows at most ${cap}, and nobody can approve more. This limit is not on this page because only test-data tools use it. Open step ${o.hiddenStep}, which sets it to ${cap}. Then give this mandate.`;
+    if (o.allowed) return `${label} is ${value}. Your team allows at most ${cap}, and nobody can approve more. Set ${label} to ${o.allowed.join(' or ')} to give this mandate.`;
+    return `${label} is ${value}, above your team's cap of ${cap}. Nobody can approve more than that cap. Lower ${label} to ${cap} or less to give this mandate.`;
+  },
   /** No caps, and the person giving is the only approver: nothing needs approval and there is nobody else to list (2027-01-01). */
   giveApproversNoneOther: 'Your team set no caps, so no action needs anyone else\'s approval.', // (true under Review too: the giver still approves their own)
   giveApproversAll: (_n: number): string => "Your team set no caps, so no action needs these people's approval. They can read your intent:", // team without caps: approvers gate nothing (text round 2027-01-01)
@@ -131,7 +138,7 @@ const S13_BASE = liveTexts({
   heldAlarmColleague: (owner: string): string => `Your AI cannot use it. Only ${owner} can give it again. Tell them, and tell your admin.`, // (mockup v2: "Tell her" made neutral)
   heldRulesChanged: (area: string): string => `The rules for ${area} changed after you gave this. Give it again under the new rules so your AI can use it.`, // (mockup v2, case 4)
   heldRulesChangedColleague: (area: string, owner: string): string => `The rules for ${area} changed after ${owner} gave this. Your AI cannot use it.`,
-  heldTouchMissing: 'None of your devices signed this mandate. Give it again so your AI can use it.', // mockup v2, case 4 (text round 2027-01-01: true on every way of giving)
+  heldTouchMissing: 'None of your devices signed this mandate, so nothing can run under it. Give it again if you want your AI to use it.', // (no End here: ending needs a grant of this chain, mandate-grants revoke; review 2027-01-01) // mockup v2, case 4 (text round 2027-01-01: true on every way of giving)
   heldTouchMissingColleague: (owner: string): string => `None of ${owner}'s devices signed this mandate. Your AI cannot use it.`,
   heldOnlyOwner: (owner: string): string => `Only ${owner} can give it again.`, // (mockup v2 table: a colleague's mandate)
   heldGiveAgain: 'Give again', // (mockup v2; was "Give it again")

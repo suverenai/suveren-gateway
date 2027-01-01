@@ -337,7 +337,7 @@ const BLOCKED: Record<string, string> = liveTexts({
   owner_not_in_team: 'The person who made this request is not on your team\'s list. Do not approve it. Tell your team\'s administrator.',
   // No device of the owner signed the mandate: the card and its buttons are hidden (card-checks HIDE). The owner gives it again on
   // the computer (the gateway page's held card offers "Give again"); only the owner can (heldOnlyOwner). 2027-01-01.
-  mandate_not_granted: 'None of your devices signed this mandate, so nothing can be approved under it. Give it again on your computer.', // (no owner grant verifies)
+  mandate_not_granted: 'None of your devices signed this mandate, so nothing can be approved or run under it. Give it again on your computer if you want your AI to use it.', // (no owner grant verifies)
   colleague_mandate_not_granted: 'This mandate was not signed on any device of the person who made this request, so nothing can be approved under it. Only they can give it again. Ask them.', // (a colleague's request: the owner's grant does not verify; recheck R5 F5, text round addendum 2)
   action_type_missing: 'This request does not say what kind of action it is, so it cannot be checked here. Decide it on your computer.',
   action_type_unknown: 'This request names a kind of action that its rules do not know. Do not approve it. Tell support.',

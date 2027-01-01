@@ -44,10 +44,11 @@ import { setupMandateFacts, newestProfileOf, withSignWay } from './guidance-runt
 import { verifyTicket, TicketBindingMismatchError, mandateForTicket } from './ticket-verify';
 import { wireExecutionContext as hapWireExecutionContext, checkExecutionValues, missingSumFields } from '@hap/core';
 import { notifyControlPlane } from './cp-notify';
-import { resolveWhoLabel } from './who-label';
+import { resolveWhoLabel, UNKNOWN_DECIDER } from './who-label';
 import { getIdentityDirectory } from './report/identity';
 import { encodeOutgoingArgs } from './arg-encoding';
 import { checkAddressArgs, addressRefusalText } from './address-safety';
+import { safeName, whoPhrase } from './safe-name';
 import { completeMappingArgs, injectComputedArgs, mappingRefusalText, MappingRefusal } from './time-mapping';
 import { normalizeIncomingArgs } from './arg-normalization';
 import { selectAuthorization } from './scope-specificity';
@@ -107,19 +108,20 @@ function sourceTitleOf(connector: string, kind: string): string {
 }
 
 /**
- * PE1 G4: some recipients the submission wanted to reach had no registered
- * end-to-end key, so the proposal's content was sealed for everyone ELSE
- * only (the submission itself is never blocked on this). Tells the AI who —
- * resolved to a display name where this gateway can verify one locally
- * (resolveWhoLabel), falling back to the raw user id otherwise, same as
- * every other "who" shown to the AI in this file.
+ * PE1 G4: some recipients the submission wanted to reach had no registered end-to-end key, so the proposal's content was sealed
+ * for everyone ELSE only (the submission itself is never blocked on this). Tells the AI who: a display name where this gateway
+ * knows one from its own records, made safe (safe-name.ts: the names come from disclosures the Authority Server relays), else
+ * the person is counted. Never an id.
  */
 async function unreadableForNote(unreadableFor: string[], state: SharedState): Promise<string> {
   if (unreadableFor.length === 0) return '';
   const labels = await Promise.all(
-    unreadableFor.map((id) => resolveWhoLabel(state.receiptArchive, id, id)),
+    [...new Set(unreadableFor)].map(async (id) => {
+      const l = await resolveWhoLabel(state.receiptArchive, id, id);
+      return l === UNKNOWN_DECIDER || l === id ? undefined : l;
+    }),
   );
-  return `\nNote: ${labels.join(', ')} cannot read this proposal's content yet — no device of theirs has registered an end-to-end key.`;
+  return `\nNote: ${whoPhrase(labels)} cannot read this proposal's content yet — no device of theirs has registered an end-to-end key.`;
 }
 
 /**
@@ -130,17 +132,23 @@ export const TICKET_COUNTED_NOT_RUN = 'The ticket was issued and stays counted a
 
 /**
  * The reader codes that are ALARMS (control-plane lib/device-readers.ts `ALARM_CODES`; a test keeps the two equal): the Authority
- * Server served something about the person's devices this gateway does not accept. The others are outages (the person or the
- * server could not be reached) or no device yet.
+ * Server served something about the person's devices this gateway does not accept.
  */
 export const READER_ALARM_CODES: ReadonlySet<string> = new Set(['chain_invalid', 'chain_fork', 'chain_rollback', 'head_mismatch', 'chain_missing', 'not_a_team_member']);
-const READER_NO_DEVICE_CODES: ReadonlySet<string> = new Set(['no_active_device', 'device_key_invalid', 'no_reading_key']);
+/** Known outages: the Authority Server or the gateway's own session could not be used right now. */
+const READER_OUTAGE_CODES: ReadonlySet<string> = new Set(['as_unreachable', 'not_signed_in']);
+/** The person's chain is valid and names no active device. */
+const READER_NO_DEVICE_CODES: ReadonlySet<string> = new Set(['no_active_device']);
+// Everything else is NEUTRAL: the answer about the person could not be used, and the gateway cannot tell why. That includes
+// as_answer_invalid, device_key_invalid (a device key in the chain that does not decode) and no_reading_key (content-crypto.ts:
+// no legacy key, one that does not decode, or an answer that names another DID), and any code this gateway does not know.
 
 /**
- * Device keys, step 8: readers that got no wrap. The AI is told, as facts, who is affected by a security warning and who only
- * could not be reached or has no device yet (independent review 2027-01-01): the person's card names who cannot read the
- * proposal but not why (it gets the readers' DIDs, not the codes). `names`: DID → display name where this gateway knows one
- * from its own verified data; otherwise the person is counted, never named by a DID.
+ * Device keys, step 8: readers that got no wrap. The AI is told, as facts, who is affected by a security warning, who could
+ * not be reached right now, whose answer could not be used, and who has no device yet (independent reviews 2027-01-01): the
+ * person's card names who cannot read the proposal but not why (it gets the readers' DIDs, not the codes). The gateway never
+ * says there is no security problem: it does not know that. `names`: DID → display name from this gateway's own records, made
+ * safe (safe-name.ts); otherwise the person is counted, never named by a DID.
  */
 export function unreadableReadersNote(readers: Array<{ did: string; code: string }> | undefined, names: ReadonlyMap<string, string> = new Map()): string {
   if (!readers || readers.length === 0) return '';
@@ -148,19 +156,17 @@ export function unreadableReadersNote(readers: Array<{ did: string; code: string
     const rs = readers.filter((r) => pick(r.code));
     if (rs.length === 0) return null;
     const dids = [...new Set(rs.map((r) => r.did))];
-    const named = dids.map((d) => names.get(d)).filter((n): n is string => !!n);
-    const unnamed = dids.length - named.length;
-    const parts = [...named, ...(unnamed > 0 ? [unnamed === 1 ? (named.length ? '1 other person' : '1 person') : `${unnamed} ${named.length ? 'other people' : 'people'}`] : [])];
-    const who = parts.length <= 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
-    return { who, codes: [...new Set(rs.map((r) => r.code))].join(', ') };
+    return { who: whoPhrase(dids.map((d) => names.get(d))), codes: [...new Set(rs.map((r) => r.code))].join(', ') };
   };
   const alarm = group((c) => READER_ALARM_CODES.has(c));
+  const outage = group((c) => READER_OUTAGE_CODES.has(c));
   const noDevice = group((c) => READER_NO_DEVICE_CODES.has(c));
-  const outage = group((c) => !READER_ALARM_CODES.has(c) && !READER_NO_DEVICE_CODES.has(c));
+  const neutral = group((c) => !READER_ALARM_CODES.has(c) && !READER_OUTAGE_CODES.has(c) && !READER_NO_DEVICE_CODES.has(c));
   const n = new Set(readers.map((r) => r.did)).size;
   return `\nNote: ${n === 1 ? '1 person who should see this proposal cannot' : `${n} people who should see this proposal cannot`} read its content.` +
     (alarm ? ` Security warning for ${alarm.who}: this gateway did not accept what the Authority Server sent about their devices, so the proposal was not shared with them (${alarm.codes}).` : '') +
-    (outage ? ` Could not be reached right now, no security problem: ${outage.who} (${outage.codes}).` : '') +
+    (outage ? ` Could not be reached right now: ${outage.who} (${outage.codes}).` : '') +
+    (neutral ? ` No usable answer about ${neutral.who} (${neutral.codes}). The cause is unknown.` : '') +
     (noDevice ? ` Has no device yet that can open it: ${noDevice.who} (${noDevice.codes}).` : '') +
     ' Tell the person who is affected and why. The approval page names who cannot read it, not why.';
 }
@@ -171,7 +177,7 @@ async function readerNames(state: SharedState, readers: Array<{ did: string }> |
   if (!readers || readers.length === 0 || !state.receiptArchive) return out;
   try {
     const dir = await getIdentityDirectory(state.receiptArchive);
-    for (const r of readers) { const name = dir.names.get(r.did); if (name) out.set(r.did, name); }
+    for (const r of readers) { const name = safeName(dir.names.get(r.did)); if (name) out.set(r.did, name); }
   } catch { /* no names: counted, not named */ }
   return out;
 }

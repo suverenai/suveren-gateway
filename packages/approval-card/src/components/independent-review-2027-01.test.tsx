@@ -63,3 +63,34 @@ describe('one word for one thing', () => {
     expect(COMMITMENT_REVIEW_ABOVE_LIMIT.text).toContain('cap');
   });
 });
+
+describe('a limit above a hard cap: one true sentence per kind of limit', () => {
+  it('a number', async () => {
+    const { S13 } = await import('../mandate-screens/texts');
+    expect(S13.giveLimitAboveHardCap('Amount', '101 EUR', '100 EUR')).toBe('Amount is 101 EUR, above your team\'s cap of 100 EUR. Nobody can approve more than that cap. Lower Amount to 100 EUR or less to give this mandate.');
+  });
+  it('a choice: the allowed choices, never "or less"', async () => {
+    const { S13 } = await import('../mandate-screens/texts');
+    expect(S13.giveLimitAboveHardCap('Read access', 'Unlimited', 'None', { allowed: ['None'] })).toBe('Read access is Unlimited. Your team allows at most None, and nobody can approve more. Set Read access to None to give this mandate.');
+    expect(S13.giveLimitAboveHardCap('Read access', 'Unlimited', 'Recent', { allowed: ['Recent', 'None'] })).toContain('Set Read access to Recent or None to give this mandate.');
+  });
+  it('a limit not listed on the page: says why it is not listed and the step that fixes it', async () => {
+    const { S13 } = await import('../mandate-screens/texts');
+    expect(S13.giveLimitAboveHardCap('Test loads per day', '9', '2', { hiddenStep: 1 })).toBe('Test loads per day is 9. Your team allows at most 2, and nobody can approve more. This limit is not on this page because only test-data tools use it. Open step 1, which sets it to 2. Then give this mandate.');
+  });
+});
+
+describe('no device signed the mandate: true about what runs, no End (ending needs a grant of this chain)', () => {
+  it('computer: Give again only; phone: the words only', async () => {
+    const { HeldBackCard, S13 } = await import('../mandate-screens');
+    const m = { mandateId: 'm1', profileName: 'Records', title: 'Notes', ownerName: null, ownerIsYou: true, reason: 'touch_missing' as const, adminName: null };
+    const pc = renderToStaticMarkup(<HeldBackCard mandate={m} onGiveAgain={() => {}} onEnd={() => {}} />);
+    expect(pc).toContain('None of your devices signed this mandate, so nothing can run under it. Give it again if you want your AI to use it.');
+    expect(pc).toContain('data-testid="held-give-again"');
+    expect(pc).not.toContain('data-testid="held-end"');
+    expect(pc).not.toMatch(/end it/i);
+    const phone = renderToStaticMarkup(<HeldBackCard mandate={m} host="phone" />);
+    expect(phone).toContain(S13.heldTouchMissing);
+    expect(phone).not.toMatch(/end it/i);
+  });
+});
