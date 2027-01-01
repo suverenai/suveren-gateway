@@ -588,7 +588,7 @@
          starts the gateway. A FIRST install still fails (RegisterGatewayTask, StartGatewayAfterInstall). -->
     <Property Id="SUVEREN_UPDATE_SETUP" Value="$k='HKCU:\Software\Suveren\Installer'; if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null };
       $o=(&amp; $env:SystemRoot\System32\cmd.exe /d /c '.\suveren-gateway.cmd service install 2&gt;&amp;1' | Out-String).Trim(); $c=$LASTEXITCODE;
-      if ($c -eq 0) { $s=(&amp; $env:SystemRoot\System32\whoami.exe /user /fo csv /nh) -replace '^.*\x22(S-1-\d+(-\d+)+)\x22.*$','$1'; $o=(&amp; $env:SystemRoot\System32\cmd.exe /d /c ('schtasks.exe /Run /TN Suveren-'+$s+' 2&gt;&amp;1') | Out-String).Trim(); $c=$LASTEXITCODE };
+      if ($c -eq 0) { $n='Suveren-'+((&amp; $env:SystemRoot\System32\whoami.exe /user /fo csv /nh) -replace '^.*\x22(S-1-\d+(-\d+)+)\x22.*$','$1'); $o=(&amp; $env:SystemRoot\System32\cmd.exe /d /c ('schtasks.exe /Run /TN '+$n+' 2&gt;&amp;1') | Out-String).Trim(); $c=$LASTEXITCODE };
       if ($c -eq 0) { Remove-ItemProperty $k UpdateProblem -ErrorAction SilentlyContinue; exit 0 };
       $t='Suveren was updated, but it was not started. Open Suveren from the Start menu. Reason: '+$o.Substring(0,[Math]::Min(500,$o.Length)); Set-ItemProperty $k UpdateProblem $t; try { [Diagnostics.EventLog]::WriteEntry('Application',$t,'Warning',1) } catch { }; exit $c" />
     <CustomAction Id="SetUpAfterUpdate" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="yes" Return="ignore"
