@@ -459,6 +459,24 @@ jobs:
             Write-Host $out
             if ($rc -eq 0 -or $out -match 'restarted via' -or $out -notmatch 'did not start it again') { throw "${case}: restart exit $rc" }
           }
+          # The task runs, but no gateway yet (the installer's launcher unpacks first): that run is left alone.
+          $late = Join-Path $env:RUNNER_TEMP 'late-to-start.cmd'
+          Set-Content $late "@ping -n 16 127.0.0.1 >nul`r`n@$server"
+          Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*server.js*--autostart*' } |
+            ForEach-Object { taskkill.exe /PID $_.ProcessId /T /F | Out-Null }
+          schtasks /End /TN $tn | Out-Null
+          Wait-Down $env:CP_PORT 30
+          Start-Sleep -Seconds 3
+          Set-ScheduledTask -TaskName $tn -Action (New-ScheduledTaskAction -Execute $a.Execute -Argument "--headless cmd.exe /d /c `"$late`"") | Out-Null
+          schtasks /Run /TN $tn
+          function Wrapper { @(Get-CimInstance Win32_Process -Filter "Name='conhost.exe'" | Where-Object { $_.CommandLine -like '*late-to-start*' }).ProcessId }
+          $w = Wrapper
+          suveren-gateway restart
+          if ($LASTEXITCODE -ne 0) { throw "restart while the gateway is starting exited $LASTEXITCODE" }
+          Wait-Health $env:CP_PORT 10 | Out-Null
+          Write-Host "task run before: $w  after: $(Wrapper)"
+          if (-not $w -or "$(Wrapper)" -ne "$w") { throw "restart ended a run that was still starting" }
+
           # Windows accepts the start, but the task ends at once.
           Set-ScheduledTask -TaskName $tn -Action (New-ScheduledTaskAction -Execute $a.Execute -Argument '--headless cmd.exe /d /c exit 0') | Out-Null
           Restart-Must-Fail 'a task that ends at once'

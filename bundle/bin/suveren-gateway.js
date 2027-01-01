@@ -1392,7 +1392,8 @@ async function serviceRestart() {
     // 3400/3430, which makes the relaunched instance die on EADDRINUSE and
     // "restart" quietly become "stop". taskkill /T takes the whole tree.
     const like = SERVER_ENTRY.replace(/'/g, "''").replace(/([\[\]*?])/g, '`$1');
-    const stillStarting = windowsAutostartPids().length === 0;
+    // Both: an empty list alone could also be a failed query, with the old gateway still serving.
+    const stillStarting = windowsAutostartPids().length === 0 && !await isPortListening(SUVEREN_PORT);
     if (!stillStarting) runQuiet('powershell', ['-NoProfile', '-NonInteractive', '-Command',
       `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | ` +
       `Where-Object { $_.CommandLine -like '*${like}*' } | ` +
