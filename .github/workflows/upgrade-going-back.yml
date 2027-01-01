@@ -69,8 +69,10 @@ permissions:
   contents: read
 
 env:
-  # TEMPORARY until suveren-e2e's going-back Windows support merges: then 'main'.
-  E2E_REF: ${{ github.event.inputs.e2e_ref || 'test/going-back-all-systems' }}
+  # A fixed suveren-e2e commit, not a branch: this job is behind a required check, so whoever can push a branch there must
+  # not decide whether it passes. 288f73e6 = the tip of test/going-back-all-systems (merged as suveren-e2e #183), the
+  # test this job ran until now. Move it by pull request here.
+  E2E_REF: ${{ github.event.inputs.e2e_ref || '288f73e6961d01b76c0f64bd45c42d9b74bc7a60' }}
   AS_REF: ${{ github.event.inputs.as_ref || 'main' }}
 
 jobs:
@@ -98,21 +100,38 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           if [ "$EVENT" != "pull_request" ]; then
             { echo "jobs=true"; echo "macos=true"; } >> "$GITHUB_OUTPUT"; echo "not a pull request: everything runs"; exit 0
           fi
-          # --no-renames lists a renamed file under its old and its new name, so both are matched.
-          changed=$(git diff --no-renames --name-only "$BASE...$HEAD")
-          echo "$changed"
-          if echo "$changed" | grep -qE '^(apps/|packages/|bundle/|content/|\.github/workflows/upgrade-going-back\.yml$|package\.json$|pnpm-lock\.yaml$)'; then
+          # Only a pull request into the default branch may skip. Any other base (for example a branch that already
+          # holds the change) would give an empty file list, so everything runs.
+          if [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; then
+            { echo "jobs=true"; echo "macos=true"; } >> "$GITHUB_OUTPUT"; echo "base is not the default branch: everything runs"; exit 0
+          fi
+          # A head that a merge-queue branch contains (for example a queued commit opened as a pull request): everything runs.
+          if [ -n "$(git for-each-ref --contains "$HEAD" 'refs/remotes/origin/gh-readonly-queue/')" ]; then
+            { echo "jobs=true"; echo "macos=true"; } >> "$GITHUB_OUTPUT"; echo "head is in a merge-queue branch: everything runs"; exit 0
+          fi
+          # -z: names exactly as stored (no quoting of unusual characters); --no-renames lists a renamed file under its
+          # old and its new name, so both are matched.
+          changed=$(git diff -z --no-renames --name-only "$BASE...$HEAD" | tr '\0' '\n')
+          # Printed with workflow commands switched off, so a file name cannot act as one.
+          stop=$(openssl rand -hex 16)
+          echo "::stop-commands::$stop"
+          printf '%s\n' "$changed"
+          echo "::$stop::"
+          # grep reads a here-string, not a pipe: with pipefail, an early match would kill `echo` and read as "no match".
+          if grep -qE '^(apps/|packages/|bundle/|content/|\.github/workflows/upgrade-going-back\.yml$|package\.json$|pnpm-lock\.yaml$)' <<<"$changed"; then
             echo "jobs=true" >> "$GITHUB_OUTPUT"
           else
             { echo "jobs=false"; echo "macos=false"; } >> "$GITHUB_OUTPUT"
             echo "nothing these jobs test changed: they are skipped, and the result check passes"; exit 0
           fi
-          if echo "$changed" | grep -qE '^(apps/|packages/|bundle/|\.github/workflows/upgrade-going-back\.yml$|package\.json$|pnpm-lock\.yaml$)'; then
+          if grep -qE '^(apps/|packages/|bundle/|\.github/workflows/upgrade-going-back\.yml$|package\.json$|pnpm-lock\.yaml$)' <<<"$changed"; then
             echo "macos=true" >> "$GITHUB_OUTPUT"; echo "product code, packaging or workflow changed: macOS runs"
           else
             echo "macos=false" >> "$GITHUB_OUTPUT"; echo "only content/ changed: macOS is skipped on this pull request"

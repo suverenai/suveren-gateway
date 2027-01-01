@@ -6,10 +6,13 @@
 //   - its `needs` is not exactly every other job of the workflow (except the ones listed in NOT_GATED);
 //   - its pull_request trigger has a `paths` / `paths-ignore` filter (the workflow must always start, or its required
 //     check never reports), or it has no merge_group trigger;
-//   - any other job in any workflow uses a name starting with `ci-result:`.
+//   - any other job in any workflow uses a name starting with `ci-result:`;
+//   - a job in a gated workflow has a job-level `continue-on-error` (it turns a failed job into `success` for `needs`);
+//   - the result jobs differ from each other in anything but their name, `needs` and DECIDE.
+// It catches accidents only: a pull request runs its own copy of this file.
 // Plain text parsing of our own workflow layout (two-space indent); no YAML library in this repo.
 import { readFileSync, readdirSync } from 'node:fs';
-import { join, basename } from 'node:path';
+import { join } from 'node:path';
 
 const DIR = join(import.meta.dirname, '..', '.github', 'workflows');
 const GATED = ['test', 'audit', 'macos-helper', 'bundle-smoke', 'autostart', 'upgrade-going-back', 'publish-windows'];
@@ -17,6 +20,7 @@ const GATED = ['test', 'audit', 'macos-helper', 'bundle-smoke', 'autostart', 'up
 const NOT_GATED = { 'publish-windows': { release: 'runs on v* tags only and publishes; never on a pull request' } };
 
 const errors = [];
+let template = null;
 const fail = (f, msg) => errors.push(`${f}: ${msg}`);
 
 function section(lines, header) {
@@ -35,15 +39,15 @@ function jobs(lines) {
   const map = new Map();
   let cur = null;
   for (const l of body) {
-    const m = /^  ([A-Za-z0-9_-]+):\s*$/.exec(l);
+    const m = /^  ([A-Za-z0-9_-]+):\s*(#.*)?$/.exec(l);
     if (m) { cur = m[1]; map.set(cur, []); continue; }
     if (cur) map.get(cur).push(l);
   }
   return map;
 }
 
-for (const file of readdirSync(DIR).filter((f) => f.endsWith('.yml')).sort()) {
-  const stem = basename(file, '.yml');
+for (const file of readdirSync(DIR).filter((f) => /\.ya?ml$/.test(f)).sort()) {
+  const stem = file.replace(/\.ya?ml$/, '');
   const lines = readFileSync(join(DIR, file), 'utf8').split('\n');
   const all = jobs(lines);
   for (const [id, body] of all) {
@@ -53,6 +57,9 @@ for (const file of readdirSync(DIR).filter((f) => f.endsWith('.yml')).sort()) {
     }
   }
   if (!GATED.includes(stem)) continue;
+  for (const [id, body] of all) {
+    if (body.some((l) => /^    continue-on-error:/.test(l))) fail(file, `job "${id}" has a job-level continue-on-error`);
+  }
 
   const on = section(lines, 'on');
   if (!on.some((l) => /^  merge_group:/.test(l))) fail(file, 'no merge_group trigger');
@@ -68,7 +75,10 @@ for (const file of readdirSync(DIR).filter((f) => f.endsWith('.yml')).sort()) {
   if (!result) { fail(file, 'no `result` job'); continue; }
   const name = result.find((l) => /^    name:/.test(l)) ?? '';
   if (name.trim() !== `name: 'ci-result: ${stem}'`) fail(file, `result job name is "${name.trim()}", want 'ci-result: ${stem}'`);
-  if (!result.some((l) => l.trim() === 'if: always()')) fail(file, 'result job is not `if: always()`');
+  if (!result.some((l) => /^    if: always\(\)\s*$/.test(l))) fail(file, 'result job is not `if: always()`');
+  const shape = result.filter((l) => !/^    (name|needs):|^          DECIDE:/.test(l)).join('\n').trimEnd();
+  if (template === null) template = shape;
+  else if (shape !== template) fail(file, 'result job differs from the first one (beyond name, needs, DECIDE)');
   const needsLine = result.find((l) => /^    needs:/.test(l)) ?? '';
   const m = /^    needs: \[(.*)\]\s*$/.exec(needsLine);
   if (!m) { fail(file, 'result job needs must be one line: needs: [a, b]'); continue; }

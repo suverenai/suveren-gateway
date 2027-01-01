@@ -60,15 +60,31 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           PATHS: '^(bundle/|apps/|packages/|content/|Dockerfile$|\.github/workflows/bundle-smoke\.yml$)'
         run: |
           set -euo pipefail
           if [ "$EVENT" != "pull_request" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"; echo "$EVENT: everything runs"; exit 0
           fi
-          # --no-renames lists a renamed file under its old and its new name, so both are matched.
-          changed=$(git diff --no-renames --name-only "$BASE...$HEAD")
+          # Only a pull request into the default branch may skip. Any other base (for example a branch that already
+          # holds the change) would give an empty file list, so everything runs.
+          if [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "base is not the default branch: everything runs"; exit 0
+          fi
+          # A head that a merge-queue branch contains (for example a queued commit opened as a pull request): everything runs.
+          if [ -n "$(git for-each-ref --contains "$HEAD" 'refs/remotes/origin/gh-readonly-queue/')" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "head is in a merge-queue branch: everything runs"; exit 0
+          fi
+          # -z: names exactly as stored (no quoting of unusual characters); --no-renames lists a renamed file under its
+          # old and its new name, so both are matched.
+          changed=$(git diff -z --no-renames --name-only "$BASE...$HEAD" | tr '\0' '\n')
+          # Printed with workflow commands switched off, so a file name cannot act as one.
+          stop=$(openssl rand -hex 16)
+          echo "::stop-commands::$stop"
           printf '%s\n' "$changed"
+          echo "::$stop::"
           if grep -qE "$PATHS" <<<"$changed"; then
             echo "run=true" >> "$GITHUB_OUTPUT"; echo "a file in these paths changed: the jobs run"
           else
