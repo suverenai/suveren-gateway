@@ -922,7 +922,7 @@ function Devices({ rt, persistent, updated, onAdd, onEnded, onRemovedSelf, start
   const [busy, setBusy] = useState(false);
   const remover = useMemo(() => new RemoveDriver({ keys: rt.keys, check: rt.check, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now }), [rt]);
   const removing = useDriver(remover);
-  const rotator = useMemo(() => new RotateDriver({ keys: rt.keys, check: rt.check, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now }), [rt]);
+  const rotator = useMemo(() => new RotateDriver({ keys: rt.keys, check: rt.check, api: rt.api, accounts: rt.accounts, session: rt.session, asUrl: rt.asUrl, now: rt.now }), [rt]);
   const rotating = useDriver(rotator);
   const [offer, setOffer] = useState<string | null>(null);
   const [push, setPush] = useState<{ state: PushState; busy: boolean; error?: string } | null>(null);

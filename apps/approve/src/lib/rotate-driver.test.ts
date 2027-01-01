@@ -1,12 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { b64uEncode, entryHash, rootKeyFromRecoveryCode, verifyChain } from '@hap/core/device-keys';
 import { JoinDriver } from './join-driver';
-import { RotateDriver, codeMadeOn, confirmCodeOf, maskEmail, rotateOffered } from './rotate-driver';
+import { adminCodePage, RotateDriver, codeMadeOn, confirmCodeOf, maskEmail, rotateOffered } from './rotate-driver';
 import { errorText } from '../texts';
 import { FakeAs, FakePasskeys, PeerAdmitter, PeerComputer, seedAccount, testRuntime, type TestRuntime } from './test-kit';
 
 const pk = (rt: TestRuntime) => rt.check as FakePasskeys;
-const driverOf = (rt: TestRuntime) => new RotateDriver({ keys: rt.keys, check: rt.check, api: rt.api, accounts: rt.accounts, session: rt.session, now: rt.now });
+const driverOf = (rt: TestRuntime) => new RotateDriver({ keys: rt.keys, check: rt.check, api: rt.api, accounts: rt.accounts, session: rt.session, asUrl: 'https://as.example.test', now: rt.now });
 
 /** An identity made on a computer (its master code shown there), and this phone joined to it, with an open session. */
 async function joined() {
@@ -181,6 +181,23 @@ describe('replace the master code on the phone (DEC-85, mockup D1–D5)', () => 
     const priv = d as unknown as { oldCode: string | null; newCode: string | null };
     expect(priv.oldCode).toBeNull();
     expect(priv.newCode).toBeNull();
+  });
+
+  it('a server without email: the page of this phone\'s own hand-off, on this app\'s server, never an address from the answer', async () => {
+    const { as, rt, recoveryCode } = await joined();
+    as.byAdminCode = true;
+    const d = driverOf(rt);
+    d.start();
+    await d.submitOld(recoveryCode);
+    const st = d.get();
+    if (st.step !== 'new') throw new Error(st.step);
+    await d.confirmNew(st.code);
+    expect(d.get()).toMatchObject({ step: 'waiting', askAdminPage: `https://as.example.test/recover/app?handoff=${'h'.repeat(32)}` });
+    await as.confirmStaged();
+    await d.poll();
+    expect(d.get().step).toBe('done');
+    expect(adminCodePage('https://as.example.test', { handoff_id: 'h'.repeat(32) })).toBeUndefined();
+    expect(adminCodePage('https://as.example.test', { confirm: 'admin_code', handoff_id: '//evil.example/x?'.padEnd(20, 'x') })).toBeUndefined();
   });
 
   it('the hand-off runs out without the email: said, nothing changed', async () => {

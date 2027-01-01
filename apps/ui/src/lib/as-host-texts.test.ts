@@ -77,7 +77,8 @@ describe('the server named in the gateway page texts', () => {
     expect(T.signinRefused).toBe('suveren.ai did not let this computer in. Try again; if it repeats, tell support.');
     expect(T.chainMismatch).toBe('Your list of devices of this account does not match what this computer remembers. The gateway is locked until this is checked. Contact support.');
     expect(textForCode('device_key_in_chain')).toBe('This computer was part of that account before. Nothing changed. Use another computer or tell support.');
-    expect(asWritten.join(' ')).not.toContain('administrator');
+    // One text names the administrator: shown only where the server itself answers that it sends no email (a company's own server).
+    expect(asWritten.filter(t => t !== DT.recoverAskAdmin).join(' ')).not.toContain('administrator');
   });
 
   it('on a company\'s own server no text sends the person to support: they contact their administrator', () => {

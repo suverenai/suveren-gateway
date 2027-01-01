@@ -513,6 +513,14 @@ describe('the phone screens (both widths use the same markup and the same tokens
       expect(t).toContain(P.rotateWaiting);
     });
 
+    it('waiting on a server without email: ask the administrator, a button to the page for the code, no word of an email', () => {
+      const m = rot({ step: 'waiting', confirmCode: '123456', email: 'a•••@example.com', expiresAt: NOW + 600, askAdminPage: 'https://as.example.test/recover/app?handoff=x' });
+      expect(m).toContain('href="https://as.example.test/recover/app?handoff=x"');
+      expect(text(m)).toContain(P.rotateAskAdmin);
+      expect(text(m)).toContain('123456');
+      expect(text(m)).not.toMatch(/email|link/i);
+    });
+
     it('done: the old code no longer works; throw the paper away', () => {
       const t = text(rot({ step: 'done' }));
       expect(t).toContain(P.rotateDone);

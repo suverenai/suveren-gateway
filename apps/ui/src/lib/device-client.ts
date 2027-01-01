@@ -73,7 +73,7 @@ export interface PlatformCapabilities {
 }
 
 export interface PendingIdentityReset { id: string; effectiveAt: number; raisedAt?: number }
-export interface RecoveryStatus { recoveryPending: boolean; kind?: 'reset' | 'rotate' | 'set'; recoveryId?: string; handoff?: 'waiting' | 'authorised' | 'failed' | 'expired'; confirmCode?: string }
+export interface RecoveryStatus { recoveryPending: boolean; kind?: 'reset' | 'rotate' | 'set'; recoveryId?: string; handoff?: 'waiting' | 'authorised' | 'failed' | 'expired'; confirmCode?: string; /** The server sends no email: its administrator's one-time code confirms. */ byAdminCode?: boolean }
 export interface DeviceStatus {
   setUp: boolean;
   setupPending: boolean;
@@ -95,6 +95,8 @@ export interface HandoffStarted {
   recoveryId: string; pageUrl: string; confirmCode: string; expiresAt: number; rootDid?: string;
   removes?: Array<{ label: string; kind: string }>; pendingIdentityReset?: { id: string; effectiveAt: number };
   adopted?: true;
+  /** The server sends no email: its administrator's one-time code confirms. */
+  byAdminCode?: boolean;
 }
 export interface HandoffStatus { state: 'waiting' | 'authorised' | 'failed' | 'expired'; code?: string; asCode?: string }
 export interface RecoverFinished { rootDid: string; deviceKeyId: string; signedIn: boolean; signinCode?: string }

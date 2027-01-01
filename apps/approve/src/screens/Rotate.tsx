@@ -87,10 +87,11 @@ function Step({ state: st, onOld, onNew, onCancel, onCancelTouch, onRetryTouch, 
     case 'waiting':
       return (
         <Screen title={P.rotateTitle}>
-          <p>{P.rotateEmail(st.email)}</p>
-          <p>{P.rotateCompare}</p>
+          <p>{st.askAdminPage ? P.rotateAskAdmin : P.rotateEmail(st.email)}</p>
+          {st.askAdminPage && <a className="btn btn-primary btn-full btn-lg" href={st.askAdminPage} target="_blank" rel="noopener noreferrer" data-testid="rotate-admin-code-page">{P.rotateAskAdminOpen}</a>}
+          <p>{st.askAdminPage ? P.rotateAskAdminCompare : P.rotateCompare}</p>
           <CodeBlock code={st.confirmCode} testid="rotate-confirm-code" grouped={false} />
-          <Notice kind="info">{P.rotateWaiting}</Notice>
+          <Notice kind="info">{st.askAdminPage ? P.rotateAskAdminWaiting : P.rotateWaiting}</Notice>
           <button type="button" className="btn btn-ghost btn-full" onClick={onCancel}>{P.cancel}</button>
         </Screen>
       );

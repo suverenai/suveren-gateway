@@ -253,6 +253,11 @@ export const P = liveTexts({
   rotateNewAgain: 'New master code, typed again',
   rotateButton: 'Replace code with your screen lock', // (DEC-85 "... with your touch"; 2027-01-01 "screen lock": true on Face ID, fingerprint and PIN phones)
   rotateEmail: (to: string | null): string => (to ? `We sent an email to ${to}. Open the link in it on this phone.` : 'We sent an email to the address of your account. Open the link in it on this phone.'),
+  // The same step on a company's server that sends no email: its administrator's one-time code confirms.
+  rotateAskAdmin: 'Ask the administrator of your server for a one-time code, in person or by phone. You have 10 minutes. Then open the page below and type the code there.',
+  rotateAskAdminOpen: 'Open the page for the code',
+  rotateAskAdminCompare: 'Check that the page shows this number before you confirm:',
+  rotateAskAdminWaiting: 'Waiting for you to confirm on that page...',
   rotateCompare: 'Check that the page from the email shows this number:',
   rotateWaiting: 'Waiting for the email link...',
   rotateDone: 'Done. Your new master code works. The old one does not.',
@@ -444,8 +449,8 @@ const ERRORS: Record<string, string> = liveTexts({
   recovery_code_invalid: 'This is not a master code. Check each character and try again.',
   recovery_code_wrong: 'This is not the master code of your account. Nothing changed.',
   new_code_mismatch: 'What you typed is not the new code. Look at it again.',
-  handoff_expired: 'The email link ran out. Nothing changed. Start again.',
-  handoff_used: 'This email link was already used. Nothing changed. Start again.',
+  handoff_expired: 'The time to confirm ran out. Nothing changed. Start again.',
+  handoff_used: 'This was already used. Nothing changed. Start again.',
   mail_failed: 'The email could not be sent. Nothing changed. Try again.',
   no_chain: 'suveren.ai did not accept the old code. Nothing changed. Check the code and try again.', // (NO_CHAIN: the same answer for every failure before the root signature)
   bad_op: 'suveren.ai did not accept this change. Nothing changed. Try again; if it repeats, tell support.',

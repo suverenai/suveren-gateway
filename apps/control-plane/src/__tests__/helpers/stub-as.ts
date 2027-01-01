@@ -211,6 +211,8 @@ export class StubAs {
   suspended = false;
   /** Root keys another account holds: a rotate-root to one is refused 409 ROOT_KEY_TAKEN. */
   readonly takenRootKeys = new Set<string>();
+  /** A server without email: the stage answers `confirm: "admin_code"` (the real one then takes its administrator's code). */
+  byAdminCode = false;
   /** The email cannot be sent (stage answers 502 MAIL_FAILED). */
   mailFails = false;
 
@@ -513,7 +515,7 @@ export class StubAs {
     const token = b64(randomBytes(24));
     this.linkTokens.set(token, { handoff: id, used: false });
     this.emails.push({ to: this.accounts.get(this.chainUser)!.email, handoff: id, link: `${this.url}/recover/link?token=${token}` });
-    json(201, { handoff_id: id, expires_at: expiresAt });
+    json(201, { handoff_id: id, expires_at: expiresAt, ...(this.byAdminCode ? { confirm: 'admin_code' } : {}) });
   }
 
   private redeem(body: Record<string, unknown>, json: Json, refuse: Refuse): void {

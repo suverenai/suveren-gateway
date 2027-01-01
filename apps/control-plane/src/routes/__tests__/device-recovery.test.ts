@@ -639,6 +639,22 @@ describe('the browser hand-off', () => {
     expect((await other.post('/auth/device/recover/finish', { recoveryId: s2.body.recoveryId })).status).toBe(200);
   });
 
+  it('a server without email: the page is told that its administrator\'s code confirms, at the start and after a reload; any other word is the mailed link', async () => {
+    const as = await newAs();
+    const old = await boot(as);
+    const acct = await setUp(as, old);
+    as.byAdminCode = true;
+    const fresh = await boot(as);
+    const r = await fresh.post('/auth/device/recover/start', { code: acct.code });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ byAdminCode: true, checkEmail: false });
+    expect((await fresh.get('/auth/device/status')).body.recovery).toMatchObject({ handoff: 'waiting', byAdminCode: true });
+    const soon = Math.floor(Date.now() / 1000) + 600;
+    for (const confirm of [undefined, 'email', true, { admin_code: 1 }]) {
+      expect(readStageResponse({ handoff_id: 'h'.repeat(32), expires_at: soon, confirm }, soon - 600)).toEqual({ handoff_id: 'h'.repeat(32), expires_at: soon });
+    }
+  });
+
   it('an unsendable email is its own refusal and nothing is kept', async () => {
     const as = await newAs();
     const old = await boot(as);

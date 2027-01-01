@@ -139,8 +139,13 @@ export interface RecoveryLookupResponse {
  */
 export interface StageRequest { entry: unknown; code_challenge: string; port: number; state_hash: string }
 
-/** `201`, after the email was sent. `expires_at`: epoch seconds, at most {@link HANDOFF_TTL_SECONDS} ahead. */
-export interface StageResponse { handoff_id: string; expires_at: number }
+/**
+ * `201`, after the email was sent. `expires_at`: epoch seconds, at most {@link HANDOFF_TTL_SECONDS} ahead.
+ * `confirm: "admin_code"`: a self-hosted server that sends no email. Its page (step 3) asks for the one-time code of the server's
+ * administrator instead of the mailed link; everything after that is the same. Absent: the mailed link. It only chooses the words
+ * this gateway shows: what confirms the entry is decided by the server alone.
+ */
+export interface StageResponse { handoff_id: string; expires_at: number; confirm?: 'admin_code' }
 
 // ─── 4. redeem ───────────────────────────────────────────────────────────────
 
@@ -189,7 +194,7 @@ export function readStageResponse(body: unknown, nowSeconds: number): StageRespo
   if (!isObj(body) || typeof body.handoff_id !== 'string' || !HANDOFF_ID.test(body.handoff_id) || !isInt(body.expires_at)) return null;
   // A handoff that is already over, or that outlives the contract, is not one this gateway waits for.
   if (body.expires_at <= nowSeconds || body.expires_at > nowSeconds + HANDOFF_TTL_SECONDS + 60) return null;
-  return { handoff_id: body.handoff_id, expires_at: body.expires_at };
+  return { handoff_id: body.handoff_id, expires_at: body.expires_at, ...(body.confirm === 'admin_code' ? { confirm: 'admin_code' as const } : {}) };
 }
 
 export function readRedeemResponse(body: unknown): RedeemResponse | null {

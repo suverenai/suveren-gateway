@@ -76,7 +76,7 @@ export function RecoverScreen(p: RecoverScreenProps) {
         return (
           <DeviceScreen title={DT.recoverTitle}>
             {!st.stale && <Notice kind="info">{DT.recoverWaiting}</Notice>}
-            {!st.stale && <p>{DT.recoverMail}</p>}
+            {!st.stale && <p>{st.byAdminCode ? DT.recoverAskAdmin : DT.recoverMail}</p>}
             {!st.stale && st.confirmCode && <p>{DT.recoverCompare} <strong>{st.confirmCode}</strong></p>}
             {st.removes.length > 0 && (
               <>
@@ -157,7 +157,7 @@ export function RecoverScreen(p: RecoverScreenProps) {
       return (
         <DeviceScreen title={DT.rotateTitle}>
           {!st.stale && <Notice kind="info">{DT.recoverWaiting}</Notice>}
-          {!st.stale && <p>{DT.recoverMail}</p>}
+          {!st.stale && <p>{st.byAdminCode ? DT.recoverAskAdmin : DT.recoverMail}</p>}
           {!st.stale && st.confirmCode && <p>{DT.recoverCompare} <strong>{st.confirmCode}</strong></p>}
           {st.error && <Notice kind="error">{st.error}</Notice>}
           <button className="btn btn-ghost btn-full" onClick={p.onCancel}>{T.connectCancel}</button>
