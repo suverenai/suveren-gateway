@@ -205,7 +205,10 @@ jobs:
           done
           echo "::endgroup::"
           echo "::group::node_modules/.bin shims (every connector is SPAWNED through these)"
-          ls bundle/windows/payload/integrations/node_modules/.bin 2>/dev/null | grep -E '^(crm|records|erp)-mcp' || { echo "::error::MISSING — connectors will refuse to start"; exit 1; }
+          ls bundle/windows/payload/integrations/node_modules/.bin 2>/dev/null | grep -E '^(crm|records|erp)-mcp' || true
+          for c in crm records erp; do
+            ls bundle/windows/payload/integrations/node_modules/.bin/$c-mcp* >/dev/null 2>&1 || { echo "::error::$c-mcp shim MISSING — that connector will refuse to start"; exit 1; }
+          done
           echo "::endgroup::"
           echo "::group::10 longest paths under payload (chars)"
           find bundle/windows/payload -type f | awk '{ print length, $0 }' | sort -rn | head -10
