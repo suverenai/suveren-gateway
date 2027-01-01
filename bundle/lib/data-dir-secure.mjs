@@ -11,7 +11,7 @@
  *  - a folder every user could WRITE (the "other" write bit) is refused: someone may have put a config.json, a claim
  *    file or a link there already; the message says how to make it owner-only;
  *  - a folder others could read or enter, or its group write to (0755, or 0775 under a umask of 002, how `start` made it
- *    up to 0.59; the group is then usually the person's own), is made owner-only, and that is said in the log. A file
+ *    up to 0.58; the group is then usually the person's own), is made owner-only, and that is said in the log. A file
  *    system that keeps no modes (FAT, SMB) cannot be changed: that is said too, and the gateway starts.
  * Windows: the folder takes the access rights of the person's profile; the mode bits do not apply, so nothing is checked.
  * In the Docker image (SUVEREN_CONTAINER=1) the volume's owner and mode are the host's business: nothing is checked.
