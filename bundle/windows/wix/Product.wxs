@@ -83,9 +83,9 @@
          locked stays until the next restart. Limit: an update FROM a version without this line still closes such programs,
          because Windows runs the old package's own removal, and that package decides. -->
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
-    <!-- And never restart the computer by itself. Microsoft: when a silent run without /norestart needs a restart to replace
-         a file another program has locked, Windows restarts at once, unasked. Not seen in our tests (package.json and the
-         launcher locked: exit code 0, no restart); this rules it out. Such a run may then end with 3010, "restart needed". -->
+    <!-- And never restart the computer by itself. Windows Installer can call for a restart when a file it replaces is in use;
+         ReallySuppress suppresses the prompt and the restart itself. The IT guide's commands have no /norestart. Not seen in
+         our tests (package.json and the launcher locked: exit code 0, no restart); this rules it out. -->
     <Property Id="REBOOT" Value="ReallySuppress" />
 
     <!-- Per-user install root: %LOCALAPPDATA%\Programs\Suveren -->
