@@ -305,6 +305,8 @@ const DT_BASE = liveTexts({
 } as const);
 
 const DT_WINDOWS = liveTexts({
+  recoverTouch: 'Your computer asks for Windows Hello now, so that you can give mandates here. It asks again each time you give one.',
+  recoverWithoutTouch: 'Go on without Windows Hello. I turn it on later.',
   touchSetupWaiting: 'Windows asks you to confirm with Windows Hello up to four times. This happens only once.', // approved 2026-12-01
   touchNotOnYet: 'Windows Hello is not on yet.', // approved 2026-12-21 (same sentence, the platform's own name)
   touchNotOnYetLater: 'Windows Hello is not on yet. Turn it on later in Settings.', // approved 2026-12-21
