@@ -145,7 +145,7 @@ A harmful connector is not fully contained. Each connector runs as you, so anoth
 
 Connectors install from a lockfile that ships with the gateway (`content/connector-locks/`): exact versions and integrity hashes for the connector and everything below it, installed with `npm ci --ignore-scripts`, so no package runs an install script. A credential is never put on a connector's command line; a connector that needs one in an argument expands a `${VAR}` placeholder from its own environment (the real `mcp-remote` does this; a test starts it against a local stub and reads the header it sends).
 
-Before each start, the gateway compares every file of a shipped connector, and of what it loads, with the list that ships with the gateway. A changed or added file, or a missing program file, stops that connector, and the gateway says which file. A missing type, map or Markdown file (`.d.ts`, `.map`, `.md`) is allowed: the Windows installer removes them, and they add no code. The list sits in the gateway's own folder: on an npm install, a program running as you can change it along with the gateway itself. The Docker image does not have that gap.
+Before each start, the gateway compares every file of a shipped connector, and of what it loads, with the list that ships with the gateway. A changed, added or missing file stops that connector, and the gateway says which file. Only a missing type, map or Markdown file (`.d.ts`, `.map`, `.md`; not a licence file) is allowed: the Windows installer removes them, and they add no code. The list sits in the gateway's own folder: on an npm install, a program running as you can change it along with the gateway itself. The Docker image does not have that gap.
 
 **What remains.** A shipped connector gets its credentials over a pipe when it starts, not in its starting environment, so `ps` and `/proc/<pid>/environ` do not show them. On Linux the pipe itself is readable for the moment before the connector reads it. On macOS and Linux with Node 22.14 or newer, its debugger cannot be opened from outside. A custom or company connector still gets them in its environment. Each connector gets only the credentials its own entry maps (never another connector's, never the gateway's own secrets). Any program running as you may still read a running connector's memory where the system allows it (for example Linux without ptrace restrictions), and the values pass to helpers a connector starts. An AI with a terminal under the same user account can therefore still reach connector secrets. On Windows, a value a program sets for itself is visible to tools that read its environment (Process Explorer), so the pipe helps less there. The files are checked just before the start; a program running as you that changes a file in that moment, or a file the connector loads later, is not caught.
 
@@ -175,7 +175,7 @@ On these gateways the page keeps the API key in memory while it is open and send
 
 ## Approving on the gateway page
 
-On a gateway with device keys, approving on the gateway page needs a confirmation on the computer: Touch ID, Windows Hello or the unlock password. The confirmation proves that a person approved, not which request. A gateway without device keys asks for no such confirmation.
+On a gateway with device keys, approving on the gateway page needs a confirmation on the computer: Touch ID, Windows Hello or the unlock password. The confirmation is tied to that one request and its content, but the Touch ID window shows only the kind of action and the area (below). A gateway without device keys asks for no such confirmation.
 
 Approving needs a touch or the unlock password on this computer, but that check happens on the gateway. A program running as you that has the unlock password, or the running gateway's memory, can sign an approval the Authority Server accepts without a touch. The Authority Server cannot tell. Later: the Authority Server will require the check's proof.
 
@@ -212,7 +212,7 @@ It does not look into file contents or encoded text.
 
 ## The AI mark
 
-The gateway refuses a line that reads like its AI mark, also with look-alike letters, invisible or blank characters, other line breaks, reordering controls and HTML. It does not know every look-alike letter in Unicode, and a different wording ("Message sent by an AI agent") is not refused. The real mark is always added at the end of every message a connector's manifest declares as one.
+The gateway refuses a line that reads like its AI mark, also with look-alike letters, invisible or blank characters, other line breaks, reordering controls and HTML. It does not know every look-alike letter in Unicode, and a different wording ("Message sent by an AI agent") is not refused. The real mark is always added at the end of the text of a message a connector's manifest declares as one.
 
 ## Fail-Closed Design
 
@@ -222,10 +222,10 @@ The system is designed to fail closed — if any component is unavailable, execu
 |---------|--------|
 | Authority Server unreachable | Calls that change something blocked (no ticket); reads stop 15 minutes after the last successful check |
 | Authority Server refuses to issue the ticket | Tool call blocked |
-| Mandate expired | Connector tools stay listed; calls are refused |
+| Mandate expired | Connector tools stay listed (except the simulation set-up tools); calls are refused |
 | Mandate revoked | Calls that change something blocked (the Authority Server refuses the ticket); reads stop at the next check, within about 5 minutes |
 | Wrong vault key | Gate content unreadable, stored gates empty |
-| No mandate | Connector tools stay listed; calls are refused |
+| No mandate | Connector tools stay listed (except the simulation set-up tools); calls are refused |
 
 On Windows, install settings live in the registry and carry no format number, so they are not checked. On macOS and Linux, a gateway that refuses to start because of a newer data file is restarted again and again by autostart; the page does not load, and the reason is in `gateway.log`.
 
