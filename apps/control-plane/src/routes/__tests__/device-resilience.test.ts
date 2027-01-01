@@ -60,11 +60,103 @@ function realLock(gw: GatewayRig) {
     unconfigureSessionFn: async () => {},
     emit: (() => true) as never,
     onDeviceSessionEnded: () => gw.signin!.sessionLost(),
+    signsInByDeviceKey: () => new DeviceChainStore(gw.vault).state() !== 'none',
   });
   return { lock, notified };
 }
 
 describe('1. the device token ending never locks the vault', () => {
+  // Field, 2027-01-01 (0.58.0), three times in one log: after a sleep the ended token is dropped, the 401 of a request sent with it
+  // arrives before the new sign-in is through, the gateway locks, and the sign-in on its way ends with `locked`.
+  it.each([['before the new sign-in starts', false], ['while the new sign-in is on its way', true]])('a 401 for the dropped token %s: no lock, and the gateway is signed in again', async (_when, onItsWay) => {
+    const w = await world();
+    await setUp(w);
+    const { lock, notified } = realLock(w.gw);
+    const old = w.gw.vault.getSpCookie();
+    const drop = w.gw.vault.clearSpCookie.bind(w.gw.vault);
+    const heldAtThe401: Array<string | null> = [];
+    const the401 = () => { if (heldAtThe401.length === 0) { heldAtThe401.push(w.gw.vault.getSpCookie()); lock(); } };
+    vi.spyOn(w.gw.vault, 'clearSpCookie').mockImplementation(() => { drop(); if (!onItsWay) the401(); });
+    // The moment the Authority Server gets the new sign-in's first request.
+    const push = w.as.requests.push.bind(w.as.requests);
+    if (onItsWay) w.as.requests.push = (...r) => { the401(); return push(...r); };
+    w.clock.t += 3700;
+    await w.gw.timers.fire(() => heldAtThe401.length > 0 && (w.gw.vault.getSpCookie() !== null || !w.gw.vault.isUnlocked()));
+    expect(heldAtThe401).toEqual([null]);
+    expect(w.gw.vault.isUnlocked()).toBe(true);
+    expect(w.gw.vault.getLockedReason()).toBeNull();
+    expect(notified).toEqual([]);
+    await until(() => w.gw.vault.getSpCookie() !== null);
+    expect(w.gw.vault.getSpCookie()).not.toBe(old);
+  });
+
+  it('a sign-in refused again and again: 401s without a credential start no extra attempts, the planned retry stands', async () => {
+    const w = await world();
+    await setUp(w);
+    const { lock } = realLock(w.gw);
+    w.as.audOverride = 'not-this-computer';
+    w.clock.t += 3700;
+    w.gw.mcpEvents.length = 0;
+    await w.gw.timers.fire(() => w.gw.mcpEvents.length > 0);
+    const n = w.as.requests.length;
+    for (let i = 0; i < 20; i++) { lock(); await new Promise(r => setTimeout(r, 5)); }
+    expect(w.as.requests.length).toBe(n);
+    expect(w.gw.mcpEvents).toEqual(['device-refused']);
+    expect(w.gw.vault.isUnlocked()).toBe(true);
+    expect(w.gw.timers.pending.filter(t => t.live)).toHaveLength(1);
+  });
+
+  it('the stored chain could not be read once: tried again by itself, and 401s meanwhile start nothing extra', async () => {
+    const w = await world();
+    await setUp(w);
+    const { lock } = realLock(w.gw);
+    const read = vi.spyOn(DeviceChainStore.prototype, 'read').mockImplementationOnce(() => { throw new Error('EBUSY'); });
+    w.clock.t += 3700;
+    w.gw.mcpEvents.length = 0;
+    await w.gw.timers.fire(() => w.gw.mcpEvents.length > 0);
+    expect(w.gw.vault.getSpCookie()).toBeNull();
+    expect(w.gw.timers.pending.filter(t => t.live)).toHaveLength(1);
+    read.mockRestore();
+    const n = w.as.requests.length;
+    for (let i = 0; i < 20; i++) lock();
+    await new Promise(r => setTimeout(r, 50));
+    expect(w.as.requests.length).toBe(n);
+    w.clock.t += 60;
+    await w.gw.timers.fire(() => w.gw.vault.getSpCookie() !== null);
+    expect(w.gw.vault.getSpCookie()).toMatch(/^Bearer /);
+    expect(w.gw.vault.isUnlocked()).toBe(true);
+  });
+
+  it('the signing key could not be read once with the vault open: told as reconnecting, and tried again by itself', async () => {
+    const w = await world();
+    await setUp(w);
+    w.clock.t += 3700;
+    w.gw.mcpEvents.length = 0;
+    const slot = w.gw.vault.getSecretSlot.bind(w.gw.vault);
+    let broken = true;
+    vi.spyOn(w.gw.vault, 'getSecretSlot').mockImplementation(((name: string) => { if (broken && name !== 'deviceChain') throw new Error('EBUSY'); return slot(name as never); }) as never);
+    await w.gw.timers.fire(() => w.gw.mcpEvents.length > 0);
+    expect(w.gw.mcpEvents).toEqual(['reconnecting']);
+    expect(w.gw.timers.pending.filter(t => t.live)).toHaveLength(1);
+    broken = false;
+    w.clock.t += 60;
+    await w.gw.timers.fire(() => w.gw.vault.getSpCookie() !== null);
+    expect(w.gw.vault.getSpCookie()).toMatch(/^Bearer /);
+  });
+
+  it('after Logout nothing signs in again: a 401 that arrives then leaves the lock and its reason alone', async () => {
+    const w = await world();
+    await setUp(w);
+    const { lock } = realLock(w.gw);
+    w.gw.vault.clearKey();
+    const n = w.as.requests.length;
+    lock();
+    await new Promise(r => setTimeout(r, 50));
+    expect(w.gw.vault.isUnlocked()).toBe(false);
+    expect(w.gw.vault.getLockedReason()).toBeNull();
+    expect(w.as.requests.length).toBe(n);
+  });
+
   it('the token is not recorded as the session end, so the expiry scheduler has nothing to fire', async () => {
     const w = await world();
     await setUp(w);
