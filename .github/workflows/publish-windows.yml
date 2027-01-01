@@ -1455,9 +1455,12 @@ jobs:
           $other = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"`$ErrorActionPreference = 'Stop'; `$s = [IO.File]::Open('$held', 'Open', 'Read', 'Read'); Set-Content '$opened' open; Start-Sleep 900`"" -PassThru -WindowStyle Hidden
           for ($i = 0; $i -lt 60 -and -not (Test-Path $opened); $i++) { Start-Sleep -Milliseconds 500 }
           if (-not (Test-Path $opened) -or $other.HasExited) { throw "test setup broken: the other program does not have the file open" }
-          Assert-Refused 'locked file' '' "$env:RUNNER_TEMP\update-locked.log" 'Product: Suveren Gateway -- Suveren was not updated, and nothing was changed\. This program has a Suveren file open: .*PowerShell.*server\.js'
-          if ($other.HasExited) { throw "the update closed the other program" }
-          Stop-Process -Id $other.Id -Force
+          $since = Get-Date
+          try {
+            Assert-Refused 'locked file' '' "$env:RUNNER_TEMP\update-locked.log" 'Product: Suveren Gateway -- Suveren was not updated, and nothing was changed\. This program has a Suveren file open: .*PowerShell.*server\.js'
+            if ($other.HasExited) { throw "the update closed the other program" }
+          } finally { Stop-Process -Id $other.Id -Force -ErrorAction SilentlyContinue }
+          if (-not (Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'MsiInstaller'; Id = 1013; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'This program has a Suveren file open' })) { throw "the reason is not in the Application event log (MsiInstaller, 1013)" }
 
           # The data folder cannot be made: it would sit under a file.
           $blocker = "$env:RUNNER_TEMP\update-blocker.txt"; Set-Content $blocker 'a file, not a folder'
