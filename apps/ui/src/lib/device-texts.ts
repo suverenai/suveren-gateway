@@ -250,17 +250,17 @@ const DT_BASE = liveTexts({
   unlockForgot: 'Forgot your password? Your master code gets you back in. You will have to type your connector logins again.', // 15, NOT SHOWN
   // Recovery with the master code (a new computer, or one set up again)
   /** On the start page, above the two other ways. */
-  startHaveDevice: 'Does your account already have a computer or phone?',
+  startHaveDevice: 'Already use Suveren on another computer or phone?',
   recoverLink: 'Use your master code',
   recoverTitle: 'Use your master code',
   recoverWhy: 'Use this on a computer that is not set up yet. It connects this computer to your existing account and removes your other computers and phones from the account.',
   recoverMandates: 'Your mandates were given on those devices, so they all stop. Your AI can do nothing for you until you give them again here. They wait for you under Mandates.',
-  recoverTouch: 'Your computer asks for Touch ID once, so that you can give mandates here.',
-  recoverWithoutTouch: 'Go on without Touch ID for now',
+  recoverTouch: 'Your computer asks for Touch ID now, so that you can give mandates here. It asks again each time you give one.',
+  recoverWithoutTouch: 'Go on without Touch ID. I turn it on later.',
   recoverPasswordHint: 'Type your unlock password. From now on you type it again to give a mandate on this computer.',
-  recoverNext: 'Your earlier mandates have stopped. Give them again under Mandates.',
+  recoverNext: 'Mandates you gave before have stopped. Under Mandates, give again the ones you still want.',
   recoverNextButton: 'Go to Mandates',
-  recoverNoCheck: 'This computer cannot give mandates yet. Turn that on first, then give your earlier mandates again.',
+  recoverNoCheck: 'This computer cannot give mandates yet. Press the button below first. Then give again, under Mandates, the ones you still want.',
   recoverCodeLabel: 'Master code',
   recoverButton: 'Continue',
   recoverBack: 'Back',

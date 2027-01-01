@@ -153,7 +153,7 @@ export function firstMandateText(opts: { card: string; area?: string; form?: boo
 }
 
 /** Where the person gives a mandate again, as one step. Never the page's address. */
-const GIVE_AGAIN_STEP = 'They open the Suveren Gateway page themselves, in their own browser, outside this chat, then **Mandates**, section **On hold**, **Give again**.';
+const GIVE_AGAIN_STEP = 'They open the Suveren Gateway page themselves, in their own browser, outside this chat, then **Mandates**, section **On hold**, **Give again**, or **End** if they no longer want it. They decide.';
 const listed = (areas: string[]): string => [...new Set(areas)].join(', ');
 
 /**
@@ -162,14 +162,14 @@ const listed = (areas: string[]): string => [...new Set(areas)].join(', ');
  */
 export function onHoldText(areas: string[]): string {
   const many = areas.length > 1;
-  return `On hold: ${areas.length} mandate${many ? 's' : ''} (${listed(areas)}). The person gave ${many ? 'them' : 'it'} on a device that is no longer in their account, so nothing runs under ${many ? 'them' : 'it'} ` +
-    `until the person gives ${many ? 'them' : 'it'} again. ${GIVE_AGAIN_STEP}`;
+  return `On hold: ${areas.length} mandate${many ? 's' : ''} (${listed(areas)}). ${many ? 'They were' : 'It was'} given on a device that is no longer in the owner's account, so nothing runs under ${many ? 'them' : 'it'} ` +
+    `until the owner gives ${many ? 'them' : 'it'} again. ${GIVE_AGAIN_STEP}`;
 }
 
 /** The refusal of a tool whose area has no usable mandate, only one on hold (see {@link onHoldText}). */
 export function onHoldRefusal(toolName: string, area: string): string {
-  return `Refused: the ${area} mandate for ${toolName} is on hold. The person gave it on a device that is no longer in their account. Nothing was done. ` +
-    `Tell the person to give it again: ${GIVE_AGAIN_STEP} Then try again. No ticket was requested.`;
+  return `Refused: the ${area} mandate for ${toolName} is on hold. It was given on a device that is no longer in the owner's account. Nothing was done. ` +
+    `Its owner can give it again: ${GIVE_AGAIN_STEP} Then try again. No ticket was requested.`;
 }
 
 /**

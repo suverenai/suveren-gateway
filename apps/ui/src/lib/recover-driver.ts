@@ -142,8 +142,9 @@ export class RecoverDriver extends Driver<RecoverState> {
     if (completed && st.kind === 'reset') {
       // The Authority Server already held the entry: the recovery is completed instead of dropped.
       let signedIn = completed.signedIn === true;
+      const needsCheckKey = signedIn ? await this.d.checkKeyMissing?.().catch(() => !this.sentCheck) : false;
       if (signedIn && this.d.onSignedIn) signedIn = await this.d.onSignedIn();
-      this.set({ kind: 'reset', step: 'done', signedIn, ...(signedIn ? {} : { error: DT.recoverDoneNoSignin }) });
+      this.set({ kind: 'reset', step: 'done', signedIn, ...(signedIn ? {} : { error: DT.recoverDoneNoSignin }), ...(needsCheckKey ? { needsCheckKey: true } : {}) });
       return;
     }
     this.newCode = null;

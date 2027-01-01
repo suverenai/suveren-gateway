@@ -181,7 +181,7 @@ export function changeNote(
     edited.length > 0 ? `edited ${quoted(edited)}` : '',
     revoked.length > 0 ? `revoked ${quoted(revoked)}` : '',
     expired.length > 0 ? `expired ${quoted(expired)}` : '',
-    onHold.length > 0 ? `on hold until the person gives it again ${quoted(onHold)}` : '',
+    onHold.length > 0 ? `on hold until given again ${quoted(onHold)}` : '',
     unusable.length > 0 ? `no longer usable on this gateway ${quoted(unusable)}` : '',
   ].filter(Boolean);
   if (events.length > 0) {

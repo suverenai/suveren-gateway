@@ -144,7 +144,7 @@ const S13_BASE = liveTexts({
   heldDeviceRemoved: 'You gave this on a device that is no longer in your account. Your AI cannot use it until you give it again.',
   heldDeviceRemovedPhone: 'You gave this on a device that is no longer in your account. Your AI cannot use it until you give it again on your computer.',
   /** This computer never held it: what the card shows comes from the server, until the person gives it again. */
-  heldListedBy: (server: string): string => `This computer knows it only from the list of ${server}. Check everything before you give it again.`,
+  heldListedBy: (server: string): string => `This computer never saw this mandate itself. It shows what ${server} lists. Check every value before you give it again.`,
   heldOnlyOwner: (owner: string): string => `Only ${owner} can give it again.`, // (mockup v2 table: a colleague's mandate)
   heldGiveAgain: 'Give again', // (mockup v2; was "Give it again")
   heldGiveAgainPhone: 'Give again with your screen lock', // (mockup v2, phone; 2027-01-01 "screen lock": true on Face ID, fingerprint and PIN phones)
