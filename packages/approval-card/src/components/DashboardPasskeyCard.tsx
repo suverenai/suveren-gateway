@@ -1,7 +1,7 @@
 /**
  * A passkey for the suveren.ai dashboard, approved on one of the person's devices (AS step 17, the device side; plan 6.4 point 3).
  * One implementation for the gateway page and the phone app (DEC-84), in the approval look (DEC-86/88): the whole request on one
- * screen, the decision button pinned at the bottom, "… with your touch", one line with the spinner while the touch is asked and
+ * screen, the decision button pinned at the bottom, "… with your touch" (or the unlock password), one line with the spinner while the touch is asked and
  * while it is sent, then the result stamp. Presentational: the host drives it.
  *
  * What is shown is only what the Authority Server listed for this account: the six-digit code the dashboard shows beside the
@@ -11,42 +11,33 @@
 import { ResultStamp } from './ResultStamp';
 import { liveTexts } from '../lib/as-host';
 
+// Settled in the text round of 2027-01-01, with a neutral Fable check.
 export const PASSKEY_TEXT = liveTexts({
-  // DRAFT
   title: 'Add a passkey for your dashboard',
-  // DRAFT
-  lead: 'Your dashboard on suveren.ai made a passkey. Approve it only if you did that just now and the dashboard shows this code:',
-  // DRAFT
+  lead: 'Someone made a passkey for your suveren.ai dashboard. Approve it only if that was you, just now, and the dashboard shows this code:',
   account: 'Account',
-  // DRAFT
   made: 'Made',
-  // DRAFT
   before: 'Approve before',
   // Approved by the owner word for word (2026-11-30).
   what: 'With this passkey you sign in to your suveren.ai dashboard without typing a password. It works as long as the device that approved it stays one of your devices.',
-  // DRAFT
   button: 'Approve with your touch',
-  // DRAFT
+  /** The same button on a computer that approves with the typed unlock password (the host passes `byPassword`). */
+  buttonPassword: 'Approve with your unlock password',
   waiting: 'Waiting for your touch…',
-  // DRAFT
+  /** While a typed unlock password is checked and sent (no touch is asked). */
+  waitingPassword: 'Signing…',
   sending: 'Sending to suveren.ai…',
-  // DRAFT
   cancel: 'Cancel',
-  // DRAFT
   added: 'Added',
-  // DRAFT
   addedLine: 'You can sign in to your dashboard with it now.',
-  // DRAFT
   close: 'Close',
-  // DRAFT
-  noCheck: 'This computer has no Touch ID key. Approve this passkey on your phone.',
-  // DRAFT — the banner/row that leads to the card
+  noCheck: 'This computer cannot approve passkeys. Approve it on your phone.',
+  // The banner/row that leads to the card
   waitingRow: 'A passkey for your dashboard waits for your approval',
-  // DRAFT
   open: 'Look at it',
-  // DRAFT — refusals
+  // Refusals
   gone: 'This passkey request is no longer waiting. Make the passkey again on the dashboard.',
-  touchFailed: 'Your touch did not work. Nothing changed. Try again.',
+  touchFailed: 'Approving did not work. Nothing changed. Try again.',
   failed: 'suveren.ai did not add the passkey. Nothing changed. Try again.',
 } as const);
 
@@ -66,7 +57,7 @@ export type PasskeyCardView =
 
 const time = (sec: number) => new Date(sec * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-export function DashboardPasskeyCard({ request, view, canApprove, onApprove, onCancel, onClose, buttonLabel }: {
+export function DashboardPasskeyCard({ request, view, canApprove, onApprove, onCancel, onClose, buttonLabel, byPassword = false }: {
   request: PasskeyRequestView;
   view: PasskeyCardView;
   /** False on a device that cannot approve (a computer without a Touch ID key): the button is replaced by the hint. */
@@ -74,6 +65,8 @@ export function DashboardPasskeyCard({ request, view, canApprove, onApprove, onC
   onApprove: () => void;
   /** Another label for the approve button (the gateway page, where Windows Hello stands in for the typed password). */
   buttonLabel?: string;
+  /** This computer approves with the typed unlock password: no sentence names a touch. */
+  byPassword?: boolean;
   onCancel: () => void;
   onClose: () => void;
 }) {
@@ -109,7 +102,7 @@ export function DashboardPasskeyCard({ request, view, canApprove, onApprove, onC
         {busy ? (
           <>
             <div className="av3-stamp-wait" role="status" aria-live="polite" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 44 }}>
-              <span className="av3-spin" aria-hidden="true" />{view.s === 'touch' ? PASSKEY_TEXT.waiting : PASSKEY_TEXT.sending}
+              <span className="av3-spin" aria-hidden="true" />{view.s === 'touch' ? (byPassword ? PASSKEY_TEXT.waitingPassword : PASSKEY_TEXT.waiting) : PASSKEY_TEXT.sending}
             </div>
             {view.s === 'touch' && (
               <button type="button" className="btn btn-ghost btn-full" style={{ minHeight: 44 }} onClick={onCancel} data-testid="passkey-cancel">{PASSKEY_TEXT.cancel}</button>
@@ -118,7 +111,7 @@ export function DashboardPasskeyCard({ request, view, canApprove, onApprove, onC
         ) : canApprove ? (
           <div style={{ display: 'flex', gap: '0.5rem' }}>
             <button type="button" className="btn btn-ghost" style={{ minHeight: 44 }} onClick={onClose}>{PASSKEY_TEXT.close}</button>
-            <button type="button" className="btn btn-primary btn-lg" style={{ flex: 1 }} onClick={onApprove} data-testid="passkey-approve">{buttonLabel ?? PASSKEY_TEXT.button}</button>
+            <button type="button" className="btn btn-primary btn-lg" style={{ flex: 1 }} onClick={onApprove} data-testid="passkey-approve">{buttonLabel ?? (byPassword ? PASSKEY_TEXT.buttonPassword : PASSKEY_TEXT.button)}</button>
           </div>
         ) : (
           <>

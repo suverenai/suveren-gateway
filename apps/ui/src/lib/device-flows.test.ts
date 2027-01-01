@@ -6,7 +6,7 @@ import { readClaimFromAddress, hasOpener, takeOpener } from './start-claim';
 import { ConfirmDriver } from './confirm-driver';
 import { RecoverDriver } from './recover-driver';
 import { ResetDriver } from './reset-driver';
-import { T, DRAFT } from './device-texts';
+import { T, DT } from './device-texts';
 import { setAsHost } from '@suveren/approval-card/lib/as-host';
 
 describe('set up this computer (screens 2 and 3)', () => {
@@ -116,7 +116,7 @@ describe('set up this computer (screens 2 and 3)', () => {
     ({ client } = mk({ ok: true, state: 'failed', code: 'connect_refused', asCode: 'CHAIN_EXISTS' }));
     d = new SetupDriver({ client, open: vi.fn() });
     await d.begin(); await d.connect(); await d.poll();
-    expect(d.get()).toMatchObject({ step: 'connect', error: DRAFT.connectChainExists });
+    expect(d.get()).toMatchObject({ step: 'connect', error: DT.connectChainExists });
   });
 
   it('cancel drops the code and goes back to the start', async () => {
@@ -758,8 +758,8 @@ describe('the gateway does not answer', () => {
     await u.withPassword('x');
     expect(u.get().error).toBe('The gateway does not answer. Check that it is running, then try again.');
   });
-  it('DRAFT is a flat table of strings', () => {
-    expect(Object.values(DRAFT).every(v => typeof v === 'string')).toBe(true);
+  it('DT is a flat table of strings', () => {
+    expect(Object.values(DT).every(v => typeof v === 'string')).toBe(true);
   });
 });
 

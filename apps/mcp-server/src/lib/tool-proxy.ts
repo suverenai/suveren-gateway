@@ -122,12 +122,12 @@ async function unreadableForNote(unreadableFor: string[], state: SharedState): P
 }
 
 /**
- * Device keys, step 8: readers that got no wrap, as CODES. The sentence is the maintainer's (approval-card `S8`,
- * DRAFT); until then the AI is told the code and the person, never an invented explanation.
+ * Device keys, step 8: readers that got no wrap. The AI is told what it means and the codes (the person's card words each
+ * code, approval-card `S8`); the codes include alarms, so the line claims no cause (text round 2027-01-01).
  */
 function unreadableReadersNote(readers: Array<{ did: string; code: string }> | undefined): string {
   if (!readers || readers.length === 0) return '';
-  return `\nNote: ${readers.length} reader(s) of this proposal could not be given a key (${[...new Set(readers.map((r) => r.code))].join(', ')}). Tell the person.`;
+  return `\nNote: ${readers.length === 1 ? '1 person who should see this proposal cannot' : `${readers.length} people who should see this proposal cannot`} read its content (codes: ${[...new Set(readers.map((r) => r.code))].join(', ')}). Tell the person. The approval page the person opens names them and says why; do not explain the codes yourself.`;
 }
 
 /**
@@ -2289,12 +2289,12 @@ function createGatedToolHandlerInner(
             const deciders = auth.deferredCommitmentDomains.length > 1 ? `the approval of ${auth.deferredCommitmentDomains.length} people` : 'the person\'s approval';
             const colleaguesToo = (proposal.pendingApprovers?.length ?? 0) > 0 ? (() => {
               const n = signedMandateFacts(auth.attestations, auth.mandateId)?.aboveCapApprovals ?? 1;
-              return ` It is above the team's limit, so ${n === 1 ? 'a colleague' : `${n} colleagues`} must approve it too.`;
+              return ` It is above the team's approval cap, so ${n === 1 ? 'a colleague' : `${n} colleagues`} must approve it too.`;
             })() : '';
             return {
               content: [{
                 type: 'text',
-                // DRAFT text (owner to approve): "from domain <account id>" replaced by the area and who decides.
+                // "from domain <account id>" replaced by the area and who decides (text round 2027-01-01: kept).
                 text: `Awaiting commitment: ${tool.originalName} (${areaName(auth.profileId)}) waits for ${deciders}.${colleaguesToo}\n` +
                   `Proposal ID: ${proposal.id}. Check status with check-pending-commitments(proposal_id: "${proposal.id}").` +
                   (await unreadableForNote(unreadableFor ?? [], state)) +

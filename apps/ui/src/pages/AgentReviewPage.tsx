@@ -12,7 +12,7 @@ import { StepIndicator } from '../components/StepIndicator';
 import { DomainBadge } from '../components/DomainBadge';
 import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
 import { offeredCommitModes, settleCommitMode, toProtocolMode } from '../lib/commit-mode';
-import { overCapText } from '../lib/over-cap-text';
+import { overCapText, shortApproverNames } from '../lib/over-cap-text';
 import { effectiveCapKind } from '../lib/team-caps';
 import { scopesOverlap } from '../lib/scope-overlap';
 import { formatScopeFieldValue } from '../lib/scope-labels';
@@ -44,7 +44,7 @@ import { useSpUrl, teamSettingsHref, ENABLE_IN_TEAM_SETTINGS } from '../lib/use-
 
 /** Under Commitment, and above the give button, when the profile allows no mode at all. */
 const NO_MODE_TEXT = 'This profile allows no commitment mode, so no mandate can be signed under it. Its publisher must fix the profile.';
-/** Above the give button when the title field is empty. DRAFT: wording not yet approved by the owner. */
+/** Above the give button when the title field is empty (owner-approved 2026-12-31). */
 export const GIVE_TITLE_NEEDED = 'Give this mandate a title.';
 
 /** An existing active grant under the same profile, with its local scope. */
@@ -136,6 +136,8 @@ export function AgentReviewPage() {
   // so the creator sees who the authority is being shared with before signing.
   const [profileConfig, setProfileConfig] = useState<ProfileConfig | null>(null);
   const [approverNames, setApproverNames] = useState<string[]>([]);
+  /** The approvers' bare names for the over-cap sentences (the list shows name and email); name (email) where two share a name. */
+  const [approverShortNames, setApproverShortNames] = useState<string[]>([]);
   // Track whether the profile-config fetch has completed so the Approvers
   // row can distinguish "loading" from "no approvers configured".
   const [profileConfigLoaded, setProfileConfigLoaded] = useState(false);
@@ -250,9 +252,11 @@ export function AgentReviewPage() {
           // user list (works on older SP deployments — same data, looser
           // privacy scope, but already public via /api/users).
           const map = new Map<string, string>();
+          const bare = new Map<string, string>();
           for (const u of users) {
             const label = u.name && u.email ? `${u.name} (${u.email})` : (u.name || u.email || u.id);
             map.set(u.id, label);
+            if (u.name) bare.set(u.id, u.name);
           }
           const groupMembers =
             (groupData as { members?: Array<{ userId?: string; id?: string; name?: string; email?: string }> })?.members ?? [];
@@ -261,10 +265,12 @@ export function AgentReviewPage() {
             if (!id) continue;
             if (m.name && m.email) map.set(id, `${m.name} (${m.email})`);
             else if (m.name) map.set(id, m.name);
+            if (m.name) bare.set(id, m.name);
             // else leave whatever listUsers gave us
           }
           const names = (config.approvers ?? []).map(id => map.get(id) ?? id);
           setApproverNames(names);
+          setApproverShortNames(shortApproverNames((config.approvers ?? []).map(id => ({ name: bare.get(id), label: map.get(id) ?? id }))));
           setApproverIds(config.approvers ?? []);
           const admin = ((groupData as { members?: Array<{ name?: string; email?: string; role?: string }> })?.members ?? []).find(m => m.role === 'admin');
           if (admin) setAdminName(admin.name || admin.email || '');
@@ -537,15 +543,20 @@ export function AgentReviewPage() {
   const giveCapText = giveCaps.length === 0 ? null : giveCaps.length === 1 ? giveCaps[0].value : giveCaps.map(c => `${c.label} ${c.value}`).join(', ');
   // Only caps an approver clears count here: a hard cap, an enum cap or a read limit is refused, never routed to anyone.
   const approvalCaps = profileConfig ? Object.entries(profileConfig.caps ?? {}).filter(([k]) => effectiveCapKind(profileConfig, profile?.boundsSchema?.fields?.[k] as never, k) === 'approval') : [];
-  const approvalCapText = approvalCaps.length === 0 ? null : approvalCaps.length === 1
+  // One per-action cap reads as its value ("Above 100 EUR"); one that counts over time (the schema's cumulative bound type) or
+  // several read labelled, so a daily total is never read as a per-action amount.
+  const capCounts = (k: string): boolean => /^cumulative_/.test(String((profile?.boundsSchema?.fields?.[k] as { boundType?: { kind?: string } } | undefined)?.boundType?.kind ?? ''));
+  const approvalCapForm = approvalCaps.length > 1 ? 'several' as const : approvalCaps.length === 1 && capCounts(approvalCaps[0][0]) ? 'one' as const : 'amount' as const;
+  const approvalCapText = approvalCaps.length === 0 ? null : approvalCapForm === 'amount'
     ? limitValueText(profile?.boundsSchema?.fields?.[approvalCaps[0][0]], approvalCaps[0][1])
     : approvalCaps.map(([k, v]) => `${limitLabel(k)} ${limitValueText(profile?.boundsSchema?.fields?.[k], v)}`).join(', ');
   const { subLine: approversSubLine, bottomNote } = overCapText({
     mode: toProtocolMode(commitMode),
     anyCap: hasCaps,
     approvalCapText,
-    otherApprovers: approverNames.filter((_, i) => approverIds[i] !== user?.id),
-    allApprovers: approverNamesStr,
+    approvalCapForm,
+    allCapsText: giveCapText,
+    otherApprovers: (approverShortNames.length === approverIds.length ? approverShortNames : approverNames).filter((_, i) => approverIds[i] !== user?.id),
     approvals: profileConfig?.approvals ?? 1,
   });
   const showBottomNote = !!(profileConfig?.approvers?.length) && bottomNote !== '';

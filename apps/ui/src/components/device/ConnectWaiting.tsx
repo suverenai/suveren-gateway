@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { T, DRAFT } from '../../lib/device-texts';
+import { T, DT } from '../../lib/device-texts';
 import { DeviceScreen, Notice } from './DeviceScreen';
 
 /** After this long without an answer the page says what may be missing and offers a way out. */
@@ -26,10 +26,10 @@ export function ConnectWaiting({ error, onStartAgain, startAgainLabel, children,
   return (
     <DeviceScreen title={T.connectTitle}>
       <Notice kind="info">{T.connectWaiting}</Notice>
-      <p>{DRAFT.connectWaitingWhat}</p>
+      <p>{DT.connectWaitingWhat}</p>
       {error && <Notice kind="error">{error}</Notice>}
-      {stuck && <Notice kind="info">{DRAFT.connectStuck}</Notice>}
-      {stuck && <button className="btn btn-secondary btn-full" onClick={onStartAgain}>{startAgainLabel ?? DRAFT.connectStartAgain}</button>}
+      {stuck && <Notice kind="info">{DT.connectStuck}</Notice>}
+      {stuck && <button className="btn btn-secondary btn-full" onClick={onStartAgain}>{startAgainLabel ?? DT.connectStartAgain}</button>}
       {children}
     </DeviceScreen>
   );

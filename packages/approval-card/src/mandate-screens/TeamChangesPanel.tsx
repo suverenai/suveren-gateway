@@ -1,6 +1,6 @@
 /**
  * Changes to a team's member list after the join (DEC-73 step 5). Pure: no network, no timers; the host owns what is typed, what is
- * busy and what was answered, so the gateway page and the phone app run the same screen. Texts: ./texts (all DRAFT).
+ * busy and what was answered, so the gateway page and the phone app run the same screen. Texts: ./texts.
  *
  *   admin:  someone left / was removed -> [Remove X with Touch ID]; someone took a new identity -> type the new code, [Confirm ... with Touch ID]
  *           (button off until the person's new anchor verified); the signer device is gone -> [Sign the list again with Touch ID];
@@ -73,7 +73,7 @@ function ReplaceRow({ o, p }: { o: ReplaceOfferView; p: TeamChangesPanelProps })
                 {o.anchor === 'ok' ? S13.joinAnchorThere(o.name) : o.anchor === 'invalid' ? S13.joinAnchorInvalid(o.name) : S13.changesNewIdentityAnchorWaiting(o.name)}
               </p>
               <button type="button" data-testid="changes-replace-sign" className="btn btn-primary btn-full" disabled={p.busy || !canSign} onClick={() => p.actions.replace(o.userId, o.oldDid)}>
-                {p.busy ? S13.giveBusy : p.byPassword ? S13.changesNewIdentityPasswordButton(o.name) : S13.changesNewIdentityButton(o.name)}
+                {p.busy ? busyText(p) : p.byPassword ? S13.changesNewIdentityPasswordButton(o.name) : S13.changesNewIdentityButton(o.name)}
               </button>
             </>
           )}
@@ -83,6 +83,8 @@ function ReplaceRow({ o, p }: { o: ReplaceOfferView; p: TeamChangesPanelProps })
   );
 }
 
+/** While a confirmation runs: "Waiting for your touch" only where a touch is asked; a computer that signs with the unlock password says "Signing" (as JoinCompare does). */
+const busyText = (p: TeamChangesPanelProps): string => (p.byPassword ? S13.joinBusyPassword : S13.giveBusy);
 const removeButton = (p: TeamChangesPanelProps, name: string): string => (p.byPassword ? S13.changesRemovePasswordButton(name) : S13.changesRemoveButton(name));
 
 export function TeamChangesPanel(p: TeamChangesPanelProps) {
@@ -99,7 +101,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
           <div className="card tm-stack" data-testid="changes-handover-incoming">
             <p>{S13.changesHandoverIncoming}</p>
             {h.stage === 'named'
-              ? <button type="button" data-testid="changes-handover-build" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.handoverBuild}>{p.busy ? S13.giveBusy : p.byPassword ? S13.changesHandoverBuildPassword : S13.changesHandoverBuild}</button>
+              ? <button type="button" data-testid="changes-handover-build" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.handoverBuild}>{p.busy ? busyText(p) : p.byPassword ? S13.changesHandoverBuildPassword : S13.changesHandoverBuild}</button>
               : <p role="status">{S13.changesHandoverWaitingOld}</p>}
           </div>
         )}
@@ -119,7 +121,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
       {c.remove.map(o => (
         <div key={o.did} className="card tm-stack" data-testid="changes-remove">
           <p>{removeIntro(o)}</p>
-          <button type="button" data-testid="changes-remove-button" className="btn btn-primary btn-full" disabled={p.busy} onClick={() => a.remove(o.did)}>{p.busy ? S13.giveBusy : removeButton(p, o.name)}</button>
+          <button type="button" data-testid="changes-remove-button" className="btn btn-primary btn-full" disabled={p.busy} onClick={() => a.remove(o.did)}>{p.busy ? busyText(p) : removeButton(p, o.name)}</button>
         </div>
       ))}
       {c.replace.map(o => <ReplaceRow key={o.userId} o={o} p={p} />)}
@@ -133,7 +135,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
             {c.candidates.map(m => <option key={m.did} value={m.did}>{m.name}</option>)}
           </select>
           <button type="button" data-testid="changes-remove-member-button" className="btn btn-primary btn-full" disabled={p.busy || !p.removeChosen} onClick={() => a.remove(p.removeChosen!)}>
-            {p.busy ? S13.giveBusy : !p.removeChosen ? (p.byPassword ? S13.changesRemoveNonePasswordButton : S13.changesRemoveNoneButton) : removeButton(p, c.candidates.find(m => m.did === p.removeChosen)?.name ?? '')}
+            {p.busy ? busyText(p) : !p.removeChosen ? (p.byPassword ? S13.changesRemoveNonePasswordButton : S13.changesRemoveNoneButton) : removeButton(p, c.candidates.find(m => m.did === p.removeChosen)?.name ?? '')}
           </button>
         </div>
       )}
@@ -141,7 +143,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
       {c.resign && (
         <div className="card tm-stack" data-testid="changes-resign">
           <p>{S13.changesResignIntro}</p>
-          <button type="button" data-testid="changes-resign-button" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.resign}>{p.busy ? S13.giveBusy : p.byPassword ? S13.changesResignPasswordButton : S13.changesResignButton}</button>
+          <button type="button" data-testid="changes-resign-button" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.resign}>{p.busy ? busyText(p) : p.byPassword ? S13.changesResignPasswordButton : S13.changesResignButton}</button>
         </div>
       )}
       <div className="card tm-stack" data-testid="changes-handover">
@@ -163,7 +165,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
         {h && h.stage === 'signed' && (
           <>
             <p>{S13.changesHandoverSignedOld(h.newAdminName ?? '')}</p>
-            <button type="button" data-testid="changes-handover-sign" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.handoverSign}>{p.busy ? S13.giveBusy : p.byPassword ? S13.changesHandoverSignOldPassword : S13.changesHandoverSignOld}</button>
+            <button type="button" data-testid="changes-handover-sign" className="btn btn-primary btn-full" disabled={p.busy} onClick={a.handoverSign}>{p.busy ? busyText(p) : p.byPassword ? S13.changesHandoverSignOldPassword : S13.changesHandoverSignOld}</button>
           </>
         )}
         {h && <button type="button" data-testid="changes-handover-withdraw" className="btn" disabled={p.busy} onClick={a.handoverWithdraw}>{S13.changesHandoverWithdraw}</button>}

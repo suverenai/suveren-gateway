@@ -14,7 +14,7 @@ function allTexts(): string[] {
   return out;
 }
 
-describe('the phone app\'s words (DEC-75, 78, 79; all DRAFT)', () => {
+describe('the phone app\'s words (DEC-75, 78, 79)', () => {
   it('every code has a text of its own; an unknown code, and no code, get the generic text, never the code', () => {
     for (const c of ERROR_CODES) {
       const t = errorText(c);

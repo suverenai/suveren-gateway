@@ -85,5 +85,5 @@ figure{margin:0}
 figcaption{font:13px/1.4 var(--font-sans);margin-bottom:6px;color:#333}
 .phone{width:390px;min-height:640px;overflow:hidden;background:var(--bg-main);color:var(--text-primary);border:1px solid #888;border-radius:24px}
 .phone .device-screen{padding-top:2rem}
-</style></head><body><h1>Phone app, stage D1: every screen (real components, DRAFT texts, day and dark, 390 px)</h1>${frames}</body></html>`);
+</style></head><body><h1>Phone app, stage D1: every screen (real components, day and dark, 390 px)</h1>${frames}</body></html>`);
 console.log(`wrote ${out}`);

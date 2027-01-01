@@ -46,7 +46,7 @@ import { resolveWhoLabel } from '../lib/who-label';
 import { resolveProposalToolArgs, decryptRejectionNote, computeProposalContentHash, ProposalContentError, ProposalContentGoneError } from '../lib/proposal-content';
 import { checkDeviceDecisions, controlPlaneDevice, signedMandateFacts, type DeviceCheck } from '../lib/device-decisions';
 import { makeGrantGate } from '../lib/mandate-grants';
-import { givenWith, type GiveVia } from '../lib/give-via';
+import { givenWithPhrase, type GiveVia } from '../lib/give-via';
 import { eligibleReviewers } from '../lib/approver-count';
 import { limitText, resultLimitFor, CONNECTOR_RESULT_MAX_BYTES, refusedArgNames } from '../lib/connector-limits';
 import { getManifest } from '../lib/manifest-loader';
@@ -1127,8 +1127,8 @@ export function stoppedBeforeRunningText(proposalId: string): string {
 }
 
 /**
- * The gateway stopped between the ticket and the run, and the Authority Server does not hand the issued ticket back. DRAFT
- * (row 33, 2026-12-28): no text-round item covers this case; its words are the same as stoppedBeforeRunningText's (E5).
+ * The gateway stopped between the ticket and the run, and the Authority Server does not hand the issued ticket back (row 33,
+ * 2026-12-28). Its words are the same as stoppedBeforeRunningText's (E5, owner-approved), kept identical on purpose.
  */
 function notHandedBackText(proposalId: string): string {
   return `Proposal ${proposalId} was approved and its ticket was issued, but this gateway stopped before running it — nothing ran. ` +
@@ -1393,9 +1393,9 @@ async function pendingProposalText(state: SharedState, match: SPProposal): Promi
           ? `1 approval is needed; any of ${w} can give it. The person who asked cannot.`
           : `Still waiting on ${w}`;
     // A `review` mandate above the team's cap (protocol 0.8, Group roles, rule 7): the colleagues AND the person decide.
-    // DRAFT text (owner to approve).
+    // A fact line in the form of "Approved by:" (text round 2027-01-01).
     const ownerOpen = (match.pendingDomains ?? []).some(d => !(d in (match.committedBy ?? {})));
-    const owner = ownerOpen ? 'The person must approve it too; they have not yet.\n' : '';
+    const owner = ownerOpen ? 'Still needed: the person\'s own approval.\n' : '';
     // The colleagues' part is done and only the person's decision is open: say that, not "nobody can approve".
     if (ownerOpen && approved > 0 && (needed === undefined || approved >= needed)) {
       return {
@@ -1685,6 +1685,6 @@ export function checkPendingCommitmentsHandler(
 export function proposalGivenText(id: string, isChange: boolean, g: { given?: { authorizationId: string; via?: GiveVia }; waiting?: boolean }): string {
   const what = isChange ? 'the change you proposed' : 'the mandate you proposed';
   return g.given
-    ? `Proposal ${id} was GIVEN: the person gave ${what} ${givenWith(g.given.via)}, exactly as proposed. It is in force now as ${g.given.authorizationId}. Check list-authorizations before you use it.`
+    ? `Proposal ${id} was GIVEN: the person gave ${what}${givenWithPhrase(g.given.via)}, exactly as proposed. It is in force now as ${g.given.authorizationId}. Check list-authorizations before you use it.`
     : `Proposal ${id} was GIVEN on the person's phone: ${what} comes into force in a moment. Check list-authorizations shortly before you use it.`;
 }

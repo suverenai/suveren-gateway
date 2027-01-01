@@ -67,9 +67,9 @@ describe('screen 3: on hold (mockup v2)', () => {
     const r = t(own({ title: 'Email · Replies to customers', profileName: 'Email', reason: 'rules_changed' }));
     expect(r).toContain('The rules for Email changed after you gave this. Give it again under the new rules so your AI can use it.');
     expect(r).toContain('Give again'); expect(r).not.toMatch(/\bEnd\b/);
-    expect(t(own({ reason: 'touch_missing' }))).toContain('This was given without your touch. Give it again so your AI can use it.');
+    expect(t(own({ reason: 'touch_missing' }))).toContain('None of your devices signed this mandate. Give it again so your AI can use it.');
     const c = held({ reason: 'touch_missing' });
-    expect(t(c)).toContain('Anna Muster gave this without their touch.'); expect(t(c)).toContain('Only Anna Muster can give it again.');
+    expect(t(c)).toContain("None of Anna Muster's devices signed this mandate. Your AI cannot use it."); expect(t(c)).toContain('Only Anna Muster can give it again.');
     expect(html(c)).not.toContain('<button');
     expect(html(held({ reason: 'rules_changed' }))).not.toContain('<button');
   });
@@ -521,6 +521,12 @@ describe('removing someone from the team (team approval S2)', () => {
     const b = renderToStaticMarkup(<TeamChangesPanel {...props({ removeChosen: 'did:key:zBen' })} />);
     expect(b).toContain(S13.changesRemoveButton('Ben Colleague'));
     expect(b).not.toMatch(/data-testid="changes-remove-member-button"[^>]*disabled/);
+  });
+  it('while it runs, a computer that signs with the unlock password never says "Waiting for your touch" (text round 2027-01-01)', () => {
+    const pw = renderToStaticMarkup(<TeamChangesPanel {...props({ removeChosen: 'did:key:zBen', busy: true, byPassword: true })} />);
+    expect(pw).toContain(S13.joinBusyPassword); expect(pw).not.toContain(S13.giveBusy);
+    const touch = renderToStaticMarkup(<TeamChangesPanel {...props({ removeChosen: 'did:key:zBen', busy: true })} />);
+    expect(touch).toContain(S13.giveBusy);
   });
   it('a team of one has nobody to remove', () => {
     expect(renderToStaticMarkup(<TeamChangesPanel {...props({ changes: { ...admin, candidates: [] } })} />)).not.toContain(S13.changesRemoveTitle);

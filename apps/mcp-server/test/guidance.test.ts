@@ -380,19 +380,20 @@ describe('7 more cases from the real-AI test', () => {
     expect(SIGN_STEP).toMatch(/^Ask them first whether it should run automatically or ask each time\./);
     expect(SIGN_STEP).toContain('**Title** (required)');
   });
-  it('device keys: the button that starts with "Give this mandate", Touch ID or phone (approved copy A4)', () => {
+  it('device keys: the button that starts with "Give" (also "Give for <duration>"), Touch ID, Windows Hello or phone (approved copy A4, text round 2027-01-01)', () => {
     const device = signStep('device');
-    expect(device).toBe('Ask them first whether it should run automatically or ask each time. On the **Sign** step they give it a **Title** (required) and choose **Review Each Action** or **Automatic**, then press the button that starts with **Give this mandate**. It ends with "with Touch ID" or "on your phone", depending on their computer.');
+    expect(device).toBe('Ask them first whether it should run automatically or ask each time. On the **Sign** step they give it a **Title** (required) and choose **Review Each Action** or **Automatic**, then press the button that starts with **Give**. It names how they confirm: with Touch ID, with Windows Hello or on their phone.');
     expect(device).not.toContain('Sign mandate');
-    expect(setupForm('device')).toContain('**Sign**: a **Title** (required), how it runs and for how long, then press the button that starts with **Give this mandate**. It ends with "with Touch ID" or "on your phone", depending on their computer. Ask them first');
+    expect(setupForm('device')).toContain('**Sign**: a **Title** (required), how it runs and for how long, then press the button that starts with **Give**. It names how they confirm: with Touch ID, with Windows Hello or on their phone. Ask them first');
+    expect(device).not.toContain('Give this mandate');
   });
-  it('device keys, a computer with the password check key: type the unlock password on the page, then Give this mandate (approved 2026-11-30)', () => {
-    expect(signStep('password')).toBe('Ask them first whether it should run automatically or ask each time. On the **Sign** step they give it a **Title** (required) and choose **Review Each Action** or **Automatic**, then type their unlock password on the page and press **Give this mandate**.');
-    expect(setupForm('password')).toContain('how it runs and for how long, then type their unlock password on the page and press **Give this mandate**. Ask them first');
+  it('device keys, a computer with the password check key: type the unlock password (or Windows Hello), then the Give button (approved 2026-11-30, text round 2027-01-01)', () => {
+    expect(signStep('password')).toBe('Ask them first whether it should run automatically or ask each time. On the **Sign** step they give it a **Title** (required) and choose **Review Each Action** or **Automatic**, then type their unlock password on the page and press the button that starts with **Give**. If the page offers Windows Hello instead, pressing that button is enough.');
+    expect(setupForm('password')).toContain('how it runs and for how long, then type their unlock password on the page and press the button that starts with **Give**. If the page offers Windows Hello instead, pressing that button is enough. Ask them first');
     expect(signStep('password')).not.toContain('Touch ID');
   });
   it('device keys, neither Touch ID nor a phone: add the phone under Devices first', () => {
-    expect(signStep('none')).toMatch(/then press the button that starts with \*\*Give this mandate\*\*\. This computer has neither Touch ID nor a phone added yet\. TELL THE USER: add your phone under \*\*Devices\*\* first\.$/);
+    expect(signStep('none')).toMatch(/then press the button that starts with \*\*Give\*\*\. This computer has neither Touch ID nor a phone added yet\. TELL THE USER: add your phone under \*\*Devices\*\* first\.$/);
     expect(setupForm('none')).toContain('TELL THE USER: add your phone under **Devices** first.');
   });
   it('device keys off: "Sign mandate", unchanged', () => {
@@ -403,7 +404,7 @@ describe('7 more cases from the real-AI test', () => {
     expect(signWayFromEnv({ SUVEREN_DEVICE_KEYS: 'on' })).toBe('device');
   });
   it('the way reaches every Sign step: the first-mandate form and a missing mandate', () => {
-    expect(firstMandateText({ card: 'Setup', area: 'delegation', form: true, signWay: 'device' })).toContain('starts with **Give this mandate**');
+    expect(firstMandateText({ card: 'Setup', area: 'delegation', form: true, signWay: 'device' })).toContain('starts with **Give**. It names how they confirm');
     expect(firstMandateText({ card: 'Setup', area: 'delegation', form: true, signWay: 'legacy' })).toContain('then **Sign mandate**');
   });
 

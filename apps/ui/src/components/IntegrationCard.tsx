@@ -1,7 +1,7 @@
 import { useState, useEffect, Fragment } from 'react';
 import { Link } from 'react-router-dom';
 import { spClient, ConfirmationCancelled, CredentialRefused, type IntegrationManifest, type McpIntegrationStatus } from '../lib/sp-client';
-import { T, DRAFT, textForCode } from '../lib/device-texts';
+import { T, DT, textForCode } from '../lib/device-texts';
 import type { IntegrationState } from '../contexts/IntegrationStatusContext';
 import { isSimulated, modeLabel, modeNote } from '../lib/simulation';
 import { useSimulationMode } from '../hooks/useSimulationMode';
@@ -820,7 +820,7 @@ export function IntegrationCard({ manifest, areas, integration, state, onStatusC
 
         {oauthUrl && (
           <div className="ob-btns is-inline">
-            <button className="ob-btn is-solid" onClick={openOAuthWindow}>{DRAFT.oauthContinue}</button>
+            <button className="ob-btn is-solid" onClick={openOAuthWindow}>{DT.oauthContinue}</button>
             <button className="ob-btn" onClick={() => setOauthUrl(null)}>{T.connectCancel}</button>
           </div>
         )}

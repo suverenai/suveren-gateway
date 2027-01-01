@@ -73,7 +73,7 @@ export function DashboardPasskeyScreen({ answer, client = deviceClient, onDone }
       )}
       <DashboardPasskeyCard
         request={{ code: item.code, email: item.account.email, credentialAt: item.credentialAt, expiresAt: item.expiresAt }}
-        view={view} canApprove={answer.canApprove}
+        view={view} canApprove={answer.canApprove} byPassword={byPassword}
         buttonLabel={byPassword && hello.hello ? PW.helloButton : undefined}
         onApprove={() => void approve()}
         onCancel={() => { gen.current++; setView({ s: 'offered' }); }}

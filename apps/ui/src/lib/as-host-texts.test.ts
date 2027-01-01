@@ -1,14 +1,14 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { setAsHost } from '@suveren/approval-card/lib/as-host';
-import { T, DRAFT, textForCode, DRAFT_CODE_LIST } from './device-texts';
+import { T, DT, textForCode, EXTRA_CODE_LIST } from './device-texts';
 import { PT, pairingErrorText, PAIRING_ERROR_CODES } from './pairing-texts';
 
 /** Every plain sentence of the gateway page's text objects and error codes, read now (with the host now in use). */
 function allTexts(): string[] {
   const strings = (o: object) => Object.keys(o).map(k => (o as Record<string, unknown>)[k]).filter((v): v is string => typeof v === 'string');
   return [
-    ...strings(T), ...strings(DRAFT), ...strings(PT),
-    ...DRAFT_CODE_LIST.map(c => textForCode(c)),
+    ...strings(T), ...strings(DT), ...strings(PT),
+    ...EXTRA_CODE_LIST.map(c => textForCode(c)),
     ...PAIRING_ERROR_CODES.map(c => pairingErrorText(c)),
   ];
 }

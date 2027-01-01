@@ -45,8 +45,8 @@ import { deviceKeys, isDeviceKeysError } from './device-keys-lazy';
 import { PinRefusedError, type DevicePinStore } from './device-pin-store';
 
 /**
- * Why a person is listed as unreadable. Codes, not sentences: the page's wording is the maintainer's (approval-card
- * `S8`, all DRAFT). `chain_invalid`, `chain_fork`, `chain_rollback` and `head_mismatch` are ALARMS: the Authority
+ * Why a person is listed as unreadable. Codes, not sentences: the page's wording is approval-card
+ * `S8`. `chain_invalid`, `chain_fork`, `chain_rollback` and `head_mismatch` are ALARMS: the Authority
  * Server served something that is not what this gateway verified before, or is not a chain at all. The others are
  * outages: nothing is wrong, the person cannot be reached right now.
  */

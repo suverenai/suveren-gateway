@@ -13,7 +13,7 @@ export function giveViaOf(v: unknown): GiveVia | undefined {
   return typeof v === 'string' && VIAS.includes(v) ? (v as GiveVia) : undefined;
 }
 
-/** The phrase that follows "gave the mandate you proposed". */
+/** The phrase that follows "gave the mandate you proposed"; empty when the method is not known. */
 export function givenWith(via: GiveVia | undefined): string {
   switch (via) {
     case 'touch-id': return 'with Touch ID';
@@ -21,8 +21,14 @@ export function givenWith(via: GiveVia | undefined): string {
     case 'password': return 'with their unlock password';
     // The phone flow's own words ("GIVEN on the person's phone"), reused.
     case 'phone': return 'on their phone';
-    // DRAFT: the method is not known here (an entry stored before this was recorded, a gateway without a device chain). The old
-    // sentence stays until the owner words this case.
-    default: return 'with their touch';
+    // The method is not known here (an entry stored before this was recorded, a gateway without a device chain): the AI is
+    // told nothing about it rather than a method that may be untrue (text round 2027-01-01).
+    default: return '';
   }
+}
+
+/** `givenWith` with the space before it, or nothing: "the person gave the mandate you proposed{this}, exactly as proposed". */
+export function givenWithPhrase(via: GiveVia | undefined): string {
+  const w = givenWith(via);
+  return w ? ` ${w}` : '';
 }

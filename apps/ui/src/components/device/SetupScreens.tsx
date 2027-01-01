@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { T, DRAFT, PW } from '../../lib/device-texts';
+import { T, DT, PW } from '../../lib/device-texts';
 import { DeviceClient, deviceClient } from '../../lib/device-client';
 import { SetupDriver, type SetupState } from '../../lib/setup-driver';
 import { spClient } from '../../lib/sp-client';
@@ -58,7 +58,7 @@ export function SetupScreen(p: SetupScreenProps) {
       return (
         <DeviceScreen title={T.nameTitle}>
           {p.helperNotice && <Notice kind="error">{p.helperNotice}</Notice>}
-          {st.busy && p.touchForCheckKey && <Notice kind="info">{DRAFT.touchCheckKeyWaiting}</Notice>}
+          {st.busy && p.touchForCheckKey && <Notice kind="info">{DT.touchCheckKeyWaiting}</Notice>}
           {st.error && <Notice kind="error">{st.error}</Notice>}
           {st.offerPasswordChoice && (
             <>
@@ -75,17 +75,17 @@ export function SetupScreen(p: SetupScreenProps) {
           ) : (
             <button className="btn btn-primary btn-full btn-lg" onClick={() => p.onBegin()} disabled={st.busy}>{T.nameTitle}</button>
           )}
-          {p.onRecover && <button className="btn btn-ghost btn-full" onClick={p.onRecover}>{DRAFT.recoverLink}</button>}
+          {p.onRecover && <button className="btn btn-ghost btn-full" onClick={p.onRecover}>{DT.recoverLink}</button>}
         </DeviceScreen>
       );
     case 'stuck':
       if (st.restart) {
         return (
           <DeviceScreen title={T.nameTitle}>
-            <p>{DRAFT.setupResumeWhy}</p>
+            <p>{DT.setupResumeWhy}</p>
             {st.error && <Notice kind="error">{st.error}</Notice>}
-            <button className="btn btn-primary btn-full btn-lg" data-testid="setup-restart" onClick={p.onRestart} disabled={st.busy}>{DRAFT.setupResumeButton}</button>
-            {p.onOtherWays && <button className="btn btn-ghost btn-full" data-testid="setup-other-ways" onClick={p.onOtherWays} disabled={st.busy}>{DRAFT.setupOtherWays}</button>}
+            <button className="btn btn-primary btn-full btn-lg" data-testid="setup-restart" onClick={p.onRestart} disabled={st.busy}>{DT.setupResumeButton}</button>
+            {p.onOtherWays && <button className="btn btn-ghost btn-full" data-testid="setup-other-ways" onClick={p.onOtherWays} disabled={st.busy}>{DT.setupOtherWays}</button>}
           </DeviceScreen>
         );
       }
@@ -142,7 +142,7 @@ export function SetupScreen(p: SetupScreenProps) {
           {st.error && <Notice kind="error">{st.error}</Notice>}
           {st.signedIn
             ? <button className="btn btn-primary btn-full btn-lg" onClick={p.onDone}>{T.connectedContinue}</button>
-            : <button className="btn btn-primary btn-full btn-lg" onClick={p.onRetrySignIn} disabled={st.busy}>{DRAFT.tryAgain}</button>}
+            : <button className="btn btn-primary btn-full btn-lg" onClick={p.onRetrySignIn} disabled={st.busy}>{DT.tryAgain}</button>}
         </DeviceScreen>
       );
   }
@@ -267,7 +267,7 @@ export function NotSetUpChoices({ onConnect, onAdd, onRecover }: { onConnect: ()
       <Notice kind="info">{T.deviceNotSetUp}</Notice>
       <button className="btn btn-primary btn-full btn-lg" onClick={onConnect}>{T.connectButton}</button>
       <button className="btn btn-secondary btn-full" onClick={onAdd}>{PT.addComputerLink}</button>
-      <button className="btn btn-ghost btn-full" onClick={onRecover}>{DRAFT.recoverLink}</button>
+      <button className="btn btn-ghost btn-full" onClick={onRecover}>{DT.recoverLink}</button>
     </DeviceScreen>
   );
 }
