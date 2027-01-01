@@ -67,7 +67,7 @@ describe('screen 3: on hold (mockup v2)', () => {
     const r = t(own({ title: 'Email · Replies to customers', profileName: 'Email', reason: 'rules_changed' }));
     expect(r).toContain('The rules for Email changed after you gave this. Give it again under the new rules so your AI can use it.');
     expect(r).toContain('Give again'); expect(r).not.toMatch(/\bEnd\b/);
-    expect(t(own({ reason: 'touch_missing' }))).toContain('None of your devices signed this mandate. Give it again so your AI can use it.');
+    expect(t(own({ reason: 'touch_missing' }))).toContain('None of your devices signed this mandate, so nothing can run under it. Give it again if you want your AI to use it.');
     const c = held({ reason: 'touch_missing' });
     expect(t(c)).toContain("None of Anna Muster's devices signed this mandate. Your AI cannot use it."); expect(t(c)).toContain('Only Anna Muster can give it again.');
     expect(html(c)).not.toContain('<button');

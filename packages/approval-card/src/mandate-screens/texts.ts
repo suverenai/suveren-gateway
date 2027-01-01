@@ -138,9 +138,7 @@ const S13_BASE = liveTexts({
   heldAlarmColleague: (owner: string): string => `Your AI cannot use it. Only ${owner} can give it again. Tell them, and tell your admin.`, // (mockup v2: "Tell her" made neutral)
   heldRulesChanged: (area: string): string => `The rules for ${area} changed after you gave this. Give it again under the new rules so your AI can use it.`, // (mockup v2, case 4)
   heldRulesChangedColleague: (area: string, owner: string): string => `The rules for ${area} changed after ${owner} gave this. Your AI cannot use it.`,
-  heldTouchMissing: 'None of your devices signed this mandate. Give it again so your AI can use it.', // mockup v2, case 4 (text round 2027-01-01: true on every way of giving)
-  heldTouchMissingStep: 'If you did not give this mandate, end it.', // (review 2027-01-01, as heldAlarmPersonal: nobody can use a mandate that was never given by you)
-  heldTouchMissingStepPhone: 'If you did not give this mandate, end it on your computer.', // (the phone's held cards carry no buttons)
+  heldTouchMissing: 'None of your devices signed this mandate, so nothing can run under it. Give it again if you want your AI to use it.', // (no End here: ending needs a grant of this chain, mandate-grants revoke; review 2027-01-01) // mockup v2, case 4 (text round 2027-01-01: true on every way of giving)
   heldTouchMissingColleague: (owner: string): string => `None of ${owner}'s devices signed this mandate. Your AI cannot use it.`,
   heldOnlyOwner: (owner: string): string => `Only ${owner} can give it again.`, // (mockup v2 table: a colleague's mandate)
   heldGiveAgain: 'Give again', // (mockup v2; was "Give it again")
