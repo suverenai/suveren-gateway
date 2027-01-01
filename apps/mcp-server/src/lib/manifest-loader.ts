@@ -538,12 +538,14 @@ export function invalidDisplayHintsReason(toolName: string, entry: unknown): str
 /**
  * UI spec §6.1 / §12.2 — an override's optional `summary`: the template the
  * gateway fills from the proposal's sealed values to write the approval's
- * one-sentence summary (apps/ui/src/lib/approval-summary.ts renders it, same
- * grammar). Shape-only: {path}, {a,b}, {path|money|percent|list|short|date},
- * optional parts in [ ]. Never AI text — the template is the manifest's.
+ * one-sentence summary (packages/approval-card/src/lib/approval-summary.ts renders it, same
+ * grammar). Shape-only: {path}, {a,b}, {path|money|percent|list|short|date|ref|id|scope},
+ * optional parts in [ ]. The template is the manifest's; the values are the AI's, so a value the format does not
+ * vouch for leaves the headline and is shown on its own line, "Written by the AI" (no manifest has to say so).
  */
-// `ref`: an id the card can name from its attached read — "Name (id)".
-const SUMMARY_FORMATS = ['money', 'percent', 'list', 'short', 'date', 'ref'];
+// `ref`: an id the card can name from its attached read. `id`: an identifier, shown in full. `scope`: a value the
+// mandate's scope checks — so the executionMapping must map that argument straight to a field.
+const SUMMARY_FORMATS = ['money', 'percent', 'list', 'short', 'date', 'ref', 'id', 'scope'];
 export function invalidSummaryReason(toolName: string, entry: unknown): string | null {
   if (entry === null || typeof entry !== 'object') return null;
   const summary = (entry as { summary?: unknown }).summary;
@@ -568,6 +570,11 @@ export function invalidSummaryReason(toolName: string, entry: unknown): string |
       return `${at} {${m[1]}} has an invalid field path`;
     }
     if (fmt !== undefined && !SUMMARY_FORMATS.includes(fmt)) return `${at} {${m[1]}} has unknown format "${fmt}"`;
+    if (fmt === 'scope') {
+      const mapping = (entry as { executionMapping?: Record<string, unknown> | null }).executionMapping;
+      const loose = paths.split(',').map((p) => p.trim()).find((p) => typeof mapping?.[p] !== 'string');
+      if (loose !== undefined) return `${at} {${m[1]}} is not a scope value: executionMapping does not map "${loose}" straight to a field`;
+    }
   }
   return null;
 }

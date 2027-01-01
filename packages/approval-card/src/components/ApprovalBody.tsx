@@ -15,6 +15,7 @@
  * The decision buttons belong to the caller (ApprovalCard).
  */
 import { approvalSummary } from '../lib/approval-summary';
+import { CardAiText } from './SummaryLine';
 import type { ReactNode } from 'react';
 import { hiddenLimitKeys, type ManifestGatingLike } from '../lib/simulation-only-limits';
 import { CREATE_MANDATE_TOOL, MANDATE_TILE_OMIT, omitLimitLabels, mandatePreviewParts, mandateTechnicalLine, mandateTitleParts, mandateTargetProfile, modeView } from '../lib/mandate-proposal';
@@ -368,6 +369,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
   const testSetup = isMandate
     ? profileIdentity(mandateTargetProfile(mandateArgs, proposal.profileId)).testSetup
     : (profileIdentity(proposal.profileId).testSetup || isTestSetupAction(proposal.tool));
+  const title = approvalSummary(proposal.tool, content.toolArgs, manifests, undefined, summaryPreviewFrom(previewData ?? undefined, content.toolArgs));
   // §12.2 — "Decide by …" only inside the last 24 hours.
   const due = deadlineLabel(proposal.expiresAt, Date.now());
   const parts = mandatePreviewParts(previewData && previewData.status === 'ok' && 'body' in previewData ? previewData.body.structured : undefined);
@@ -436,9 +438,10 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
         <span>{ageLabel(proposal.createdAt * 1000, Date.now())}</span>
         {testSetup && <span className="sim-mark">Test setup</span>}
       </div>
-      {/* §4.2.1 — one sentence from the manifest's summary template and the
-          sealed values (never AI text). */}
-      <h2 className="av3-title" style={{ order: 1 }} data-testid="approval-summary">{approvalSummary(proposal.tool, content.toolArgs, manifests, undefined, summaryPreviewFrom(previewData ?? undefined, content.toolArgs))}</h2>
+      {/* §4.2.1 — one sentence from the manifest's summary template, holding only the action: amounts, addresses, ids,
+          names the gateway read. What the AI wrote stands on its own line below, labelled (lib/approval-summary.ts). */}
+      <h2 className="av3-title" style={{ order: 1 }} data-testid="approval-summary">{title.headline}</h2>
+      {title.aiText && <CardAiText text={title.aiText} />}
         </>
       )}
       {isMandate && (

@@ -200,7 +200,7 @@
         "requiredValue": "unlimited"
       },
       "create_quote": {
-        "summary": "Quote[ {number}] of {value|money} net to {customer_id|ref}[ — {discount_pct|percent} discount]",
+        "summary": "Quote[ {number|id}] of {value|money} net to {customer_id|ref}[ — {discount_pct|percent} discount]",
         "executionMapping": {
           "value": "value",
           "discount_pct": "discount_pct",
@@ -264,7 +264,7 @@
         }
       },
       "update_quote": {
-        "summary": "Change quote: {value|money} net[ — {discount_pct|percent} discount]",
+        "summary": "Change quote[: {value|money} net][ — {discount_pct|percent} discount]",
         "executionMapping": {
           "value": "value",
           "discount_pct": "discount_pct",
@@ -358,7 +358,7 @@
       },
       "create_invoice": {
         "profile": "invoicing",
-        "summary": "Invoice[ {number}] of {net_total|money} net to {customer_id|ref}[ for order {order_id}]",
+        "summary": "Invoice[ {number|id}] of {net_total|money} net to {customer_id|ref}[ for order {order_id|id}]",
         "executionMapping": {
           "net_total": "net_total",
           "currency": "currency"
@@ -459,7 +459,7 @@
       },
       "create_credit_note": {
         "profile": "invoicing",
-        "summary": "Credit note[ {number}] of {credit_total|money} net for invoice {invoice_id}: {reason|short}",
+        "summary": "Credit note[ {number|id}] of {credit_total|money} net[ for invoice {invoice_id|id}]: {reason|short}",
         "executionMapping": {
           "credit_total": "credit_total",
           "currency": "currency"
@@ -542,7 +542,7 @@
       },
       "create_customer": {
         "profile": "master-data",
-        "summary": "New customer {name}, {country}[ — VAT ID {uid}]",
+        "summary": "New customer {name}, {country}[ — VAT ID {uid|id}]",
         "executionMapping": {},
         "staticExecution": { "action_type": "customer_create" },
         "actionLabel": "Customer created",
@@ -650,7 +650,7 @@
       },
       "create_item": {
         "profile": "master-data",
-        "summary": "New item {name} at {list_price|money} per {unit}, VAT {vat_rate|percent}",
+        "summary": "New item[ {name}] at {list_price|money}[ per {unit}][, VAT {vat_rate|percent}]",
         "executionMapping": { "list_price": "list_price" },
         "staticExecution": { "action_type": "item_create" },
         "actionLabel": "Item created",
@@ -684,7 +684,7 @@
       },
       "update_item_price": {
         "profile": "master-data",
-        "summary": "Change price of {id|ref}: {list_price|money}, VAT {vat_rate|percent}",
+        "summary": "Change price of {id|ref}[: {list_price|money}][, VAT {vat_rate|percent}]",
         "executionMapping": { "list_price": "list_price" },
         "staticExecution": { "action_type": "item_price" },
         "actionLabel": "Item price changed",

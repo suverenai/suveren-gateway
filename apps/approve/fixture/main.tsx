@@ -113,6 +113,7 @@ const wrap = { maxWidth: params.get('max') ? Number(params.get('max')) : 640, ma
 
 async function boot() {
   if (params.get('page') === 'colleague') { await (await import('./colleague')).bootColleague(); return; }
+  if (params.get('page') === 'headline') { await (await import('./headline')).bootHeadline(); return; }
   if (params.get('page')) { await (await import('./pages')).bootPages(); return; }
   if (card === 'phone' || card === 'phone-list' || card === 'phone-panel' || card === 'phone-top' || card === 'action-phone') await import('../src/approve.css');
   const listItem = {

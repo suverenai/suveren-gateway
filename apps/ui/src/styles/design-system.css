@@ -4359,6 +4359,15 @@ video.document-preview-media { width: 100%; }
   background: var(--neutral); color: var(--bg-elevated); font-size: var(--text-micro); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
 }
 .av3-title { font-size: 1.2rem; font-weight: 600; line-height: 1.3; letter-spacing: -0.012em; margin: 0 0 var(--space-4); border: 0; padding: 0; text-wrap: pretty; overflow-wrap: anywhere; }
+/* What the AI wrote, apart from the title: its label first, in words (never by colour alone), then the text. */
+.av3-title:has(+ .av3-ai) { margin-bottom: var(--space-1); }
+.av3-ai { margin: 0 0 var(--space-4); color: var(--prov-ai); overflow-wrap: anywhere; }
+.av3-ai-l { display: block; font-size: var(--text-micro); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.5; }
+.av3-ai-t { display: block; font-size: var(--text-body); line-height: 1.4; }
+/* The same in a one-line place: after the sentence, or on one shortened line of its own in an approval row. */
+.sum-ai { color: var(--prov-ai); font-weight: 400; overflow-wrap: anywhere; }
+.sum-ai-l { font-weight: 600; }
+.av3-row-title .sum-ai { display: block; font-size: var(--text-body-sm); letter-spacing: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 /* Failed check, over-limit block, notice: only when present */
 .av3-body .card-checks-top { margin: 0 0 var(--space-4); }

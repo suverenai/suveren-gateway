@@ -342,7 +342,7 @@
         }
       },
       "CreateCapture": {
-        "summary": "Capture of {amount_value|money} from payment {payment_id}",
+        "summary": "Capture of {amount_value|money}[ from payment {payment_id|id}]",
         "actionLabel": "Capture created",
         "display": {
           "currencyField": "amount_currency"
@@ -364,7 +364,7 @@
         }
       },
       "UpdateCustomer": {
-        "summary": "Change payment customer {customer_id}[ — {name}]",
+        "summary": "Change payment customer {customer_id|id}[ — {name}]",
         "actionLabel": "Payment customer updated",
         "executionMapping": {},
         "staticExecution": {
@@ -372,7 +372,7 @@
         }
       },
       "RevokeMandate": {
-        "summary": "Revoke payment authorisation {mandate_id} for customer {customer_id}",
+        "summary": "Revoke payment authorisation {mandate_id|id}[ for customer {customer_id|id}]",
         "actionLabel": "Payment authorisation revoked",
         "executionMapping": {},
         "staticExecution": {

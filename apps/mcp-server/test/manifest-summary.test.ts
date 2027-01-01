@@ -19,6 +19,8 @@ describe('invalidSummaryReason', () => {
     expect(invalidSummaryReason('x', { summary: 'Quote of {value|money} net[ — {discount_pct|percent} discount]' })).toBeNull();
     expect(invalidSummaryReason('x', { summary: 'Update contact {name,id}' })).toBeNull();
     expect(invalidSummaryReason('x', { summary: 'Event[ on {start.dateTime,start.date|date}]' })).toBeNull();
+    expect(invalidSummaryReason('x', { summary: 'Delete {id|id}' })).toBeNull();
+    expect(invalidSummaryReason('x', { summary: 'Release {repo|scope}', executionMapping: { repo: 'allowed_repos' } })).toBeNull();
   });
 
   it('rejects empty, unbalanced, nested, unknown formats and bad paths', () => {
@@ -29,6 +31,9 @@ describe('invalidSummaryReason', () => {
     expect(invalidSummaryReason('x', { summary: '{a|bold}' })).toMatch(/unknown format/);
     expect(invalidSummaryReason('x', { summary: '{a|money|percent}' })).toMatch(/more than one format/);
     expect(invalidSummaryReason('x', { summary: '{a b}' })).toMatch(/invalid field path/);
+    // `scope` is a claim the gateway checks the value: only for an argument mapped straight to a field.
+    expect(invalidSummaryReason('x', { summary: 'Release {repo|scope}' })).toMatch(/is not a scope value: executionMapping does not map "repo"/);
+    expect(invalidSummaryReason('x', { summary: 'To {to|scope}', executionMapping: { to: [{ field: 'n', transform: 'length' }] } })).toMatch(/is not a scope value/);
     expect(invalidSummaryReason('x', { summary: 'x'.repeat(201) })).toMatch(/at most 200/);
   });
 });
