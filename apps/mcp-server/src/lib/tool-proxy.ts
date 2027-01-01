@@ -39,7 +39,8 @@ import {
   stripAttachmentsSealedMeta,
 } from './attachment-resolution';
 import { validateDocumentReferences, validateInsertReferences } from './attachment-reference';
-import { attachmentNotAllowedText, refusalNextStep, usedUpLimitText, pickerCard, howToGetMandate } from './guidance';
+import { attachmentNotAllowedText, refusalNextStep, usedUpLimitText, pickerCard, howToGetMandate, onHoldRefusal } from './guidance';
+import { givenOnRemovedDevice } from './kept-gates';
 import { setupMandateFacts, newestProfileOf, withSignWay } from './guidance-runtime';
 import { verifyTicket, TicketBindingMismatchError, mandateForTicket } from './ticket-verify';
 import { wireExecutionContext as hapWireExecutionContext, checkExecutionValues, missingSumFields } from '@hap/core';
@@ -1194,7 +1195,9 @@ function createGatedToolHandlerInner(
         type: 'text',
         text: refusals.length > 0
           ? `Refused: ${reasons.charAt(0).toUpperCase() + reasons.slice(1)} No ticket was requested.`
-          : noMandateRefusal(tool.namespacedName, profile!, integrationManager.noMandateText?.(tool.integrationId), cardNameOf(tool), profile!, await setupWay()),
+          : givenOnRemovedDevice(state.cache).some(p => toolAreas.some(a => profileMatches(p, a)))
+            ? onHoldRefusal(tool.namespacedName, areaName(profile!))
+            : noMandateRefusal(tool.namespacedName, profile!, integrationManager.noMandateText?.(tool.integrationId), cardNameOf(tool), profile!, await setupWay()),
       }],
       isError: true,
     };

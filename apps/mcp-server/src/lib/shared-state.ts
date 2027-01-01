@@ -155,6 +155,7 @@ export class SharedState {
     // switch off sets nothing, and the cache is the one of every earlier release.
     if (deviceKeysEnabled()) {
       this.cache.setGrantGate(makeGrantGate({ sp: this.spClient, cp: controlPlaneDevice, bodies: this.bodyHold() }));
+      this.cache.useNotStanding(() => controlPlaneDevice.notStanding!());
     }
     // The re-check runs in both modes: an ended mandate stops reads within about five minutes.
     this.cache.startGrantRecheck();
@@ -324,7 +325,7 @@ export class SharedState {
    * confirmed right now. What the cache knows comes first. Otherwise, with a sign-in (then the gate store is open too), a mandate
    * whose gate is no longer stored was ended or removed before this process started: said as "no longer usable".
    */
-  whyMandateGone(authorizationId: string): 'revoked' | 'expired' | 'unusable' | undefined {
+  whyMandateGone(authorizationId: string): 'revoked' | 'expired' | 'on_hold' | 'unusable' | undefined {
     const known = this.cache.whyGone(authorizationId);
     if (known) return known;
     return this.spClient.isUnlocked() && !this.gateStore.hasAuthorization(authorizationId) ? 'unusable' : undefined;

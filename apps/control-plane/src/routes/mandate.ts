@@ -27,7 +27,7 @@ function answerRefusal(res: Response, err: unknown): void {
 
 /** What the page's read-only routes ask of the MCP server (it owns the verdicts and the signed copies). */
 export interface MandateReads {
-  heldBack(): Promise<Array<{ authorizationId: string; code: string; profileId?: string; ownerDid?: string; mandateId?: string; removable?: boolean }>>;
+  heldBack(): Promise<Array<{ authorizationId: string; code: string; profileId?: string; ownerDid?: string; mandateId?: string; removable?: boolean; listedByServer?: boolean }>>;
   signedMandate(id: string): Promise<{ old: SignedMandate; team: { approverDids: string[]; approvals: number | null; caps: Record<string, number> } } | { refusal: string; code: string }>;
 }
 
@@ -107,11 +107,30 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
           ownerName: !ownerIsYou && createdBy && g ? g.names.get(createdBy) ?? null : null,
           adminName: g?.adminName ?? null,
           workspace: g?.personal ? 'personal' : 'team',
+          // not given on this computer, only listed by the Authority Server: the card says so until the person gives it again
+          listedByServer: h.listedByServer === true,
           // the MCP server's own word: a mandate it keeps but does not use, which the person may remove from this computer (C4)
           removable: h.removable === true,
         });
       }
       res.json({ held: out });
+    } catch (err) { answerRefusal(res, err); }
+  });
+
+  // "Give again" of a mandate given on a device that was removed since: what it said, each part only when it is what that device signed.
+  // Read-only: nothing is given here. The person sees it on the give page and confirms a NEW mandate.
+  router.get('/give-again/:authorizationId', async (req, res) => {
+    try {
+      const d = deps();
+      const id = req.params.authorizationId;
+      if (!d.grants?.active()) { res.status(409).json(NOT_SET_UP); return; }
+      if (!/^authz_[0-9a-f-]{36}$/.test(id)) { res.status(400).json({ error: 'bad_request', code: 'bad_request', message: 'Bad request.' }); return; }
+      const content = await d.grants.formerContent(id, async (profileId) => {
+        const r = await d.as('GET', `/api/profiles/${encodeURIComponent(profileId)}`);
+        return r.status === 200 && r.body && typeof r.body === 'object' ? r.body as never : null;
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(content);
     } catch (err) { answerRefusal(res, err); }
   });
 
@@ -290,7 +309,11 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       const r = await d.grants.revoke(authorizationId);
       void d.resyncGates?.().catch(() => {});
       res.json({ ok: true, mandateId: r.mandateId, version: r.version });
-    } catch (err) { answerRefusal(res, err); }
+    } catch (err) {
+      // Already ended by another device: the gate here learns it now, not at its next check in up to five minutes.
+      if ((err as { code?: unknown })?.code === 'mandate_revoked') void deps().resyncGates?.().catch(() => {});
+      answerRefusal(res, err);
+    }
   });
   // The person compared another person's identity code (their own screen against this one): that DID is then one this gateway
   // honours mandates of, and names as an approver. Page session only (this router sits behind it); never the AI path.

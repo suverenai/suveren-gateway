@@ -8,6 +8,7 @@
  *   member: the admin changed -> compare again (the host shows the join screen); the admin took a new identity -> a note only (take-over deferred, DEC-82); a hand-over to this person -> [Take over]
  */
 import { S13 } from './texts';
+import { TeamListCode } from './TeamListRepair';
 import type { AdminChangesView, MemberChangesView, ReplaceOfferView, RemoveOfferView } from './interface';
 
 export interface TeamChangesActions {
@@ -35,8 +36,8 @@ export interface TeamChangesPanelProps {
   /** The colleague the admin picked to remove (team approval S2). */
   removeChosen?: string;
   /** The sentence of the last answer, if any, and whether it was a success. `near: 'remove'`: the answer to a removal, shown right under
-   * the "Remove a colleague" box (where the person pressed), not at the end of the panel (owner walk 2026-12-28, finding 6). */
-  result: { text: string; ok: boolean; near?: 'remove' } | null;
+   * the "Remove a colleague" box, `near: 'top'` under the title (where the person pressed), not at the end of the panel (owner walk 2026-12-28, finding 6). */
+  result: { text: string; ok: boolean; near?: 'remove' | 'top' } | null;
   /** Per person: the wrong-code sentence, when the last check did not match. */
   wrong: Record<string, string>;
   actions: TeamChangesActions;
@@ -93,7 +94,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
   const result = p.result && <p role={p.result.ok ? 'status' : 'alert'} data-testid="changes-result" className={p.result.ok ? 'msg-success' : 'msg-error'}>{p.result.text}</p>;
   if (c.role === 'member') {
     const h = c.handover;
-    if (!c.adminGone && !h) return result ?? null;
+    if (!c.adminGone && !h) return result || c.listCode ? <section className="ob-part tm-stack">{result}{c.listCode && <TeamListCode code={c.listCode} />}</section> : null;
     return (
       <section className="tm-stack" data-testid="team-changes">
         <h3 className="card-title">{S13.changesTitle}</h3>
@@ -107,6 +108,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
         )}
         {c.adminGone && <p role="status" data-testid="changes-admin-gone">{S13.changesAdminGone}</p>}
         {result}
+        {c.listCode && <TeamListCode code={c.listCode} />}
       </section>
     );
   }
@@ -115,9 +117,11 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
   const nothing = c.remove.length === 0 && c.replace.length === 0 && !c.resign && !c.handover;
   const h = c.handover;
   const nearRemove = p.result?.near === 'remove';
+  const atTop = p.result?.near === 'top';
   return (
     <section className="tm-stack" data-testid="team-changes">
       <h3 className="card-title">{S13.changesTitle}</h3>
+      {atTop && result}
       {c.remove.map(o => (
         <div key={o.did} className="card tm-stack" data-testid="changes-remove">
           <p>{removeIntro(o)}</p>
@@ -171,7 +175,8 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
         {h && <button type="button" data-testid="changes-handover-withdraw" className="btn" disabled={p.busy} onClick={a.handoverWithdraw}>{S13.changesHandoverWithdraw}</button>}
       </div>
       {nothing && <p style={{ color: 'var(--text-secondary)' }} data-testid="changes-none">{S13.changesNone}</p>}
-      {!nearRemove && result}
+      {!nearRemove && !atTop && result}
+      {c.listCode && <TeamListCode admin code={c.listCode} />}
     </section>
   );
 }

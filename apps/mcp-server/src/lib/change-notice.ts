@@ -96,11 +96,12 @@ function sameTools(a: string[] | undefined, b: string[] | undefined): boolean {
 
 /**
  * What this gateway knows about a mandate that is no longer in the list: it was `revoked` (or replaced), it `expired`, or it is
+ * `on_hold` (the device it was given on left the account; the person can give it again), or it is
  * `unusable` here for another reason (held back, no longer known to the server, removed from this computer). `undefined`: it is only
  * not confirmed right now (no sign-in, no fresh answer from the Authority Server). A missing mandate alone is never an ending: after
  * a night without a sign-in the AI was told that mandates nobody had revoked were "revoked" (field, 2027-01-01).
  */
-export type WhyGone = 'revoked' | 'expired' | 'unusable' | undefined;
+export type WhyGone = 'revoked' | 'expired' | 'on_hold' | 'unusable' | undefined;
 
 /**
  * What the AI should be taken to know now: the list as it is, plus every mandate it was told that is merely not confirmed. Those
@@ -173,12 +174,14 @@ export function changeNote(
   const why = (m: MandateSeen): WhyGone => (m.expiresAt <= nowSeconds ? 'expired' : whyGone(m.id) ?? 'unusable');
   const expired = gone.filter(m => why(m) === 'expired');
   const revoked = gone.filter(m => why(m) === 'revoked');
+  const onHold = gone.filter(m => why(m) === 'on_hold');
   const unusable = gone.filter(m => why(m) === 'unusable');
   const events = [
     added.length > 0 ? `added ${quoted(added)}` : '',
     edited.length > 0 ? `edited ${quoted(edited)}` : '',
     revoked.length > 0 ? `revoked ${quoted(revoked)}` : '',
     expired.length > 0 ? `expired ${quoted(expired)}` : '',
+    onHold.length > 0 ? `on hold until given again ${quoted(onHold)}` : '',
     unusable.length > 0 ? `no longer usable on this gateway ${quoted(unusable)}` : '',
   ].filter(Boolean);
   if (events.length > 0) {

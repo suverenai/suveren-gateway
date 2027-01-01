@@ -26,9 +26,11 @@ export function isHeldShown(r: HeldReason): boolean {
  * Nothing at all when none. `held` is the page's own load of the gateway's verdicts (the list uses the same one); `titles` are the
  * mandates' own titles from the page's list (the card's name; the area only as fallback); `onGiveAgain` and `onEnd` are the page's flows.
  */
-export function HeldBackHost({ held, titles, onGiveAgain, onEnd, onRemove, removingId }: {
+export function HeldBackHost({ held, titles, server, onGiveAgain, onEnd, onRemove, removingId }: {
   held: HeldRaw[];
   titles?: Map<string, string>;
+  /** The Authority Server's name, for a mandate this computer knows only from its list. */
+  server?: string;
   onGiveAgain?: (m: HeldBackMandate) => void;
   onEnd?: (m: HeldBackMandate) => void;
   /** "Remove from this computer" (C4), offered only where the gateway says the mandate is kept unused (`removable`). */
@@ -39,6 +41,7 @@ export function HeldBackHost({ held, titles, onGiveAgain, onEnd, onRemove, remov
     mandateId: h.authorizationId, profileName: h.profileName, title: titles?.get(h.authorizationId) ?? h.title ?? null,
     ownerName: h.ownerName, ownerIsYou: h.ownerIsYou, reason: hostHeldReason(h), adminName: h.adminName, workspace: h.workspace,
     removable: h.removable === true,
-  })), [held, titles]);
+    ...(h.listedByServer ? { listedBy: server ?? 'the Authority Server' } : {}),
+  })), [held, titles, server]);
   return <HeldBackList mandates={mandates} host="gateway" onGiveAgain={onGiveAgain} onEnd={onEnd} onRemove={onRemove} removingId={removingId} />;
 }

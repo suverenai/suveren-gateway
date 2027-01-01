@@ -106,7 +106,7 @@ const S13_BASE = liveTexts({
   giveErrApproverNotInList: 'One of the approvers is not on the member list. Nothing changed. Ask your admin to add them (Team page) or to choose other approvers.', // approved (owner, 2026-12-23)
   /** The team has no member list at all (not "could not be checked"): the admin starts it. */
   giveErrTeamListMissing: 'No colleague can approve yet: your team has no member list. Nothing changed. Ask your admin to start it on the Team page.', // approved 2026-12-22
-  giveErrTeamListUnavailable: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // approved 2026-12-01
+  giveErrTeamListUnavailable: "Your team's member list could not be checked. Nothing changed. Open Team on this computer: if it shows a step, do it. If not, try again later or ask your admin.",
   giveErrNotDelivered: 'The mandate could not reach the gateway, so it was ended again. Give it again.', // 224
   giveAnyDevice: 'You can do this on any of your devices. The mandate then holds for all of them.', // 225
   // "Give on your phone" on a computer without Touch ID (DEC-90, mockup phone-d3-live.html v7, Gateway view).
@@ -140,6 +140,11 @@ const S13_BASE = liveTexts({
   heldRulesChangedColleague: (area: string, owner: string): string => `The rules for ${area} changed after ${owner} gave this. Your AI cannot use it.`,
   heldTouchMissing: 'None of your devices signed this mandate, so nothing can run under it. Give it again if you want your AI to use it.', // (no End here: ending needs a grant of this chain, mandate-grants revoke; review 2027-01-01) // mockup v2, case 4 (text round 2027-01-01: true on every way of giving)
   heldTouchMissingColleague: (owner: string): string => `None of ${owner}'s devices signed this mandate. Your AI cannot use it.`,
+  /** Given on a device that was removed since, by another device or by a recovery with the master code. Nobody revoked it. */
+  heldDeviceRemoved: 'You gave this on a device that is no longer in your account. Your AI cannot use it until you give it again.',
+  heldDeviceRemovedPhone: 'You gave this on a device that is no longer in your account. Your AI cannot use it until you give it again on your computer.',
+  /** This computer never held it: what the card shows comes from the server, until the person gives it again. */
+  heldListedBy: (server: string): string => `This card comes from the list of ${server}, not from this computer. Check every value before you give it again.`,
   heldOnlyOwner: (owner: string): string => `Only ${owner} can give it again.`, // (mockup v2 table: a colleague's mandate)
   heldGiveAgain: 'Give again', // (mockup v2; was "Give it again")
   heldGiveAgainPhone: 'Give again with your screen lock', // (mockup v2, phone; 2027-01-01 "screen lock": true on Face ID, fingerprint and PIN phones)
@@ -272,7 +277,7 @@ const S13_BASE = liveTexts({
   /** the list moved while the admin looked (409 LIST_HEAD_MOVED). */
   joinErrMoved: "The team's list changed while you were adding. Nothing changed. Try again.",
   /** the gateway could not check the team's list. */
-  joinErrTrust: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // = giveErrTeamListUnavailable (approved 2026-12-01)
+  joinErrTrust: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // approved 2026-12-01
   /** the person asking has no device keys (the request carries no identity). */
   joinErrNoChain: (member: string): string => `${member} has not finished setting up Suveren yet. Ask them to finish it.`,
   /** the check key of this device is missing or not named by the device list. */
@@ -294,9 +299,9 @@ const S13_BASE = liveTexts({
   listStartPasswordNote: 'Type your unlock password to start the member list of your team.',
   listStartPasswordButton: 'Sign the team list with your unlock password', // approved 2026-12-23 (password computers)
   // P1 (approved 2026-12-23, option A): the admin needs a second device that can sign before the member list is started.
-  listNeedDevice: "Before you start the member list, add a second device: your phone, or another computer. If you have only one and lose it, nobody can sign for your team any more.", // approved 2026-12-23
+  listNeedDevice: "Before you start the member list, add a second device: your phone, or another computer. If you have only one and lose it, you can only sign for your team again with your master code and a code from a member.",
   // The member list EXISTS and only one device of the admin can sign (approved 2026-12-23).
-  listOneDevice: 'Only one of your devices can sign for your team. If you lose it, nobody can sign for your team any more. Add a second device.', // approved 2026-12-23
+  listOneDevice: 'Only one of your devices can sign for your team. If you lose it, you can only sign for your team again with your master code and a code from a member. Add a second device.',
   listNeedDeviceButton: 'Add a device', // approved 2026-12-23
   listErrSecondDevice: 'Add a second device first. Nothing changed.', // approved 2026-12-23
   listStartAs: (name: string): string => `The list will name you ${name}.`, // approved 2026-12-23: the name the list will carry for you, shown before you sign
@@ -356,6 +361,32 @@ const S13_BASE = liveTexts({
   changesResignButton: 'Sign the list again with Touch ID',
   changesResignPasswordButton: 'Sign the list again with your unlock password', // approved 2026-12-28 (password computers)
   changesResignDone: 'The list is signed again.',
+  // ── the list is signed again on a computer that cannot check it by itself (recovery with the master code, signing computer removed) ──
+  repairTitle: 'Check your member list and sign it again',
+  repairIntro: 'The device that signed this list is no longer in your account, so check the names before you sign it again.',
+  repairYou: '(you)',
+  repairSince: (date: string): string => `On the list since ${date}`,
+  repairLeft: (name: string): string => `${name} left the team and is taken off.`,
+  repairRemoved: (name: string): string => `${name} was removed from the team and is taken off.`,
+  repairGone: (name: string): string => `${name} is no longer in the team and is taken off.`,
+  repairAsk: 'Ask someone who is in your team today to read you the list code from their Team page, in person or by phone.',
+  repairNoCodeTitle: 'They see no code?',
+  repairNoCode: 'They update Suveren Gateway and open Team again, or you ask someone else. If nobody can read you a code, you cannot sign this list and need a new team.',
+  repairType: 'List code',
+  repairCheck: 'Check the list code',
+  repairWrong: 'This code does not match. Check what you typed, or ask someone else for theirs.',
+  repairMatched: 'The code matches.',
+  repairClosed: 'Three list codes did not match. Nothing was signed. If you mistyped, restart Suveren Gateway and try again. If not, do not sign this list: you need a new team.',
+  repairAlone: 'This list names only you. If your team has other members, do not sign it: this is the wrong list.',
+  repairWrongName: 'Someone should not be on the list? Sign first, then remove them on this page.',
+  repairErrChanged: 'The list changed since you looked. Nothing was signed. Check it again from the start.',
+  repairErrCode: 'Check the list code first. Nothing was signed.',
+  listCodeTitle: 'List code of your team',
+  listCodeWhy: 'Your admin may ask you for this code after losing a device. Read it to them in person or by phone, never by email or chat. You do not need to do anything else.',
+  listCodeWhyAdmin: 'Your members see the same code. After losing a device, you ask one of them for it.',
+  againIntro: (admin: string): string => `This computer can no longer check that you confirmed ${admin}. Ask ${admin} to read you the identity code from their Devices page, in person or by phone, never by email or chat. Until then, approvals from your colleagues do not count here.`,
+  againTitle: (admin: string): string => `Confirm ${admin} again`,
+  againDone: 'Done. This computer accepts your team again.',
   // hand-over, both sides
   changesHandoverTitle: 'Hand the team over',
   changesHandoverIntro: 'Choose who becomes the admin. You and they both confirm on your own devices. Your members do not need to do anything.', // = the approved Windows sentence: true on every way of confirming
@@ -377,7 +408,7 @@ const S13_BASE = liveTexts({
   /** the admin took a new identity; a take-over is deferred (DEC-82), so the member is only told what must happen. */
   changesAdminGone: 'Your admin took a new identity and cannot sign for the team any more. The admin must set up the team again. Until then your team list does not change.',
   // refusals
-  changesErrTrust: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // = giveErrTeamListUnavailable (approved 2026-12-01)
+  changesErrTrust: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // approved 2026-12-01
   changesErrNoReplacement: 'There is nothing to confirm for this person any more. Nothing changed.',
   changesErrNotCompared: 'Compare identity codes first. Nothing changed.',
   changesErrAnchor: 'This person has not compared your identity code yet. Nothing changed.',

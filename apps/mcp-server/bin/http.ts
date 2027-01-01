@@ -375,7 +375,9 @@ app.post('/internal/clear-session', internalOnly, (req: Request, res: Response) 
  * Mandates this gateway holds back, with its own verdict code (the page's "held back" list; control plane only, read-only).
  * A check that could not be made (the Authority Server or control plane unreachable) is not a verdict and is not listed.
  */
-app.get('/internal/held-back', internalOnly, (_req: Request, res: Response) => {
+app.get('/internal/held-back', internalOnly, async (_req: Request, res: Response) => {
+  // Never held up by a slow server: what is known is answered, the question goes on (attestation-cache.ts).
+  await state.cache.syncNotStanding({ waitMs: 3_000, maxAgeMs: 10_000 });
   // `removable`: a mandate this gateway keeps but does not use (the re-sync's hold), which the person may remove (C4, lib/kept-gates.ts).
   res.json({ held: heldBackList(state.cache) });
 });
@@ -554,6 +556,9 @@ app.post('/internal/resync-gates', internalOnly, async (_req: Request, res: Resp
   // workspace with nothing cached yet, and the next cache write should
   // still see the current value.
   await state.cache.refreshActiveWorkspace();
+
+  // Before the early return: a computer set up with the master code holds no gate at all, and its person's mandates wait to be given again.
+  await state.cache.syncNotStanding({ waitMs: 4_000 });
 
   const gates = state.gateStore.getAll();
   if (gates.length === 0) {

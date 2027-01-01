@@ -161,7 +161,7 @@ export function StartPage() {
     return (
       <>
         <PasswordScreen busy={st.busy} error={st.error} success={st.success} onSubmit={(p, a) => void setPassword(p, a)} />
-        {st.way && !st.busy && <button className="btn btn-ghost btn-full" style={{ maxWidth: 416, margin: '0 auto', display: 'block' }} data-testid="start-way-back" onClick={() => setSt({ step: 'connect', busy: false })}>{DRAFT.recoverBack}</button>}
+        {st.way && !st.busy && <button className="btn btn-ghost btn-full" style={{ maxWidth: 416, margin: '0 auto', display: 'block' }} data-testid="start-way-back" onClick={() => setSt({ step: 'connect', busy: false })}>{DT.recoverBack}</button>}
         {st.account && <p className="text-muted" style={{ textAlign: 'center' }}>{T.startConnectedAs(st.account.name, st.account.email)}</p>}
       </>
     );
@@ -188,9 +188,9 @@ export function StartPage() {
       {st.error && <Notice kind="error">{st.error}</Notice>}
       <button className="btn btn-primary btn-full btn-lg" onClick={() => void connect()} disabled={st.busy}>{T.connectButton}</button>
       {/* An account that already has a device: the same two ways as on a set-up computer's choice (NotSetUpChoices). */}
-      <p style={{ marginTop: '1.5rem' }}>{DRAFT.startHaveDevice}</p>
+      <p style={{ marginTop: '1.5rem' }}>{DT.startHaveDevice}</p>
       <button className="btn btn-secondary btn-full" data-testid="start-add" onClick={() => void otherWay('add')} disabled={st.busy}>{PT.addComputerLink}</button>
-      <button className="btn btn-ghost btn-full" data-testid="start-recover" onClick={() => void otherWay('recover')} disabled={st.busy}>{DRAFT.recoverLink}</button>
+      <button className="btn btn-ghost btn-full" data-testid="start-recover" onClick={() => void otherWay('recover')} disabled={st.busy}>{DT.recoverLink}</button>
       {/* No account-key link here (approved copy B6): this page is offered only on a pristine vault (vault.isPristine:
           no unlock password, no API-key verifier, nothing stored). A gateway from before device keys has a vault with a
           verifier and no password, so it never comes here: it goes straight to the account-key sign-in (LoginOrStart). */}

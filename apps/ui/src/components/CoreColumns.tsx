@@ -50,13 +50,14 @@ function viaPart(system: string | undefined, area: string): string | null {
 
 interface Props {
   auths: PendingItem[];
-  activeCount: number;
+  /** The mandates this gateway honours (authorization ids): none that it holds back. */
+  inForce: readonly string[];
   /** Pending, deduplicated: my domain's proposals + those routed to me as approver. */
   waiting: Proposal[];
   waitingReady: boolean;
 }
 
-export function CoreColumns({ auths, activeCount, waiting, waitingReady }: Props) {
+export function CoreColumns({ auths, inForce, waiting, waitingReady }: Props) {
   const [receipts, setReceipts] = useState<ExecutionReceipt[] | null>(null);
   const [lastSeen, setLastSeen] = useState<number | null>(null);
   const [manifests, setManifests] = useState<IntegrationManifest[]>([]);
@@ -119,6 +120,8 @@ export function CoreColumns({ auths, activeCount, waiting, waitingReady }: Props
     }),
     [today, catalog, manifests, titles, localAuths, profiles],
   );
+  // In force and without an action today.
+  const quiet = inForce.filter(id => !atWork.some(m => m.authorizationId === id)).length;
   const newGroups = groups.filter(g => g.newCount > 0).length;
   const oldestFirst = [...waiting].sort((a, b) => a.createdAt - b.createdAt);
   // Approved tickets were decided by the person; they fill what the automatic groups leave of the 5 rows.
@@ -253,12 +256,12 @@ export function CoreColumns({ auths, activeCount, waiting, waitingReady }: Props
             ))}
           </div>
         )}
-        {receipts !== null && activeCount > atWork.length && (
+        {receipts !== null && quiet > 0 && (
           <p className="core-quiet-line">
-            {activeCount - atWork.length} more mandate{activeCount - atWork.length === 1 ? '' : 's'} in force — no actions today.
+            {quiet} more mandate{quiet === 1 ? '' : 's'} in force — no actions today.
           </p>
         )}
-        {activeCount > 0 && <Link to="/mandates" className="ob-btn dash-btn">All mandates</Link>}
+        {auths.length > 0 && <Link to="/mandates" className="ob-btn dash-btn">All mandates</Link>}
       </section>
     </div>
   );

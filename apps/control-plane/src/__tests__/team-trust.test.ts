@@ -405,6 +405,19 @@ describe('a member\'s gateway verifies the team\'s list with hap-core', () => {
     expect(store.colleagues().sort()).toEqual([t.A.did, B.did, t.M.did].sort());
   });
 
+  it('an admin by hand-over whose own anchor no longer verifies is checked by their own signatures; anybody else with such an anchor is refused', async () => {
+    const t = await team(); const B = await person('Berta');
+    const v3 = await listOf({ version: 3, prev: t.v2.list, members: [t.A, t.M], admin: t.M, handover: t.A });
+    const bad = { ...t.anchor, sig: (await anchorOf(B, t.A)).sig };
+    const store = new TeamTrustStore(await vault());
+    const r = rig({ me: t.M, chains: [t.A, t.M], store });
+    r.served.anchor = bad;
+    r.served.lists = [t.v1, t.v2];
+    expect(await refreshTeamTrust(r.env), 'a member').toEqual({ ok: false, code: 'team_anchor_invalid' });
+    r.served.lists = [t.v1, t.v2, v3];
+    expect(await refreshTeamTrust(r.env), 'the admin').toMatchObject({ ok: true, team: { version: 3, adminDid: t.M.did } });
+  });
+
   it('after a hand-over the NEW admin\'s own gateway verifies too, first as the member it was, then as the admin it is', async () => {
     const t = await team();
     const B = await person('Bea');

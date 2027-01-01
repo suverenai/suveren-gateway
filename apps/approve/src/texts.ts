@@ -195,12 +195,22 @@ export const P = liveTexts({
   removeComputerEffect: (label: string): string => `${label} can no longer sign in, read new requests or decide. Suveren on ${label} locks.`,
   removePhoneEffect: (label: string): string => `${label} can no longer sign in, read new requests or decide.`,
   removeLogins: (label: string): string => `The logins of your connected systems stay on ${label} until someone clears Suveren\'s data on it. If it was lost or stolen, change those passwords too.`,
+  /** What stops with the device: mandates given on it. `n` undefined = not read (yet), so it is said without a number. */
+  removeMandates: (n: number | undefined, self: boolean): string => {
+    const on = self ? 'on this phone' : 'on it';
+    const again = 'You give them again on a computer.';
+    if (n === undefined) return `Mandates given ${on} stop: your AI can no longer use them. ${again}`;
+    return n === 1 ? `1 mandate was given ${on}. It stops: your AI can no longer use it. You give it again on a computer.`
+      : `${n} mandates were given ${on}. They stop: your AI can no longer use them. ${again}`;
+  },
+  /** The device signed the member list of a team this person runs. */
+  removeSignedTeam: (label: string): string => `${label} signed your team's member list. After you remove it, open Team on a computer of yours and sign the list again; it may ask for a code that a member reads to you. Until then, your team may not be able to approve for each other.`,
   removeSelfEffect: 'This phone can no longer sign in, read requests or decide. The app then clears its data on this phone.',
   removeListAfter: SP.admitListTitle, // shared (approval-card pairing-texts): "Your devices after this:"
   removeButton: 'Remove with your screen lock', // (DEC-85 "... with your touch"; 2027-01-01 "screen lock": true on Face ID, fingerprint and PIN phones)
   /** UI review (DEC-88): the destructive button names what it removes. Replaces removeButton on the screen. */
   // Approved 2026-12-23: shown when, after this removal, ONE device that can confirm changes is left (read from this person's own verified chain).
-  removeLastButOne: 'This leaves you one device that can confirm changes. If it is lost, you cannot add or remove people in your team.', // approved 2026-12-23
+  removeLastButOne: 'This leaves you one device that can confirm changes. If it is lost, you need your master code.',
   // Approved 2026-12-23: the button on that screen.
   removeAnyway: (_label: string, _self: boolean): string => 'Remove it anyway', // approved 2026-12-23
   removeButtonNamed: (label: string, self: boolean): string => (self ? 'Remove this phone with your screen lock' : `Remove ${label} with your screen lock`),

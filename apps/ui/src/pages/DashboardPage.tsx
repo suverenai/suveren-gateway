@@ -16,6 +16,7 @@ import { RecentBlocks } from '../components/RecentBlocks';
 import { CoreColumns } from '../components/CoreColumns';
 import { ReportLine } from '../components/ReportLine';
 import { SkippedCommitmentsCard } from '../components/SkippedCommitmentsCard';
+import { hostHeldReason, isHeldShown } from '../components/device/HeldBackHost';
 import { bucketAuths } from '../lib/auth-status';
 import { buildIntegrationAttentionItems, buildPausedSummaries } from '../lib/integration-attention';
 import { deriveFirstRunCard, pausedSummariesToShow } from '../lib/first-run-card';
@@ -41,6 +42,8 @@ export function DashboardPage() {
   // local integration data was ready in ~100ms. Each card now reveals
   // itself as soon as its own source resolves.
   const [authsReady, setAuthsReady] = useState(false);
+  // Mandates this gateway holds back are not in force, whatever the Authority Server lists (the same source as the Mandates page).
+  const [heldIds, setHeldIds] = useState<ReadonlySet<string>>(new Set());
   const [archivedIds, setArchivedIds] = useState<string[]>([]);
   const [proposalsReady, setProposalsReady] = useState(false);
   const [aiReady, setAiReady] = useState(false);
@@ -61,6 +64,7 @@ export function DashboardPage() {
     spClient.getMyAttestations()
       .then(v => { setAuths(v); setAuthsReady(true); })
       .catch(() => setAuthsReady(true));
+    void spClient.getHeldBack().then(h => { if (h) setHeldIds(new Set(h.filter(x => isHeldShown(hostHeldReason(x))).map(x => x.authorizationId))); });
     spClient.getArchivedMandates()
       .then(setArchivedIds)
       .catch(() => setArchivedIds([]));
@@ -227,7 +231,7 @@ export function DashboardPage() {
           card's one action would just be noise before anything exists yet. */}
       {!showFirstRun && <>
       {/* UI spec §12.4 — the three core-object columns */}
-      <CoreColumns auths={auths} activeCount={active.length} waiting={waiting} waitingReady={proposalsReady} />
+      <CoreColumns auths={auths} inForce={active.filter(a => !heldIds.has(a.authorization_id)).map(a => a.authorization_id)} waiting={waiting} waitingReady={proposalsReady} />
       {/* A new report waits to be read — one line, gone once it is opened. */}
       <ReportLine />
 

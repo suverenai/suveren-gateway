@@ -11,10 +11,10 @@ import type { DeviceClient, HandoffStarted, RecoveryStatus, Result } from './dev
 import { DT, PW, cancelRefusedText, textForCode } from './device-texts';
 
 export type RecoverState =
-  | { kind: 'reset'; step: 'form'; busy: boolean; error?: string; /** The error is `recovery_pending`: a Cancel button goes with it. */ pending?: boolean }
+  | { kind: 'reset'; step: 'form'; busy: boolean; error?: string; /** The error is `recovery_pending`: a Cancel button goes with it. */ pending?: boolean; /** The touch or password of this step did not work: going on without it is offered, so it can never block the last way back. */ checkFailed?: boolean }
   | { kind: 'reset'; step: 'waiting'; recoveryId: string; confirmCode: string; removes: Array<{ label: string; kind: string }>; hadPendingReset: boolean; error?: string; /** Picked up after a reload with no hand-off known (the gateway restarted): nothing to poll, only Cancel. */ stale?: boolean }
   | { kind: 'reset'; step: 'finishing' }
-  | { kind: 'reset'; step: 'done'; signedIn: boolean; error?: string }
+  | { kind: 'reset'; step: 'done'; signedIn: boolean; error?: string; /** This computer still cannot give mandates: the person is led there next. */ needsCheckKey?: boolean }
   | { kind: 'rotate'; step: 'intro'; busy: boolean; error?: string; pending?: boolean }
   | { kind: 'rotate'; step: 'show'; rotateId: string; checked: boolean; error?: string }
   | { kind: 'rotate'; step: 'enter'; rotateId: string; busy: boolean; error?: string; pending?: boolean }
@@ -29,12 +29,27 @@ export interface RecoverDeps {
   onSignedIn?: () => Promise<boolean>;
   /** This computer's check is the unlock password typed again: replacing the master code carries it. */
   passwordCheck?: boolean;
+  /**
+   * How this computer will confirm from now on, made in the SAME step as the recovery (one master code, one email link): a touch, the unlock
+   * password, or null where neither is possible now. Without it a recovered computer could not give a single mandate.
+   */
+  newCheck?: 'touch' | 'password' | null;
+  /** The person chose the password on a Mac without Touch ID: the gateway is told it is a choice. */
+  passwordChosen?: boolean;
+  /** After a recovery: does this computer still have nothing to confirm with? */
+  checkKeyMissing?: () => Promise<boolean>;
 }
+
+/** Refusals that have nothing to do with the touch: going on without it would not help. */
+const BEFORE_THE_TOUCH: ReadonlySet<string | undefined> = new Set(['recovery_code_invalid', 'recovery_code_unknown', 'recovery_code_wrong', 'already_set_up', 'setup_pending', 'setup_busy', 'recovery_pending',
+  'as_unreachable', 'as_error', 'as_key_mismatch', 'as_tls_mismatch', 'as_answer_invalid', 'chain_invalid', 'head_mismatch', 'device_key_in_chain', 'root_key_taken', 'mail_failed', 'rate_limited', 'recovery_refused',
+  'locked', 'unauthorized', 'password_required', 'rekey_pending', 'connect_loopback_unsupported', 'connect_port_unsupported']);
 
 export class RecoverDriver extends Driver<RecoverState> {
   /** The NEW code of a replacement: kept only for the screen that shows it. */
   private newCode: string | null = null;
   private polling = false;
+  private sentCheck = false;
 
   constructor(private readonly d: RecoverDeps, kind: 'reset' | 'rotate') {
     super(kind === 'reset' ? { kind: 'reset', step: 'form', busy: false } : { kind: 'rotate', step: 'intro', busy: false });
@@ -45,7 +60,7 @@ export class RecoverDriver extends Driver<RecoverState> {
   dispose(): void { this.newCode = null; }
 
   private text(r: Result<unknown>): string {
-    return r.ok ? '' : textForCode(r.code, { screen: 'recover', retryAfterSeconds: r.retryAfterSeconds, ...(this.d.passwordCheck ? { check: 'password' as const } : {}) });
+    return r.ok ? '' : textForCode(r.code, { screen: 'recover', retryAfterSeconds: r.retryAfterSeconds, ...(this.d.passwordCheck || this.d.newCheck === 'password' ? { check: 'password' as const } : {}) });
   }
 
   /**
@@ -92,12 +107,15 @@ export class RecoverDriver extends Driver<RecoverState> {
 
   // ─── Recovery with the code ───────────────────────────────────────────────
 
-  async start(code: string, label?: string): Promise<void> {
+  async start(code: string, label?: string, password?: string, withoutCheck = false): Promise<void> {
     const st = this.state;
     if (st.kind !== 'reset' || st.step !== 'form' || st.busy || !code.trim()) return;
+    const check = withoutCheck ? null : this.d.newCheck ?? null;
+    this.sentCheck = check !== null;
+    if (check === 'password' && !password) { this.set({ kind: 'reset', step: 'form', busy: false, error: PW.required }); return; }
     this.set({ kind: 'reset', step: 'form', busy: true });
-    const r = await this.d.client.recoverStart(code.trim(), label?.trim() || undefined);
-    if (!r.ok) { this.set({ kind: 'reset', step: 'form', busy: false, error: this.text(r), ...(r.code === 'recovery_pending' ? { pending: true } : {}) }); return; }
+    const r = await this.d.client.recoverStart(code.trim(), label?.trim() || undefined, check ? true : undefined, check === 'password' ? password : undefined, check === 'password' && this.d.passwordChosen ? 'password' : undefined);
+    if (!r.ok) { this.set({ kind: 'reset', step: 'form', busy: false, error: this.text(r), ...(r.code === 'recovery_pending' ? { pending: true } : {}), ...(check === 'touch' && !BEFORE_THE_TOUCH.has(r.code) ? { checkFailed: true } : {}) }); return; }
     if (r.data.adopted) { await this.finishReset(r.data.recoveryId); return; }
     this.handedOff(r.data);
   }
@@ -124,8 +142,9 @@ export class RecoverDriver extends Driver<RecoverState> {
     if (completed && st.kind === 'reset') {
       // The Authority Server already held the entry: the recovery is completed instead of dropped.
       let signedIn = completed.signedIn === true;
+      const needsCheckKey = signedIn ? await this.d.checkKeyMissing?.().catch(() => !this.sentCheck) : false;
       if (signedIn && this.d.onSignedIn) signedIn = await this.d.onSignedIn();
-      this.set({ kind: 'reset', step: 'done', signedIn, ...(signedIn ? {} : { error: DT.recoverDoneNoSignin }) });
+      this.set({ kind: 'reset', step: 'done', signedIn, ...(signedIn ? {} : { error: DT.recoverDoneNoSignin }), ...(needsCheckKey ? { needsCheckKey: true } : {}) });
       return;
     }
     this.newCode = null;
@@ -160,8 +179,9 @@ export class RecoverDriver extends Driver<RecoverState> {
     const r = await this.d.client.recoverFinish(recoveryId);
     if (!r.ok) { this.set({ kind: 'reset', step: 'form', busy: false, error: this.text(r) }); return; }
     let signedIn = r.data.signedIn;
+    const needsCheckKey = signedIn ? await this.d.checkKeyMissing?.().catch(() => !this.sentCheck) : false;
     if (signedIn && this.d.onSignedIn) signedIn = await this.d.onSignedIn();
-    this.set({ kind: 'reset', step: 'done', signedIn, ...(signedIn ? {} : { error: DT.recoverDoneNoSignin }) });
+    this.set({ kind: 'reset', step: 'done', signedIn, ...(signedIn ? {} : { error: DT.recoverDoneNoSignin }), ...(needsCheckKey ? { needsCheckKey: true } : {}) });
   }
 
   // ─── Replacing the master code ──────────────────────────────────────────

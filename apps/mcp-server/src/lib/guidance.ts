@@ -152,6 +152,26 @@ export function firstMandateText(opts: { card: string; area?: string; form?: boo
   ].join('\n');
 }
 
+/** Where the person gives a mandate again, as one step. Never the page's address. */
+const GIVE_AGAIN_STEP = 'They open the Suveren Gateway page themselves, in their own browser, outside this chat, then **Mandates**, section **On hold**, **Give again**, or **End** if they no longer want it. They decide.';
+const listed = (areas: string[]): string => [...new Set(areas)].join(', ');
+
+/**
+ * Mandates given on a device that is no longer in the person's account (a recovery with the master code, a removed computer or phone): the
+ * fact and the one step. Nobody revoked them, so the AI is never told they were. `areas`: one entry per mandate, as the person sees the area.
+ */
+export function onHoldText(areas: string[]): string {
+  const many = areas.length > 1;
+  return `On hold: ${areas.length} mandate${many ? 's' : ''} (${listed(areas)}). ${many ? 'They were' : 'It was'} given on a device that is no longer in the owner's account, so nothing runs under ${many ? 'them' : 'it'} ` +
+    `until the owner gives ${many ? 'them' : 'it'} again. ${GIVE_AGAIN_STEP}`;
+}
+
+/** The refusal of a tool whose area has no usable mandate, only one on hold (see {@link onHoldText}). */
+export function onHoldRefusal(toolName: string, area: string): string {
+  return `Refused: the ${area} mandate for ${toolName} is on hold. It was given on a device that is no longer in the owner's account. Nothing was done. ` +
+    `Its owner can give it again: ${GIVE_AGAIN_STEP} Then try again. No ticket was requested.`;
+}
+
 /**
  * How this computer gives a mandate, for the button the AI names on the Sign step (approved copy A4):
  *  - `legacy`: no device keys (or no device chain): the old **Sign mandate** button, unchanged.
@@ -731,6 +751,8 @@ export function factsLines(opts: { card: string; areas: string[]; port?: string;
 // ─── 4. The short answer to list-authorizations() with no argument ──────────
 
 export interface ShortAnswerInput extends Pick<OverviewInput, 'manifests' | 'facts' | 'auths' | 'areaName' | 'setup' | 'team' | 'signWay'> {
+  /** The areas of the person's mandates on hold because their device is no longer in the account, one entry per mandate. */
+  onHold?: string[];
 }
 
 /** One line: every area this gateway can work in, and which of them a mandate covers. */
@@ -756,6 +778,7 @@ function oneNextStep(input: ShortAnswerInput): string {
     return `A person signs these again: ${joinAreas([...new Set(stale.map(a => areaName(shortOf(a.profileId))))])}. They open **Mandates** and press **Sign again**. Until then they do not work.`;
   }
   if (complete.length === 0) {
+    if (input.onHold?.length) return onHoldText(input.onHold);
     if (auths.length > 0) return 'Wait for the other owners above to sign. Ask the person to remind them.';
     if (setup.area && input.team?.get(setup.area)?.teamCode) return howToGetMandate(setup.area, setup.card, input);
     return `A person signs the first mandate: an AI can never create it. ${firstStepWords(setup.card, setup.area)}`;
@@ -795,6 +818,7 @@ export function shortAnswer(input: ShortAnswerInput): string {
   const possible = possibleLine(input);
   if (possible) lines.push(possible);
   lines.push(`The one next step: ${oneNextStep(input)}`);
+  if (input.onHold?.length && input.auths.some(a => a.complete)) lines.push(onHoldText(input.onHold));
   lines.push(whatYouCanDo(input));
   lines.push('For the exact steps of one area: list-authorizations(domain: "<area>"), with the area of the task.');
   if (input.setup.tool) lines.push(CALL_THROUGH_RULE);
