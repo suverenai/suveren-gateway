@@ -723,7 +723,8 @@ async function sendGive(req: MandateRequest, deps: CeremonyDeps, o: { proposalId
       ...(proposalId ? { proposalId } : {}),
       // Said for every give that began as an AI's proposal, also when that request is closed by now and the give goes out under none:
       // the phone must still show the AI's unchanged words as the AI's. Empty: all of them are the AI's.
-      ...(o.proposalId ? { personsWords: o.personsWords ?? [] } : {}),
+      // A give the person wrote themselves names its words too.
+      ...(o.proposalId || o.personsWords?.length ? { personsWords: o.personsWords ?? [] } : {}),
       ...(o.requestContext ? { requestContext: o.requestContext } : {}),
     });
   } catch (err) {

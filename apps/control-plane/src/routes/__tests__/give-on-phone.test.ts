@@ -1119,11 +1119,12 @@ describe('give on the phone', () => {
     expect(again.body.mandateId).toBe(first.body.mandateId);
     expect(w.mandates.bodies, 'nothing prepared a second time').toHaveLength(1);
     // a give without a proposal (the person's own, from the give page) carries no id
-    const own = await w.post('/api/mandate/give-on-phone', { planHash: p.body.planHash, ...REQ });
+    const own = await w.post('/api/mandate/give-on-phone', { planHash: p.body.planHash, ...REQ, personsWords: ['title', 'intent'] });
     expect(own.status, own.text).toBe(200);
     expect(own.body.mandateId).not.toBe(first.body.mandateId);
     const { c: c2 } = await phoneOpens(w, phone);
     expect(c2.give.proposal_id).toBeUndefined();
+    expect((c2.give as unknown as { shown?: { persons_words?: string[] } }).shown?.persons_words, 'the phone is told whose words they are').toEqual(['title', 'intent']);
   });
 
   it('the AI path offers its proposal to the phone (POST /internal/mandate/offer): only with the internal secret, never without a proposal id', async () => {
