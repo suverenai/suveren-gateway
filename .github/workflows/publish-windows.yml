@@ -1442,7 +1442,9 @@ jobs:
             if ($p.ExitCode -ne 1603) { throw "${what}: msiexec exited $($p.ExitCode), expected 1603" }
             if (-not (Select-String -Path $log -Pattern $pattern -Quiet)) { Get-Content $log -Tail 40 | Write-Host; throw "${what}: the log does not say why" }
             if (Select-String -Path $log -Pattern 'Doing action: (StopGateway|InstallInitialize)' -Quiet) { throw "${what}: the installer went on after the check" }
-            if ($after.Pids -ne $before.Pids) { throw "${what}: the gateway was stopped or restarted ($($before.Pids) -> $($after.Pids))" }
+            # Every process from before still runs; a gateway that is still starting may have added a connector meanwhile.
+            $gone = @($before.Pids -split ',' | Where-Object { $_ -notin ($after.Pids -split ',') })
+            if ($gone.Count) { throw "${what}: the gateway was stopped or restarted ($($before.Pids) -> $($after.Pids))" }
             if ($after.Files -ne $before.Files) { throw "${what}: program files changed" }
             if ($after.Settings -ne $before.Settings) { throw "${what}: settings changed: $($after.Settings)" }
             $h = Invoke-RestMethod -Uri 'http://localhost:15600/health' -TimeoutSec 5
