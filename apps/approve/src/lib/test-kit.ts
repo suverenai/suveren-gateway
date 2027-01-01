@@ -108,6 +108,11 @@ export class FakeAs implements Transport {
   expireSessionOnDecision = false;
   /** Refuse the next decision call with this code. */
   refuseDecision: { status: number; code: string } | null = null;
+  /**
+   * The Authority Server's rule for a Review mandate above the team's cap (Group roles, rule 7): an approver's approval leaves the
+   * request pending while the owner's own domain is open. Off by default (the approval commits).
+   */
+  approveWaitsForOwner = false;
 
   /** A mandate blob signed by this server's key, as `{ header, payload, signature }`. */
   async mandateBlob(payload: Json, over: { signWith?: CryptoKey } = {}): Promise<string> {
@@ -428,6 +433,11 @@ export class FakeAs implements Transport {
     if (decision.key_id !== keyId) return refusal(403, 'DEVICE_MISMATCH');
     if (this.seenNonces.has(decision.nonce)) return refusal(409, 'DECISION_NONCE_REUSED');
     this.seenNonces.add(decision.nonce);
+    const ownerOpen = this.approveWaitsForOwner && route === 'approve' && (prop.pendingDomains as string[]).some((d) => !(d in ((prop.committedBy as Record<string, unknown>) ?? {})));
+    if (ownerOpen) {
+      this.decisions.push({ id, route, body, decision });
+      return { status: 200, body: { receipt: { id: `appr-${this.decisions.length}`, type: 'action-approval', approver: keyId, actionId: id }, status: 'pending', requiredApprovals: 1, approvedCount: 1 } };
+    }
     prop.status = kind === 'commit' ? 'committed' : 'rejected';
     this.decisions.push({ id, route, body, decision });
     // The real answers: `approve` carries the approver's own signed approval record (never a ticket), `resolve` none.

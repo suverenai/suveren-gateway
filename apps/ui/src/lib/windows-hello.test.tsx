@@ -7,7 +7,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setHelperPlatform, resetHelperPlatform, isWindowsHelper, onWindows } from '@suveren/approval-card/lib/platform-words';
 import { S13 } from '@suveren/approval-card/mandate-screens';
-import { T, DRAFT, PW, textForCode } from './device-texts';
+import { T, DT, PW, textForCode } from './device-texts';
 import { checkModesOf } from './check-modes';
 import { WITH_HELLO, checkBody } from './check-secret';
 import { spClient } from './sp-client';
@@ -54,13 +54,13 @@ describe('the platform the gateway reports names the prompt', () => {
     expect(textForCode('not_recognised', { screen: 'unlock' })).toContain('Windows Hello');
     expect(textForCode('biometry_locked')).toContain('Windows Hello');
     expect(textForCode('busy')).toContain('Windows Hello');
-    expect(DRAFT.touchCardTitle).toBe('Unlock with Windows Hello');
-    expect(DRAFT.touchCardButton).toBe('Turn on Windows Hello');
+    expect(DT.touchCardTitle).toBe('Unlock with Windows Hello');
+    expect(DT.touchCardButton).toBe('Turn on Windows Hello');
     expect(S13.giveButton).toBe('Give this mandate with Windows Hello');
     expect(S13.joinAddButton('Maria')).toBe('Add Maria with Windows Hello');
     expect(textForCode('hello_not_deterministic')).toContain('Windows Hello');
     // nothing of a Windows text says Touch ID
-    for (const s of [T.unlockTouchButton, T.touchCancelled, T.touchNotRecognised, T.touchLocked, T.touchCannot, T.touchNoAsk, DRAFT.touchCardBody, DRAFT.touchSetupWaiting, S13.giveButton, S13.changeButton]) expect(s).not.toContain('Touch ID');
+    for (const s of [T.unlockTouchButton, T.touchCancelled, T.touchNotRecognised, T.touchLocked, T.touchCannot, T.touchNoAsk, DT.touchCardBody, DT.touchSetupWaiting, S13.giveButton, S13.changeButton]) expect(s).not.toContain('Touch ID');
   });
 
   it('the unlock screen learns the platform from /auth/platform/status before it shows its button', async () => {

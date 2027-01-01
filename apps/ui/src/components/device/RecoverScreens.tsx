@@ -1,7 +1,7 @@
 import { RecoveryCodeBox } from '@suveren/approval-card/components/DeviceFrame';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { DRAFT, PW, T } from '../../lib/device-texts';
+import { DT, PW, T } from '../../lib/device-texts';
 import { DeviceClient, deviceClient } from '../../lib/device-client';
 import { RecoverDriver, type RecoverState } from '../../lib/recover-driver';
 import { useAuth } from '../../contexts/AuthContext';
@@ -49,12 +49,12 @@ export function RecoverScreen(p: RecoverScreenProps) {
     switch (st.step) {
       case 'form':
         return (
-          <DeviceScreen title={DRAFT.recoverTitle}>
-            <p>{DRAFT.recoverWhy}</p>
-            <p data-testid="recover-mandates-stop"><strong>{DRAFT.recoverMandates}</strong></p>
+          <DeviceScreen title={DT.recoverTitle}>
+            <p>{DT.recoverWhy}</p>
+            <p data-testid="recover-mandates-stop"><strong>{DT.recoverMandates}</strong></p>
             {st.error && <Notice kind="error">{st.error}</Notice>}
             <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-              <label className="form-label" htmlFor="recover-code">{DRAFT.recoverCodeLabel}</label>
+              <label className="form-label" htmlFor="recover-code">{DT.recoverCodeLabel}</label>
               <CodeInput id="recover-code" value={code} onChange={setCode} disabled={st.busy} />
               <div className="form-hint">{T.codeNever}</div>
             </div>
@@ -64,40 +64,40 @@ export function RecoverScreen(p: RecoverScreenProps) {
                 <button className="btn btn-secondary btn-full" data-testid="recover-password-choice" onClick={p.onChoosePassword} disabled={st.busy}>{PW.noTouchChoiceButton}</button>
               </div>
             )}
-            {p.newCheck === 'password' && <PasswordField id="recover-password" value={pw.value} onChange={pw.set} hint={DRAFT.recoverPasswordHint} disabled={st.busy} />}
-            {p.newCheck === 'touch' && <p>{DRAFT.recoverTouch}</p>}
-            <button className="btn btn-primary btn-full btn-lg" onClick={() => p.onStart(code, p.newCheck === 'password' ? pw.take() : undefined)} disabled={st.busy || !code.trim() || (p.newCheck === 'password' && !pw.value)}>{DRAFT.recoverButton}</button>
+            {p.newCheck === 'password' && <PasswordField id="recover-password" value={pw.value} onChange={pw.set} hint={DT.recoverPasswordHint} disabled={st.busy} />}
+            {p.newCheck === 'touch' && <p>{DT.recoverTouch}</p>}
+            <button className="btn btn-primary btn-full btn-lg" onClick={() => p.onStart(code, p.newCheck === 'password' ? pw.take() : undefined)} disabled={st.busy || !code.trim() || (p.newCheck === 'password' && !pw.value)}>{DT.recoverButton}</button>
             {st.pending && <button className="btn btn-ghost btn-full" data-testid="recover-pending-cancel" onClick={p.onCancel}>{T.connectCancel}</button>}
-            {p.onBack && <button className="btn btn-ghost btn-full" onClick={p.onBack}>{DRAFT.recoverBack}</button>}
+            {p.onBack && <button className="btn btn-ghost btn-full" onClick={p.onBack}>{DT.recoverBack}</button>}
           </DeviceScreen>
         );
       case 'waiting':
         return (
-          <DeviceScreen title={DRAFT.recoverTitle}>
-            {!st.stale && <Notice kind="info">{DRAFT.recoverWaiting}</Notice>}
-            {!st.stale && <p>{DRAFT.recoverMail}</p>}
-            {!st.stale && st.confirmCode && <p>{DRAFT.recoverCompare} <strong>{st.confirmCode}</strong></p>}
+          <DeviceScreen title={DT.recoverTitle}>
+            {!st.stale && <Notice kind="info">{DT.recoverWaiting}</Notice>}
+            {!st.stale && <p>{DT.recoverMail}</p>}
+            {!st.stale && st.confirmCode && <p>{DT.recoverCompare} <strong>{st.confirmCode}</strong></p>}
             {st.removes.length > 0 && (
               <>
-                <p>{DRAFT.recoverRemoves}</p>
+                <p>{DT.recoverRemoves}</p>
                 <ul>{st.removes.map((r, i) => <li key={i}>{r.label}</li>)}</ul>
-                <p><strong>{DRAFT.recoverMandates}</strong></p>
+                <p><strong>{DT.recoverMandates}</strong></p>
               </>
             )}
-            {st.hadPendingReset && <Notice kind="info">{DRAFT.recoverPendingClosed}</Notice>}
+            {st.hadPendingReset && <Notice kind="info">{DT.recoverPendingClosed}</Notice>}
             {st.error && <Notice kind="error">{st.error}</Notice>}
             <button className="btn btn-ghost btn-full" onClick={p.onCancel}>{T.connectCancel}</button>
           </DeviceScreen>
         );
       case 'finishing':
-        return <DeviceScreen title={DRAFT.recoverTitle}><Notice kind="info">{DRAFT.recoverFinishing}</Notice></DeviceScreen>;
+        return <DeviceScreen title={DT.recoverTitle}><Notice kind="info">{DT.recoverFinishing}</Notice></DeviceScreen>;
       case 'done':
         return (
-          <DeviceScreen title={DRAFT.recoverTitle}>
-            {st.signedIn ? <Notice kind="success">{DRAFT.recoverDone}</Notice> : <Notice kind="error">{st.error ?? DRAFT.recoverDoneNoSignin}</Notice>}
-            {st.signedIn && <p data-testid="recover-next">{st.needsCheckKey ? DRAFT.recoverNoCheck : DRAFT.recoverNext}</p>}
+          <DeviceScreen title={DT.recoverTitle}>
+            {st.signedIn ? <Notice kind="success">{DT.recoverDone}</Notice> : <Notice kind="error">{st.error ?? DT.recoverDoneNoSignin}</Notice>}
+            {st.signedIn && <p data-testid="recover-next">{st.needsCheckKey ? DT.recoverNoCheck : DT.recoverNext}</p>}
             {st.signedIn && p.onNext
-              ? <button className="btn btn-primary btn-full btn-lg" data-testid="recover-next-button" onClick={() => p.onNext!(st.needsCheckKey ? 'check-key' : 'mandates')}>{st.needsCheckKey ? PW.addCheckTitle : DRAFT.recoverNextButton}</button>
+              ? <button className="btn btn-primary btn-full btn-lg" data-testid="recover-next-button" onClick={() => p.onNext!(st.needsCheckKey ? 'check-key' : 'mandates')}>{st.needsCheckKey ? PW.addCheckTitle : DT.recoverNextButton}</button>
               : <button className="btn btn-primary btn-full btn-lg" onClick={p.onDone}>{T.connectedContinue}</button>}
           </DeviceScreen>
         );
@@ -107,17 +107,17 @@ export function RecoverScreen(p: RecoverScreenProps) {
   switch (st.step) {
     case 'intro':
       return (
-        <DeviceScreen title={DRAFT.rotateTitle}>
-          <p>{DRAFT.rotateWhy}</p>
+        <DeviceScreen title={DT.rotateTitle}>
+          <p>{DT.rotateWhy}</p>
           {st.error && <Notice kind="error">{st.error}</Notice>}
-          <button className="btn btn-primary btn-full btn-lg" onClick={p.onRotateStart} disabled={st.busy}>{DRAFT.rotateStart}</button>
+          <button className="btn btn-primary btn-full btn-lg" onClick={p.onRotateStart} disabled={st.busy}>{DT.rotateStart}</button>
           {st.pending && <button className="btn btn-ghost btn-full" data-testid="recover-pending-cancel" onClick={p.onCancel}>{T.connectCancel}</button>}
-          {p.onBack && <button className="btn btn-ghost btn-full" onClick={p.onBack}>{DRAFT.recoverBack}</button>}
+          {p.onBack && <button className="btn btn-ghost btn-full" onClick={p.onBack}>{DT.recoverBack}</button>}
         </DeviceScreen>
       );
     case 'show':
       return (
-        <DeviceScreen title={DRAFT.rotateNewTitle}>
+        <DeviceScreen title={DT.rotateNewTitle}>
           <PrintScope />
           <p>{T.codeWhy}</p>
           <RecoveryCodeBox code={p.newCode ?? ''} testid="new-recovery-code" />
@@ -136,38 +136,38 @@ export function RecoverScreen(p: RecoverScreenProps) {
       );
     case 'enter':
       return (
-        <DeviceScreen title={DRAFT.rotateTitle}>
+        <DeviceScreen title={DT.rotateTitle}>
           {st.error && <Notice kind="error">{st.error}</Notice>}
           <div className="form-group">
-            <label className="form-label" htmlFor="rotate-old">{DRAFT.rotateOldLabel}</label>
+            <label className="form-label" htmlFor="rotate-old">{DT.rotateOldLabel}</label>
             <CodeInput id="rotate-old" value={code} onChange={setCode} disabled={st.busy} />
           </div>
           <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-            <label className="form-label" htmlFor="rotate-new">{DRAFT.rotateNewLabel}</label>
+            <label className="form-label" htmlFor="rotate-new">{DT.rotateNewLabel}</label>
             <CodeInput id="rotate-new" value={typed} onChange={setTyped} disabled={st.busy} />
           </div>
           {p.passwordCheck && !byHello && <PasswordField id="rotate-password" value={pw.value} onChange={pw.set} hint={PW.rotateHint} disabled={st.busy} />}
           {p.passwordCheck && p.hello && <HelloSwitch choice={p.hello} disabled={st.busy} />}
-          <button className="btn btn-primary btn-full btn-lg" onClick={() => p.onRotateSubmit(code, typed, p.passwordCheck ? (byHello ? WITH_HELLO : pw.take()) : undefined)} disabled={st.busy || !code.trim() || !typed.trim() || (p.passwordCheck === true && !byHello && !pw.value)}>{DRAFT.rotateSubmit}</button>
+          <button className="btn btn-primary btn-full btn-lg" onClick={() => p.onRotateSubmit(code, typed, p.passwordCheck ? (byHello ? WITH_HELLO : pw.take()) : undefined)} disabled={st.busy || !code.trim() || !typed.trim() || (p.passwordCheck === true && !byHello && !pw.value)}>{DT.rotateSubmit}</button>
           <button className="btn btn-ghost btn-full" onClick={p.onCancel}>{T.connectCancel}</button>
         </DeviceScreen>
       );
     case 'waiting':
       return (
-        <DeviceScreen title={DRAFT.rotateTitle}>
-          {!st.stale && <Notice kind="info">{DRAFT.recoverWaiting}</Notice>}
-          {!st.stale && <p>{DRAFT.recoverMail}</p>}
-          {!st.stale && st.confirmCode && <p>{DRAFT.recoverCompare} <strong>{st.confirmCode}</strong></p>}
+        <DeviceScreen title={DT.rotateTitle}>
+          {!st.stale && <Notice kind="info">{DT.recoverWaiting}</Notice>}
+          {!st.stale && <p>{DT.recoverMail}</p>}
+          {!st.stale && st.confirmCode && <p>{DT.recoverCompare} <strong>{st.confirmCode}</strong></p>}
           {st.error && <Notice kind="error">{st.error}</Notice>}
           <button className="btn btn-ghost btn-full" onClick={p.onCancel}>{T.connectCancel}</button>
         </DeviceScreen>
       );
     case 'finishing':
-      return <DeviceScreen title={DRAFT.rotateTitle}><Notice kind="info">{DRAFT.recoverFinishing}</Notice></DeviceScreen>;
+      return <DeviceScreen title={DT.rotateTitle}><Notice kind="info">{DT.recoverFinishing}</Notice></DeviceScreen>;
     case 'done':
       return (
-        <DeviceScreen title={DRAFT.rotateTitle}>
-          <Notice kind="success">{DRAFT.rotateDone}</Notice>
+        <DeviceScreen title={DT.rotateTitle}>
+          <Notice kind="success">{DT.rotateDone}</Notice>
           <button className="btn btn-primary btn-full btn-lg" onClick={p.onDone}>{T.connectedContinue}</button>
         </DeviceScreen>
       );
@@ -215,7 +215,7 @@ export function RecoverPage({ kind, onBack, client = deviceClient }: { kind: 're
     return () => clearInterval(t);
   }, [state.step, driver]);
 
-  if (!resumed) return <DeviceScreen title={kind === 'reset' ? DRAFT.recoverTitle : DRAFT.rotateTitle}><Notice kind="info">{DRAFT.loading}</Notice></DeviceScreen>;
+  if (!resumed) return <DeviceScreen title={kind === 'reset' ? DT.recoverTitle : DT.rotateTitle}><Notice kind="info">{DT.loading}</Notice></DeviceScreen>;
   return (
     <RecoverScreen
       state={state}

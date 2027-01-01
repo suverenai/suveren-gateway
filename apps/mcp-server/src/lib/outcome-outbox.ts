@@ -29,7 +29,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import type { ProposalOutcome } from './sp-client';
-import { givenWith, type GiveVia } from './give-via';
+import { givenWithPhrase, type GiveVia } from './give-via';
 
 /**
  * What the AI hears of an AI-proposed mandate (or change) that was closed as `replaced` while this gateway knows nothing of a give:
@@ -248,7 +248,7 @@ export function formatOutcomeLine(e: OutcomeOutboxEntry): string {
   if (e.outcome === 'replaced' && !e.given && e.mandateProposal) return `[Suveren gateway] Since your last call: ${closedByPersonText(e.proposalId)}`;
   const what =
     e.outcome === 'change_needed' ? `SENT BACK FOR A CHANGE by ${e.who}: "${e.note ?? ''}"`
-    : e.outcome === 'replaced' && e.given ? `GIVEN: the person gave ${e.given.isChange ? 'the change' : 'the mandate'} you proposed ${givenWith(e.given.via)}, exactly as proposed. It is in force now as ${e.given.authorizationId}`
+    : e.outcome === 'replaced' && e.given ? `GIVEN: the person gave ${e.given.isChange ? 'the change' : 'the mandate'} you proposed${givenWithPhrase(e.given.via)}, exactly as proposed. It is in force now as ${e.given.authorizationId}`
     : e.outcome === 'replaced' ? `REPLACED by the person's own mandate`
     : `REJECTED by ${e.who}`;
   return `[Suveren gateway] Since your last call: proposal ${e.proposalId} was ${what}.`;

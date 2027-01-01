@@ -8,7 +8,7 @@
 import { Driver } from './driver';
 import type { CheckSecret } from './check-secret';
 import type { DeviceClient, HandoffStarted, RecoveryStatus, Result } from './device-client';
-import { DRAFT, PW, cancelRefusedText, textForCode } from './device-texts';
+import { DT, PW, cancelRefusedText, textForCode } from './device-texts';
 
 export type RecoverState =
   | { kind: 'reset'; step: 'form'; busy: boolean; error?: string; /** The error is `recovery_pending`: a Cancel button goes with it. */ pending?: boolean }
@@ -136,7 +136,7 @@ export class RecoverDriver extends Driver<RecoverState> {
       // The Authority Server already held the entry: the recovery is completed instead of dropped.
       let signedIn = completed.signedIn === true;
       if (signedIn && this.d.onSignedIn) signedIn = await this.d.onSignedIn();
-      this.set({ kind: 'reset', step: 'done', signedIn, ...(signedIn ? {} : { error: DRAFT.recoverDoneNoSignin }) });
+      this.set({ kind: 'reset', step: 'done', signedIn, ...(signedIn ? {} : { error: DT.recoverDoneNoSignin }) });
       return;
     }
     this.newCode = null;
@@ -173,7 +173,7 @@ export class RecoverDriver extends Driver<RecoverState> {
     let signedIn = r.data.signedIn;
     const needsCheckKey = signedIn ? await this.d.checkKeyMissing?.().catch(() => false) : false;
     if (signedIn && this.d.onSignedIn) signedIn = await this.d.onSignedIn();
-    this.set({ kind: 'reset', step: 'done', signedIn, ...(signedIn ? {} : { error: DRAFT.recoverDoneNoSignin }), ...(needsCheckKey ? { needsCheckKey: true } : {}) });
+    this.set({ kind: 'reset', step: 'done', signedIn, ...(signedIn ? {} : { error: DT.recoverDoneNoSignin }), ...(needsCheckKey ? { needsCheckKey: true } : {}) });
   }
 
   // ─── Replacing the master code ──────────────────────────────────────────

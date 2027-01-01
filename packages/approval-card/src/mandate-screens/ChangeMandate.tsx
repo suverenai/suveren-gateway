@@ -24,7 +24,7 @@ export function changeErrorText(code: ChangeError): string {
     // No prompt was shown (the helper could not be used): never "Cancelled" (owner, 2026-12-30).
     case 'touch_not_started': return S13.giveErrTouchNotStarted;
     case 'automation': return AUTOMATION_REFUSAL;
-    default: return S13.endOther; // DRAFT text, see texts.ts
+    default: return S13.endOther;
   }
 }
 

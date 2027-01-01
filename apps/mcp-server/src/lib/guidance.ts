@@ -175,9 +175,11 @@ export function onHoldRefusal(toolName: string, area: string): string {
 /**
  * How this computer gives a mandate, for the button the AI names on the Sign step (approved copy A4):
  *  - `legacy`: no device keys (or no device chain): the old **Sign mandate** button, unchanged.
- *  - `device`: device keys: the button starts with **Give this mandate** and ends with "with Touch ID" or "on your phone".
+ *  - `device`: device keys: the button starts with **Give** ("Give for <duration> …", or "Give this mandate …" without a duration)
+ *    and names how they confirm: with Touch ID, with Windows Hello or on their phone (text round 2027-01-01).
  *  - `password`: device keys, and this computer gives with its password check key (no Touch ID): the person types their
- *    unlock password on the page and presses **Give this mandate** (approved 2026-11-30).
+ *    unlock password on the page (or uses Windows Hello where the page offers it) and presses the button that starts with
+ *    **Give** (approved 2026-11-30; Windows Hello and the duration label added in the text round 2027-01-01).
  *  - `none`: device keys, but this computer has neither Touch ID nor a phone added: the give button cannot work until a
  *    phone is added under **Devices** (the page itself only shows a refusal then).
  * The caller asks the control plane (device-decisions.ts controlPlaneGiveWay); `signWayFromEnv` is the answer without asking.
@@ -189,16 +191,17 @@ export function signWayFromEnv(env: NodeJS.ProcessEnv = process.env): SignWay {
 }
 
 /** In every device-key Sign step, and only there: a text that holds it names the give button (see withSignWay). */
-export const GIVE_BUTTON_STEP = 'press the button that starts with **Give this mandate**';
+export const GIVE_BUTTON_STEP = 'press the button that starts with **Give**';
 
 /** The press at the end of the Sign step, after "how it runs" (starts with ", then"). */
 function pressStep(way: SignWay, legacy: string): string {
   if (way === 'legacy') return legacy;
   const press = `, then ${GIVE_BUTTON_STEP}.`;
   if (way === 'none') return `${press} This computer has neither Touch ID nor a phone added yet. TELL THE USER: add your phone under **Devices** first.`;
-  // approved 2026-11-30: a computer without Touch ID gives with the unlock password typed on the page.
-  if (way === 'password') return ', then type their unlock password on the page and press **Give this mandate**.';
-  return `${press} It ends with "with Touch ID" or "on your phone", depending on their computer.`;
+  // approved 2026-11-30: a computer without Touch ID gives with the unlock password typed on the page; on Windows the page may
+  // offer Windows Hello first (text round 2027-01-01).
+  if (way === 'password') return `, then type their unlock password on the page and ${GIVE_BUTTON_STEP}. If the page offers Windows Hello instead, pressing that button is enough.`;
+  return `${press} It names how they confirm: with Touch ID, with Windows Hello or on their phone.`;
 }
 
 /** The Setup mandate's form, given only when the person asks how to fill it in. */

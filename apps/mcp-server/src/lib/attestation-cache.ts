@@ -4,6 +4,7 @@
  * Fetches from SP on-demand and caches with TTL awareness.
  */
 
+import { GIVEN_ON_REMOVED_DEVICE } from '@hap/core/mandate-grant';
 import { computeBoundsHash, decodeMandateBlob, getProfile, verifyMandateSignature, type Subject } from '@hap/core';
 import { SPClient, type SPAttestationsResult, type SPPendingItem } from './sp-client';
 import { readPairing, fingerprintOf } from './as-pairing';

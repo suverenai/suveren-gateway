@@ -1,4 +1,3 @@
-import { S13 } from '@suveren/approval-card/mandate-screens';
 import { P } from '../texts';
 import { Notice, Screen } from './Frame';
 
@@ -19,7 +18,7 @@ export function OpenSessionScreen(p: OpenSessionProps) {
     <Screen title={P.openTitle}>
       <p>{p.ended ? P.openEnded : P.openBody}</p>
       {p.error && <Notice kind="error">{p.error}</Notice>}
-      <button type="button" className="btn btn-primary btn-full btn-lg" onClick={p.onOpen} disabled={p.busy}>{p.busy ? S13.giveBusy : P.openButton}</button>
+      <button type="button" className="btn btn-primary btn-full btn-lg" onClick={p.onOpen} disabled={p.busy}>{p.busy ? P.openBusy : P.openButton}</button>
       {p.onForget && (
         <>
           <p className="text-sm">{P.forgetNote}</p>
