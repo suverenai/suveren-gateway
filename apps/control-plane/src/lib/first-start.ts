@@ -68,6 +68,9 @@ export const RESUME_WINDOW_MS = 10 * 60_000 - 30_000;
 /** An Authority Server that names no end for the enrolment code: treated as this long (its own default is 10 minutes). */
 const HANDOVER_DEFAULT_TTL_S = 10 * 60;
 
+/** What the vault of a computer that is added or recovered is bound to: no account's id (those are UUIDs). */
+export const NO_ACCOUNT_YET = 'no-account-yet';
+
 interface Handover { enrolmentCode: string; account: ConnectAccount; /** Epoch seconds, from the Authority Server; absent when it named none. */ expiresAt?: number }
 
 /** The account Connect named: its id binds the vault (DEC-93). */
@@ -301,7 +304,7 @@ export class FirstStart {
 
   /** Begin Connect. `port` is the port THIS server answers on (the Authority Server builds the redirect from it). */
   async connectStart(port: number, sessionId: string, localAddress?: string): Promise<{ authorizeUrl: string; expiresAt: number }> {
-    if (!this.available()) throw new SetupRefusal(409, 'start_unavailable');
+    if (this.settingPassword || !this.available()) throw new SetupRefusal(409, 'start_unavailable');
     if (!sessionId) throw new SetupRefusal(401, 'unauthorized');
     if (localAddress !== '127.0.0.1' && localAddress !== '::ffff:127.0.0.1') throw new SetupRefusal(409, 'connect_loopback_unsupported');
     if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new SetupRefusal(409, 'connect_port_unsupported');
@@ -345,6 +348,8 @@ export class FirstStart {
       const r = await this.d.client.call('POST', '/api/connect/token', {
         body: { code: query.code, code_verifier: c.verifier, gateway_key: Buffer.from(this.signing.publicKey).toString('base64url') },
       });
+      // The password was set without this Connect meanwhile (setPasswordWithoutConnect): it must not claim the gateway any more.
+      if (this.connect !== c) return 'unknown';
       const body = r.body as { enrolment_code?: unknown; expires_at?: unknown; account?: { id?: unknown; name?: unknown; email?: unknown } } | null;
       const a = body?.account;
       if (r.status === 201 && typeof body?.enrolment_code === 'string' && body.enrolment_code.length > 0 && body.enrolment_code.length <= 128
@@ -381,6 +386,34 @@ export class FirstStart {
     if (c.status === 'ready') return { state: 'ready', account: { name: c.result!.account.name, email: c.result!.account.email } };
     if (c.status === 'failed') return { state: 'failed', code: c.failure!.code, ...(c.failure!.asCode ? { asCode: c.failure!.asCode } : {}) };
     return { state: 'waiting' };
+  }
+
+  /**
+   * The unlock password WITHOUT a Connect: for a person whose account already has a device. Connect refuses them (CHAIN_EXISTS) and names the
+   * two other ways, adding this computer from a device they have or the master code; both need an unlocked vault, so without this step a new
+   * computer could reach neither. Same start session (the setup code), only on a gateway nobody has used or claimed. Nothing is bound: which
+   * account it is comes from the chain the person joins or recovers, verified there. The vault names no account, so an account-key sign-in
+   * is refused on it, as for a vault of another account.
+   */
+  async setPasswordWithoutConnect(password: string, sessionId: string): Promise<void> {
+    if (!this.available() || !this.flow.has(sessionId)) throw new SetupRefusal(409, 'start_unavailable');
+    if (this.settingPassword) throw new SetupRefusal(409, 'setup_busy');
+    this.settingPassword = true;
+    // A Connect still open in another tab ends here: it must not claim a gateway that goes another way now.
+    this.connect = null;
+    this.signing?.privateSeed.fill(0);
+    this.signing = null;
+    try {
+      await this.d.vault.createWithPassword(password, NO_ACCOUNT_YET);
+    } catch {
+      throw new SetupRefusal(409, 'start_unavailable');
+    } finally {
+      this.settingPassword = false;
+    }
+    this.flow.clear();
+    this.sessions.endAll();
+    this.claim = null;
+    this.removeClaimFile();
   }
 
   /**
