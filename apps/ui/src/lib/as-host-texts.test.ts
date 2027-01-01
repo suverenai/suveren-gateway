@@ -73,11 +73,11 @@ describe('the server named in the gateway page texts', () => {
       setAsHost(url);
       expect(allTexts()).toEqual(asWritten);
     }
-    expect(T.signinRefused).toBe('suveren.ai did not let this computer in. Try again later. In a company, tell your administrator.');
+    expect(T.signinRefused).toBe('suveren.ai did not let this computer in. You can try again. In a company, tell your administrator.');
     expect(T.chainMismatch).toBe('Your list of devices of this account does not match what this computer remembers. The gateway is locked until this is checked. Nothing was saved. In a company, tell your administrator.');
     expect(textForCode('device_key_in_chain')).toBe('This computer was part of that account before. Nothing changed. Use another computer. In a company, tell your administrator.');
     setReader({ kind: 'personal' });
-    expect(T.signinRefused).toBe('suveren.ai did not let this computer in. Try again later.');
+    expect(T.signinRefused).toBe('suveren.ai did not let this computer in. You can try again.');
     setReader({ kind: 'admin' });
     expect(textForCode('device_key_in_chain')).toBe('This computer was part of that account before. Nothing changed. Use another computer.');
     setReader({ kind: 'member' });
@@ -91,7 +91,7 @@ describe('the server named in the gateway page texts', () => {
     for (const reader of [{ kind: 'unknown' }, { kind: 'personal' }, { kind: 'admin' }, { kind: 'member', adminName: 'Berta Huber' }] as const) {
       setReader(reader);
       expect(allTexts().filter(t => /support|\{\{/i.test(t))).toEqual([]);
-      expect(T.signinRefused).toBe('as.example-company.com did not let this computer in. Try again later. Contact your administrator.');
+      expect(T.signinRefused).toBe('as.example-company.com did not let this computer in. You can try again. Contact your administrator.');
       expect(T.chainMismatch).toBe('Your list of devices of this account does not match what this computer remembers. The gateway is locked until this is checked. Nothing was saved. Contact your administrator.');
       expect(textForCode('device_key_in_chain')).toBe('This computer was part of that account before. Nothing changed. Use another computer. Contact your administrator.');
       expect(pairingErrorText('passkey_required')).toBe('as.example-company.com did not accept the passkey of the phone. Nothing changed. Try again later. Contact your administrator.');

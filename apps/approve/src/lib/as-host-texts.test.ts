@@ -38,12 +38,12 @@ describe('the server named in the phone app texts', () => {
     await import('./config');
     const { errorText, P, ERROR_CODES, BLOCKED_REASONS, blockedText } = await import('../texts');
     const { setReader } = await import('@suveren/approval-card/lib/tell-admin');
-    expect(errorText('signin_refused')).toBe('suveren.ai did not let this phone in. Try again later. In a company, tell your administrator.');
+    expect(errorText('signin_refused')).toBe('suveren.ai did not let this phone in. You can try again. In a company, tell your administrator.');
     expect(errorText('account_suspended')).toBe('This account is suspended. Nothing was changed. In a company, tell your administrator.');
-    expect(errorText('push_endpoint_not_allowed')).toBe('suveren.ai did not accept this phone\'s notification service. Nothing changed. Open the app now and then to see what waits. In a company, tell your administrator.');
+    expect(errorText('push_endpoint_not_allowed')).toBe('suveren.ai could not turn on notifications for this phone. Open the app now and then to see what waits for you. In a company, tell your administrator.');
     expect(P.noticeRotated('Ann')).toBe('Ann replaced your master code. The old code no longer works. If this was not you, someone else has your master code. In a company, tell your administrator.');
     setReader({ kind: 'personal' });
-    expect(errorText('signin_refused')).toBe('suveren.ai did not let this phone in. Try again later.');
+    expect(errorText('signin_refused')).toBe('suveren.ai did not let this phone in. You can try again.');
     expect(errorText('fork')).toBe('Your list of devices does not match what suveren.ai holds. Nothing was decided.');
     expect(blockedText('content_mismatch')).toBe('What this phone reads in this request is not what suveren.ai says your AI asked. Do not approve it.');
     setReader({ kind: 'admin' });
@@ -68,7 +68,7 @@ describe('the server named in the phone app texts', () => {
     const { setReader } = await import('@suveren/approval-card/lib/tell-admin');
     for (const reader of [{ kind: 'unknown' }, { kind: 'personal' }, { kind: 'admin' }, { kind: 'member', adminName: 'Berta Huber' }] as const) {
       setReader(reader);
-      expect(errorText('signin_refused')).toBe('as.example-company.com did not let this phone in. Try again later. Contact your administrator.');
+      expect(errorText('signin_refused')).toBe('as.example-company.com did not let this phone in. You can try again. Contact your administrator.');
       expect(errorText('account_suspended')).toBe('This account is suspended. Nothing was changed. Contact your administrator.');
       expect(errorText('fork')).toBe('Your list of devices does not match what as.example-company.com holds. Nothing was decided. Contact your administrator.');
       expect(blockedText('content_mismatch')).toBe('What this phone reads in this request is not what as.example-company.com says your AI asked. Do not approve it. Contact your administrator.');

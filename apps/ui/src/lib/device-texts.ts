@@ -142,7 +142,7 @@ const T_BASE = liveTexts({
   deviceRemoved: 'This computer was removed from your account on another device. The gateway is locked.', // 96
   deviceCannotSignIn: 'This computer cannot sign in to your account. Use your master code to set it up again.', // 97
   deviceNotSetUp: 'This computer is not set up yet. Set it up first.', // 97 (split, confusion note 8)
-  signinRefused: 'suveren.ai did not let this computer in. Try again later.' + TELL_ADMIN, // 98 (B)
+  signinRefused: 'suveren.ai did not let this computer in. You can try again.' + TELL_ADMIN, // 98 (B)
   identityReset: (hours: number): string => `Someone asked to start your account again from scratch. Your mandates would have to be granted again. It takes effect in ${hours} ${hours === 1 ? 'hour' : 'hours'}. If this was not you, cancel it now.`, // 99
   identityResetDue: 'Someone asked to start your account again from scratch. Your mandates would have to be granted again. It takes effect any moment. If this was not you, cancel it now.', // 99 (no hours left)
   identityResetCancel: 'Cancel this request', // 100
