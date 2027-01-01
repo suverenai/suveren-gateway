@@ -148,6 +148,9 @@ export interface CachedAuthorization {
   groupId?: string;
 }
 
+/** Verdicts of a check that could not be MADE (the Authority Server or the control plane unreachable): not a refusal. */
+const TRANSIENT_CHECKS: readonly string[] = ['grants_unavailable', 'chain_unavailable', 'device_state_unavailable', 'body_unavailable'];
+
 export class AttestationCache {
   private spPublicKey: string | null = null;
   private spPublicKeyFetchedAt = 0;
@@ -519,7 +522,7 @@ export class AttestationCache {
     // WS3 defence-in-depth: never hand back a mandate of another workspace
     // — drop it from the cache so the next sync re-learns it clean.
     if (this.isForeignWorkspace(auth.groupId)) {
-      this.authorizations.delete(path);
+      this.invalidate(path); // known, not merely unconfirmed
       return null;
     }
 
@@ -678,7 +681,7 @@ export class AttestationCache {
       if (!g.ok) {
         // A check that could not be MADE (the Authority Server or the control plane unreachable) does not end what was verified a
         // moment ago: the entry stays until it is stale (GRANT_MAX_AGE_MS). Every other refusal drops it at once.
-        const transient = ['grants_unavailable', 'chain_unavailable', 'device_state_unavailable', 'body_unavailable'].includes(g.code);
+        const transient = TRANSIENT_CHECKS.includes(g.code);
         if (!transient) this.authorizations.delete(result.authorization_id);
         let ownerDid: string | undefined;
         let mandateId: string | undefined;
@@ -832,7 +835,7 @@ export class AttestationCache {
     for (const [path, auth] of this.authorizations) {
       // WS3 defence-in-depth — see isForeignWorkspace's doc comment.
       if (this.isForeignWorkspace(auth.groupId)) {
-        this.authorizations.delete(path);
+        this.invalidate(path); // of another workspace: known, not merely unconfirmed
         continue;
       }
       if (this.stale(path)) continue; // hidden until a re-check confirms it again (see above)
@@ -866,14 +869,37 @@ export class AttestationCache {
     // Key by the per-ceremony id — grants can never merge or overwrite.
     this.authorizations.set(auth.authorizationId, auth);
     this.verifiedAt.set(auth.authorizationId, Date.now());
+    this.ending.delete(auth.authorizationId);
   }
 
   /**
    * Remove a cached authorization by path. Called when the SP reports the
    * attestation has been revoked, so subsequent list calls reflect reality.
    */
-  invalidate(path: string): void {
+  invalidate(path: string, code?: unknown): void {
     this.authorizations.delete(path);
+    // Why it went, for the change note ({@link whyGone}): the server's own word, else only that it is not usable here.
+    if (code === 'MANDATE_REVOKED') this.ending.set(path, 'revoked');
+    else if (code === 'MANDATE_EXPIRED') this.ending.set(path, 'expired');
+    else if (!this.ending.has(path)) this.ending.set(path, 'unknown');
+  }
+
+  /**
+   * Why a mandate is not honoured here any more, when that is KNOWN: an ending the server or the owner's device said, the person's
+   * replacement, or a check that refused it. `undefined`: nothing ended it; it was just not confirmed lately (no sign-in, the
+   * server unreachable) or never asked about since the start. Words for the AI only; nothing is authorised from it.
+   */
+  whyGone(authorizationId: string): 'revoked' | 'expired' | 'unusable' | undefined {
+    if (this.isReplaced(authorizationId)) return 'revoked';
+    const held = this.withheld.get(authorizationId);
+    if (held?.code === 'mandate_revoked') return 'revoked';
+    const ending = this.ending.get(authorizationId);
+    if (ending === 'revoked' || ending === 'revoked_verified' || ending === 'replaced') return 'revoked';
+    if (ending === 'expired' || ending === 'expired_signed') return 'expired';
+    if (ending === 'unknown' || this.removedHere.has(authorizationId)) return 'unusable';
+    if (held && !TRANSIENT_CHECKS.includes(held.code)) return 'unusable';
+    // Cached and honoured, but not in the AI's list (hidden for another reason): not usable for it.
+    return this.getAuthorization(authorizationId) ? 'unusable' : undefined;
   }
 
   /** Flag an authorization as needing re-approval (V9/item 9) — see

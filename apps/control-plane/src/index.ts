@@ -338,7 +338,8 @@ const signInSweep = createSignInSweep(vault, { getManifests, replaceIntegration,
 
 // A device session's end (a bearer token) is answered by a new sign-in, never a lock: bound after the device routes exist.
 let deviceSessionEnded: () => void = () => {};
-const lockExpiredSession = createSessionLock({ vault, port, onDeviceSessionEnded: () => deviceSessionEnded() });
+let signsInByDeviceKey: () => boolean = () => false;
+const lockExpiredSession = createSessionLock({ vault, port, onDeviceSessionEnded: () => deviceSessionEnded(), signsInByDeviceKey: () => signsInByDeviceKey() });
 const lockAsKeyMismatch = createAsKeyMismatchLock({ vault, port });
 const lockAsTlsMismatch = createAsTlsMismatchLock({ vault, port });
 const lockManagedWrongTeam = createManagedWrongTeamLock({ vault, port });
@@ -403,7 +404,11 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
     },
   } : undefined,
 });
-if (deviceSignin) deviceSessionEnded = () => deviceSignin.sessionLost();
+if (deviceSignin) {
+  deviceSessionEnded = () => deviceSignin.sessionLost();
+  // `unreadable` counts too: a chain is stored here. The sign-in then says so; it never runs without one.
+  signsInByDeviceKey = () => deviceChainState !== undefined && deviceChainState() !== 'none';
+}
 // An unfinished move to a fresh vault key is retried in the background, with backoff.
 if (deviceKeys) new RekeyRetrier(vault, mcpRekeyClient, Date.now, async () => {
   // The sign-in that ran during the unfinished move gave the MCP server no session: give it now.

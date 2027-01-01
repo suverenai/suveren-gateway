@@ -318,6 +318,17 @@ export class SharedState {
   }
 
   /**
+   * Why a mandate the AI was told about is missing from its list now (change-notice.ts), or undefined when it is only not
+   * confirmed right now. What the cache knows comes first. Otherwise, with a sign-in (then the gate store is open too), a mandate
+   * whose gate is no longer stored was ended or removed before this process started: said as "no longer usable".
+   */
+  whyMandateGone(authorizationId: string): 'revoked' | 'expired' | 'unusable' | undefined {
+    const known = this.cache.whyGone(authorizationId);
+    if (known) return known;
+    return this.spClient.isUnlocked() && !this.gateStore.hasAuthorization(authorizationId) ? 'unusable' : undefined;
+  }
+
+  /**
    * Join active+complete cached authorizations with gate content from the GateStore.
    * v0.4: also merges context/contextHash from gate store if not present on cached auth.
    */

@@ -76,7 +76,11 @@ export class DeviceAsClient {
       throw new AsUnreachableError(err instanceof Error ? err.message : 'request failed', err instanceof AsUntrustedCertificateError);
     }
     if (res.status >= 300 && res.status < 400) throw new AsUnreachableError('the Authority Server answered with a redirect');
-    const body = await res.json().catch(() => null);
+    // An answer cut off half-way (the computer fell asleep, the network went) is an outage, not an answer that says something.
+    let text: string;
+    try { text = await res.text(); } catch (err) { throw new AsUnreachableError(err instanceof Error ? err.message : 'the answer was cut off'); }
+    let body: unknown = null;
+    try { body = JSON.parse(text); } catch { /* not JSON */ }
     return { status: res.status, body };
   }
 }

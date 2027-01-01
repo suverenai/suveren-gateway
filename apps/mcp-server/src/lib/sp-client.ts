@@ -342,7 +342,8 @@ export class SPClient {
       headers['X-API-Key'] = this.apiKey;
     }
 
-    const hadSession = this.sessionCookie !== '';
+    // The credential THIS request is sent with: a 401 answers it, not whatever is held when the answer arrives.
+    const sentWith = this.sessionCookie;
     let res: Response;
     try {
       const result = await fetchAs(url, { ...init, headers }, this.tlsPinning());
@@ -373,10 +374,12 @@ export class SPClient {
     // for the control plane's round trip, and tell the control plane once so
     // it can lock the whole gateway and tell the human. A network error or a
     // 5xx never reaches here as a 401 — those stay fail-closed but NOT locked.
-    if (res.status === 401 && hadSession) {
+    // An answer to a credential that was dropped or replaced meanwhile says nothing new: it must not end the new session, nor
+    // overwrite the reason already told (a second 401 turned `reconnecting` into `expired`, "press Connect").
+    if (res.status === 401 && sentWith !== '' && sentWith === this.sessionCookie) {
       // A device session (a bearer token) ending never locks the gateway: the control plane keeps the vault open and signs in
       // again by its key (device-signin.ts sessionLost). Say that, not "sign-in ended", until the new token arrives.
-      const wasDeviceSession = this.sessionCookie.startsWith('Bearer ');
+      const wasDeviceSession = sentWith.startsWith('Bearer ');
       this.sessionCookie = '';
       this.lockReason = wasDeviceSession ? 'reconnecting' : 'expired';
       if (!this.sessionExpiredNotified) {

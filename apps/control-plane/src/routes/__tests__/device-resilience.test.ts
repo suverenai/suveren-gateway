@@ -60,11 +60,49 @@ function realLock(gw: GatewayRig) {
     unconfigureSessionFn: async () => {},
     emit: (() => true) as never,
     onDeviceSessionEnded: () => gw.signin!.sessionLost(),
+    signsInByDeviceKey: () => new DeviceChainStore(gw.vault).state() !== 'none',
   });
   return { lock, notified };
 }
 
 describe('1. the device token ending never locks the vault', () => {
+  // Field, 2027-01-01 (0.58.0), three times in one log: after a sleep the ended token is dropped, the 401 of a request sent with it
+  // arrives before the new sign-in is through, the gateway locks, and the sign-in on its way ends with `locked`.
+  it.each([['before the new sign-in starts', false], ['while the new sign-in is on its way', true]])('a 401 for the dropped token %s: no lock, and the gateway is signed in again', async (_when, onItsWay) => {
+    const w = await world();
+    await setUp(w);
+    const { lock, notified } = realLock(w.gw);
+    const old = w.gw.vault.getSpCookie();
+    const drop = w.gw.vault.clearSpCookie.bind(w.gw.vault);
+    const heldAtThe401: Array<string | null> = [];
+    const the401 = () => { if (heldAtThe401.length === 0) { heldAtThe401.push(w.gw.vault.getSpCookie()); lock(); } };
+    vi.spyOn(w.gw.vault, 'clearSpCookie').mockImplementation(() => { drop(); if (!onItsWay) the401(); });
+    // The moment the Authority Server gets the new sign-in's first request.
+    const push = w.as.requests.push.bind(w.as.requests);
+    if (onItsWay) w.as.requests.push = (...r) => { the401(); return push(...r); };
+    w.clock.t += 3700;
+    await w.gw.timers.fire(() => heldAtThe401.length > 0 && (w.gw.vault.getSpCookie() !== null || !w.gw.vault.isUnlocked()));
+    expect(heldAtThe401).toEqual([null]);
+    expect(w.gw.vault.isUnlocked()).toBe(true);
+    expect(w.gw.vault.getLockedReason()).toBeNull();
+    expect(notified).toEqual([]);
+    await until(() => w.gw.vault.getSpCookie() !== null);
+    expect(w.gw.vault.getSpCookie()).not.toBe(old);
+  });
+
+  it('after Logout nothing signs in again: a 401 that arrives then leaves the lock and its reason alone', async () => {
+    const w = await world();
+    await setUp(w);
+    const { lock } = realLock(w.gw);
+    w.gw.vault.clearKey();
+    const n = w.as.requests.length;
+    lock();
+    await new Promise(r => setTimeout(r, 50));
+    expect(w.gw.vault.isUnlocked()).toBe(false);
+    expect(w.gw.vault.getLockedReason()).toBeNull();
+    expect(w.as.requests.length).toBe(n);
+  });
+
   it('the token is not recorded as the session end, so the expiry scheduler has nothing to fire', async () => {
     const w = await world();
     await setUp(w);

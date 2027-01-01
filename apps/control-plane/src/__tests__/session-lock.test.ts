@@ -110,6 +110,47 @@ describe('createSessionLock', () => {
   });
 });
 
+/** Field, 2027-01-01 (0.58.0): a 401 to a request sent with the ended token, in the gap before the new token, locked the gateway. */
+describe('createSessionLock on a gateway that signs in by its device key', () => {
+  function deviceHarness(vault: Vault, chain: boolean) {
+    const onDeviceSessionEnded = vi.fn();
+    const unconfigureSessionFn = vi.fn().mockResolvedValue(undefined);
+    const lock = createSessionLock({ vault, port: 3402, notifyFn: vi.fn(), unconfigureSessionFn, emit: vi.fn(), onDeviceSessionEnded, signsInByDeviceKey: () => chain });
+    return { lock, onDeviceSessionEnded, unconfigureSessionFn };
+  }
+
+  it('the ended token is dropped and the new one not here yet: no lock, sign in again', async () => {
+    const vault = await unlockedVault();
+    vault.setSpCookie('Bearer old');
+    vault.clearSpCookie(); // what the device sign-in does first (device-signin.ts tick / sessionLost)
+    const { lock, onDeviceSessionEnded, unconfigureSessionFn } = deviceHarness(vault, true);
+    lock();
+    expect(vault.isUnlocked()).toBe(true);
+    expect(vault.getLockedReason()).toBeNull();
+    expect(onDeviceSessionEnded).toHaveBeenCalledOnce();
+    expect(unconfigureSessionFn).not.toHaveBeenCalled();
+  });
+
+  it('a session cookie (an account-key sign-in) that ended still locks, also on a computer with a chain', async () => {
+    for (const chain of [true, false]) {
+      const vault = await unlockedVault();
+      vault.setSpCookie('hap-session=abc');
+      const { lock, onDeviceSessionEnded } = deviceHarness(vault, chain);
+      lock();
+      expect(vault.isUnlocked()).toBe(false);
+      expect(vault.getLockedReason()).toBe('expired');
+      expect(onDeviceSessionEnded).not.toHaveBeenCalled();
+    }
+  });
+
+  it('no credential and no chain: locks, as before', async () => {
+    const vault = await unlockedVault();
+    const { lock } = deviceHarness(vault, false);
+    lock();
+    expect(vault.isUnlocked()).toBe(false);
+  });
+});
+
 /** WS4 — a managed gateway (IT policy `Team`) whose signed-in account has
  *  left the locked team. Mirrors createSessionLock's own single-flight and
  *  "say why" behaviour, so only what's distinct is asserted here. */

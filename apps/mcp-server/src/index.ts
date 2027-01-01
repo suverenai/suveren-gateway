@@ -48,6 +48,7 @@ export function createMcpServer(
   // Taken right where the instructions are built: this is what the AI will have been told.
   const changeNotice = new SessionChangeNotice({
     now: () => currentTold(state.getEnrichedAuthorizations(), integrationManager),
+    whyGone: (id) => state.whyMandateGone(id),
     currentBrief: () => getContextForBrief().brief,
     ledger: state.changeLedger,
     appName: () => server.server.getClientVersion()?.name,
