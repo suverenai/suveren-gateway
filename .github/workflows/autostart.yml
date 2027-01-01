@@ -446,18 +446,28 @@ jobs:
           Write-Host "before: $old  after: $new"
           if (-not $new -or @($new | Where-Object { $old -contains $_ }).Count -gt 0) { throw "restart did not replace the process" }
 
+          function Start-Normal {
+            suveren-gateway service install
+            if ($LASTEXITCODE -ne 0) { throw "service install exited $LASTEXITCODE" }
+            schtasks /Run /TN $tn
+            if ($LASTEXITCODE -ne 0) { throw "schtasks /Run exited $LASTEXITCODE" }
+            Wait-Health $env:CP_PORT 180 | Out-Null
+          }
+          function Restart-Must-Fail([string]$case) {
+            $out = suveren-gateway restart 2>&1 | Out-String
+            $rc = $LASTEXITCODE
+            Write-Host $out
+            if ($rc -eq 0 -or $out -match 'restarted via' -or $out -notmatch 'did not start it again') { throw "${case}: restart exit $rc" }
+          }
+          # Windows accepts the start, but the task ends at once.
+          Set-ScheduledTask -TaskName $tn -Action (New-ScheduledTaskAction -Execute $a.Execute -Argument '--headless cmd.exe /d /c exit 0') | Out-Null
+          Restart-Must-Fail 'a task that ends at once'
+          Start-Normal
+          # Windows refuses the start.
           Disable-ScheduledTask -TaskName $tn | Out-Null
-          $out = suveren-gateway restart 2>&1 | Out-String
-          $rc = $LASTEXITCODE
-          Write-Host $out
-          if ($rc -eq 0 -or $out -match 'restarted via' -or $out -notmatch 'did not start it again') { throw "restart with a task Windows refuses to start: exit $rc" }
+          Restart-Must-Fail 'a disabled task'
           Enable-ScheduledTask -TaskName $tn | Out-Null
-
-          suveren-gateway service install
-          if ($LASTEXITCODE -ne 0) { throw "service install exited $LASTEXITCODE" }
-          schtasks /Run /TN $tn
-          if ($LASTEXITCODE -ne 0) { throw "schtasks /Run exited $LASTEXITCODE" }
-          Wait-Health $env:CP_PORT 180 | Out-Null
+          Start-Normal
 
       - name: Install again while the gateway runs — it counts as the login service's
         shell: pwsh
@@ -610,6 +620,10 @@ jobs:
         if: failure()
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Continue'
+          Get-WinEvent -LogName Microsoft-Windows-TaskScheduler/Operational -MaxEvents 400 -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -like '*Suveren*' } | Select-Object -First 60 |
+            ForEach-Object { Write-Host "$($_.TimeCreated.ToString('HH:mm:ss.fff')) $($_.Id) $(($_.Message -split "`n")[0])" }
           Get-ScheduledTask | Where-Object { $_.TaskName -like 'Suveren*' } | ForEach-Object {
             $i = $_ | Get-ScheduledTaskInfo
             Write-Host "$($_.TaskName): $($_.State), last run $($i.LastRunTime), last result $($i.LastTaskResult)"
@@ -618,9 +632,6 @@ jobs:
             ForEach-Object { Write-Host "$($_.ProcessId) (parent $($_.ParentProcessId)) $($_.CreationDate.ToString('HH:mm:ss')) $($_.Name) $($_.CommandLine)" }
           Get-NetTCPConnection -State Listen -LocalPort $env:CP_PORT, $env:MCP_PORT -ErrorAction SilentlyContinue |
             ForEach-Object { Write-Host "port $($_.LocalPort) held by $($_.OwningProcess)" }
-          Get-WinEvent -LogName Microsoft-Windows-TaskScheduler/Operational -MaxEvents 400 -ErrorAction SilentlyContinue |
-            Where-Object { $_.Message -like '*Suveren*' } | Select-Object -First 60 |
-            ForEach-Object { Write-Host "$($_.TimeCreated.ToString('HH:mm:ss.fff')) $($_.Id) $(($_.Message -split "`n")[0])" }
           $global:LASTEXITCODE = 0
 
       - name: Clean up and log on failure

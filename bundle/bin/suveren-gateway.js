@@ -1277,7 +1277,7 @@ function serviceRunning() {
 function windowsTaskState(taskName) {
   const p = runQuiet('powershell', ['-NoProfile', '-NonInteractive', '-Command',
     `(Get-ScheduledTask -TaskName '${taskName}' -ErrorAction Stop).State`]);
-  return p.status === 0 ? (p.stdout || '').trim() : null;
+  return p.status === 0 ? (/^(Running|Ready|Queued|Disabled)/m.exec(p.stdout || '')?.[0] ?? 'Unknown') : null;
 }
 
 /**
@@ -1392,11 +1392,12 @@ async function serviceRestart() {
     // 3400/3430, which makes the relaunched instance die on EADDRINUSE and
     // "restart" quietly become "stop". taskkill /T takes the whole tree.
     const like = SERVER_ENTRY.replace(/'/g, "''").replace(/([\[\]*?])/g, '`$1');
-    runQuiet('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+    const stillStarting = windowsAutostartPids().length === 0;
+    if (!stillStarting) runQuiet('powershell', ['-NoProfile', '-NonInteractive', '-Command',
       `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | ` +
       `Where-Object { $_.CommandLine -like '*${like}*' } | ` +
       `ForEach-Object { taskkill.exe /PID $_.ProcessId /T /F } | Out-Null`]);
-    const problem = await windowsStartTaskAgain(windowsActiveTaskName()); // serviceInstalled() already proved the name resolves
+    const problem = await windowsStartTaskAgain(windowsActiveTaskName(), stillStarting); // serviceInstalled() already proved the name resolves
     if (problem) {
       for (const line of problem) console.error(line);
       process.exit(1);
@@ -1416,30 +1417,41 @@ async function serviceRestart() {
  * then Task Scheduler counts the task as running and DROPS a new start
  * (IgnoreNew, event 322), while `schtasks /Run` still reports success: the
  * gateway stayed down and this command said "restarted".
+ *
+ * `stillStarting`: the task ran, but no gateway yet (after an update the
+ * Windows installer's launcher first unpacks for a minute or two). That run is
+ * left alone: it starts the new version anyway.
  */
-async function windowsStartTaskAgain(taskName) {
-  // The gateway is gone by now, so this ends only the wrapper.
-  runQuiet('schtasks', ['/End', '/TN', taskName]);
-  const stopBy = Date.now() + 30_000;
-  // The AI port only for 10 s: another program may hold it, and the gateway runs and says so (server.js, portHeld).
-  const aiPortBy = Date.now() + 10_000;
-  const busy = async () => await isPortListening(SUVEREN_PORT)
-    || (Date.now() < aiPortBy && await isPortListening(MCP_PORT))
-    || windowsTaskState(taskName) === 'Running';
-  while (await busy()) {
-    if (Date.now() > stopBy) {
-      return ['suveren-gateway was not restarted: the old one did not end within 30 seconds.',
-        '  Sign out of Windows and sign in again. The gateway then starts by itself.'];
-    }
-    await sleep(200);
-  }
+async function windowsStartTaskAgain(taskName, stillStarting) {
   const notStarted = ['suveren-gateway was stopped, but Windows did not start it again.',
     '  Start it with:  suveren-gateway restart'];
-  if (runQuiet('schtasks', ['/Run', '/TN', taskName]).status !== 0) return notStarted;
+  if (!stillStarting) {
+    // The gateway is gone by now, so this ends only the wrapper.
+    runQuiet('schtasks', ['/End', '/TN', taskName]);
+    const stopBy = Date.now() + 30_000;
+    // The AI port only for 10 s: another program may hold it, and the gateway runs and says so (server.js, portHeld).
+    const aiPortBy = Date.now() + 10_000;
+    const busy = async () => await isPortListening(SUVEREN_PORT)
+      || (Date.now() < aiPortBy && await isPortListening(MCP_PORT))
+      || windowsTaskState(taskName) === 'Running';
+    while (await busy()) {
+      if (Date.now() > stopBy) {
+        return windowsTaskState(taskName) === 'Running' || windowsAutostartPids().length > 0
+          ? ['suveren-gateway was not restarted: the old one did not end within 30 seconds.',
+            '  Sign out of Windows and sign in again. The gateway then starts by itself.']
+          : [`suveren-gateway was stopped, but not started again: another program uses port ${SUVEREN_PORT}.`,
+            '  Close that program, then run:  suveren-gateway restart'];
+      }
+      await sleep(200);
+    }
+    if (runQuiet('schtasks', ['/Run', '/TN', taskName]).status !== 0) return notStarted;
+  }
   const answerBy = Date.now() + 120_000;
+  let gone = 0;
   while (Date.now() < answerBy) {
     if (await waitForListening(SUVEREN_PORT, 5_000)) return null;
-    if (!serviceRunning()) return notStarted;
+    gone = serviceRunning() ? 0 : gone + 1;
+    if (gone === 2) return notStarted;
   }
   return [`suveren-gateway was started, but does not answer on port ${SUVEREN_PORT} yet.`,
     '  Look again in a minute:  suveren-gateway status'];
