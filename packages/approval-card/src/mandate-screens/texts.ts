@@ -299,9 +299,9 @@ const S13_BASE = liveTexts({
   listStartPasswordNote: 'Type your unlock password to start the member list of your team.',
   listStartPasswordButton: 'Sign the team list with your unlock password', // approved 2026-12-23 (password computers)
   // P1 (approved 2026-12-23, option A): the admin needs a second device that can sign before the member list is started.
-  listNeedDevice: "Before you start the member list, add a second device: your phone, or another computer. If you have only one and lose it, nobody can sign for your team any more.", // approved 2026-12-23
+  listNeedDevice: "Before you start the member list, add a second device: your phone, or another computer. If you have only one and lose it, you can only sign for your team again with your master code and a code from a member.",
   // The member list EXISTS and only one device of the admin can sign (approved 2026-12-23).
-  listOneDevice: 'Only one of your devices can sign for your team. If you lose it, nobody can sign for your team any more. Add a second device.', // approved 2026-12-23
+  listOneDevice: 'Only one of your devices can sign for your team. If you lose it, you can only sign for your team again with your master code and a code from a member. Add a second device.',
   listNeedDeviceButton: 'Add a device', // approved 2026-12-23
   listErrSecondDevice: 'Add a second device first. Nothing changed.', // approved 2026-12-23
   listStartAs: (name: string): string => `The list will name you ${name}.`, // approved 2026-12-23: the name the list will carry for you, shown before you sign

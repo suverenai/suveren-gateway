@@ -209,7 +209,7 @@ export const P = liveTexts({
   removeButton: 'Remove with your screen lock', // (DEC-85 "... with your touch"; 2027-01-01 "screen lock": true on Face ID, fingerprint and PIN phones)
   /** UI review (DEC-88): the destructive button names what it removes. Replaces removeButton on the screen. */
   // Approved 2026-12-23: shown when, after this removal, ONE device that can confirm changes is left (read from this person's own verified chain).
-  removeLastButOne: 'This leaves you one device that can confirm changes. If it is lost, you cannot add or remove people in your team.', // approved 2026-12-23
+  removeLastButOne: 'This leaves you one device that can confirm changes. If it is lost, you need your master code.',
   // Approved 2026-12-23: the button on that screen.
   removeAnyway: (_label: string, _self: boolean): string => 'Remove it anyway', // approved 2026-12-23
   removeButtonNamed: (label: string, self: boolean): string => (self ? 'Remove this phone with your screen lock' : `Remove ${label} with your screen lock`),
