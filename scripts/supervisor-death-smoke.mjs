@@ -17,10 +17,11 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { connect } from 'node:net';
-import { mkdtempSync, rmSync, chmodSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, chmodSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { descendants, removeDataDirOnceStopped } from './lib/gateway-processes.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER = process.env.SMOKE_SERVER ?? join(ROOT, 'bundle', 'dist', 'server.js');
@@ -64,6 +65,7 @@ async function round(label, withCaFile) {
   const env = { ...process.env, SUVEREN_DATA_DIR: dir, SUVEREN_CP_PORT: String(CP), SUVEREN_MCP_PORT: String(MCP) };
   const sup = spawn(process.execPath, [SERVER], { env, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true });
   let failed = false;
+  let tree = [];
   try {
     const t0 = Date.now();
     while (!((await answers(CP)) && (await answers(MCP)))) {
@@ -72,6 +74,7 @@ async function round(label, withCaFile) {
       await sleep(500);
     }
     console.log(`supervisor smoke (${label}): gateway up (page ${CP}, MCP ${MCP}); killing only the supervisor (pid ${sup.pid})`);
+    tree = descendants(sup.pid); // both halves, a running connector or connector install
     process.kill(sup.pid, 'SIGKILL');
     const t1 = Date.now();
     let cpUp = true;
@@ -94,8 +97,11 @@ async function round(label, withCaFile) {
   } finally {
     if (sup.exitCode === null && sup.signalCode === null) { try { process.kill(sup.pid, 'SIGKILL'); } catch { /* gone */ } }
     if (failed) killListeners(); // only the orphans this test is about
-    await sleep(1000);
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+    const left = await removeDataDirOnceStopped(dir, tree, sup.pid);
+    if (left.length) {
+      failed = true;
+      console.error(`::error::supervisor smoke (${label}): still running after the supervisor died: ${left.join(' | ')}`);
+    }
   }
   return !failed;
 }
