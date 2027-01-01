@@ -8,6 +8,7 @@
  *   member: the admin changed -> compare again (the host shows the join screen); the admin took a new identity -> a note only (take-over deferred, DEC-82); a hand-over to this person -> [Take over]
  */
 import { S13 } from './texts';
+import { TeamListCode } from './TeamListRepair';
 import type { AdminChangesView, MemberChangesView, ReplaceOfferView, RemoveOfferView } from './interface';
 
 export interface TeamChangesActions {
@@ -91,7 +92,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
   const result = p.result && <p role={p.result.ok ? 'status' : 'alert'} data-testid="changes-result" className={p.result.ok ? 'msg-success' : 'msg-error'}>{p.result.text}</p>;
   if (c.role === 'member') {
     const h = c.handover;
-    if (!c.adminGone && !h) return result ?? null;
+    if (!c.adminGone && !h) return result || c.listCode ? <section className="ob-part tm-stack">{result}{c.listCode && <TeamListCode code={c.listCode} />}</section> : null;
     return (
       <section className="tm-stack" data-testid="team-changes">
         <h3 className="card-title">{S13.changesTitle}</h3>
@@ -105,6 +106,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
         )}
         {c.adminGone && <p role="status" data-testid="changes-admin-gone">{S13.changesAdminGone}</p>}
         {result}
+        {c.listCode && <TeamListCode code={c.listCode} />}
       </section>
     );
   }
@@ -170,6 +172,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
       </div>
       {nothing && <p style={{ color: 'var(--text-secondary)' }} data-testid="changes-none">{S13.changesNone}</p>}
       {!nearRemove && result}
+      {c.listCode && <TeamListCode code={c.listCode} />}
     </section>
   );
 }

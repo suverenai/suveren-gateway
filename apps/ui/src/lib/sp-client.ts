@@ -16,7 +16,7 @@ import { queueDomains, mergeProposals } from './my-queue';
 import { checkBody, type CheckSecret } from './check-secret';
 import { APPROVE_GATE_TEXTS } from '@suveren/approval-card/lib/approve-gate';
 import { isAutomatedBrowser, AUTOMATION_REFUSAL } from '@suveren/approval-card/lib/automation';
-import type { MemberJoinApi, AdminJoinApi, JoinResult, TeamChangesApi, TeamChangesView } from '@suveren/approval-card/mandate-screens';
+import type { MemberJoinApi, AdminJoinApi, JoinResult, RepairShown, TeamChangesApi, TeamChangesView } from '@suveren/approval-card/mandate-screens';
 import type { TicketHeadlineMaps, ShownSnapshotResponse, LocalAuthorization, SignatureStatus, LocalReceiptEntry, SentArgsCheck, TicketResult } from '@suveren/approval-card/pages-host/tickets/types';
 export type { TicketHeadlineMaps, ShownSnapshotResponse, LocalAuthorization, SignatureStatus, LocalReceiptEntry, SentArgsCheck, TicketResult } from '@suveren/approval-card/pages-host/tickets/types';
 import type { AttachmentPreviewResult } from '@suveren/approval-card/lib/attachment-sealed';
@@ -551,6 +551,7 @@ export type TeamChangesPasswordApi = TeamChangesApi & {
   remove(teamId: string, did: string, password?: CheckSecret): ReturnType<TeamChangesApi['remove']>;
   replace(teamId: string, userId: string, oldDid: string, password?: CheckSecret): ReturnType<TeamChangesApi['replace']>;
   resign(teamId: string, password?: CheckSecret): ReturnType<TeamChangesApi['resign']>;
+  repair(teamId: string, shown: RepairShown, password?: CheckSecret): ReturnType<TeamChangesApi['repair']>;
   handoverBuild(teamId: string, password?: CheckSecret): ReturnType<TeamChangesApi['handoverBuild']>;
   handoverSign(teamId: string, password?: CheckSecret): ReturnType<TeamChangesApi['handoverSign']>;
 };
@@ -1100,6 +1101,8 @@ class SPClient {
     replaceCheck: (teamId, userId, oldDid, code) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/replace/${encodeURIComponent(userId)}/check`, { oldDid, code }),
     replace: (teamId: string, userId: string, oldDid: string, password?: CheckSecret) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/replace/${encodeURIComponent(userId)}`, { oldDid, ...passwordBody(password) }),
     resign: (teamId: string, password?: CheckSecret) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/resign`, passwordBody(password)),
+    repairCheck: (teamId, shown, code) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/repair/check`, { shown, code }),
+    repair: (teamId: string, shown: RepairShown, password?: CheckSecret) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/repair`, { shown, ...passwordBody(password) }),
     handoverOffer: (teamId, did) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/handover`, { did }),
     handoverBuild: (teamId: string, password?: CheckSecret) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/handover/build`, passwordBody(password)),
     handoverSign: (teamId: string, password?: CheckSecret) => this.changesCall('POST', `/${encodeURIComponent(teamId)}/handover/sign`, passwordBody(password)),

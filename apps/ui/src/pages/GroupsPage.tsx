@@ -34,6 +34,7 @@ export function GroupsPage() {
   const deviceChain = useDeviceChain();
   const [groupDetail, setGroupDetail] = useState<GroupDetail | null>(null);
   // Read the members again after an add or a removal on this page: the box shows the server's answer, never a stale one.
+  const [listRepair, setListRepair] = useState(false);
   const [membersRound, setMembersRound] = useState(0);
   // Only the newest result of a change of the team's list shows: an add clears the changes' last result, a change clears the adds'.
   const [joinClear, setJoinClear] = useState(0);
@@ -195,7 +196,8 @@ export function GroupsPage() {
           {deviceChain && (
             <div className="su-team" data-testid="team-list-steps">
               {/* DEC-73: the admin of a team with device keys compares identity codes with each person who asks to join, then adds them with Touch ID. */}
-              {activeTeam.isAdmin === true && (
+              {/* While this computer cannot check the list, only its repair shows: every other step needs a checked list. */}
+              {activeTeam.isAdmin === true && !listRepair && (
                 <JoinRequestsHost teamId={activeTeam.id} teamName={activeTeam.name} clearResults={joinClear} onAdded={() => { void refreshGroups(); setMembersRound(n => n + 1); setChangesClear(n => n + 1); }} />
               )}
 
@@ -205,7 +207,7 @@ export function GroupsPage() {
               )}
 
               {/* DEC-73 step 5: someone left, a new identity, a signer device gone, a hand-over. Every touch builds on the list this gateway verified. */}
-              <TeamChangesHost teamId={activeTeam.id} teamName={activeTeam.name} clearResults={changesClear} onChanged={() => { void refreshGroups(); setMembersRound(n => n + 1); setJoinClear(n => n + 1); }} />
+              <TeamChangesHost onRepair={setListRepair} teamId={activeTeam.id} teamName={activeTeam.name} clearResults={changesClear} onChanged={() => { void refreshGroups(); setMembersRound(n => n + 1); setJoinClear(n => n + 1); }} />
             </div>
           )}
 

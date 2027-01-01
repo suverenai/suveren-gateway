@@ -22,7 +22,7 @@
  */
 
 import type { ChainState, MemberList, TeamPin } from '@hap/core/device-keys';
-import { readHistory, verifyAsAdmin, verifyAsMember, WalkFailure, type WalkEnv, type WalkPage } from '@suveren/team-trust-walk';
+import { listToConfirm, readHistory, verifyAsAdmin, verifyAsAdminByHandover, verifyAsMember, WalkFailure, type ListToConfirm, type WalkEnv, type WalkPage } from '@suveren/team-trust-walk';
 import { deviceKeys, isDeviceKeysError, type DeviceKeys } from './device-keys-lazy';
 import { BLOCKING_CODES, TeamTrustRefused, type TeamTrustCode, type TeamTrustStore, type VerifiedTeam } from './team-trust-store';
 
@@ -132,6 +132,27 @@ async function adminCheck(env: TeamTrustEnv, dk: DeviceKeys, teamId: string): Pr
   return { adminDid: v.adminDid, version: v.version, hash: v.hash, members: v.members, rejected: v.rejected, head: v.head };
 }
 
+/**
+ * The admin who GOT the team by a hand-over: their own anchor (to the admin before) no longer verifies, because the device that signed it
+ * is gone, and the Authority Server takes no new anchor from an admin. Their own chain is the root from the hand-over on (shared walk).
+ */
+async function handedAdminCheck(env: TeamTrustEnv, dk: DeviceKeys, teamId: string): Promise<Verified> {
+  const history = await readHistory(dk, teamId, (from) => fetchWindow(env, teamId, from));
+  const v = await verifyAsAdminByHandover(walkEnv(env, dk, teamId), history, toPin(env.store.pin(teamId)));
+  return { adminDid: v.adminDid, version: v.version, hash: v.hash, members: v.members, rejected: v.rejected, head: v.head };
+}
+
+/**
+ * The newest list of a team this person is the admin of, when the device that signed it is gone, for the admin to confirm in person and
+ * sign again (`listToConfirm` in the shared walk says what is checked and what is not). null: nothing to repair. Reads only: nothing is
+ * stored, pinned or honoured. Throws a walk failure when anything else is wrong with the list.
+ */
+export async function listForRepair(env: TeamTrustEnv, teamId: string): Promise<ListToConfirm | null> {
+  const dk = await deviceKeys();
+  const history = await readHistory(dk, teamId, (from) => fetchWindow(env, teamId, from));
+  return listToConfirm(walkEnv(env, dk, teamId), history, toPin(env.store.pin(teamId)));
+}
+
 /** hap-core's and this module's failures, as the code the page shows. */
 export function codeOfFailure(e: unknown): TeamTrustCode {
   if (e instanceof TeamTrustFailure) return e.code;
@@ -188,7 +209,13 @@ async function verifyTeamNow(env: TeamTrustEnv, dk: DeviceKeys, teamId: string, 
   const a = await env.get(`/api/teams/${encodeURIComponent(teamId)}/anchor`);
   if (a.status !== 200 || !isObj(a.body)) throw new TeamTrustFailure('team_list_unreachable');
   const anchorEnv = isObj(a.body.anchor) && isObj(a.body.anchor.anchor) ? a.body.anchor : null;
-  if (anchorEnv) return memberCheck(env, dk, teamId, anchorEnv);
+  if (anchorEnv) {
+    try { return await memberCheck(env, dk, teamId, anchorEnv); } catch (e) {
+      // Only when the anchor itself no longer verifies AND this person is named the admin: their own signatures decide then, not the server's word.
+      if (!(e instanceof TeamTrustFailure && e.code === 'team_anchor_invalid') || head.body.admin_did !== env.ownDid) throw e;
+      return handedAdminCheck(env, dk, teamId);
+    }
+  }
   if (head.body.admin_did === env.ownDid || store.pinnedAdmin(teamId) === env.ownDid) {
     // (An admin this gateway pinned as the admin stays on this path whoever the server now names: the lists then show a valid hand-over or are refused.)
     try { return await adminCheck(env, dk, teamId); } catch (e) {

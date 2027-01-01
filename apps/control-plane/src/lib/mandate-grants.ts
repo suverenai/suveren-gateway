@@ -34,7 +34,8 @@ import { PinRefusedError, type DevicePinStore } from './device-pin-store';
 import { MandateGrantStore } from './mandate-grant-store';
 import { PhoneGiveStore } from './phone-give-store';
 import { BLOCKING_CODES, type TeamTrustStore, type TeamTrustCode, type VerifiedTeam } from './team-trust-store';
-import { ensureTeamTrust, refreshTeamTrust, honouredTeam, teamTrustFresh, type TeamTrustEnv } from './team-trust';
+import { ensureTeamTrust, refreshTeamTrust, honouredTeam, teamTrustFresh, type TeamTrustEnv, listForRepair } from './team-trust';
+import type { ListToConfirm } from '@suveren/team-trust-walk';
 import { CheckError, passwordCheckRefusal, isPasswordCheckKey, type CheckAuth, type CheckVia, type CheckKeyStore, type PlatformChecks } from './platform-checks';
 
 /** Trust in the team's list is refused, blocked, or older than the grace window: the join screens do not build on it. `code` is a TeamTrustCode or 'stale'. */
@@ -51,6 +52,11 @@ export interface TeamTrustPort {
   head(teamId: string, session: Session, opts?: { fresh?: boolean }): Promise<{ list: MemberList; hash: string } | null>;
   /** Has this gateway ever accepted a list for the team (a pin)? Read from the local slot only, never from the Authority Server; unreadable counts as yes. */
   pinned?(teamId: string): boolean;
+  /**
+   * The list an admin may confirm in person and sign again, because the device that signed it is gone (team-trust.ts `listForRepair`).
+   * NOT verified and never honoured. null: nothing to repair, or something else is wrong with the list.
+   */
+  forRepair?(teamId: string, session: Session): Promise<ListToConfirm | null>;
 }
 
 export const { grantFieldKeys, grantMembersOf } = createGrantMembers(buildMandateProjection);
@@ -914,6 +920,7 @@ export class MandateGrants {
   teamTrustPort(): TeamTrustPort {
     return {
       pinned: (teamId) => { try { return this.d.teamTrust.pin(teamId) !== null; } catch { return true; } },
+      forRepair: async (teamId, session) => { try { return await listForRepair(this.teamEnv(session), teamId); } catch { return null; } },
       head: async (teamId, session, opts) => {
         const store = this.d.teamTrust;
         // The team the screen names (review of 4c, F3): never "the current team", which may be another one.

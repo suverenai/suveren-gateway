@@ -115,9 +115,10 @@ export interface MemberView {
   /**
    * Where the team's member list stands for this person, as THIS gateway verified it: `none` (no list yet, or it cannot be verified
    * yet), `listed` (the verified list names this person), `unlisted` (a verified list exists and does not name this person: an
-   * existing member the admin has not added yet).
+   * existing member the admin has not added yet), `again` (this person's own statement about the admin was signed by a device they no
+   * longer have: they compare the admin's code and sign it again; the admin does nothing).
    */
-  list: 'none' | 'listed' | 'unlisted';
+  list: 'none' | 'listed' | 'unlisted' | 'again';
 }
 
 export interface AdminRequest {
@@ -259,11 +260,12 @@ export class TeamJoin {
   }
 
   /** What this gateway's own verification says about the list and this person. Never the Authority Server's word. */
-  private async listStateOf(s: Session, teamId: string, fresh = false): Promise<'none' | 'listed' | 'unlisted'> {
+  private async listStateOf(s: Session, teamId: string, fresh = false): Promise<'none' | 'listed' | 'unlisted' | 'again'> {
     let head;
     try { head = await this.d.trust.head(teamId, s, fresh ? { fresh: true } : undefined); } catch (e) {
       if (e instanceof TeamTrustUnavailable) {
         // A list exists but this person cannot verify it yet: no anchor of their own (never compared the admin) or not named on it.
+        if (e.code === 'team_anchor_invalid') return 'again';
         return e.code === 'team_anchor_missing' || e.code === 'team_not_a_member' ? 'unlisted' : 'none';
       }
       throw e;
@@ -307,6 +309,7 @@ export class TeamJoin {
     if (r.status === 409 && asErrorCode(r.body) === 'CHAIN_HEAD_MOVED') r = await this.call(s, 'POST', `/api/teams/${encodeURIComponent(teamId)}/anchor`, body);
     if (r.status !== 200 && r.status !== 201) return refuse(asErrorCode(r.body) ?? 'anchor_refused', r.status === 409 ? 409 : 422);
     this.memberGate.forget(key);
+    await this.verifyAgain();   // a member who signed again accepts the team at once, not after the 30 s an older refusal is kept
     return { stored: true };
   }
 
