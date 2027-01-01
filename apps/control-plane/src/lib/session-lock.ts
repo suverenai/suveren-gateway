@@ -41,6 +41,8 @@ export interface SessionLockDeps {
    * sign-in drops an ended token before the new one arrives (after a sleep, during an outage), and the Authority Server's 401
    * to a request still sent with the old token lands in that gap. It is about a session already known to be over, so it must not
    * lock: a lock there ended the sign-in on its way and the gateway stayed down until a person unlocked it (field, 2027-01-01).
+   * Nor does it start a sign-in: one is running or planned with its own waits (device-signin.ts), and a page that keeps asking
+   * without a credential must not turn every 401 into another attempt.
    */
   signsInByDeviceKey?: () => boolean;
 }
@@ -81,7 +83,8 @@ export function createSessionLock(deps: SessionLockDeps): () => void {
     // That holds too while the ended token is dropped and the new one is not here yet (signsInByDeviceKey). A session cookie
     // (an account-key sign-in) still locks.
     const held = vault.getSpCookie();
-    if (deps.onDeviceSessionEnded && (isBearerCredential(held) || (!held && deps.signsInByDeviceKey?.()))) { deps.onDeviceSessionEnded(); return; }
+    if (isBearerCredential(held) && deps.onDeviceSessionEnded) { deps.onDeviceSessionEnded(); return; }
+    if (!held && deps.signsInByDeviceKey?.()) return;
     vault.lockExpired();
 
     console.error('[Control Plane] Authority Server session ended — gateway LOCKED');

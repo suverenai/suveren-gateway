@@ -233,7 +233,10 @@ export class AttestationCache {
     // (revoked) here too. A failed check keeps the entry until it is not confirmed for GRANT_MAX_AGE_MS (then it is hidden, not deleted).
     // Held-back mandates too: a refusal drops the entry from `authorizations`, so without them here a mandate that was held back and
     // then ended (revoked or replaced) would stay on the page's held-back list until the gateway restarts.
-    for (const id of new Set([...this.authorizations.keys(), ...this.withheld.keys()])) {
+    // And stored gates the server never answered about (the re-sync after the sign-in failed on them): without them such a mandate
+    // neither comes back nor is its revocation ever learned.
+    const unanswered = this.storedGateIds().filter(id => !this.ending.has(id));
+    for (const id of new Set([...this.authorizations.keys(), ...this.withheld.keys(), ...unanswered])) {
       try { await this.syncAuthorization(id); } catch { /* kept until stale */ }
     }
   }
@@ -333,6 +336,14 @@ export class AttestationCache {
    * A later answer must name the same limits; the server cannot swap in another mandate it signed (review of #412).
    */
   private pinnedBoundsHash: (authorizationId: string) => string | undefined = () => undefined;
+
+  /** The authorizations whose gate is stored on this computer (the gate store). */
+  private storedGateIds: () => string[] = () => [];
+
+  /** Wire the gate store's ids (shared-state.ts). */
+  useStoredGates(ids: () => string[]): void {
+    this.storedGateIds = ids;
+  }
 
   /** Wire the gate store's pins (shared-state.ts). */
   usePinnedBounds(pin: (authorizationId: string) => string | undefined): void {

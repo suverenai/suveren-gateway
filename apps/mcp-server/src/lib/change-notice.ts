@@ -56,6 +56,13 @@ export interface Told {
 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 32);
 
+/** When a mandate runs out: the first domain left without a live blob; per domain the latest counts (a renewal beside the old one). */
+function endOf(attestations: Array<{ domain: string; expiresAt: number }>): number {
+  const latest = new Map<string, number>();
+  for (const a of attestations) latest.set(a.domain, Math.max(latest.get(a.domain) ?? 0, a.expiresAt));
+  return Math.min(...latest.values());
+}
+
 /** The state an AI should have now, for the mandates it may see (same filter as the brief). */
 export function currentTold(
   auths: EnrichedAuthorization[],
@@ -70,7 +77,7 @@ export function currentTold(
       title: a.title ?? areaName(a.profileId.replace(/@.*$/, '').split('/').pop() ?? a.profileId),
       area: a.profileId.replace(/@.*$/, ''),
       fingerprint: sha(JSON.stringify([a.bounds ?? a.frame, a.context ?? {}, a.signedCommitmentMode ?? null])),
-      expiresAt: Math.min(...a.attestations.map(x => x.expiresAt)),
+      expiresAt: endOf(a.attestations),
     }))
     .sort((x, y) => x.id.localeCompare(y.id));
   return { brief: brief ? sha(brief) : '', mandates };

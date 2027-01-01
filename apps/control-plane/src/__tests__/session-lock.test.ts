@@ -119,15 +119,15 @@ describe('createSessionLock on a gateway that signs in by its device key', () =>
     return { lock, onDeviceSessionEnded, unconfigureSessionFn };
   }
 
-  it('the ended token is dropped and the new one not here yet: no lock, sign in again', async () => {
+  it('the ended token is dropped and the new one not here yet: no lock, and no extra sign-in (one is running or planned)', async () => {
     const vault = await unlockedVault();
     vault.setSpCookie('Bearer old');
     vault.clearSpCookie(); // what the device sign-in does first (device-signin.ts tick / sessionLost)
     const { lock, onDeviceSessionEnded, unconfigureSessionFn } = deviceHarness(vault, true);
-    lock();
+    for (let i = 0; i < 20; i++) lock();
     expect(vault.isUnlocked()).toBe(true);
     expect(vault.getLockedReason()).toBeNull();
-    expect(onDeviceSessionEnded).toHaveBeenCalledOnce();
+    expect(onDeviceSessionEnded).not.toHaveBeenCalled();
     expect(unconfigureSessionFn).not.toHaveBeenCalled();
   });
 

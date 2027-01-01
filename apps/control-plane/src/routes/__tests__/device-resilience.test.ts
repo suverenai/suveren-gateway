@@ -90,6 +90,22 @@ describe('1. the device token ending never locks the vault', () => {
     expect(w.gw.vault.getSpCookie()).not.toBe(old);
   });
 
+  it('a sign-in refused again and again: 401s without a credential start no extra attempts, the planned retry stands', async () => {
+    const w = await world();
+    await setUp(w);
+    const { lock } = realLock(w.gw);
+    w.as.audOverride = 'not-this-computer';
+    w.clock.t += 3700;
+    w.gw.mcpEvents.length = 0;
+    await w.gw.timers.fire(() => w.gw.mcpEvents.length > 0);
+    const n = w.as.requests.length;
+    for (let i = 0; i < 20; i++) { lock(); await new Promise(r => setTimeout(r, 5)); }
+    expect(w.as.requests.length).toBe(n);
+    expect(w.gw.mcpEvents).toEqual(['device-refused']);
+    expect(w.gw.vault.isUnlocked()).toBe(true);
+    expect(w.gw.timers.pending.filter(t => t.live)).toHaveLength(1);
+  });
+
   it('after Logout nothing signs in again: a 401 that arrives then leaves the lock and its reason alone', async () => {
     const w = await world();
     await setUp(w);

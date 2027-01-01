@@ -148,6 +148,25 @@ describe('why a mandate is missing from the list (the change note reads it)', ()
     expect(cache.whyGone('authz_act')).toBe('revoked');
   });
 
+  it('a stored gate the server did not answer about after a restart is asked about again, until it answers', async () => {
+    let answer: 'offline' | 'revoked' = 'offline';
+    let asked = 0;
+    const sp = { getPublicKey: async () => KEY.publicKeyHex, getAttestations: async () => {
+      asked++;
+      if (answer === 'offline') throw new Error('fetch failed');
+      return { ...baseResult(true), authorization_id: 'authz_act' };
+    } } as unknown as ConstructorParameters<typeof AttestationCache>[0];
+    const cache = new AttestationCache(sp);
+    cache.useStoredGates(() => ['authz_act']);
+    await cache.recheckAll();
+    expect(cache.whyGone('authz_act')).toBeUndefined();
+    answer = 'revoked';
+    await cache.recheckAll();
+    expect(cache.whyGone('authz_act')).toBe('revoked');
+    await cache.recheckAll();
+    expect(asked).toBe(2); // answered: not asked for ever
+  });
+
   it('dropped after a refusal: the code says why, anything else is "unusable"', async () => {
     const cache = new AttestationCache(fakeSP(baseResult(false)));
     for (const [code, why] of [['MANDATE_REVOKED', 'revoked'], ['MANDATE_EXPIRED', 'expired'], ['MANDATE_NOT_FOUND', 'unusable'], [undefined, 'unusable']] as const) {

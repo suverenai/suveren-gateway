@@ -240,6 +240,26 @@ describe('a mandate that is only not confirmed right now (no sign-in, no fresh l
   });
 });
 
+describe('what the gateway itself knows (SharedState.whyMandateGone)', () => {
+  it('no sign-in: unknown; with a sign-in, a mandate whose gate is gone is no longer usable, one still stored is only unconfirmed', async () => {
+    const { SharedState } = await import('../src/lib/shared-state');
+    const state = new SharedState('http://as.test', join(dataDir, 'why'));
+    state.setGateContent('authz_kept', 'authz_kept', 'p@1', { intent: 'x' });
+    expect(state.whyMandateGone('authz_gone')).toBeUndefined();
+    state.spClient.setSessionCookie('Bearer t');
+    expect(state.whyMandateGone('authz_gone')).toBe('unusable');
+    expect(state.whyMandateGone('authz_kept')).toBeUndefined();
+    state.cache.invalidate('authz_kept', 'MANDATE_REVOKED');
+    expect(state.whyMandateGone('authz_kept')).toBe('revoked');
+  });
+
+  it('a renewal beside the old blob: the end is the later one', async () => {
+    const { currentTold } = await import('../src/lib/change-notice');
+    const a = { authorizationId: 'a', title: 'T', profileId: 'p@1', complete: true, attestations: [{ domain: 'owner', blob: 'b', expiresAt: 100 }, { domain: 'owner', blob: 'c', expiresAt: 900 }, { domain: 'legal', blob: 'd', expiresAt: 700 }] };
+    expect(currentTold([a] as never, undefined).mandates[0].expiresAt).toBe(700);
+  });
+});
+
 describe('through the real MCP server wiring', () => {
   const profileId = 'github.com/x/customers@0.9';
   const auth = (id: string, title: string) => ({
