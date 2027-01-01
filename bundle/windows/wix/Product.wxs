@@ -515,7 +515,8 @@
          The answer goes through HKCU\Software\Suveren\Installer "Blocked", because an exe action cannot set a property:
          AppSearch reads it, and StopBlocked ends the run with that text, in the log and in the Application event log (1013).
          The gateway keeps running. msiexec's exit code is 1603; a package cannot choose its own.
-         If the check itself cannot run (PowerShell locked down), the update goes on as it did without it.
+         If the check itself cannot run (PowerShell locked down), a silent update goes on as it did without it. If powershell.exe
+         may not start at all, the installer window stops at ShowBlocked; silent runs are not affected.
          The scripts stand in properties because [ ] and { } in a command line have a meaning of their own for Windows Installer
          (WiX warns WIX1077 about the brackets: intended). A ~ in the C# part is a quote. -->
     <Property Id="SUVEREN_CHECK_FILES" Value="$ErrorActionPreference='Stop'; $k='HKCU:\Software\Suveren\Installer'; if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }; Remove-ItemProperty $k Blocked -ErrorAction SilentlyContinue;
@@ -568,7 +569,7 @@
     <CustomAction Id="ShowBlocked" Property="SUVEREN_PS" Execute="immediate" Return="check"
       ExeCommand="-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command &quot;[SUVEREN_SHOW_BLOCKED]&quot;" />
     <UI>
-      <Error Id="1722" Message="The setup was stopped. Action [2] did not finish. {{Location: [3], command: [4]}}" />
+      <Error Id="1722" Message="The setup was stopped. If a message before this one gave a reason, solve that and start the setup again. {{Action [2], location: [3], command: [4]}}" />
     </UI>
     <InstallUISequence>
       <Custom Action="CheckFilesFree" Before="AppSearch" Condition="NOT Installed AND NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND UserSID &lt;&gt; &quot;S-1-5-18&quot; AND ($(var.SettingsValid))" />
