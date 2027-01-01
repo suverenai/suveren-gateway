@@ -9,6 +9,7 @@
  *   TELL_ADMIN:
  *   own server             "Contact your administrator."  (the company runs the server; whoever the reader is)
  *   alone (personal)       nothing: the text says what the person can do and what is safe, and stops
+ *   no team checked        "If you are in a team, tell your team admin."  (the phone, signed in, no verified team list names them)
  *   the team's admin       nothing (there is no one above them to tell)
  *   team member            "Tell {name}, your team admin."  with the name, else "Tell your team admin."
  *   not known yet          "In a company, tell your administrator."  (before sign-in: the account is not known)
@@ -36,6 +37,8 @@ const OWN_MARKER = /\s?\{\{own-server-admin\}\}/g;
 export type Reader =
   | { kind: 'unknown' }
   | { kind: 'personal' }
+  /** Signed in, and this device has verified no team list that names the person: alone, or in a team it has not checked yet. */
+  | { kind: 'no-team-checked' }
   | { kind: 'admin' }
   | { kind: 'member'; adminName?: string };
 
@@ -71,6 +74,8 @@ export function tellAdminSentence(ownServer: boolean): string {
     case 'personal':
     case 'admin':
       return '';
+    case 'no-team-checked':
+      return 'If you are in a team, tell your team admin.';
     case 'member':
       return reader.adminName ? `Tell ${reader.adminName}, your team admin.` : 'Tell your team admin.';
     default:

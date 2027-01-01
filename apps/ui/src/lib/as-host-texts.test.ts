@@ -83,7 +83,7 @@ describe('the server named in the gateway page texts', () => {
     setReader({ kind: 'member' });
     expect(pairingErrorText('as_key_mismatch')).toBe('The phone and this computer do not use the same suveren.ai. Nothing was added. Do not go on. Tell your team admin.');
     setReader({ kind: 'member', adminName: 'Berta Huber' });
-    expect(T.connectWrongList).toBe('suveren.ai answered with a list of devices that is not this computer\'s. Nothing was saved. Try again later.');
+    expect(T.connectWrongList).toBe('suveren.ai answered with a list of devices that is not this computer\'s. Nothing was saved. Try again later. Tell Berta Huber, your team admin.'); // a security warning keeps its ending (review 2027-01-01)
   });
 
   it('on a company\'s own server every ending is "Contact your administrator." whoever reads', () => {

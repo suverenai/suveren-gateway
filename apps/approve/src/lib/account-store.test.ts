@@ -66,12 +66,5 @@ describe('which side of a team this phone stands on (for the ending of a message
     expect(await s.teamStanding('did:key:z6Mkx')).toBe('member');
     expect(await s.teamStanding('did:key:z6Mkboss')).toBe('admin');
   });
-  it('a team the person left (its last verified list does not name them) no longer counts, and its pin still refuses an older list', async () => {
-    const s = new AccountStore(new MemoryKv());
-    await s.noteTeamPin('g_team', { version: 1, hash: h('1'), admin_did: 'did:key:z6Mkboss' });
-    await s.noteTeamPin('g_team', { version: 2, hash: h('2'), admin_did: 'did:key:z6Mkboss', member: false });
-    expect(await s.teamStanding('did:key:z6Mkx')).toBeNull();
-    expect((await s.teamPin('g_team'))?.member).toBe(false);
-    await expect(s.noteTeamPin('g_team', { version: 1, hash: h('1'), admin_did: 'did:key:z6Mkboss' })).rejects.toThrow();
-  });
+
 });

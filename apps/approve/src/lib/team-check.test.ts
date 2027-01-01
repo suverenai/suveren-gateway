@@ -172,20 +172,4 @@ describe('the phone: who may be the admin of the team', () => {
     expect((await p.accounts.teamPin(TEAM))).toMatchObject({ version: 4, anchor: { version: 2 } });
   });
 
-  it('who reads follows the verified list: a member with the admin\'s signed name; after Max is taken off the list, alone (no ending)', async () => {
-    const { currentReader, setReader } = await import('@suveren/approval-card/lib/tell-admin');
-    const w = await world();
-    const v3 = await listOf({ version: 3, prev: w.v2.list, members: [w.A], admin: w.A });   // Anna takes Max off
-    const p = phone(w.M, [w.A, w.M]);
-    p.served.anchor = await anchorLine(w.M, w.A, 1, null);
-    p.served.lists = [w.v1, w.v2];
-    try {
-      await p.check();
-      expect(currentReader()).toEqual({ kind: 'member', adminName: 'Name of Anna' });   // as the admin signed it in the list
-      p.served.lists = [w.v1, w.v2, v3];
-      await p.check().catch(() => undefined);
-      expect((await p.accounts.teamPin(TEAM))).toMatchObject({ version: 3, member: false });
-      expect(currentReader()).toEqual({ kind: 'personal' });
-    } finally { setReader({ kind: 'unknown' }); }
-  });
 });

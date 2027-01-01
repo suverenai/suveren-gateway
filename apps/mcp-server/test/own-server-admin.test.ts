@@ -17,9 +17,12 @@ describe('the administrator is named only on a company\'s own server (no support
     try {
       const hosted = lockedNotice('run this', 'as-key-mismatch');
       expect(hosted).not.toMatch(/operator|administrator|support/i);
-      expect(hosted).toContain('They should not sign in again: the gateway keeps refusing while the key is different.');
+      expect(hosted).toContain('something else is answering at that address');
+      expect(hosted).toContain('They should not sign in again. Nothing was signed in, and no credentials were sent.');
       setAsBaseUrl('https://as.example.com');
-      expect(lockedNotice('run this', 'as-key-mismatch')).toContain('Their administrator, who runs the Authority Server, can check');
+      const own = lockedNotice('run this', 'as-key-mismatch');
+      expect(own).toContain('Their administrator, who runs the Authority Server, confirms whether the key changed on purpose. Only then is the old pairing cleared on this computer, and they sign in again.');
+      expect(own).not.toContain('They should not sign in again.');
       expect(lockedNotice('run this', 'as-tls-mismatch')).not.toMatch(/operator/i);
     } finally { setAsBaseUrl('https://www.suveren.ai'); }
   });

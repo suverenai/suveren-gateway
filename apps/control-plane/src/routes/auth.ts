@@ -198,8 +198,11 @@ export async function checkAsKeyBeforeLogin(asUrl: string, dataDir: string): Pro
           message:
             `The Authority Server at ${asUrl} does not match the one pinned when this gateway last ` +
             `signed in (pinned fingerprint ${fingerprintOf(pinnedKey)}) — its signing-key challenge did ` +
-            `not verify (${err.message}). Sign-in was refused. Nothing was sent. Do not sign in again: this gateway keeps refusing while the key is different.` +
-            (isOwnAsUrl(asUrl) ? ' Your administrator, who runs the Authority Server, can check whether it changed on purpose, for example after a reinstall.' : ''),
+            `not verify (${err.message}). Sign-in was refused: the server may have been set up again, or something else is answering at that address. ` +
+            `Nothing was signed in, and no credentials were sent.` +
+            (isOwnAsUrl(asUrl)
+              ? ' Your administrator, who runs the Authority Server, confirms whether the key changed on purpose. Only then clear the old pairing on this computer and sign in again.'
+              : ' Do not sign in again.'),
         };
       }
       return {

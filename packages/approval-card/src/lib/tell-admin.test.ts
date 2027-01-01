@@ -67,4 +67,13 @@ describe('the ending of a message, by who reads', () => {
     setAsHost('https://as.example.com');
     try { expect(hostText(t)).toBe('This account is suspended. Nothing was changed. Contact your administrator.'); } finally { setAsHost(undefined); setReader({ kind: 'unknown' }); }
   });
+  it('signed in, no team checked (the phone): "If you are in a team, tell your team admin."; an own server still names the administrator', () => {
+    setReader({ kind: 'no-team-checked' });
+    try {
+      setAsHost('https://www.suveren.ai');
+      expect(hostText('Do not approve it.' + TELL_ADMIN)).toBe('Do not approve it. If you are in a team, tell your team admin.');
+      setAsHost('https://as.example.com');
+      expect(hostText('Do not approve it.' + TELL_ADMIN)).toBe('Do not approve it. Contact your administrator.');
+    } finally { setAsHost(undefined); setReader({ kind: 'unknown' }); }
+  });
 });

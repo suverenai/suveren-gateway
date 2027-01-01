@@ -72,7 +72,7 @@ const T_BASE = liveTexts({
   connectRefused: 'The connection was refused. Nothing changed. Try again.', // 66
   connectNotAccepted: 'suveren.ai did not accept this set-up. Nothing changed. Try again.', // 67
   connectCodeBad: 'The code does not work. Connect again to get a new one.', // 68
-  connectWrongList: 'suveren.ai answered with a list of devices that is not this computer\'s. Nothing was saved. Try again later.', // 69
+  connectWrongList: 'suveren.ai answered with a list of devices that is not this computer\'s. Nothing was saved. Try again later.' + TELL_ADMIN, // 69
   connectedContinue: 'Continue', // (button of the Connected screen, as item 31 / 48)
 
   // Screen 3: master code
@@ -332,7 +332,7 @@ const EXTRA_CODES_TABLE: Record<string, string> = liveTexts({
   recovery_not_done: 'suveren.ai does not have the new entry yet. Finish in the browser, then try again.',
   recovery_refused: 'suveren.ai refused this. Nothing changed. Try again later.',
   device_key_in_chain: 'This computer was part of that account before. Nothing changed. Use another computer.',
-  entry_invalid: 'suveren.ai sent an entry that is not valid. Nothing was saved. Try again later.',
+  entry_invalid: 'suveren.ai sent an entry that is not valid. Nothing was saved. Try again later.' + TELL_ADMIN,
   chain_moved: 'Your list of devices changed meanwhile. Nothing was saved. Start again.',
   handoff_not_started: 'The browser step was not started. Start again.',
   handoff_refused: 'The browser step was refused. Nothing changed. Start again.',

@@ -18,3 +18,8 @@ export function isOwnServer(url: string | undefined = asBaseUrl()): boolean {
 export function onOwnServer(sentence: string, url?: string): string {
   return isOwnServer(url) ? ` ${sentence}` : '';
 }
+
+/** " {sentence}" everywhere except on an own server (suveren.ai, or no server known). */
+export function offOwnServer(sentence: string, url?: string): string {
+  return isOwnServer(url) ? '' : ` ${sentence}`;
+}
