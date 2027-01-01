@@ -8,7 +8,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { spClient } from '../lib/sp-client';
 import { computeBoundsHashBrowser } from '../lib/frame';
-import { StepIndicator } from '../components/StepIndicator';
+import { StepIndicator, WIZARD_STEP, shownStepNumber } from '../components/StepIndicator';
 import { DomainBadge } from '../components/DomainBadge';
 import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
 import { offeredCommitModes, settleCommitMode, toProtocolMode } from '../lib/commit-mode';
@@ -667,8 +667,8 @@ export function AgentReviewPage() {
 
   return (
     <>
-      <StepIndicator currentStep={4} onStepClick={s => {
-        if (s <= 3 && !giveLocked) navigate(`/mandates/new/intent?step=${s}`);
+      <StepIndicator currentStep={WIZARD_STEP.sign} onStepClick={s => {
+        if (s < WIZARD_STEP.sign && !giveLocked) navigate(`/mandates/new/intent?step=${s}`);
       }} disabled={giveLocked} />
 
       {/* DEC-98: the whole review card appears once the profile and its team rules are in. */}
@@ -788,14 +788,14 @@ export function AgentReviewPage() {
           </label>
         </div>
 
-        {/* ── The record: decisions made in steps 2–3, quiet by design.
+        {/* ── The record: decisions made in the earlier steps, quiet by design.
               Each block links back to the step that owns it. ── */}
         <div className="info-section-label">What you are signing — set in previous steps</div>
 
         <div className="info-block">
           <div className="info-head">
             <span className="info-title">Intent</span>
-            <button className="info-edit" onClick={() => navigate('/mandates/new/intent?step=3')}>edit in step 3</button>
+            <button className="info-edit" data-testid="edit-intent" onClick={() => navigate(`/mandates/new/intent?step=${WIZARD_STEP.intent}`)}>edit in step {shownStepNumber(WIZARD_STEP.intent)}</button>
           </div>
           <div style={{ whiteSpace: 'pre-wrap' }}>{gateData.gateContent.intent}</div>
         </div>
@@ -804,7 +804,7 @@ export function AgentReviewPage() {
           <div className="info-block">
             <div className="info-head">
               <span className="info-title">Scope &amp; Limits</span>
-              <button className="info-edit" onClick={() => navigate('/mandates/new/intent?step=2')}>edit in step 2</button>
+              <button className="info-edit" data-testid="edit-limits" onClick={() => navigate(`/mandates/new/intent?step=${WIZARD_STEP.limits}`)}>edit in step {shownStepNumber(WIZARD_STEP.limits)}</button>
             </div>
             <BoundsCutNotice cuts={boundsCut} profile={profile} current={gateData.bounds as Record<string, string | number>} shown={new Set(boundsEntries.map(([k]) => k))} />
             <dl className="info-kv">
