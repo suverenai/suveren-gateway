@@ -1432,16 +1432,18 @@ async function windowsStartTaskAgain(taskName, stillStarting) {
     const stopBy = Date.now() + 30_000;
     // The AI port only for 10 s: another program may hold it, and the gateway runs and says so (server.js, portHeld).
     const aiPortBy = Date.now() + 10_000;
-    const busy = async () => await isPortListening(SUVEREN_PORT)
-      || (Date.now() < aiPortBy && await isPortListening(MCP_PORT))
-      || windowsTaskState(taskName) === 'Running';
-    while (await busy()) {
-      if (Date.now() > stopBy) {
-        return windowsTaskState(taskName) === 'Running' || windowsAutostartPids().length > 0
-          ? ['suveren-gateway was not restarted: the old one did not end within 30 seconds.',
-            '  Sign out of Windows and sign in again. The gateway then starts by itself.']
-          : [`suveren-gateway was stopped, but not started again: another program uses port ${SUVEREN_PORT}.`,
-            '  Close that program, then run:  suveren-gateway restart'];
+    for (;;) {
+      const running = windowsTaskState(taskName) === 'Running';
+      const portInUse = await isPortListening(SUVEREN_PORT);
+      if (!running && !portInUse && !(Date.now() < aiPortBy && await isPortListening(MCP_PORT))) break;
+      if (Date.now() > stopBy && running) {
+        return ['suveren-gateway was not restarted: the old one did not end within 30 seconds.',
+          '  Sign out of Windows and sign in again. The gateway then starts by itself.'];
+      }
+      // Another program, or what is left of the old gateway on a very busy PC: the reason is not known here.
+      if (Date.now() > stopBy && portInUse) {
+        return [`suveren-gateway was stopped, but not started again: port ${SUVEREN_PORT} is still in use.`,
+          '  Wait a minute, then run:  suveren-gateway restart'];
       }
       await sleep(200);
     }
