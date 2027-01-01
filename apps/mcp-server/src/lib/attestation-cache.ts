@@ -177,7 +177,7 @@ export class AttestationCache {
    */
   private grantGate: GrantGate | null = null;
   /** Authorizations the gate refused, with the reason: shown to the person, never honoured. In memory, like the cache. */
-  private withheld = new Map<string, { code: string; text: string; profileId?: string; ownerDid?: string; mandateId?: string }>();
+  private withheld = new Map<string, { code: string; text: string; profileId?: string; ownerDid?: string; mandateId?: string; /** Never held on this computer: known from the Authority Server's list only ({@link syncNotStanding}). */ listedByServer?: true }>();
   /**
    * Why the last `syncAuthorization` of an id gave nothing although no check refused it: the Authority Server did not serve it
    * (`unknown`), SAID it is revoked (`revoked`, an unsigned flag), a revoke signed by the owner's device verified here
@@ -230,9 +230,10 @@ export class AttestationCache {
     // (revoked) here too. A failed check keeps the entry until it is not confirmed for GRANT_MAX_AGE_MS (then it is hidden, not deleted).
     // Held-back mandates too: a refusal drops the entry from `authorizations`, so without them here a mandate that was held back and
     // then ended (revoked or replaced) would stay on the page's held-back list until the gateway restarts.
-    for (const id of new Set([...this.authorizations.keys(), ...this.withheld.keys()])) {
+    for (const id of new Set([...this.authorizations.keys(), ...[...this.withheld].filter(([, w]) => !w.listedByServer).map(([id]) => id)])) {
       try { await this.syncAuthorization(id); } catch { /* kept until stale */ }
     }
+    await this.syncNotStanding();
   }
 
   startGrantRecheck(): void {
@@ -285,8 +286,33 @@ export class AttestationCache {
   }
 
   /** Every mandate this gateway holds back, with the gateway's own verdict (for the page's "held back" list; read-only). */
-  withheldList(): Array<{ authorizationId: string; code: string; profileId?: string; ownerDid?: string; mandateId?: string }> {
-    return [...this.withheld.entries()].map(([authorizationId, w]) => ({ authorizationId, code: w.code, profileId: w.profileId, ownerDid: w.ownerDid, mandateId: w.mandateId }));
+  withheldList(): Array<{ authorizationId: string; code: string; profileId?: string; ownerDid?: string; mandateId?: string; listedByServer?: true }> {
+    return [...this.withheld.entries()].map(([authorizationId, w]) => ({ authorizationId, code: w.code, profileId: w.profileId, ownerDid: w.ownerDid, mandateId: w.mandateId, ...(w.listedByServer ? { listedByServer: true as const } : {}) }));
+  }
+
+  /** Where {@link syncNotStanding} asks (the control plane, which verifies each one); unset without device keys. */
+  private notStanding: (() => Promise<Array<{ authorizationId: string; code: string; mandateId?: string; profileId: string; ownerDid: string }>>) | null = null;
+  useNotStanding(ask: typeof this.notStanding): void { this.notStanding = ask; }
+
+  /**
+   * The person's mandates no device of their account stands behind any more, those this computer never held included: after a recovery on a
+   * new computer, and after a device was removed, they are listed as held back (never as usable), so the page offers "Give again" and the AI
+   * can say what happened. Only ever adds a refusal. When it cannot be asked, what was listed stays.
+   */
+  async syncNotStanding(): Promise<void> {
+    if (!this.notStanding) return;
+    let list: Awaited<ReturnType<NonNullable<typeof this.notStanding>>>;
+    try { list = await this.notStanding(); } catch { return; }
+    const now = new Set(list.map(m => m.authorizationId));
+    // Given again, ended or expired meanwhile: no longer one that waits for the person.
+    for (const [id, w] of this.withheld) if (w.listedByServer && !now.has(id)) this.withheld.delete(id);
+    for (const m of list) {
+      if (this.withheld.has(m.authorizationId) || this.authorizations.has(m.authorizationId) || this.isReplaced(m.authorizationId) || this.removedHere.has(m.authorizationId)) continue;
+      this.withheld.set(m.authorizationId, {
+        code: m.code, profileId: m.profileId, ownerDid: m.ownerDid, ...(m.mandateId ? { mandateId: m.mandateId } : {}), listedByServer: true,
+        text: 'no device in the person\'s account stands behind it any more. The person gives it again on the gateway page.',
+      });
+    }
   }
 
   /**

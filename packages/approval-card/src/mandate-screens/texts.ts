@@ -127,6 +127,11 @@ const S13_BASE = liveTexts({
   heldRulesChangedColleague: (area: string, owner: string): string => `The rules for ${area} changed after ${owner} gave this. Your AI cannot use it.`, // DRAFT
   heldTouchMissing: 'This was given without your touch. Give it again so your AI can use it.', // DRAFT (mockup v2, case 4)
   heldTouchMissingColleague: (owner: string): string => `${owner} gave this without their touch. Your AI cannot use it.`, // DRAFT
+  /** Given on a device that was removed since, by another device or by a recovery with the master code. Nobody revoked it. */
+  heldDeviceRemoved: 'You gave this on a device that is no longer in your account. Your AI cannot use it until you give it again.',
+  heldDeviceRemovedPhone: 'You gave this on a device that is no longer in your account. Your AI cannot use it until you give it again on your computer.',
+  /** This computer never held it: what the card shows comes from the server, until the person gives it again. */
+  heldListedBy: (server: string): string => `This computer knows it only from the list of ${server}. Check everything before you give it again.`,
   heldOnlyOwner: (owner: string): string => `Only ${owner} can give it again.`, // DRAFT (mockup v2 table: a colleague's mandate)
   heldGiveAgain: 'Give again', // DRAFT (mockup v2; was "Give it again")
   heldGiveAgainPhone: 'Give again with your touch', // DRAFT (mockup v2, phone)

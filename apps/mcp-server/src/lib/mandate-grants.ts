@@ -24,7 +24,7 @@
  */
 
 import { decodeMandateBlob, buildMandateProjection, getProfile, computeProfileHash, type MandatePayload } from '@hap/core';
-import { createGrantMembers, GRANT_FIXED_MEMBERS } from '@hap/core/mandate-grant';
+import { createGrantMembers, GIVEN_ON_REMOVED_DEVICE, GRANT_FIXED_MEMBERS, verifyFormerDeviceGrant } from '@hap/core/mandate-grant';
 import {
   deviceKeys, deviceKeysEnabled, verifiedChain, GrantRefused, CpRefused, BodyRefused,
   type DeviceCpClient, type ChainReader,
@@ -293,10 +293,10 @@ async function oneBlob(
     try {
       members = grantMembersOf(payload, { authorizationId: i.authorizationId, groupId, replaces, chainDids: [...dids].sort() });
     } catch { lastCode = 'mandate_unavailable'; continue; }
+    const env = { grant: c.grant, sig: c.sig, check: c.check ?? undefined };
+    const ctx = { chain: chain.state, mandateFields: members, expect: { ops: [c.op as 'grant' | 'change'], mandate_id: mandateId, mandate_version: c.mandate_version } };
     try {
-      const verified = await dk.verifyGrant({ grant: c.grant, sig: c.sig, check: c.check ?? undefined }, {
-        chain: chain.state, mandateFields: members, expect: { ops: [c.op as 'grant' | 'change'], mandate_id: mandateId, mandate_version: c.mandate_version },
-      });
+      const verified = await dk.verifyGrant(env, ctx);
       const grantHash = await dk.grantHash(verified);
       // 4. the highest verified version is remembered; a lower one is refused (an older grant served again), a revoke is final
       let receiptNeeded = false;
@@ -315,8 +315,11 @@ async function oneBlob(
     } catch (e) {
       if (!(e instanceof Error && e.name === 'DeviceKeysError')) throw e;
       lastCode = `grant_${(e as Error & { code: string }).code.toLowerCase()}`;
+      // Refused either way. Only the reason is more exact: nothing is wrong with the mandate, its device is no longer in the account.
+      if (lastCode === 'grant_not_active' && await verifyFormerDeviceGrant(dk.verifyGrant, env, ctx)) lastCode = GIVEN_ON_REMOVED_DEVICE;
     }
   }
+  if (lastCode === GIVEN_ON_REMOVED_DEVICE) return no(lastCode, 'the device it was given on is no longer in the person\'s account. The person gives it again on the gateway page.');
   return no(lastCode, `no grant of this mandate holds for the mandate as signed (${lastCode.replace(/^grant_/, '').replace(/_/g, ' ')}).`);
 }
 

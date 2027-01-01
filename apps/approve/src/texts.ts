@@ -195,6 +195,14 @@ export const P = liveTexts({
   removeComputerEffect: (label: string): string => `${label} can no longer sign in, read new requests or decide. Its gateway locks.`, // DRAFT new
   removePhoneEffect: (label: string): string => `${label} can no longer sign in, read new requests or decide.`, // DRAFT new
   removeLogins: (label: string): string => `The logins of your connected systems stay on ${label} until someone clears it. If it was lost or stolen, change those passwords too.`, // DRAFT new
+  /** What stops with the device: mandates given on it. `n` undefined = not read (yet), so it is said without a number. */
+  removeMandates: (n: number | undefined, self: boolean): string => {
+    const on = self ? 'on this phone' : 'on it';
+    const again = 'You give them again on a computer.';
+    if (n === undefined) return `Mandates given ${on} stop: your AI can no longer use them. ${again}`;
+    return n === 1 ? `1 mandate was given ${on}. It stops: your AI can no longer use it. You give it again on a computer.`
+      : `${n} mandates were given ${on}. They stop: your AI can no longer use them. ${again}`;
+  },
   removeSelfEffect: 'This phone can no longer sign in, read requests or decide. The app then clears its data on this phone.', // DRAFT new
   removeListAfter: SP.admitListTitle, // shared (approval-card pairing-texts): "Your devices after this:"
   removeButton: 'Remove with your touch', // DRAFT new (DEC-85: "... with your touch")

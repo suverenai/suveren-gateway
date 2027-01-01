@@ -28,7 +28,7 @@ export function heldCardName(m: HeldBackMandate): string {
 }
 
 /** What one card says and offers. `null`: this reason is not shown as an on-hold card (waiting, on its way, ended). */
-export function heldCardText(m: HeldBackMandate): HeldCardText | null {
+export function heldCardText(m: HeldBackMandate, host: HeldHost = 'gateway'): HeldCardText | null {
   const name = heldCardName(m);
   const own = m.ownerIsYou;
   const owner = ownerOf(m);
@@ -47,6 +47,10 @@ export function heldCardText(m: HeldBackMandate): HeldCardText | null {
       return own
         ? { name, reason: S13.heldTouchMissing, step: null, alarm: false, actions: ['give_again'] }
         : { name, reason: S13.heldTouchMissingColleague(owner), step: S13.heldOnlyOwner(owner), alarm: false, actions: [] };
+    case 'device_removed':
+      return own
+        ? { name, reason: host === 'phone' ? S13.heldDeviceRemovedPhone : S13.heldDeviceRemoved, step: m.listedBy ? S13.heldListedBy(m.listedBy) : null, alarm: false, actions: ['give_again', 'end'] }
+        : { name, reason: S13.heldOnHold, step: S13.heldOnlyOwner(owner), alarm: false, actions: [] };
     case 'unknown':
       // A mandate the gateway keeps but does not use (the server no longer knows it) can also be removed from this computer (C4).
       return own
@@ -62,7 +66,7 @@ export function HeldBackCard({ mandate, host = 'gateway', onGiveAgain, onEnd, on
   /** "Remove from this computer" (C4); `removing` while the gateway has not answered (the card stays until the list is read again). */
   onRemove?: () => void; removing?: boolean;
 }) {
-  const t0 = heldCardText(mandate);
+  const t0 = heldCardText(mandate, host);
   if (!t0) return null;
   // A button is shown only when the host can do it (a host without a handler shows the words alone, never a dead button).
   const t = { ...t0, actions: t0.actions.filter((a) => (a === 'give_again' ? !!onGiveAgain : a === 'end' ? !!onEnd : !!onRemove)) };

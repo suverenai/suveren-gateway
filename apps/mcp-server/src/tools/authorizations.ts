@@ -17,7 +17,8 @@ import { getConsumptionState, formatConsumptionCompact, formatConsumptionFull, w
 import { readContextFile } from '../lib/context-loader';
 import { profileMatches, toolAlwaysListed, areaName } from '../lib/tool-proxy';
 import { isSimulationMode } from '../lib/simulation-mode';
-import { firstMandateText, connectorOverview, manifestAreas, shortAnswer, possibleAreas, CALL_THROUGH_RULE, type GuideManifest } from '../lib/guidance';
+import { firstMandateText, onHoldText, connectorOverview, manifestAreas, shortAnswer, possibleAreas, CALL_THROUGH_RULE, type GuideManifest } from '../lib/guidance';
+import { givenOnRemovedDevice } from '../lib/kept-gates';
 import { overviewInput, guideManifests, setupMandateFacts, withSignWay } from '../lib/guidance-runtime';
 import { agentVisibleAuthorizations } from '../lib/agent-visibility';
 import { AGENT_RULES } from '../lib/agent-rules';
@@ -223,6 +224,11 @@ function hiddenShippedIds(
 }
 
 /** The short answer's part after the mandates. Empty only if guidance itself fails. */
+/** The areas of the mandates on hold because the device they were given on is no longer in the account (one entry per mandate). */
+function onHoldAreas(state: SharedState, domain?: string): string[] {
+  return givenOnRemovedDevice(state.cache).filter(p => !domain || profileMatches(p, domain)).map(areaName);
+}
+
 async function shortAnswerPart(
   state: SharedState,
   integrationManager: IntegrationManager | undefined,
@@ -233,7 +239,7 @@ async function shortAnswerPart(
     // Only the step this answer names can be blocked by a team: the first mandate.
     const teamAreas = authorizations.length === 0 && setup.area ? [setup.area] : [];
     const input = await overviewInput(state, integrationManager, authorizations, { teamAreas });
-    return await withSignWay(signWay => shortAnswer({ ...input, signWay }));
+    return await withSignWay(signWay => shortAnswer({ ...input, signWay, onHold: onHoldAreas(state) }));
   } catch (err) {
     // A guidance failure must never hide the mandates themselves.
     console.error('[Suveren MCP] short answer failed:', err);
@@ -341,7 +347,8 @@ function listAuthorizationsInner(
       // The form's steps only when the Setup mandate itself is asked for; any other area gets the one step.
       const setup = setupMandateFacts(integrationManager, authorizations);
       const form = !!setup.area && domain === setup.area;
-      text.push('', await withSignWay(signWay => firstMandateText({ card: setup.card, area: setup.area, form, signWay })));
+      const onHold = onHoldAreas(state);
+      text.push('', onHold.length > 0 && !form ? onHoldText(onHold) : await withSignWay(signWay => firstMandateText({ card: setup.card, area: setup.area, form, signWay })));
       const rows = rowsForDomain(notYet, domain, integrationManager);
       if (rows.length > 0) text.push('', LISTED_WITHOUT_MANDATE_HEADING, ...rows);
       for (const h of hints) text.push('', h);
@@ -369,7 +376,7 @@ function listAuthorizationsInner(
             type: 'text' as const,
             text: [`No authorizations found for domain "${domain}". Active domains: ${
               [...new Set(authorizations.map(a => shortProfileName(a.profileId)))].join(', ')
-            }`, ...hints.flatMap(h => ['', h]), ...(rows.length > 0 ? ['', LISTED_WITHOUT_MANDATE_HEADING, ...rows] : []), ...(section ? ['', section] : [])].join('\n'),
+            }`, ...(onHoldAreas(state, domain).length > 0 ? ['', onHoldText(onHoldAreas(state, domain))] : []), ...hints.flatMap(h => ['', h]), ...(rows.length > 0 ? ['', LISTED_WITHOUT_MANDATE_HEADING, ...rows] : []), ...(section ? ['', section] : [])].join('\n'),
           }],
         };
       }

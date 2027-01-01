@@ -9,6 +9,7 @@
  * (an active mandate, another verdict, nothing at all) is refused and nothing is removed.
  */
 import type { Request, Response } from 'express';
+import { GIVEN_ON_REMOVED_DEVICE } from '@hap/core/mandate-grant';
 import type { AttestationCache } from './attestation-cache';
 
 export interface KeptGateDeps {
@@ -46,6 +47,11 @@ const TRANSIENT_VERDICTS = new Set(['grants_unavailable', 'chain_unavailable', '
  */
 export function heldBackList(cache: Pick<AttestationCache, 'withheldList' | 'isNotServedHold'>): Array<ReturnType<AttestationCache['withheldList']>[number] & { removable: boolean }> {
   return cache.withheldList().filter(h => !TRANSIENT_VERDICTS.has(h.code)).map(h => ({ ...h, removable: cache.isNotServedHold(h.authorizationId) }));
+}
+
+/** The profile ids of the mandates held back because the device they were given on is no longer in the account. Test doubles may lack the list. */
+export function givenOnRemovedDevice(cache: { withheldList?: AttestationCache['withheldList'] }): string[] {
+  return (cache.withheldList?.() ?? []).filter(h => h.code === GIVEN_ON_REMOVED_DEVICE && !!h.profileId).map(h => h.profileId!);
 }
 
 /** The route's handler, as bin/http.ts mounts it behind `internalOnly`. */

@@ -9,13 +9,21 @@ import { PasswordField, usePasswordInput } from './PasswordField';
 import { HelloSwitch, useHelloChoice } from './HelloChoice';
 import { WITH_HELLO, type CheckSecret } from '../../lib/check-secret';
 import { useCheckModes } from '../../lib/use-check-modes';
+import { checkModesOf } from '../../lib/check-modes';
 import { CodeInput, DeviceScreen, Notice, PrintScope, useDriver } from './DeviceScreen';
 
 export interface RecoverScreenProps {
   state: RecoverState;
   /** The new code of a replacement, shown once. */
   newCode?: string | null;
-  onStart: (code: string) => void;
+  onStart: (code: string, password?: string) => void;
+  /** What the recovery makes so that this computer can give mandates: a touch, the unlock password, or nothing possible now. */
+  newCheck?: 'touch' | 'password' | null;
+  /** A Mac without Touch ID right now: the unlock password is offered; nothing begins before the press. */
+  offerPasswordChoice?: boolean;
+  onChoosePassword?: () => void;
+  /** After a recovery: to the mandates that wait, or first to turning on what this computer confirms with. */
+  onNext?: (to: 'mandates' | 'check-key') => void;
   onCancel: () => void;
   onRotateStart: () => void;
   onWritten?: (checked: boolean) => void;
@@ -43,13 +51,22 @@ export function RecoverScreen(p: RecoverScreenProps) {
         return (
           <DeviceScreen title={DRAFT.recoverTitle}>
             <p>{DRAFT.recoverWhy}</p>
+            <p data-testid="recover-mandates-stop"><strong>{DRAFT.recoverMandates}</strong></p>
             {st.error && <Notice kind="error">{st.error}</Notice>}
             <div className="form-group" style={{ marginBottom: '1.5rem' }}>
               <label className="form-label" htmlFor="recover-code">{DRAFT.recoverCodeLabel}</label>
               <CodeInput id="recover-code" value={code} onChange={setCode} disabled={st.busy} />
               <div className="form-hint">{T.codeNever}</div>
             </div>
-            <button className="btn btn-primary btn-full btn-lg" onClick={() => p.onStart(code)} disabled={st.busy || !code.trim()}>{DRAFT.recoverButton}</button>
+            {p.offerPasswordChoice && p.newCheck !== 'password' && (
+              <div style={{ marginBottom: '1.5rem' }}>
+                <p data-testid="recover-password-choice-line">{PW.noTouchChoice}</p>
+                <button className="btn btn-secondary btn-full" data-testid="recover-password-choice" onClick={p.onChoosePassword} disabled={st.busy}>{PW.noTouchChoiceButton}</button>
+              </div>
+            )}
+            {p.newCheck === 'password' && <PasswordField id="recover-password" value={pw.value} onChange={pw.set} hint={DRAFT.recoverPasswordHint} disabled={st.busy} />}
+            {p.newCheck === 'touch' && <p>{DRAFT.recoverTouch}</p>}
+            <button className="btn btn-primary btn-full btn-lg" onClick={() => p.onStart(code, p.newCheck === 'password' ? pw.take() : undefined)} disabled={st.busy || !code.trim() || (p.newCheck === 'password' && !pw.value)}>{DRAFT.recoverButton}</button>
             {st.pending && <button className="btn btn-ghost btn-full" data-testid="recover-pending-cancel" onClick={p.onCancel}>{T.connectCancel}</button>}
             {p.onBack && <button className="btn btn-ghost btn-full" onClick={p.onBack}>{DRAFT.recoverBack}</button>}
           </DeviceScreen>
@@ -64,6 +81,7 @@ export function RecoverScreen(p: RecoverScreenProps) {
               <>
                 <p>{DRAFT.recoverRemoves}</p>
                 <ul>{st.removes.map((r, i) => <li key={i}>{r.label}</li>)}</ul>
+                <p><strong>{DRAFT.recoverMandates}</strong></p>
               </>
             )}
             {st.hadPendingReset && <Notice kind="info">{DRAFT.recoverPendingClosed}</Notice>}
@@ -77,7 +95,10 @@ export function RecoverScreen(p: RecoverScreenProps) {
         return (
           <DeviceScreen title={DRAFT.recoverTitle}>
             {st.signedIn ? <Notice kind="success">{DRAFT.recoverDone}</Notice> : <Notice kind="error">{st.error ?? DRAFT.recoverDoneNoSignin}</Notice>}
-            <button className="btn btn-primary btn-full btn-lg" onClick={p.onDone}>{T.connectedContinue}</button>
+            {st.signedIn && <p data-testid="recover-next">{st.needsCheckKey ? DRAFT.recoverNoCheck : DRAFT.recoverNext}</p>}
+            {st.signedIn && p.onNext
+              ? <button className="btn btn-primary btn-full btn-lg" data-testid="recover-next-button" onClick={() => p.onNext!(st.needsCheckKey ? 'check-key' : 'mandates')}>{st.needsCheckKey ? PW.addCheckTitle : DRAFT.recoverNextButton}</button>
+              : <button className="btn btn-primary btn-full btn-lg" onClick={p.onDone}>{T.connectedContinue}</button>}
           </DeviceScreen>
         );
     }
@@ -156,7 +177,12 @@ export function RecoverScreen(p: RecoverScreenProps) {
 export function RecoverPage({ kind, onBack, client = deviceClient }: { kind: 'reset' | 'rotate'; onBack?: () => void; client?: DeviceClient }) {
   const { adoptSessionUser } = useAuth();
   const navigate = useNavigate();
-  const modes = useCheckModes(client, kind === 'rotate');
+  const modes = useCheckModes(client);
+  // The recovery also makes what this computer confirms with, in the same step: asked of the gateway, never guessed.
+  const [chosePassword, setChosePassword] = useState(false);
+  const newCheck = kind !== 'reset' ? null : chosePassword ? 'password' as const : modes?.newCheckWith ?? null;
+  const newCheckRef = useRef<{ check: 'touch' | 'password' | null; chosen: boolean }>({ check: null, chosen: false });
+  newCheckRef.current = { check: newCheck, chosen: chosePassword };
   const passwordCheck = kind === 'rotate' && modes?.checkWith === 'password';
   const hello = useHelloChoice(kind === 'rotate' ? modes : undefined);
   // Read when the person submits, so the driver is not rebuilt (and a shown new code not lost) when the answer arrives.
@@ -167,13 +193,16 @@ export function RecoverPage({ kind, onBack, client = deviceClient }: { kind: 're
     get passwordCheck() { return passwordCheckRef.current; },
     open: url => { window.open(url, '_blank', 'noopener'); },
     onSignedIn: adoptSessionUser,
+    get newCheck() { return newCheckRef.current.check; },
+    get passwordChosen() { return newCheckRef.current.chosen; },
+    checkKeyMissing: async () => { const r = await client.platformCapabilities(); return r.ok && checkModesOf(r.data).checkWith === null; },
   }, kind), [client, kind, adoptSessionUser]);
   const state = useDriver(driver);
   // Picks up a recovery that is already running (reload, the emailed link's callback). The page waits for the answer, so no start form flashes.
   const [resumed, setResumed] = useState(false);
   const resumeStarted = useRef<RecoverDriver | null>(null);
   useEffect(() => {
-    if (kind === 'rotate' && !modes) return;
+    if (!modes) return;
     if (resumeStarted.current === driver) return;
     resumeStarted.current = driver;
     void driver.resume().catch(() => undefined).then(() => setResumed(true));
@@ -191,7 +220,11 @@ export function RecoverPage({ kind, onBack, client = deviceClient }: { kind: 're
     <RecoverScreen
       state={state}
       newCode={driver.newRecoveryCode()}
-      onStart={c => void driver.start(c)}
+      onStart={(c, password) => void driver.start(c, undefined, password)}
+      newCheck={newCheck}
+      offerPasswordChoice={kind === 'reset' && modes?.passwordChoice === true}
+      onChoosePassword={() => setChosePassword(true)}
+      onNext={to => navigate(to === 'mandates' ? '/mandates' : '/device-check-key', { replace: true })}
       onCancel={() => void driver.cancel()}
       onRotateStart={() => void driver.rotateStart()}
       passwordCheck={passwordCheck}

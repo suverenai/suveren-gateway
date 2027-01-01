@@ -8,12 +8,14 @@
  *  - `alarm`: what arrived does not match what the owner confirmed (the security alarm);
  *  - `rules_changed`: the rules (profile) changed after it was given;
  *  - `touch_missing`: it was given without the owner's touch;
+ *  - `device_removed`: nothing is wrong with it, but the device it was given on is no longer in the person's account (removed, or a
+ *    recovery with the master code); it is given again, as a new mandate;
  *  - `waiting_confirm`: the owner is not yet confirmed by the team's admin (a calm waiting state, not on hold);
  *  - `not_received`: still on its way to this device (never shown on the gateway; the phone says so after 10 minutes);
  *  - `ended`: the owner ended it (not on hold: it belongs with the ended mandates);
  *  - `unknown`: any other code (neutral wording).
  */
-export type HeldReason = 'alarm' | 'rules_changed' | 'touch_missing' | 'waiting_confirm' | 'not_received' | 'ended' | 'unknown';
+export type HeldReason = 'alarm' | 'rules_changed' | 'touch_missing' | 'device_removed' | 'waiting_confirm' | 'not_received' | 'ended' | 'unknown';
 
 export interface HeldBackMandate {
   mandateId: string;
@@ -31,6 +33,8 @@ export interface HeldBackMandate {
   workspace?: 'personal' | 'team';
   /** The gateway's own word: it keeps this mandate but does not use it, and the person may remove it from this computer (C4). */
   removable?: boolean;
+  /** Never given on this computer: it is only on the Authority Server's list. The card names that server until the person gives it again. */
+  listedBy?: string;
 }
 
 /**
@@ -40,6 +44,7 @@ export interface HeldBackMandate {
 export function heldReason(code: string): HeldReason {
   if (code === 'mandate_body_not_received' || code === 'body_not_received' || code === 'no_grant') return 'not_received';
   if (code === 'grant_check_required' || code === 'mandate_not_granted' || code === 'CHECK_REQUIRED' || code === 'check_required') return 'touch_missing';
+  if (code === 'given_on_removed_device') return 'device_removed';
   if (code === 'owner_unknown' || code === 'owner_not_this_person') return 'waiting_confirm';
   if (code === 'profile_hash_mismatch') return 'rules_changed';
   // The Authority Server says it ended, without proof the gateway accepts: the gateway keeps it and uses nothing of it (recheck R4 F2).

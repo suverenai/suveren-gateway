@@ -30,7 +30,7 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
   // preselectProfileId). Read once at mount like `new`; AuthorizePicker
   // falls back to the normal grid if the profile can't be preselected.
   const [preselectProfileId] = useState(() => searchParams.get('profile'));
-  const { group, groupId, domain: activeDomain, deviceKeysSwitch, access } = useAuth();
+  const { group, groupId, domain: activeDomain, deviceKeysSwitch, access, asHost } = useAuth();
   const [extendItem, setExtendItem] = useState<MandateRow | null>(null);
   const [revokingHash, setRevokingHash] = useState<string | null>(null);
   const [copyingHash, setCopyingHash] = useState<string | null>(null);
@@ -77,7 +77,7 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
    *   signature freezes bounds/scope/intent), so "edit" is always
    *   replace-then-revoke — never mutation.
    */
-  const handleCopy = async (item: MandateRow, opts?: { asEdit?: boolean; gatewayOnly?: boolean; toSign?: boolean; giveAgain?: boolean }) => {
+  const handleCopy = async (item: MandateRow, opts?: { asEdit?: boolean; gatewayOnly?: boolean; toSign?: boolean; giveAgain?: boolean; former?: boolean }) => {
     if (!groupId) {
       alert('No active group; cannot copy mandate.');
       return;
@@ -85,6 +85,9 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
     setCopyingHash(item.authorization_id);
     try {
       const lookupKey = item.authorization_id;
+      // Given on a device that was removed since: everything filled in comes from the gateway, which checked each part against what that
+      // device signed (never the list's own values); a part it could not check is empty, and the person sets it.
+      const former = opts?.former ? await spClient.getGiveAgainContent(lookupKey) : null;
       let entry: GateContentEntry | null = ctx.gateOf(lookupKey) ?? null;
       if (ctx.gateOf(lookupKey) === undefined) {
         entry = await spClient.getGateContent(lookupKey);
@@ -93,11 +96,11 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
       // `gatewayOnly` ("Give again" on a mandate this gateway holds back, e.g. given without the person's touch): the intent and scope
       // are the ones this gateway verified when the mandate was given. Text round 2026-12-31, item 77 (decided B): the old limits and
       // the title are filled in too, for the person to check on the limits page before signing; the mode stays "Review Each Action".
-      const bounds = Object.fromEntries(
+      const bounds = former ? former.bounds ?? {} : Object.fromEntries(
         Object.entries(item.frame).filter(([k]) => k !== 'profile' && k !== 'path')
       );
-      const context = entry?.context ?? {};
-      const intent = entry?.gateContent?.intent ?? '';
+      const context = former ? former.scope ?? {} : entry?.context ?? {};
+      const intent = former ? former.intent ?? '' : entry?.gateContent?.intent ?? '';
       const templateMode: 'automatic' | 'review' =
         opts?.gatewayOnly || item.deferred_commitment_domains.length > 0 ? 'review' : 'automatic';
       const domainForAuth = item.attested_domains[0] || activeDomain || 'owner';
@@ -106,7 +109,7 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
       const createdMs = Date.parse(item.created_at);
       const expiryMs = item.earliest_expiry ? Date.parse(item.earliest_expiry) : NaN;
       // Give again too (item 77): the old duration, cut to the profile's maximum with the cut shown (the give page's rule, #380).
-      const templateTtl =
+      const templateTtl = former ? (former.ttlSeconds > 0 ? former.ttlSeconds : undefined) :
         Number.isFinite(createdMs) && Number.isFinite(expiryMs) && expiryMs > createdMs
           ? Math.round((expiryMs - createdMs) / 1000)
           : undefined;
@@ -168,6 +171,8 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
         templateMode,
         templateTtl,
         boundsCut: fitted.cuts,
+        ...(former && !former.bounds ? { oldLimitsUnread: true } : {}),
+        ...(former && former.intent === null ? { oldIntentUnread: true } : {}),
         // Item 77: Give again keeps the old mandate's title (the person can change it on the give page).
         ...(opts?.giveAgain && item.title ? { templateTitle: item.title } : {}),
       }));
@@ -273,13 +278,14 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
           <HeldBackHost
             held={heldRaw}
             titles={heldTitles}
+            server={asHost}
             onGiveAgain={(m) => {
               const row = items.find(i => i.authorization_id === m.mandateId);
               if (!row) return;
               // Rules changed: the mandate itself is the one the person gave (its grant verified), carried to the new rules and given
               // again in its place. Any other reason: only what this gateway verified when it was given (mockup v2, never what the
               // server holds now).
-              void handleCopy(row, m.reason === 'rules_changed' ? { asEdit: true, toSign: true, giveAgain: true } : { asEdit: true, gatewayOnly: true, giveAgain: true });
+              void handleCopy(row, m.reason === 'rules_changed' ? { asEdit: true, toSign: true, giveAgain: true } : m.reason === 'device_removed' ? { asEdit: true, gatewayOnly: true, giveAgain: true, former: true } : { asEdit: true, gatewayOnly: true, giveAgain: true });
             }}
             onEnd={(m) => void handleRevoke(m.mandateId)}
             onRemove={(m) => void removeKept(m.mandateId)}

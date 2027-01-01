@@ -250,7 +250,13 @@ const DRAFT_BASE = liveTexts({
   // Recovery with the master code (a new computer, or one set up again)
   recoverLink: 'Use your master code', // DRAFT
   recoverTitle: 'Use your master code', // DRAFT
-  recoverWhy: 'Use this on a computer that is not set up yet. It connects this computer to your existing account and removes the devices you had before.', // DRAFT
+  recoverWhy: 'Use this on a computer that is not set up yet. It connects this computer to your existing account and removes the devices you had before.',
+  recoverMandates: 'Your mandates were given on those devices, so they all stop. Your AI can do nothing for you until you give them again here. They wait for you under Mandates.',
+  recoverTouch: 'Your computer asks for Touch ID once, so that you can give mandates here.',
+  recoverPasswordHint: 'Type your unlock password. From now on you type it again to give a mandate on this computer.',
+  recoverNext: 'Your earlier mandates have stopped. Give them again under Mandates.',
+  recoverNextButton: 'Go to Mandates',
+  recoverNoCheck: 'This computer cannot give mandates yet. Turn that on first, then give your earlier mandates again.',
   recoverCodeLabel: 'Master code', // DRAFT
   recoverButton: 'Continue', // DRAFT
   recoverBack: 'Back', // DRAFT

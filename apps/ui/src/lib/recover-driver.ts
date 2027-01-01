@@ -14,7 +14,7 @@ export type RecoverState =
   | { kind: 'reset'; step: 'form'; busy: boolean; error?: string; /** The error is `recovery_pending`: a Cancel button goes with it. */ pending?: boolean }
   | { kind: 'reset'; step: 'waiting'; recoveryId: string; confirmCode: string; removes: Array<{ label: string; kind: string }>; hadPendingReset: boolean; error?: string; /** Picked up after a reload with no hand-off known (the gateway restarted): nothing to poll, only Cancel. */ stale?: boolean }
   | { kind: 'reset'; step: 'finishing' }
-  | { kind: 'reset'; step: 'done'; signedIn: boolean; error?: string }
+  | { kind: 'reset'; step: 'done'; signedIn: boolean; error?: string; /** This computer still cannot give mandates: the person is led there next. */ needsCheckKey?: boolean }
   | { kind: 'rotate'; step: 'intro'; busy: boolean; error?: string; pending?: boolean }
   | { kind: 'rotate'; step: 'show'; rotateId: string; checked: boolean; error?: string }
   | { kind: 'rotate'; step: 'enter'; rotateId: string; busy: boolean; error?: string; pending?: boolean }
@@ -29,6 +29,15 @@ export interface RecoverDeps {
   onSignedIn?: () => Promise<boolean>;
   /** This computer's check is the unlock password typed again: replacing the master code carries it. */
   passwordCheck?: boolean;
+  /**
+   * How this computer will confirm from now on, made in the SAME step as the recovery (one master code, one email link): a touch, the unlock
+   * password, or null where neither is possible now. Without it a recovered computer could not give a single mandate.
+   */
+  newCheck?: 'touch' | 'password' | null;
+  /** The person chose the password on a Mac without Touch ID: the gateway is told it is a choice. */
+  passwordChosen?: boolean;
+  /** After a recovery: does this computer still have nothing to confirm with? */
+  checkKeyMissing?: () => Promise<boolean>;
 }
 
 export class RecoverDriver extends Driver<RecoverState> {
@@ -45,7 +54,7 @@ export class RecoverDriver extends Driver<RecoverState> {
   dispose(): void { this.newCode = null; }
 
   private text(r: Result<unknown>): string {
-    return r.ok ? '' : textForCode(r.code, { screen: 'recover', retryAfterSeconds: r.retryAfterSeconds, ...(this.d.passwordCheck ? { check: 'password' as const } : {}) });
+    return r.ok ? '' : textForCode(r.code, { screen: 'recover', retryAfterSeconds: r.retryAfterSeconds, ...(this.d.passwordCheck || this.d.newCheck === 'password' ? { check: 'password' as const } : {}) });
   }
 
   /**
@@ -92,11 +101,13 @@ export class RecoverDriver extends Driver<RecoverState> {
 
   // ─── Recovery with the code ───────────────────────────────────────────────
 
-  async start(code: string, label?: string): Promise<void> {
+  async start(code: string, label?: string, password?: string): Promise<void> {
     const st = this.state;
     if (st.kind !== 'reset' || st.step !== 'form' || st.busy || !code.trim()) return;
+    const check = this.d.newCheck ?? null;
+    if (check === 'password' && !password) { this.set({ kind: 'reset', step: 'form', busy: false, error: PW.required }); return; }
     this.set({ kind: 'reset', step: 'form', busy: true });
-    const r = await this.d.client.recoverStart(code.trim(), label?.trim() || undefined);
+    const r = await this.d.client.recoverStart(code.trim(), label?.trim() || undefined, check ? true : undefined, check === 'password' ? password : undefined, check === 'password' && this.d.passwordChosen ? 'password' : undefined);
     if (!r.ok) { this.set({ kind: 'reset', step: 'form', busy: false, error: this.text(r), ...(r.code === 'recovery_pending' ? { pending: true } : {}) }); return; }
     if (r.data.adopted) { await this.finishReset(r.data.recoveryId); return; }
     this.handedOff(r.data);
@@ -160,8 +171,9 @@ export class RecoverDriver extends Driver<RecoverState> {
     const r = await this.d.client.recoverFinish(recoveryId);
     if (!r.ok) { this.set({ kind: 'reset', step: 'form', busy: false, error: this.text(r) }); return; }
     let signedIn = r.data.signedIn;
+    const needsCheckKey = signedIn ? await this.d.checkKeyMissing?.().catch(() => false) : false;
     if (signedIn && this.d.onSignedIn) signedIn = await this.d.onSignedIn();
-    this.set({ kind: 'reset', step: 'done', signedIn, ...(signedIn ? {} : { error: DRAFT.recoverDoneNoSignin }) });
+    this.set({ kind: 'reset', step: 'done', signedIn, ...(signedIn ? {} : { error: DRAFT.recoverDoneNoSignin }), ...(needsCheckKey ? { needsCheckKey: true } : {}) });
   }
 
   // ─── Replacing the master code ──────────────────────────────────────────

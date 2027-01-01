@@ -1116,13 +1116,24 @@ class SPClient {
   }
 
   /** Mandates this gateway holds back, with its own verdict code (step 13, screen 3). `null` when it cannot say (no chain, offline). Read-only. */
-  async getHeldBack(): Promise<Array<{ authorizationId: string; mandateId: string; code: string; profileName: string; ownerIsYou: boolean; ownerName: string | null; adminName: string | null; workspace?: 'personal' | 'team'; title?: string | null; removable?: boolean }> | null> {
+  async getHeldBack(): Promise<Array<{ authorizationId: string; mandateId: string; code: string; profileName: string; ownerIsYou: boolean; ownerName: string | null; adminName: string | null; workspace?: 'personal' | 'team'; title?: string | null; removable?: boolean; listedByServer?: boolean }> | null> {
     try {
       const res = await this.fetch('/api/mandate/held-back');
       if (!res.ok) return null;
       const body = await res.json() as { held?: unknown };
       return Array.isArray(body.held) ? body.held as never : null;
     } catch { return null; }
+  }
+
+  /**
+   * What a mandate given on a removed device said (Give again): each part only when it is what that device signed, null when it cannot be
+   * read or checked here. Nothing is given by this. Throws when the gateway cannot say.
+   */
+  async getGiveAgainContent(authorizationId: string): Promise<{ profileId: string; ttlSeconds: number; mode: 'automatic' | 'review'; bounds: Record<string, string | number> | null; scope: Record<string, string | number> | null; intent: string | null }> {
+    const res = await this.fetch(`/api/mandate/give-again/${encodeURIComponent(authorizationId)}`);
+    const body = await res.json().catch(() => ({})) as { message?: unknown };
+    if (!res.ok) throw new Error(typeof body.message === 'string' ? body.message : 'The mandate could not be read. Try again.');
+    return body as never;
   }
 
   /**

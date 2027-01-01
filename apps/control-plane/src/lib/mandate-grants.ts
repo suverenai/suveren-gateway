@@ -19,8 +19,8 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { buildMandateProjection, checkGroupCeilings, encryptProposalContent, decryptProposalContent, decodeMandateBlob, HapError, type AgentProfile, type MandatePayload } from '@hap/core';
-import { createGrantMembers, GRANT_FIXED_MEMBERS } from '@hap/core/mandate-grant';
+import { buildMandateProjection, checkGroupCeilings, computeBoundsHash, computeIntentHash, computeProfileHash, computeScopeHash, encryptProposalContent, decryptProposalContent, decodeMandateBlob, HapError, type AgentProfile, type MandatePayload } from '@hap/core';
+import { createGrantMembers, GIVEN_ON_REMOVED_DEVICE, GRANT_FIXED_MEMBERS, verifyFormerDeviceGrant } from '@hap/core/mandate-grant';
 import type { ChainState, MandateGrant, MemberList } from '@hap/core/device-keys';
 import { platformCheckKey, platformCheckProof } from '@suveren/unlock-helper';
 import type { Vault } from './vault';
@@ -73,6 +73,11 @@ const asMessage = (body: unknown): string => {
   return m.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').slice(0, 400);
 };
 const BODY_MAX_CHARS = 128 * 1024;
+/** At most this many of the person's listed mandates are looked at for "no device stands behind it any more". */
+const NOT_STANDING_MAX = 200;
+/** Only the limits the bounds hash covers (the profile's key order), without the profile's own name: an extra key from the server is not signed. */
+const signedKeysOf = (bounds: Record<string, unknown>, profile: AgentProfile): Record<string, string | number> =>
+  Object.fromEntries(((profile.boundsSchema?.keyOrder ?? []) as string[]).filter(k => k !== 'profile' && k !== 'path' && (typeof bounds[k] === 'string' || typeof bounds[k] === 'number')).map(k => [k, bounds[k] as string | number]));
 const DID = /^did:key:z[1-9A-HJ-NP-Za-km-z]{20,128}$/;
 /**
  * Two-step rollout of the sealed title. READING a body with a `title` is accepted since 0.51.2 (`openBody`), but gateways before 0.51.2
@@ -339,7 +344,8 @@ export class MandateGrants {
   /** The mandate id of the mandate an authorization was granted as, read from the Authority Server and verified against this person's chain. */
   async mandateIdFor(authorizationId: string): Promise<string> {
     const s = await this.session();
-    return (await this.held(authorizationId, s)).mandateId;
+    const h = await this.held(authorizationId, s);
+    return h.former ? this.refuseFormer() : h.mandateId;
   }
 
   /**
@@ -453,8 +459,12 @@ export class MandateGrants {
    * The mandate behind an authorization this person holds, with its newest grant on file VERIFIED against this
    * gateway's own chain (hap-core `verifyGrant`): a change or a revocation is built from what the owner granted,
    * never from what the Authority Server says it holds. Throws when the mandate was revoked.
+   *
+   * `former`: the newest grant no longer counts, only because the device that signed it was removed from the account (a recovery with the
+   * master code removes them all). Such a mandate is over: nothing may continue it. It is returned so that it can be ended, or named by the
+   * NEW mandate the person gives in its place. A caller that does not handle `former` must refuse it ({@link refuseFormer}).
    */
-  private async held(authorizationId: string, s: Session): Promise<{ mandateId: string; version: number; grant: MandateGrant }> {
+  private async held(authorizationId: string, s: Session): Promise<{ mandateId: string; version: number; grant: MandateGrant; former: boolean }> {
     const dk = await deviceKeys();
     const r = await this.call('GET', `/api/mandates?authorization_id=${encodeURIComponent(authorizationId)}`, s.credential);
     const list = isObj(r.body) && Array.isArray(r.body.mandates) ? r.body.mandates : [];
@@ -485,6 +495,10 @@ export class MandateGrants {
         await dk.verifyGrant({ grant: rg, sig: e.sig, check: e.check ?? undefined }, { chain: s.own, mandateFields: rf, expect: { ops: ['revoke'], mandate_id: mandateId, mandate_version: e.mandate_version as number } });
         return refuse('mandate_revoked', 'This mandate was revoked on a device; a revocation is final.');
       } catch (err) { if (!isDeviceKeysError(err)) throw err; }
+      // A revocation stays final when the device that signed it was removed later.
+      if (await verifyFormerDeviceGrant(dk.verifyGrant, { grant: rg, sig: e.sig, check: e.check ?? undefined }, { chain: s.own, mandateFields: rf, expect: { ops: ['revoke'], mandate_id: mandateId, mandate_version: e.mandate_version as number } })) {
+        return refuse('mandate_revoked', 'This mandate was revoked on a device; a revocation is final.');
+      }
     }
     const live = grants.filter(e => e.op !== 'revoke' && isObj(e.grant) && typeof e.mandate_version === 'number');
     live.sort((a, b) => (b.mandate_version as number) - (a.mandate_version as number));
@@ -494,14 +508,105 @@ export class MandateGrants {
     const fixed = new Set(GRANT_FIXED_MEMBERS);
     const mandateFields: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(grant)) if (!fixed.has(k)) mandateFields[k] = v;
+    const env = { grant, sig: top.sig, check: top.check ?? undefined };
+    const ctx = { chain: s.own, mandateFields, expect: { ops: [grant.op], mandate_id: mandateId, mandate_version: top.mandate_version as number } };
+    let former = false;
     try {
-      await dk.verifyGrant({ grant, sig: top.sig, check: top.check ?? undefined }, { chain: s.own, mandateFields, expect: { ops: [grant.op], mandate_id: mandateId, mandate_version: top.mandate_version as number } });
+      await dk.verifyGrant(env, ctx);
     } catch (e) {
-      if (isDeviceKeysError(e)) return refuse('grant_invalid', `The grant on file does not verify (${e.code}).`);
-      throw e;
+      if (!isDeviceKeysError(e)) throw e;
+      if (e.code !== 'NOT_ACTIVE' || grant.op === 'revoke' || !(await verifyFormerDeviceGrant(dk.verifyGrant, env, ctx))) return refuse('grant_invalid', `The grant on file does not verify (${e.code}).`);
+      former = true;
     }
     const version = Math.max(top.mandate_version as number, this.d.grants.get(mandateId)?.version ?? 0);
-    return { mandateId, version, grant };
+    return { mandateId, version, grant, former };
+  }
+
+  /** The refusal for everything that would CONTINUE a mandate given on a removed device (extend, change): only a new mandate can follow it. */
+  private refuseFormer(): never {
+    return refuse(GIVEN_ON_REMOVED_DEVICE, 'This mandate was given on a device that is no longer in your account. Give it again.');
+  }
+
+  /**
+   * This person's mandates that the Authority Server lists as active and that no device of their account stands behind any more, with this
+   * gateway's own verdict: `given_on_removed_device` (the grant verifies as history, see {@link held}), `owner_not_this_person` (given before
+   * this account had device keys), or `grant_invalid`. WHICH mandates exist is the server's word; what each one said is what a device signed.
+   * Asked only when a device was ever removed from the account; each answer is kept while the chain and the mandate stay as they are.
+   */
+  async notStanding(): Promise<Array<{ authorizationId: string; code: string; mandateId?: string; profileId: string; ownerDid: string }>> {
+    const s = await this.session();
+    if (!Object.values(s.own.devices).some(x => x.removed_seq !== null)) return [];
+    const r = await this.call('GET', '/api/mandates/mine?status=active', s.credential);
+    if (r.status !== 200 || !isObj(r.body) || !Array.isArray(r.body.mandates)) return refuse('as_answer_invalid', 'The Authority Server answered with something unexpected.');
+    const rows = r.body.mandates.filter(isObj).filter(m => typeof m.authorization_id === 'string' && /^authz_[0-9a-f-]{36}$/.test(m.authorization_id) && typeof m.profileId === 'string').slice(0, NOT_STANDING_MAX);
+    const head = `${s.own.head.seq}|${s.own.head.hash}`;
+    if (this.standing.head !== head) this.standing = { head, byId: new Map() };
+    const { byId } = this.standing;
+    const out: Array<{ authorizationId: string; code: string; mandateId?: string; profileId: string; ownerDid: string }> = [];
+    const one = async (m: Record<string, unknown>): Promise<void> => {
+      const authorizationId = m.authorization_id as string;
+      let v = byId.get(authorizationId);
+      if (!v) {
+        try {
+          const h = await this.held(authorizationId, s);
+          v = h.former ? { code: GIVEN_ON_REMOVED_DEVICE, mandateId: h.mandateId } : { code: null };
+        } catch (e) {
+          if (!(e instanceof GrantRefusal)) throw e;
+          // Could not be asked now: no verdict, asked again next time.
+          if (e.code === 'as_unreachable' || e.code === 'as_tls_mismatch' || e.code === 'as_answer_invalid') return;
+          // Ended meanwhile, or gone: not one that waits for the person.
+          if (e.code === 'mandate_revoked') v = { code: null };
+          else v = { code: e.code === 'mandate_unknown' && e.extra.beforeChain === true ? 'owner_not_this_person' : e.code === 'mandate_unknown' ? null : 'grant_invalid' };
+          if (e.code === 'mandate_unknown' && e.extra.beforeChain !== true) return;
+        }
+        // A mandate that stands may be changed on another device without the chain moving: only a verdict that cannot change is kept.
+        if (v.code !== null) byId.set(authorizationId, v);
+      }
+      if (v.code !== null) out.push({ authorizationId, code: v.code, ...(v.mandateId ? { mandateId: v.mandateId } : {}), profileId: m.profileId as string, ownerDid: s.stored.rootDid });
+    };
+    for (let i = 0; i < rows.length; i += 6) await Promise.all(rows.slice(i, i + 6).map(one));
+    return out;
+  }
+  private standing: { head: string; byId: Map<string, { code: string | null; mandateId?: string }> } = { head: '', byId: new Map() };
+
+  /**
+   * What a mandate given on a removed device said, for the give page to fill in: nothing of it is in force and nothing is signed. Each part is
+   * returned only when it hashes to what that device signed (the limits from the Authority Server; scope and intent from the sealed body, when
+   * it was sealed to THIS computer too); a part that does not is left out, never replaced. `profile` is the gateway's copy for the signed area.
+   */
+  async formerContent(authorizationId: string, profileOf: (id: string) => Promise<AgentProfile | null>): Promise<{
+    profileId: string; ttlSeconds: number; mode: 'automatic' | 'review';
+    bounds: Record<string, string | number> | null; scope: Record<string, string | number> | null; intent: string | null;
+  }> {
+    const s = await this.session();
+    const h = await this.held(authorizationId, s);
+    if (!h.former) return refuse('not_former', 'This mandate was not given on a removed device.');
+    const g = h.grant as Record<string, unknown>;
+    if (g.authorization_id !== authorizationId) return refuse('mandate_mismatch', 'The mandate was already replaced by another.');
+    const profileId = String(g.profile_id);
+    // The area's definition the mandate was signed under, byte for byte; any other copy cannot tell what was signed.
+    const read = await profileOf(profileId);
+    const profile = read && computeProfileHash(read) === g.profile_hash ? read : null;
+    const gates = isObj(g.gate_content_hashes) ? g.gate_content_hashes : {};
+    let bounds: Record<string, string | number> | null = null;
+    const r = await this.call('GET', `/api/mandates?authorization_id=${encodeURIComponent(authorizationId)}`, s.credential);
+    if (profile && r.status === 200 && isObj(r.body) && isObj(r.body.bounds)) {
+      try { if (computeBoundsHash(r.body.bounds as never, profile) === g.bounds_hash) bounds = signedKeysOf(r.body.bounds, profile); } catch { bounds = null; }
+    }
+    let scope: Record<string, string | number> | null = null;
+    let intent: string | null = null;
+    try {
+      const body = await this.openStoredBody(h.mandateId, h.version, s);
+      if (profile && computeScopeHash(body.scope as never, profile) === g.scope_hash) scope = body.scope;
+      if (computeIntentHash(body.intent) === gates.intent) intent = body.intent;
+    } catch (e) {
+      // Sealed only to devices that are gone, or not readable here: left out (the person writes it again).
+      if (!(e instanceof GrantRefusal) || e.code === 'as_unreachable' || e.code === 'as_tls_mismatch') throw e;
+    }
+    // A mandate without any scope field: the signed hash itself says it was empty.
+    if (!scope && profile) { try { if (computeScopeHash({}, profile) === g.scope_hash) scope = {}; } catch { /* this area needs a scope */ } }
+    const until = typeof g.expires_at === 'number' ? g.expires_at : 0;
+    return { profileId, ttlSeconds: Math.max(0, until - h.grant.granted_at), mode: g.commitment_mode === 'automatic' || g.commitment_mode === 'review_above_cap' ? 'automatic' : 'review', bounds, scope, intent };
   }
 
   /**
@@ -581,6 +686,17 @@ export class MandateGrants {
         retiresReplaced = true;
         replaces = i.replaces;
       }
+    }
+    // Give again of a mandate given on a device that was removed since: its grant gives no authority, so nothing continues it. The person
+    // gives a NEW mandate (version 1, its own id) that names the old one; what they see and confirm is this request, never the old grant.
+    if (held?.former) {
+      if (i.renewal || !i.replaces) return this.refuseFormer();
+      if ((held.grant as Record<string, unknown>).authorization_id !== i.replaces || !(await this.ownInWorkspace(i.replaces, i, s))) {
+        throw new GrantRefusal('mandate_mismatch', 'The mandate to give again is not the one this person gave here.');
+      }
+      retiresReplaced = true;
+      replaces = i.replaces;
+      held = null;
     }
     if (held) {
       const prev = held;
@@ -814,6 +930,8 @@ export class MandateGrants {
     const signing = loadDeviceSigningKey(d.vault);
     if (!signing || (await dk.keyIdOf(signing.publicKey)) !== s.stored.keyId) return refuse('key_mismatch', 'This computer\'s key does not match the stored chain.');
     const { grant: g, version, mandateId } = prev;
+    // What is ended is the mandate the person pointed at, whatever the Authority Server lists under it.
+    if (prev.former && (g as Record<string, unknown>).authorization_id !== authorizationId) return refuse('mandate_mismatch', 'The mandate to end was already replaced by another.');
     const members: Record<string, unknown> = {};
     const fixed = new Set(GRANT_FIXED_MEMBERS);
     for (const [k, v] of Object.entries(g)) if (!fixed.has(k)) members[k] = v;
@@ -1197,15 +1315,20 @@ export class MandateGrants {
    * says in the clear. Nothing of the body, a wrap or a key is logged or put into an error text.
    */
   async openBody(input: { mandateId: string; version: number; grantHash: string }): Promise<{ scope: Record<string, string | number>; intent: string }> {
-    const { d } = this;
-    const dk = await deviceKeys();
     if (!MANDATE_ID.test(input.mandateId) || !Number.isSafeInteger(input.version) || input.version < 1 || !/^sha256:[0-9a-f]{64}$/.test(input.grantHash)) return refuse('bad_request', 'Bad request.');
     const s = await this.session();
     const held = await this.verifyHeld(input);
     if (held.ownerDid !== s.stored.rootDid || held.op === 'revoke') return refuse('not_own_mandate', 'Only the owner\'s own computers receive the sealed body of a mandate.');
-    const got = await this.call('GET', `/api/mandates/${encodeURIComponent(input.mandateId)}/body`, s.credential);
+    return this.openStoredBody(input.mandateId, input.version, s);
+  }
+
+  /** The opening itself (see {@link openBody}). The content is untrusted until its caller compared it with the signed hashes. */
+  private async openStoredBody(mandateId: string, version: number, s: Session): Promise<{ scope: Record<string, string | number>; intent: string }> {
+    const { d } = this;
+    const dk = await deviceKeys();
+    const got = await this.call('GET', `/api/mandates/${encodeURIComponent(mandateId)}/body`, s.credential);
     if (got.status !== 200 || !isObj(got.body) || !Array.isArray(got.body.bodies)) return refuse('as_answer_invalid', 'The Authority Server answered with something unexpected.');
-    const row = got.body.bodies.find((b: unknown) => isObj(b) && b.mandate_id === input.mandateId && b.mandate_version === input.version);
+    const row = got.body.bodies.find((b: unknown) => isObj(b) && b.mandate_id === mandateId && b.mandate_version === version);
     if (!isObj(row) || !isObj(row.device_key)) return refuse('body_not_received', 'The sealed mandate has not reached this computer yet.');
     const { ciphertext, device_key: wrap } = row as { ciphertext?: unknown; device_key: Record<string, unknown> };
     const B64U = /^[A-Za-z0-9_-]+$/;
@@ -1230,7 +1353,7 @@ export class MandateGrants {
     const titleOk = !isObj(content) || content.title === undefined || (typeof content.title === 'string' && content.title.length <= 200);
     const v1 = titleOk && shape === 'intent,mandate_id,mandate_version,scope,v' && isObj(content) && content.v === 1;
     const v2 = titleOk && shape === 'give,intent,mandate_id,mandate_version,scope,v' && isObj(content) && content.v === 2 && isObj(content.give);
-    if (!isObj(content) || !(v1 || v2) || content.mandate_id !== input.mandateId || content.mandate_version !== input.version) {
+    if (!isObj(content) || !(v1 || v2) || content.mandate_id !== mandateId || content.mandate_version !== version) {
       return refuse('body_invalid', 'The sealed mandate does not name this mandate and version.');
     }
     const { scope, intent } = content;
