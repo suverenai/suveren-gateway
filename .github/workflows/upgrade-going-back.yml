@@ -125,13 +125,13 @@ jobs:
           printf '%s\n' "$changed"
           echo "::$stop::"
           # grep reads a here-string, not a pipe: with pipefail, an early match would kill `echo` and read as "no match".
-          if grep -qE '^(apps/|packages/|bundle/|content/|\.github/workflows/upgrade-going-back\.yml$|package\.json$|pnpm-lock\.yaml$)' <<<"$changed"; then
+          if grep -qE '^(apps/|packages/|bundle/|content/|\.github/workflows/upgrade-going-back\.yml$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|tsconfig\.base\.json$)' <<<"$changed"; then
             echo "jobs=true" >> "$GITHUB_OUTPUT"
           else
             { echo "jobs=false"; echo "macos=false"; } >> "$GITHUB_OUTPUT"
             echo "nothing these jobs test changed: they are skipped, and the result check passes"; exit 0
           fi
-          if grep -qE '^(apps/|packages/|bundle/|\.github/workflows/upgrade-going-back\.yml$|package\.json$|pnpm-lock\.yaml$)' <<<"$changed"; then
+          if grep -qE '^(apps/|packages/|bundle/|\.github/workflows/upgrade-going-back\.yml$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|tsconfig\.base\.json$)' <<<"$changed"; then
             echo "macos=true" >> "$GITHUB_OUTPUT"; echo "product code, packaging or workflow changed: macOS runs"
           else
             echo "macos=false" >> "$GITHUB_OUTPUT"; echo "only content/ changed: macOS is skipped on this pull request"

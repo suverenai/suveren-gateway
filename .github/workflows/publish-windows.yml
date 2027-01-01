@@ -19,7 +19,8 @@ on:
   push:
     tags: ['v*']
   # No `paths` on the pull request trigger: the workflow always starts, so its required check always reports. The
-  # `changes` job below skips the jobs for a pull request that does not touch bundle/windows/**,
+  # `changes` job below skips the jobs for a pull request that does not touch bundle/windows/**, bundle/bin/**, the
+  # bundle build, the package lists or build settings in the root,
   # bundle/lib/helper-check.mjs, packages/unlock-helper/windows/** or this file, as the filter did.
   pull_request:
   # The merge queue: its required check (`ci-result: publish-windows`) must report on the queued commit, so this
@@ -67,7 +68,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          PATHS: '^(bundle/windows/|bundle/lib/helper-check\.mjs$|packages/unlock-helper/windows/|\.github/workflows/publish-windows\.yml$)'
+          PATHS: '^(bundle/windows/|bundle/bin/|bundle/build\.mjs$|bundle/lib/helper-check\.mjs$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|tsconfig\.base\.json$|packages/unlock-helper/windows/|\.github/workflows/publish-windows\.yml$)'
         run: |
           set -euo pipefail
           if [ "$EVENT" != "pull_request" ]; then
