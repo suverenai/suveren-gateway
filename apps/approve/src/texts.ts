@@ -16,6 +16,7 @@
 
 import { SP, SHARED_ERRORS } from '@suveren/approval-card/lib/pairing-texts';
 import { liveTexts } from '@suveren/approval-card/lib/as-host';
+import { TELL_ADMIN } from '@suveren/approval-card/lib/tell-admin';
 
 export const P = liveTexts({
   // ─── The phone cannot pair (compat.ts) ───────────────────────────────────────
@@ -254,7 +255,7 @@ export const P = liveTexts({
   // ─── Notices from the other devices (mockup F1–F3, plan 20.17) ────────────────
   noticeAdded: (label: string, when: string, by: string): string => `${label} was added to your account ${when} on ${by}. If this was not you, remove it.`,
   noticeRemoved: (label: string, by: string): string => `${label} was removed from your account on ${by}.`,
-  noticeRotated: (by: string): string => `${by} replaced your master code. The old code no longer works. If this was not you, contact support.`,
+  noticeRotated: (by: string): string => `${by} replaced your master code. The old code no longer works. If this was not you, someone else has your master code.${TELL_ADMIN}`,
   noticeTouchId: (label: string, when: string): string => `Touch ID was turned on for ${label} ${when}, with your master code. If this was not you, someone has your master code: replace it.`,
   noticeByCode: 'your master code', // (who signed: the master code, not a device)
 
@@ -314,22 +315,22 @@ const BLOCKED: Record<string, string> = liveTexts({
   not_pending: 'This request was already decided, or it ran out.',
   content_not_here: 'This phone cannot open this request yet. Another of your devices will pass on the key it needs. Try again in a little while.', // (= S8.notYetOpenable, shorter)
   content_unreadable: 'This phone cannot open this request. Decide it on another of your devices.',
-  content_mismatch: 'What this phone reads in this request is not what suveren.ai says your AI asked. Do not approve it. Tell support.', // (the fingerprint differs)
+  content_mismatch: 'What this phone reads in this request is not what suveren.ai says your AI asked. Do not approve it.' + TELL_ADMIN, // (the fingerprint differs)
   context_missing: 'The details that belong to this request did not arrive. Decide it on your computer.',
   context_unreadable: 'The details that belong to this request could not be opened. Decide it on your computer.',
-  context_mismatch: 'The details suveren.ai holds for this request do not match what your AI asked. Do not approve it. Tell support.', // (the execution context differs)
+  context_mismatch: 'The details suveren.ai holds for this request do not match what your AI asked. Do not approve it.' + TELL_ADMIN, // (the execution context differs)
   crypto_unavailable: 'This browser cannot run the checks this app needs, so you cannot decide requests here. Nothing was decided. Decide this one on your computer.', // (no WebCrypto in this browser)
   mandate_unavailable: 'The mandate behind this request could not be found. Try again, or decide on your computer.',
   mandate_invalid: 'The mandate behind this request cannot be read. Decide it on your computer.',
-  mandate_signature: 'The mandate behind this request has no valid signature from suveren.ai. Do not approve it. Tell support.',
+  mandate_signature: 'The mandate behind this request has no valid signature from suveren.ai. Do not approve it.' + TELL_ADMIN,
   mandate_expired: 'The mandate behind this request has run out. Nothing can be approved under it.',
   mandate_ended: 'The mandate behind this request was ended. Nothing can be approved under it.',
   profile_unavailable: 'The rules that this mandate refers to could not be found. Try again later.',
-  profile_mismatch: 'The rules that suveren.ai gave for this mandate are not the ones it was made under. Do not approve it. Tell support.',
+  profile_mismatch: 'The rules that suveren.ai gave for this mandate are not the ones it was made under. Do not approve it.' + TELL_ADMIN,
   not_an_approver: 'You are not one of the people who may approve this request. Nothing was decided.',
   owner_chain_unavailable: 'Cannot check who made this request right now. Nothing was decided. Try again soon.',
-  owner_chain_invalid: 'Who made this request could not be confirmed. Do not approve it. Tell support.',
-  owner_chain_changed: 'Something about this person\'s devices changed in a way that cannot be right. Do not approve it. Tell support.',
+  owner_chain_invalid: 'Who made this request could not be confirmed. Do not approve it.' + TELL_ADMIN,
+  owner_chain_changed: 'Something about this person\'s devices changed in a way that cannot be right. Do not approve it.' + TELL_ADMIN,
   team_unavailable: 'Your team\'s list of members is not available. Nothing was decided. Ask your team\'s administrator.',
   team_list_invalid: 'Your team\'s list of members could not be verified. Do not approve this request. Tell your team\'s administrator.',
   team_list_changed: 'Your team\'s list of members changed in a way this phone does not accept. Do not approve this request. Tell your team\'s administrator.',
@@ -341,7 +342,7 @@ const BLOCKED: Record<string, string> = liveTexts({
   mandate_not_granted: 'None of your devices signed this mandate, so nothing can be approved under it. Give it again on your computer. If you did not give it, end it there.', // (no owner grant verifies)
   colleague_mandate_not_granted: 'This mandate was not signed on any device of the person who made this request, so nothing can be approved under it. Only they can give it again. Ask them.', // (a colleague's request: the owner's grant does not verify; recheck R5 F5, text round addendum 2)
   action_type_missing: 'This request does not say what kind of action it is, so it cannot be checked here. Decide it on your computer.',
-  action_type_unknown: 'This request names a kind of action that its rules do not know. Do not approve it. Tell support.',
+  action_type_unknown: 'This request names a kind of action that its rules do not know. Do not approve it.' + TELL_ADMIN,
   session_ended: 'The app locked itself. Open it again with your screen lock.',
   reads_failed: 'This request could not be checked right now. Nothing was decided. Try again.',
   proposal_invalid: 'This request could not be read. Nothing was decided.',
@@ -366,19 +367,19 @@ const ERRORS: Record<string, string> = liveTexts({
   // suveren.ai
   as_unreachable: 'Cannot reach suveren.ai. Check your internet connection and try again.', // = T.asUnreachable (92)
   as_busy: 'The server is busy. Try again in a minute.',
-  as_unverified: 'The server that answered is not the suveren.ai this app expects. Nothing was sent. Do not go on, and tell support.', // (T.asWrongServer 93)
-  as_key_mismatch: 'The server that answered is not the suveren.ai this app expects. Nothing was sent. Do not go on, and tell support.', // (T.asWrongServer 93)
-  aud_mismatch: 'The server that answered is not the suveren.ai this app expects. Nothing was sent. Do not go on, and tell support.', // (T.asWrongServer 93)
+  as_unverified: 'The server that answered is not the suveren.ai this app expects. Nothing was sent. Do not go on.' + TELL_ADMIN, // (T.asWrongServer 93)
+  as_key_mismatch: 'The server that answered is not the suveren.ai this app expects. Nothing was sent. Do not go on.' + TELL_ADMIN, // (T.asWrongServer 93)
+  aud_mismatch: 'The server that answered is not the suveren.ai this app expects. Nothing was sent. Do not go on.' + TELL_ADMIN, // (T.asWrongServer 93)
   as_answer_invalid: 'suveren.ai had a problem. Nothing changed. Try again later.', // = T.asProblem (94)
   as_error: 'suveren.ai had a problem. Nothing changed. Try again later.', // = T.asProblem (94)
   rate_limited: 'Too many tries. Wait a few minutes, then try again.', // (T 87)
-  signin_refused: 'suveren.ai did not let this phone in. Try again; if it repeats, tell support.', // = T.signinRefused (98)
+  signin_refused: 'suveren.ai did not let this phone in. Try again later.' + TELL_ADMIN, // = T.signinRefused (98)
   session_ended: 'The app locked itself. Open it again with your screen lock.',
   // The chain
-  chain_invalid: 'Your list of devices could not be checked. Nothing was saved. Contact support.', // (T.chainMismatch 95)
-  chain_rollback: 'Your list of devices does not match what this phone remembers. Contact support.', // (T.chainMismatch 95)
-  chain_fork: 'Your list of devices does not match what this phone remembers. Contact support.', // (T.chainMismatch 95)
-  head_mismatch: 'suveren.ai answered with a list of devices that does not fit. Nothing was saved. Try again; if it repeats, tell support.', // (T.connectWrongList 69)
+  chain_invalid: 'Your list of devices could not be checked. Nothing was saved.' + TELL_ADMIN, // (T.chainMismatch 95)
+  chain_rollback: 'Your list of devices does not match what this phone remembers. Nothing was saved.' + TELL_ADMIN, // (T.chainMismatch 95)
+  chain_fork: 'Your list of devices does not match what this phone remembers. Nothing was saved.' + TELL_ADMIN, // (T.chainMismatch 95)
+  head_mismatch: 'suveren.ai answered with a list of devices that does not fit. Nothing was saved. Try again later.' + TELL_ADMIN, // (T.connectWrongList 69)
   device_removed: 'This phone was removed from your account on another device.', // (T.deviceRemoved 96)
   not_paired: 'This phone is not set up yet.',
   keys_missing: 'This phone no longer has its keys. Add this phone to your account again.',
@@ -392,8 +393,8 @@ const ERRORS: Record<string, string> = liveTexts({
   enrolment_key_mismatch: 'This code belongs to another device. Go back to suveren.ai and get a new one.',
   chain_exists: 'This account already has devices. Add this phone from one of them instead.',
   root_key_taken: 'This master code is already in use. Start again.', // = the gateway page's root_key_taken (device-texts.ts)
-  passkey_required: 'suveren.ai did not accept the passkey of this phone. Nothing changed. Try again; if it repeats, tell support.',
-  account_suspended: 'This account is suspended. Contact support.',
+  passkey_required: 'suveren.ai did not accept the passkey of this phone. Nothing changed. Try again later.' + TELL_ADMIN,
+  account_suspended: 'This account is suspended. Nothing was changed.' + TELL_ADMIN,
   // QR codes and pairing
   qr_invalid: 'This is not a code from Suveren. Nothing changed.',
   qr_wrong_kind: 'This code is for another step. Nothing changed.',
@@ -405,13 +406,13 @@ const ERRORS: Record<string, string> = liveTexts({
   // A decision (decide.ts): the Authority Server's codes, lower-cased. None of them tells the person a code or the server's words.
   not_pending: 'This request was already decided, or it ran out. Nothing changed.',
   content_changed: 'This request changed while you looked at it. Nothing was decided. Open it again.',
-  content_mismatch: 'What suveren.ai holds for this request is not what you saw. Nothing was decided. Tell support.',
-  device_decision_required: 'suveren.ai needs this phone\'s signature on the decision, and it was missing. Nothing was decided. Try again; if it repeats, tell support.',
-  device_mismatch: 'suveren.ai did not accept this phone for this decision. Nothing was decided. Try again; if it repeats, tell support.',
+  content_mismatch: 'What suveren.ai holds for this request is not what you saw. Nothing was decided. Do not approve it.' + TELL_ADMIN,
+  device_decision_required: 'suveren.ai needs this phone\'s signature on the decision, and it was missing. Nothing was decided. Try again later.' + TELL_ADMIN,
+  device_mismatch: 'suveren.ai did not accept this phone for this decision. Nothing was decided. Try again later.' + TELL_ADMIN,
   not_active: 'This phone is no longer one of your devices. Nothing was decided.',
   wrong_root: 'This phone does not belong to the account that owns this request. Nothing was decided.',
-  bad_signature: 'suveren.ai did not accept this phone\'s signature. Nothing was decided. Try again; if it repeats, tell support.',
-  fork: 'Your list of devices does not match what suveren.ai holds. Nothing was decided. Contact support.',
+  bad_signature: 'suveren.ai did not accept this phone\'s signature. Nothing was decided. Try again later.' + TELL_ADMIN,
+  fork: 'Your list of devices does not match what suveren.ai holds. Nothing was decided.' + TELL_ADMIN,
   chain_ahead: 'Your list of devices changed meanwhile. Nothing was decided. Open the app again and try again.',
   proposal_mismatch: 'suveren.ai did not find this request the way this phone checked it. Nothing was decided. Open it again.',
   action_type_unknown: 'suveren.ai does not know the kind of action in this request. Nothing was decided. Decide it on your computer.',
@@ -427,7 +428,7 @@ const ERRORS: Record<string, string> = liveTexts({
   push_dismissed: 'Notifications stay off. You can turn them on here at any time.',
   push_subscribe_failed: 'The phone did not set up notifications. Nothing changed. Try again.',
   push_not_configured: 'suveren.ai does not send notifications yet. Open the app now and then to see what waits.',
-  push_endpoint_not_allowed: 'suveren.ai did not accept this phone\'s notification service. Nothing changed. Tell support.',
+  push_endpoint_not_allowed: 'suveren.ai did not accept this phone\'s notification service. Nothing changed. Open the app now and then to see what waits.' + TELL_ADMIN,
   // Removing a device (stage D3)
   last_granting_self: 'This phone is the only one of your devices that can confirm changes. Nothing changed. Add a device that can, then remove this phone.', // (mockup C3)
   last_granting: 'Then none of your devices could confirm changes. Add a device that can first. Nothing changed.',
@@ -440,7 +441,7 @@ const ERRORS: Record<string, string> = liveTexts({
   handoff_used: 'This email link was already used. Nothing changed. Start again.',
   mail_failed: 'The email could not be sent. Nothing changed. Try again.',
   no_chain: 'suveren.ai did not accept the old code. Nothing changed. Check the code and try again.', // (NO_CHAIN: the same answer for every failure before the root signature)
-  bad_op: 'suveren.ai did not accept this change. Nothing changed. Try again; if it repeats, tell support.',
+  bad_op: 'suveren.ai did not accept this change. Nothing changed. Try again later.' + TELL_ADMIN,
   rotate_chain_moved: 'Your list of devices changed meanwhile. Nothing changed. Start again.',
   list_not_refreshed: 'The list could not be refreshed. Look at it again in a moment.',
   remove_chain_moved: 'Your list of devices changed meanwhile. Nothing was removed. Look at the list again.',

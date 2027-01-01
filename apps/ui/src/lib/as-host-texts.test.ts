@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { setAsHost } from '@suveren/approval-card/lib/as-host';
+import { setReader } from '@suveren/approval-card/lib/tell-admin';
 import { T, DT, textForCode, EXTRA_CODE_LIST } from './device-texts';
 import { PT, pairingErrorText, PAIRING_ERROR_CODES } from './pairing-texts';
 
@@ -12,9 +13,8 @@ function allTexts(): string[] {
     ...PAIRING_ERROR_CODES.map(c => pairingErrorText(c)),
   ];
 }
-const SUPPORT = /\b(tell|contact) support\b/i;
 
-afterEach(() => setAsHost(undefined));
+afterEach(() => { setAsHost(undefined); setReader({ kind: 'unknown' }); });
 
 describe('the server named in the gateway page texts', () => {
   it('names no server until the gateway reports one (there is no default): neutral words (approved)', () => {
@@ -66,32 +66,40 @@ describe('the server named in the gateway page texts', () => {
     expect(T.connectedAs('Ann', 'ann@suveren.ai')).toBe('Connected as Ann (ann@suveren.ai). You are signed in.');
   });
 
-  it('on suveren.ai every text stays exactly as written: "support" too', () => {
+  it('on suveren.ai every text stays as written, and ends by who reads', () => {
     setAsHost('https://www.suveren.ai'); // no server set reads neutral words (there is no default); the literals below pin "as written"
     const asWritten = allTexts();
-    expect(asWritten.filter(t => SUPPORT.test(t)).length).toBeGreaterThanOrEqual(9);
     for (const url of ['https://suveren.ai', 'https://www.suveren.ai']) {
       setAsHost(url);
       expect(allTexts()).toEqual(asWritten);
     }
-    expect(T.signinRefused).toBe('suveren.ai did not let this computer in. Try again; if it repeats, tell support.');
-    expect(T.chainMismatch).toBe('Your list of devices of this account does not match what this computer remembers. The gateway is locked until this is checked. Contact support.');
-    expect(textForCode('device_key_in_chain')).toBe('This computer was part of that account before. Nothing changed. Use another computer or tell support.');
-    expect(asWritten.join(' ')).not.toContain('administrator');
+    expect(T.signinRefused).toBe('suveren.ai did not let this computer in. Try again later. In a company, tell your administrator.');
+    expect(T.chainMismatch).toBe('Your list of devices of this account does not match what this computer remembers. The gateway is locked until this is checked. Nothing was saved. In a company, tell your administrator.');
+    expect(textForCode('device_key_in_chain')).toBe('This computer was part of that account before. Nothing changed. Use another computer. In a company, tell your administrator.');
+    setReader({ kind: 'personal' });
+    expect(T.signinRefused).toBe('suveren.ai did not let this computer in. Try again later.');
+    setReader({ kind: 'admin' });
+    expect(textForCode('device_key_in_chain')).toBe('This computer was part of that account before. Nothing changed. Use another computer.');
+    setReader({ kind: 'member' });
+    expect(pairingErrorText('as_key_mismatch')).toBe('The phone and this computer do not use the same suveren.ai. Nothing was added. Do not go on. Tell your team admin.');
+    setReader({ kind: 'member', adminName: 'Berta Huber' });
+    expect(T.connectWrongList).toBe('suveren.ai answered with a list of devices that is not this computer\'s. Nothing was saved. Try again later. Tell Berta Huber, your team admin.');
   });
 
-  it('on a company\'s own server no text sends the person to support: they contact their administrator', () => {
+  it('on a company\'s own server every ending is "Contact your administrator." whoever reads', () => {
     setAsHost('https://as.example-company.com');
-    const texts = allTexts();
-    expect(texts.filter(t => SUPPORT.test(t))).toEqual([]);
-    expect(T.signinRefused).toBe('as.example-company.com did not let this computer in. Try again; if it repeats, contact your administrator.');
-    expect(T.chainMismatch).toBe('Your list of devices of this account does not match what this computer remembers. The gateway is locked until this is checked. Contact your administrator.');
-    expect(textForCode('device_key_in_chain')).toBe('This computer was part of that account before. Nothing changed. Use another computer or contact your administrator.');
-    expect(pairingErrorText('passkey_required')).toBe('as.example-company.com did not accept the passkey of the phone. Nothing changed. Try again; if it repeats, contact your administrator.');
+    for (const reader of [{ kind: 'unknown' }, { kind: 'personal' }, { kind: 'admin' }, { kind: 'member', adminName: 'Berta Huber' }] as const) {
+      setReader(reader);
+      expect(allTexts().filter(t => /support|\{\{/i.test(t))).toEqual([]);
+      expect(T.signinRefused).toBe('as.example-company.com did not let this computer in. Try again later. Contact your administrator.');
+      expect(T.chainMismatch).toBe('Your list of devices of this account does not match what this computer remembers. The gateway is locked until this is checked. Nothing was saved. Contact your administrator.');
+      expect(textForCode('device_key_in_chain')).toBe('This computer was part of that account before. Nothing changed. Use another computer. Contact your administrator.');
+      expect(pairingErrorText('passkey_required')).toBe('as.example-company.com did not accept the passkey of the phone. Nothing changed. Try again later. Contact your administrator.');
+    }
   });
 
-  it('an argument passed into a text keeps its own "support" (an email)', () => {
+  it('an argument passed into a text is never read as an ending', () => {
     setAsHost('https://as.example-company.com');
-    expect(T.connectedAs('Ann', 'tell support@example.com')).toBe('Connected as Ann (tell support@example.com). You are signed in.');
+    expect(T.connectedAs('Ann', 'a {{tell-admin}} b')).toBe('Connected as Ann (a {{tell-admin}} b). You are signed in.');
   });
 });

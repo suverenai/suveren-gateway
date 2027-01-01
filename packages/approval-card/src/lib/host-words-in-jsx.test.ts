@@ -8,6 +8,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { hostText, setAsHost } from './as-host';
+import { TELL_ADMIN, setReader } from './tell-admin';
 
 const ROOTS = ['../../src', '../../../../apps/approve/src', '../../../../apps/ui/src'].map((r) => join(__dirname, r));
 
@@ -21,7 +22,17 @@ function tsxFiles(dir: string): string[] {
   return out;
 }
 
-const HOST_WORD = /\b([Ss]upport|suveren\.ai)\b/;
+function sourceFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) { if (!['node_modules', 'fixture', '__tests__', 'test', 'dist'].includes(name)) out.push(...sourceFiles(p)); }
+    else if (/\.(tsx?|mjs|js)$/.test(p) && !/\.(test|spec)\.[tj]sx?$/.test(p) && !p.endsWith('.d.mts')) out.push(p);
+  }
+  return out;
+}
+
+const HOST_WORD = /\b(support|suveren\.ai)\b/i;
 
 /**
  * Every place a host word reaches the screen WITHOUT hostText: JSX text, a string or template written straight into JSX
@@ -59,10 +70,28 @@ describe('no host word as bare JSX text', () => {
     expect(bareHostWords(`const a = <p>{hostText('Tell support.')}</p>;`)).toHaveLength(0);
     expect(bareHostWords(`// Tell support\nconst a = <p>{T.x}</p>;`)).toHaveLength(0);
   });
-  it('the content-mismatch sentence reads "your administrator" on an own server', () => {
-    const s = 'What the server shows for this request is not what was sealed for you. Nothing can be approved here. Tell support.';
+  it('no source line of the product promises "support" or names a Suveren contact address (owner decision 2027-01-01)', () => {
+    const roots = [...ROOTS, ...['../../../../apps/mcp-server/src', '../../../../apps/control-plane/src', '../../../../bundle/bin', '../../../../bundle/lib'].map((r) => join(__dirname, r))];
+    const found: string[] = [];
+    for (const root of roots) {
+      for (const file of sourceFiles(root)) {
+        readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+          if (/^\s*(\/\/|\*|\/\*|\{\/\*)/.test(line)) return;   // a comment
+          const code = line.replace(/Application Support/g, '');
+          if (/\bsupport\b/i.test(code) || /[\w.-]+@suveren\.ai|mailto:|suveren\.ai\/(support|contact|help)/i.test(code)) found.push(`${file}:${i + 1}: ${line.trim()}`);
+        });
+      }
+    }
+    expect(found).toEqual([]);
+  });
+  it('the content-mismatch sentence ends with "Contact your administrator." on an own server, by who reads elsewhere', () => {
+    const s = 'What the server shows for this request is not what was sealed for you. Nothing can be approved here.' + TELL_ADMIN;
     setAsHost('https://as.example.com');
     try { expect(hostText(s)).toBe('What the server shows for this request is not what was sealed for you. Nothing can be approved here. Contact your administrator.'); }
     finally { setAsHost(undefined); }
+    setAsHost('https://www.suveren.ai');
+    setReader({ kind: 'member', adminName: 'Berta Huber' });
+    try { expect(hostText(s)).toBe('What the server shows for this request is not what was sealed for you. Nothing can be approved here. Tell Berta Huber, your team admin.'); }
+    finally { setAsHost(undefined); setReader({ kind: 'unknown' }); }
   });
 });
