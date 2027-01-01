@@ -38,12 +38,16 @@ export async function bootHeadline(): Promise<void> {
     ...fixtureHost,
     data: {
       ...fixtureHost.data,
+      // The phone opens sealed content only, never the server's plain arguments.
+      decryptProposalContent: async (wire) => ({ plaintext: JSON.stringify(HEADLINE_CASES.find((c) => c.id === wire.ciphertext)!.args) }),
       getProposalPreview: async (id) => {
         const customer = HEADLINE_CASES.find((c) => c.id === id)?.customer;
         if (!customer) throw new Error('fixture host: no preview for this case');
         return { status: 'ok', integration: 'erp', readAt: NOW * 1000, reads: [{ tool: 'get_customer', attach: 'customer_id', sourceArg: 'customer_id', result: { status: 'ok', body: { structured: customer } } }], display: erp.toolGating.overrides.create_quote.display } as unknown as PreviewResponse;
       },
       getProposalRequestContext: async () => ({ request: { status: 'none' }, history: { status: 'no_customer_link' } }),
+      // The card asks whether its proposal still waits.
+      getProposal: async (id) => proposals.find((x) => x.id === id) ?? Promise.reject(new Error('fixture host: unknown proposal')),
     },
   });
   const p = proposals.find((x) => x.id === params.get('case')) ?? proposals[0];
@@ -63,7 +67,7 @@ export async function bootHeadline(): Promise<void> {
               ))}
             </>
           ) : phone ? (
-            <RequestCard proposal={{ ...p, content: undefined }} userId="fixture-owner" decide={async () => ({})}
+            <RequestCard proposal={{ ...p, toolArgs: undefined, content: { ciphertext: p.id, keys: {} } as never }} userId="fixture-owner" decide={async () => ({})}
               check={{ ok: true, ready: { facts: { mandateId: 'm1', actionType: 'x' }, contentHash: 'sha256:' + '0'.repeat(64), args: p.toolArgs, executionContext: {}, display: {}, route: { kind: 'domain', domain: 'owner' } } as never }} />
           ) : (
             <ApprovalCard proposal={p} currentUserId="fixture-owner" manifests={manifests} decide={async () => ({})} />

@@ -34,6 +34,7 @@ for (const width of [375, 1100]) for (const theme of ['light', 'dark'] as const)
     test(`${c.id}, ${width}px ${theme}: the action in the headline, the AI's words below it`, async ({ page }) => {
       await open(page, `case=${c.id}`, width, theme);
       const title = page.getByTestId('approval-summary');
+      await expect(title).toBeVisible(); // drawn at once, shown when the card's reads have answered
       await expect(title).toHaveText(c.headline);
       const ai = page.getByTestId('approval-ai-text');
       if (!c.aiText) await expect(ai).toHaveCount(0);
@@ -76,6 +77,7 @@ for (const c of HEADLINE_CASES) {
     // The phone holds no manifest, so its headline is the action's name; the values are in the sealed box.
     const title = page.getByTestId('approval-summary');
     await expect(title).toBeVisible();
+    await expect(page.getByTestId('sealed-values')).toContainText(String(Object.values(c.args).find((x) => typeof x === 'string')));
     for (const v of [...Object.values(c.args).filter((x): x is string => typeof x === 'string'), HOSTILE]) expect(await title.innerText()).not.toContain(v);
     await noOverflow(page);
     await shot(page, `phone-${c.id}-375-light`);
