@@ -148,8 +148,14 @@ export function SetupScreen(p: SetupScreenProps) {
   }
 }
 
+/** The set-up page. `?way=recover|add`: chosen on the start page by a person whose account already has a device. */
+export function SetupPage(p: { client?: DeviceClient; onOtherWays?: () => void }) {
+  const [way] = useState(() => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('way')));
+  return way === 'recover' || way === 'add' ? <NotSetUpScreen client={p.client} way={way} /> : <SetUpThisComputer {...p} />;
+}
+
 /** The set-up of this computer, on the gateway page (signed in, with a page session). */
-export function SetupPage({ client = deviceClient, onOtherWays }: { client?: DeviceClient; /** Back to the choices of NotSetUpScreen. */ onOtherWays?: () => void }) {
+function SetUpThisComputer({ client = deviceClient, onOtherWays }: { client?: DeviceClient; /** Back to the choices of NotSetUpScreen. */ onOtherWays?: () => void }) {
   const { adoptSessionUser, pageSessionOpen } = useAuth();
   const navigate = useNavigate();
   const [recover, setRecover] = useState(false);
@@ -239,9 +245,9 @@ export function SetupPage({ client = deviceClient, onOtherWays }: { client?: Dev
  * account-key sign-in (today's, inside the page session) has no visible link (2026-12-06): `?account-key` in the address
  * opens it, for test stacks and support.
  */
-export function NotSetUpScreen({ client = deviceClient }: { client?: DeviceClient } = {}) {
+export function NotSetUpScreen({ client = deviceClient, way }: { client?: DeviceClient; /** The way chosen on the start page: straight to it. */ way?: 'recover' | 'add' } = {}) {
   const wantsKey = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has(ACCOUNT_KEY_PARAM);
-  const [view, setView] = useState<'checking' | 'choose' | 'connect' | 'key' | 'recover' | 'add'>(wantsKey ? 'key' : 'checking');
+  const [view, setView] = useState<'checking' | 'choose' | 'connect' | 'key' | 'recover' | 'add'>(way ?? (wantsKey ? 'key' : 'checking'));
   // DEC-93: the start access already connected this computer's account and the page was closed before the set-up
   // finished (at the master code, or by a lock or restart): the set-up carries on, not the choice of how to begin.
   useEffect(() => {
@@ -253,7 +259,8 @@ export function NotSetUpScreen({ client = deviceClient }: { client?: DeviceClien
     return () => { live = false; };
   }, [client, view]);
   if (view === 'checking') return <DeviceScreen title={T.unlockTitle}>{null}</DeviceScreen>;
-  if (view === 'connect') return <SetupPage onOtherWays={() => setView('choose')} />;
+  // Not SetupPage: that one reads `?way=` from the address, and a person who chose the wrong way could then never reach Connect.
+  if (view === 'connect') return <SetUpThisComputer client={client} onOtherWays={() => setView('choose')} />;
   if (view === 'key') return <LoginPage />;
   if (view === 'recover') return <RecoverPage kind="reset" onBack={() => setView('choose')} />;
   if (view === 'add') return <AddThisComputer onBack={() => setView('choose')} />;
