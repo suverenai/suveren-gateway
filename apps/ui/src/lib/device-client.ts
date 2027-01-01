@@ -177,8 +177,9 @@ export class DeviceClient {
   startOpen(claim?: string, opener?: string) { return this.go<{ startToken: string; resumed?: boolean }>('/auth/start/open', json(opener ? { opener } : { claim })); }
   startConnect(token: string) { return this.go<ConnectStarted>('/auth/start/connect', { ...json({}), headers: { [START_HEADER]: token } }); }
   startConnectStatus(token: string) { return this.go<ConnectStatus>('/auth/start/connect/status', { headers: { [START_HEADER]: token } }); }
-  startPassword(token: string, password: string) {
-    return this.go<{ sessionToken: string; account: ConnectAccount }>('/auth/start/password', { ...json({ password }), headers: { [START_HEADER]: token } });
+  /** `withoutConnect`: the account already has a device; the person goes on by adding this computer from it or with the master code. */
+  startPassword(token: string, password: string, withoutConnect = false) {
+    return this.go<{ sessionToken: string; account?: ConnectAccount }>('/auth/start/password', { ...json({ password, ...(withoutConnect ? { withoutConnect } : {}) }), headers: { [START_HEADER]: token } });
   }
 
   // Device status and sign-in

@@ -12,6 +12,7 @@ import { TouchNotOnYet, type TouchReason } from './TouchNotOnYet';
 import { UnlockSkeleton } from './UnlockScreen';
 import { ConnectWaiting } from './ConnectWaiting';
 import { TestServerNote } from './TestServerNote';
+import { PT } from '../../lib/pairing-texts';
 import { useSpUrl } from '../../lib/use-sp-url';
 
 /** `/login?account-key`: the ordinary sign-in, without the move to /start (DEC-93's way back to today's sign-in). */
@@ -20,8 +21,12 @@ export const ACCOUNT_KEY_PARAM = 'account-key';
 type Step =
   | { step: 'connect'; busy: boolean; error?: string }
   | { step: 'waiting' }
-  | { step: 'touch'; password: string; reason: TouchReason }
-  | { step: 'password'; account: ConnectAccount; busy: boolean; error?: string; success?: string };
+  | { step: 'touch'; password: string; reason: TouchReason; next: string }
+  /** `way` instead of an account: the person goes on with a device they have or the master code, not with Connect. */
+  | { step: 'password'; account?: ConnectAccount; way?: OtherWay; busy: boolean; error?: string; success?: string };
+
+/** The ways into an account that already has a device (Connect refuses it and names them). */
+export type OtherWay = 'recover' | 'add';
 
 /**
  * DEC-93 + DEC-91: the set-up of a gateway nobody has used, without an account key. Connect first (the one-time
@@ -100,6 +105,19 @@ export function StartPage() {
     setSt({ step: 'waiting' });
   };
 
+  /** The account already has a device: the unlock password first (it opens this computer's vault), then the chosen way. */
+  const otherWay = async (way: OtherWay) => {
+    if (st.step !== 'connect' || st.busy) return;
+    setSt({ step: 'connect', busy: true });
+    if (!token.current) {
+      const o = await openStart(claim);
+      if (!o.ok) { setSt({ step: 'connect', busy: false, error: textForCode(o.code, { screen: 'connect', retryAfterSeconds: o.retryAfterSeconds }) }); return; }
+      token.current = o.data.startToken;
+      if (o.data.resumed) { await afterResume(o.data.startToken); return; }
+    }
+    setSt({ step: 'password', way, busy: false });
+  };
+
   // While the browser step runs: look every 2 seconds.
   useEffect(() => {
     if (st.step !== 'waiting' || !token.current) return;
@@ -121,7 +139,8 @@ export function StartPage() {
     const local = checkNewPassword(password, again);
     if (local) { setSt({ ...st, error: local }); return; }
     setSt({ ...st, busy: true, error: undefined });
-    const r = await deviceClient.startPassword(token.current, password);
+    const r = await deviceClient.startPassword(token.current, password, st.way !== undefined);
+    const next = st.way ? `/device-setup?way=${st.way}` : '/device-setup';
     if (!r.ok) { setSt({ ...st, busy: false, error: textForCode(r.code, { screen: 'password', retryAfterSeconds: r.retryAfterSeconds }) }); return; }
     token.current = null;
     openPageSession(r.data.sessionToken);
@@ -130,19 +149,19 @@ export function StartPage() {
     setSt({ ...st, busy: true, success: DT.touchSetupWaiting });
     const touch = await turnOnTouchUnlock(deviceClient, password);
     // Did not turn on where this computer has it: say so and offer another try; the password is kept only on that screen.
-    if (touchNeedsNotice(touch)) { setSt({ step: 'touch', password, reason: { code: touch.code, retryAfterSeconds: touch.retryAfterSeconds } }); return; }
-    navigate('/device-setup', { replace: true });
+    if (touchNeedsNotice(touch)) { setSt({ step: 'touch', password, next, reason: { code: touch.code, retryAfterSeconds: touch.retryAfterSeconds } }); return; }
+    navigate(next, { replace: true });
   };
 
   if (st.step === 'touch') {
-    return <TouchNotOnYet password={st.password} reason={st.reason} onContinue={() => { navigate('/device-setup', { replace: true }); }} />;
+    return <TouchNotOnYet password={st.password} reason={st.reason} onContinue={() => { navigate(st.next, { replace: true }); }} />;
   }
 
   if (st.step === 'password') {
     return (
       <>
         <PasswordScreen busy={st.busy} error={st.error} success={st.success} onSubmit={(p, a) => void setPassword(p, a)} />
-        <p className="text-muted" style={{ textAlign: 'center' }}>{T.startConnectedAs(st.account.name, st.account.email)}</p>
+        {st.account && <p className="text-muted" style={{ textAlign: 'center' }}>{T.startConnectedAs(st.account.name, st.account.email)}</p>}
       </>
     );
   }
@@ -167,6 +186,10 @@ export function StartPage() {
       )}
       {st.error && <Notice kind="error">{st.error}</Notice>}
       <button className="btn btn-primary btn-full btn-lg" onClick={() => void connect()} disabled={st.busy}>{T.connectButton}</button>
+      {/* An account that already has a device: the same two ways as on a set-up computer's choice (NotSetUpChoices). */}
+      <p style={{ marginTop: '1.5rem' }}>{DT.startHaveDevice}</p>
+      <button className="btn btn-secondary btn-full" data-testid="start-add" onClick={() => void otherWay('add')} disabled={st.busy}>{PT.addComputerLink}</button>
+      <button className="btn btn-ghost btn-full" data-testid="start-recover" onClick={() => void otherWay('recover')} disabled={st.busy}>{DT.recoverLink}</button>
       {/* No account-key link here (approved copy B6): this page is offered only on a pristine vault (vault.isPristine:
           no unlock password, no API-key verifier, nothing stored). A gateway from before device keys has a vault with a
           verifier and no password, so it never comes here: it goes straight to the account-key sign-in (LoginOrStart). */}

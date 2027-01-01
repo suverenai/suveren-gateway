@@ -249,6 +249,8 @@ const DT_BASE = liveTexts({
   // does that (recovery needs an unlocked gateway), so the line is not shown on the unlock screen.
   unlockForgot: 'Forgot your password? Your master code gets you back in. You will have to type your connector logins again.', // 15, NOT SHOWN
   // Recovery with the master code (a new computer, or one set up again)
+  /** On the start page, above the two other ways. */
+  startHaveDevice: 'Does your account already have a computer or phone?',
   recoverLink: 'Use your master code',
   recoverTitle: 'Use your master code',
   recoverWhy: 'Use this on a computer that is not set up yet. It connects this computer to your existing account and removes your other computers and phones from the account.',
