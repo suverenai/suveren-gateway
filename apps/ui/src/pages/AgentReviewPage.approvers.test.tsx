@@ -52,7 +52,7 @@ vi.mock('../lib/use-check-modes', () => ({ useCheckModes: () => null }));
 vi.mock('../lib/use-sp-url', () => ({ useSpUrl: () => '', teamSettingsHref: () => '', ENABLE_IN_TEAM_SETTINGS: '' }));
 vi.mock('../hooks/useSimulationMode', () => ({ useSimulationMode: () => ({ enabled: false, loading: false }) }));
 vi.mock('@suveren/approval-card/lib/source-manifests', () => ({ useSourceManifests: () => [] }));
-vi.mock('../components/StepIndicator', () => ({ StepIndicator: () => null }));
+vi.mock('../components/StepIndicator', async (orig) => ({ ...(await orig<typeof import('../components/StepIndicator')>()), StepIndicator: () => null }));
 
 const { AgentReviewPage } = await import('./AgentReviewPage');
 
