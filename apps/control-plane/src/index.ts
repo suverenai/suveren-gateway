@@ -339,8 +339,7 @@ const signInSweep = createSignInSweep(vault, { getManifests, replaceIntegration,
 // A device session's end (a bearer token) is answered by a new sign-in, never a lock: bound after the device routes exist.
 let deviceSessionEnded: () => void = () => {};
 let signsInByDeviceKey: () => boolean = () => false;
-let noDeviceSession: () => void = () => {};
-const lockExpiredSession = createSessionLock({ vault, port, onDeviceSessionEnded: () => deviceSessionEnded(), signsInByDeviceKey: () => signsInByDeviceKey(), onNoDeviceSession: () => noDeviceSession() });
+const lockExpiredSession = createSessionLock({ vault, port, onDeviceSessionEnded: () => deviceSessionEnded(), signsInByDeviceKey: () => signsInByDeviceKey() });
 const lockAsKeyMismatch = createAsKeyMismatchLock({ vault, port });
 const lockAsTlsMismatch = createAsTlsMismatchLock({ vault, port });
 const lockManagedWrongTeam = createManagedWrongTeamLock({ vault, port });
@@ -407,7 +406,6 @@ const { loginChangeGate, decisions: deviceDecisions, deviceChainState, signin: d
 });
 if (deviceSignin) {
   deviceSessionEnded = () => deviceSignin.sessionLost();
-  noDeviceSession = () => deviceSignin.ensureSignIn();
   // `unreadable` counts too: a chain is stored here. The sign-in then says so; it never runs without one.
   signsInByDeviceKey = () => deviceChainState !== undefined && deviceChainState() !== 'none';
 }

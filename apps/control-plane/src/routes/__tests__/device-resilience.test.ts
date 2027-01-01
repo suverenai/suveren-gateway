@@ -60,7 +60,6 @@ function realLock(gw: GatewayRig) {
     unconfigureSessionFn: async () => {},
     emit: (() => true) as never,
     onDeviceSessionEnded: () => gw.signin!.sessionLost(),
-    onNoDeviceSession: () => gw.signin!.ensureSignIn(),
     signsInByDeviceKey: () => new DeviceChainStore(gw.vault).state() !== 'none',
   });
   return { lock, notified };
@@ -107,7 +106,7 @@ describe('1. the device token ending never locks the vault', () => {
     expect(w.gw.timers.pending.filter(t => t.live)).toHaveLength(1);
   });
 
-  it('the stored chain could not be read once: nothing is planned, and the next 401 starts one sign-in that goes through', async () => {
+  it('the stored chain could not be read once: tried again by itself, and 401s meanwhile start nothing extra', async () => {
     const w = await world();
     await setUp(w);
     const { lock } = realLock(w.gw);
@@ -116,10 +115,15 @@ describe('1. the device token ending never locks the vault', () => {
     w.gw.mcpEvents.length = 0;
     await w.gw.timers.fire(() => w.gw.mcpEvents.length > 0);
     expect(w.gw.vault.getSpCookie()).toBeNull();
-    expect(w.gw.timers.pending.filter(t => t.live)).toHaveLength(0);
+    expect(w.gw.timers.pending.filter(t => t.live)).toHaveLength(1);
     read.mockRestore();
-    lock(); lock();
-    await until(() => w.gw.vault.getSpCookie() !== null);
+    const n = w.as.requests.length;
+    for (let i = 0; i < 20; i++) lock();
+    await new Promise(r => setTimeout(r, 50));
+    expect(w.as.requests.length).toBe(n);
+    w.clock.t += 60;
+    await w.gw.timers.fire(() => w.gw.vault.getSpCookie() !== null);
+    expect(w.gw.vault.getSpCookie()).toMatch(/^Bearer /);
     expect(w.gw.vault.isUnlocked()).toBe(true);
   });
 
