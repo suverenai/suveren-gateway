@@ -13,7 +13,7 @@ import { DomainBadge } from '../components/DomainBadge';
 import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
 import { offeredCommitModes, settleCommitMode, toProtocolMode } from '../lib/commit-mode';
 import { overCapText, shortApproverNames, noApproverCanClear, hardCapSentence } from '../lib/over-cap-text';
-import { effectiveCapKind } from '../lib/team-caps';
+import { effectiveCapKind, capViolation } from '../lib/team-caps';
 import { scopesOverlap } from '../lib/scope-overlap';
 import { formatScopeFieldValue } from '../lib/scope-labels';
 import { useSourceManifests } from '@suveren/approval-card/lib/source-manifests';
@@ -567,8 +567,21 @@ export function AgentReviewPage() {
   const { subLine: approversSubLine, bottomNote } = overCapText(overCapInput);
   // Nobody can approve above the cap: the approvers' list gets no "must approve first" header (the AS refuses such a ticket).
   const capCannotBeCleared = noApproverCanClear(overCapInput);
-  // Also with caps and no approver at all: the person learns before giving that an action above a cap is refused.
-  const showBottomNote = !authData.isPersonal && bottomNote !== '';
+  // One statement per page: the approvers row says it (the over-cap sentence, or GiveApprovers' lines) whenever the row shows,
+  // also with caps and no approver at all; the note under the button only where the row does not (independent review 2027-01-01).
+  const approversRowSaysIt = profileConfigLoaded && right.can;
+  const showBottomNote = !authData.isPersonal && bottomNote !== '' && !approversRowSaysIt;
+  // A limit of this mandate above a team cap nobody can approve past: the Authority Server refuses the give itself (0.7
+  // cap_exceeded, 0.8 GROUP_CAP_EXCEEDED). Only the caps that are hard on BOTH wires (team-caps effectiveCapKind, the 0.7 rule;
+  // 0.8 adds cumulative and unreachable caps), compared as the server compares them (number with number, enum by its order), so a
+  // give the server would accept is never blocked.
+  // A gateway with device keys prepares the give in its control plane, which refuses the same limits there (planGrant
+  // cap_exceeded, shown as prepared.blocked): the page adds nothing of its own on that path.
+  const limitAboveHardCap = !chain && profileConfig ? Object.keys(profileConfig.caps ?? {}).map((k) => {
+    const requested = gateData.bounds[k];
+    const v = capViolation(profileConfig, k, profile?.boundsSchema?.fields?.[k] as never, requested as number | string | undefined);
+    return v && v.kind === 'hard' ? { label: limitLabel(k), value: limitValueText(profile?.boundsSchema?.fields?.[k], requested as string | number), cap: limitValueText(profile?.boundsSchema?.fields?.[k], v.cap) } : null;
+  }).find((x) => x !== null) ?? null : null;
   const approverBlocked = chain && giveBlocked(approverLines(approverIds.map(id => ({ userId: id, name: id })), unconfirmedIds), user?.id);
   // The profile may allow only some modes (e.g. review only); offer exactly
   // those — the AS refuses any other (commitment_mode_not_allowed).
@@ -633,7 +646,7 @@ export function AgentReviewPage() {
   const giveSummary = giveSummaryLine({ limits: gateData.bounds as Record<string, string | number>, scope: gateData.context, durationSeconds: ttlSeconds, boundsSchema: profile?.boundsSchema as never, scopeSchema: profile?.scopeSchema as never, hidden: hiddenLimits });
   const overlapWarningText = `This grant's scope overlaps an existing grant on ${overlapProfileName} (scoped to: ${overlapScopes}). The agent may act under either. Per-action limits take the more permissive value, and daily limits add together — two grants of 10/day allow 20/day. Approval is not weakened: if either grant requires review, review still applies. Confirm this is intended before authorizing.`;
 
-  const giveDisabled = submitting || approverBlocked || (chain && (!prepared || !!prepared.blocked)) || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || ttlExceedsMax || atLeastOneUnmet.length > 0;
+  const giveDisabled = submitting || limitAboveHardCap !== null || approverBlocked || (chain && (!prepared || !!prepared.blocked)) || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || ttlExceedsMax || atLeastOneUnmet.length > 0;
 
   // Owner, 2026-12-30: a reason that keeps the give button off is said right above the button too, not only at its
   // field further up (a duration of 372 days left "Give this mandate with Touch ID" off with the reason out of sight).
@@ -644,6 +657,7 @@ export function AgentReviewPage() {
     : undefined;
   const giveBlockedReason: string | null =
     blockedByTeamGate ? [right.reason, right.fix].filter(Boolean).join(' ')
+    : limitAboveHardCap ? S13.giveLimitAboveHardCap(limitAboveHardCap.label, limitAboveHardCap.value, limitAboveHardCap.cap)
     : noModeAllowed ? NO_MODE_TEXT
     : firstUnconfirmed ? `${S13.giveUnconfirmedReason(firstUnconfirmed.name, adminName || S13.heldAdminUnknown)} ${S13.giveUnconfirmedStep(adminName || S13.heldAdminUnknown)}`
     : !authTitle.trim() ? GIVE_TITLE_NEEDED
@@ -813,6 +827,11 @@ export function AgentReviewPage() {
                 </span>
               ))}
             </dl>
+            {limitAboveHardCap && (
+              <p role="alert" className="msg-error" data-testid="limit-above-hard-cap" style={{ margin: '0.5rem 0 0' }}>
+                {S13.giveLimitAboveHardCap(limitAboveHardCap.label, limitAboveHardCap.value, limitAboveHardCap.cap)}
+              </p>
+            )}
           </div>
         )}
 
@@ -1023,9 +1042,11 @@ export function AgentReviewPage() {
           </div>
         )}
 
-        <div data-testid="give-bottom-note" style={{ marginTop: '1rem', fontSize: '0.75rem', color: 'var(--text-tertiary)', textAlign: 'center', display: showBottomNote ? 'block' : 'none' }}>
-          {bottomNote}
-        </div>
+        {showBottomNote && (
+          <div data-testid="give-bottom-note" style={{ marginTop: '1rem', fontSize: '0.75rem', color: 'var(--text-tertiary)', textAlign: 'center' }}>
+            {bottomNote}
+          </div>
+        )}
       </div>
       </Gated>
       </LoadGate>

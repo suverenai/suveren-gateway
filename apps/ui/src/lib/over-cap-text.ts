@@ -79,8 +79,12 @@ export function hardCapSentence(capsText: string, count: number): string {
 }
 
 /**
- * Nothing an approver can clear: the team set caps, but none an approver clears, or fewer other approvers than approvals
- * (rule 5: every cap is then hard; the Authority Server refuses the ticket, APPROVAL_IMPOSSIBLE), or the giver is the only one.
+ * Nothing an approver can clear: the team set caps, but none an approver clears, or fewer other approvers than approvals, or
+ * the giver is the only one. Why an action above such a cap is refused:
+ *  - a hard cap is a ceiling on the mandate's own limits, checked when it is given (the Authority Server refuses a higher
+ *    limit: GROUP_CAP_EXCEEDED on 0.8, cap_exceeded on 0.7), so an action above it breaks the mandate's own limit;
+ *  - too few other approvers: on 0.8 every cap is then hard at the give (Group roles, rule 5); on 0.7 the Authority Server
+ *    refuses the action's ticket (APPROVAL_IMPOSSIBLE).
  */
 export function noApproverCanClear(i: Pick<OverCapInput, 'anyCap' | 'approvalCapText' | 'otherApprovers' | 'approvals'>): boolean {
   return i.anyCap && (i.approvalCapText === null || i.otherApprovers.length === 0 || i.otherApprovers.length < i.approvals);
@@ -95,8 +99,9 @@ export function overCapText(i: OverCapInput): OverCapText {
   }
   // Nothing an approver can clear: only hard caps, or fewer other approvers than approvals (rule 5: every cap is then hard,
   // the action above it is refused, not routed). The person must know before giving.
-  if (noApproverCanClear(i) || i.approvalCapText === null) {
-    const caps = i.allCapsText ?? i.approvalCapText;
+  const approvalCapText = i.approvalCapText;
+  if (approvalCapText === null || noApproverCanClear(i)) { // (the null test only narrows the type: noApproverCanClear covers it)
+    const caps = i.allCapsText ?? approvalCapText;
     if (!caps) return same('');
     const refused = `If an action breaks a cap (${caps}), it is refused. Nobody can approve it.`;
     return same(i.mode === 'review' ? `${REVIEW_FIRST} ${refused}` : refused);
@@ -104,8 +109,8 @@ export function overCapText(i: OverCapInput): OverCapText {
   const form = i.approvalCapForm ?? 'amount';
   // Mixed caps: the caps nobody can approve past are named too (a sentence after, never folded into the approval cap).
   const hard = i.hardCapsText ? ` ${hardCapSentence(i.hardCapsText, i.hardCapCount ?? 1)}` : '';
-  if (i.mode === 'automatic') return same(aboveCapAutomatic(i.approvalCapText, i.otherApprovers, i.approvals, form) + hard); // owner 2026-12-31: exactly (b), nothing after it when it is the only cap
-  return same(aboveCapReview(i.approvalCapText, i.otherApprovers, i.approvals, form) + hard);
+  if (i.mode === 'automatic') return same(aboveCapAutomatic(approvalCapText, i.otherApprovers, i.approvals, form) + hard); // owner 2026-12-31: exactly (b), nothing after it when it is the only cap
+  return same(aboveCapReview(approvalCapText, i.otherApprovers, i.approvals, form) + hard);
 }
 
 /**

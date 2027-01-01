@@ -516,7 +516,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
       {content.mismatch && (
         <div className="av3-note" style={{ order: 5 }} role="alert" data-testid="proposal-content-mismatch">
           <strong>The content does not match.</strong>
-          <p>What the server shows for this request is not what was sealed for you. Nothing can be approved here. Tell support.</p>
+          <p>{hostText('What the server shows for this request is not what was sealed for you. Nothing can be approved here. Tell support.')}</p>
         </div>
       )}
       {content.sealed && content.loading && (

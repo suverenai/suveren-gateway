@@ -45,6 +45,7 @@ import { verifyTicket, TicketBindingMismatchError, mandateForTicket } from './ti
 import { wireExecutionContext as hapWireExecutionContext, checkExecutionValues, missingSumFields } from '@hap/core';
 import { notifyControlPlane } from './cp-notify';
 import { resolveWhoLabel } from './who-label';
+import { getIdentityDirectory } from './report/identity';
 import { encodeOutgoingArgs } from './arg-encoding';
 import { checkAddressArgs, addressRefusalText } from './address-safety';
 import { completeMappingArgs, injectComputedArgs, mappingRefusalText, MappingRefusal } from './time-mapping';
@@ -128,13 +129,51 @@ async function unreadableForNote(unreadableFor: string[], state: SharedState): P
 export const TICKET_COUNTED_NOT_RUN = 'The ticket was issued and stays counted against the mandate\'s limits. Trying again is a new action and counts again.';
 
 /**
- * Device keys, step 8: readers that got no wrap. The AI is told what it means and the codes. The person's card names who
- * cannot read the proposal, not why: it gets the readers' DIDs, not the codes (ApprovalBody, `proposal-cannot-read`). The
- * codes include alarms, so the line claims no cause (text round 2027-01-01; corrected after the independent review).
+ * The reader codes that are ALARMS (control-plane lib/device-readers.ts `ALARM_CODES`; a test keeps the two equal): the Authority
+ * Server served something about the person's devices this gateway does not accept. The others are outages (the person or the
+ * server could not be reached) or no device yet.
  */
-export function unreadableReadersNote(readers: Array<{ did: string; code: string }> | undefined): string {
+export const READER_ALARM_CODES: ReadonlySet<string> = new Set(['chain_invalid', 'chain_fork', 'chain_rollback', 'head_mismatch', 'chain_missing', 'not_a_team_member']);
+const READER_NO_DEVICE_CODES: ReadonlySet<string> = new Set(['no_active_device', 'device_key_invalid', 'no_reading_key']);
+
+/**
+ * Device keys, step 8: readers that got no wrap. The AI is told, as facts, who is affected by a security warning and who only
+ * could not be reached or has no device yet (independent review 2027-01-01): the person's card names who cannot read the
+ * proposal but not why (it gets the readers' DIDs, not the codes). `names`: DID → display name where this gateway knows one
+ * from its own verified data; otherwise the person is counted, never named by a DID.
+ */
+export function unreadableReadersNote(readers: Array<{ did: string; code: string }> | undefined, names: ReadonlyMap<string, string> = new Map()): string {
   if (!readers || readers.length === 0) return '';
-  return `\nNote: ${readers.length === 1 ? '1 person who should see this proposal cannot' : `${readers.length} people who should see this proposal cannot`} read its content (codes: ${[...new Set(readers.map((r) => r.code))].join(', ')}). Tell the person. The approval page names who cannot read it. Do not explain the codes yourself.`;
+  const group = (pick: (code: string) => boolean): { who: string; codes: string } | null => {
+    const rs = readers.filter((r) => pick(r.code));
+    if (rs.length === 0) return null;
+    const dids = [...new Set(rs.map((r) => r.did))];
+    const named = dids.map((d) => names.get(d)).filter((n): n is string => !!n);
+    const unnamed = dids.length - named.length;
+    const parts = [...named, ...(unnamed > 0 ? [unnamed === 1 ? (named.length ? '1 other person' : '1 person') : `${unnamed} ${named.length ? 'other people' : 'people'}`] : [])];
+    const who = parts.length <= 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+    return { who, codes: [...new Set(rs.map((r) => r.code))].join(', ') };
+  };
+  const alarm = group((c) => READER_ALARM_CODES.has(c));
+  const noDevice = group((c) => READER_NO_DEVICE_CODES.has(c));
+  const outage = group((c) => !READER_ALARM_CODES.has(c) && !READER_NO_DEVICE_CODES.has(c));
+  const n = new Set(readers.map((r) => r.did)).size;
+  return `\nNote: ${n === 1 ? '1 person who should see this proposal cannot' : `${n} people who should see this proposal cannot`} read its content.` +
+    (alarm ? ` Security warning for ${alarm.who}: this gateway did not accept what the Authority Server sent about their devices, so the proposal was not shared with them (${alarm.codes}).` : '') +
+    (outage ? ` Could not be reached right now, no security problem: ${outage.who} (${outage.codes}).` : '') +
+    (noDevice ? ` Has no device yet that can open it: ${noDevice.who} (${noDevice.codes}).` : '') +
+    ' Tell the person who is affected and why. The approval page names who cannot read it, not why.';
+}
+
+/** The display names this gateway knows for these DIDs, from its own verified records (report/identity); none when unknown. */
+async function readerNames(state: SharedState, readers: Array<{ did: string }> | undefined): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!readers || readers.length === 0 || !state.receiptArchive) return out;
+  try {
+    const dir = await getIdentityDirectory(state.receiptArchive);
+    for (const r of readers) { const name = dir.names.get(r.did); if (name) out.set(r.did, name); }
+  } catch { /* no names: counted, not named */ }
+  return out;
 }
 
 /**
@@ -2305,7 +2344,7 @@ function createGatedToolHandlerInner(
                 text: `Awaiting commitment: ${tool.originalName} (${areaName(auth.profileId)}) waits for ${deciders}.${colleaguesToo}\n` +
                   `Proposal ID: ${proposal.id}. Check status with check-pending-commitments(proposal_id: "${proposal.id}").` +
                   (await unreadableForNote(unreadableFor ?? [], state)) +
-                  unreadableReadersNote(unreadableReaders) +
+                  unreadableReadersNote(unreadableReaders, await readerNames(state, unreadableReaders)) +
                   // Optional wait (2026-10-19): the AI can stay on the line instead of ending its turn.
                   `\nTell the person what you proposed and that it waits until the person approves it under **Approvals** on the Suveren Gateway page, or in the Suveren app on their phone if they added one; ` +
                   `then you may wait for the decision: check-pending-commitments(proposal_id: "${proposal.id}", wait_seconds: 50).`,
@@ -2832,7 +2871,7 @@ function createGatedToolHandlerInner(
                   text: `Action exceeds team cap. Approval required from ${reviewers.length} reviewer(s).\n` +
                     `Proposal ID: ${proposal.id}. Use check-pending-commitments to track status.` +
                     (await unreadableForNote(unreadableFor ?? [], state)) +
-                    unreadableReadersNote(unreadableReaders),
+                    unreadableReadersNote(unreadableReaders, await readerNames(state, unreadableReaders)),
                 }],
               };
             } catch (proposalErr) {

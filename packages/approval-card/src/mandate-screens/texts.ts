@@ -69,6 +69,10 @@ const S13_BASE = liveTexts({
   giveApproversAbove: (cap: string, n: number): string => `Above ${cap}, ${n} of these people must approve first:`, // 208
   /** The header for a cap that counts over time (`several` false) or several caps, labelled (text round 2027-01-01, Fable check). */
   giveApproversOver: (caps: string, n: number, several: boolean): string => `When an action goes over ${several ? 'a cap' : 'the cap'} (${caps}), ${n} of these people must approve it first:`,
+  /** A limit of the mandate above a team cap nobody can approve past: the server refuses the give; the button is off (2027-01-01). */
+  giveLimitAboveHardCap: (label: string, value: string, cap: string): string => `${label} is ${value}, above your team's cap of ${cap}. Nobody can approve more than that cap. Lower ${label} to ${cap} or less to give this mandate.`,
+  /** No caps, and the person giving is the only approver: nothing needs approval and there is nobody else to list (2027-01-01). */
+  giveApproversNoneOther: 'Your team set no caps, so no action needs anyone else\'s approval.', // (true under Review too: the giver still approves their own)
   giveApproversAll: (_n: number): string => "Your team set no caps, so no action needs these people's approval. They can read your intent:", // team without caps: approvers gate nothing (text round 2027-01-01)
   giveWithinCaps: (cap: string): string => `Up to ${cap} your AI acts alone.`, // 207
   giveApproverConfirmed: (admin: string): string => `confirmed by ${admin}`, // 330
@@ -103,7 +107,7 @@ const S13_BASE = liveTexts({
   givePhoneButton: 'Give this mandate on your phone', // maintainer 2026-11-22 (was "Give on your phone")
   givePhoneButtonFor: (duration: string): string => `Give for ${duration} on your phone`, // approved 2026-12-30 (pattern)
   givePhoneWaiting: 'Waiting for your phone… Open Suveren on your phone and give it there.',
-  givePhoneWaitingNote: 'Nothing is given until you touch on your phone. You can close this page; you can give it on your phone later.', // approved 2026-12-01
+  givePhoneWaitingNote: 'Nothing is given until you confirm it on your phone with your screen lock. You can close this page and give it on your phone later.', // approved 2026-12-01; 2027-01-01 "screen lock" (a "touch" is untrue on Face ID and PIN phones)
   givePhoneStop: 'Stop waiting',
   givePhoneGiven: 'Signed', // the gateway's result stamp
   givePhoneGivenOn: 'Given on your phone',
@@ -131,7 +135,7 @@ const S13_BASE = liveTexts({
   heldTouchMissingColleague: (owner: string): string => `None of ${owner}'s devices signed this mandate. Your AI cannot use it.`,
   heldOnlyOwner: (owner: string): string => `Only ${owner} can give it again.`, // (mockup v2 table: a colleague's mandate)
   heldGiveAgain: 'Give again', // (mockup v2; was "Give it again")
-  heldGiveAgainPhone: 'Give again with your touch', // (mockup v2, phone)
+  heldGiveAgainPhone: 'Give again with your screen lock', // (mockup v2, phone; 2027-01-01 "screen lock": true on Face ID, fingerprint and PIN phones)
   heldEnd: 'End', // the End button's word, as on the mandate list
   /** A mandate this gateway keeps but does not use (the server no longer knows it): the person removes the kept copy (C4). */
   heldRemove: 'Remove from this computer', // approved (owner 2026-12-30, text round addendum 2, C4)
