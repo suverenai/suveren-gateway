@@ -69,5 +69,5 @@ figure{margin:0}
 figcaption{font:13px/1.4 var(--font-sans);margin-bottom:6px;color:#333}
 .page{width:480px;min-height:420px;overflow:hidden;background:var(--bg-main);color:var(--text-primary);border:1px solid #888;border-radius:12px}
 .page .device-screen{padding-top:1.5rem}
-</style></head><body><h1>Gateway page: pairing screens (real components, DRAFT texts, day and dark)</h1>${frames}</body></html>`);
+</style></head><body><h1>Gateway page: pairing screens (real components, day and dark)</h1>${frames}</body></html>`);
 console.log(`wrote ${out}`);

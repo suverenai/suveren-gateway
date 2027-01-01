@@ -33,6 +33,7 @@ import { readHistory, verifyAsAdmin, verifyAsMember, WalkFailure, type WalkEnv, 
 import type { AsApi } from './as-api';
 import { HeadRefusedError, type AccountStore } from './account-store';
 import type { DeviceSession } from './session';
+import { setReader } from '@suveren/approval-card/lib/tell-admin';
 
 /** The reasons this module gives; card-checks.ts carries them on to the card. */
 export type TeamReason =
@@ -217,5 +218,7 @@ export async function verifyTeam(d: TeamDeps, teamId: string, owner: Watched): P
     // a pin that could not be written does not fail the check
   }
   if (w.rejected) throw new TeamFailure('team_list_changed');
+  // Who reads, for the ending of a message: from the list this phone just verified (the name is the one the admin signed in it).
+  setReader(d.ownDid === w.adminDid ? { kind: 'admin' } : { kind: 'member', adminName: w.members.find((m) => m.did === w.adminDid)?.name });
   return { firstCheck: pins === null, teamId, adminDid: w.adminDid, version: w.version, hash: w.hash, members: w.members };
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { DRAFT } from '../../lib/device-texts';
+import { DT } from '../../lib/device-texts';
 import { DeviceClient, deviceClient } from '../../lib/device-client';
 import { useAuth } from '../../contexts/AuthContext';
 import { useCheckModes } from '../../lib/use-check-modes';
@@ -15,9 +15,9 @@ export const FLOW_PAGE: Record<FlowKind, string> = {
 };
 
 const FLOW_TEXT: Record<FlowKind, string> = {
-  reset: DRAFT.flowWaitingReset,
-  rotate: DRAFT.flowWaitingRotate,
-  set: DRAFT.flowWaitingSet,
+  reset: DT.flowWaitingReset,
+  rotate: DT.flowWaitingRotate,
+  set: DT.flowWaitingSet,
 };
 
 /**
@@ -26,11 +26,11 @@ const FLOW_TEXT: Record<FlowKind, string> = {
  */
 export function FlowWaitingNotice({ kind, passwordCheck }: { kind: FlowKind | null; passwordCheck?: boolean }) {
   if (!kind) return null;
-  const text = kind === 'set' && passwordCheck ? DRAFT.flowWaitingSetPassword : FLOW_TEXT[kind];
+  const text = kind === 'set' && passwordCheck ? DT.flowWaitingSetPassword : FLOW_TEXT[kind];
   return (
     <div className="alert alert-info" role="status" data-testid="flow-waiting">
       <span>{text}</span>{' '}
-      <Link className="btn btn-primary btn-sm" to={FLOW_PAGE[kind]}>{DRAFT.flowWaitingContinue}</Link>
+      <Link className="btn btn-primary btn-sm" to={FLOW_PAGE[kind]}>{DT.flowWaitingContinue}</Link>
     </div>
   );
 }

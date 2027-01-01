@@ -955,7 +955,7 @@ export class MandateGrants {
    * state: 'none' (this person is in no team, or the list was never fetched), 'verified', 'warning' (a code; nothing of a colleague is honoured
    * when the code is a blocking one, see `blocking`).
    */
-  async teamTrustStatus(refresh = false): Promise<{ state: 'none' | 'verified' | 'warning'; code?: TeamTrustCode; blocking?: boolean; teamId?: string; adminDid?: string; version?: number; members?: Array<{ did: string; name: string }> }> {
+  async teamTrustStatus(refresh = false): Promise<{ state: 'none' | 'verified' | 'warning'; code?: TeamTrustCode; blocking?: boolean; teamId?: string; adminDid?: string; version?: number; members?: Array<{ did: string; name: string }>; self?: 'admin' | 'member'; adminName?: string }> {
     const { teamTrust: store } = this.d;
     if (refresh) { try { await refreshTeamTrust(this.teamEnv(await this.session())); } catch { /* shown as the state below */ } }
     else await this.honouredTeam();
@@ -965,7 +965,16 @@ export class MandateGrants {
     try { w = store.warning(); v = honouredTeam(store, this.now()); teamId = store.currentTeam(); } catch { /* locked */ }
     if (w) return { state: 'warning', code: w.code, blocking: v === null, ...(teamId ? { teamId } : {}) };
     if (!v || !teamId) return { state: 'none' };
-    return { state: 'verified', teamId, adminDid: v.adminDid, version: v.version, members: v.members.map(m => ({ did: m.did, name: m.name })) };
+    // `self` and `adminName` are what this gateway verified: the list's admin against this computer's own root DID, and the name the admin
+    // signed for themselves in that list. The page words its "tell your team admin" endings from these (never from the Authority Server's records).
+    let ownDid: string | undefined;
+    try { ownDid = this.d.store.read()?.rootDid; } catch { ownDid = undefined; }
+    const adminName = v.members.find(m => m.did === v.adminDid)?.name;
+    return {
+      state: 'verified', teamId, adminDid: v.adminDid, version: v.version, members: v.members.map(m => ({ did: m.did, name: m.name })),
+      ...(ownDid ? { self: ownDid === v.adminDid ? 'admin' as const : 'member' as const } : {}),
+      ...(adminName ? { adminName } : {}),
+    };
   }
 
   /**

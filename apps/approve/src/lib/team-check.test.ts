@@ -171,4 +171,5 @@ describe('the phone: who may be the admin of the team', () => {
     expect(await p.check()).toMatchObject({ version: 4, adminDid: w.A.did });
     expect((await p.accounts.teamPin(TEAM))).toMatchObject({ version: 4, anchor: { version: 2 } });
   });
+
 });

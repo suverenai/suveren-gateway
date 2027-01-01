@@ -64,7 +64,7 @@ export const RECOVERY_MESSAGES: Record<string, string> = {
   reset_unknown: 'No such request for a new identity.',
   cancel_refused: 'The Authority Server refused the cancel.',
   connect_callback_done: 'You can close this tab.',
-  connect_callback_unknown: 'Nothing to continue.',
+  connect_callback_unknown: 'This link no longer works. Close this tab and go back to the Suveren Gateway page. If you still need the link, start again there; you get a new email.',
 };
 
 const MESSAGES = { ...DEVICE_MESSAGES, ...RECOVERY_MESSAGES };

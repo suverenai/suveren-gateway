@@ -139,8 +139,11 @@ function currentTlsFingerprintHex(dataDir, asUrl) {
 function printFingerprintHowTo(asUrl) {
   let host = asUrl;
   try { host = new URL(asUrl).host; } catch { /* keep the raw string */ }
-  console.error(`Obtain the Authority Server's OWN fingerprint independently — e.g. ask the operator over`);
-  console.error(`the phone, or run this yourself on a network you already trust:`);
+  // A company's own server: its administrator can read the fingerprint out. suveren.ai: no one to ask, the person checks it.
+  const ownServer = host !== 'suveren.ai' && host !== 'www.suveren.ai';
+  console.error(ownServer
+    ? `Obtain the Authority Server's OWN fingerprint independently — e.g. ask your administrator over\nthe phone, or run this yourself on a network you already trust:`
+    : `Obtain the Authority Server's OWN fingerprint independently: run this yourself on a network\nyou already trust:`);
   console.error(``);
   console.error(`  openssl s_client -connect ${host} </dev/null 2>/dev/null \\`);
   console.error(`    | openssl x509 -pubkey -noout \\`);
@@ -581,8 +584,8 @@ async function stop() {
 function printAiConnection(body) {
   const held = body?.mcpPortHeld;
   if (!held || held.state !== 'other_program' || !Number.isInteger(held.port)) return;
-  // DRAFT (re-check R1 F3, low "status says running"): wording not yet the owner's.
-  console.log(`  AI connection: not running — another program uses port ${held.port}`);
+  // Re-check R1 F3 ("status says running"); text round 2027-01-01.
+  console.log(`  AI connection: not working. Another program uses port ${held.port}, so your AI cannot reach the gateway.`);
 }
 
 async function status() {

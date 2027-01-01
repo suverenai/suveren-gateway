@@ -50,7 +50,7 @@ export function mandateRight(i: MandateRightInput): MandateRight {
   const grantorsEmpty = i.grantors !== 'all' && (i.grantors?.length ?? 0) === 0;
   if (grantorsEmpty && i.olderEnabledVersion) {
     // A new version of a profile the team already uses (2026-11-24, after email 0.11 / customers 0.12): the team carries it over
-    // only when an admin copies the settings (DEC-105). Say that, not "not enabled" (DRAFT texts).
+    // only when an admin copies the settings (DEC-105). Say that, not "not enabled".
     return i.isAdmin
       ? {
         can: false, code: 'PROFILE_NOT_ENABLED_FOR_GROUP', adminCanEnable: true,
@@ -64,7 +64,7 @@ export function mandateRight(i: MandateRightInput): MandateRight {
       };
   }
   if (grantorsEmpty) {
-    // An admin is never told to ask an admin: they enable the area themselves (DRAFT texts).
+    // An admin is never told to ask an admin: they enable the area themselves.
     if (i.isAdmin) {
       return {
         can: false,

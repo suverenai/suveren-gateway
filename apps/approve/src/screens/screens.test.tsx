@@ -386,8 +386,8 @@ describe('the phone screens (both widths use the same markup and the same tokens
       expect(m.indexOf('data-testid="removing"')).toBeLessThan(m.indexOf('data-testid="remove-warning"'));
       expect(text(m.slice(m.indexOf('data-testid="removing"'), m.indexOf('data-testid="remove-warning"')))).toContain('Office Mac');
       expect(m.indexOf('data-testid="remove-cancel"')).toBeLessThan(m.indexOf('data-testid="remove-confirm"'));
-      expect(m).toMatch(/class="btn btn-outline-strong btn-lg"[^>]*data-testid="remove-confirm">Remove Office Mac with your touch</);
-      expect(text(rs({ step: 'confirm', target: me, after: [office], self: true, lastButOne: false }))).toContain('Remove this phone with your touch');
+      expect(m).toMatch(/class="btn btn-outline-strong btn-lg"[^>]*data-testid="remove-confirm">Remove Office Mac with your screen lock</);
+      expect(text(rs({ step: 'confirm', target: me, after: [office], self: true, lastButOne: false }))).toContain('Remove this phone with your screen lock');
       const last = text(rs({ step: 'confirm', target: office, after: [me], self: false, lastButOne: true }));
       expect(last).toContain('This leaves you one device that can confirm changes');
       expect(last).toContain('Remove it anyway');
@@ -421,7 +421,7 @@ describe('the phone screens (both widths use the same markup and the same tokens
       const m = rs({ step: 'refused', target: me, self: true, error: errorText('last_granting_self') });
       expect(m).toContain('data-testid="remove-refused"');
       expect(text(m)).toContain(errorText('last_granting_self'));
-      expect(text(m)).not.toMatch(/with your touch/);
+      expect(text(m)).not.toMatch(/with your screen lock/);
       expect(text(m)).toContain(P.devAddComputer);
     });
 
@@ -430,7 +430,7 @@ describe('the phone screens (both widths use the same markup and the same tokens
       expect(m).toContain('data-testid="touch-wait"');
       expect(m).toContain('av3-spin');
       expect(text(m)).toContain(P.touchWait);
-      expect(text(m)).not.toMatch(/with your touch/);
+      expect(text(m)).not.toMatch(/with your screen lock/);
       expect(m).toContain('data-testid="touch-cancel"');
       expect(m.match(/<button/g)).toHaveLength(1);
     });

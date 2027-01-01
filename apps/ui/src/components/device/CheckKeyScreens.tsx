@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { DRAFT, PW, T } from '../../lib/device-texts';
+import { DT, PW, T } from '../../lib/device-texts';
 import { deviceClient, type DeviceClient } from '../../lib/device-client';
 import { CheckKeyDriver, type CheckKeyState } from '../../lib/check-key-driver';
 import { CodeInput, DeviceScreen, Notice, useDriver } from './DeviceScreen';
@@ -39,16 +39,16 @@ export function CheckKeyScreen(p: CheckKeyScreenProps) {
             <p data-testid="addcheck-password-choice-line">{PW.noTouchChoice}</p>
             <button className="btn btn-primary btn-full btn-lg" data-testid="addcheck-password-choice" onClick={p.onChoosePassword}>{PW.noTouchChoiceButton}</button>
             {st.pending && <button className="btn btn-ghost btn-full" data-testid="addcheck-pending-cancel" onClick={p.onCancel}>{T.connectCancel}</button>}
-            <button className="btn btn-ghost btn-full" onClick={p.onBack}>{DRAFT.recoverBack}</button>
+            <button className="btn btn-ghost btn-full" onClick={p.onBack}>{DT.recoverBack}</button>
           </DeviceScreen>
         );
       }
       return (
-        <DeviceScreen title={byPw ? PW.addCheckTitle : DRAFT.addCheckTitle}>
-          <p>{byPw ? PW.addCheckWhy : DRAFT.addCheckWhy}</p>
+        <DeviceScreen title={byPw ? PW.addCheckTitle : DT.addCheckTitle}>
+          <p>{byPw ? PW.addCheckWhy : DT.addCheckWhy}</p>
           {st.error && <Notice kind="error">{st.error}</Notice>}
           <div className="form-group">
-            <label className="form-label" htmlFor="addcheck-code">{DRAFT.recoverCodeLabel}</label>
+            <label className="form-label" htmlFor="addcheck-code">{DT.recoverCodeLabel}</label>
             <CodeInput id="addcheck-code" value={code} onChange={setCode} disabled={st.busy} />
             <div className="form-hint">{T.codeNever}</div>
           </div>
@@ -56,24 +56,24 @@ export function CheckKeyScreen(p: CheckKeyScreenProps) {
             <label className="form-label" htmlFor="addcheck-password">{T.passwordLabel}</label>
             <input id="addcheck-password" className="form-input" type="password" autoComplete="current-password"
               value={pw.value} onChange={e => pw.set(e.target.value)} disabled={st.busy} />
-            <div className="form-hint">{byPw ? PW.addCheckPasswordHint : DRAFT.addCheckPasswordHint}</div>
+            <div className="form-hint">{byPw ? PW.addCheckPasswordHint : DT.addCheckPasswordHint}</div>
           </div>
           <button className="btn btn-primary btn-full btn-lg" data-testid="addcheck-submit"
-            onClick={() => p.onSubmit(code, pw.take())} disabled={st.busy || !code.trim() || !pw.value}>{byPw ? PW.addCheckButton : DRAFT.addCheckButton}</button>
-          <button className="btn btn-ghost btn-full" onClick={p.onBack}>{DRAFT.recoverBack}</button>
+            onClick={() => p.onSubmit(code, pw.take())} disabled={st.busy || !code.trim() || !pw.value}>{byPw ? PW.addCheckButton : DT.addCheckButton}</button>
+          <button className="btn btn-ghost btn-full" onClick={p.onBack}>{DT.recoverBack}</button>
           {st.pending && <button className="btn btn-ghost btn-full" data-testid="addcheck-pending-cancel" onClick={p.onCancel}>{T.connectCancel}</button>}
         </DeviceScreen>
       );
     case 'waiting-start':
-      return <DeviceScreen title={PW.addCheckTitle}><Notice kind="info">{DRAFT.loading}</Notice></DeviceScreen>;
+      return <DeviceScreen title={PW.addCheckTitle}><Notice kind="info">{DT.loading}</Notice></DeviceScreen>;
     case 'touch-key':
-      return <DeviceScreen title={DRAFT.addCheckTitle}><Notice kind="info">{DRAFT.touchCheckKeyWaiting}</Notice></DeviceScreen>;
+      return <DeviceScreen title={DT.addCheckTitle}><Notice kind="info">{DT.touchCheckKeyWaiting}</Notice></DeviceScreen>;
     case 'waiting':
       return (
-        <DeviceScreen title={DRAFT.addCheckTitle}>
-          {!st.stale && <Notice kind="info">{DRAFT.recoverWaiting}</Notice>}
-          {!st.stale && <p>{DRAFT.recoverMail}</p>}
-          {!st.stale && st.confirmCode && <p>{DRAFT.recoverCompare} <strong data-testid="addcheck-confirm-code">{st.confirmCode}</strong></p>}
+        <DeviceScreen title={DT.addCheckTitle}>
+          {!st.stale && <Notice kind="info">{DT.recoverWaiting}</Notice>}
+          {!st.stale && <p>{DT.recoverMail}</p>}
+          {!st.stale && st.confirmCode && <p>{DT.recoverCompare} <strong data-testid="addcheck-confirm-code">{st.confirmCode}</strong></p>}
           {st.error && <Notice kind="error">{st.error}</Notice>}
           <button className="btn btn-ghost btn-full" onClick={p.onCancel}>{T.connectCancel}</button>
         </DeviceScreen>
@@ -83,25 +83,25 @@ export function CheckKeyScreen(p: CheckKeyScreenProps) {
       return <ShellSkeleton page="settings" />;
     case 'unlock-password':
       return (
-        <DeviceScreen title={DRAFT.addCheckTitle}>
+        <DeviceScreen title={DT.addCheckTitle}>
           {st.error && <Notice kind="error">{st.error}</Notice>}
           <div className="form-group" style={{ marginBottom: '1.5rem' }}>
             <label className="form-label" htmlFor="addcheck-unlock-password">{T.passwordLabel}</label>
             <input id="addcheck-unlock-password" className="form-input" type="password" autoComplete="current-password"
               value={pw.value} onChange={e => pw.set(e.target.value)} />
-            <div className="form-hint">{DRAFT.addCheckPasswordHint}</div>
+            <div className="form-hint">{DT.addCheckPasswordHint}</div>
           </div>
           <button className="btn btn-primary btn-full btn-lg" data-testid="addcheck-unlock-submit"
-            onClick={() => p.onUnlockSubmit?.(pw.take())} disabled={!pw.value}>{DRAFT.addCheckButton}</button>
-          <button className="btn btn-ghost btn-full" onClick={p.onBack}>{DRAFT.recoverBack}</button>
+            onClick={() => p.onUnlockSubmit?.(pw.take())} disabled={!pw.value}>{DT.addCheckButton}</button>
+          <button className="btn btn-ghost btn-full" onClick={p.onBack}>{DT.recoverBack}</button>
         </DeviceScreen>
       );
     case 'touch-unlock':
-      return <DeviceScreen title={DRAFT.addCheckTitle}><Notice kind="info">{DRAFT.touchSetupWaiting}</Notice></DeviceScreen>;
+      return <DeviceScreen title={DT.addCheckTitle}><Notice kind="info">{DT.touchSetupWaiting}</Notice></DeviceScreen>;
     case 'done':
       return (
-        <DeviceScreen title={DRAFT.addCheckTitle}>
-          <Notice kind="success">{byPw ? PW.addCheckDone : st.unlockOn ? DRAFT.addCheckDone : DRAFT.addCheckDoneNoUnlock}</Notice>
+        <DeviceScreen title={DT.addCheckTitle}>
+          <Notice kind="success">{byPw ? PW.addCheckDone : st.unlockOn ? DT.addCheckDone : DT.addCheckDoneNoUnlock}</Notice>
           <button className="btn btn-primary btn-full btn-lg" data-testid="addcheck-done" onClick={p.onDone}>{T.connectedContinue}</button>
         </DeviceScreen>
       );

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { T, DRAFT, textForCode } from '../../lib/device-texts';
+import { T, DT, textForCode } from '../../lib/device-texts';
 import { turnOnTouchUnlock, touchNeedsNotice } from '../../lib/touch-unlock';
 import { MIN_PASSWORD_LENGTH, checkNewPassword } from '../../lib/password-form';
 import { deviceClient } from '../../lib/device-client';
@@ -81,7 +81,7 @@ export function SetPasswordPage() {
     // DEC-92: where this computer has Touch ID, turn unlock by Touch ID on now, with the password just set. Never
     // blocks: a cancelled touch leaves the password as the way in (Settings offers Touch ID later).
     if (!(r.status === 202 || r.data.rekeyPending)) {
-      setSuccess(DRAFT.touchSetupWaiting);
+      setSuccess(DT.touchSetupWaiting);
       setBusy(true);
       const touch = await turnOnTouchUnlock(deviceClient, password);
       setBusy(false);

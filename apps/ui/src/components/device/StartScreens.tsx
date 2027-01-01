@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { T, DRAFT, textForCode as textForCodeAny, startCodeHint, type TextContext } from '../../lib/device-texts';
+import { T, DT, textForCode as textForCodeAny, startCodeHint, type TextContext } from '../../lib/device-texts';
 import { deviceClient, type ConnectAccount } from '../../lib/device-client';
 import { checkNewPassword } from '../../lib/password-form';
 import { turnOnTouchUnlock, touchNeedsNotice } from '../../lib/touch-unlock';
@@ -127,7 +127,7 @@ export function StartPage() {
     openPageSession(r.data.sessionToken);
     await refreshAccess();
     // DEC-92: Touch ID on where this computer has it, in the same step. Never blocks.
-    setSt({ ...st, busy: true, success: DRAFT.touchSetupWaiting });
+    setSt({ ...st, busy: true, success: DT.touchSetupWaiting });
     const touch = await turnOnTouchUnlock(deviceClient, password);
     // Did not turn on where this computer has it: say so and offer another try; the password is kept only on that screen.
     if (touchNeedsNotice(touch)) { setSt({ step: 'touch', password, reason: { code: touch.code, retryAfterSeconds: touch.retryAfterSeconds } }); return; }
@@ -154,8 +154,8 @@ export function StartPage() {
   const hint = gatewayPlatform !== undefined ? startCodeHint(gatewayPlatform) : '';
   const hintShown = hint !== '' && !st.error?.endsWith(hint);
   return (
-    <DeviceScreen title={DRAFT.startTitle}>
-      <p>{DRAFT.startWhy}</p>
+    <DeviceScreen title={DT.startTitle}>
+      <p>{DT.startWhy}</p>
       <p>{T.connectHow}</p>
       <TestServerNote asUrl={spUrl} />
       {((carriedClaim() === '' && !openerCarried) || !!st.error) && (

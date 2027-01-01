@@ -88,7 +88,7 @@ async function main() {
     }
     // Review low: `status` must not read as all fine in the wait state.
     const st = spawnSync(process.execPath, [CLI, 'status'], { env: { ...process.env, SUVEREN_DATA_DIR: dir, SUVEREN_CP_PORT: String(CP), SUVEREN_MCP_PORT: String(MCP) }, encoding: 'utf8', windowsHide: true });
-    if (!st.stdout.includes(`AI connection: not running — another program uses port ${MCP}`)) fail(`\`status\` does not say the AI connection is not running:\n${st.stdout}${st.stderr}`);
+    if (!st.stdout.includes(`AI connection: not working. Another program uses port ${MCP}, so your AI cannot reach the gateway.`)) fail(`\`status\` does not say the AI connection is not running:\n${st.stdout}${st.stderr}`);
     else console.log('port-held smoke: `status` says the AI connection is not running, and why');
     const restarts = (out.match(/\] Start-up checks done/g) ?? []).length;
     console.log(`port-held smoke: MCP server start attempts so far: ${restarts}`);

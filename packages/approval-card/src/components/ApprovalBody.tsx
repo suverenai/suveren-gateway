@@ -61,6 +61,7 @@ import { CHANGE_MANDATE_TOOL, type ChangeArgs } from '../lib/mandate-change-view
 import { MandateChangeBody } from './MandateChangeCard';
 import { applyChangeForEdit } from '../lib/mandate-change-edit';
 import { hostText } from '../lib/as-host';
+import { TELL_ADMIN } from '../lib/tell-admin';
 
 // NEVER truncate: approvers commit to exactly what they can read here, so
 // the full content must be visible at once (an email body cut at 200 chars
@@ -123,6 +124,11 @@ interface Props {
  *  pre-filling the mandate screen from ITS particular argument shape (profile/
  *  limits/scope/intent/mode/duration_hours) is acceptable even though every
  *  other part of this module stays generic (brief decision 6). */
+
+/** The card's line for the readers who got no key (text round 2027-01-01, neutral Fable check). Exported for its test. */
+export function cannotReadLine(names: string[]): string {
+  return `${names.join(', ')} cannot read this request. It could not be shared with them when it was made.`;
+}
 
 export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDisplay, manifests, onContentState, onShownSnapshot, nameOf, mandateTitle, topExtras, onMandateArgs }: Props) {
   const [expanded, setExpanded] = useState(false);
@@ -508,7 +514,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
       {content.mismatch && (
         <div className="av3-note" style={{ order: 5 }} role="alert" data-testid="proposal-content-mismatch">
           <strong>The content does not match.</strong>
-          <p>What the server shows for this request is not what was sealed for you. Nothing can be approved here. Tell whoever runs your account.</p>
+          <p>{hostText('What the server shows for this request is not what was sealed for you. Nothing can be approved here.' + TELL_ADMIN)}</p>
         </div>
       )}
       {content.sealed && content.loading && (
@@ -615,10 +621,12 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
       {systemView && systemView.systemBoxes.length > 0 && (
         <div style={{ order: 7 }}><SystemBoxes view={systemView} /></div>
       )}
-      {/* G4 — some recipients could not be reached when this was submitted. */}
+      {/* G4 — some readers got no key when this was submitted. The card has their DIDs, not the gateway's codes (an alarm, an
+          outage, no device yet), so the line claims no cause; and nothing shares it with them later (a re-wrap is only ever for a
+          person's own devices, proposal-rewrap.ts), so it promises nothing (corrected after the independent review, 2027-01-01). */}
       {cannotRead.length > 0 && (
         <p className="av3-quiet" style={{ order: 7 }} data-testid="proposal-cannot-read">
-          Cannot read this proposal yet: {cannotRead.map(id => nameOf?.(id) ?? id).join(', ')} — shared automatically once they sign in on a device.
+          {cannotReadLine(cannotRead.map(id => nameOf?.(id) ?? id))}
         </p>
       )}
 

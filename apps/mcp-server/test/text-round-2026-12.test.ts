@@ -56,7 +56,7 @@ describe('item 29 (B, B): an approved action interrupted by a stop', () => {
   // 29.1's "too old" sentence is replaced by the owner's later decision E5 B (text round addendum 2, 2026-12-30): one sentence
   // for "too old" and for "no kept copy", true for both.
   it('29.1 / E5 B: stopped before running (too old, or no kept copy)', () => {
-    expect(stoppedBeforeRunningText('p1')).toBe('Proposal p1 was approved and its ticket was issued, but this gateway stopped before running it — nothing ran. A new attempt needs a new request and approval.');
+    expect(stoppedBeforeRunningText('p1')).toBe("Proposal p1 was approved and its ticket was issued, but this gateway stopped before running it — nothing ran. That ticket still counts against the mandate's limits. A new attempt needs a new request and approval, and counts again.");
   });
   it('29.2 waiting for its connector', () => {
     expect(read('tools/commitments.ts')).toContain('text: `Proposal ${proposal.id} was approved and will run as soon as its connector is running. Do not call the tool again.`,');

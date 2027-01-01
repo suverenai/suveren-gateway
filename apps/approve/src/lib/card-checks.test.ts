@@ -182,7 +182,7 @@ describe('the checks before a decision is offered (plan 8; step 12)', () => {
     let r: CardReason | 'ok';
     try { r = await reason(w); } finally { Object.defineProperty(globalThis, 'crypto', real); }
     expect(r).toBe('crypto_unavailable');
-    expect(blockedText('crypto_unavailable')).toMatch(/cannot check mandates here/);
+    expect(blockedText('crypto_unavailable')).toMatch(/cannot run the checks this app needs/);
     expect(await reason(w)).toBe('ok');
   });
 

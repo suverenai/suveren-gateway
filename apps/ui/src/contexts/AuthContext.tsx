@@ -1,5 +1,7 @@
 import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { setAsHost, asHost as currentAsHost } from '@suveren/approval-card/lib/as-host';
+import { setReader } from '@suveren/approval-card/lib/tell-admin';
+import { readerFromSession } from '../lib/reader-from-session';
 import { spClient, DifferentAccountError, deviceDecisionsFromHealth, SESSION_GONE_EVENT, sessionEvents, type SessionGoneDetail, type SPUser, type SPGroup, type GroupMember, type PendingJoinRequest } from '../lib/sp-client';
 import { deviceClient } from '../lib/device-client';
 import { accessFromProbe, LEGACY, sessionLockedText, RESTARTED_OR_ENDED, resetSetUpOffer, type Access, type AccessState } from '../lib/access';
@@ -153,6 +155,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Network error — leave existing state as-is
     }
   }, []);
+
+  // Who reads, for the ending of a message ("Tell {name}, your team admin."): from the signed-in state and, for the name, only what this
+  // gateway verified (lib/reader-from-session.ts). Until the gateway has answered, a team member's ending has no name.
+  useEffect(() => {
+    const team = mode === 'team';
+    const role = activeMembership?.role ?? null;
+    setReader(readerFromSession({ signedIn: user !== null, team, role, trust: null }));
+    if (user === null || !team) return;
+    let live = true;
+    spClient.getVerifiedTeam().then(trust => {
+      if (live) setReader(readerFromSession({ signedIn: true, team, role, trust }));
+    });
+    return () => { live = false; };
+  }, [user, mode, activeMembership]);
 
   // Refresh on tab refocus — catches joins/leaves done in another tab or SP UI
   useEffect(() => {

@@ -24,7 +24,7 @@ export function changesSign(c: TeamChangesView): boolean {
 /**
  * Changes to the team's member list after the join (DEC-73 step 5), on the Team page. Everything shown is what the gateway answered
  * (a reload asks again); the host owns only what is typed and whether a touch is open. The gateway builds and signs every list from the
- * list it verified itself: nothing here decides what is signed. Wording: the maintainer's (all texts are DRAFT in the texts module).
+ * list it verified itself: nothing here decides what is signed. Wording: the maintainer's.
  */
 export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.teamChanges, onChanged, clearResults = 0 }: {
   teamId: string; teamName: string; api?: TeamChangesApi; onChanged?: () => void;
