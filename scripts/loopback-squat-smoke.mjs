@@ -28,6 +28,7 @@ import { mkdtempSync, readFileSync, rmSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { descendants, removeDataDirOnceStopped } from './lib/gateway-processes.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = process.env.SMOKE_CLI ?? join(ROOT, 'bundle', 'dist', 'bin', 'suveren-gateway.js');
@@ -98,13 +99,15 @@ async function health(host, port) {
   try { const r = await fetch(`http://${host}:${port}/health`, { signal: AbortSignal.timeout(3000) }); return r.ok ? await r.json() : null; } catch { return null; }
 }
 
-/**
- * Remove a test data folder. On Windows a connector that `stop` just ended may still hold a file in its tree
- * (integrations/trees, since #383) for a moment after its exit, and rmdir then fails with EBUSY: retried for up to 5 s.
- * A process that survives longer still fails it (and the orphan check in bundle-smoke.yml names survivors).
- */
-function removeDir(dir) {
-  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+/** Remove a test data folder once the gateway that used it (`root`, and `tree` below it, taken before the stop) is gone. */
+async function removeDir(dir, root, tree) {
+  const left = await removeDataDirOnceStopped(dir, tree, root);
+  if (left.length) fail(`processes of the gateway still run after it stopped: ${left.join(' | ')}`);
+}
+
+/** The pid of a gateway started with `start --detach`, or null. */
+function detachedPid(dir) {
+  try { return Number(readFileSync(join(dir, 'gateway.pid'), 'utf8').trim()) || null; } catch { return null; }
 }
 
 function freshDir() {
@@ -134,7 +137,7 @@ async function main() {
       } else {
         console.log(`  ${what} port: start refused beside a program on [::1]:${port}: ${(r.stderr || r.stdout).trim().split('\n')[0]}`);
       }
-    } finally { await sq.stop(); removeDir(dir); }
+    } finally { await sq.stop(); rmSync(dir, { recursive: true, force: true }); } // the refused start left no gateway; a start that wrongly worked was stopped above
   }
 
   // 3: the login-service path has no CLI check: each server itself must refuse (page port: control plane; MCP port: MCP server).
@@ -177,9 +180,10 @@ async function main() {
         console.log(`  login-service path, [::1]:${port} taken: server.js exited ${exited.code} and said why`);
       }
     } finally {
+      const tree = descendants(proc.pid);
       if (!exited) proc.kill();
       await sq.stop();
-      removeDir(dir);
+      await removeDir(dir, proc.pid, tree);
     }
   }
 
@@ -198,9 +202,12 @@ async function main() {
       else if (await canListen(MCP)) fail(`another program could still listen on [::1]:${MCP} next to the running gateway`);
       if (!failed) console.log(`  running gateway holds [::1]:${CP} and [::1]:${MCP}`);
     } finally {
+      const pid = detachedPid(dir);
+      const tree = pid ? descendants(pid) : [];
       cli(dir, 'stop');
       try { if (failed) console.error(readFileSync(join(dir, 'gateway.log'), 'utf8').slice(-2000)); } catch { /* no log */ }
-      removeDir(dir);
+      if (pid) await removeDir(dir, pid, tree);
+      else rmSync(dir, { recursive: true, force: true }); // it did not start
     }
   }
 }
