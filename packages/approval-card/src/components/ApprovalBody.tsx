@@ -61,6 +61,7 @@ import { CHANGE_MANDATE_TOOL, type ChangeArgs } from '../lib/mandate-change-view
 import { MandateChangeBody } from './MandateChangeCard';
 import { applyChangeForEdit } from '../lib/mandate-change-edit';
 import { hostText } from '../lib/as-host';
+import { TELL_ADMIN } from '../lib/tell-admin';
 
 // NEVER truncate: approvers commit to exactly what they can read here, so
 // the full content must be visible at once (an email body cut at 200 chars
@@ -513,7 +514,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
       {content.mismatch && (
         <div className="av3-note" style={{ order: 5 }} role="alert" data-testid="proposal-content-mismatch">
           <strong>The content does not match.</strong>
-          <p>{hostText('What the server shows for this request is not what was sealed for you. Nothing can be approved here. Tell support.')}</p>
+          <p>{hostText('What the server shows for this request is not what was sealed for you. Nothing can be approved here.' + TELL_ADMIN)}</p>
         </div>
       )}
       {content.sealed && content.loading && (

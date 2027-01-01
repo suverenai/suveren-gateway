@@ -132,6 +132,22 @@ const dry = (w: W, limits: Record<string, unknown>, extra: Record<string, unknow
 const facts = (w: W) => w.internal('/internal/mandate', { dryRun: true, request: { profile: 'sales', approvalFacts: true, team: 'g_team' } });
 const approvalOf = (r: { body: unknown }) => (r.body as { approval: any }).approval;
 
+describe('GET /api/mandate/team-trust names who the admin is from the verified list, for the page\'s "tell your team admin" endings', () => {
+  it('the admin themselves: self is admin; a member: self is member and the admin\'s signed name; never the Authority Server\'s word', async () => {
+    const w = await world();
+    const mine = () => call(w.gw.port, 'GET', '/api/mandate/team-trust', { headers: w.h });
+    listTeam(w, [], 1);
+    expect((await mine()).body).toMatchObject({ state: 'verified', self: 'admin', adminName: 'The admin' });
+    const boss = await person();
+    new TeamTrustStore(w.gw.vault).accept('g_team', {
+      adminDid: boss.did, version: 2, hash: `sha256:${'2'.repeat(64)}`,
+      members: [{ did: boss.did, name: 'Berta Huber' }, { did: w.rootDid, name: 'Anna' }],
+      verifiedAt: w.gw.clock.t,
+    });
+    expect((await mine()).body).toMatchObject({ state: 'verified', self: 'member', adminName: 'Berta Huber' });
+  });
+});
+
 describe('the facts: who approves above what, and can they now', () => {
   it('names the limit, the count and each colleague with what is missing; the person is never one of them', async () => {
     const w = await world();

@@ -1115,6 +1115,19 @@ class SPClient {
     return { ok: false, code: typeof data?.code === 'string' ? data.code : 'other' } as JoinResult<{ left: true; listVersion: number }>;
   }
 
+  /**
+   * What this gateway verified about the team (its signed member list): who the admin is and whether this computer's account is the admin.
+   * `null` when the gateway cannot say (device keys off, locked, offline). Read-only.
+   */
+  async getVerifiedTeam(): Promise<{ state?: string; self?: string; adminName?: string } | null> {
+    try {
+      const res = await this.fetch('/api/mandate/team-trust');
+      if (!res.ok) return null;
+      const b = await res.json() as Record<string, unknown>;
+      return { ...(typeof b.state === 'string' ? { state: b.state } : {}), ...(typeof b.self === 'string' ? { self: b.self } : {}), ...(typeof b.adminName === 'string' ? { adminName: b.adminName } : {}) };
+    } catch { return null; }
+  }
+
   /** Mandates this gateway holds back, with its own verdict code (step 13, screen 3). `null` when it cannot say (no chain, offline). Read-only. */
   async getHeldBack(): Promise<Array<{ authorizationId: string; mandateId: string; code: string; profileName: string; ownerIsYou: boolean; ownerName: string | null; adminName: string | null; workspace?: 'personal' | 'team'; title?: string | null; removable?: boolean }> | null> {
     try {

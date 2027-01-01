@@ -6,9 +6,10 @@
  * and every text is read through `liveTexts` / `hostText`, so the sentence always names the server actually in use. There
  * is no default server: while no address is known (a gateway with none set) the texts say "your Authority Server".
  *
- * On a company's own server "support" is also the wrong place to send the person: Suveren's support does not run that
- * server. There "tell support" / "Contact support" reads "contact your administrator" / "Contact your administrator", in the
- * same rewrite, so no text needs a branch of its own.
+ * Suveren gives no support, so no text sends the person to it. A text that may need someone else ends with `TELL_ADMIN`
+ * (tell-admin.ts); `hostText` turns it into the ending for the reader: on a company's own server "Contact your administrator.",
+ * otherwise by who reads (alone: nothing; team member: "Tell {name}, your team admin."; not known yet: "In a company, tell
+ * your administrator."). No text needs a branch of its own.
  *
  * The hosted server is "suveren.ai" however it is written (`www.suveren.ai` too): its texts are never rewritten when it is
  * the server in use. A rewrite
@@ -17,6 +18,8 @@
  *
  * Pure: no React, no network.
  */
+
+import { resolveTellAdmin } from './tell-admin';
 
 /** The name the texts are written with: the hosted server. Shown as it is only when that server is the one in use. */
 export const HOSTED_AS_HOST = 'suveren.ai';
@@ -86,10 +89,6 @@ function neutralFor(before: string): string {
   return SENTENCE_START_BEFORE.test(before) ? `Your ${NEUTRAL_AS_NAME}` : `your ${NEUTRAL_AS_NAME}`;
 }
 
-/** "tell support" / "Contact support": where the hosted server sends the person when something repeats. */
-const SUPPORT = /\b(tell|contact) support\b/gi;
-const ADMINISTRATOR = 'ontact your administrator';
-
 /**
  * Phrases that assume Suveren runs the server, and how they read on a company's own server (before the host is named). The
  * same list on the server side: bundle/lib/as-host-words.mjs.
@@ -102,25 +101,27 @@ const OWN_SERVER_WORDS: ReadonlyArray<readonly [string, string]> = [
 ];
 
 /**
- * One sentence, naming the server in use. On a company's own server it also sends the person to their administrator,
- * not to support. While no server is known: only the neutral words in place of the name.
+ * One sentence, naming the server in use, with its ending resolved (`TELL_ADMIN`): always, whether or not a server is known.
+ * While no server is known: the neutral words in place of the name.
  */
 export function hostText(text: string): string {
+  return resolveTellAdmin(nameServer(text), host !== undefined && host !== null && host !== HOSTED_AS_HOST);
+}
+
+function nameServer(text: string): string {
   if (host === undefined || host === HOSTED_AS_HOST) return text;
   if (host === null) return text.replace(HOSTED_NAME, (_m: string, offset: number, whole: string) => neutralFor(whole.slice(0, offset)));
   const h = host;
   let out = text;
   for (const [hosted, own] of OWN_SERVER_WORDS) out = out.split(hosted).join(own);
-  return out
-    .replace(HOSTED_NAME, () => h)
-    .replace(SUPPORT, (_m, verb: string) => (verb[0] === verb[0].toUpperCase() ? 'C' : 'c') + ADMINISTRATOR);
+  return out.replace(HOSTED_NAME, () => h);
 }
 
-/** An argument passed into a text keeps its own "suveren.ai" and "support" (an email, a name): hidden while the text is rewritten. */
+/** An argument passed into a text keeps its own "suveren.ai" (an email, a name) and is never read as the ending's marker: hidden while the text is rewritten. */
 const HIDDEN_HOST = 'suveren\u0000ai';
-const HIDDEN_SUPPORT = 'supp\u0000ort';
-const hide = (a: unknown): unknown => (typeof a === 'string' ? a.split(HOSTED_AS_HOST).join(HIDDEN_HOST).split('support').join(HIDDEN_SUPPORT) : a);
-const unhide = (s: string): string => s.split(HIDDEN_HOST).join(HOSTED_AS_HOST).split(HIDDEN_SUPPORT).join('support');
+const HIDDEN_MARKER = '{{tell\u0000admin}}';
+const hide = (a: unknown): unknown => (typeof a === 'string' ? a.split(HOSTED_AS_HOST).join(HIDDEN_HOST).split('{{tell-admin}}').join(HIDDEN_MARKER) : a);
+const unhide = (s: string): string => s.split(HIDDEN_HOST).join(HOSTED_AS_HOST).split(HIDDEN_MARKER).join('{{tell-admin}}');
 
 /**
  * A texts object whose strings (and the strings its functions return) name the server in use at the moment they are read,

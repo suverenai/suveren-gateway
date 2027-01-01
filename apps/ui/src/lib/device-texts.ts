@@ -11,6 +11,7 @@
  */
 
 import { liveTexts } from '@suveren/approval-card/lib/as-host';
+import { TELL_ADMIN } from '@suveren/approval-card/lib/tell-admin';
 import { onWindows } from '@suveren/approval-card/lib/platform-words';
 import { APPROVE_GATE_TEXTS } from '@suveren/approval-card/lib/approve-gate';
 import { touchNotStarted } from '@suveren/approval-card/lib/touch-start';
@@ -71,7 +72,7 @@ const T_BASE = liveTexts({
   connectRefused: 'The connection was refused. Nothing changed. Try again.', // 66
   connectNotAccepted: 'suveren.ai did not accept this set-up. Nothing changed. Try again.', // 67
   connectCodeBad: 'The code does not work. Connect again to get a new one.', // 68
-  connectWrongList: 'suveren.ai answered with a list of devices that is not this computer\'s. Nothing was saved. Try again; if it repeats, tell support.', // 69
+  connectWrongList: 'suveren.ai answered with a list of devices that is not this computer\'s. Nothing was saved. Try again later.' + TELL_ADMIN, // 69
   connectedContinue: 'Continue', // (button of the Connected screen, as item 31 / 48)
 
   // Screen 3: master code
@@ -124,7 +125,7 @@ const T_BASE = liveTexts({
   confirmUsePassword: 'Use your unlock password instead',
   confirmPhoneDenied: 'You said no on your phone. Nothing changed.', // new (mockup E3)
   confirmPhoneUnreachable: 'Your phone could not be reached. Confirm with your unlock password instead.', // new (independent review L3)
-  confirmPhoneInvalid: 'The answer from your phone could not be checked. Nothing changed. Try again; if it repeats, tell support.',
+  confirmPhoneInvalid: 'The answer from your phone could not be checked. Nothing changed. Try again.' + TELL_ADMIN,
 
   // Screen 6: errors
   wrongPassword: 'Wrong password.', // 86
@@ -137,11 +138,11 @@ const T_BASE = liveTexts({
   asUnreachable: 'Cannot reach suveren.ai. Check your internet connection and try again.', // 92
   asWrongServer: 'The server that answered is not the suveren.ai this gateway was set up with. Nothing was sent. Do not go on, and tell whoever runs your gateway.', // 93
   asProblem: 'suveren.ai had a problem. Nothing changed. Try again later.', // 94
-  chainMismatch: 'Your list of devices of this account does not match what this computer remembers. The gateway is locked until this is checked. Contact support.', // 95 (+ confusion note 6)
+  chainMismatch: 'Your list of devices of this account does not match what this computer remembers. The gateway is locked until this is checked. Nothing was saved.' + TELL_ADMIN, // 95 (+ confusion note 6)
   deviceRemoved: 'This computer was removed from your account on another device. The gateway is locked.', // 96
   deviceCannotSignIn: 'This computer cannot sign in to your account. Use your master code to set it up again.', // 97
   deviceNotSetUp: 'This computer is not set up yet. Set it up first.', // 97 (split, confusion note 8)
-  signinRefused: 'suveren.ai did not let this computer in. Try again; if it repeats, tell support.', // 98 (B)
+  signinRefused: 'suveren.ai did not let this computer in. Try again later.' + TELL_ADMIN, // 98 (B)
   identityReset: (hours: number): string => `Someone asked to start your account again from scratch. Your mandates would have to be granted again. It takes effect in ${hours} ${hours === 1 ? 'hour' : 'hours'}. If this was not you, cancel it now.`, // 99
   identityResetDue: 'Someone asked to start your account again from scratch. Your mandates would have to be granted again. It takes effect any moment. If this was not you, cancel it now.', // 99 (no hours left)
   identityResetCancel: 'Cancel this request', // 100
@@ -329,9 +330,9 @@ const EXTRA_CODES_TABLE: Record<string, string> = liveTexts({
   recovery_pending: 'A recovery was started and not finished. Cancel it, then start again.',
   recovery_unknown: 'This recovery is no longer open. Start again.',
   recovery_not_done: 'suveren.ai does not have the new entry yet. Finish in the browser, then try again.',
-  recovery_refused: 'suveren.ai refused this. Nothing changed. Try again; if it repeats, tell support.',
-  device_key_in_chain: 'This computer was part of that account before. Nothing changed. Use another computer or tell support.',
-  entry_invalid: 'suveren.ai sent an entry that is not valid. Nothing was saved. Try again; if it repeats, tell support.',
+  recovery_refused: 'suveren.ai refused this. Nothing changed. Try again later.' + TELL_ADMIN,
+  device_key_in_chain: 'This computer was part of that account before. Nothing changed. Use another computer.' + TELL_ADMIN,
+  entry_invalid: 'suveren.ai sent an entry that is not valid. Nothing was saved. Try again later.' + TELL_ADMIN,
   chain_moved: 'Your list of devices changed meanwhile. Nothing was saved. Start again.',
   handoff_not_started: 'The browser step was not started. Start again.',
   handoff_refused: 'The browser step was refused. Nothing changed. Start again.',
@@ -348,7 +349,7 @@ const EXTRA_CODES_TABLE: Record<string, string> = liveTexts({
   check_unavailable: 'Touch ID is not available on this computer. Nothing changed.',
   not_signed_in: 'This computer is not signed in to your account. Unlock the gateway again.',
   reset_unknown: 'This request no longer exists. Nothing changed.',
-  cancel_refused: 'suveren.ai refused the cancel. Try again; if it repeats, tell support.',
+  cancel_refused: 'suveren.ai refused the cancel. Try again later.' + TELL_ADMIN,
   // Decisions on the gateway page (signed with this computer's device key)
   proposal_unknown: 'This request no longer exists. Nothing changed.',
   proposal_not_pending: 'This request is no longer waiting for a decision. Nothing changed.',

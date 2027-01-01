@@ -615,7 +615,7 @@ describe('text round addendum 2 (approved 2026-12-30): what the AI is told about
   it('E4 A: the record of what ran cannot be read; its path never reaches the AI', async () => {
     writeFileSync(join(dir, 'execution-journal.json'), '{ not json');
     const gw = restartedGateway(as, dir);
-    const E4 = `Proposal ${PROPOSAL.id} was not run: this gateway cannot read its own record of what ran, so it runs nothing until that is fixed. Tell the person to restart the gateway; if it stays, they should contact support.`;
+    const E4 = `Proposal ${PROPOSAL.id} was not run: this gateway cannot read its own record of what ran, so it runs nothing until that is fixed. Tell the person to restart the gateway. If this message comes back, tell them nothing was run.`;
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       // a committed proposal: the journal is read when its ticket is asked for

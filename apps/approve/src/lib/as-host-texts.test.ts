@@ -33,28 +33,49 @@ describe('the server named in the phone app texts', () => {
     expect(errorText('as_unreachable')).toContain('localhost:4100');
   });
 
-  it('on suveren.ai every text stays exactly as written: "support" too', async () => {
+  it('on suveren.ai a text ends by who reads: no one known yet, alone, the admin, a member with and without a name', async () => {
     vi.stubEnv('VITE_AS_URL', 'https://www.suveren.ai');
     await import('./config');
-    const { errorText, P, ERROR_CODES } = await import('../texts');
-    expect(errorText('signin_refused')).toBe('suveren.ai did not let this phone in. Try again; if it repeats, tell support.');
-    expect(errorText('account_suspended')).toBe('This account is suspended. Contact support.');
-    expect(errorText('push_endpoint_not_allowed')).toBe('suveren.ai did not accept this phone\'s notification service. Nothing changed. Tell support.');
-    expect(P.noticeRotated('Ann')).toBe('Ann replaced your master code. The old code no longer works. If this was not you, contact support.');
-    expect(ERROR_CODES.map(c => errorText(c)).join(' ')).not.toContain('administrator');
+    const { errorText, P, ERROR_CODES, BLOCKED_REASONS, blockedText } = await import('../texts');
+    const { setReader } = await import('@suveren/approval-card/lib/tell-admin');
+    expect(errorText('signin_refused')).toBe('suveren.ai did not let this phone in. Try again later. In a company, tell your administrator.');
+    expect(errorText('account_suspended')).toBe('This account is suspended. Nothing was changed. In a company, tell your administrator.');
+    expect(errorText('push_endpoint_not_allowed')).toBe('suveren.ai did not accept this phone\'s notification service. Nothing changed. Open the app now and then to see what waits. In a company, tell your administrator.');
+    expect(P.noticeRotated('Ann')).toBe('Ann replaced your master code. The old code no longer works. If this was not you, someone else has your master code. In a company, tell your administrator.');
+    setReader({ kind: 'personal' });
+    expect(errorText('signin_refused')).toBe('suveren.ai did not let this phone in. Try again later.');
+    expect(errorText('fork')).toBe('Your list of devices does not match what suveren.ai holds. Nothing was decided.');
+    expect(blockedText('content_mismatch')).toBe('What this phone reads in this request is not what suveren.ai says your AI asked. Do not approve it.');
+    setReader({ kind: 'admin' });
+    expect(errorText('as_unverified')).toBe('The server that answered is not the suveren.ai this app expects. Nothing was sent. Do not go on.');
+    setReader({ kind: 'member' });
+    expect(errorText('chain_fork')).toBe('Your list of devices does not match what this phone remembers. Nothing was saved. Tell your team admin.');
+    setReader({ kind: 'member', adminName: 'Berta Huber' });
+    expect(blockedText('context_mismatch')).toBe('The details suveren.ai holds for this request do not match what your AI asked. Do not approve it. Tell Berta Huber, your team admin.');
+    expect(errorText('aud_mismatch')).toBe('The server that answered is not the suveren.ai this app expects. Nothing was sent. Do not go on. Tell Berta Huber, your team admin.');
+    for (const reader of [{ kind: 'unknown' }, { kind: 'personal' }, { kind: 'admin' }, { kind: 'member', adminName: 'Berta Huber' }] as const) {
+      setReader(reader);
+      const all = [...ERROR_CODES.map(c => errorText(c)), ...BLOCKED_REASONS.map(r => blockedText(r)), P.noticeRotated('Ann')];
+      expect(all.filter(t => /support|\{\{/i.test(t))).toEqual([]);
+    }
+    setReader({ kind: 'unknown' });
   });
 
-  it('on a company\'s own server no text sends the person to support: they contact their administrator', async () => {
+  it('on a company\'s own server every ending is "Contact your administrator." whoever reads', async () => {
     vi.stubEnv('VITE_AS_URL', 'https://as.example-company.com');
     await import('./config');
-    const { errorText, P, ERROR_CODES, BLOCKED_REASONS, blockedText } = await import('../texts');
-    const all = [...ERROR_CODES.map(c => errorText(c)), ...BLOCKED_REASONS.map(r => blockedText(r)), P.noticeRotated('Ann')];
-    expect(all.filter(t => /\b(tell|contact) support\b/i.test(t))).toEqual([]);
-    expect(errorText('signin_refused')).toBe('as.example-company.com did not let this phone in. Try again; if it repeats, contact your administrator.');
-    expect(errorText('account_suspended')).toBe('This account is suspended. Contact your administrator.');
-    expect(errorText('push_endpoint_not_allowed')).toBe('as.example-company.com did not accept this phone\'s notification service. Nothing changed. Contact your administrator.');
-    expect(errorText('fork')).toBe('Your list of devices does not match what as.example-company.com holds. Nothing was decided. Contact your administrator.');
-    expect(P.noticeRotated('Ann')).toBe('Ann replaced your master code. The old code no longer works. If this was not you, contact your administrator.');
+    const { errorText, P, BLOCKED_REASONS, blockedText } = await import('../texts');
+    const { setReader } = await import('@suveren/approval-card/lib/tell-admin');
+    for (const reader of [{ kind: 'unknown' }, { kind: 'personal' }, { kind: 'admin' }, { kind: 'member', adminName: 'Berta Huber' }] as const) {
+      setReader(reader);
+      expect(errorText('signin_refused')).toBe('as.example-company.com did not let this phone in. Try again later. Contact your administrator.');
+      expect(errorText('account_suspended')).toBe('This account is suspended. Nothing was changed. Contact your administrator.');
+      expect(errorText('fork')).toBe('Your list of devices does not match what as.example-company.com holds. Nothing was decided. Contact your administrator.');
+      expect(blockedText('content_mismatch')).toBe('What this phone reads in this request is not what as.example-company.com says your AI asked. Do not approve it. Contact your administrator.');
+      expect(P.noticeRotated('Ann')).toBe('Ann replaced your master code. The old code no longer works. If this was not you, someone else has your master code. Contact your administrator.');
+      expect(BLOCKED_REASONS.map(r => blockedText(r)).join(' ')).not.toMatch(/team admin/);
+    }
+    setReader({ kind: 'unknown' });
   });
 
   it('a code from another server: on suveren.ai as before; on an own server it names this app\'s server', async () => {

@@ -196,7 +196,7 @@ function aiErrorMessage(err: unknown): string {
  */
 export function journalUnreadableText(proposalId: string): string {
   return `Proposal ${proposalId} was not run: this gateway cannot read its own record of what ran, so it runs nothing until that is fixed. ` +
-    'Tell the person to restart the gateway; if it stays, they should contact support.';
+    'Tell the person to restart the gateway. If this message comes back, tell them nothing was run.';
 }
 
 async function executeCommittedOnce(
