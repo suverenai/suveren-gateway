@@ -34,7 +34,7 @@ import { errorText } from '../texts';
 
 export type RemoveState =
   | { step: 'idle' }
-  | { step: 'confirm'; target: DeviceRow; after: DeviceRow[]; self: boolean; /** After this, exactly one device that can confirm changes is left (read from this person's own verified chain). */ lastButOne: boolean; /** The active mandates given on that device, verified on this phone; absent while it is read or when it could not be. */ mandates?: number }
+  | { step: 'confirm'; target: DeviceRow; after: DeviceRow[]; self: boolean; /** After this, exactly one device that can confirm changes is left (read from this person's own verified chain). */ lastButOne: boolean; /** The active mandates given on that device, verified on this phone; absent while it is read or when it could not be. */ mandates?: number; /** That device signed the newest member list of a team this person runs: the list must be signed again afterwards. */ signedTeam?: boolean }
   | { step: 'refused'; target: DeviceRow; self: boolean; error: string }
   | { step: 'checking'; target: DeviceRow; self: boolean; error?: string }
   | { step: 'sending'; target: DeviceRow; self: boolean }
@@ -99,7 +99,34 @@ export class RemoveDriver extends Driver<RemoveState> {
     this.set(confirm);
     // How many mandates stop with it, from the mandates this phone verifies. Read beside the screen: a lost device can be removed at once.
     const own = await readOwnMandates({ keys: this.d.keys, api: this.d.api, accounts: this.d.accounts, session: this.d.session, now: this.d.now }, { only: 'active' }).catch(() => null);
-    if (own?.ok && this.state === confirm) this.set({ ...confirm, mandates: own.items.filter((m) => m.givenByKey === targetKeyId).length });
+    if (own?.ok) this.amend(targetKeyId, { mandates: own.items.filter((m) => m.givenByKey === targetKeyId).length });
+    if (await this.signedTeamList(targetKeyId, account.root_did).catch(() => false)) this.amend(targetKeyId, { signedTeam: true });
+  }
+
+  /** Something read beside the confirm screen arrived: added only while the same device's screen is open. */
+  private amend(targetKeyId: string, more: { mandates?: number; signedTeam?: boolean }): void {
+    const st = this.state;
+    if (st.step === 'confirm' && st.target.keyId === targetKeyId) this.set({ ...st, ...more });
+  }
+
+  /**
+   * Did this device sign the newest member list of a team this person runs? The Authority Server's word is enough here: it only decides
+   * whether a sentence shows, and nothing is honoured or refused because of it.
+   */
+  private async signedTeamList(keyId: string, ownDid: string): Promise<boolean> {
+    const bearer = this.d.session.bearer();
+    if (!bearer) return false;
+    const g = await this.d.api.groups(bearer);
+    const teams = g.ok && Array.isArray(g.data.groups) ? (g.data.groups as Array<Record<string, unknown>>).filter((x) => x && typeof x.id === 'string' && x.isPersonal !== true) : [];
+    for (const t of teams) {
+      const head = await this.d.api.teamTrust(t.id as string, { from: 2147483647, leavesLimit: 1 }, bearer);
+      const version = head.ok && head.data.admin_did === ownDid ? (head.data.head as { version?: unknown } | null)?.version : null;
+      if (typeof version !== 'number') continue;
+      const last = await this.d.api.teamTrust(t.id as string, { from: version, leavesLimit: 1 }, bearer);
+      const lists = last.ok && Array.isArray(last.data.lists) ? (last.data.lists as Array<{ list?: { key_id?: unknown } }>) : [];
+      if (lists.at(-1)?.list?.key_id === keyId) return true;
+    }
+    return false;
   }
 
   cancel(): void {

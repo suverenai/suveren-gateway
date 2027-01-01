@@ -45,7 +45,7 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
   const [wrong, setWrong] = useState<Record<string, string>>({});
   const [chosen, setChosen] = useState('');
   const [removeChosen, setRemoveChosen] = useState('');
-  const [result, setResult] = useState<{ text: string; ok: boolean; near?: 'remove' } | null>(null);
+  const [result, setResult] = useState<{ text: string; ok: boolean; near?: 'remove' | 'top' } | null>(null);
   const firstClear = useRef(clearResults);
   useEffect(() => { if (clearResults !== firstClear.current) setResult(null); }, [clearResults]);
   const live = useRef(true);
@@ -79,8 +79,8 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
   }, [busy, load]);
 
   /** One touch (or one step): shows the plain success text or the refusal's sentence, then asks the gateway again. */
-  // `near`: where the answer shows (a removal's under the "Remove a colleague" box).
-  const run = async (step: (password?: CheckSecret) => Promise<JoinResult<object>>, done: string, name?: string, signs = true, near?: 'remove') => {
+  // `near`: where the answer shows (a removal's under the "Remove a colleague" box, the repair's under the title).
+  const run = async (step: (password?: CheckSecret) => Promise<JoinResult<object>>, done: string, name?: string, signs = true, near?: 'remove' | 'top') => {
     const at = near ? { near } : {};
     const password = byPassword && signs ? (hello.hello ? WITH_HELLO : pw.take()) : undefined;   // a typed one is cleared whether it works or not
     if (byPassword && signs && !password) { setResult({ text: PW.required, ok: false, ...at }); return; }
@@ -112,7 +112,7 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
               await load();
             })();
           }}
-          onSign={() => { void run(p => api.repair(teamId, shownOf(repair), p), S13.changesResignDone); }} />
+          onSign={() => { void run(p => api.repair(teamId, shownOf(repair), p), S13.changesResignDone, undefined, true, 'top'); }} />
       </>
     );
   }

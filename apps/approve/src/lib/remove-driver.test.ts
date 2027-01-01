@@ -57,6 +57,21 @@ describe('this phone removes a device (stage D3, mockup C1–C5)', () => {
     expect((await rt.accounts.read())!.head.seq).toBe(3);
   });
 
+  it('says it when the device signed the newest member list of a team this person runs; not for another device, another admin, or when it cannot be read', async () => {
+    const { as, rt, home, office } = await world();
+    const team = { admin: as.rootDid, signer: home.keyId, ok: true };
+    const api = Object.create(rt.api) as typeof rt.api;
+    api.groups = (async () => ({ ok: true, data: { groups: [{ id: 'mine', isPersonal: true }, { id: 't1', isPersonal: false }] } })) as never;
+    api.teamTrust = (async (id: string, q: { from?: number }) => (id !== 't1' ? { ok: false, status: 404 } : { ok: team.ok, status: 200, data: { admin_did: team.admin, head: { version: 3 }, lists: q.from === 3 ? [{ list: { key_id: team.signer } }] : [] } })) as never;
+    const said = async (key: string) => { const d = new RemoveDriver({ keys: rt.keys, check: rt.check, api, accounts: rt.accounts, session: rt.session, now: rt.now }); await d.start(key); const st = d.get(); return st.step === 'confirm' ? st.signedTeam === true : st.step; };
+    expect(await said(home.keyId)).toBe(true);
+    expect(await said(office.keyId)).toBe(false);
+    team.admin = 'did:key:zSomebodyElse';
+    expect(await said(home.keyId)).toBe(false);
+    team.admin = as.rootDid; team.ok = false;
+    expect(await said(home.keyId), 'the removal itself is never held up').toBe(false);
+  });
+
   it('this phone itself (DEC-85): the same touch first, then an entry signed by the phone alone (hap-core refuses a check on a self-remove)', async () => {
     const { as, rt, me } = await world();
     const d = driverOf(rt);

@@ -74,8 +74,8 @@ export function TeamListCode({ code }: { code: string }) {
   return (
     <div className="tm-stack" data-testid="list-code">
       <h4 className="card-title">{S13.listCodeTitle}</h4>
-      <code className="mono" data-testid="list-code-digits" style={{ overflowWrap: 'anywhere' }}>{code}</code>
-      <small>{S13.listCodeWhy}</small>
+      <div><code className="mono" data-testid="list-code-digits" style={{ overflowWrap: 'anywhere' }}>{code}</code></div>
+      <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>{S13.listCodeWhy}</p>
     </div>
   );
 }

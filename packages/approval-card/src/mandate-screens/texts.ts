@@ -106,7 +106,7 @@ const S13_BASE = liveTexts({
   giveErrApproverNotInList: 'One of the approvers is not on the member list. Nothing changed. Ask your admin to add them (Team page) or to choose other approvers.', // approved (owner, 2026-12-23)
   /** The team has no member list at all (not "could not be checked"): the admin starts it. */
   giveErrTeamListMissing: 'No colleague can approve yet: your team has no member list. Nothing changed. Ask your admin to start it on the Team page.', // approved 2026-12-22
-  giveErrTeamListUnavailable: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // approved 2026-12-01
+  giveErrTeamListUnavailable: "Your team's member list could not be checked. Nothing changed. Open Team on this computer to see what to do.",
   giveErrNotDelivered: 'The mandate could not reach the gateway, so it was ended again. Give it again.', // 224
   giveAnyDevice: 'You can do this on any of your devices. The mandate then holds for all of them.', // 225
   // "Give on your phone" on a computer without Touch ID (DEC-90, mockup phone-d3-live.html v7, Gateway view).
@@ -382,7 +382,8 @@ const S13_BASE = liveTexts({
   repairErrCode: 'Check the list code first. Nothing was signed.',
   listCodeTitle: 'List code of your team',
   listCodeWhy: 'When an admin sets up a new computer, they ask a member for this code. Read it to them in person or by phone, never by email or chat.',
-  againIntro: (admin: string): string => `The device you confirmed ${admin} with is no longer in your account. Compare identity codes with them once more. Until then this computer accepts no colleague from your team.`,
+  againIntro: (admin: string): string => `The device you confirmed ${admin} with is no longer in your account. Until you confirm them again, this computer accepts no colleague from your team. Ask ${admin} for their identity code: they find it under Devices. Let them read it to you in person or by phone, never by email or chat. They do not need to do anything else.`,
+  againTitle: (admin: string): string => `Confirm ${admin} again`,
   againDone: 'Done. This computer accepts your team again.',
   // hand-over, both sides
   changesHandoverTitle: 'Hand the team over',

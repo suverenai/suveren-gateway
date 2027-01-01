@@ -84,11 +84,11 @@ export function JoinCompare({ role, facts, state, typed, onType, onCheck, onSign
   const canAdd = !admin || anchor === 'ok';
   return (
     <div className="card tm-stack" data-testid="join-compare">
-      <h3 className="card-title">{admin ? (facts.existing ? S13.joinExistingTitle(facts.memberName) : S13.joinAdminTitle(facts.memberName, facts.teamName)) : (facts.existing ? S13.listMemberTitle(facts.adminName) : S13.joinMemberTitle(facts.adminName))}</h3>
+      <h3 className="card-title">{admin ? (facts.existing ? S13.joinExistingTitle(facts.memberName) : S13.joinAdminTitle(facts.memberName, facts.teamName)) : (facts.again ? S13.againTitle(facts.adminName) : facts.existing ? S13.listMemberTitle(facts.adminName) : S13.joinMemberTitle(facts.adminName))}</h3>
       <p>{admin ? (facts.existing ? S13.joinExistingIntro(facts.memberName) : S13.joinAdminIntro(facts.memberName)) : (facts.again ? S13.againIntro(facts.adminName) : facts.existing ? S13.listMemberIntro(facts.teamName, facts.adminName) : S13.joinMemberIntro(facts.teamName, facts.adminName))}</p>
       {admin && <p style={{ color: 'var(--text-secondary)' }}>{S13.joinNameNotChecked(facts.memberName)}</p>}
-      <CodeBlock label={S13.joinYourCode} code={facts.yourCode} testid="join-code-own" />
-      <p data-testid="join-read">{S13.joinRead(other)}</p>
+      {!facts.again && <CodeBlock label={S13.joinYourCode} code={facts.yourCode} testid="join-code-own" />}
+      {!facts.again && <p data-testid="join-read">{S13.joinRead(other)}</p>}
       {!matched ? (
         <form onSubmit={e => { e.preventDefault(); if (!busy && typed.trim()) onCheck(); }}>
           <div className="form-group">

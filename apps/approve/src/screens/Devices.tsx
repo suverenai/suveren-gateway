@@ -122,6 +122,7 @@ export function RemoveScreen({ state: st, nowSeconds, onConfirm, onCancel, onCan
                 </>
               )}
               {st.step === 'confirm' && t.canGrant && st.mandates !== 0 && <p data-testid="remove-mandates"><strong>{P.removeMandates(st.mandates, st.self)}</strong></p>}
+              {st.step === 'confirm' && st.signedTeam && <p data-testid="remove-signed-team">{P.removeSignedTeam(t.label)}</p>}
               {st.step === 'confirm' && st.lastButOne && <p data-testid="remove-last-but-one">{P.removeLastButOne}</p>}
             </div>
           </div>
