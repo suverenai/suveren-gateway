@@ -106,7 +106,7 @@ const S13_BASE = liveTexts({
   giveErrApproverNotInList: 'One of the approvers is not on the member list. Nothing changed. Ask your admin to add them (Team page) or to choose other approvers.', // approved (owner, 2026-12-23)
   /** The team has no member list at all (not "could not be checked"): the admin starts it. */
   giveErrTeamListMissing: 'No colleague can approve yet: your team has no member list. Nothing changed. Ask your admin to start it on the Team page.', // approved 2026-12-22
-  giveErrTeamListUnavailable: "Your team's member list could not be checked. Nothing changed. Open Team on this computer to see what to do.",
+  giveErrTeamListUnavailable: "Your team's member list could not be checked. Nothing changed. Open Team on this computer: if it shows a step, do it. If not, try again in a moment.",
   giveErrNotDelivered: 'The mandate could not reach the gateway, so it was ended again. Give it again.', // 224
   giveAnyDevice: 'You can do this on any of your devices. The mandate then holds for all of them.', // 225
   // "Give on your phone" on a computer without Touch ID (DEC-90, mockup phone-d3-live.html v7, Gateway view).
@@ -277,7 +277,7 @@ const S13_BASE = liveTexts({
   /** the list moved while the admin looked (409 LIST_HEAD_MOVED). */
   joinErrMoved: "The team's list changed while you were adding. Nothing changed. Try again.",
   /** the gateway could not check the team's list. */
-  joinErrTrust: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // = giveErrTeamListUnavailable (approved 2026-12-01)
+  joinErrTrust: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // approved 2026-12-01
   /** the person asking has no device keys (the request carries no identity). */
   joinErrNoChain: (member: string): string => `${member} has not finished setting up Suveren yet. Ask them to finish it.`,
   /** the check key of this device is missing or not named by the device list. */
@@ -362,27 +362,29 @@ const S13_BASE = liveTexts({
   changesResignPasswordButton: 'Sign the list again with your unlock password', // approved 2026-12-28 (password computers)
   changesResignDone: 'The list is signed again.',
   // ── the list is signed again on a computer that cannot check it by itself (recovery with the master code, signing computer removed) ──
-  repairTitle: 'Check your team list and sign it again',
-  repairIntro: 'The device that signed your team list is no longer in your account. This computer cannot tell on its own whether the list below is the right one. Check it, then sign it again. Your members do not need to do anything.',
+  repairTitle: 'Check your member list and sign it again',
+  repairIntro: 'The device that signed the member list of your team is no longer in your account. This computer cannot tell on its own whether the list below is the right one. Read the names: is this your team? Then sign the list again. Your members do not need to do anything.',
   repairYou: '(you)',
   repairSince: (date: string): string => `On the list since ${date}`,
   repairChanged: (date: string): string => `The list was last changed on ${date}.`,
   repairLeft: (name: string): string => `${name} left the team. Signing takes them off the list.`,
   repairRemoved: (name: string): string => `${name} was removed from the team. Signing takes them off the list.`,
   repairGone: (name: string): string => `${name} is no longer in the team. Signing takes them off the list.`,
-  repairAsk: 'Ask one member who is surely in your team today for the list code. They find it on the Team page of their Suveren Gateway. Let them read it to you in person or by phone, never by email or chat.',
-  repairNoCode: 'If they see no list code there, they update their gateway first. If nobody can read you a code, set up a new team.',
+  repairAsk: 'Ask a member you know is in your team today for the list code. They find it on the Team page of their Suveren Gateway. Let them read it to you in person or by phone, never by email or chat.',
+  repairNoCode: 'If they see no list code there, they update Suveren Gateway and open Team again, or you ask another member. If nobody can read you a code, this list cannot be signed here: you then need a new team.',
   repairType: 'List code',
   repairCheck: 'Check the list code',
-  repairWrong: 'This is not the code of the list shown here. Do not sign this list.',
+  repairWrong: 'This is not the code of the list shown here. Do not sign this list. Ask another member for their list code.',
   repairMatched: 'The list code matches: your member has the same list.',
-  repairClosed: 'Three list codes did not match. This computer may have received a wrong list. Nothing was signed, and it cannot be signed here now.',
-  repairWrongName: 'Is someone on the list who should not be there? Once the code matches, sign first, then remove them on this page.',
-  repairErrChanged: 'The list changed since you looked. Look at it again. Nothing was signed.',
+  repairClosed: 'Three list codes did not match. Nothing was signed: this computer may have received a wrong list. If you only mistyped, restart Suveren Gateway and try again. If the codes still differ, do not sign: you then need a new team.',
+  repairAlone: 'This list names only you. If your team has other members, do not sign it.',
+  repairWrongName: 'Is someone on the list who should not be there? Sign first, then remove them on this page.',
+  repairErrChanged: 'The list changed since you looked. Look at it again and ask for the list code again. Nothing was signed.',
   repairErrCode: 'Check the list code first. Nothing was signed.',
   listCodeTitle: 'List code of your team',
-  listCodeWhy: 'When an admin sets up a new computer, they ask a member for this code. Read it to them in person or by phone, never by email or chat.',
-  againIntro: (admin: string): string => `The device you confirmed ${admin} with is no longer in your account. Until you confirm them again, this computer accepts no colleague from your team. Ask ${admin} for their identity code: they find it under Devices. Let them read it to you in person or by phone, never by email or chat. They do not need to do anything else.`,
+  listCodeWhy: 'Your admin may ask you for this code after losing a device. Read it to them in person or by phone, never by email or chat. You do not need to do anything else.',
+  listCodeWhyAdmin: 'Your members see the same code on their Team page.',
+  againIntro: (admin: string): string => `The device you confirmed ${admin} with is no longer in your account. Until you confirm them again, your computers accept no approval from your colleagues. Ask ${admin} for their identity code: they find it under Devices. Let them read it to you in person or by phone, never by email or chat. They do not need to do anything else.`,
   againTitle: (admin: string): string => `Confirm ${admin} again`,
   againDone: 'Done. This computer accepts your team again.',
   // hand-over, both sides
@@ -406,7 +408,7 @@ const S13_BASE = liveTexts({
   /** the admin took a new identity; a take-over is deferred (DEC-82), so the member is only told what must happen. */
   changesAdminGone: 'Your admin took a new identity and cannot sign for the team any more. The admin must set up the team again. Until then your team list does not change.',
   // refusals
-  changesErrTrust: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // = giveErrTeamListUnavailable (approved 2026-12-01)
+  changesErrTrust: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // approved 2026-12-01
   changesErrNoReplacement: 'There is nothing to confirm for this person any more. Nothing changed.',
   changesErrNotCompared: 'Compare identity codes first. Nothing changed.',
   changesErrAnchor: 'This person has not compared your identity code yet. Nothing changed.',

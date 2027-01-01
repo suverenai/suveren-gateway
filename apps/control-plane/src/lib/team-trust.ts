@@ -40,7 +40,8 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 
 /** A refusal with a code (the code is all the page needs). */
 export class TeamTrustFailure extends Error {
-  constructor(readonly code: TeamTrustCode, readonly version?: number) {
+  /** `changed`: this person's own statement is older than, or another than, the one this gateway accepted before (never a case for another path). */
+  constructor(readonly code: TeamTrustCode, readonly version?: number, readonly changed = false) {
     super(code);
     this.name = 'TeamTrustFailure';
   }
@@ -112,7 +113,7 @@ async function memberCheck(env: TeamTrustEnv, dk: DeviceKeys, teamId: string, an
   let anchor;
   try {
     anchor = await dk.verifyAnchor({ anchor: anchorEnv.anchor, sig: anchorEnv.sig, check: anchorEnv.check ?? undefined }, { chain: env.own, pin: toPin(env.store.anchorPin(teamId)), expect: { team_id: teamId } });
-  } catch { throw new TeamTrustFailure('team_anchor_invalid'); }
+  } catch (e) { throw new TeamTrustFailure('team_anchor_invalid', undefined, isDeviceKeysError(e) && (e.code === 'ROLLBACK' || e.code === 'FORK')); }
   if (anchor.admin_did === null) throw new TeamTrustFailure('team_anchor_missing');
   const history = await readHistory(dk, teamId, (from) => fetchWindow(env, teamId, from));
   // Is this anchor NEWER than the one the pinned list was accepted under? Only then did this person decide again, and the walk may start at
@@ -212,7 +213,7 @@ async function verifyTeamNow(env: TeamTrustEnv, dk: DeviceKeys, teamId: string, 
   if (anchorEnv) {
     try { return await memberCheck(env, dk, teamId, anchorEnv); } catch (e) {
       // Only when the anchor itself no longer verifies AND this person is named the admin: their own signatures decide then, not the server's word.
-      if (!(e instanceof TeamTrustFailure && e.code === 'team_anchor_invalid') || head.body.admin_did !== env.ownDid) throw e;
+      if (!(e instanceof TeamTrustFailure && e.code === 'team_anchor_invalid' && !e.changed) || head.body.admin_did !== env.ownDid) throw e;
       return handedAdminCheck(env, dk, teamId);
     }
   }

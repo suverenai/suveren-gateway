@@ -59,14 +59,17 @@ export class CodeGate {
   private readonly matches = new Map<string, number>();
   constructor(private readonly now: () => number = () => Date.now(), private readonly max = MAX_TRIES, private readonly ttlMs = MATCH_TTL_MS) {}
 
-  /** `key` names the side, the team and the other person's DID: a match for one DID never counts for another. */
-  attempt(key: string, expectedCode: string, typed: string): { match: true } | { match: false; triesLeft: number } {
+  /**
+   * `key` names the side, the team and the other person's DID: a match for one DID never counts for another. `matchKey`: where a match is kept
+   * when it must be narrower than what the tries are counted for.
+   */
+  attempt(key: string, expectedCode: string, typed: string, matchKey = key): { match: true } | { match: false; triesLeft: number } {
     const used = this.tries.get(key) ?? 0;
     if (used >= this.max) return refuse('tries_used', 423, { triesLeft: 0 });
     const t = digitsOf(typed);
     if (t.length > 0 && t === digitsOf(expectedCode)) {
       this.tries.delete(key);
-      this.matches.set(key, this.now() + this.ttlMs);
+      this.matches.set(matchKey, this.now() + this.ttlMs);
       return { match: true };
     }
     this.tries.set(key, used + 1);
@@ -296,7 +299,8 @@ export class TeamJoin {
     // A new identity (another root DID) starts a new line: version 1, prev null (the Authority Server and hap-core refuse a prev of another member DID).
     const prev = head && head.anchor.member_did === s.stored.rootDid ? head : null;
     // One match, one anchor: the match is used up once the anchor is stored, so a spent anchor never re-opens the touch step.
-    if (prev && prev.anchor.admin_did === adminDid && prev.admitted === null) { this.memberGate.forget(key); return { stored: true }; }   // already said and not used yet; nothing new to sign (a spent anchor: removed and added again, sign the next one)
+    // (Only while the device that signed it is still one of this person's: after it is gone nobody accepts that statement, and the next one is signed.)
+    if (prev && prev.anchor.admin_did === adminDid && prev.admitted === null && dk.isActive(s.own, prev.anchor.key_id)) { this.memberGate.forget(key); return { stored: true }; }   // already said and not used yet; nothing new to sign (a spent anchor: removed and added again, sign the next one)
     const anchor = dk.buildAnchor({
       member_did: s.stored.rootDid, team_id: teamId, admin_did: adminDid,
       version: prev ? prev.anchor.version + 1 : 1, prev: prev ? prev.hash : null,

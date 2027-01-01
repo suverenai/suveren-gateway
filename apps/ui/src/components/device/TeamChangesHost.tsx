@@ -58,6 +58,7 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
   const hello = useHelloChoice(modes);
   const pw = usePasswordInput();
 
+  const repairing = changes?.role === 'repair';
   const onRepairRef = useRef(onRepair);
   onRepairRef.current = onRepair;
   /** What the repair showed last: when the gateway answers another list, or other people taken off, the person is told to look again. */
@@ -74,9 +75,10 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
   }, [api, teamId]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    const id = setInterval(() => { if (!busy) void load(); }, POLL_MS);
+    // (The repair reads and checks the team's whole history at every question, and each of its steps asks again by itself.)
+    const id = setInterval(() => { if (!busy) void load(); }, repairing ? 6 * POLL_MS : POLL_MS);
     return () => clearInterval(id);
-  }, [busy, load]);
+  }, [busy, load, repairing]);
 
   /** One touch (or one step): shows the plain success text or the refusal's sentence, then asks the gateway again. */
   // `near`: where the answer shows (a removal's under the "Remove a colleague" box, the repair's under the title).

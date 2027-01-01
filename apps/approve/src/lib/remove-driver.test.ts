@@ -61,7 +61,7 @@ describe('this phone removes a device (stage D3, mockup C1–C5)', () => {
     const { as, rt, home, office } = await world();
     const team = { admin: as.rootDid, signer: home.keyId, ok: true };
     const api = Object.create(rt.api) as typeof rt.api;
-    api.groups = (async () => ({ ok: true, data: { groups: [{ id: 'mine', isPersonal: true }, { id: 't1', isPersonal: false }] } })) as never;
+    as.mine = [{ authorization_id: 'authz_1', groupId: 'mine', status: 'active' }, { authorization_id: 'authz_2', groupId: 't1', status: 'active' }] as never;
     api.teamTrust = (async (id: string, q: { from?: number }) => (id !== 't1' ? { ok: false, status: 404 } : { ok: team.ok, status: 200, data: { admin_did: team.admin, head: { version: 3 }, lists: q.from === 3 ? [{ list: { key_id: team.signer } }] : [] } })) as never;
     const said = async (key: string) => { const d = new RemoveDriver({ keys: rt.keys, check: rt.check, api, accounts: rt.accounts, session: rt.session, now: rt.now }); await d.start(key); const st = d.get(); return st.step === 'confirm' ? st.signedTeam === true : st.step; };
     expect(await said(home.keyId)).toBe(true);

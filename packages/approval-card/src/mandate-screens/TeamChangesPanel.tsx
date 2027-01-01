@@ -176,7 +176,7 @@ export function TeamChangesPanel(p: TeamChangesPanelProps) {
       </div>
       {nothing && <p style={{ color: 'var(--text-secondary)' }} data-testid="changes-none">{S13.changesNone}</p>}
       {!nearRemove && !atTop && result}
-      {c.listCode && <TeamListCode code={c.listCode} />}
+      {c.listCode && <TeamListCode admin code={c.listCode} />}
     </section>
   );
 }

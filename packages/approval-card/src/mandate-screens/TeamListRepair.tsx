@@ -1,5 +1,5 @@
 /**
- * "Check your team list and sign it again": the admin's computer cannot check the team's signed member list by itself, because the device
+ * "Check your member list and sign it again": the admin's computer cannot check the team's signed member list by itself, because the device
  * that signed it is gone. The admin reads every name with its date, types the code of the list that a member reads to them from their Team
  * page, and signs exactly this list. Pure: no network, no timers; the host owns what is typed and busy. Texts: ./texts.
  */
@@ -57,25 +57,26 @@ export function TeamListRepair({ repair: r, typed, onType, onCheck, onSign, busy
       )}
       {canSign && (
         <>
+          {!r.codeNeeded && <p data-testid="repair-alone"><strong>{S13.repairAlone}</strong></p>}
           {r.codeNeeded && <p role="status" data-testid="repair-matched" className="msg-success">{S13.repairMatched}</p>}
           <button type="button" data-testid="repair-sign" className="btn btn-primary btn-full" disabled={busy} onClick={onSign}>
             {busy ? (byPassword ? S13.joinBusyPassword : S13.giveBusy) : byPassword ? S13.changesResignPasswordButton : S13.changesResignButton}
           </button>
         </>
       )}
-      {!closed && <p style={{ color: 'var(--text-secondary)' }}>{S13.repairWrongName}</p>}
+      {!closed && r.codeNeeded && <p style={{ color: 'var(--text-secondary)' }}>{S13.repairWrongName}</p>}
       {error && <p role="alert" data-testid="repair-error" className="msg-error">{error}</p>}
     </section>
   );
 }
 
 /** The code of the member list this gateway verified: what a member reads to an admin who set up a new computer. */
-export function TeamListCode({ code }: { code: string }) {
+export function TeamListCode({ code, admin }: { code: string; /** The admin reads it to nobody: they can compare it. */ admin?: boolean }) {
   return (
     <div className="tm-stack" data-testid="list-code">
       <h4 className="card-title">{S13.listCodeTitle}</h4>
       <div><code className="mono" data-testid="list-code-digits" style={{ overflowWrap: 'anywhere' }}>{code}</code></div>
-      <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>{S13.listCodeWhy}</p>
+      <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>{admin ? S13.listCodeWhyAdmin : S13.listCodeWhy}</p>
     </div>
   );
 }

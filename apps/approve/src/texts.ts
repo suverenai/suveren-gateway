@@ -203,7 +203,7 @@ export const P = liveTexts({
       : `${n} mandates were given ${on}. They stop: your AI can no longer use them. ${again}`;
   },
   /** The device signed the member list of a team this person runs. */
-  removeSignedTeam: (label: string): string => `The member list of your team was signed on ${label}. After you remove it, open Team on a computer you keep and sign the list again. Until then you cannot add or remove anyone in your team. The page may ask for a code that a member of your team reads to you.`,
+  removeSignedTeam: (label: string): string => `The member list of your team was signed on ${label}. After you remove ${label}, open Team on another computer of yours and sign the list again. Until then, people in your team may not be able to approve for each other. The page may ask for a code that a member of your team reads to you.`,
   removeSelfEffect: 'This phone can no longer sign in, read requests or decide. The app then clears its data on this phone.',
   removeListAfter: SP.admitListTitle, // shared (approval-card pairing-texts): "Your devices after this:"
   removeButton: 'Remove with your screen lock', // (DEC-85 "... with your touch"; 2027-01-01 "screen lock": true on Face ID, fingerprint and PIN phones)

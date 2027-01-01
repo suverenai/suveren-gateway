@@ -231,7 +231,8 @@ export class TeamListChanges {
 
   // ─── the repair: a list this computer cannot verify, because the device that signed it is gone ───
 
-  /** A match counts for this list with these people taken off: when either changes, the code is asked again. */
+  /** The tries count per team, whatever list the server shows. A match counts for this list with these people taken off: when either changes, the code is asked again. */
+  private repairTries(teamId: string): string { return `l:${teamId}`; }
   private repairKey(teamId: string, hash: string, off: string[]): string { return `l:${teamId}:${hash}:${[...off].sort().join(',')}`; }
 
   /** The list to confirm as it is NOW, and what the page shows of it. null: there is none (nothing to repair, or something else is wrong). */
@@ -252,7 +253,7 @@ export class TeamListChanges {
       members: [...stay.filter(m => m.did === me), ...stay.filter(m => m.did !== me)].map(m => ({ ...m, you: m.did === me })),
       off,
       codeNeeded: stay.some(m => m.did !== me),
-      compared: this.join.adminGate.matched(key), triesLeft: this.join.adminGate.triesLeft(key),
+      compared: this.join.adminGate.matched(key), triesLeft: this.join.adminGate.triesLeft(this.repairTries(teamId)),
     };
     return { list, view };
   }
@@ -270,13 +271,13 @@ export class TeamListChanges {
     return c;
   }
 
-  /** The code a member read from their Team page, against the code of the list shown here. Three tries for one list, as for an identity code. */
+  /** The code a member read from their Team page, against the code of the list shown here. Three tries, as for an identity code. */
   async repairCheck(teamIdIn: unknown, shown: unknown, typed: unknown): Promise<{ match: true } | { match: false; triesLeft: number }> {
     const teamId = this.join.teamId(teamIdIn);
     if (typeof typed !== 'string' || typed.length > 64) return refuse('bad_request', 400);
     const s = await this.join.session();
     const c = await this.repairShown(s, teamId, shown);
-    return this.join.adminGate.attempt(this.repairKey(teamId, c.list.hash, c.view.off.map(o => o.did)), await teamListCode(teamId, c.list.hash), typed);
+    return this.join.adminGate.attempt(this.repairTries(teamId), await teamListCode(teamId, c.list.hash), typed, this.repairKey(teamId, c.list.hash, c.view.off.map(o => o.did)));
   }
 
   /**
@@ -293,6 +294,7 @@ export class TeamListChanges {
     const next = await this.signNext(s, { list: c.list.head, hash: c.list.hash }, c.list.head.members.filter(m => !off.has(m.did)), {}, auth);
     await this.post(s, this.path(teamId, off.size > 0 ? '/members/remove' : '/members/resign'), next);
     this.join.adminGate.forget(key);
+    this.join.adminGate.forget(this.repairTries(teamId));
     return { version: next.list.version };
   }
 

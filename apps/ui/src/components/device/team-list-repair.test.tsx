@@ -71,6 +71,7 @@ describe('the admin checks the list and signs it again', () => {
   it('alone in the team: no code is asked', async () => {
     host(() => repair({ codeNeeded: false, off: [], members: [repair().members[0]] }));
     expect(await screen.findByTestId('repair-sign')).toBeTruthy();
+    expect(screen.getByTestId('repair-alone').textContent).toBe(S13.repairAlone);
     expect(screen.queryByTestId('repair-typed')).toBeNull();
   });
 });

@@ -217,11 +217,6 @@ export class AsApi {
     return this.go<Record<string, unknown>>('GET', `/api/teams/${encodeURIComponent(teamId)}/trust${qs ? `?${qs}` : ''}`, { bearer });
   }
 
-  /** The teams this person is in (and their Personal workspace). */
-  groups(bearer: string) {
-    return this.go<{ groups?: unknown }>('GET', '/api/groups', { bearer });
-  }
-
   /** This person's own latest anchor for the team (`GET /api/teams/:id/anchor`): `{ anchor: { anchor, sig, check, ... } | null }`. */
   teamAnchor(teamId: string, bearer: string) {
     return this.go<{ anchor?: unknown }>('GET', `/api/teams/${encodeURIComponent(teamId)}/anchor`, { bearer });

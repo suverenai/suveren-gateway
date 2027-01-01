@@ -217,6 +217,15 @@ describe('repair: the list this computer cannot verify, because the device that 
     expect(r.touches).toBe(0);
     expect(r.posts.filter(p => p.method === 'POST')).toEqual([]);
   });
+  it('the tries count for the team: another list or other people taken off gives no new ones', async () => {
+    let gone = false;
+    const r = await broken({ repair: x => toConfirm(x, gone ? [x.people.jonas] : []) });
+    for (let i = 0; i < 2; i++) await r.c.repairCheck(TEAM, await shown(r), '1');
+    gone = true;
+    expect(await r.c.status(TEAM)).toMatchObject({ role: 'repair', triesLeft: 1 });
+    await r.c.repairCheck(TEAM, await shown(r), '1');
+    await expect(r.c.repairCheck(TEAM, await shown(r), await teamListCode(TEAM, r.head.hash))).rejects.toMatchObject({ code: 'tries_used' });
+  });
   it('with the right code: the same members, version + 1 on exactly the hash shown, one touch', async () => {
     const r = await broken();
     const s = await shown(r);
