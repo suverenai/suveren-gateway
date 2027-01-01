@@ -106,9 +106,10 @@ export class AsApi {
   /**
    * Stage a `rotate-root` for the email confirmation (the recovery hand-off, `return: "app"`: no port, no state, no PKCE; the
    * phone reads the chain itself afterwards). No session: the entry carries its own proof.
+   * `confirm: "admin_code"` in the answer: the server sends no email; its administrator's one-time code confirms on /recover/app.
    */
   stageRecovery(entry: unknown) {
-    return this.go<{ handoff_id?: unknown; expires_at?: unknown }>('POST', '/api/devices/recovery/handoffs', { body: { entry, return: 'app' } });
+    return this.go<{ handoff_id?: unknown; expires_at?: unknown; confirm?: unknown }>('POST', '/api/devices/recovery/handoffs', { body: { entry, return: 'app' } });
   }
 
   // ─── pairing mailbox (PROPOSED: not built in the Authority Server) ─────────────

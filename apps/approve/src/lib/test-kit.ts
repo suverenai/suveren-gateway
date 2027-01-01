@@ -466,8 +466,10 @@ export class FakeAs implements Transport {
       return refusal(404, 'NO_CHAIN');
     }
     this.staged.push(entry);
-    return { status: 201, body: { handoff_id: 'h'.repeat(32), expires_at: this.clock + 600 } };
+    return { status: 201, body: { handoff_id: 'h'.repeat(32), expires_at: this.clock + 600, ...(this.byAdminCode ? { confirm: 'admin_code' } : {}) } };
   }
+  /** A server without email: its administrator's one-time code confirms. */
+  byAdminCode = false;
 
   /** The person confirmed the mailed link: the last staged entry is appended. */
   async confirmStaged(): Promise<void> {

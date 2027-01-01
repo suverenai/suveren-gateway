@@ -149,7 +149,7 @@ describe('the unlock password texts and the master code, as the owner approved t
     expect(PW.required).toBe('Type your unlock password first. Nothing changed.');
     expect(PW.setupButton).toBe('Continue');
     expect(PW.addCheckTitle).toBe('Let this computer give mandates');
-    expect(PW.addCheckWhy).toBe('This computer cannot give mandates yet. Turn it on with your master code and an email link.');
+    expect(PW.addCheckWhy).toBe('This computer cannot give mandates yet. Turn it on with your master code. You confirm it in your browser.');
     expect(PW.addCheckDone).toBe('Done. This computer gives mandates when you type your unlock password.');
     expect(PW.addCheckCardBody).toBe('This computer cannot give mandates yet.');
     expect(PW.addCheckPasswordHint).toBe('Type your unlock password. From now on you type it again to give a mandate on this computer.');

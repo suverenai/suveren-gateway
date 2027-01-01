@@ -234,7 +234,7 @@ const DT_BASE = liveTexts({
   touchScreenNotWorking: 'Windows Hello does not work for the gateway on this computer.', // approved 2026-12-22 (only a Windows gateway sends hello_not_deterministic)
   // Turn on Touch ID for approvals on a computer set up without it (a root-signed `set`): master code + email link, then two touches.
   addCheckTitle: 'Turn on Touch ID for approvals',
-  addCheckWhy: 'This computer was set up without Touch ID, so it cannot give mandates or confirm changes. Turn Touch ID on with your master code and an email link.',
+  addCheckWhy: 'This computer was set up without Touch ID, so it cannot give mandates or confirm changes. Turn Touch ID on with your master code. You confirm it in your browser.',
   addCheckPasswordHint: 'Type your unlock password. It is also needed to turn on unlocking the gateway with Touch ID.',
   addCheckButton: 'Turn on Touch ID',
   addCheckDone: 'Touch ID is on. This computer can now give mandates and confirm changes, and you can unlock the gateway with Touch ID.',
@@ -267,6 +267,9 @@ const DT_BASE = liveTexts({
   recoverRemoves: 'This removes these devices from your account:',
   recoverCompare: 'Check that suveren.ai shows this code:',
   recoverMail: 'Check your email for a link from suveren.ai. Open it in this same browser, then come back to this page.',
+  // The same step on a company's server that sends no email: its page asks for the administrator's one-time code.
+  recoverAskAdmin: 'The page in that window asks for a one-time code. Ask the administrator of your server for it, in person or by phone. You have 10 minutes. Then come back to this page.',
+  recoverAskAdminCompare: 'Tell the administrator this number. The page must show the same number before you confirm:',
   recoverWaiting: 'Finish in the browser window that just opened. This page goes on by itself.', // = 57
   recoverFinishing: 'Finishing...',
   recoverDone: 'Done. This computer is set up and signed in.',
@@ -400,7 +403,7 @@ export const PW = liveTexts({
   noTouchChoice: 'This Mac has no Touch ID. Use your unlock password instead.', // approved 2026-11-30
   noTouchChoiceButton: 'Use my unlock password', // approved 2026-11-30
   addCheckTitle: 'Let this computer give mandates', // approved 2026-11-30
-  addCheckWhy: 'This computer cannot give mandates yet. Turn it on with your master code and an email link.', // approved 2026-11-30
+  addCheckWhy: 'This computer cannot give mandates yet. Turn it on with your master code. You confirm it in your browser.',
   addCheckPasswordHint: 'Type your unlock password. From now on you type it again to give a mandate on this computer.', // approved 2026-11-30
   addCheckButton: 'Turn it on', // approved 2026-11-30
   addCheckDone: 'Done. This computer gives mandates when you type your unlock password.', // approved 2026-11-30

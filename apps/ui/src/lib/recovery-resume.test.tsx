@@ -44,6 +44,18 @@ for (const fl of FLOWS) {
       expect(t.state().stale).toBeUndefined();
     });
 
+    it('a server without email: after a reload the screen still asks for the administrator\'s code, and speaks of no email', async () => {
+      const t = build(fl.kind, status({ recoveryPending: true, kind: fl.kind, recoveryId: 'r1', handoff: 'waiting', confirmCode: '4821', byAdminCode: true }));
+      await t.resume();
+      expect(t.state()).toMatchObject({ step: 'waiting', byAdminCode: true });
+      const noop = () => undefined;
+      const out = fl.kind === 'set'
+        ? renderToStaticMarkup(<CheckKeyScreen state={t.drv.get() as never} onSubmit={noop} onCancel={noop} onBack={noop} onDone={noop} />)
+        : renderToStaticMarkup(<RecoverScreen state={t.drv.get() as never} onStart={noop} onCancel={noop} onRotateStart={noop} onRotateSubmit={noop} onDone={noop} />);
+      expect(out).toContain('asks for a one-time code');
+      expect(out).not.toMatch(/email|link/i);
+    });
+
     it('link used (authorised): goes on to finish, not the form', async () => {
       const t = build(fl.kind, { ...status({ recoveryPending: true, kind: fl.kind, recoveryId: 'r1', handoff: 'authorised' }), [fl.finishPath]: { body: fl.finishBody } });
       await t.resume();

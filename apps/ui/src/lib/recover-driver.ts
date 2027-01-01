@@ -12,13 +12,13 @@ import { DT, PW, cancelRefusedText, textForCode } from './device-texts';
 
 export type RecoverState =
   | { kind: 'reset'; step: 'form'; busy: boolean; error?: string; /** The error is `recovery_pending`: a Cancel button goes with it. */ pending?: boolean; /** The touch or password of this step did not work: going on without it is offered, so it can never block the last way back. */ checkFailed?: boolean }
-  | { kind: 'reset'; step: 'waiting'; recoveryId: string; confirmCode: string; removes: Array<{ label: string; kind: string }>; hadPendingReset: boolean; error?: string; /** Picked up after a reload with no hand-off known (the gateway restarted): nothing to poll, only Cancel. */ stale?: boolean }
+  | { kind: 'reset'; step: 'waiting'; recoveryId: string; confirmCode: string; byAdminCode?: boolean; removes: Array<{ label: string; kind: string }>; hadPendingReset: boolean; error?: string; /** Picked up after a reload with no hand-off known (the gateway restarted): nothing to poll, only Cancel. */ stale?: boolean }
   | { kind: 'reset'; step: 'finishing' }
   | { kind: 'reset'; step: 'done'; signedIn: boolean; error?: string; /** This computer still cannot give mandates: the person is led there next. */ needsCheckKey?: boolean }
   | { kind: 'rotate'; step: 'intro'; busy: boolean; error?: string; pending?: boolean }
   | { kind: 'rotate'; step: 'show'; rotateId: string; checked: boolean; error?: string }
   | { kind: 'rotate'; step: 'enter'; rotateId: string; busy: boolean; error?: string; pending?: boolean }
-  | { kind: 'rotate'; step: 'waiting'; recoveryId: string; confirmCode: string; error?: string; stale?: boolean }
+  | { kind: 'rotate'; step: 'waiting'; recoveryId: string; confirmCode: string; byAdminCode?: boolean; error?: string; stale?: boolean }
   | { kind: 'rotate'; step: 'finishing' }
   | { kind: 'rotate'; step: 'done' };
 
@@ -94,8 +94,8 @@ export class RecoverDriver extends Driver<RecoverState> {
     }
     if (rec.handoff === 'waiting' && id) {
       this.set(st.kind === 'reset'
-        ? { kind: 'reset', step: 'waiting', recoveryId: id, confirmCode: rec.confirmCode ?? '', removes: [], hadPendingReset: false }
-        : { kind: 'rotate', step: 'waiting', recoveryId: id, confirmCode: rec.confirmCode ?? '' });
+        ? { kind: 'reset', step: 'waiting', recoveryId: id, confirmCode: rec.confirmCode ?? '', removes: [], hadPendingReset: false, ...(rec.byAdminCode ? { byAdminCode: true } : {}) }
+        : { kind: 'rotate', step: 'waiting', recoveryId: id, confirmCode: rec.confirmCode ?? '', ...(rec.byAdminCode ? { byAdminCode: true } : {}) });
       return;
     }
     // No hand-off known (the gateway restarted since the flow began): the link can no longer be used. Only Cancel.
@@ -123,9 +123,9 @@ export class RecoverDriver extends Driver<RecoverState> {
   private handedOff(h: HandoffStarted): void {
     this.d.open(h.pageUrl);
     if (this.state.kind === 'reset') {
-      this.set({ kind: 'reset', step: 'waiting', recoveryId: h.recoveryId, confirmCode: h.confirmCode, removes: h.removes ?? [], hadPendingReset: Boolean(h.pendingIdentityReset) });
+      this.set({ kind: 'reset', step: 'waiting', recoveryId: h.recoveryId, confirmCode: h.confirmCode, removes: h.removes ?? [], hadPendingReset: Boolean(h.pendingIdentityReset), ...(h.byAdminCode ? { byAdminCode: true } : {}) });
     } else {
-      this.set({ kind: 'rotate', step: 'waiting', recoveryId: h.recoveryId, confirmCode: h.confirmCode });
+      this.set({ kind: 'rotate', step: 'waiting', recoveryId: h.recoveryId, confirmCode: h.confirmCode, ...(h.byAdminCode ? { byAdminCode: true } : {}) });
     }
   }
 

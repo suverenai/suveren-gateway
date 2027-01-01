@@ -13,7 +13,7 @@ export type CheckKeyState =
   | { step: 'touch-key' }
   /** A password check: the request is on its way (no touch to wait for). */
   | { step: 'waiting-start' }
-  | { step: 'waiting'; recoveryId: string; confirmCode: string; error?: string; /** No hand-off known (the gateway restarted): nothing to poll, only Cancel. */ stale?: boolean }
+  | { step: 'waiting'; recoveryId: string; confirmCode: string; byAdminCode?: boolean; error?: string; /** No hand-off known (the gateway restarted): nothing to poll, only Cancel. */ stale?: boolean }
   | { step: 'finishing' }
   /** After a resumed flow: the unlock password was never held, so it is asked for here, then used once. */
   | { step: 'unlock-password'; busy: boolean; error?: string }
@@ -59,7 +59,7 @@ export class CheckKeyDriver extends Driver<CheckKeyState> {
 
   private handedOff(h: HandoffStarted): void {
     this.d.open(h.pageUrl);
-    this.set({ step: 'waiting', recoveryId: h.recoveryId, confirmCode: h.confirmCode });
+    this.set({ step: 'waiting', recoveryId: h.recoveryId, confirmCode: h.confirmCode, ...(h.byAdminCode ? { byAdminCode: true } : {}) });
   }
 
   /**
@@ -80,7 +80,7 @@ export class CheckKeyDriver extends Driver<CheckKeyState> {
       this.set({ step: 'form', busy: false, error: textForCode(rec.handoff === 'expired' ? 'handoff_timeout' : 'handoff_failed', { screen: 'recover' }) });
       return;
     }
-    if (rec.handoff === 'waiting' && id) { this.set({ step: 'waiting', recoveryId: id, confirmCode: rec.confirmCode ?? '' }); return; }
+    if (rec.handoff === 'waiting' && id) { this.set({ step: 'waiting', recoveryId: id, confirmCode: rec.confirmCode ?? '', ...(rec.byAdminCode ? { byAdminCode: true } : {}) }); return; }
     this.set({ step: 'waiting', recoveryId: '', confirmCode: '', stale: true, error: textForCode('handoff_not_started', { screen: 'recover' }) });
   }
 

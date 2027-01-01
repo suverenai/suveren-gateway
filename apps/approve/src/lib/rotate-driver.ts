@@ -14,6 +14,8 @@
  *   sending   the touch was given: the whole chain verified locally with the entry, the hand-off staged. No Cancel any more
  *   waiting   "open the link in the email on this phone", the 6-digit code the link page must show; the chain is read again
  *             until the entry is in it (or the hand-off ran out)
+ *             A company's server that sends no email asks for its administrator's one-time code instead: the person opens
+ *             that page from here (`askAdminPage`), types the code there and confirms.
  *   done
  *
  * Secrets: the codes live in this driver's memory only, never in the state's fields that a screen does not need, a store or a
@@ -41,7 +43,7 @@ export type RotateState =
   | { step: 'new'; code: string; error?: string }
   | { step: 'checking'; error?: string }
   | { step: 'sending' }
-  | { step: 'waiting'; confirmCode: string; email: string | null; expiresAt: number }
+  | { step: 'waiting'; confirmCode: string; email: string | null; expiresAt: number; /** No email on this server: the page that takes the administrator's one-time code. */ askAdminPage?: string }
   | { step: 'done' }
   | { step: 'failed'; error: string };
 
@@ -51,7 +53,15 @@ export interface RotateDeps {
   api: AsApi;
   accounts: AccountStore;
   session: DeviceSession;
+  /** The Authority Server this app belongs to (the address of its confirm page). */
+  asUrl: string;
   now: () => number;
+}
+
+/** The page of this phone's own hand-off on a server without email; undefined when the mailed link confirms. */
+export function adminCodePage(asUrl: string, answer: { confirm?: unknown; handoff_id?: unknown }): string | undefined {
+  if (answer.confirm !== 'admin_code' || typeof answer.handoff_id !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/.test(answer.handoff_id)) return undefined;
+  return `${asUrl}/recover/app?handoff=${answer.handoff_id}`;
 }
 
 /** The six-digit consistency code of the hand-off: the Authority Server's page shows the same one (its `confirmCodeOf`). */
@@ -206,7 +216,8 @@ export class RotateDriver extends Driver<RotateState> {
       const expiresAt = typeof res.data.expires_at === 'number' ? res.data.expires_at : d.now() + 600;
       this.staged = { entry: final, hash };
       this.oldCode = null;
-      this.set({ step: 'waiting', confirmCode: await confirmCodeOf(hash), email: maskEmail(s.user.email), expiresAt });
+      const askAdminPage = adminCodePage(d.asUrl, res.data);
+      this.set({ step: 'waiting', confirmCode: await confirmCodeOf(hash), email: maskEmail(s.user.email), expiresAt, ...(askAdminPage ? { askAdminPage } : {}) });
     } catch (e) {
       if (gen !== this.gen) return;
       // A touch that failed or was cancelled in the system window: said in the same place, with Try again and Cancel.

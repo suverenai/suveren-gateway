@@ -78,6 +78,8 @@ interface Flow {
   /** Memory only: the verifier and the state are never kept across a lock. */
   handoff: LoopbackHandoff | null;
   confirmCode: string;
+  /** The server sends no email: its administrator's one-time code confirms. Words only; not kept over a restart (nor is the hand-off). */
+  byAdminCode?: boolean;
   /** Epoch ms: when the staged hand-off ends. Kept in the sealed slot. */
   expiresAt: number;
 }
@@ -163,13 +165,13 @@ export class DeviceRecovery {
    * `handoff` is absent when the gateway restarted since the flow was staged: the emailed link cannot be redeemed then; the page
    * offers Cancel. Never a code, never a key.
    */
-  status(): { recoveryPending: boolean; kind?: 'reset' | 'rotate' | 'set'; recoveryId?: string; handoff?: 'waiting' | 'authorised' | 'failed' | 'expired'; confirmCode?: string } {
+  status(): { recoveryPending: boolean; kind?: 'reset' | 'rotate' | 'set'; recoveryId?: string; handoff?: 'waiting' | 'authorised' | 'failed' | 'expired'; confirmCode?: string; byAdminCode?: true } {
     const f = this.live();
     // A step that is running counts as pending: a set-up must not start under it.
     if (!f) return { recoveryPending: this.busy };
     const h = f.handoff;
     const handoff = !h ? undefined : h.expired(this.now()) ? 'expired' : h.status;
-    return { recoveryPending: true, kind: f.kind, recoveryId: f.id, ...(handoff ? { handoff } : {}), confirmCode: f.confirmCode };
+    return { recoveryPending: true, kind: f.kind, recoveryId: f.id, ...(handoff ? { handoff } : {}), confirmCode: f.confirmCode, ...(handoff && f.byAdminCode ? { byAdminCode: true as const } : {}) };
   }
 
   /** The kind of the flow the emailed link belongs to (for the callback's way back to the page), or null. */
@@ -218,7 +220,7 @@ export class DeviceRecovery {
   // ─── 1. recover: a `reset` from a fresh gateway ──────────────────────────
 
   async recoverStart(input: { code: unknown; label?: unknown; checkKey?: unknown; port: number; sessionId: string; localAddress?: string; auth?: CheckAuth; /** `'password'`: the person chose the password check key on a Mac without Touch ID. */ checkWith?: unknown }): Promise<{
-    recoveryId: string; pageUrl: string; checkEmail: true; sameBrowser: true; confirmCode: string; expiresAt: number; rootDid: string;
+    recoveryId: string; pageUrl: string; checkEmail: boolean; byAdminCode?: true; sameBrowser: true; confirmCode: string; expiresAt: number; rootDid: string;
     /** The devices this will remove, from the VERIFIED chain, as plain text. */
     removes: Array<{ label: string; kind: string }>;
     /** A request for a new identity is open on the account (the Authority Server said so at the lookup); this recovery closes it. */
@@ -380,7 +382,7 @@ export class DeviceRecovery {
   }
 
   /** Post the signed entry to the Authority Server (which emails the person a single-use link) and say where to look. */
-  private async stage(f: Flow, port: number, sessionId: string): Promise<{ pageUrl: string; checkEmail: true; sameBrowser: true; confirmCode: string; expiresAt: number }> {
+  private async stage(f: Flow, port: number, sessionId: string): Promise<{ pageUrl: string; checkEmail: boolean; byAdminCode?: true; sameBrowser: true; confirmCode: string; expiresAt: number }> {
     const h = new LoopbackHandoff(port, sessionId, this.now() + HANDOFF_TTL_SECONDS * 1000);
     const body: StageRequest = { entry: f.entry, code_challenge: h.challenge, port, state_hash: h.stateHash };
     const reply = await this.asCall('POST', RECOVERY_PATHS.stage, { body });
@@ -391,9 +393,11 @@ export class DeviceRecovery {
     h.expiresAt = Math.min(h.expiresAt, staged.expires_at * 1000);
     f.handoff = h;
     f.expiresAt = h.expiresAt;
+    f.byAdminCode = staged.confirm === 'admin_code';
     return {
       pageUrl: pageUrl(this.d.client.asUrl, { handoffId: staged.handoff_id, port, state: h.stateText }),
-      checkEmail: true,
+      checkEmail: !f.byAdminCode,
+      ...(f.byAdminCode ? { byAdminCode: true as const } : {}),
       sameBrowser: true,
       confirmCode: f.confirmCode,
       expiresAt: h.expiresAt,
@@ -429,7 +433,7 @@ export class DeviceRecovery {
   }
 
   async rotateSubmit(input: { rotateId: unknown; oldCode: unknown; newCode: unknown; port: number; sessionId: string; localAddress?: string; auth?: CheckAuth }): Promise<{
-    recoveryId: string; pageUrl: string; checkEmail: true; sameBrowser: true; confirmCode: string; expiresAt: number;
+    recoveryId: string; pageUrl: string; checkEmail: boolean; byAdminCode?: true; sameBrowser: true; confirmCode: string; expiresAt: number;
   }> {
     this.requireUnlocked();
     const stored = this.storedChain();
@@ -676,7 +680,7 @@ export class DeviceRecovery {
    * Server appends it only with the person's email link (DEC-15), exactly as a `rotate-root`.
    */
   async checkKeySubmit(input: { code: unknown; port: number; sessionId: string; localAddress?: string; auth?: CheckAuth; /** `'password'`: the person chose the password check key on a Mac without Touch ID. */ checkWith?: unknown }): Promise<{
-    recoveryId: string; pageUrl: string; checkEmail: true; sameBrowser: true; confirmCode: string; expiresAt: number;
+    recoveryId: string; pageUrl: string; checkEmail: boolean; byAdminCode?: true; sameBrowser: true; confirmCode: string; expiresAt: number;
   }> {
     this.requireUnlocked();
     const stored = this.storedChain();
