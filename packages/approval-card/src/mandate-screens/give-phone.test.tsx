@@ -55,19 +55,22 @@ describe('Give on your phone: the footer', () => {
 });
 
 describe('the phone holds an earlier version of the same request', () => {
-  const html = (view: GivePhoneView, o: { holdsOther?: boolean; keptOnPhone?: boolean }) => renderToStaticMarkup(<GivePhoneFooter view={view} onGive={() => {}} onStop={() => {}} onClose={() => {}} {...o} />);
+  const html = (view: GivePhoneView, o: { holdsOther?: 'mandate' | 'change'; keptOnPhone?: boolean }) => renderToStaticMarkup(<GivePhoneFooter view={view} onGive={() => {}} onStop={() => {}} onClose={() => {}} {...o} />);
   it('the reason stands in place of the offer and the button is off', () => {
-    const t = html({ s: 'offered' }, { holdsOther: true });
+    const t = html({ s: 'offered' }, { holdsOther: 'mandate' });
     expect(t).toContain(S13.givePhoneHoldsOther);
     expect(t).not.toContain(S13.givePhoneOffer);
     expect(t).toMatch(/<button[^>]*disabled=""[^>]*data-testid="give-phone-send"/);
-    expect(html({ s: 'stopped' }, { holdsOther: true })).toMatch(/<button[^>]*disabled=""[^>]*data-testid="give-phone-again"/);
+    expect(html({ s: 'stopped' }, { holdsOther: 'mandate' })).toMatch(/<button[^>]*disabled=""[^>]*data-testid="give-phone-again"/);
+  });
+  it('a change says that nothing else can be sent for now: rejecting it there would not help', () => {
+    expect(html({ s: 'offered' }, { holdsOther: 'change' })).toContain(S13.givePhoneKeepsChange);
   });
   it('after "Stop waiting" for an AI proposal the page says the phone can still give it', () => {
     expect(html({ s: 'stopped' }, { keptOnPhone: true })).toContain(S13.givePhoneStoppedKept);
     expect(html({ s: 'stopped' }, {})).toContain(S13.givePhoneStopped);
   });
   it('each refusal has its own words, never the general one', () => {
-    for (const code of ['phone_holds_other', 'given_already', 'phone_unchecked']) expect(giveErrorText({ code })).not.toBe(giveErrorText({ code: 'x' }));
+    for (const code of ['phone_holds_other', 'phone_keeps_change', 'given_already', 'phone_unchecked']) expect(giveErrorText({ code })).not.toBe(giveErrorText({ code: 'x' }));
   });
 });

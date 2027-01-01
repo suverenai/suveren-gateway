@@ -99,7 +99,12 @@ export function ChangeMandateHost({ authorizationId, changes, onChanged, onClose
             <GivePhoneFooter
               view={phone.s === 'waiting' ? { s: 'waiting' } : phone.s === 'refused' ? { s: 'refused', message: phone.message } : phone.s === 'given' ? { s: 'given' } : { s: phone.s }}
               onGive={() => void sendToPhone()}
-              onStop={() => { if (phone.s === 'waiting') { void spClient.cancelGiveOnPhone(phone.mandateId); setPhone({ s: 'stopped' }); } }}
+              onStop={() => {
+                if (phone.s !== 'waiting') return;
+                const id = phone.mandateId;
+                void spClient.cancelGiveOnPhone(id).then((kept) => setPhone((cur) => (cur?.s === 'waiting' && cur.mandateId === id ? { s: 'stopped', kept } : cur)));
+              }}
+              keptOnPhone={phone.s === 'stopped' && phone.kept === true}
               onClose={onClose}
             />
           </div>

@@ -939,8 +939,8 @@ export function AgentReviewPage() {
           <div className={phoneGive.s === 'given' ? 'card av3-card av3-given-alone' : 'card av3-card'} data-testid="give-phone-card" style={{ position: 'relative' }}>
             <GivePhoneFooter
               view={phoneGive.s === 'refused' ? { s: 'refused', message: phoneGive.message } : { s: phoneGive.s }}
-              keptOnPhone={!!fromProposal}
-              holdsOther={prepared?.phoneHoldsOther === true}
+              keptOnPhone={phoneGive.s === 'stopped' && phoneGive.kept === true}
+              holdsOther={prepared?.phoneHoldsOther}
               disabled={!giveRequest || !prepared || approverBlocked || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || ttlExceedsMax || atLeastOneUnmet.length > 0}
               seconds={driver.signedSeconds}
               onGive={() => { void handleGiveOnPhone(); }}

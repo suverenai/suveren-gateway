@@ -219,8 +219,8 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       const full: CeremonyDeps = { ...d, newAuthorizationId: () => `authz_${randomUUID()}` };
       const prepared = await prepareMandate(request, full);
       // The phone may hold an earlier version of this very request: the page says so before its button is pressed.
-      const other = proposalId && prepared.onPhone ? await phoneHoldsOther(proposalId, request, full).catch(() => false) : false; // the send itself refuses
-      res.json({ ...prepared, ...(other ? { phoneHoldsOther: true } : {}) });
+      const other = proposalId && prepared.onPhone ? await phoneHoldsOther(proposalId, request, full).catch(() => null) : null; // the send itself refuses
+      res.json({ ...prepared, ...(other ? { phoneHoldsOther: other } : {}) });
     } catch (err) { answerRefusal(res, err); }
   });
 
@@ -277,7 +277,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
     notePageDone(req.params.mandateId);
     try {
       const d: CeremonyDeps = { ...deps(), newAuthorizationId: () => `authz_${randomUUID()}` };
-      res.json({ ok: cancelPhoneGive(req.params.mandateId, d) });
+      res.json(cancelPhoneGive(req.params.mandateId, d));
     } catch (err) { answerRefusal(res, err); }
   });
   // End a mandate on a gateway with a device chain: signed by this computer's device key, final (plan 4.4).

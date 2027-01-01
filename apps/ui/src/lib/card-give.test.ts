@@ -56,7 +56,8 @@ describe('giveProblemText: a give on the PHONE that did not go through stays on 
   it('a refusal from the phone, a stopped wait: each has its reason', () => {
     expect(giveProblemText({ ...base, phone: { s: 'refused', message: 'The answer from your phone does not match what is shown here. Nothing was given.' } }))
       .toBe('The answer from your phone does not match what is shown here. Nothing was given.');
-    expect(giveProblemText({ ...base, phone: { s: 'stopped' } })).toMatch(/stopped waiting\. Nothing was given\. Your phone still shows the request/);
+    expect(giveProblemText({ ...base, phone: { s: 'stopped' } })).toMatch(/Stopped\. Nothing was given\./);
+    expect(giveProblemText({ ...base, phone: { s: 'stopped', kept: true } })).toMatch(/Your phone still shows the request/);
   });
   it('none while it runs, or once it is given', () => {
     expect(giveProblemText({ ...base, phone: { s: 'waiting' } })).toBeNull();

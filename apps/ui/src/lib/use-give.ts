@@ -133,7 +133,7 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
   }, [noChainKey, request?.team]);
   const recheck = useCallback(() => setTick(t => t + 1), []);
   // The phone holds an earlier version: the page looks again until the person has rejected it there; the button comes back by itself.
-  const phoneHoldsOther = prepared?.phoneHoldsOther === true;
+  const phoneHoldsOther = !!prepared?.phoneHoldsOther;
   useEffect(() => {
     if (!phoneHoldsOther) return;
     const t = setInterval(recheck, PHONE_HOLDS_RECHECK_MS);
@@ -186,7 +186,7 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
       setPhoneGive({ s: 'waiting', mandateId: r.mandateId, expiresAt: r.expiresAt });
     } catch (e) {
       const code = e instanceof MandateSignError ? e.code : undefined;
-      if (code === 'changed_since_prepare' || code === 'prepare_required' || code === 'phone_holds_other') recheck();
+      if (code === 'changed_since_prepare' || code === 'prepare_required' || code === 'phone_holds_other' || code === 'phone_keeps_change') recheck();
       const r = await phoneRefusalText(e, request.team);
       // The page may have moved on while the names were read.
       if (!mounted.current) return;
@@ -194,8 +194,9 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
     }
   };
   const stopPhone = () => {
-    if (phoneGive.s === 'waiting') void spClient.cancelGiveOnPhone(phoneGive.mandateId);
-    setPhoneGive({ s: 'stopped' });
+    if (phoneGive.s !== 'waiting') { setPhoneGive({ s: 'stopped' }); return; }
+    const { mandateId } = phoneGive;
+    void spClient.cancelGiveOnPhone(mandateId).then(kept => { if (mounted.current) setPhoneGive(st => (st.s === 'waiting' && st.mandateId === mandateId ? { s: 'stopped', kept } : st)); });
   };
   const resetPhone = () => setPhoneGive({ s: 'offered' });
 

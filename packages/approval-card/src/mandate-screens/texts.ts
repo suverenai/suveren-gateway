@@ -101,7 +101,8 @@ const S13_BASE = liveTexts({
   givePhoneButton: 'Give this mandate on your phone', // maintainer 2026-11-22 (was "Give on your phone")
   givePhoneButtonFor: (duration: string): string => `Give for ${duration} on your phone`, // approved 2026-12-30 (pattern)
   /** The phone holds an earlier version than the one on this page (owner's order 2027-01-01: never sign something else without being told). */
-  givePhoneHoldsOther: 'Your phone still shows an earlier version of this mandate, without your changes. Reject it there first. Then you can send this one.',
+  givePhoneHoldsOther: 'Your phone still shows an earlier version of this mandate. It differs from this one. Reject it there first. Then you can send this one.',
+  givePhoneKeepsChange: 'Your phone still holds an earlier change of this mandate. Another one cannot be sent there until that one runs out, at most 7 days after it was sent.',
   giveErrGivenAlready: 'You already gave this mandate on your phone. Nothing more was given.',
   giveErrPhoneUnchecked: 'The gateway could not check whether your phone has given this mandate already. Nothing was given. Try again.',
   givePhoneStoppedKept: 'This page stopped waiting. Nothing was given. Your phone still shows the request, and you can give it there.',

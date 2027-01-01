@@ -178,7 +178,7 @@ export interface MandatePlan {
 
 export class MandateRefused extends Error {
   /** Why, in a form a caller can act on without reading the sentence. */
-  constructor(message: string, readonly code?: 'profile_not_enabled' | 'not_a_grantor' | 'not_your_mandate' | 'mandate_not_active' | 'no_change' | 'changed_since_proposal' | 'scope_at_least_one' | 'grant_refused' | 'delivery_failed' | 'approval_not_ready' | 'team_limit_exceeded' | 'duration_too_long' | 'phone_holds_other' | 'phone_unchecked' | 'given_already', readonly detail?: Record<string, unknown>) { super(message); }
+  constructor(message: string, readonly code?: 'profile_not_enabled' | 'not_a_grantor' | 'not_your_mandate' | 'mandate_not_active' | 'no_change' | 'changed_since_proposal' | 'scope_at_least_one' | 'grant_refused' | 'delivery_failed' | 'approval_not_ready' | 'team_limit_exceeded' | 'duration_too_long' | 'phone_holds_other' | 'phone_keeps_change' | 'phone_unchecked' | 'given_already', readonly detail?: Record<string, unknown>) { super(message); }
 }
 
 /**
@@ -373,7 +373,7 @@ export function fillRequiredDefaults<T extends Record<string, unknown>>(limits: 
 
 /**
  * The request for an AI's proposed mandate as the card on this computer sends it (apps/ui lib/card-give.tsx `giveRequestFromProposal`):
- * the newest version of the area, every limit and scope field it has a default for filled in, the verified name shown as on the card. The
+ * the area's own version, every limit and scope field it has a default for filled in, the verified name shown as on the card. The
  * give offered to the phone is then the very one the card would give, and the card can wait for it.
  */
 export async function asCardSends(req: MandateRequest, deps: CeremonyDeps): Promise<MandateRequest> {
@@ -680,15 +680,31 @@ async function sendGive(req: MandateRequest, deps: CeremonyDeps, o: { proposalId
     // already waiting is the answer when it says exactly what was confirmed here, and anything else is refused: the person must never
     // find on the phone something other than what they last saw on the computer, nor two cards of which only one works.
     await refuseIfGiven(proposalId, deps);
-    const waiting = deps.grants!.phoneGives.byProposal(proposalId);
+    let waiting = deps.grants!.phoneGives.byProposal(proposalId);
+    // Past its own end the phone offers it no more, and it could never be given.
+    if (waiting && (waiting.record.give as unknown as PhoneGive).expiresAt <= deps.grants!.phoneGives.nowSeconds()) {
+      deps.grants!.phoneGives.drop(waiting.mandateId);
+      waiting = null;
+    }
     if (waiting) {
       const g = waiting.record.give as unknown as PhoneGive;
       if (await sameGive(waiting.record, ctx.issueInput, deps)) return { mandateId: waiting.mandateId, mandateVersion: g.mandateVersion, expiresAt: g.expiresAt };
-      if (!(await dropWaitingIfProposalEnded(waiting.mandateId, deps))) refuse(PHONE_HOLDS_OTHER, 'phone_holds_other');
+      if (!(await dropWaitingIfProposalEnded(waiting.mandateId, deps))) return g.op === 'change' ? refuse(PHONE_KEEPS_CHANGE, 'phone_keeps_change') : refuse(PHONE_HOLDS_OTHER, 'phone_holds_other');
     }
     // A request that is closed (the person rejected the earlier version on the phone): this is the person's own give. Under the closed
     // request the phone would not show it.
     if (await proposalDecided(proposalId, deps)) proposalId = undefined;
+  }
+  // A change from the Change screen: the Authority Server keeps one per version, so the same change sent again is the one already waiting.
+  if (req.replaces) {
+    const store = deps.grants!.phoneGives;
+    for (const { mandateId } of store.list()) {
+      const record = store.get(mandateId);
+      const g = record?.give as unknown as PhoneGive | undefined;
+      if (!record || !g || g.op !== 'change' || record.proposalId !== proposalId || g.expiresAt <= store.nowSeconds()) continue;
+      if ((record.ctx as { req?: { replaces?: unknown } }).req?.replaces !== req.replaces) continue;
+      if (await sameGive(record, ctx.issueInput, deps)) return { mandateId, mandateVersion: g.mandateVersion, expiresAt: g.expiresAt };
+    }
   }
   let give: PhoneGive;
   try {
@@ -699,13 +715,18 @@ async function sendGive(req: MandateRequest, deps: CeremonyDeps, o: { proposalId
       ...(proposalId ? { proposalId } : {}),
       ...(o.requestContext ? { requestContext: o.requestContext } : {}),
     });
-  } catch (err) { return grantRefused(err); }
+  } catch (err) {
+    // A change is the next version of its mandate, and the Authority Server keeps one prepared give per version, also of a closed request.
+    if (err instanceof GrantRefusal && err.code === 'PREPARED_EXISTS') return refuse(PHONE_KEEPS_CHANGE, 'phone_keeps_change');
+    return grantRefused(err);
+  }
   const { issueInput: _fn, ...stored } = ctx;
   deps.grants!.phoneGives.hold(give.mandateId, { give: give as unknown as Record<string, unknown>, ctx: stored as unknown as Record<string, unknown>, ...(proposalId ? { proposalId } : {}) });
   return { mandateId: give.mandateId, mandateVersion: give.mandateVersion, expiresAt: give.expiresAt };
 }
 
 const PHONE_HOLDS_OTHER = 'The phone still holds an earlier version of this mandate. Nothing was sent.';
+const PHONE_KEEPS_CHANGE = 'An earlier change of this mandate is still kept for the phone. Nothing was sent.';
 
 /** Is the give that waits on the phone exactly this one: every signed member, how long it lasts, and the title? */
 async function sameGive(record: PhoneGiveRecord, input: IssueInput, deps: CeremonyDeps): Promise<boolean> {
@@ -717,13 +738,15 @@ async function sameGive(record: PhoneGiveRecord, input: IssueInput, deps: Ceremo
 }
 
 /** For the give page, before the button is pressed: does the phone hold another version of the mandate this request would give? */
-export async function phoneHoldsOther(proposalId: string, req: MandateRequest, deps: CeremonyDeps): Promise<boolean> {
+export async function phoneHoldsOther(proposalId: string, req: MandateRequest, deps: CeremonyDeps): Promise<'mandate' | 'change' | null> {
   const waiting = deps.grants?.phoneGives.byProposal(proposalId);
-  if (!waiting) return false;
+  const g = waiting?.record.give as unknown as PhoneGive | undefined;
+  if (!waiting || !g || g.expiresAt <= deps.grants!.phoneGives.nowSeconds()) return null;
   const plan = await planMandate(req, deps);
   const ctx = await grantedContext(req, plan, deps);
-  if (await sameGive(waiting.record, ctx.issueInput, deps)) return false;
-  return !(await dropWaitingIfProposalEnded(waiting.mandateId, deps));
+  if (await sameGive(waiting.record, ctx.issueInput, deps)) return null;
+  if (await dropWaitingIfProposalEnded(waiting.mandateId, deps)) return null;
+  return g.op === 'change' ? 'change' : 'mandate';
 }
 
 /** Everything that gives one AI proposal (sent to the phone, or given on this computer) runs one after the other. */
@@ -1026,11 +1049,12 @@ export async function dropWaitingIfProposalEnded(mandateId: string, deps: Ceremo
 /**
  * The person stopped waiting for the phone on this page. The prepared row runs out at the Authority Server by itself. The give of an AI
  * proposal stays: the phone had it before this page asked and still shows it, so it must still work there, and an edited version must
- * still be held against it.
+ * still be held against it (`kept`). So does a change: the Authority Server keeps it for its version and takes no other meanwhile.
  */
-export function cancelPhoneGive(mandateId: string, deps: CeremonyDeps): boolean {
-  if (deps.grants?.phoneGives.get(mandateId)?.proposalId) return true;
-  return deps.grants?.phoneGives.drop(mandateId) ?? false;
+export function cancelPhoneGive(mandateId: string, deps: CeremonyDeps): { ok: boolean; kept: boolean } {
+  const record = deps.grants?.phoneGives.get(mandateId);
+  if (record && (record.proposalId || (record.give as { op?: unknown }).op === 'change')) return { ok: true, kept: true };
+  return { ok: deps.grants?.phoneGives.drop(mandateId) ?? false, kept: false };
 }
 
 /** POST /api/as/mandate. An answer that says "not now" (no answer, 5xx, 429, 401 sign-in ran out) is a {@link RetryLater}: nothing was issued. */

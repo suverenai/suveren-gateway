@@ -497,7 +497,7 @@ export interface PreparedMandate {
   /** Another active device of the person's chain can grant it (DEC-90): the page offers "Give on your phone" when this computer cannot. */
   onPhone?: boolean;
   /** The phone still holds an earlier version of this request (the AI's, or one sent before an edit): nothing else can be sent there. */
-  phoneHoldsOther?: boolean;
+  phoneHoldsOther?: 'mandate' | 'change';
 }
 
 /** A refused `/api/mandate/sign`: the same message as before, plus the gateway's code (and, for unconfirmed approvers, who). */
@@ -2524,8 +2524,12 @@ class SPClient {
 
 
   /** Stop waiting for the phone on this page. The prepared request runs out at the Authority Server by itself. */
-  async cancelGiveOnPhone(mandateId: string): Promise<void> {
-    await this.fetch(`/api/mandate/give-on-phone/${encodeURIComponent(mandateId)}`, { method: 'DELETE' }).catch(() => {});
+  /** `true`: the gateway keeps the give, so the phone can still give it (an AI proposal). */
+  async cancelGiveOnPhone(mandateId: string): Promise<boolean> {
+    try {
+      const res = await this.fetch(`/api/mandate/give-on-phone/${encodeURIComponent(mandateId)}`, { method: 'DELETE' });
+      return ((await res.json()) as { kept?: unknown }).kept === true;
+    } catch { return false; }
   }
 
   /** Extend a mandate: only its expiry moves. */

@@ -50,10 +50,10 @@ export async function giveRequestFromProposal(args: Record<string, unknown>, tea
  * computer that did not go through is not a problem here: its words sit right above its button, which is offered again
  * ({@link touchErrorText}; owner, 2026-12-30: the error goes next to the control that failed).
  */
-export function giveProblemText(i: { given: boolean; phone: { s: string; message?: string } }): string | null {
+export function giveProblemText(i: { given: boolean; phone: { s: string; message?: string; kept?: boolean } }): string | null {
   if (i.given) return null;
   if (i.phone.s === 'refused') return i.phone.message || S13.giveErrNotAccepted;
-  if (i.phone.s === 'stopped') return S13.givePhoneStoppedKept;
+  if (i.phone.s === 'stopped') return i.phone.kept ? S13.givePhoneStoppedKept : S13.givePhoneStopped;
   return null;
 }
 

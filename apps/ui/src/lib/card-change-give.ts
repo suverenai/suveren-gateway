@@ -144,7 +144,7 @@ export function useCardChangeGive(proposal: { id: string; tool: string }, args: 
   // which is offered again (owner, 2026-12-30: the error goes next to the control that failed).
   const problem = givenId || byPassword ? null
     : phone.s === 'refused' ? phone.message || S13.giveErrNotAccepted
-    : phone.s === 'stopped' ? S13.givePhoneStoppedKept
+    : phone.s === 'stopped' ? (phone.kept ? S13.givePhoneStoppedKept : S13.givePhoneStopped)
     : null;
   const touchError = !givenId && !onPhone && !byPassword && touch.s === 'offered' && error ? error : undefined;
   const footer = givenId
@@ -155,7 +155,11 @@ export function useCardChangeGive(proposal: { id: string; tool: string }, args: 
     ? createElement(GivePhoneFooter, {
         view: { s: phone.s === 'refused' || phone.s === 'stopped' ? 'offered' : phone.s } as never,
         onGive: () => { void sendToPhone(); },
-        onStop: () => { if (phone.s === 'waiting') void spClient.cancelGiveOnPhone(phone.mandateId); setPhone({ s: 'stopped' }); },
+        onStop: () => {
+          if (phone.s !== 'waiting') return;
+          const id = phone.mandateId;
+          void spClient.cancelGiveOnPhone(id).then(kept => setPhone(st => (st.s === 'waiting' && st.mandateId === id ? { s: 'stopped', kept } : st)));
+        },
         onClose: back,
       })
     : byPassword

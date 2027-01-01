@@ -49,6 +49,14 @@ describe('a mandate to give on the phone', () => {
     expect(html).toContain(P.giveButton);
   });
 
+  it('the end shown is the end that is signed, also for a give opened days after it was prepared', () => {
+    const payload = { ...item.payload, issued_at: NOW - 5 * 86400, expires_at: NOW + 9 * 86400 } as unknown as MandatePayload;
+    const of = (at: number) => /data-testid="mandate-valid">([^<]*)</.exec(renderToStaticMarkup(
+      <GiveCard state={{ step: 'review', item: { ...item, payload } }} nowSeconds={at} onGive={noop} onLater={noop} onCancelTouch={noop} onCheckAgain={noop} onDone={noop} dismissLabel="Next" />))![1];
+    expect(of(NOW)).toBe(of(NOW - 5 * 86400));
+    expect(of(NOW)).toMatch(/^14 days \(until /);
+  });
+
   it('the commitment: a badge in the top line and a band right above the give button; Automatic in the amber', () => {
     const html = card({ step: 'review', item });
     expect(html).toContain('data-testid="mode-badge"');

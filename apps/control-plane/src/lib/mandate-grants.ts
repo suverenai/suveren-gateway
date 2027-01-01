@@ -701,7 +701,10 @@ export class MandateGrants {
     const bodyReply = await this.call('POST', '/api/mandates/prepared', s.credential, {
       mandate_id: mandateId, mandate_version: version, ciphertext: sealed.content.ciphertext, device_keys: sealed.content.encrypted_keys,
     });
-    if (bodyReply.status !== 201) {
+    // PREPARED_EXISTS: this change was offered to the phone before, so the Authority Server holds a body for this version already and takes
+    // no other. The grant is stored: stopping here would leave the person without the change they just confirmed, and the next change
+    // refused. Every reader checks the body against the signed intent and shows nothing that differs.
+    if (bodyReply.status !== 201 && asErrorCode(bodyReply.body) !== 'PREPARED_EXISTS') {
       return refuse(asErrorCode(bodyReply.body) ?? 'body_refused', asMessage(bodyReply.body) || 'The Authority Server did not take the sealed mandate body.');
     }
 

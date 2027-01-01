@@ -65,7 +65,8 @@ export function giveModel(item: GiveItem, nowSeconds: number): MandateCardModel 
     boundsSchema: schemaOf(item, 'boundsSchema') as FactSchema | undefined, scopeSchema: schemaOf(item, 'scopeSchema') as FactSchema | undefined,
     // The granted duration: what the mandate carries, not the time left to its end date.
     durationSeconds: item.payload.expires_at && item.payload.issued_at ? item.payload.expires_at - item.payload.issued_at : item.lastsSeconds,
-    nowMs: nowSeconds * 1000,
+    // Counted from when it was prepared: the end shown is the end that is signed, also when the person gives it much later.
+    nowMs: (item.payload.issued_at || nowSeconds) * 1000,
   });
   return {
     area, areaIcon: <AreaIcon icon={areaIcon(item.profile.id)} />, age: ageLabel(item.preparedAt * 1000, nowSeconds * 1000), mode: item.payload.commitment_mode, name: item.title,
