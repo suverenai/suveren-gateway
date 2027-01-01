@@ -57,14 +57,14 @@ if ($legacyArgs -and $legacyArgs.ToLower().Contains($InstallFolder.TrimEnd('\').
   & schtasks.exe /End /TN Suveren 2>$null | Out-Null
 }
 
-# Kill every node.exe whose OWN executable is the one this install shipped —
+# Kill every node.exe and unlock helper whose OWN executable is the one this install shipped —
 # not by command line (fragile: differs between `run` and `start --detach`,
 # and between the parent and its two children) but by the actual on-disk
 # path, which is identical for all of them.
 $prefix = $InstallFolder.TrimEnd('\')
 # Get-Process, not Get-CimInstance: the CIM query took ~45 s under x64 emulation
 # on Windows 11 ARM (same logic as the StopGateway custom action in Product.wxs).
-$targets = Get-Process -Name node -ErrorAction SilentlyContinue |
+$targets = Get-Process -Name node, suveren-unlock-helper -ErrorAction SilentlyContinue |
   Where-Object {
     $_.Path -and $_.Path.StartsWith("$prefix\", [System.StringComparison]::OrdinalIgnoreCase)
   }

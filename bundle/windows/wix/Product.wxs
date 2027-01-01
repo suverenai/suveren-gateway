@@ -83,6 +83,10 @@
          locked stays until the next restart. Limit: an update FROM a version without this line still closes such programs,
          because Windows runs the old package's own removal, and that package decides. -->
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+    <!-- And never restart the computer by itself. Microsoft: when a silent run without /norestart needs a restart to replace
+         a file another program has locked, Windows restarts at once, unasked. Not seen in our tests (package.json and the
+         launcher locked: exit code 0, no restart); this rules it out. Such a run may then end with 3010, "restart needed". -->
+    <Property Id="REBOOT" Value="ReallySuppress" />
 
     <!-- Per-user install root: %LOCALAPPDATA%\Programs\Suveren -->
     <StandardDirectory Id="LocalAppDataFolder">
@@ -404,7 +408,7 @@
          InstallInitialize — long before RemoveFiles, which is why the earlier
          Before="RemoveFiles" anchor still hung), and file removal on uninstall. Only an
          immediate action may be scheduled that early; deferred ones fail with 2762. It ends
-         the scheduled task's run and kills every node.exe whose executable lives under
+         the scheduled task's run and kills every node.exe and unlock helper whose executable lives under
          INSTALLFOLDER — that covers both a task-started gateway (the normal case, which the
          CLI's own `stop` refuses: "running under the login service") and a detached one.
          Running it in the NEW package also fixes upgrading FROM releases that have no stop
@@ -426,7 +430,7 @@
     <CustomAction
       Id="StopGateway"
       Directory="INSTALLFOLDER"
-      ExeCommand="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;$ErrorActionPreference='SilentlyContinue'; $s=(&amp; $env:SystemRoot\System32\whoami.exe /user /fo csv /nh) -replace '^.*\x22(S-1-\d+(-\d+)+)\x22.*$','$1'; schtasks.exe /End /TN ('Suveren-'+$s) 2&gt;$null; $p=(Get-Location).Path.TrimEnd('\').ToLower()+'\'; if ((Get-ScheduledTask -TaskName 'Suveren').Actions.Arguments.ToLower().Contains($p)) { schtasks.exe /End /TN Suveren 2&gt;$null }; Get-Process -Name node | Where-Object { $_.Path -and $_.Path.ToLower().StartsWith($p) } | Stop-Process -Force&quot;"
+      ExeCommand="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;$ErrorActionPreference='SilentlyContinue'; $s=(&amp; $env:SystemRoot\System32\whoami.exe /user /fo csv /nh) -replace '^.*\x22(S-1-\d+(-\d+)+)\x22.*$','$1'; schtasks.exe /End /TN ('Suveren-'+$s) 2&gt;$null; $p=(Get-Location).Path.TrimEnd('\').ToLower()+'\'; if ((Get-ScheduledTask -TaskName 'Suveren').Actions.Arguments.ToLower().Contains($p)) { schtasks.exe /End /TN Suveren 2&gt;$null }; Get-Process -Name node,suveren-unlock-helper | Where-Object { $_.Path -and $_.Path.ToLower().StartsWith($p) } | Stop-Process -Force&quot;"
       Execute="immediate"
       Return="ignore" />
 

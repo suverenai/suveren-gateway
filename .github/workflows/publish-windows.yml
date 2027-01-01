@@ -1428,9 +1428,10 @@ jobs:
           # MSIRESTARTMANAGERCONTROL=Disable (Product.wxs) Windows' Restart Manager force-closed every such program. On this
           # machine that was GitHub's own job program, and the job hung until its time limit.
           $held = "$env:LOCALAPPDATA\Programs\Suveren\gateway\package.json"
-          $other = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"`$s = [IO.File]::Open('$held', 'Open', 'Read', 'ReadWrite,Delete'); Start-Sleep 900`"" -PassThru -WindowStyle Hidden
-          Start-Sleep -Seconds 3
-          if ($other.HasExited) { throw "test setup broken: the other program is not running" }
+          $opened = "$env:RUNNER_TEMP\other-program-has-it-open"; Remove-Item $opened -ErrorAction SilentlyContinue
+          $other = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"`$ErrorActionPreference = 'Stop'; `$s = [IO.File]::Open('$held', 'Open', 'Read', 'ReadWrite,Delete'); Set-Content '$opened' open; Start-Sleep 900`"" -PassThru -WindowStyle Hidden
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $opened); $i++) { Start-Sleep -Milliseconds 500 }
+          if (-not (Test-Path $opened) -or $other.HasExited) { throw "test setup broken: the other program does not have the file open" }
           $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart /l*v `"$log`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content $log | Select-Object -Last 80; throw "upgrade exited $($p.ExitCode)" }
           if ($other.HasExited) { throw "the silent update closed another program that had one of our files open" }
@@ -1459,9 +1460,10 @@ jobs:
           $log = "$env:RUNNER_TEMP\uninstall.log"
           # Again with another program that has one of our files open (see the update above).
           $held = "$env:LOCALAPPDATA\Programs\Suveren\gateway\package.json"
-          $other = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"`$s = [IO.File]::Open('$held', 'Open', 'Read', 'ReadWrite,Delete'); Start-Sleep 900`"" -PassThru -WindowStyle Hidden
-          Start-Sleep -Seconds 3
-          if ($other.HasExited) { throw "test setup broken: the other program is not running" }
+          $opened = "$env:RUNNER_TEMP\other-program-has-it-open"; Remove-Item $opened -ErrorAction SilentlyContinue
+          $other = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"`$ErrorActionPreference = 'Stop'; `$s = [IO.File]::Open('$held', 'Open', 'Read', 'ReadWrite,Delete'); Set-Content '$opened' open; Start-Sleep 900`"" -PassThru -WindowStyle Hidden
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $opened); $i++) { Start-Sleep -Milliseconds 500 }
+          if (-not (Test-Path $opened) -or $other.HasExited) { throw "test setup broken: the other program does not have the file open" }
           # Bounded wait, like upgrade-test: an unbounded -Wait hung this step until the job
           # timed out, and a timed-out job keeps no log to diagnose it from.
           $proc = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart /l*v `"$log`"" -PassThru
