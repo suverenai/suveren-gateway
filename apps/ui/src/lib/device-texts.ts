@@ -269,6 +269,7 @@ const DT_BASE = liveTexts({
   recoverMail: 'Check your email for a link from suveren.ai. Open it in this same browser, then come back to this page.',
   // The same step on a company's server that sends no email: its page asks for the administrator's one-time code.
   recoverAskAdmin: 'The page in that window asks for a one-time code. Ask the administrator of your server for it, in person or by phone. You have 10 minutes. Then come back to this page.',
+  recoverAskAdminCompare: 'Before you confirm there, check that the page shows this number:',
   recoverWaiting: 'Finish in the browser window that just opened. This page goes on by itself.', // = 57
   recoverFinishing: 'Finishing...',
   recoverDone: 'Done. This computer is set up and signed in.',

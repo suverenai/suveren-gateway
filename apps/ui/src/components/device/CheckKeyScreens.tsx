@@ -73,7 +73,7 @@ export function CheckKeyScreen(p: CheckKeyScreenProps) {
         <DeviceScreen title={DT.addCheckTitle}>
           {!st.stale && <Notice kind="info">{DT.recoverWaiting}</Notice>}
           {!st.stale && <p>{st.byAdminCode ? DT.recoverAskAdmin : DT.recoverMail}</p>}
-          {!st.stale && st.confirmCode && <p>{DT.recoverCompare} <strong data-testid="addcheck-confirm-code">{st.confirmCode}</strong></p>}
+          {!st.stale && st.confirmCode && <p>{st.byAdminCode ? DT.recoverAskAdminCompare : DT.recoverCompare} <strong data-testid="addcheck-confirm-code">{st.confirmCode}</strong></p>}
           {st.error && <Notice kind="error">{st.error}</Notice>}
           <button className="btn btn-ghost btn-full" onClick={p.onCancel}>{T.connectCancel}</button>
         </DeviceScreen>
