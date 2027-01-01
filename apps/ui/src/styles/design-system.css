@@ -4367,6 +4367,7 @@ video.document-preview-media { width: 100%; }
 /* The same in a one-line place: after the sentence, or on one shortened line of its own in an approval row. */
 .sum-ai { color: var(--prov-ai); font-weight: 400; overflow-wrap: anywhere; }
 .sum-ai-l { font-weight: 600; }
+.av3-own, .sum-own { color: var(--text-secondary); }
 .av3-row-title .sum-ai { display: block; font-size: var(--text-body-sm); letter-spacing: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 /* Failed check, over-limit block, notice: only when present */
@@ -4736,7 +4737,7 @@ video.document-preview-media { width: 100%; }
 /* The rows inside a white box: the grey of the page, no shadow of their own. */
 .dash-cols .ob-card.dash-row, .dash-cols .av3-row { background: var(--bg-sunken); box-shadow: none; border-radius: var(--radius-md); padding: var(--space-3); }
 /* On the sunken surface the AI's colour alone falls below 4.5:1 in the light theme. */
-.dash-cols .sum-ai { color: color-mix(in srgb, var(--prov-ai) 85%, var(--text-primary)); }
+.dash-cols .sum-ai:not(.sum-own) { color: color-mix(in srgb, var(--prov-ai) 85%, var(--text-primary)); }
 .dash-cols a.dash-row:hover, .dash-cols .dash-row:not([open]):hover { box-shadow: none; background: var(--border); }
 .dash-cols .av3-row .av3-row-head { padding: var(--space-3); }
 .dash-cols .av3-row:hover { box-shadow: none; }

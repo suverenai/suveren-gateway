@@ -8,6 +8,7 @@
 import { useEffect, useState } from 'react';
 import type { ChangeRow, ChangeTag, MandateDiff, WordPart } from '@hap/core/mandate-change';
 import { hostData } from '../host';
+import { CardOwnTitle } from './SummaryLine';
 import {
   changeSummaryLine, dateText, gatewayFacts, lastsUntilMeaning, modeMeaning, modeWord, rowLabel, rowMeaning, rowValue, staysLines, tagClass, valueName, waitingWarning,
   type ChangeArgs, type ChangeFacts,
@@ -104,11 +105,15 @@ export function MandateChangeDiff({ diff, intentByAi }: { diff: MandateDiff; int
   );
 }
 
-export function MandateChangeBody({ proposalId, args, areaTitle, onChangeMyself, editBusy, editError }: {
+export function MandateChangeBody({ proposalId, args, areaTitle, headline, ownTitle, onChangeMyself, editBusy, editError }: {
   proposalId: string;
   args: ChangeArgs;
-  /** The area's name, shown when the mandate has no title of its own. */
+  /** The area's name, in the type line. */
   areaTitle: string;
+  /** "Change the mandate for Email": the action and the area (lib/mandate-proposal.ts). */
+  headline: string;
+  /** The mandate's own title, which the person gave it; on its own line, labelled. */
+  ownTitle?: string;
   /** Absent when the host has no mandate screen to open: the button is then not shown. */
   onChangeMyself?: () => void;
   editBusy: boolean;
@@ -141,7 +146,8 @@ export function MandateChangeBody({ proposalId, args, areaTitle, onChangeMyself,
     <div className="mc-card mc-flat" data-testid="mandate-change-card" style={{ order: 6 }}>
       <div className="mc-in">
         <div className="av3-type" data-testid="change-type"><span className="av3-mtag">Change to a mandate</span><span className="av3-area">{areaTitle}</span></div>
-        <h2 data-testid="change-title">{args.mandate_title ?? areaTitle}</h2>
+        <h2 className="av3-title" data-testid="change-title">{headline}</h2>
+        {ownTitle && <CardOwnTitle text={ownTitle} />}
         {summary && <p className="sum-line" data-testid="mandate-summary">{summary}</p>}
         <p className="mc-sub">Your AI proposes this through your Setup mandate.</p>
         <MandateChangeDiff diff={diff} intentByAi />

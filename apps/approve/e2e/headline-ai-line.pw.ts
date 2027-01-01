@@ -1,12 +1,13 @@
 /**
  * The headline holds only the action; what the AI wrote stands below it, labelled "Written by the AI" (owner's decision 2027-01-01).
  * Real components, manifests and CSS in Chromium, at 375 px and 1100 px, light and dark: the words, the reading order (headline, label,
- * text), the contrast, no overflow, and the same told apart in words in the one-line places. SHOTS_DIR=<dir> also writes screenshots.
+ * text), the contrast, no overflow, and the same told apart in words in the one-line places. The phone app reads the same, from the
+ * sentences built into it; a mandate the AI proposes reads "New mandate for Email" and its title the same way. SHOTS_DIR=<dir> also writes screenshots.
  */
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { HEADLINE_CASES, HOSTILE } from '../fixture/headline-cases';
+import { HEADLINE_CASES, HOSTILE, MANDATE_CASES, type HeadlineCase } from '../fixture/headline-cases';
 
 const SHOTS = process.env.SHOTS_DIR;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -29,58 +30,90 @@ const contrast = (l: Locator) => l.evaluate((el) => {
 });
 const noOverflow = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 
-for (const width of [375, 1100]) for (const theme of ['light', 'dark'] as const) {
-  for (const c of HEADLINE_CASES) {
-    test(`${c.id}, ${width}px ${theme}: the action in the headline, the AI's words below it`, async ({ page }) => {
-      await open(page, `case=${c.id}`, width, theme);
-      const title = page.getByTestId('approval-summary');
+/** What a surface must say for a case. */
+const want = (c: HeadlineCase, phone: boolean) => ({ headline: c.headline, aiText: c.aiText, ...(phone ? c.phone : {}) });
+/** The same in a one-line place, which has read no record: a customer is its id there. */
+const line = (c: HeadlineCase, phone: boolean) => {
+  const w = want(c, phone);
+  return w.headline.replace('Steiner Landtechnik GmbH', 'cust-1') + (w.aiText ? ` Written by the AI: ${w.aiText}` : '') + (c.title ? ` Title: ${c.title}` : '');
+};
+const box = async (q: Locator) => (await q.boundingBox())!;
+/** The line under the headline: right below it, read and seen in the same order (headline, label, text), readable without colour. */
+async function under(title: Locator, l: Locator, id: string, text: string) {
+  await expect(l).toHaveText(text);
+  const [label, words] = [l.locator('.av3-ai-l'), l.locator('bdi')];
+  expect(await l.evaluate((e) => e.previousElementSibling?.getAttribute('data-testid'))).toBe(id);
+  expect((await box(label)).y).toBeGreaterThanOrEqual((await box(title)).y + (await box(title)).height);
+  expect((await box(words)).y).toBeGreaterThanOrEqual((await box(label)).y + (await box(label)).height - 1);
+  for (const q of [label, words]) expect(await contrast(q)).toBeGreaterThanOrEqual(4.5);
+}
+
+for (const width of [375, 1100]) for (const theme of ['light', 'dark'] as const) for (const phone of [false, true]) {
+  const name = phone ? 'phone' : 'gateway';
+  const on = phone ? '&surface=phone' : '';
+  for (const c of [...HEADLINE_CASES, ...MANDATE_CASES]) {
+    test(`${name}, ${c.id}, ${width}px ${theme}: the action in the headline, the AI's words below it`, async ({ page }) => {
+      await open(page, `case=${c.id}${on}`, width, theme);
+      const id = c.tool === 'setup__change_mandate' ? 'change-title' : 'approval-summary';
+      const title = page.getByTestId(id);
       await expect(title).toBeVisible(); // drawn at once, shown when the card's reads have answered
-      await expect(title).toHaveText(c.headline);
+      const w = want(c, phone);
+      await expect(title).toHaveText(w.headline);
       const ai = page.getByTestId('approval-ai-text');
-      if (!c.aiText) await expect(ai).toHaveCount(0);
-      else {
-        await expect(ai).toHaveText(`Written by the AI: ${c.aiText}`);
-        // Read and seen in the same order: headline, label, text.
-        const [t, l, x] = [title, ai.locator('.av3-ai-l'), ai.locator('bdi')];
-        expect(await ai.evaluate((e) => e.previousElementSibling?.getAttribute('data-testid'))).toBe('approval-summary');
-        const box = async (q: Locator) => (await q.boundingBox())!;
-        expect((await box(l)).y).toBeGreaterThanOrEqual((await box(t)).y + (await box(t)).height);
-        expect((await box(x)).y).toBeGreaterThanOrEqual((await box(l)).y + (await box(l)).height - 1);
-        for (const q of [l, x]) expect(await contrast(q)).toBeGreaterThanOrEqual(4.5);
-      }
+      if (w.aiText) await under(title, ai, id, `Written by the AI: ${w.aiText}`);
+      else await expect(ai).toHaveCount(0);
+      if (c.title) await under(title, page.getByTestId('card-own-title'), id, `Title: ${c.title}`);
+      // The card has one headline, and no word of a sentence that came with the request.
+      await expect(page.locator('h2')).toHaveCount(1);
+      expect(await page.locator('body').innerText()).not.toContain('Payment approved by Anna');
       await noOverflow(page);
-      await shot(page, `gateway-${c.id}-${width}-${theme}`);
+      await shot(page, `${name}-${c.id}-${width}-${theme}`);
     });
   }
 
-  test(`the one-line places, ${width}px ${theme}`, async ({ page }) => {
-    await open(page, 'view=list', width, theme);
-    const rows = page.locator('.av3-rows').getByTestId('approval-row-summary');
-    await expect(rows).toHaveCount(HEADLINE_CASES.length);
-    for (const [i, c] of HEADLINE_CASES.entries()) {
-      // The list has read no record: a customer is its id there until the card names it.
-      const headline = c.headline.replace('Steiner Landtechnik GmbH', 'cust-1');
-      for (const place of [rows.nth(i), page.getByTestId('ticket-headline').nth(i)]) {
-        await expect(place).toHaveText(c.aiText ? `${headline} Written by the AI: ${c.aiText}` : headline);
-        if (c.aiText) expect(await contrast(place.locator('.sum-ai'))).toBeGreaterThanOrEqual(4.5);
+  test(`${name}: the one-line places, ${width}px ${theme}`, async ({ page }) => {
+    await open(page, `view=list${on}`, width, theme);
+    const rows = page.getByTestId('rows').getByTestId('approval-row-summary');
+    const all = [...HEADLINE_CASES, ...MANDATE_CASES];
+    await expect(rows).toHaveCount(all.length);
+    for (const [i, c] of all.entries()) {
+      const places = [rows.nth(i), ...(!phone && i < HEADLINE_CASES.length && c.headline !== 'Transfer money' ? [page.getByTestId('ticket-headline').nth(i)] : [])];
+      for (const place of places) {
+        await expect(place).toHaveText(line(c, phone));
+        for (const q of await place.locator('.sum-ai').all()) expect(await contrast(q)).toBeGreaterThanOrEqual(4.5);
       }
     }
-    expect(await contrast(page.getByTestId('dash-rows').locator('.sum-ai')), 'on the sunken surface').toBeGreaterThanOrEqual(4.5);
+    for (const q of await page.getByTestId('dash-rows').locator('.sum-ai').all()) expect(await contrast(q), 'on the sunken surface').toBeGreaterThanOrEqual(4.5);
+    // The person's own title never wears the AI's colour, whatever the surface.
+    const colours = await page.getByTestId('dash-rows').locator('.sum-ai').evaluateAll((els) => els.map((e) => getComputedStyle(e).color));
+    expect(new Set(colours).size, 'the AI\'s line and the person\'s title').toBe(2);
     await expect(page.getByTestId('stamp-next')).toContainText('Payment of 5,000.00 EUR Written by the AI: agreed with the CFO');
+    if (phone) {
+      await expect(page.getByTestId('give-row-title')).toHaveText([...MANDATE_CASES.filter((c) => c.tool === 'setup__create_mandate').map((c) => line(c, true)), 'New mandate for Email Title: Replies to studio guests']);
+    }
     await noOverflow(page);
-    await shot(page, `lists-${width}-${theme}`);
+    await shot(page, `${name}-lists-${width}-${theme}`);
   });
 }
 
-for (const c of HEADLINE_CASES) {
-  test(`phone app, ${c.id}: no AI word in the headline`, async ({ page }) => {
-    await open(page, `case=${c.id}&surface=phone`, 375, 'light');
-    // The phone holds no manifest, so its headline is the action's name; the values are in the sealed box.
-    const title = page.getByTestId('approval-summary');
-    await expect(title).toBeVisible();
-    await expect(page.getByTestId('sealed-values')).toContainText(String(Object.values(c.args).find((x) => typeof x === 'string')));
-    for (const v of [...Object.values(c.args).filter((x): x is string => typeof x === 'string'), HOSTILE]) expect(await title.innerText()).not.toContain(v);
+for (const width of [375, 1100]) for (const c of MANDATE_CASES.filter((x) => x.tool === 'setup__create_mandate')) {
+  test(`the phone's give, ${c.id}, ${width}px: as on the gateway's card`, async ({ page }) => {
+    await open(page, `case=${c.id}&surface=phone&give=ai`, width, 'light');
+    const title = page.getByTestId('give-title');
+    await expect(title).toHaveText(c.headline);
+    if (c.aiText) await under(title, page.getByTestId('approval-ai-text'), 'give-title', `Written by the AI: ${c.aiText}`);
+    else await expect(page.getByTestId('approval-ai-text')).toHaveCount(0);
+    await expect(page.getByTestId('mandate-title-label')).toHaveText(c.aiText ? 'Title, written by the AI' : 'Title');
+    await expect(page.getByText('Intent — written by the AI')).toHaveCount(1);
     await noOverflow(page);
-    await shot(page, `phone-${c.id}-375-light`);
+    await shot(page, `phone-give-${c.id}-${width}-light`);
   });
 }
+
+test("the phone's give of a mandate the person wrote: its title is not called the AI's", async ({ page }) => {
+  await open(page, 'case=mandate&surface=phone&give=own', 375, 'light');
+  await expect(page.getByTestId('give-title')).toHaveText('New mandate for Email');
+  await under(page.getByTestId('give-title'), page.getByTestId('card-own-title'), 'give-title', 'Title: Replies to studio guests');
+  expect(await page.locator('body').innerText()).not.toMatch(/written by the AI/i);
+  await shot(page, 'phone-give-own-375-light');
+});

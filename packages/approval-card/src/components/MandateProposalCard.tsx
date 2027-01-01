@@ -4,13 +4,14 @@
  * their words are the same. A host passes the facts and the few pieces only it has (the folded rows, a note above the title); it
  * writes no markup of its own for the mandate. A test in apps/approve fails if the phone draws its own (give-card-drift.test.ts).
  *
- * Order, top to bottom: type line (MANDATE, the commitment badge, area, age) · title · summary line · [host: "prepared on"] ·
+ * Order, top to bottom: type line (MANDATE, the commitment badge, area, age) · headline (the action and the area) · the AI's title, labelled · summary line · [host: "prepared on"] ·
  * the "You sign this" tile (Intent, Commitment, Valid, Limits, Scope, Applies to, Title) · folded rows · [the commitment band sits
  * above the buttons, drawn by the host's footer with <CommitmentBand/>]. The body is a flex column; pieces carry `order` so a host can
  * put its own lines between them (the gateway's check lines, over-limit block).
  */
 import type { ReactNode } from 'react';
 import { modeView } from '../lib/mandate-proposal';
+import { CardAiText, CardOwnTitle } from './SummaryLine';
 import type { MandateFact } from '../lib/mandate-facts';
 
 // ─── Commitment: badge and band (D1 + D3) ─────────────────────────────────────
@@ -98,7 +99,13 @@ export interface MandateCardModel {
   testSetup?: boolean;
   /** `review` / `automatic` / `review_above_cap`, as the mandate carries it. */
   mode: string | null | undefined;
-  /** The proposed name of the mandate; "new mandate" is said when there is none. */
+  /** "New mandate for Customers": the action and the area, never a word of the title (lib/mandate-proposal.ts). */
+  headline: string;
+  /** The title the AI proposes, for its own line under the headline. Absent for a title the person wrote. */
+  aiTitle?: string;
+  /** The title the person wrote (a give the phone got from the person's own computer), for the same place, labelled "Title". */
+  ownTitle?: string;
+  /** The proposed name of the mandate, in full, for the tile. */
   name: string | null;
   /** The one-line summary under the title ('' = none). */
   summary: string;
@@ -171,7 +178,9 @@ export function MandateProposalBody({ model, slots = {}, titleTestId = 'approval
         <span>{model.age}</span>
         {model.testSetup && <span className="sim-mark">Test setup</span>}
       </div>
-      <h2 className="av3-title" style={{ order: 1 }} data-testid={titleTestId}>{model.area} · {model.name ?? 'new mandate'}</h2>
+      <h2 className="av3-title" style={{ order: 1 }} data-testid={titleTestId}>{model.headline}</h2>
+      {model.aiTitle && <CardAiText text={model.aiTitle} />}
+      {model.ownTitle && <CardOwnTitle text={model.ownTitle} />}
       {model.summary && <p className="sum-line" style={{ order: 1 }} data-testid="mandate-summary">{model.summary}</p>}
       {slots.afterSummary}
 

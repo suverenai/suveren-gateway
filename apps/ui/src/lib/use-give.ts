@@ -92,7 +92,7 @@ async function phoneRefusalText(e: unknown, team: string): Promise<{ code: strin
 
 const closeProblemText = (problem: string) => `Your mandate is given and active. The AI's proposal could not be withdrawn (${problem}) — reject it under Approvals.`;
 
-export function useGive(request: GiveRequest | null, o: { chain: boolean; fromProposal?: string; userId: string; onGiven?: () => void }): GiveDriver {
+export function useGive(request: GiveRequest | null, o: { chain: boolean; fromProposal?: string; /** The request comes from the form, where the person read and could change every word (the card gives the AI's own words). */ writtenByPerson?: boolean; userId: string; onGiven?: () => void }): GiveDriver {
   const [prepared, setPrepared] = useState<PreparedMandate | null>(null);
   const [prepareError, setPrepareError] = useState('');
   const [tick, setTick] = useState(0);
@@ -174,7 +174,7 @@ export function useGive(request: GiveRequest | null, o: { chain: boolean; fromPr
     setError('');
     setPhoneGive({ s: 'sending' });
     try {
-      const r = await spClient.giveOnPhone({ ...request, planHash: prepared.planHash, ...(o.fromProposal ? { fromProposal: o.fromProposal } : {}) });
+      const r = await spClient.giveOnPhone({ ...request, planHash: prepared.planHash, ...(o.fromProposal ? { fromProposal: o.fromProposal } : {}), ...(o.writtenByPerson ? { writtenByPerson: true } : {}) });
       setPhoneGive({ s: 'waiting', mandateId: r.mandateId, expiresAt: r.expiresAt });
     } catch (e) {
       const code = e instanceof MandateSignError ? e.code : undefined;

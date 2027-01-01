@@ -14,11 +14,11 @@
  *      "Proposed through" is a row)
  * The decision buttons belong to the caller (ApprovalCard).
  */
-import { approvalSummary } from '../lib/approval-summary';
+import { proposalSummary } from '../lib/proposal-summary';
 import { CardAiText } from './SummaryLine';
 import type { ReactNode } from 'react';
 import { hiddenLimitKeys, type ManifestGatingLike } from '../lib/simulation-only-limits';
-import { CREATE_MANDATE_TOOL, MANDATE_TILE_OMIT, omitLimitLabels, mandatePreviewParts, mandateTechnicalLine, mandateTitleParts, mandateTargetProfile, modeView } from '../lib/mandate-proposal';
+import { CREATE_MANDATE_TOOL, MANDATE_TILE_OMIT, omitLimitLabels, mandatePreviewParts, mandateTechnicalLine, mandateTargetProfile, modeView } from '../lib/mandate-proposal';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { approvalHost } from '../host';
 import { resolveProposalLinks, type ProposalLink } from '../lib/proposal-links';
@@ -369,7 +369,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
   const testSetup = isMandate
     ? profileIdentity(mandateTargetProfile(mandateArgs, proposal.profileId)).testSetup
     : (profileIdentity(proposal.profileId).testSetup || isTestSetupAction(proposal.tool));
-  const title = approvalSummary(proposal.tool, content.toolArgs, manifests, undefined, summaryPreviewFrom(previewData ?? undefined, content.toolArgs));
+  const title = proposalSummary(proposal, content.toolArgs, { manifests, catalog, preview: summaryPreviewFrom(previewData ?? undefined, content.toolArgs) });
   // §12.2 — "Decide by …" only inside the last 24 hours.
   const due = deadlineLabel(proposal.expiresAt, Date.now());
   const parts = mandatePreviewParts(previewData && previewData.status === 'ok' && 'body' in previewData ? previewData.body.structured : undefined);
@@ -419,6 +419,8 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
           proposalId={proposal.id}
           args={content.toolArgs as ChangeArgs}
           areaTitle={typeArea}
+          headline={title.headline}
+          ownTitle={title.title}
           onChangeMyself={openMandateScreen ? () => void handleChangeMyself() : undefined}
           editBusy={editingBeforeSigning}
           editError={editError}
@@ -452,7 +454,9 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
             age: ageLabel(proposal.createdAt * 1000, Date.now()),
             testSetup,
             mode: typeof mandateArgs?.mode === 'string' ? mandateArgs.mode : parts.mode ?? null,
-            name: mandateTitleParts(typeArea, mandateArgs).name,
+            headline: title.headline,
+            aiTitle: title.aiText,
+            name: typeof mandateArgs?.title === 'string' && mandateArgs.title.trim() ? mandateArgs.title.trim() : null,
             summary: facts.summary,
             intent: aiIntent,
             valid: facts.valid,

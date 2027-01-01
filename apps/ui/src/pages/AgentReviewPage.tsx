@@ -375,7 +375,7 @@ export function AgentReviewPage() {
   } : null;
   // The one give driver (lib/use-give.ts): the same as the approval card's "Give this mandate".
   const fromProposal = sessionStorage.getItem('agentReplacesProposal') || undefined;
-  const driver = useGive(chain ? giveRequest : null, { chain, fromProposal, userId: user?.id ?? '' });
+  const driver = useGive(chain ? giveRequest : null, { chain, fromProposal, writtenByPerson: true, userId: user?.id ?? '' });
   const { prepared, prepareError, touchView, phoneGive } = driver;
   // A give under way (chain gateways: the driver; the plain path: `submitting`) locks the form (owner decision 2026-12-30).
   const giveLocked = driver.locked || submitting;

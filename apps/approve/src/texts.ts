@@ -265,7 +265,6 @@ export const P = liveTexts({
   navDevices: 'Devices',
   // Mandates on the phone (stage D3; mockup A1–A6, B2, F2).
   giveRowKind: 'Mandate to give', // (mockup A1)
-  giveTitle: (title: string) => `Give the mandate for ${title}`, // = S13 screen 1 title
   renewTitle: (title: string) => `Extend the mandate for ${title}`, // (DEC-90: a renewal on the phone)
   giveFrom: (device: string, when: string) => `Prepared on ${device}, ${when}.`,
   giveRead: 'This is what you sign with your screen lock. Read it first.',

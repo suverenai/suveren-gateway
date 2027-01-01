@@ -24,7 +24,9 @@
  *   {path|id}            an identifier, in full, when it is a numbered one or a UUID (`isIdShaped`); else AI text
  *   {path|scope}         a value of a required, checked scope field: the manifest's executionMapping maps this argument
  *                        straight to one (the loader refuses any other target), and the value is one word without spaces;
- *                        else AI text. The gateway refuses a call outside the mandate's scope before a card exists
+ *                        else AI text. The gateway refuses a call outside the mandate's scope before a card exists.
+ *                        A host that has not checked the scope itself (`scopeChecked: false`, the phone) takes it as AI
+ *                        text; a sentence that cannot stand without it gives way to the action's name
  *   {path|short}         AI text, shortened to 60 characters
  *   {path|ref}           a record: its name when the card's attached read resolved one,
  *                        else a short reference (a long id cut to 8 characters + "…"), if it has the form of an id.
@@ -63,6 +65,8 @@ export interface Summary {
   headline: string;
   /** What the AI wrote, one line, cleaned (lib/shown-text.ts). Absent when the sentence needed none of it. */
   aiText?: string;
+  /** A mandate's own title, typed or confirmed by the person (lib/mandate-proposal.ts). Never the AI's, never inside the headline. */
+  title?: string;
 }
 
 /** The label of the AI's words, everywhere they stand beside a headline. */
@@ -134,13 +138,14 @@ function isCurrency(s: string): boolean {
 // ─── One value ───────────────────────────────────────────────────────────────
 
 /** `inPhrase`: a word of the template follows the value ("{pct} discount"), so its place cannot just close. */
-type Piece = { t: 'lit' | 'plain' | 'ai'; s: string; inPhrase?: boolean };
+type Piece = { t: 'lit' | 'plain' | 'ai'; s: string; inPhrase?: boolean; uncheckedScope?: boolean };
 interface Ctx {
   args: Record<string, unknown>;
   currency?: string;
   /** The currency argument's text when it is not a currency code: shown as the AI's words, never after the amount. */
   strangeCurrency?: string;
   mapping?: Record<string, unknown> | null;
+  scopeChecked?: boolean;
   locale?: string;
   refName?: RefName;
 }
@@ -178,7 +183,7 @@ function plainValue(v: unknown, path: string, fmt: SummaryFormat | undefined, ct
   const s = v.trim();
   if (fmt === 'ref') return isIdShaped(s) ? (s.length > 12 ? `${s.slice(0, 8)}…` : s) : undefined;
   if (fmt === 'id') return isIdShaped(s) ? s : undefined;
-  if (fmt === 'scope') return typeof ctx.mapping?.[path] === 'string' && SCOPE_WORD.test(s) ? s : undefined;
+  if (fmt === 'scope') return ctx.scopeChecked !== false && typeof ctx.mapping?.[path] === 'string' && SCOPE_WORD.test(s) ? s : undefined;
   return undefined;
 }
 
@@ -199,7 +204,7 @@ function pieces(text: string, ctx: Ctx): Piece[] | null {
     if (plain !== undefined) out.push({ t: 'plain', s: plain });
     else {
       const s = shownText(rawText(value));
-      out.push({ t: 'ai', s: fmt === 'short' ? cutText(s, SHORT_LEN) : s, inPhrase: /^\s*\p{L}/u.test(text.slice(last)) });
+      out.push({ t: 'ai', s: fmt === 'short' ? cutText(s, SHORT_LEN) : s, inPhrase: /^\s*\p{L}/u.test(text.slice(last)), uncheckedScope: fmt === 'scope' && ctx.scopeChecked === false });
     }
     if (fmt === 'money' && plain !== undefined && ctx.strangeCurrency) out.push({ t: 'lit', s: ' ' }, { t: 'ai', s: ctx.strangeCurrency });
   }
@@ -238,16 +243,17 @@ function closeGaps(all: Piece[]): string {
 export function renderSummary(
   template: string,
   args: Record<string, unknown>,
-  opts: { currencyField?: string; executionMapping?: Record<string, unknown> | null; locale?: string; refName?: RefName; attachedBody?: SummaryPreview['attachedBody'] } = {},
+  opts: { currencyField?: string; executionMapping?: Record<string, unknown> | null; scopeChecked?: boolean; locale?: string; refName?: RefName; attachedBody?: SummaryPreview['attachedBody'] } = {},
 ): { headline: string | null; aiText?: string } | null {
   const currency = resolveCurrency({ currencyField: opts.currencyField ?? 'currency' }, args, (k) => opts.attachedBody?.(k));
   const known = currency !== undefined && isCurrency(currency);
   const ctx: Ctx = {
-    args, locale: opts.locale, refName: opts.refName, mapping: opts.executionMapping,
+    args, locale: opts.locale, refName: opts.refName, mapping: opts.executionMapping, scopeChecked: opts.scopeChecked,
     ...(known ? { currency } : currency && shownText(currency) ? { strangeCurrency: shownText(currency) } : {}),
   };
   const all: Piece[] = [];
   const words: string[] = [];
+  let needsScope = false;
   // Optional parts [ … ] vanish when anything inside is empty; one with no words of its own goes whole with the AI's words.
   for (const part of template.split(/(\[[^[\]]*\])/)) {
     const optional = part.startsWith('[');
@@ -255,9 +261,10 @@ export function renderSummary(
     if (got === null) { if (optional) continue; return null; }
     words.push(...got.filter((p) => p.t === 'ai' && p.s).map((p) => p.s));
     if (optional && got.some((p) => p.t === 'ai') && !got.some((p) => p.t === 'plain' || (p.t === 'lit' && /\p{L}/u.test(p.s)))) continue;
+    if (!optional && got.some((p) => p.uncheckedScope)) needsScope = true;
     all.push(...got);
   }
-  const headline = closeGaps(all);
+  const headline = needsScope ? '' : closeGaps(all);
   const aiText = cutText([...new Set(words)].join(' · '), MAX_LEN);
   return {
     headline: /[\p{L}\p{N}]/u.test(headline) ? cutText(headline, MAX_LEN) : null,
@@ -276,8 +283,9 @@ export function approvalSummary(
   manifests: IntegrationManifest[] | undefined,
   locale?: string,
   preview?: SummaryPreview,
+  scopeChecked?: boolean,
 ): Summary {
-  return sealedSummary(tool, args, manifests, humanizeKey(splitTool(tool).toolName), locale, preview);
+  return sealedSummary(tool, args, manifests, humanizeKey(splitTool(tool).toolName), locale, preview, scopeChecked);
 }
 
 /**
@@ -291,10 +299,11 @@ export function sealedSummary(
   label: string,
   locale?: string,
   preview?: SummaryPreview,
+  scopeChecked?: boolean,
 ): Summary {
   const o = overrideFor(tool, manifests);
   const r = o?.summary && args
-    ? renderSummary(o.summary, args, { currencyField: o.display?.currencyField, executionMapping: o.executionMapping, locale, refName: preview?.refName, attachedBody: preview?.attachedBody })
+    ? renderSummary(o.summary, args, { currencyField: o.display?.currencyField, executionMapping: o.executionMapping, scopeChecked, locale, refName: preview?.refName, attachedBody: preview?.attachedBody })
     : null;
   if (!r) return { headline: label };
   return { headline: r.headline ?? label, ...(r.aiText ? { aiText: r.aiText } : {}) };

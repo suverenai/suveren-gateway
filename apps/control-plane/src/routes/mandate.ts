@@ -47,6 +47,15 @@ function takeProposalId(body: unknown): string | undefined {
   return typeof id === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(id) ? id : undefined;
 }
 
+/** Did the form send this give, where the person read and could change every word? Taken out of the body, like the proposal id. */
+function takeWrittenByPerson(body: unknown): boolean {
+  if (!body || typeof body !== 'object') return false;
+  const b = body as { writtenByPerson?: unknown };
+  const yes = b.writtenByPerson === true;
+  delete b.writtenByPerson;
+  return yes;
+}
+
 /**
  * The unlock password the person typed for THIS give, or `withPlatform: true` (Windows Hello instead; a computer with the password
  * check key): taken OUT of the body, so it is never
@@ -244,6 +253,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
   // Give on the phone (plan 4.4 "Transport", DEC-86): the same prepared plan as /sign, sealed to the person's devices; the phone grants it.
   router.post('/give-on-phone', async (req, res) => {
     const proposalId = takeProposalId(req.body);
+    const writtenByPerson = takeWrittenByPerson(req.body);
     const request = (req.body ?? {}) as MandateRequest;
     try {
       const d: CeremonyDeps = { ...deps(), newAuthorizationId: () => `authz_${randomUUID()}` };
@@ -252,7 +262,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       if (typeof echoed !== 'string') { res.status(422).json({ error: 'mandate_refused', code: 'prepare_required', message: 'The mandate was not prepared on this page; nothing was sent.' }); return; }
       const now = await prepareMandate(request, d);
       if (now.planHash !== echoed) { res.status(422).json({ error: 'mandate_refused', code: 'changed_since_prepare', message: 'What would be granted changed since it was shown; nothing was sent. Look at it again.' }); return; }
-      const sent = await giveOnPhone(request, d, { proposalId });
+      const sent = await giveOnPhone(request, d, { proposalId, writtenByPerson });
       // This page waits for it from now on (its first poll comes 2 s later; the phone can be quicker).
       notePageWaiting(sent.mandateId);
       res.json({ ok: true, ...sent });

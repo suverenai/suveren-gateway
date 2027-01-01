@@ -17,7 +17,7 @@ function sourcesOf(names: ChangeNames): NameSources {
   return Array.isArray(names) ? { manifests: names } : names ?? {};
 }
 
-export const CHANGE_MANDATE_TOOL = 'setup__change_mandate';
+export { CHANGE_MANDATE_TOOL } from './mandate-proposal';
 
 export interface ChangeArgs {
   mandate_id?: string;

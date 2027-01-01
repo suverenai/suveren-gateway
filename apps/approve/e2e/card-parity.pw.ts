@@ -11,7 +11,7 @@ import { CASES } from '../fixture/cases';
 const SHOTS = process.env.SHOTS_DIR;
 
 interface Seen {
-  mode: string | null; band: string | null; title: string; valid: string; limits: string[]; scope: string[]; workspace: string | null;
+  mode: string | null; band: string | null; title: string; ai: string | null; valid: string; limits: string[]; scope: string[]; workspace: string | null;
   name: string | null; intent: string | null; request: string | null; history: string | null; summary: string | null;
 }
 
@@ -33,6 +33,7 @@ async function seen(page: Page, id: string, card: 'gateway' | 'phone', width: nu
     mode: await text('[data-testid=mode-badge]'),
     band: await text('[data-testid=commitment-band]'),
     title: (await text(card === 'phone' ? '[data-testid=give-title]' : '[data-testid=approval-summary]'))!,
+    ai: await text('[data-testid=approval-ai-text]'),
     valid: (await text('[data-testid=mandate-valid]'))!,
     limits: await pairs('[data-testid=mandate-limits]'),
     scope: await pairs('[data-testid=mandate-scope]'),
@@ -57,7 +58,7 @@ for (const width of [390, 1100]) {
       const gateway = await seen(page, c.id, 'gateway', width, 'dark');
       // The gateway card also shows the host's own rows ("Decide by …") that the phone has none of; the facts are the card's own.
       const phone = await seen(page, c.id, 'phone', width, 'dark');
-      for (const key of ['mode', 'band', 'title', 'valid', 'limits', 'scope', 'workspace', 'name', 'intent', 'summary', 'request', 'history'] as const) {
+      for (const key of ['mode', 'band', 'title', 'ai', 'valid', 'limits', 'scope', 'workspace', 'name', 'intent', 'summary', 'request', 'history'] as const) {
         expect(phone[key], `${c.id} ${width}px: ${key}`).toEqual(gateway[key]);
       }
       expect(gateway.valid).toMatch(/^\d+ (days|hours) \(until .+\)$/);
