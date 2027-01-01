@@ -117,7 +117,7 @@ function checkTolerated() {
   const cases = [
     [[install], true], [[install, conhost], true],
     [[], false], [[conhost], false], [[`12 ${npm} exec some-server`], false], [[`12 ${npm} ci`], false],
-    [[install, '14 "C:\\node\\node.exe" server.js'], false], [[install, '15 node records-mcp/dist/index.js'], false],
+    [[install, '14 "C:\\node\\node.exe" server.js'], false], [[install, '15 node some-connector/dist/index.js'], false],
   ];
   for (const [left, want] of cases) if (onlyConnectorInstall(left) !== want) throw new Error(`onlyConnectorInstall(${JSON.stringify(left)}) is not ${want}`);
 }
