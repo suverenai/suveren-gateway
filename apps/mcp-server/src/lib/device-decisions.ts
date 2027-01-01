@@ -235,6 +235,8 @@ export interface DeviceCpClient {
    * Untrusted until {@link checkBody} compared it with the hashes of the mandate. Throws {@link BodyRefused}.
    */
   openBody(mandateId: string, version: number, grantHash: string): Promise<{ scope: Record<string, string | number>; intent: string }>;
+  /** This person's mandates no device of their account stands behind any more, as the control plane judged them. Throws when it could not. */
+  notStanding?(): Promise<Array<{ authorizationId: string; code: string; mandateId?: string; profileId: string; ownerDid: string }>>;
 }
 
 /** The sealed body of a mandate did not arrive (`body_not_received`) or could not be accepted; anything else is an error of asking. */
@@ -282,7 +284,7 @@ export async function controlPlaneHasPassword(): Promise<boolean | undefined> {
 
 /**
  * How this computer gives a mandate, as the control plane says it: `legacy` (no device chain: the old **Sign mandate** button),
- * `password` (this computer gives with the unlock password typed on the page), `device` (Touch ID here or a phone: a button that starts with **Give this mandate**), `none` (a chain, but neither Touch ID nor
+ * `password` (this computer gives with the unlock password typed on the page), `device` (Touch ID here or a phone: a button that starts with **Give**), `none` (a chain, but neither Touch ID nor
  * a phone added). Undefined when the control plane did not answer: the caller keeps the text device keys give anyway.
  */
 export async function controlPlaneGiveWay(): Promise<'legacy' | 'device' | 'password' | 'none' | undefined> {
@@ -352,6 +354,11 @@ export const controlPlaneDevice: DeviceCpClient = {
     const body = await cpCall('POST', '/internal/mandate-grant/body', { mandateId, version, grantHash }) as { scope?: unknown; intent?: unknown };
     if (typeof body.intent !== 'string' || typeof body.scope !== 'object' || body.scope === null || Array.isArray(body.scope)) throw new Error('unreadable answer');
     return { scope: body.scope as Record<string, string | number>, intent: body.intent };
+  },
+  async notStanding() {
+    const body = await cpCall('GET', '/internal/mandate-grant/not-standing') as { mandates?: unknown };
+    if (!Array.isArray(body.mandates)) throw new Error('unreadable answer');
+    return body.mandates as Awaited<ReturnType<NonNullable<DeviceCpClient['notStanding']>>>;
   },
   async sendReceipt(mandateId, version, grantHash) {
     await cpCall('POST', '/internal/mandate-grant/receipt', { mandateId, version, grantHash });

@@ -58,7 +58,7 @@ export const DEVICE_MESSAGES: Record<string, string> = {
   connect_timeout: 'Connect did not come back.',
   connect_failed: 'Connect failed.',
   connect_callback_done: 'You can close this tab.',
-  connect_callback_unknown: 'Nothing to connect.',
+  connect_callback_unknown: 'This page no longer works. Close this tab and go back to the Suveren Gateway page. If the account is not connected there, connect it again.',
   // the Authority Server
   as_unreachable: 'The Authority Server could not be reached.',
   as_certificate: 'The Authority Server could not be reached: its certificate is not trusted.',

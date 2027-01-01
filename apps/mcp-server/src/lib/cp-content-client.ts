@@ -40,7 +40,7 @@ export interface ProposalContentWire {
   context?: string;
 }
 
-/** A reader that could not get a wrap, and why: a code (the page's wording is approval-card `S8`, DRAFT). */
+/** A reader that could not get a wrap, and why: a code (the page's wording is approval-card `S8`). */
 export interface UnreadableReader { did: string; code: string }
 
 /** What the gateway adds beside the arguments so a card can be drawn and checked (plan 5): its own data, never the AI's text. */

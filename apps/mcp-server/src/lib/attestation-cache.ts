@@ -4,6 +4,7 @@
  * Fetches from SP on-demand and caches with TTL awareness.
  */
 
+import { GIVEN_ON_REMOVED_DEVICE } from '@hap/core/mandate-grant';
 import { computeBoundsHash, decodeMandateBlob, getProfile, verifyMandateSignature, type Subject } from '@hap/core';
 import { SPClient, type SPAttestationsResult, type SPPendingItem } from './sp-client';
 import { readPairing, fingerprintOf } from './as-pairing';
@@ -148,6 +149,9 @@ export interface CachedAuthorization {
   groupId?: string;
 }
 
+/** Verdicts of a check that could not be MADE (the Authority Server or the control plane unreachable): not a refusal. */
+const TRANSIENT_CHECKS: readonly string[] = ['grants_unavailable', 'chain_unavailable', 'device_state_unavailable', 'body_unavailable'];
+
 export class AttestationCache {
   private spPublicKey: string | null = null;
   private spPublicKeyFetchedAt = 0;
@@ -177,7 +181,7 @@ export class AttestationCache {
    */
   private grantGate: GrantGate | null = null;
   /** Authorizations the gate refused, with the reason: shown to the person, never honoured. In memory, like the cache. */
-  private withheld = new Map<string, { code: string; text: string; profileId?: string; ownerDid?: string; mandateId?: string }>();
+  private withheld = new Map<string, { code: string; text: string; profileId?: string; ownerDid?: string; mandateId?: string; /** Never held on this computer: known from the Authority Server's list only ({@link syncNotStanding}). */ listedByServer?: true }>();
   /**
    * Why the last `syncAuthorization` of an id gave nothing although no check refused it: the Authority Server did not serve it
    * (`unknown`), SAID it is revoked (`revoked`, an unsigned flag), a revoke signed by the owner's device verified here
@@ -230,9 +234,15 @@ export class AttestationCache {
     // (revoked) here too. A failed check keeps the entry until it is not confirmed for GRANT_MAX_AGE_MS (then it is hidden, not deleted).
     // Held-back mandates too: a refusal drops the entry from `authorizations`, so without them here a mandate that was held back and
     // then ended (revoked or replaced) would stay on the page's held-back list until the gateway restarts.
-    for (const id of new Set([...this.authorizations.keys(), ...this.withheld.keys()])) {
+    // And stored gates the server never answered about (the re-sync after the sign-in failed on them): without them such a mandate
+    // neither comes back nor is its revocation ever learned.
+    const unanswered = this.storedGateIds().filter(id => !this.ending.has(id) && !this.authorizations.has(id) && !this.withheld.has(id));
+    // As the re-sync does before it asks: which workspace is active, so a mandate of another one is not honoured.
+    if (unanswered.length > 0) await this.refreshActiveWorkspace();
+    for (const id of new Set([...this.authorizations.keys(), ...[...this.withheld].filter(([, w]) => !w.listedByServer).map(([id]) => id), ...unanswered])) {
       try { await this.syncAuthorization(id); } catch { /* kept until stale */ }
     }
+    await this.syncNotStanding();
   }
 
   startGrantRecheck(): void {
@@ -285,8 +295,52 @@ export class AttestationCache {
   }
 
   /** Every mandate this gateway holds back, with the gateway's own verdict (for the page's "held back" list; read-only). */
-  withheldList(): Array<{ authorizationId: string; code: string; profileId?: string; ownerDid?: string; mandateId?: string }> {
-    return [...this.withheld.entries()].map(([authorizationId, w]) => ({ authorizationId, code: w.code, profileId: w.profileId, ownerDid: w.ownerDid, mandateId: w.mandateId }));
+  withheldList(): Array<{ authorizationId: string; code: string; profileId?: string; ownerDid?: string; mandateId?: string; listedByServer?: true }> {
+    return [...this.withheld.entries()].map(([authorizationId, w]) => ({ authorizationId, code: w.code, profileId: w.profileId, ownerDid: w.ownerDid, mandateId: w.mandateId, ...(w.listedByServer ? { listedByServer: true as const } : {}) }));
+  }
+
+  /** Where {@link syncNotStanding} asks (the control plane, which verifies each one); unset without device keys. */
+  private notStanding: (() => Promise<Array<{ authorizationId: string; code: string; mandateId?: string; profileId: string; ownerDid: string }>>) | null = null;
+  useNotStanding(ask: typeof this.notStanding): void { this.notStanding = ask; }
+
+  /**
+   * The person's mandates no device of their account stands behind any more, those this computer never held included: after a recovery on a
+   * new computer, and after a device was removed, they are listed as held back (never as usable), so the page offers "Give again" and the AI
+   * can say what happened. Only ever adds a refusal. When it cannot be asked, what was listed stays.
+   */
+  async syncNotStanding(o: { /** Answer after this long with what is known; the asking goes on behind it. */ waitMs?: number; /** Not asked again when the last answer is younger. */ maxAgeMs?: number } = {}): Promise<void> {
+    if (!this.notStanding) return;
+    for (const id of this.withheld.keys()) if (this.withheld.get(id)?.listedByServer && this.isReplaced(id)) this.withheld.delete(id);
+    if (o.maxAgeMs !== undefined && Date.now() - this.notStandingAt < o.maxAgeMs) return;
+    // One question at a time. A caller that needs the state as it is now (after an end) waits for the next one, not for one already on its way.
+    const run = o.maxAgeMs !== undefined && this.notStandingRun ? this.notStandingRun : (this.notStandingRun ?? Promise.resolve()).then(() => this.askNotStanding());
+    this.notStandingRun = run;
+    void run.finally(() => { if (this.notStandingRun === run) this.notStandingRun = null; });
+    if (o.waitMs === undefined) return run;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([run, new Promise<void>(r => { timer = setTimeout(r, o.waitMs); timer.unref?.(); })]);
+    clearTimeout(timer);
+  }
+  private notStandingAt = 0;
+  private notStandingRun: Promise<void> | null = null;
+
+  private async askNotStanding(): Promise<void> {
+    if (!this.notStanding) return;
+    let list: Awaited<ReturnType<NonNullable<typeof this.notStanding>>>;
+    try { list = await this.notStanding(); } catch { return; }
+    this.notStandingAt = Date.now();
+    const now = new Set(list.map(m => m.authorizationId));
+    // Given again, ended or expired meanwhile: no longer one that waits for the person.
+    for (const [id, w] of this.withheld) if (w.listedByServer && !now.has(id)) this.withheld.delete(id);
+    for (const m of list) {
+      // An entry of this list follows its newest verdict; one this computer's own check made stays.
+      if (this.withheld.get(m.authorizationId)?.listedByServer && this.withheld.get(m.authorizationId)!.code !== m.code) this.withheld.delete(m.authorizationId);
+      if (this.withheld.has(m.authorizationId) || this.authorizations.has(m.authorizationId) || this.isReplaced(m.authorizationId) || this.removedHere.has(m.authorizationId)) continue;
+      this.withheld.set(m.authorizationId, {
+        code: m.code, profileId: m.profileId, ownerDid: m.ownerDid, ...(m.mandateId ? { mandateId: m.mandateId } : {}), listedByServer: true,
+        text: 'no device in the person\'s account stands behind it any more. The person gives it again on the gateway page.',
+      });
+    }
   }
 
   /**
@@ -330,6 +384,14 @@ export class AttestationCache {
    * A later answer must name the same limits; the server cannot swap in another mandate it signed (review of #412).
    */
   private pinnedBoundsHash: (authorizationId: string) => string | undefined = () => undefined;
+
+  /** The authorizations whose gate is stored on this computer (the gate store). */
+  private storedGateIds: () => string[] = () => [];
+
+  /** Wire the gate store's ids (shared-state.ts). */
+  useStoredGates(ids: () => string[]): void {
+    this.storedGateIds = ids;
+  }
 
   /** Wire the gate store's pins (shared-state.ts). */
   usePinnedBounds(pin: (authorizationId: string) => string | undefined): void {
@@ -519,7 +581,7 @@ export class AttestationCache {
     // WS3 defence-in-depth: never hand back a mandate of another workspace
     // — drop it from the cache so the next sync re-learns it clean.
     if (this.isForeignWorkspace(auth.groupId)) {
-      this.authorizations.delete(path);
+      this.invalidate(path); // known, not merely unconfirmed
       return null;
     }
 
@@ -678,7 +740,7 @@ export class AttestationCache {
       if (!g.ok) {
         // A check that could not be MADE (the Authority Server or the control plane unreachable) does not end what was verified a
         // moment ago: the entry stays until it is stale (GRANT_MAX_AGE_MS). Every other refusal drops it at once.
-        const transient = ['grants_unavailable', 'chain_unavailable', 'device_state_unavailable', 'body_unavailable'].includes(g.code);
+        const transient = TRANSIENT_CHECKS.includes(g.code);
         if (!transient) this.authorizations.delete(result.authorization_id);
         let ownerDid: string | undefined;
         let mandateId: string | undefined;
@@ -832,7 +894,7 @@ export class AttestationCache {
     for (const [path, auth] of this.authorizations) {
       // WS3 defence-in-depth — see isForeignWorkspace's doc comment.
       if (this.isForeignWorkspace(auth.groupId)) {
-        this.authorizations.delete(path);
+        this.invalidate(path); // of another workspace: known, not merely unconfirmed
         continue;
       }
       if (this.stale(path)) continue; // hidden until a re-check confirms it again (see above)
@@ -866,14 +928,39 @@ export class AttestationCache {
     // Key by the per-ceremony id — grants can never merge or overwrite.
     this.authorizations.set(auth.authorizationId, auth);
     this.verifiedAt.set(auth.authorizationId, Date.now());
+    this.ending.delete(auth.authorizationId);
   }
 
   /**
    * Remove a cached authorization by path. Called when the SP reports the
    * attestation has been revoked, so subsequent list calls reflect reality.
    */
-  invalidate(path: string): void {
+  invalidate(path: string, code?: unknown): void {
     this.authorizations.delete(path);
+    // Why it went, for the change note ({@link whyGone}): the server's own word, else only that it is not usable here.
+    if (code === 'MANDATE_REVOKED') this.ending.set(path, 'revoked');
+    else if (code === 'MANDATE_EXPIRED') this.ending.set(path, 'expired');
+    else if (!this.ending.has(path)) this.ending.set(path, 'unknown');
+  }
+
+  /**
+   * Why a mandate is not honoured here any more, when that is KNOWN: an ending the server or the owner's device said, the person's
+   * replacement, or a check that refused it. `undefined`: nothing ended it; it was just not confirmed lately (no sign-in, the
+   * server unreachable) or never asked about since the start. Words for the AI only; nothing is authorised from it.
+   */
+  whyGone(authorizationId: string): 'revoked' | 'expired' | 'on_hold' | 'unusable' | undefined {
+    if (this.isReplaced(authorizationId)) return 'revoked';
+    const held = this.withheld.get(authorizationId);
+    if (held?.code === 'mandate_revoked') return 'revoked';
+    // Nobody ended it: the device it was given on left the account, and the person can give it again.
+    if (held?.code === GIVEN_ON_REMOVED_DEVICE) return 'on_hold';
+    const ending = this.ending.get(authorizationId);
+    if (ending === 'revoked' || ending === 'revoked_verified' || ending === 'replaced') return 'revoked';
+    if (ending === 'expired' || ending === 'expired_signed') return 'expired';
+    if (ending === 'unknown' || this.removedHere.has(authorizationId)) return 'unusable';
+    if (held && !TRANSIENT_CHECKS.includes(held.code)) return 'unusable';
+    // Cached and honoured, but not in the AI's list (hidden for another reason): not usable for it.
+    return this.getAuthorization(authorizationId) ? 'unusable' : undefined;
   }
 
   /** Flag an authorization as needing re-approval (V9/item 9) — see

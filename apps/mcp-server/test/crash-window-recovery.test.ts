@@ -196,7 +196,7 @@ function restartedGateway(as: ReviewAs, dir: string) {
 const textOf = (r: { content: Array<{ type: string; text?: string }> }) => (r.content[0] as { text: string }).text;
 
 /** E5 B (text round addendum 2, approved 2026-12-30): stopped before running, too old or no kept copy. */
-const E5_STOPPED = `Proposal ${PROPOSAL.id} was approved and its ticket was issued, but this gateway stopped before running it — nothing ran. A new attempt needs a new request and approval.`;
+const E5_STOPPED = `Proposal ${PROPOSAL.id} was approved and its ticket was issued, but this gateway stopped before running it — nothing ran. That ticket still counts against the mandate's limits. A new attempt needs a new request and approval, and counts again.`;
 
 describe('the crash window: the gateway dies after the ticket was issued and before it wrote its next row', () => {
   let dir: string;
@@ -615,7 +615,7 @@ describe('text round addendum 2 (approved 2026-12-30): what the AI is told about
   it('E4 A: the record of what ran cannot be read; its path never reaches the AI', async () => {
     writeFileSync(join(dir, 'execution-journal.json'), '{ not json');
     const gw = restartedGateway(as, dir);
-    const E4 = `Proposal ${PROPOSAL.id} was not run: this gateway cannot read its own record of what ran, so it runs nothing until that is fixed. Tell the person to restart the gateway; if it stays, they should contact support.`;
+    const E4 = `Proposal ${PROPOSAL.id} was not run: this gateway cannot read its own record of what ran, so it runs nothing until that is fixed. Tell the person to restart the gateway. If this message comes back, tell them nothing was run.`;
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       // a committed proposal: the journal is read when its ticket is asked for

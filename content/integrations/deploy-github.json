@@ -79,7 +79,7 @@
         }
       },
       "release": {
-        "summary": "Release {repo} to {environment}",
+        "summary": "Release {repo|scope} to {environment|scope}",
         "executionMapping": {
           "repo": "allowed_repos",
           "environment": "allowed_environments",

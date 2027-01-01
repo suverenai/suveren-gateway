@@ -17,5 +17,5 @@ export function teamSettingsHref(spUrl: string, groupId: string | null | undefin
   return `${spUrl.replace(/\/$/, '')}/dashboard/groups/${encodeURIComponent(groupId)}?tab=profiles`;
 }
 
-/** DRAFT: the link text next to an admin's "not enabled" line. */
+/** The link text next to an admin's "not enabled" line. */
 export const ENABLE_IN_TEAM_SETTINGS = 'Open the team settings';

@@ -56,6 +56,13 @@ export interface Told {
 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 32);
 
+/** When a mandate runs out: the first domain left without a live blob; per domain the latest counts (a renewal beside the old one). */
+function endOf(attestations: Array<{ domain: string; expiresAt: number }>): number {
+  const latest = new Map<string, number>();
+  for (const a of attestations) latest.set(a.domain, Math.max(latest.get(a.domain) ?? 0, a.expiresAt));
+  return Math.min(...latest.values());
+}
+
 /** The state an AI should have now, for the mandates it may see (same filter as the brief). */
 export function currentTold(
   auths: EnrichedAuthorization[],
@@ -70,7 +77,7 @@ export function currentTold(
       title: a.title ?? areaName(a.profileId.replace(/@.*$/, '').split('/').pop() ?? a.profileId),
       area: a.profileId.replace(/@.*$/, ''),
       fingerprint: sha(JSON.stringify([a.bounds ?? a.frame, a.context ?? {}, a.signedCommitmentMode ?? null])),
-      expiresAt: Math.min(...a.attestations.map(x => x.expiresAt)),
+      expiresAt: endOf(a.attestations),
     }))
     .sort((x, y) => x.id.localeCompare(y.id));
   return { brief: brief ? sha(brief) : '', mandates };
@@ -85,6 +92,26 @@ export function sameTold(a: Told, b: Told): boolean {
 function sameTools(a: string[] | undefined, b: string[] | undefined): boolean {
   if (!a || !b) return a === b;
   return a.length === b.length && [...a].sort().every((x, i) => x === [...b].sort()[i]);
+}
+
+/**
+ * What this gateway knows about a mandate that is no longer in the list: it was `revoked` (or replaced), it `expired`, or it is
+ * `on_hold` (the device it was given on left the account; the person can give it again), or it is
+ * `unusable` here for another reason (held back, no longer known to the server, removed from this computer). `undefined`: it is only
+ * not confirmed right now (no sign-in, no fresh answer from the Authority Server). A missing mandate alone is never an ending: after
+ * a night without a sign-in the AI was told that mandates nobody had revoked were "revoked" (field, 2027-01-01).
+ */
+export type WhyGone = 'revoked' | 'expired' | 'on_hold' | 'unusable' | undefined;
+
+/**
+ * What the AI should be taken to know now: the list as it is, plus every mandate it was told that is merely not confirmed. Those
+ * stay "told", so they are neither called ended now nor "added" when the gateway has a sign-in again.
+ */
+export function carryUnconfirmed(from: Told, now: Told, whyGone: (id: string) => WhyGone, nowSeconds: number = Math.floor(Date.now() / 1000)): Told {
+  const listed = new Set(now.mandates.map(m => m.id));
+  const kept = from.mandates.filter(m => !listed.has(m.id) && m.expiresAt > nowSeconds && whyGone(m.id) === undefined);
+  if (kept.length === 0) return now;
+  return { ...now, mandates: [...now.mandates, ...kept].sort((x, y) => x.id.localeCompare(y.id)) };
 }
 
 export type SinceWhen = 'chat' | 'app';
@@ -119,6 +146,7 @@ export function changeNote(
   to: Told,
   when: SinceWhen,
   currentBrief: string | null,
+  whyGone: (id: string) => WhyGone,
   nowSeconds: number = Math.floor(Date.now() / 1000),
 ): string | undefined {
   const parts: string[] = [];
@@ -142,13 +170,19 @@ export function changeNote(
       gone.splice(gone.indexOf(g), 1);
     }
   }
-  const expired = gone.filter(m => m.expiresAt <= nowSeconds);
-  const revoked = gone.filter(m => m.expiresAt > nowSeconds);
+  // "revoked" and "expired" only where that is known, never from absence.
+  const why = (m: MandateSeen): WhyGone => (m.expiresAt <= nowSeconds ? 'expired' : whyGone(m.id) ?? 'unusable');
+  const expired = gone.filter(m => why(m) === 'expired');
+  const revoked = gone.filter(m => why(m) === 'revoked');
+  const onHold = gone.filter(m => why(m) === 'on_hold');
+  const unusable = gone.filter(m => why(m) === 'unusable');
   const events = [
     added.length > 0 ? `added ${quoted(added)}` : '',
     edited.length > 0 ? `edited ${quoted(edited)}` : '',
     revoked.length > 0 ? `revoked ${quoted(revoked)}` : '',
     expired.length > 0 ? `expired ${quoted(expired)}` : '',
+    onHold.length > 0 ? `on hold until given again ${quoted(onHold)}` : '',
+    unusable.length > 0 ? `no longer usable on this gateway ${quoted(unusable)}` : '',
   ].filter(Boolean);
   if (events.length > 0) {
     parts.push(`Mandates changed ${since(when)}: ${events.join('; ')}. For the details call list-authorizations.`);
@@ -268,6 +302,8 @@ type ToolResult = { content?: Array<Record<string, unknown>>; [k: string]: unkno
 export interface ChangeNoticeDeps {
   /** What the AI should have now. */
   now: () => Told;
+  /** Why a mandate the AI was told is missing from `now`; undefined = only not confirmed right now (see {@link WhyGone}). */
+  whyGone: (authorizationId: string) => WhyGone;
   /** The brief's text, for the note. */
   currentBrief: () => string | null;
   ledger?: Pick<ChangeLedger, 'lastTold' | 'record'>;
@@ -392,8 +428,8 @@ export class SessionChangeNotice {
         this.toolsWhen = 'app';
       }
     }
-    const now = this.deps.now();
-    const changed = changeNote(this.told, now, this.when, this.deps.currentBrief());
+    const now = carryUnconfirmed(this.told, this.deps.now(), this.deps.whyGone);
+    const changed = changeNote(this.told, now, this.when, this.deps.currentBrief(), this.deps.whyGone);
     this.told = now;
     this.when = 'chat';
     const tools = this.newTools();

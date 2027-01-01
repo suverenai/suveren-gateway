@@ -406,6 +406,8 @@ describe('createGatedToolHandler — SP receipt integration', () => {
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain('could not be archived locally');
     expect(result.content[0].text).toContain('disk full (simulated)');
+    // The ticket was issued, so it stays counted; the AI is told a new try counts again.
+    expect(result.content[0].text).toContain("The action was not executed. The ticket was issued and stays counted against the mandate's limits. Trying again is a new action and counts again.");
   });
 
   it('blocks tool call when SP rejects with 403', async () => {
@@ -436,8 +438,10 @@ describe('createGatedToolHandler — SP receipt integration', () => {
     expect(postReceipt).toHaveBeenCalledOnce();
     expect((im.callTool as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled();
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain('SP unavailable');
+    expect(result.content[0].text).toContain('The Authority Server cannot be reached — tool call blocked.');
     expect(result.content[0].text).toContain('fetch failed');
+    // A lost response may still have been counted (the AS never gives a count back): the AI is told so.
+    expect(result.content[0].text).toContain("Nothing ran. The Authority Server may still have counted this request against the mandate's limits. A new try counts again.");
   });
 
   it('A1: blocks a write whose manifest declares no action_type (fail closed, no receipt request)', async () => {

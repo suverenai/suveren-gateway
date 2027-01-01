@@ -38,7 +38,8 @@ import type { MandateGrants, GiveVia, Issued, IssueInput, PreparedGrant, PhoneGi
 import { createHash } from 'node:crypto';
 import { canonicalize } from '@hap/core';
 import { GrantRefusal } from './mandate-grants';
-import type { PhoneGiveStore } from './phone-give-store';
+import type { PhoneGiveRecord, PhoneGiveStore } from './phone-give-store';
+import type { PersonsWord } from './mandate-grants';
 import type { CheckAuth } from './platform-checks';
 
 export interface MandateRequest {
@@ -178,7 +179,7 @@ export interface MandatePlan {
 
 export class MandateRefused extends Error {
   /** Why, in a form a caller can act on without reading the sentence. */
-  constructor(message: string, readonly code?: 'profile_not_enabled' | 'not_a_grantor' | 'not_your_mandate' | 'mandate_not_active' | 'no_change' | 'changed_since_proposal' | 'scope_at_least_one' | 'grant_refused' | 'delivery_failed' | 'approval_not_ready' | 'team_limit_exceeded' | 'duration_too_long', readonly detail?: Record<string, unknown>) { super(message); }
+  constructor(message: string, readonly code?: 'profile_not_enabled' | 'not_a_grantor' | 'not_your_mandate' | 'mandate_not_active' | 'no_change' | 'changed_since_proposal' | 'scope_at_least_one' | 'grant_refused' | 'delivery_failed' | 'approval_not_ready' | 'team_limit_exceeded' | 'duration_too_long' | 'phone_holds_other' | 'phone_keeps_change' | 'phone_unchecked' | 'given_already', readonly detail?: Record<string, unknown>) { super(message); }
 }
 
 /**
@@ -369,6 +370,24 @@ export function fillRequiredDefaults<T extends Record<string, unknown>>(limits: 
     if (d?.required === true && out[field] === undefined && d.default !== undefined && d.default !== null) out[field] = d.default;
   }
   return out as T;
+}
+
+/**
+ * The request for an AI's proposed mandate as the card on this computer sends it (apps/ui lib/card-give.tsx `giveRequestFromProposal`):
+ * the area's own version, every limit and scope field it has a default for filled in, the verified name shown as on the card. The
+ * give offered to the phone is then the very one the card would give, and the card can wait for it.
+ */
+export async function asCardSends(req: MandateRequest, deps: CeremonyDeps): Promise<MandateRequest> {
+  const profile = await resolveProfile(deps.as, String(req.profile));
+  const fill = (values: unknown, schema: unknown): Record<string, unknown> => {
+    const out: Record<string, unknown> = { ...(values && typeof values === 'object' && !Array.isArray(values) ? values : {}) };
+    for (const [k, def] of Object.entries((schema as { fields?: Record<string, { default?: unknown }> } | undefined)?.fields ?? {})) {
+      const d = def?.default;
+      if (k !== 'profile' && k !== 'path' && out[k] === undefined && (typeof d === 'string' || (typeof d === 'number' && Number.isFinite(d)))) out[k] = d;
+    }
+    return out;
+  };
+  return { ...req, limits: fill(req.limits, profile.boundsSchema) as MandateRequest['limits'], scope: fill(req.scope, profile.scopeSchema) as MandateRequest['scope'], discloseIdentity: true };
 }
 
 /** Validate the request and resolve everything needed — creates nothing. */
@@ -648,37 +667,153 @@ type StoredContext = Omit<GrantedContext, 'issueInput'>;
  * the same plan and the same grant members as `createMandate` on this gateway, sealed to the person's devices. Nothing is requested from
  * the Authority Server until the phone's grant is here and matches (`pollPhoneGive`). The wait is kept in the vault across a restart.
  */
-export async function giveOnPhone(req: MandateRequest, deps: CeremonyDeps, o: { proposalId?: string; requestContext?: Record<string, unknown> } = {}): Promise<{ mandateId: string; mandateVersion: number; expiresAt: number }> {
+export async function giveOnPhone(req: MandateRequest, deps: CeremonyDeps, o: { proposalId?: string; /** The words that are the person's, although this give carries out an AI proposal (edited before signing). */ personsWords?: PersonsWord[]; requestContext?: Record<string, unknown> } = {}): Promise<{ mandateId: string; mandateVersion: number; expiresAt: number }> {
   if (!deps.grants?.active()) refuse('This gateway has no device chain, so there is no phone to give the mandate on.');
-  // One give per AI proposal: the one already waiting (offered when the proposal arrived, or sent from the card) is the one the phone shows,
-  // and it is always reused: the phone must show exactly what it signs, and the Authority Server cannot withdraw a prepared row, so a
-  // second give for the same request would leave two on the phone (and a grant nobody completes).
-  if (o.proposalId) {
-    const waiting = deps.grants!.phoneGives.byProposal(o.proposalId);
-    if (waiting) {
-      const g = waiting.record.give as { mandateVersion?: unknown; expiresAt?: unknown };
-      if (typeof g.mandateVersion === 'number' && typeof g.expiresAt === 'number') return { mandateId: waiting.mandateId, mandateVersion: g.mandateVersion, expiresAt: g.expiresAt };
-    }
-  }
+  return o.proposalId ? oneAtATime(o.proposalId, () => sendGive(req, deps, o)) : sendGive(req, deps, o);
+}
+
+async function sendGive(req: MandateRequest, deps: CeremonyDeps, o: { proposalId?: string; personsWords?: PersonsWord[]; requestContext?: Record<string, unknown> }): Promise<{ mandateId: string; mandateVersion: number; expiresAt: number }> {
   const plan = await planMandate(req, deps);
   const ctx = await grantedContext(req, plan, deps);
+  let proposalId = o.proposalId;
+  if (proposalId) {
+    // One give per AI proposal: the phone shows one card for it, and the Authority Server cannot withdraw a prepared give. So the one
+    // already waiting is the answer when it says exactly what was confirmed here, and anything else is refused: the person must never
+    // find on the phone something other than what they last saw on the computer, nor two cards of which only one works.
+    await refuseIfGiven(proposalId, deps);
+    let waiting = deps.grants!.phoneGives.byProposal(proposalId);
+    // Past its own end the phone offers it no more, and it could never be given.
+    if (waiting && (waiting.record.give as unknown as PhoneGive).expiresAt <= deps.grants!.phoneGives.nowSeconds()) {
+      deps.grants!.phoneGives.drop(waiting.mandateId);
+      waiting = null;
+    }
+    if (waiting) {
+      const g = waiting.record.give as unknown as PhoneGive;
+      const theOneWaiting = { mandateId: waiting.mandateId, mandateVersion: g.mandateVersion, expiresAt: g.expiresAt };
+      const same = await sameGive(waiting.record, ctx.issueInput, deps);
+      // Not when its request was decided (rejected on the phone): the phone shows that give no more, so waiting for it would wait for
+      // nothing. Only the Authority Server's plain answer counts; "not found" does not.
+      if (same && !(await proposalDecided(proposalId, deps))) return theOneWaiting;
+      if (!(await dropWaitingIfProposalEnded(waiting.mandateId, deps))) {
+        if (same) return theOneWaiting; // the phone's grant is stored already: it is finished, never given twice
+        return g.op === 'change' ? refuse(PHONE_KEEPS_CHANGE, 'phone_keeps_change') : refuse(PHONE_HOLDS_OTHER, 'phone_holds_other');
+      }
+    }
+    // A request that is closed (the person rejected the earlier version on the phone): this is the person's own give. Under the closed
+    // request the phone would not show it.
+    if (await proposalDecided(proposalId, deps)) proposalId = undefined;
+  }
+  // A change from the Change screen: the Authority Server keeps one per version, so the same change sent again is the one already waiting.
+  if (req.replaces) {
+    const store = deps.grants!.phoneGives;
+    for (const { mandateId } of store.list()) {
+      const record = store.get(mandateId);
+      const g = record?.give as unknown as PhoneGive | undefined;
+      if (!record || !g || g.op !== 'change' || record.proposalId !== proposalId || g.expiresAt <= store.nowSeconds()) continue;
+      if ((record.ctx as { req?: { replaces?: unknown } }).req?.replaces !== req.replaces) continue;
+      if (await sameGive(record, ctx.issueInput, deps)) return { mandateId, mandateVersion: g.mandateVersion, expiresAt: g.expiresAt };
+    }
+  }
   let give: PhoneGive;
   try {
     give = await deps.grants!.sendToPhone(ctx.issueInput, {
       title: plan.title,
       workspace: plan.groupName,
       ...(req.replaces ? { previous: await previousOf(req.replaces, deps) } : {}),
-      ...(o.proposalId ? { proposalId: o.proposalId } : {}),
+      ...(proposalId ? { proposalId } : {}),
+      // Said for every give that began as an AI's proposal, also when that request is closed by now and the give goes out under none:
+      // the phone must still show the AI's unchanged words as the AI's. Empty: all of them are the AI's.
+      // A give the person wrote themselves names its words too.
+      ...(o.proposalId || o.personsWords?.length ? { personsWords: o.personsWords ?? [] } : {}),
       ...(o.requestContext ? { requestContext: o.requestContext } : {}),
     });
-  } catch (err) { return grantRefused(err); }
+  } catch (err) {
+    // A change is the next version of its mandate, and the Authority Server keeps one prepared give per version, also of a closed request.
+    if (err instanceof GrantRefusal && err.code === 'PREPARED_EXISTS') return refuse(PHONE_KEEPS_CHANGE, 'phone_keeps_change');
+    return grantRefused(err);
+  }
   const { issueInput: _fn, ...stored } = ctx;
-  deps.grants!.phoneGives.hold(give.mandateId, { give: give as unknown as Record<string, unknown>, ctx: stored as unknown as Record<string, unknown>, ...(o.proposalId ? { proposalId: o.proposalId } : {}) });
+  deps.grants!.phoneGives.hold(give.mandateId, { give: give as unknown as Record<string, unknown>, ctx: stored as unknown as Record<string, unknown>, ...(proposalId ? { proposalId } : {}) });
   return { mandateId: give.mandateId, mandateVersion: give.mandateVersion, expiresAt: give.expiresAt };
 }
 
+const PHONE_HOLDS_OTHER = 'The phone still holds an earlier version of this mandate. Nothing was sent.';
+const PHONE_KEEPS_CHANGE = 'An earlier change of this mandate is still kept for the phone. Nothing was sent.';
+
+/** Is the give that waits on the phone exactly this one: every signed member, how long it lasts, and the title? */
+async function sameGive(record: PhoneGiveRecord, input: IssueInput, deps: CeremonyDeps): Promise<boolean> {
+  const held = (record.ctx as { plan?: { title?: unknown; ttlSeconds?: unknown } }).plan;
+  if (!held || held.title !== input.title) return false;
+  try {
+    return await deps.grants!.plansSame(input, record.give as unknown as PhoneGive, held.ttlSeconds === input.ttlSeconds);
+  } catch (err) { return grantRefused(err); }
+}
+
+/** For the give page, before the button is pressed: does the phone hold another version of the mandate this request would give? */
+export async function phoneHoldsOther(proposalId: string, req: MandateRequest, deps: CeremonyDeps): Promise<'mandate' | 'change' | null> {
+  const waiting = deps.grants?.phoneGives.byProposal(proposalId);
+  const g = waiting?.record.give as unknown as PhoneGive | undefined;
+  if (!waiting || !g || g.expiresAt <= deps.grants!.phoneGives.nowSeconds()) return null;
+  const plan = await planMandate(req, deps);
+  const ctx = await grantedContext(req, plan, deps);
+  if (await sameGive(waiting.record, ctx.issueInput, deps)) return null;
+  if (await dropWaitingIfProposalEnded(waiting.mandateId, deps)) return null;
+  return g.op === 'change' ? 'change' : 'mandate';
+}
+
+/** Everything that gives one AI proposal (sent to the phone, or given on this computer) runs one after the other. */
+const proposalQueue = new Map<string, Promise<unknown>>();
+function oneAtATime<T>(proposalId: string, run: () => Promise<T>): Promise<T> {
+  const before = proposalQueue.get(proposalId) ?? Promise.resolve();
+  const mine = before.then(run, run);
+  const settled = mine.catch(() => undefined).then(() => { if (proposalQueue.get(proposalId) === settled) proposalQueue.delete(proposalId); });
+  proposalQueue.set(proposalId, settled);
+  return mine;
+}
+
+const GIVEN_ALREADY = 'This mandate was already given on the phone. Nothing more was given.';
+/** AI proposals being given on this computer right now: the phone's give for them is not put in force meanwhile. */
+const givingHere = new Set<string>();
+/** Gives of the phone whose mandate is being requested right now. */
+const requesting = new Set<string>();
+
+/** One proposal becomes one mandate: refuse when it was given already, or the phone's grant is stored and only waits to be put in force. */
+async function refuseIfGiven(proposalId: string, deps: CeremonyDeps): Promise<void> {
+  const g = givenForProposal.get(proposalId);
+  if (g && Date.now() - g.at < GIVEN_KEEP_MS) refuse(GIVEN_ALREADY, 'given_already');
+  const waiting = deps.grants?.phoneGives.byProposal(proposalId);
+  if (!waiting) return;
+  if (requesting.has(waiting.mandateId)) refuse(GIVEN_ALREADY, 'given_already');
+  let issued: Issued | null;
+  try { issued = await deps.grants!.phoneGrant(waiting.record.give as unknown as PhoneGive); } catch (err) {
+    // A grant that can never be used stands in no one's way; an answer that did not come does.
+    if (isFinalGrantRefusal(err)) return;
+    return refuse('The gateway could not check whether your phone has given this mandate already. Nothing was given. Try again.', 'phone_unchecked');
+  }
+  if (issued) refuse(GIVEN_ALREADY, 'given_already');
+}
+
+/**
+ * Give an AI proposal on this computer while its give may still wait on the phone: only one of the two may become a mandate. The phone's
+ * grant is looked for first; while the person confirms here the phone's give is not put in force; once given here it is forgotten, so a
+ * phone that still signs it gives nothing.
+ */
+export async function giveHereInstead<T extends { authorizationId: string }>(proposalId: string | undefined, op: 'grant' | 'change', deps: CeremonyDeps, run: () => Promise<T>, via: () => GiveVia | undefined): Promise<T> {
+  if (!proposalId) return run();
+  return oneAtATime(proposalId, async () => {
+    givingHere.add(proposalId);
+    try {
+      await refuseIfGiven(proposalId, deps);
+      const r = await run();
+      dropProposalGive(proposalId, deps);
+      noteProposalGiven(proposalId, r.authorizationId, op, via());
+      return r;
+    } finally { givingHere.delete(proposalId); }
+  });
+}
+
 /** Stop waiting for the give of this AI proposal on the phone (it was given on this computer instead). True when one was waiting. */
-export function dropProposalGive(proposalId: string, deps: CeremonyDeps): boolean {
+function dropProposalGive(proposalId: string, deps: CeremonyDeps): boolean {
   const waiting = deps.grants?.phoneGives.byProposal(proposalId);
   return waiting ? deps.grants!.phoneGives.drop(waiting.mandateId) : false;
 }
@@ -781,6 +916,9 @@ async function pollPhoneGiveOnce(mandateId: string, deps: CeremonyDeps): Promise
   }
   if (!issued) return { state: 'waiting' };
   const rc = p.ctx as { kind?: unknown; req?: RenewRequest; asBody?: Record<string, unknown>; boundsHash?: string; scopeHash?: string };
+  // The person is giving the same proposal on this computer at this moment: only one of the two becomes a mandate (giveHereInstead).
+  if (p.proposalId && givingHere.has(p.proposalId)) return { state: 'waiting', transient: true };
+  requesting.add(mandateId);
   // The give is dropped only once the mandate is requested (or the request failed for good): a failure on the way keeps it.
   let r: { authorizationId: string; revokeError?: string };
   try {
@@ -790,7 +928,7 @@ async function pollPhoneGiveOnce(mandateId: string, deps: CeremonyDeps): Promise
   } catch (err) {
     if (err instanceof RetryLater) return { state: 'waiting', transient: true, why: whyKept(err) };
     return endGive(mandateId, err, store);
-  }
+  } finally { requesting.delete(mandateId); }
   store.drop(mandateId);
   phoneGiveDone.set(mandateId, { at: Date.now(), authorizationId: r.authorizationId, ...(r.revokeError ? { revokeError: r.revokeError } : {}) });
   if (p.proposalId) noteProposalGiven(p.proposalId, r.authorizationId, (p.give as { op?: unknown }).op === 'change' ? 'change' : 'grant', 'phone');
@@ -896,6 +1034,15 @@ async function proposalOpen(proposalId: string, deps: CeremonyDeps): Promise<boo
   } catch { return null; }
 }
 
+/** Was the AI request decided (rejected, sent back, closed)? Only the Authority Server's plain answer counts; anything else is "no". */
+async function proposalDecided(proposalId: string, deps: CeremonyDeps): Promise<boolean> {
+  try {
+    const got = await deps.as('GET', `/api/proposals/${encodeURIComponent(proposalId)}`);
+    const p = (got.body?.proposal ?? got.body) as { status?: unknown } | undefined;
+    return got.status === 200 && typeof p?.status === 'string' && p.status !== 'pending';
+  } catch { return false; }
+}
+
 /**
  * The AI request a waiting give carries out has ended: drop the give, unless the phone's grant is already stored (then the next check
  * finishes it: the phone closes the request itself once it has given). True when the give was dropped.
@@ -911,9 +1058,15 @@ export async function dropWaitingIfProposalEnded(mandateId: string, deps: Ceremo
   return store.drop(mandateId);
 }
 
-/** The person stopped waiting for the phone on this page. The prepared row runs out at the Authority Server by itself. */
-export function cancelPhoneGive(mandateId: string, deps: CeremonyDeps): boolean {
-  return deps.grants?.phoneGives.drop(mandateId) ?? false;
+/**
+ * The person stopped waiting for the phone on this page. The prepared row runs out at the Authority Server by itself. The give of an AI
+ * proposal stays: the phone had it before this page asked and still shows it, so it must still work there, and an edited version must
+ * still be held against it (`kept`). So does a change: the Authority Server keeps it for its version and takes no other meanwhile.
+ */
+export function cancelPhoneGive(mandateId: string, deps: CeremonyDeps): { ok: boolean; kept: boolean } {
+  const record = deps.grants?.phoneGives.get(mandateId);
+  if (record && (record.proposalId || (record.give as { op?: unknown }).op === 'change')) return { ok: true, kept: true };
+  return { ok: deps.grants?.phoneGives.drop(mandateId) ?? false, kept: false };
 }
 
 /** POST /api/as/mandate. An answer that says "not now" (no answer, 5xx, 429, 401 sign-in ran out) is a {@link RetryLater}: nothing was issued. */
@@ -974,6 +1127,9 @@ async function requestGranted(ctx: StoredContext, issued: Issued, deps: Ceremony
   // A new mandate in place of one from before this chain: the old one is a different mandate, so the Authority Server did not end it.
   // It stops here first, then it is revoked (the same retirement as a give without device keys; a failed revoke is told and retried).
   if (req.replaces && issued.retiresReplaced) {
+    // Given on a removed device: this device can also sign its end, so the person's other devices see a proven end. Without a grant to end
+    // (from before device keys) this is refused, and the retirement below does it alone.
+    await grants.revoke(req.replaces).catch(() => {});
     const retired = await retireReplaced(req.replaces, authorizationId, deps);
     return { authorizationId, plan, ...retired };
   }

@@ -3,17 +3,18 @@ import type { BoundCut } from '@suveren/approval-card/lib/profile-upgrade';
 import { useState, useEffect, useRef } from 'react';
 import { LoadGate, Gated, SkelLine, SkelBlock, SkelButton, SkelArea } from '@suveren/approval-card/components/LoadGate';
 import { autoTitleUnlessTyped } from '../lib/auto-title';
+import { personsWordsOf } from '@suveren/approval-card/lib/create-mandate-prefill';
 import { COMMITMENT_LABEL, COMMITMENT_REVIEW, COMMITMENT_AUTOMATIC } from '@suveren/approval-card/lib/commitment-words';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { spClient } from '../lib/sp-client';
 import { computeBoundsHashBrowser } from '../lib/frame';
-import { StepIndicator } from '../components/StepIndicator';
+import { StepIndicator, WIZARD_STEP, shownStepNumber } from '../components/StepIndicator';
 import { DomainBadge } from '../components/DomainBadge';
 import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
 import { offeredCommitModes, settleCommitMode, toProtocolMode } from '../lib/commit-mode';
-import { overCapText } from '../lib/over-cap-text';
-import { effectiveCapKind } from '../lib/team-caps';
+import { overCapText, shortApproverNames, noApproverCanClear, hardCapSentence } from '../lib/over-cap-text';
+import { effectiveCapKind, capViolation } from '../lib/team-caps';
 import { scopesOverlap } from '../lib/scope-overlap';
 import { formatScopeFieldValue } from '../lib/scope-labels';
 import { useSourceManifests } from '@suveren/approval-card/lib/source-manifests';
@@ -44,7 +45,7 @@ import { useSpUrl, teamSettingsHref, ENABLE_IN_TEAM_SETTINGS } from '../lib/use-
 
 /** Under Commitment, and above the give button, when the profile allows no mode at all. */
 const NO_MODE_TEXT = 'This profile allows no commitment mode, so no mandate can be signed under it. Its publisher must fix the profile.';
-/** Above the give button when the title field is empty. DRAFT: wording not yet approved by the owner. */
+/** Above the give button when the title field is empty (owner-approved 2026-12-31). */
 export const GIVE_TITLE_NEEDED = 'Give this mandate a title.';
 
 /** An existing active grant under the same profile, with its local scope. */
@@ -61,6 +62,8 @@ interface GateData {
   /** Discovered display names per context field (value → label). */
   contextLabels?: Record<string, Record<string, string>>;
   gateContent: { intent: string };
+  /** The AI's intent, when the form was opened from its proposal (create-mandate-prefill.ts). */
+  aiIntent?: string;
 }
 
 interface AuthData {
@@ -136,6 +139,8 @@ export function AgentReviewPage() {
   // so the creator sees who the authority is being shared with before signing.
   const [profileConfig, setProfileConfig] = useState<ProfileConfig | null>(null);
   const [approverNames, setApproverNames] = useState<string[]>([]);
+  /** The approvers' bare names for the over-cap sentences (the list shows name and email); name (email) where two share a name. */
+  const [approverShortNames, setApproverShortNames] = useState<string[]>([]);
   // Track whether the profile-config fetch has completed so the Approvers
   // row can distinguish "loading" from "no approvers configured".
   const [profileConfigLoaded, setProfileConfigLoaded] = useState(false);
@@ -172,6 +177,7 @@ export function AgentReviewPage() {
       context: gate.context ?? {},
       contextLabels: gate.contextLabels ?? undefined,
       gateContent: gate.gateContent,
+      ...(typeof gate.aiIntent === 'string' ? { aiIntent: gate.aiIntent } : {}),
     };
 
     setAuthData(auth);
@@ -250,9 +256,11 @@ export function AgentReviewPage() {
           // user list (works on older SP deployments — same data, looser
           // privacy scope, but already public via /api/users).
           const map = new Map<string, string>();
+          const bare = new Map<string, string>();
           for (const u of users) {
             const label = u.name && u.email ? `${u.name} (${u.email})` : (u.name || u.email || u.id);
             map.set(u.id, label);
+            if (u.name) bare.set(u.id, u.name);
           }
           const groupMembers =
             (groupData as { members?: Array<{ userId?: string; id?: string; name?: string; email?: string }> })?.members ?? [];
@@ -261,10 +269,12 @@ export function AgentReviewPage() {
             if (!id) continue;
             if (m.name && m.email) map.set(id, `${m.name} (${m.email})`);
             else if (m.name) map.set(id, m.name);
+            if (m.name) bare.set(id, m.name);
             // else leave whatever listUsers gave us
           }
           const names = (config.approvers ?? []).map(id => map.get(id) ?? id);
           setApproverNames(names);
+          setApproverShortNames(shortApproverNames((config.approvers ?? []).map(id => ({ name: bare.get(id), label: map.get(id) ?? id }))));
           setApproverIds(config.approvers ?? []);
           const admin = ((groupData as { members?: Array<{ name?: string; email?: string; role?: string }> })?.members ?? []).find(m => m.role === 'admin');
           if (admin) setAdminName(admin.name || admin.email || '');
@@ -369,7 +379,7 @@ export function AgentReviewPage() {
   } : null;
   // The one give driver (lib/use-give.ts): the same as the approval card's "Give this mandate".
   const fromProposal = sessionStorage.getItem('agentReplacesProposal') || undefined;
-  const driver = useGive(chain ? giveRequest : null, { chain, fromProposal, userId: user?.id ?? '' });
+  const driver = useGive(chain ? giveRequest : null, { chain, fromProposal, personsWords: personsWordsOf(gateData?.gateContent.intent ?? '', gateData?.aiIntent ?? aiIntent), userId: user?.id ?? '' });
   const { prepared, prepareError, touchView, phoneGive } = driver;
   // A give under way (chain gateways: the driver; the plain path: `submitting`) locks the form (owner decision 2026-12-30).
   const giveLocked = driver.locked || submitting;
@@ -537,18 +547,59 @@ export function AgentReviewPage() {
   const giveCapText = giveCaps.length === 0 ? null : giveCaps.length === 1 ? giveCaps[0].value : giveCaps.map(c => `${c.label} ${c.value}`).join(', ');
   // Only caps an approver clears count here: a hard cap, an enum cap or a read limit is refused, never routed to anyone.
   const approvalCaps = profileConfig ? Object.entries(profileConfig.caps ?? {}).filter(([k]) => effectiveCapKind(profileConfig, profile?.boundsSchema?.fields?.[k] as never, k) === 'approval') : [];
-  const approvalCapText = approvalCaps.length === 0 ? null : approvalCaps.length === 1
+  // One per-action cap reads as its value ("Above 100 EUR"); one that counts over time (the schema's cumulative bound type) or
+  // several read labelled, so a daily total is never read as a per-action amount.
+  const capCounts = (k: string): boolean => /^cumulative_/.test(String((profile?.boundsSchema?.fields?.[k] as { boundType?: { kind?: string } } | undefined)?.boundType?.kind ?? ''));
+  const approvalCapForm = approvalCaps.length > 1 ? 'several' as const : approvalCaps.length === 1 && capCounts(approvalCaps[0][0]) ? 'one' as const : 'amount' as const;
+  const approvalCapText = approvalCaps.length === 0 ? null : approvalCapForm === 'amount'
     ? limitValueText(profile?.boundsSchema?.fields?.[approvalCaps[0][0]], approvalCaps[0][1])
     : approvalCaps.map(([k, v]) => `${limitLabel(k)} ${limitValueText(profile?.boundsSchema?.fields?.[k], v)}`).join(', ');
-  const { subLine: approversSubLine, bottomNote } = overCapText({
+  // The caps nobody can approve past, labelled: said beside the approval caps (mixed caps), never folded into them.
+  const hardCaps = profileConfig ? Object.entries(profileConfig.caps ?? {}).filter(([k]) => effectiveCapKind(profileConfig, profile?.boundsSchema?.fields?.[k] as never, k) !== 'approval') : [];
+  const hardCapsText = hardCaps.length === 0 ? null : hardCaps.map(([k, v]) => `${limitLabel(k)} ${limitValueText(profile?.boundsSchema?.fields?.[k], v)}`).join(', ');
+  const overCapInput = {
     mode: toProtocolMode(commitMode),
     anyCap: hasCaps,
     approvalCapText,
-    otherApprovers: approverNames.filter((_, i) => approverIds[i] !== user?.id),
-    allApprovers: approverNamesStr,
+    approvalCapForm,
+    allCapsText: giveCapText,
+    hardCapsText,
+    hardCapCount: hardCaps.length,
+    otherApprovers: (approverShortNames.length === approverIds.length ? approverShortNames : approverNames).filter((_, i) => approverIds[i] !== user?.id),
     approvals: profileConfig?.approvals ?? 1,
-  });
-  const showBottomNote = !!(profileConfig?.approvers?.length) && bottomNote !== '';
+  };
+  const { subLine: approversSubLine, bottomNote } = overCapText(overCapInput);
+  // Nobody can approve above the cap: the approvers' list gets no "must approve first" header (the AS refuses such a ticket).
+  const capCannotBeCleared = noApproverCanClear(overCapInput);
+  // One statement per page: the approvers row says it (the over-cap sentence, or GiveApprovers' lines) whenever the row shows,
+  // also with caps and no approver at all; the note under the button only where the row does not (independent review 2027-01-01).
+  const approversRowSaysIt = profileConfigLoaded && right.can;
+  const showBottomNote = !authData.isPersonal && bottomNote !== '' && !approversRowSaysIt;
+  // A limit of this mandate above a team cap nobody can approve past: the Authority Server refuses the give itself. Blocked here
+  // only for the caps this page classifies as hard (team-caps effectiveCapKind, the same rule as the Authority Server's: no
+  // approvers, a gatekeeper-enforced field, a choice (enum) field, or a cap stored as hard), compared as the server compares
+  // them (number with number, a choice by its order). The server refuses a limit above such a cap on both wires (0.7 checkCaps
+  // cap_exceeded, 0.8 checkGroupCeilings GROUP_CAP_EXCEEDED), so a give the server would accept is never blocked. 0.8 also
+  // treats cumulative caps and caps nobody can reach as hard; those the page leaves to the server.
+  // A gateway with device keys prepares the give in its control plane, which refuses the same limits there (planGrant
+  // cap_exceeded, shown as prepared.blocked): the page adds nothing of its own on that path.
+  const limitAboveHardCap = !chain && profileConfig ? Object.keys(profileConfig.caps ?? {}).map((k) => {
+    const requested = gateData.bounds[k];
+    const fieldDef = profile?.boundsSchema?.fields?.[k] as { boundType?: { kind?: string; values?: readonly string[] } } | undefined;
+    const v = capViolation(profileConfig, k, fieldDef as never, requested as number | string | undefined);
+    if (!v || v.kind !== 'hard') return null;
+    const values = fieldDef?.boundType?.kind === 'enum' ? fieldDef.boundType.values ?? [] : [];
+    const at = typeof v.cap === 'string' ? values.indexOf(v.cap) : -1;
+    const text = (x: string | number) => limitValueText(fieldDef as never, x);
+    return {
+      label: limitLabel(k), value: text(requested as string | number), cap: text(v.cap),
+      opts: {
+        ...(at >= 0 ? { allowed: values.slice(at).map(text) } : {}),
+        // not listed (simulation-only): the wizard's limits step seeds it at the cap (BoundsEditor seedBoundValue)
+        ...(hiddenLimits.has(k) ? { hiddenStep: shownStepNumber(WIZARD_STEP.limits) } : {}),
+      },
+    };
+  }).find((x) => x !== null) ?? null : null;
   const approverBlocked = chain && giveBlocked(approverLines(approverIds.map(id => ({ userId: id, name: id })), unconfirmedIds), user?.id);
   // The profile may allow only some modes (e.g. review only); offer exactly
   // those — the AS refuses any other (commitment_mode_not_allowed).
@@ -613,7 +664,7 @@ export function AgentReviewPage() {
   const giveSummary = giveSummaryLine({ limits: gateData.bounds as Record<string, string | number>, scope: gateData.context, durationSeconds: ttlSeconds, boundsSchema: profile?.boundsSchema as never, scopeSchema: profile?.scopeSchema as never, hidden: hiddenLimits });
   const overlapWarningText = `This grant's scope overlaps an existing grant on ${overlapProfileName} (scoped to: ${overlapScopes}). The agent may act under either. Per-action limits take the more permissive value, and daily limits add together — two grants of 10/day allow 20/day. Approval is not weakened: if either grant requires review, review still applies. Confirm this is intended before authorizing.`;
 
-  const giveDisabled = submitting || approverBlocked || (chain && (!prepared || !!prepared.blocked)) || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || ttlExceedsMax || atLeastOneUnmet.length > 0;
+  const giveDisabled = submitting || limitAboveHardCap !== null || approverBlocked || (chain && (!prepared || !!prepared.blocked)) || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || ttlExceedsMax || atLeastOneUnmet.length > 0;
 
   // Owner, 2026-12-30: a reason that keeps the give button off is said right above the button too, not only at its
   // field further up (a duration of 372 days left "Give this mandate with Touch ID" off with the reason out of sight).
@@ -624,6 +675,7 @@ export function AgentReviewPage() {
     : undefined;
   const giveBlockedReason: string | null =
     blockedByTeamGate ? [right.reason, right.fix].filter(Boolean).join(' ')
+    : limitAboveHardCap ? S13.giveLimitAboveHardCap(limitAboveHardCap.label, limitAboveHardCap.value, limitAboveHardCap.cap, limitAboveHardCap.opts)
     : noModeAllowed ? NO_MODE_TEXT
     : firstUnconfirmed ? `${S13.giveUnconfirmedReason(firstUnconfirmed.name, adminName || S13.heldAdminUnknown)} ${S13.giveUnconfirmedStep(adminName || S13.heldAdminUnknown)}`
     : !authTitle.trim() ? GIVE_TITLE_NEEDED
@@ -633,8 +685,8 @@ export function AgentReviewPage() {
 
   return (
     <>
-      <StepIndicator currentStep={4} onStepClick={s => {
-        if (s <= 3 && !giveLocked) navigate(`/mandates/new/intent?step=${s}`);
+      <StepIndicator currentStep={WIZARD_STEP.sign} onStepClick={s => {
+        if (s < WIZARD_STEP.sign && !giveLocked) navigate(`/mandates/new/intent?step=${s}`);
       }} disabled={giveLocked} />
 
       {/* DEC-98: the whole review card appears once the profile and its team rules are in. */}
@@ -754,14 +806,14 @@ export function AgentReviewPage() {
           </label>
         </div>
 
-        {/* ── The record: decisions made in steps 2–3, quiet by design.
+        {/* ── The record: decisions made in the earlier steps, quiet by design.
               Each block links back to the step that owns it. ── */}
         <div className="info-section-label">What you are signing — set in previous steps</div>
 
         <div className="info-block">
           <div className="info-head">
             <span className="info-title">Intent</span>
-            <button className="info-edit" onClick={() => navigate('/mandates/new/intent?step=3')}>edit in step 3</button>
+            <button className="info-edit" data-testid="edit-intent" onClick={() => navigate(`/mandates/new/intent?step=${WIZARD_STEP.intent}`)}>edit in step {shownStepNumber(WIZARD_STEP.intent)}</button>
           </div>
           <div style={{ whiteSpace: 'pre-wrap' }}>{gateData.gateContent.intent}</div>
         </div>
@@ -770,7 +822,7 @@ export function AgentReviewPage() {
           <div className="info-block">
             <div className="info-head">
               <span className="info-title">Scope &amp; Limits</span>
-              <button className="info-edit" onClick={() => navigate('/mandates/new/intent?step=2')}>edit in step 2</button>
+              <button className="info-edit" data-testid="edit-limits" onClick={() => navigate(`/mandates/new/intent?step=${WIZARD_STEP.limits}`)}>edit in step {shownStepNumber(WIZARD_STEP.limits)}</button>
             </div>
             <BoundsCutNotice cuts={boundsCut} profile={profile} current={gateData.bounds as Record<string, string | number>} shown={new Set(boundsEntries.map(([k]) => k))} />
             <dl className="info-kv">
@@ -793,6 +845,11 @@ export function AgentReviewPage() {
                 </span>
               ))}
             </dl>
+            {limitAboveHardCap && (
+              <p role="alert" className="msg-error" data-testid="limit-above-hard-cap" style={{ margin: '0.5rem 0 0' }}>
+                {S13.giveLimitAboveHardCap(limitAboveHardCap.label, limitAboveHardCap.value, limitAboveHardCap.cap, limitAboveHardCap.opts)}
+              </p>
+            )}
           </div>
         )}
 
@@ -838,7 +895,12 @@ export function AgentReviewPage() {
                   </>
                 ) : chain && approverIds.length > 0 ? (
                   <GiveApprovers
-                    capText={giveCapText}
+                    capText={approvalCapText}
+                    capForm={approvalCapForm}
+                    allCapsText={giveCapText}
+                    anyCap={hasCaps}
+                    refusedLine={capCannotBeCleared ? approversSubLine : hardCapsText ? hardCapSentence(hardCapsText, hardCaps.length) : undefined}
+                    cannotClear={capCannotBeCleared}
                     count={profileConfig?.approvals ?? 1}
                     approvers={approverLines(approverIds.map((id, i) => ({ userId: id, name: approverNames[i] ?? id })), unconfirmedIds)}
                     adminName={adminName || S13.heldAdminUnknown}
@@ -939,6 +1001,8 @@ export function AgentReviewPage() {
           <div className={phoneGive.s === 'given' ? 'card av3-card av3-given-alone' : 'card av3-card'} data-testid="give-phone-card" style={{ position: 'relative' }}>
             <GivePhoneFooter
               view={phoneGive.s === 'refused' ? { s: 'refused', message: phoneGive.message } : { s: phoneGive.s }}
+              keptOnPhone={phoneGive.s === 'stopped' && phoneGive.kept === true}
+              holdsOther={prepared?.phoneHoldsOther}
               disabled={!giveRequest || !prepared || approverBlocked || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || ttlExceedsMax || atLeastOneUnmet.length > 0}
               seconds={driver.signedSeconds}
               onGive={() => { void handleGiveOnPhone(); }}
@@ -998,9 +1062,11 @@ export function AgentReviewPage() {
           </div>
         )}
 
-        <div style={{ marginTop: '1rem', fontSize: '0.75rem', color: 'var(--text-tertiary)', textAlign: 'center', display: showBottomNote ? 'block' : 'none' }}>
-          {bottomNote}
-        </div>
+        {showBottomNote && (
+          <div data-testid="give-bottom-note" style={{ marginTop: '1rem', fontSize: '0.75rem', color: 'var(--text-tertiary)', textAlign: 'center' }}>
+            {bottomNote}
+          </div>
+        )}
       </div>
       </Gated>
       </LoadGate>

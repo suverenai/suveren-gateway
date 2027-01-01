@@ -46,6 +46,8 @@ export interface MandatePrefillGate {
   bounds: Record<string, string | number>;
   context: Record<string, string | number>;
   gateContent: { intent: string };
+  /** The AI's intent as proposed: while the form still holds exactly this, the words stay the AI's (`personsWordsOf`). */
+  aiIntent?: string;
   /** Read by AgentReviewPage the same way Copy/Edit's `templateMode` is. */
   templateMode?: 'automatic' | 'review';
   /** Seconds — read by AgentReviewPage the same way Copy/Edit's `templateTtl` is. */
@@ -76,12 +78,22 @@ export function mandatePrefillGate(args: CreateMandateProposalArgs): MandatePref
   const bounds = scalarRecord(args.limits);
   const context = scalarRecord(args.scope);
   const intent = typeof args.intent === 'string' ? args.intent : '';
-  const gate: MandatePrefillGate = { bounds, context, gateContent: { intent } };
+  const gate: MandatePrefillGate = { bounds, context, gateContent: { intent }, ...(intent ? { aiIntent: intent } : {}) };
   if (args.mode === 'automatic' || args.mode === 'review') gate.templateMode = args.mode;
   if (typeof args.duration_hours === 'number' && args.duration_hours > 0) {
     gate.templateTtl = Math.round(args.duration_hours * 3600);
   }
   return gate;
+}
+
+/** The words of a give that are the person's, although it carries out an AI proposal. */
+export type PersonsWord = 'title' | 'intent';
+/**
+ * The form never takes over the AI's title (it makes one from the area, or the person types it), so the title is not the AI's. The
+ * intent is prefilled with the AI's: it is the person's only once they changed it.
+ */
+export function personsWordsOf(intent: string, aiIntent: string | null | undefined): PersonsWord[] {
+  return aiIntent && aiIntent.trim() === intent.trim() ? ['title'] : ['title', 'intent'];
 }
 
 /**

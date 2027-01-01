@@ -6,6 +6,7 @@
 import { LoadGate, Gated, SkelBlock, SkelButton, SkelLine, SkelTitle, SkelArea, useNetworkSettled } from '@suveren/approval-card/components/LoadGate';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Proposal } from '@suveren/approval-card/types';
+import { setReader } from '@suveren/approval-card/lib/tell-admin';
 import { BUILD_COMMIT, PHONE_FIRST_SETUP } from './lib/config';
 import { createRuntime } from './lib/runtime';
 import type { DeviceSession } from './lib/session';
@@ -217,6 +218,11 @@ function Screens() {
     }
     const account = await rt.accounts.read();
     if (!account) { locked(errorText('not_paired')); return; }
+    // Who reads, for the ending of a message: only what this phone's own checks left (a team list it verified that names this
+    // account); signed in with none: security warnings end "If you are in a team, tell your team admin.", other messages carry
+    // no ending (only those texts have one). "In a company, tell your administrator." only before sign-in.
+    const standing = await rt.accounts.teamStanding(account.root_did);
+    setReader(standing === 'admin' ? { kind: 'admin' } : standing === 'member' ? { kind: 'member' } : { kind: 'no-team-checked' }); // signed in, no team this phone verified (review 2027-01-01)
     bindPhoneHost({ api: rt.api, reader: rt.reader, keys: rt.keys, ownKeyId: account.key_id, userId: r.session.user.id, bearer: () => rt.session.bearer(), session: rt.session, accounts: rt.accounts });
     // Notifications that are on send their subscription again (renewed by the browser, or deleted after a 410). Quiet.
     const bearer = rt.session.bearer();
@@ -1017,6 +1023,7 @@ function Devices({ rt, persistent, updated, onAdd, onEnded, onRemovedSelf, start
       <DashboardPasskeyCard
         request={{ code: item.code, email: item.email, credentialAt: item.credentialAt, expiresAt: item.expiresAt }}
         view={passkeyView} canApprove
+        buttonLabel={P.passkeyApprove} waitingLabel={P.touchWait}
         onApprove={() => void approveOne(item)}
         onCancel={() => { passkeyGen.current++; setPasskeyView({ s: 'offered' }); }}
         onClose={() => { setPasskeyOpen(false); setPasskeyView({ s: 'offered' }); void readPasskeys(); }} />

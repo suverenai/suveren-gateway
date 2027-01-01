@@ -14,10 +14,11 @@
  *      "Proposed through" is a row)
  * The decision buttons belong to the caller (ApprovalCard).
  */
-import { approvalSummary } from '../lib/approval-summary';
+import { proposalSummary } from '../lib/proposal-summary';
+import { CardAiText, Headline } from './SummaryLine';
 import type { ReactNode } from 'react';
 import { hiddenLimitKeys, type ManifestGatingLike } from '../lib/simulation-only-limits';
-import { CREATE_MANDATE_TOOL, MANDATE_TILE_OMIT, omitLimitLabels, mandatePreviewParts, mandateTechnicalLine, mandateTitleParts, mandateTargetProfile, modeView } from '../lib/mandate-proposal';
+import { CREATE_MANDATE_TOOL, MANDATE_TILE_OMIT, omitLimitLabels, mandatePreviewParts, mandateTechnicalLine, mandateTargetProfile, modeView } from '../lib/mandate-proposal';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { approvalHost } from '../host';
 import { resolveProposalLinks, type ProposalLink } from '../lib/proposal-links';
@@ -61,6 +62,7 @@ import { CHANGE_MANDATE_TOOL, type ChangeArgs } from '../lib/mandate-change-view
 import { MandateChangeBody } from './MandateChangeCard';
 import { applyChangeForEdit } from '../lib/mandate-change-edit';
 import { hostText } from '../lib/as-host';
+import { TELL_ADMIN } from '../lib/tell-admin';
 
 // NEVER truncate: approvers commit to exactly what they can read here, so
 // the full content must be visible at once (an email body cut at 200 chars
@@ -123,6 +125,11 @@ interface Props {
  *  pre-filling the mandate screen from ITS particular argument shape (profile/
  *  limits/scope/intent/mode/duration_hours) is acceptable even though every
  *  other part of this module stays generic (brief decision 6). */
+
+/** The card's line for the readers who got no key (text round 2027-01-01, neutral Fable check). Exported for its test. */
+export function cannotReadLine(names: string[]): string {
+  return `${names.join(', ')} cannot read this request. It could not be shared with them when it was made.`;
+}
 
 export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDisplay, manifests, onContentState, onShownSnapshot, nameOf, mandateTitle, topExtras, onMandateArgs }: Props) {
   const [expanded, setExpanded] = useState(false);
@@ -363,6 +370,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
   const testSetup = isMandate
     ? profileIdentity(mandateTargetProfile(mandateArgs, proposal.profileId)).testSetup
     : (profileIdentity(proposal.profileId).testSetup || isTestSetupAction(proposal.tool));
+  const title = proposalSummary(proposal, content.toolArgs, { manifests, catalog, preview: summaryPreviewFrom(previewData ?? undefined, content.toolArgs) });
   // §12.2 — "Decide by …" only inside the last 24 hours.
   const due = deadlineLabel(proposal.expiresAt, Date.now());
   const parts = mandatePreviewParts(previewData && previewData.status === 'ok' && 'body' in previewData ? previewData.body.structured : undefined);
@@ -412,6 +420,8 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
           proposalId={proposal.id}
           args={content.toolArgs as ChangeArgs}
           areaTitle={typeArea}
+          headline={title.headline}
+          ownTitle={title.title}
           onChangeMyself={openMandateScreen ? () => void handleChangeMyself() : undefined}
           editBusy={editingBeforeSigning}
           editError={editError}
@@ -431,9 +441,10 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
         <span>{ageLabel(proposal.createdAt * 1000, Date.now())}</span>
         {testSetup && <span className="sim-mark">Test setup</span>}
       </div>
-      {/* §4.2.1 — one sentence from the manifest's summary template and the
-          sealed values (never AI text). */}
-      <h2 className="av3-title" style={{ order: 1 }} data-testid="approval-summary">{approvalSummary(proposal.tool, content.toolArgs, manifests, undefined, summaryPreviewFrom(previewData ?? undefined, content.toolArgs))}</h2>
+      {/* §4.2.1 — one sentence from the manifest's summary template, holding only the action: amounts, addresses, ids,
+          names the gateway read. What the AI wrote stands on its own line below, labelled (lib/approval-summary.ts). */}
+      <h2 className="av3-title" style={{ order: 1 }} data-testid="approval-summary"><Headline summary={title} /></h2>
+      {title.aiText && <CardAiText text={title.aiText} />}
         </>
       )}
       {isMandate && (
@@ -444,7 +455,9 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
             age: ageLabel(proposal.createdAt * 1000, Date.now()),
             testSetup,
             mode: typeof mandateArgs?.mode === 'string' ? mandateArgs.mode : parts.mode ?? null,
-            name: mandateTitleParts(typeArea, mandateArgs).name,
+            headline: title.headline,
+            aiTitle: title.aiText,
+            name: typeof mandateArgs?.title === 'string' && mandateArgs.title.trim() ? mandateArgs.title.trim() : null,
             summary: facts.summary,
             intent: aiIntent,
             valid: facts.valid,
@@ -508,7 +521,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
       {content.mismatch && (
         <div className="av3-note" style={{ order: 5 }} role="alert" data-testid="proposal-content-mismatch">
           <strong>The content does not match.</strong>
-          <p>What the server shows for this request is not what was sealed for you. Nothing can be approved here. Tell whoever runs your account.</p>
+          <p>{hostText('What the server shows for this request is not what was sealed for you. Nothing can be approved here.' + TELL_ADMIN)}</p>
         </div>
       )}
       {content.sealed && content.loading && (
@@ -615,10 +628,12 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
       {systemView && systemView.systemBoxes.length > 0 && (
         <div style={{ order: 7 }}><SystemBoxes view={systemView} /></div>
       )}
-      {/* G4 — some recipients could not be reached when this was submitted. */}
+      {/* G4 — some readers got no key when this was submitted. The card has their DIDs, not the gateway's codes (an alarm, an
+          outage, no device yet), so the line claims no cause; and nothing shares it with them later (a re-wrap is only ever for a
+          person's own devices, proposal-rewrap.ts), so it promises nothing (corrected after the independent review, 2027-01-01). */}
       {cannotRead.length > 0 && (
         <p className="av3-quiet" style={{ order: 7 }} data-testid="proposal-cannot-read">
-          Cannot read this proposal yet: {cannotRead.map(id => nameOf?.(id) ?? id).join(', ')} — shared automatically once they sign in on a device.
+          {cannotReadLine(cannotRead.map(id => nameOf?.(id) ?? id))}
         </p>
       )}
 

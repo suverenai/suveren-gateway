@@ -17,10 +17,11 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { connect } from 'node:net';
-import { mkdtempSync, rmSync, chmodSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, chmodSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { descendants, removeDataDirOnceStopped, onlyConnectorInstall } from './lib/gateway-processes.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER = process.env.SMOKE_SERVER ?? join(ROOT, 'bundle', 'dist', 'server.js');
@@ -64,6 +65,7 @@ async function round(label, withCaFile) {
   const env = { ...process.env, SUVEREN_DATA_DIR: dir, SUVEREN_CP_PORT: String(CP), SUVEREN_MCP_PORT: String(MCP) };
   const sup = spawn(process.execPath, [SERVER], { env, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true });
   let failed = false;
+  let tree = [];
   try {
     const t0 = Date.now();
     while (!((await answers(CP)) && (await answers(MCP)))) {
@@ -72,6 +74,7 @@ async function round(label, withCaFile) {
       await sleep(500);
     }
     console.log(`supervisor smoke (${label}): gateway up (page ${CP}, MCP ${MCP}); killing only the supervisor (pid ${sup.pid})`);
+    tree = descendants(sup.pid); // both halves, a running connector or connector install
     process.kill(sup.pid, 'SIGKILL');
     const t1 = Date.now();
     let cpUp = true;
@@ -94,13 +97,33 @@ async function round(label, withCaFile) {
   } finally {
     if (sup.exitCode === null && sup.signalCode === null) { try { process.kill(sup.pid, 'SIGKILL'); } catch { /* gone */ } }
     if (failed) killListeners(); // only the orphans this test is about
-    await sleep(1000);
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+    const left = await removeDataDirOnceStopped(dir, tree, sup.pid);
+    // Known on Windows, not fixed: Windows ends the MCP server together with the supervisor (job object), so it cannot end a
+    // connector install it was running, and that npm runs on by itself. Said loudly, ended here. Anything else left fails.
+    if (WIN && onlyConnectorInstall(left)) console.error(`::warning::supervisor smoke (${label}): a connector install (npm) outlived the killed gateway: ${left.join(' | ')}`);
+    else if (left.length) {
+      failed = true;
+      console.error(`::error::supervisor smoke (${label}): still running after the supervisor died: ${left.join(' | ')}`);
+    }
   }
   return !failed;
 }
 
+/** The one tolerated leftover, checked on every run: a real one appears only now and then. */
+function checkTolerated() {
+  const npm = '"C:\\node\\node.exe" "C:\\node\\node_modules\\npm\\bin\\npm-cli.js"';
+  const install = `12 ${npm} ci --ignore-scripts --no-fund --no-audit --loglevel http`;
+  const conhost = '13 \\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4';
+  const cases = [
+    [[install], true], [[install, conhost], true],
+    [[], false], [[conhost], false], [[`12 ${npm} exec some-server`], false], [[`12 ${npm} ci`], false],
+    [[install, '14 "C:\\node\\node.exe" server.js'], false], [[install, '15 node some-connector/dist/index.js'], false],
+  ];
+  for (const [left, want] of cases) if (onlyConnectorInstall(left) !== want) throw new Error(`onlyConnectorInstall(${JSON.stringify(left)}) is not ${want}`);
+}
+
 async function main() {
+  checkTolerated();
   const plain = await round('plain start', false);
   const withCa = await round('saved CA file, two supervisor layers', true);
   if (!plain || !withCa) process.exit(1);

@@ -27,6 +27,7 @@ import { grantFieldKeys, sealedTitle, titleSealing } from '../../lib/mandate-gra
 import { MandateGrantStore } from '../../lib/mandate-grant-store';
 import { TeamTrustStore } from '../../lib/team-trust-store';
 import { DeviceChainStore } from '../../lib/device-chain-store';
+import { addSecondDevice, removeSecondDevice, checkOver, type ChainOwner } from '../../__tests__/helpers/second-device';
 import { reasonFor } from '../../../../../packages/unlock-helper/test/fake-helper.mjs';
 
 const FAKE = fileURLToPath(new URL('../../../../../packages/unlock-helper/test/fake-helper.mjs', import.meta.url));
@@ -602,6 +603,181 @@ describe('change, renewal and revoke', () => {
       const r = await w.post('/api/mandate/revoke', { authorizationId: bad });
       expect(r.status).toBe(400);
     }
+  });
+});
+
+describe('a mandate given on a device that was removed since: never valid again, given again as a NEW mandate, or ended', () => {
+  /** The person's second device (their phone): in the chain with its own check key; it gave the newest mandate; then, unless `keep`, it is removed. */
+  async function givenOnSecondDevice(w: W, o: { keep?: boolean; override?: Record<string, unknown>; lateHead?: boolean } = {}) {
+    const root = await dk.rootKeyFromRecoveryCode(w.recoveryCode);
+    const me: ChainOwner = { did: w.rootDid, rootSeed: root.privateSeed, entries: w.as.chainEntries() as dk.ChainEntry[] };
+    const phone = await addSecondDevice(me, 'My phone');
+    const row = w.mandates.rows.at(-1)!;
+    const state = await dk.verifyChain({ expectedRootDid: w.rootDid, entries: me.entries });
+    const signed = async (head: { seq: number; hash: string }, op = row.grant.op): Promise<void> => {
+      const grant = { ...row.grant, op, key_id: phone.keyId, chain_seq: head.seq, chain_head: head.hash, ...(o.override ?? {}) } as typeof row.grant;
+      const hash = await dk.grantHash(grant);
+      Object.assign(row, { grant, op, keyId: phone.keyId, sig: await dk.signObject(grant, phone.priv), check: checkOver(phone.check, hash), grantHash: hash });
+    };
+    if (!o.lateHead) await signed(state.head);
+    if (!o.keep) await removeSecondDevice(me, phone.keyId);
+    if (o.lateHead) await signed((await dk.verifyChain({ expectedRootDid: w.rootDid, entries: me.entries })).head);
+    await w.as.setEntries(me.entries);
+    return { phone, signed, me };
+  }
+  const notStanding = (w: W) => call(w.gw.port, 'GET', '/internal/mandate-grant/not-standing', { headers: { 'x-internal-secret': 'sekret' }, origin: null });
+  const giveAgain = (w: W, id: string) => call(w.gw.port, 'GET', `/api/mandate/give-again/${id}`, { headers: w.h });
+
+  it('Give again: not blocked, one touch, a new mandate of its own (version 1) that names the old one; the old one is ended with this device\'s signature', async () => {
+    const w = await world();
+    const old = authzOf(await w.sign());
+    await givenOnSecondDevice(w);
+    const oldRow = { ...w.mandates.rows[0] };
+    expect((await notStanding(w)).body).toMatchObject({ mandates: [{ authorizationId: old, code: 'given_on_removed_device', profileId: SALES.id, ownerDid: w.rootDid }] });
+    w.touches.mockClear();
+    const p = await w.post('/api/mandate/prepare', { ...REQ, replaces: old });
+    expect(p.body.blocked ?? null, p.text).toBeNull();
+    expect(w.touches).not.toHaveBeenCalled();
+    const r = await w.sign({ replaces: old });
+    expect(r.status, r.text).toBe(200);
+    expect(r.body.revokeError ?? null).toBeNull();
+    const fresh = w.mandates.rows.filter(x => x.op !== 'revoke').at(-1)!;
+    expect([fresh.op, fresh.version, fresh.keyId, (fresh.grant as Record<string, unknown>).replaces]).toEqual(['grant', 1, w.keyId, old]);
+    expect(fresh.mandateId).not.toBe(oldRow.mandateId);
+    expect(w.mandates.rows.find(x => x.op === 'revoke')).toMatchObject({ mandateId: oldRow.mandateId, keyId: w.keyId, authorizationId: old });
+    expect(w.mandates.rows[0].sig, 'the old grant is untouched').toBe(oldRow.sig);
+    expect(w.mandates.issued.find(i => i.authorizationId === old)!.revoked).toBe(true);
+    expect(w.mandates.issued.find(i => i.authorizationId === authzOf(r))!.revoked).toBe(false);
+    expect(w.touches).toHaveBeenCalledTimes(1);
+    expect((await notStanding(w)).body).toEqual({ mandates: [] });
+  });
+
+  it('without the person\'s confirmation nothing happens: no grant, the old one not ended, still waiting', async () => {
+    const w = await world();
+    const old = authzOf(await w.sign());
+    await givenOnSecondDevice(w);
+    vi.spyOn(PlatformChecks.prototype, 'sign').mockRejectedValue(Object.assign(new Error('no'), { code: 'user_cancelled' }));
+    const r = await w.sign({ replaces: old });
+    expect(r.status).not.toBe(200);
+    expect(w.mandates.rows).toHaveLength(1);
+    expect(w.mandates.issued).toHaveLength(1);
+    expect(w.mandates.issued[0].revoked).toBe(false);
+  });
+
+  it('End works: signed by this computer, no touch; afterwards it is revoked for good and cannot be given again', async () => {
+    const w = await world();
+    const old = authzOf(await w.sign());
+    await givenOnSecondDevice(w);
+    w.touches.mockClear();
+    const r = await w.post('/api/mandate/revoke', { authorizationId: old });
+    expect(r.status, r.text).toBe(200);
+    expect(w.touches).not.toHaveBeenCalled();
+    expect(w.mandates.rows.at(-1)).toMatchObject({ op: 'revoke', keyId: w.keyId, authorizationId: old });
+    expect((await w.sign({ replaces: old })).body.grantCode).toBe('mandate_revoked');
+    expect((await notStanding(w)).body).toEqual({ mandates: [] });
+  });
+
+  it('nothing CONTINUES it: extending it is refused before the touch, and the gate\'s own question (observe, body) refuses its grant', async () => {
+    const w = await world();
+    const old = authzOf(await w.sign({ discloseIdentity: false }));
+    await givenOnSecondDevice(w);
+    w.touches.mockClear();
+    const r = await w.post('/api/mandate/renew', { authorizationId: old, profileId: SALES.id, groupId: 'g_personal', bounds: { ...LIMITS, profile: SALES.id }, context: { currency: 'EUR' }, intent: REQ.intent, mode: 'review', domain: 'owner', ttlSeconds: 7200 });
+    expect(r.body.grantCode, r.text).toBe('given_on_removed_device');
+    expect(w.touches).not.toHaveBeenCalled();
+    const g = w.mandates.rows[0];
+    const ask = { mandateId: g.mandateId, version: g.version, grantHash: g.grantHash };
+    expect((await w.internal('/internal/mandate-grant/observe', { ...ask, op: 'grant' })).body).toMatchObject({ code: 'grant_invalid' });
+    expect((await w.internal('/internal/mandate-grant/body', ask)).body).toMatchObject({ code: 'grant_invalid' });
+    expect(w.mandates.rows).toHaveLength(1);
+  });
+
+  it('a grant the removed device signed AFTER it was out, or one that was altered, is not "given before": refused, never offered with its content', async () => {
+    for (const how of [{ lateHead: true }, { override: { owner_did: 'did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK' } }]) {
+      const w = await world();
+      const old = authzOf(await w.sign());
+      await givenOnSecondDevice(w, how);
+      expect((await notStanding(w)).body, JSON.stringify(how)).toMatchObject({ mandates: [{ authorizationId: old, code: 'grant_invalid' }] });
+      expect((await w.post('/api/mandate/prepare', { ...REQ, replaces: old })).body.blocked).toMatchObject({ code: 'grant_invalid' });
+      expect((await giveAgain(w, old)).body.grantCode).toBe('grant_invalid');
+      expect((await w.post('/api/mandate/revoke', { authorizationId: old })).body.grantCode).toBe('grant_invalid');
+    }
+  });
+
+  it('a revocation signed by a device that was removed later stays final', async () => {
+    const w = await world();
+    const old = authzOf(await w.sign());
+    const { signed, me, phone } = await givenOnSecondDevice(w, { keep: true });
+    const grantRow = { ...w.mandates.rows[0] };
+    const head = (await dk.verifyChain({ expectedRootDid: w.rootDid, entries: me.entries })).head;
+    await signed(head, 'revoke');
+    w.mandates.rows.unshift(grantRow);
+    await removeSecondDevice(me, phone.keyId);
+    await w.as.setEntries(me.entries);
+    expect((await w.sign({ replaces: old })).body.grantCode).toBe('mandate_revoked');
+    // Recorded here too: the MCP server, which asks this record at every check, stops honouring the mandate.
+    expect(new MandateGrantStore(w.gw.vault).get(w.mandates.rows[0].mandateId)).toMatchObject({ revoked: true });
+  });
+
+  it('a mandate someone else created is never replaced this way', async () => {
+    const w = await world();
+    const old = authzOf(await w.sign());
+    await givenOnSecondDevice(w);
+    w.mandates.issued[0].createdBy = 'u2';
+    expect((await w.post('/api/mandate/prepare', { ...REQ, replaces: old })).body.blocked).toMatchObject({ code: 'mandate_mismatch' });
+    expect(w.mandates.issued[0].revoked).toBe(false);
+  });
+
+  it('what is filled in is only what that device signed: limits the server changed are left out, and so is a body that does not match', async () => {
+    const w = await world();
+    const old = authzOf(await w.sign());
+    await givenOnSecondDevice(w);
+    // A computer with no record of this mandate (new, after a recovery): the signed hashes alone decide.
+    vi.spyOn(MandateGrantStore.prototype, 'get').mockReturnValue(null);
+    const good = await giveAgain(w, old);
+    expect(good.status, good.text).toBe(200);
+    expect(good.body).toMatchObject({ profileId: SALES.id, ttlSeconds: 3600, intent: REQ.intent, scope: { currency: 'EUR' }, bounds: LIMITS });
+    expect(good.body.bounds).not.toHaveProperty('profile');
+    // higher limits from the server: not shown as the old ones
+    w.mandates.issued[0].bounds = { ...w.mandates.issued[0].bounds, value_max: 999999 };
+    expect((await giveAgain(w, old)).body).toMatchObject({ bounds: null, intent: REQ.intent });
+    // a limit the area does not know: nothing of that answer is taken
+    w.mandates.issued[0].bounds = { ...w.mandates.issued[0].bounds, value_max: 1000, surprise_max: 5 };
+    expect((await giveAgain(w, old)).body.bounds).toBeNull();
+    w.mandates.issued[0].bounds = { ...LIMITS, profile: SALES.id };
+    // no body for this computer (after a recovery on a new one): the text is left out, never guessed
+    w.mandates.bodies.length = 0;
+    expect((await giveAgain(w, old)).body).toMatchObject({ bounds: LIMITS, intent: null, scope: null });
+    expect(w.mandates.rows).toHaveLength(1);
+  });
+
+  it('a later version this computer never verified (a removed device\'s keys in other hands, an old head named) is not filled in as "what you gave"', async () => {
+    const w = await world();
+    const old = authzOf(await w.sign());
+    // This computer recorded the grant it made; the removed device now stands behind another one of the same mandate.
+    await givenOnSecondDevice(w);
+    const r = await giveAgain(w, old);
+    expect(r.status, r.text).toBe(200);
+    expect(r.body).toMatchObject({ bounds: null, scope: null, intent: null, otherThanSeen: true });
+  });
+
+  it('a mandate whose device is still in the account is not listed, and its content is not served this way', async () => {
+    const w = await world();
+    const live = authzOf(await w.sign());
+    expect((await notStanding(w)).body).toEqual({ mandates: [] });
+    await givenOnSecondDevice(w, { keep: true });
+    expect((await notStanding(w)).body).toEqual({ mandates: [] });
+    expect((await giveAgain(w, live)).body.grantCode).toBe('not_former');
+    expect((await call(w.gw.port, 'GET', `/api/mandate/give-again/${live}`, {})).status, 'page session only').toBe(401);
+    expect((await call(w.gw.port, 'GET', '/internal/mandate-grant/not-standing', { headers: { 'x-internal-secret': 'wrong' }, origin: null })).status).toBe(401);
+  });
+
+  it('when the Authority Server cannot be asked the answer is "unavailable", never an empty list', async () => {
+    const w = await world();
+    await w.sign();
+    await givenOnSecondDevice(w);
+    await w.as.close();
+    expect((await notStanding(w)).status).toBe(502);
   });
 });
 

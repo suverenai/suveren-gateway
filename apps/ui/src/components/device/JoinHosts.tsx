@@ -77,10 +77,12 @@ function ListStartCard({ teamId, api, onStarted, yourName, signingDevices }: { t
  * and compares identity codes with the admin. Everything shown is what the gateway answered, never remembered here: a
  * reload asks `view` again, so a match and a signed anchor survive it.
  */
-export function JoinMemberHost({ teamId, teamName, adminName, memberName, api = spClient.memberJoin, onLocked, existing }: {
+export function JoinMemberHost({ teamId, teamName, adminName, memberName, api = spClient.memberJoin, onLocked, existing, again }: {
   teamId: string; teamName: string; adminName: string | null; memberName?: string; api?: MemberJoinApi;
   /** The person is already in the team and is being put on the member list (not a request to join): other words. */
   existing?: boolean;
+  /** Their own statement about the admin was signed by a device that is gone: they sign it again, and nobody has to confirm anything. */
+  again?: boolean;
   /** Three wrong codes: the request is withdrawn on this side (the host of the page does it). */
   onLocked: () => void;
 }) {
@@ -133,7 +135,7 @@ export function JoinMemberHost({ teamId, teamName, adminName, memberName, api = 
     setState({ phase: 'touch' });
     const r = await (api.anchor as (teamId: string, password?: CheckSecret) => ReturnType<MemberJoinApi['anchor']>)(teamId, typed);
     // A refused password keeps the matched step with its words, so it can be typed again.
-    setState(r.ok ? { phase: 'waiting' } : { phase: 'error', text: teamRefusalText(r, c => joinErrorText(c)), matched: r.code !== 'not_compared' });
+    setState(r.ok ? { phase: again ? 'done' : 'waiting' } : { phase: 'error', text: teamRefusalText(r, c => joinErrorText(c)), matched: r.code !== 'not_compared' });
   };
   const admin = adminName ?? S13.heldAdminUnknown;
   return (
@@ -144,7 +146,7 @@ export function JoinMemberHost({ teamId, teamName, adminName, memberName, api = 
           <HelloSwitch choice={hello} disabled={state.phase === 'touch'} />
         </>
       )}
-      <JoinCompare role="member" byPassword={byPassword && !hello.hello} facts={{ memberName: memberName ?? '', adminName: admin, teamName, yourCode, ...(existing ? { existing: true } : {}) }} state={state}
+      <JoinCompare role="member" byPassword={byPassword && !hello.hello} facts={{ memberName: memberName ?? '', adminName: admin, teamName, yourCode, ...(existing ? { existing: true } : {}), ...(again ? { again: true } : {}) }} state={state}
         typed={typed} onType={setTyped} onCheck={() => void check()} onSign={() => void sign()} />
     </>
   );
@@ -290,26 +292,31 @@ export function JoinRequestsHost({ teamId, teamName, api = spClient.adminJoin, o
  * with the admin and sign the anchor, then wait for the admin to add them. Shown only when THIS gateway verified a list and found
  * the person missing from it; nothing is assumed (the host asks the gateway again every few seconds while the step is open).
  */
-export function ListMemberHost({ teamId, teamName, adminName, api = spClient.memberJoin }: { teamId: string; teamName: string; adminName: string | null; api?: MemberJoinApi }) {
-  const [list, setList] = useState<'none' | 'listed' | 'unlisted' | null>(null);
+export function ListMemberHost({ teamId, teamName, adminName, api = spClient.memberJoin, onAgain }: { teamId: string; teamName: string; adminName: string | null; api?: MemberJoinApi; /** Told after every answer: must this person confirm the admin again? The page then shows only that. */ onAgain?: (on: boolean) => void }) {
+  const onAgainRef = useRef(onAgain);
+  onAgainRef.current = onAgain;
+  const [list, setList] = useState<'none' | 'listed' | 'unlisted' | 'again' | null>(null);
   const [wasUnlisted, setWasUnlisted] = useState(false);
+  const [wasAgain, setWasAgain] = useState(false);
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
       const r = await api.view(teamId);
       if (!live) return;
-      if (r.ok) { setList(r.list ?? 'none'); if (r.list === 'unlisted') setWasUnlisted(true); }
-      if (!r.ok || r.list !== 'listed') timer = setTimeout(() => { void tick(); }, r.ok && r.list === 'unlisted' ? POLL_MS : 3 * POLL_MS);
+      onAgainRef.current?.(r.ok && r.list === 'again');
+      if (r.ok) { setList(r.list ?? 'none'); if (r.list === 'unlisted') setWasUnlisted(true); if (r.list === 'again') setWasAgain(true); }
+      if (!r.ok || r.list !== 'listed') timer = setTimeout(() => { void tick(); }, r.ok && (r.list === 'unlisted' || r.list === 'again') ? POLL_MS : 3 * POLL_MS);
     };
     void tick();
     return () => { live = false; if (timer) clearTimeout(timer); };
   }, [api, teamId]);
+  if (list === 'listed' && wasAgain) return <p role="status" data-testid="list-member-result" className="msg-success">{S13.againDone}</p>;
   if (list === 'listed') return wasUnlisted ? <p role="status" data-testid="list-member-result" className="msg-success">{S13.listMemberDone(teamName)}</p> : null;
-  if (list !== 'unlisted') return null;
+  if (list !== 'unlisted' && list !== 'again') return null;
   return (
     <section className="ob-part tm-stack" data-testid="list-member">
-      <JoinMemberHost existing teamId={teamId} teamName={teamName} adminName={adminName} api={api} onLocked={() => { /* closed on this side; a restart gives the tries back */ }} />
+      <JoinMemberHost key={list} existing {...(list === 'again' ? { again: true } : {})} teamId={teamId} teamName={teamName} adminName={adminName} api={api} onLocked={() => { /* closed on this side; a restart gives the tries back */ }} />
     </section>
   );
 }

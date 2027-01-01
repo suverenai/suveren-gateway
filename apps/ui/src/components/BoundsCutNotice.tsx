@@ -6,13 +6,10 @@ import type { AgentProfile } from '@hap/core';
 import type { BoundCut } from '@suveren/approval-card/lib/profile-upgrade';
 import { limitValueText } from '@suveren/approval-card/mandate-screens';
 
-/** Person-facing words. DRAFT (item 77, after the text round). */
+/** Person-facing words (item 77; settled in the 2027-01-01 text round). */
 export const BOUNDS_CUT_TEXT = {
-  /** DRAFT */
   maximum: (label: string, from: string, to: string): string => `${label}: the old mandate had ${from}, but this area allows at most ${to}. It is set to ${to}. Change it if you want less.`,
-  /** DRAFT */
   teamCap: (label: string, from: string, to: string): string => `${label}: the old mandate had ${from}, but your team allows at most ${to}. It is set to ${to}.`,
-  /** DRAFT */
   notOffered: (label: string, from: string, to: string): string => `${label}: the old mandate had "${from}", which this area no longer offers. It is set to "${to}". Change it if you want more.`,
 };
 

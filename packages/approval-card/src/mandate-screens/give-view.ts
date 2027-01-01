@@ -80,6 +80,10 @@ export function giveErrorText(e: GiveError): string {
     case 'no_check_key': return S13.giveErrNoCheckKey;
     case 'check_failed': return e.reason === 'user_cancelled' ? S13.giveErrCancelled : touchNotStarted(e.reason) ? S13.giveErrTouchNotStarted : S13.giveErrTouch;
     case 'changed_since_prepare': case 'prepare_required': return S13.giveErrChanged;
+    case 'phone_holds_other': return S13.givePhoneHoldsOther;
+    case 'phone_keeps_change': return S13.givePhoneKeepsChange;
+    case 'given_already': return S13.giveErrGivenAlready;
+    case 'phone_unchecked': return S13.giveErrPhoneUnchecked;
     case 'delivery_failed': return S13.giveErrNotDelivered;
     case 'approver_not_in_team_list': return S13.giveErrApproverNotInList;
     case 'team_list_missing': return S13.giveErrTeamListMissing;

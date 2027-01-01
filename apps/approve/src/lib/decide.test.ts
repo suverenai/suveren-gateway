@@ -71,6 +71,14 @@ describe('approve and reject on the phone (step 12, phone part; DEC-47)', () => 
     expect(result).toEqual({ line: "The owner's gateway runs it now", unknownLine: "No answer yet. The owner's gateway will run it once it gets the ticket; nothing more is needed from you.", ticketLine: "The owner's gateway got the ticket." });
   });
 
+  it('a Review mandate above the cap: the owner still approves, and the approver is told so (never "nothing more is needed")', async () => {
+    const w = await cardWorld({ pendingApprovers: ['user-1'], mandate: (a) => ({ commitment_mode: 'review_above_cap', above_cap_caps: { [Object.keys((PROFILE as unknown as { boundsSchema: { fields: object } }).boundsSchema.fields)[0]]: 10 }, above_cap_approvers: [a.root_did], above_cap_approvals: 1 }) });
+    w.as.approveWaitsForOwner = true;
+    const result = await w.rt.decider.decide(row(w), await ready(w), 'approve');
+    expect(w.as.decisions[0].route).toBe('approve');
+    expect(result).toEqual({ detail: 'You approved this request. It runs only after the owner approves it too.' });
+  });
+
   it('the signature is the phone\'s own: a second decision is a new nonce, and the same one sent twice is refused by the server', async () => {
     const w = await cardWorld();
     const r = await ready(w);

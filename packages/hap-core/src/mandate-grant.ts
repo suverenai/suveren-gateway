@@ -83,3 +83,38 @@ export function createGrantMembers(buildMandateProjection: typeof BuildProjectio
   };
   return { grantFieldKeys, grantMembersOf };
 }
+
+/** The little of a verified chain state {@link verifyFormerDeviceGrant} reads; hap-core's `ChainState` fits. */
+interface ChainLike { devices: Record<string, { key_id: string; removed_seq: number | null }> }
+
+/** The verdict of a mandate whose grant {@link verifyFormerDeviceGrant} accepts as history. Never honoured. */
+export const GIVEN_ON_REMOVED_DEVICE = 'given_on_removed_device';
+
+/**
+ * A grant that no longer counts ONLY because its device was removed from the account (by another device, by itself, or by a recovery with
+ * the master code). Everything else `verifyGrant` checks must hold as it did while the device was in the account: its signature, its check,
+ * the named chain head (from before the removal), every member. Returns the grant, or null for anything else.
+ *
+ * This NEVER makes a grant valid: a removed device's signature gives no authority, and a device that was stolen can still sign and name an
+ * old head. The result says what such a mandate said, so that the person can be told why it stopped, end it, or read it again and give a
+ * NEW mandate on a device they have.
+ */
+export async function verifyFormerDeviceGrant<C extends ChainLike, G>(
+  verifyGrant: (env: { grant: unknown; sig: unknown; check?: unknown }, ctx: { chain: C; mandateFields: Record<string, unknown>; expect: { ops: Array<'grant' | 'change' | 'revoke'>; mandate_id: string; mandate_version: number } }) => Promise<G>,
+  env: { grant: unknown; sig: unknown; check?: unknown },
+  ctx: { chain: C; mandateFields: Record<string, unknown>; expect: { ops: Array<'grant' | 'change' | 'revoke'>; mandate_id: string; mandate_version: number } },
+): Promise<G | null> {
+  const g = env.grant as { key_id?: unknown; chain_seq?: unknown } | null;
+  const keyId = typeof g?.key_id === 'string' ? g.key_id : '';
+  const device = Object.prototype.hasOwnProperty.call(ctx.chain.devices, keyId) ? ctx.chain.devices[keyId] : undefined;
+  if (!device || device.removed_seq === null) return null;
+  // The head it names is one from before the removal; a grant that names a later one was signed after the device was out.
+  if (typeof g?.chain_seq !== 'number' || g.chain_seq >= device.removed_seq) return null;
+  const before = { ...ctx.chain, devices: { ...ctx.chain.devices, [keyId]: { ...device, removed_seq: null } } } as C;
+  try {
+    return await verifyGrant(env, { ...ctx, chain: before });
+  } catch (e) {
+    if (e instanceof Error && e.name === 'DeviceKeysError') return null;
+    throw e;
+  }
+}

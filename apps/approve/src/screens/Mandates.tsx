@@ -1,7 +1,7 @@
 /**
  * Mandates on the phone (stage D3; mockup phone-d3-live.html v6 A1–A6, B2, F2; DEC-85/86/88). The card is the gateway's card (`av3-card`,
  * `av3-scroll` / `av3-body` with the "More below" cue, `av3-foot` pinned at the bottom, the `av3-stamp` result, the shared not-known
- * pieces `UnknownTop` / `ResultFoot`); the words are DRAFT (texts.ts). Everything shown comes from the give the phone checked
+ * pieces `UnknownTop` / `ResultFoot`); the words are in texts.ts. Everything shown comes from the give the phone checked
  * (lib/mandate-give.ts): what is shown is what is signed.
  */
 import { useEffect, useRef, useState } from 'react';
@@ -10,6 +10,11 @@ import { MandateChangeDiff } from '@suveren/approval-card/components/MandateChan
 import { UnknownTop, ResultFoot } from '@suveren/approval-card/components/ApprovalResult';
 import { MandateProposalBody, MandateFold, CommitmentBand, ModeBadge, type MandateCardModel } from '@suveren/approval-card/components/MandateProposalCard';
 import { RequestContextFolds } from '@suveren/approval-card/components/RequestContextBox';
+import { SummaryLine, CardOwnTitle } from '@suveren/approval-card/components/SummaryLine';
+import type { Summary } from '@suveren/approval-card/lib/approval-summary';
+import { MANDATE_TITLE_LABEL, changeMandateHeadline, newMandateHeadline, ownMandateTitle } from '@suveren/approval-card/lib/mandate-proposal';
+import { nameFromId } from '@suveren/approval-card/lib/profile-display';
+import { cutText, shownText } from '@suveren/approval-card/lib/shown-text';
 import { cardFacts } from '@suveren/approval-card/lib/mandate-card-model';
 import type { FactSchema } from '@suveren/approval-card/lib/mandate-facts';
 import { ageLabel } from '@suveren/approval-card/lib/core-objects';
@@ -28,13 +33,32 @@ import { TouchWait, Notice, whenText } from './Frame';
 const schemaOf = (item: GiveItem, which: 'boundsSchema' | 'scopeSchema'): SchemaLike | undefined =>
   (item.profile as unknown as Record<string, SchemaLike | undefined>)[which];
 
+/** The area of a give, from the area definition the give carries and this phone checked (lib/mandate-give.ts). */
+const areaOf = (item: GiveItem): string => cutText(shownText(nameFromId(item.profile.id, item.profile.name)), 40);
+
+/** This word is the AI's: the give carries out its proposal, and the computer did not say the person wrote it there. */
+const writtenByAi = (item: GiveItem, word: 'title' | 'intent'): boolean => (item.personsWords ? !item.personsWords.includes(word) : !!item.proposalId);
+
+/**
+ * A give's headline: the action and the area. The mandate's title stands beside it: as the AI's where the AI proposed it, else as the
+ * person's own. Never inside the headline, so no title can pass as the app's words.
+ */
+export function giveSummary(item: GiveItem): Summary {
+  const area = areaOf(item);
+  const title = ownMandateTitle(item.title, area);
+  const headline = item.renewal ? P.renewTitle(area) : item.op === 'change' ? changeMandateHeadline(area) : newMandateHeadline(area);
+  // A change or an extension keeps the title the person gave the mandate; the AI can propose a title for a new one only.
+  if (!title) return { headline };
+  return writtenByAi(item, 'title') && item.op === 'grant' ? { headline, aiText: title } : { headline, title };
+}
+
 /** The row of a give in the list (mockup A1). */
 export function GiveRow({ item, nowSeconds, onOpen }: { item: GiveItem; nowSeconds: number; onOpen: () => void }) {
   return (
     <div className="av3-row" data-testid="give-row" data-key={item.key}>
       <button type="button" className="appr-item-head av3-row-head" onClick={onOpen}>
-        <span className="av3-type"><span className="av3-mtag">{item.op === 'change' ? P.changeRowKind : P.giveRowKind}</span><ModeBadge mode={item.payload.commitment_mode} /><span className="av3-area">{item.title}</span><span>{whenText(item.preparedAt, nowSeconds)}</span></span>
-        <span className="av3-row-title">{item.renewal ? P.renewTitle(item.title) : item.op === 'change' ? S13.changeTitle(item.title) : P.giveTitle(item.title)}</span>
+        <span className="av3-type"><span className="av3-mtag">{item.op === 'change' ? P.changeRowKind : P.giveRowKind}</span><ModeBadge mode={item.payload.commitment_mode} /><span className="av3-area">{areaOf(item)}</span><span>{whenText(item.preparedAt, nowSeconds)}</span></span>
+        <span className="av3-row-title" data-testid="give-row-title"><SummaryLine summary={giveSummary(item)} /></span>
       </button>
     </div>
   );
@@ -42,15 +66,17 @@ export function GiveRow({ item, nowSeconds, onOpen }: { item: GiveItem; nowSecon
 
 /** A change on the phone (mockup B1): the gateway's change card body, old values crossed out; the diff was checked against the previous grant. */
 function ChangeBody({ item, nowSeconds }: { item: GiveItem; nowSeconds: number }) {
+  const head = giveSummary(item);
   const summary = giveSummaryLine({ limits: item.bounds, scope: item.scope, boundsSchema: schemaOf(item, 'boundsSchema'), scopeSchema: schemaOf(item, 'scopeSchema'), durationSeconds: item.lastsSeconds });
   return (
     <>
-      <div className="av3-type"><span className="av3-mtag">{P.changeRowKind}</span><span className="av3-area">{item.title}</span></div>
-      <h2 className="av3-title" data-testid="give-title">{item.renewal ? P.renewTitle(item.title) : S13.changeTitle(item.title)}</h2>
+      <div className="av3-type"><span className="av3-mtag">{P.changeRowKind}</span><span className="av3-area">{areaOf(item)}</span></div>
+      <h2 className="av3-title" data-testid="give-title">{head.headline}</h2>
+      {head.title && <CardOwnTitle text={head.title} />}
       {summary && <p className="sum-line" data-testid="mandate-summary">{summary}</p>}
       <p className="from" data-testid="give-from">{P.giveFrom(item.preparedBy, whenText(item.preparedAt, nowSeconds))}</p>
       <p>{S13.changeOnlyListed}</p>
-      <div className="mc-block" data-testid="change-diff">{item.diff && <MandateChangeDiff diff={item.diff} intentByAi={false} />}</div>
+      <div className="mc-block" data-testid="change-diff">{item.diff && <MandateChangeDiff diff={item.diff} intentByAi={writtenByAi(item, 'intent')} />}</div>
       <p className="form-hint">{S13.changeOnlyOwner}</p>
     </>
   );
@@ -58,18 +84,23 @@ function ChangeBody({ item, nowSeconds }: { item: GiveItem; nowSeconds: number }
 
 /** The mandate card's model for a give this phone checked: the same facts the gateway's card shows for the same proposal. */
 export function giveModel(item: GiveItem, nowSeconds: number): MandateCardModel {
-  const area = item.profile.name ?? shortProfileId(item.profile.id);
+  const area = areaOf(item);
+  const head = giveSummary(item);
   const version = `${shortProfileId(item.profile.id)} ${item.profile.version}`;
   const facts = cardFacts({
     limits: item.bounds, scope: item.scope,
     boundsSchema: schemaOf(item, 'boundsSchema') as FactSchema | undefined, scopeSchema: schemaOf(item, 'scopeSchema') as FactSchema | undefined,
     // The granted duration: what the mandate carries, not the time left to its end date.
     durationSeconds: item.payload.expires_at && item.payload.issued_at ? item.payload.expires_at - item.payload.issued_at : item.lastsSeconds,
-    nowMs: nowSeconds * 1000,
+    // Counted from when it was prepared: the end shown is the end that is signed, also when the person gives it much later.
+    nowMs: (item.payload.issued_at || nowSeconds) * 1000,
   });
   return {
     area, areaIcon: <AreaIcon icon={areaIcon(item.profile.id)} />, age: ageLabel(item.preparedAt * 1000, nowSeconds * 1000), mode: item.payload.commitment_mode, name: item.title,
-    summary: facts.summary, intent: item.intent, ...(item.proposalId ? {} : { intentLabel: P.giveWhy, titleLabel: 'Title' }),
+    headline: head.headline, ...(head.aiText ? { aiTitle: head.aiText } : {}), ...(head.title ? { ownTitle: head.title } : {}),
+    summary: facts.summary, intent: item.intent, ...(writtenByAi(item, 'intent') ? {} : { intentLabel: P.giveWhy }),
+    // The AI's label only where the AI wrote the title: not on the person's own, nor on the name the gateway gives one without a title.
+    ...(head.aiText ? {} : { titleLabel: MANDATE_TITLE_LABEL }),
     valid: facts.valid, limits: facts.limits, scope: facts.scope, ...(item.workspace ? { workspace: item.workspace } : {}),
     technical: { one: `New mandate · ${area} · ${version}`, proposal: `New mandate · ${area}`, version },
   };

@@ -57,3 +57,14 @@ describe('the stored account (public facts only)', () => {
     expect(await s.read()).toBeNull();
   });
 });
+
+describe('which side of a team this phone stands on (for the ending of a message)', () => {
+  it('nothing verified: not known; a verified list the phone\'s own account signed: admin; another\'s: member', async () => {
+    const s = new AccountStore(new MemoryKv());
+    expect(await s.teamStanding('did:key:z6Mkx')).toBeNull();
+    await s.noteTeamPin('g_team', { version: 1, hash: h('1'), admin_did: 'did:key:z6Mkboss' });
+    expect(await s.teamStanding('did:key:z6Mkx')).toBe('member');
+    expect(await s.teamStanding('did:key:z6Mkboss')).toBe('admin');
+  });
+
+});

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { deviceClient } from '../../lib/device-client';
-import { DRAFT, PW, T, textForCode, touchStartRefusal } from '../../lib/device-texts';
+import { DT, PW, T, textForCode, touchStartRefusal } from '../../lib/device-texts';
 import { canAddCheckKey, checkModesOf, passwordChoiceOf } from '../../lib/check-modes';
 import { PT } from '../../lib/pairing-texts';
 import { useAuth } from '../../contexts/AuthContext';
@@ -53,18 +53,18 @@ export function DeviceKeysCard() {
       <AddCheckKeySection />
       <div className="ob-part su-row">
         <div>
-          <h3 className="ob-title">{DRAFT.deviceKeysCardTitle}</h3>
+          <h3 className="ob-title">{DT.deviceKeysCardTitle}</h3>
           <p className="ob-one">{PT.devSettingsBody}</p>
         </div>
         <div className="ob-btns"><Link className="ob-btn" to="/devices">{PT.devSettingsLink}</Link></div>
       </div>
       <div className="ob-part su-row">
         <div>
-          <h3 className="ob-title">{DRAFT.deviceCardTitle}</h3>
-          <p className="ob-one">{DRAFT.deviceCardBody}</p>
-          <p className="ob-one">{DRAFT.rotateWhy}</p>
+          <h3 className="ob-title">{DT.deviceCardTitle}</h3>
+          <p className="ob-one">{DT.deviceCardBody}</p>
+          <p className="ob-one">{DT.rotateWhy}</p>
         </div>
-        <div className="ob-btns"><Link className="ob-btn" to="/device-recovery-code">{DRAFT.rotateTitle}</Link></div>
+        <div className="ob-btns"><Link className="ob-btn" to="/device-recovery-code">{DT.rotateTitle}</Link></div>
       </div>
       <TouchUnlockSection />
     </article>
@@ -85,8 +85,8 @@ function TouchUnlockSection() {
   if (caps.on || done) {
     return (
       <div className="ob-part">
-        <h3 className="ob-title">{DRAFT.touchCardTitle}</h3>
-        <p className="ob-one">{done ? DRAFT.touchCardDone : DRAFT.touchCardOn}</p>
+        <h3 className="ob-title">{DT.touchCardTitle}</h3>
+        <p className="ob-one">{done ? DT.touchCardDone : DT.touchCardOn}</p>
       </div>
     );
   }
@@ -108,9 +108,9 @@ function TouchUnlockSection() {
 export function TouchUnlockForm({ password, onPassword, busy, error, onTurnOn }: { password: string; onPassword: (v: string) => void; busy: boolean; error?: string; onTurnOn: () => void }) {
   return (
     <div className="ob-part">
-      <h3 className="ob-title">{DRAFT.touchCardTitle}</h3>
-      <p className="ob-one">{DRAFT.touchCardBody}</p>
-      {busy && <Notice kind="info">{DRAFT.touchSetupWaiting}</Notice>}
+      <h3 className="ob-title">{DT.touchCardTitle}</h3>
+      <p className="ob-one">{DT.touchCardBody}</p>
+      {busy && <Notice kind="info">{DT.touchSetupWaiting}</Notice>}
       <div className="form-group" style={{ margin: '0.75rem 0' }}>
         <label className="form-label" htmlFor="touch-unlock-password">{T.passwordLabel}</label>
         <input id="touch-unlock-password" className="form-input" type="password" autoComplete="current-password"
@@ -120,7 +120,7 @@ export function TouchUnlockForm({ password, onPassword, busy, error, onTurnOn }:
       {/* Right above the button it answers (owner, 2026-12-30), read out at once (Notice error = role="alert"). */}
       {error && <div data-testid="touch-on-error"><Notice kind="error">{error}</Notice></div>}
       <div className="ob-btns" style={{ marginTop: 0 }}>
-        <button type="button" className="ob-btn is-solid" data-testid="touch-on-button" onClick={onTurnOn} disabled={busy || !password}>{DRAFT.touchCardButton}</button>
+        <button type="button" className="ob-btn is-solid" data-testid="touch-on-button" onClick={onTurnOn} disabled={busy || !password}>{DT.touchCardButton}</button>
       </div>
     </div>
   );
@@ -140,10 +140,10 @@ function AddCheckKeySection() {
   return (
     <div className="ob-part su-row" data-testid="addcheck-section">
       <div>
-        <h3 className="ob-title">{byPassword ? PW.addCheckTitle : DRAFT.addCheckTitle}</h3>
-        <p className="ob-one">{byPassword ? PW.addCheckCardBody : DRAFT.addCheckCardBody}</p>
+        <h3 className="ob-title">{byPassword ? PW.addCheckTitle : DT.addCheckTitle}</h3>
+        <p className="ob-one">{byPassword ? PW.addCheckCardBody : DT.addCheckCardBody}</p>
       </div>
-      <div className="ob-btns"><Link className="ob-btn is-solid" to="/device-check-key">{byPassword ? PW.addCheckButton : DRAFT.addCheckButton}</Link></div>
+      <div className="ob-btns"><Link className="ob-btn is-solid" to="/device-check-key">{byPassword ? PW.addCheckButton : DT.addCheckButton}</Link></div>
     </div>
   );
 }

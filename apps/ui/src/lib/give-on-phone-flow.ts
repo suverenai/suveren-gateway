@@ -11,7 +11,7 @@ export type GivePhoneState =
   | { s: 'sending' }
   | { s: 'waiting'; mandateId: string; expiresAt: number }
   | { s: 'given'; authorizationId: string; revokeError?: string }
-  | { s: 'stopped' }
+  | { s: 'stopped'; /** The person stopped waiting and the gateway keeps the give: the phone can still give it. */ kept?: boolean }
   | { s: 'refused'; code?: string; message: string };
 
 /** The phone path applies: a chain gateway whose own give is refused only for want of a check key, and a phone of the chain can grant. */

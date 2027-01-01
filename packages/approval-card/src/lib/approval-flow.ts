@@ -68,6 +68,34 @@ export function colleagueApprovedResult(ownerName: string | null | undefined): D
   return { line: ownerRunsItLine(ownerName), unknownLine: ownerWaitLine(ownerName), ticketLine: ownerGotTicketLine(ownerName) };
 }
 
+/**
+ * A colleague's approval is in, no further colleague is needed, and the proposal still waits: under Review the owner also
+ * approves every action (protocol 0.8, Group roles, rule 7; the Authority Server keeps it pending until the owner has too).
+ * Said so, never "nothing more is needed" (independent review 2027-01-01; Fable check). No name known → "The owner".
+ */
+export function ownerStillApprovesLine(ownerName: string | null | undefined): string {
+  const name = ownerName?.trim();
+  return `You approved this request. It runs only after ${name || 'the owner'} approves it too.`;
+}
+
+/** Whether the owner's own decision (a Review mandate's domain) is still open on this proposal. */
+export function ownerDecisionOpen(p: { pendingDomains?: readonly string[] | null; committedBy?: Record<string, unknown> | null }): boolean {
+  return (p.pendingDomains ?? []).some(d => !(d in (p.committedBy ?? {})));
+}
+
+/**
+ * The result of a colleague's approval the server answered with `pending`: when no further colleague is needed (or the counts
+ * are not known) and the owner's own decision is open, the owner still approves; null otherwise.
+ */
+export function colleagueApprovedOwnerOpen(
+  p: { pendingDomains?: readonly string[] | null; committedBy?: Record<string, unknown> | null },
+  ownerName: string | null | undefined,
+  stillNeeded?: number,
+): DecisionResult | null {
+  if (stillNeeded !== undefined && stillNeeded > 0) return null;
+  return ownerDecisionOpen(p) ? { detail: ownerStillApprovesLine(ownerName) } : null;
+}
+
 /** The result once the Authority Server reports the proposal `executed`: its {@link DecisionResult.ticketLine} in place of the line (D2). */
 export function resultAfterTicket(result: DecisionResult): DecisionResult {
   return result.ticketLine ? { ...result, line: result.ticketLine } : result;

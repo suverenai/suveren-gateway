@@ -12,7 +12,6 @@ import { GivePhoneFooter, GiveTouchFooter, S13 } from '@suveren/approval-card/ma
 import { ResultFoot } from '@suveren/approval-card/components/ApprovalResult';
 import { newestProfileOf, carryBoundsForward, carryContextForward } from '@suveren/approval-card/lib/profile-upgrade';
 import { mandatePrefillGate, type CreateMandateProposalArgs } from '@suveren/approval-card/lib/create-mandate-prefill';
-import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
 import { spClient } from './sp-client';
 import { useAuth } from '../contexts/AuthContext';
 import { useDeviceChain } from './use-device-chain';
@@ -31,7 +30,8 @@ export async function giveRequestFromProposal(args: Record<string, unknown>, tea
   const gate = mandatePrefillGate(a);
   const ttlSeconds = gate.templateTtl ?? 0;
   if (!gate.templateMode || ttlSeconds <= 0) return null;
-  const title = typeof a.title === 'string' && a.title.trim() ? a.title.trim() : profileDisplayName(newest.id);
+  // Without a title the gateway names the mandate, the same way for the give it already offered to the phone.
+  const title = typeof a.title === 'string' ? a.title.trim() : '';
   return {
     team: team.isPersonal ? 'personal' : team.groupId,
     profile: newest.id,
@@ -50,10 +50,10 @@ export async function giveRequestFromProposal(args: Record<string, unknown>, tea
  * computer that did not go through is not a problem here: its words sit right above its button, which is offered again
  * ({@link touchErrorText}; owner, 2026-12-30: the error goes next to the control that failed).
  */
-export function giveProblemText(i: { given: boolean; phone: { s: string; message?: string } }): string | null {
+export function giveProblemText(i: { given: boolean; phone: { s: string; message?: string; kept?: boolean } }): string | null {
   if (i.given) return null;
   if (i.phone.s === 'refused') return i.phone.message || S13.giveErrNotAccepted;
-  if (i.phone.s === 'stopped') return S13.givePhoneStopped;
+  if (i.phone.s === 'stopped') return i.phone.kept ? S13.givePhoneStoppedKept : S13.givePhoneStopped;
   return null;
 }
 

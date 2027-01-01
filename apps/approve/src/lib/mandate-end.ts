@@ -51,6 +51,8 @@ export interface OwnMandate {
   fields: Record<string, unknown>;
   /** The device of this chain that gave that grant, when it is not this phone (the notice "given on …", mockup F2); else null. */
   givenOn: string | null;
+  /** The key id of the device that gave it (this phone's own included): what stops when that device is removed. */
+  givenByKey?: string;
   givenAt: number | null;
   /**
    * On-hold mockup v2, case 2: given on THIS phone at least 10 minutes ago (and within the last day), and none of the person's
@@ -231,6 +233,7 @@ async function activeMandate(d: EndDeps, row: Record<string, unknown>, ctx: Read
       mode: typeof full.commitment_mode === 'string' ? full.commitment_mode : null, fields,
       team: teamOf(full, ctx.rootDid),
       ...(sealed ? { sealedScope: sealed.scope } : {}),
+      givenByKey: typeof g0.key_id === 'string' ? g0.key_id : undefined,
       givenOn: by ? by.label : null, givenAt: by && typeof g0.granted_at === 'number' ? g0.granted_at : null,
       notReceivedBy, givenHereAt,
     },

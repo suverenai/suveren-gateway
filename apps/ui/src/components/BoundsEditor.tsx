@@ -178,9 +178,9 @@ function naturalEcho(value: string, unit?: string): string {
   return '';
 }
 
-/** Placeholder of an optional limit left empty. DRAFT (2026-11-23, weekly limits). */
+/** Placeholder of an optional limit left empty. (2026-11-23, weekly limits; settled 2027-01-01). */
 const NO_LIMIT = 'No limit';
-/** Under Continue while a required limit is empty. DRAFT (2026-11-23). */
+/** Under Continue while a required limit is empty. (2026-11-23; settled 2027-01-01). */
 const REQUIRED_EMPTY = (names: string[]) => `Set ${names.length === 1 ? 'this limit' : 'these limits'} to continue: ${names.join(', ')}.`;
 
 function BoundedNumberInput({
@@ -1044,11 +1044,8 @@ export function BoundsEditor({
           Profile approvers: {names}
         </div>
         <div>
-          No caps are set on this profile, so {names} won&apos;t gate any
-          action under this mandate. Your intent will still be encrypted
-          and shared with them as an accountability record &mdash; they can
-          read what you authorised, even though they aren&apos;t reviewing
-          individual actions.
+          No caps are set, so no action under this mandate needs approval
+          from {names}. They can read your intent.
         </div>
       </div>
     );

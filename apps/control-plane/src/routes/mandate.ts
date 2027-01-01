@@ -6,11 +6,12 @@
  */
 import { Router, type Response } from 'express';
 import { randomUUID } from 'node:crypto';
-import { createMandate, renewMandate, renewOnPhone, prepareMandate, planMandateChange, changeMandate, changeOnPhone, giveOnPhone, pollPhoneGive, cancelPhoneGive, dropProposalGive, noteProposalGiven, notePageWaiting, notePageDone, MandateRefused, type CeremonyDeps, type MandateRequest, type RenewRequest, type SignedMandate } from '../lib/mandate-ceremony';
+import { createMandate, renewMandate, renewOnPhone, prepareMandate, planMandateChange, changeMandate, changeOnPhone, giveOnPhone, pollPhoneGive, cancelPhoneGive, giveHereInstead, phoneHoldsOther, notePageWaiting, notePageDone, MandateRefused, type CeremonyDeps, type MandateRequest, type RenewRequest, type SignedMandate } from '../lib/mandate-ceremony';
 import { approvalCapsOf, limitsOf, memberLabel, type TeamTerms } from '../lib/mandate-change-view';
 import { GrantRefusal, type GiveVia } from '../lib/mandate-grants';
 import { checkAuthFrom, type CheckAuth } from '../lib/platform-checks';
 import { eventBus } from '../lib/event-bus';
+import type { PersonsWord } from '../lib/mandate-grants';
 
 function answerRefusal(res: Response, err: unknown): void {
   if (err instanceof MandateRefused) {
@@ -27,7 +28,7 @@ function answerRefusal(res: Response, err: unknown): void {
 
 /** What the page's read-only routes ask of the MCP server (it owns the verdicts and the signed copies). */
 export interface MandateReads {
-  heldBack(): Promise<Array<{ authorizationId: string; code: string; profileId?: string; ownerDid?: string; mandateId?: string; removable?: boolean }>>;
+  heldBack(): Promise<Array<{ authorizationId: string; code: string; profileId?: string; ownerDid?: string; mandateId?: string; removable?: boolean; listedByServer?: boolean }>>;
   signedMandate(id: string): Promise<{ old: SignedMandate; team: { approverDids: string[]; approvals: number | null; caps: Record<string, number> } } | { refusal: string; code: string }>;
 }
 
@@ -45,6 +46,15 @@ function takeProposalId(body: unknown): string | undefined {
   const id = b.fromProposal;
   delete b.fromProposal;
   return typeof id === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(id) ? id : undefined;
+}
+
+/** Which words of this give are the person's own (the form says so). Taken out of the body, like the proposal id. */
+export function takePersonsWords(body: unknown): PersonsWord[] {
+  if (!body || typeof body !== 'object') return [];
+  const b = body as { personsWords?: unknown };
+  const said = Array.isArray(b.personsWords) ? b.personsWords : [];
+  delete b.personsWords;
+  return (['title', 'intent'] as const).filter((w) => said.includes(w));
 }
 
 /**
@@ -107,11 +117,30 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
           ownerName: !ownerIsYou && createdBy && g ? g.names.get(createdBy) ?? null : null,
           adminName: g?.adminName ?? null,
           workspace: g?.personal ? 'personal' : 'team',
+          // not given on this computer, only listed by the Authority Server: the card says so until the person gives it again
+          listedByServer: h.listedByServer === true,
           // the MCP server's own word: a mandate it keeps but does not use, which the person may remove from this computer (C4)
           removable: h.removable === true,
         });
       }
       res.json({ held: out });
+    } catch (err) { answerRefusal(res, err); }
+  });
+
+  // "Give again" of a mandate given on a device that was removed since: what it said, each part only when it is what that device signed.
+  // Read-only: nothing is given here. The person sees it on the give page and confirms a NEW mandate.
+  router.get('/give-again/:authorizationId', async (req, res) => {
+    try {
+      const d = deps();
+      const id = req.params.authorizationId;
+      if (!d.grants?.active()) { res.status(409).json(NOT_SET_UP); return; }
+      if (!/^authz_[0-9a-f-]{36}$/.test(id)) { res.status(400).json({ error: 'bad_request', code: 'bad_request', message: 'Bad request.' }); return; }
+      const content = await d.grants.formerContent(id, async (profileId) => {
+        const r = await d.as('GET', `/api/profiles/${encodeURIComponent(profileId)}`);
+        return r.status === 200 && r.body && typeof r.body === 'object' ? r.body as never : null;
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(content);
     } catch (err) { answerRefusal(res, err); }
   });
 
@@ -183,9 +212,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       if ('refusal' in got) { res.status(422).json({ error: 'mandate_refused', code: 'mandate_not_active', message: got.refusal?.refusal }); return; }
       let via: GiveVia | undefined;
       const full: CeremonyDeps = { ...d, newAuthorizationId: () => `authz_${randomUUID()}`, onIssued: (i) => { via = i.via; }, ...authOf(res) };
-      const r = await changeMandate({ old: got.ok.old, changes: changes as never, sealedDiff: b.sealedDiff as never }, full);
-      // Given here on this computer: the same proposal no longer waits on the phone (it would give it a second time).
-      if (proposalId) { dropProposalGive(proposalId, full); noteProposalGiven(proposalId, r.authorizationId, 'change', via); }
+      const r = await giveHereInstead(proposalId, 'change', full, () => changeMandate({ old: got.ok.old, changes: changes as never, sealedDiff: b.sealedDiff as never }, full), () => via);
       void d.resyncGates?.().catch(() => {});
       res.json({ ok: true, authorizationId: r.authorizationId });
     } catch (err) { answerRefusal(res, err); }
@@ -216,8 +243,13 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
     try {
       const d = deps();
       if (!d.grants?.active()) { res.status(409).json(NOT_SET_UP); return; }
+      const proposalId = takeProposalId(req.body);
       const request = (req.body ?? {}) as MandateRequest;
-      res.json(await prepareMandate(request, { ...d, newAuthorizationId: () => `authz_${randomUUID()}` }));
+      const full: CeremonyDeps = { ...d, newAuthorizationId: () => `authz_${randomUUID()}` };
+      const prepared = await prepareMandate(request, full);
+      // The phone may hold an earlier version of this very request: the page says so before its button is pressed.
+      const other = proposalId && prepared.onPhone ? await phoneHoldsOther(proposalId, request, full).catch(() => null) : null; // the send itself refuses
+      res.json({ ...prepared, ...(other ? { phoneHoldsOther: other } : {}) });
     } catch (err) { answerRefusal(res, err); }
   });
 
@@ -235,15 +267,14 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
         const now = await prepareMandate(request, d);
         if (now.planHash !== echoed) { res.status(422).json({ error: 'mandate_refused', code: 'changed_since_prepare', message: 'What would be granted changed since it was shown; nothing was signed. Look at it again.' }); return; }
       }
-      const { authorizationId, revokeError, oldStoppedLocally } = await createMandate(request, d);
-      // Given here on this computer: the same proposal no longer waits on the phone (it would give it a second time).
-      if (proposalId) { dropProposalGive(proposalId, d); noteProposalGiven(proposalId, authorizationId, 'grant', via); }
+      const { authorizationId, revokeError, oldStoppedLocally } = await giveHereInstead(proposalId, 'grant', d, () => createMandate(request, d), () => via);
       res.json({ ok: true, authorizationId, ...(revokeError ? { revokeError } : {}), ...(oldStoppedLocally ? { oldStoppedLocally } : {}) });
     } catch (err) { answerRefusal(res, err); }
   });
   // Give on the phone (plan 4.4 "Transport", DEC-86): the same prepared plan as /sign, sealed to the person's devices; the phone grants it.
   router.post('/give-on-phone', async (req, res) => {
     const proposalId = takeProposalId(req.body);
+    const personsWords = takePersonsWords(req.body);
     const request = (req.body ?? {}) as MandateRequest;
     try {
       const d: CeremonyDeps = { ...deps(), newAuthorizationId: () => `authz_${randomUUID()}` };
@@ -252,7 +283,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       if (typeof echoed !== 'string') { res.status(422).json({ error: 'mandate_refused', code: 'prepare_required', message: 'The mandate was not prepared on this page; nothing was sent.' }); return; }
       const now = await prepareMandate(request, d);
       if (now.planHash !== echoed) { res.status(422).json({ error: 'mandate_refused', code: 'changed_since_prepare', message: 'What would be granted changed since it was shown; nothing was sent. Look at it again.' }); return; }
-      const sent = await giveOnPhone(request, d, { proposalId });
+      const sent = await giveOnPhone(request, d, { proposalId, personsWords });
       // This page waits for it from now on (its first poll comes 2 s later; the phone can be quicker).
       notePageWaiting(sent.mandateId);
       res.json({ ok: true, ...sent });
@@ -276,7 +307,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
     notePageDone(req.params.mandateId);
     try {
       const d: CeremonyDeps = { ...deps(), newAuthorizationId: () => `authz_${randomUUID()}` };
-      res.json({ ok: cancelPhoneGive(req.params.mandateId, d) });
+      res.json(cancelPhoneGive(req.params.mandateId, d));
     } catch (err) { answerRefusal(res, err); }
   });
   // End a mandate on a gateway with a device chain: signed by this computer's device key, final (plan 4.4).
@@ -290,7 +321,11 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       const r = await d.grants.revoke(authorizationId);
       void d.resyncGates?.().catch(() => {});
       res.json({ ok: true, mandateId: r.mandateId, version: r.version });
-    } catch (err) { answerRefusal(res, err); }
+    } catch (err) {
+      // Already ended by another device: the gate here learns it now, not at its next check in up to five minutes.
+      if ((err as { code?: unknown })?.code === 'mandate_revoked') void deps().resyncGates?.().catch(() => {});
+      answerRefusal(res, err);
+    }
   });
   // The person compared another person's identity code (their own screen against this one): that DID is then one this gateway
   // honours mandates of, and names as an approver. Page session only (this router sits behind it); never the AI path.

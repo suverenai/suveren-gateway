@@ -35,6 +35,11 @@ export function setAsBaseUrl(url: string | undefined): void {
   AS_BASE = url ? url.replace(/\/$/, '') : undefined;
 }
 
+/** The Authority Server this process uses, as set at startup; undefined when none is set. */
+export function asBaseUrl(): string | undefined {
+  return AS_BASE;
+}
+
 // TODO(public-verification): once suveren.ai's public check page ships (see
 // doc/self-hosted-as.md §9), the footer's link should switch from
 // `<AS>/t/<id>` to the public-stamp form (`https://suveren.ai/v#<stamp>`) so

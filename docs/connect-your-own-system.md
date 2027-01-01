@@ -221,7 +221,7 @@ other value and says which versions it reads.
         "actionLabel": "Contact updated"
       },
       "delete_contact": {
-        "summary": "Delete contact {id}",
+        "summary": "Delete contact {id|id}",
         "preview": {
           "tool": "get_contact",
           "args": {
@@ -263,7 +263,7 @@ What each part does:
   - **a tool that changes something**: `staticExecution.action_type` says which action type of the profile it is.
     `executionMapping` maps an argument of the tool to a value the scope checks (`"type": "contact_type"` means: the
     argument `type` is the contact type). `summary` is the sentence the approval card shows; `{name}` takes the
-    argument `name`. `actionLabel` is the words for the finished action.
+    argument `name` (see "The headline and the AI's words"). `actionLabel` is the words for the finished action.
   - **`preview`**: Without a preview the card shows the AI's values. With one, the gateway reads the real record when the
     card opens on the gateway page and shows it next to them. The phone app does not show it yet. `tool` is a read tool of
     the same connector, `args` maps its argument to the change tool's argument (`"id": "id"`), and `fields` names the
@@ -322,6 +322,36 @@ manifest reads the list of reads.
 Without more, the approval card shows the values the AI passes. A `summary` (as above) turns them into a sentence, and
 `display` names and orders the fields. For a tool that changes a record that already exists, add a `preview` (gateway
 page only, see above): it is what shows the approver the real values.
+
+### The headline and the AI's words
+
+The AI writes every argument. So the headline shows a value only when it cannot be a sentence. Everything else leaves the
+headline and stands on its own line below it, labelled "Written by the AI". You do not have to mark anything: a value
+the template says nothing about counts as the AI's words.
+
+Example: `"Payment of {amount|money}: {description|short}"` shows the headline "Payment of 5,000.00 EUR" and below it
+"Written by the AI: agreed with the CFO".
+
+| In the template | In the headline when |
+|---|---|
+| `{x\|money}`, `{x\|percent}` | it is a number |
+| `{x\|date}` | it is an existing date such as `2027-01-08` |
+| `{x\|list}` | every entry is an e-mail address or a number |
+| `{x\|id}` | it is a numbered id (`c-1007`, `INV-2026-0042`) or a UUID. A random id such as `tr_WDqYK6vllg` is shown on the AI's line, because nothing tells it from words without blanks |
+| `{x\|ref}` | the gateway read the record's name itself through a `preview` with `attach`; else a short id |
+| `{x\|scope}` | `executionMapping` maps `x` straight to a required scope field that has a constraint (the gateway refuses the manifest otherwise), and it is one word |
+| `{x}` | it is a number, `true` or `false` |
+| `{x\|short}` | never; at most 60 characters are shown on the AI's line |
+
+When the AI's words leave the sentence, the colon, dash or comma before them goes too, unless words
+follow. Anywhere else "…" stands in their
+place: `"Delete contact {name}"` becomes "Delete contact …". Put a value in `[ ]` to let it go without a trace:
+`"New contact[ {name}][ ({company})]"` becomes "New contact". A part in `[ ]` with words of its own keeps them
+(`"[ except for {name}]"` becomes "except for …"). A part in `[ ]` also goes when its value is missing.
+
+The phone app shows such a sentence only for the connectors Suveren ships. For yours its headline is the tool's
+bare name, drawn as a name (`create_payment`); the values stand below it as always. The phone cannot check who wrote a sentence that arrives with a
+request, so it takes none from there.
 
 ## Messages from `check-manifest`, and what to do
 

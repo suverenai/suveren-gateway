@@ -1,6 +1,7 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { headlineTemplates } from './headline-templates.vite';
 
 // The phone approval app: static files only (DEC-1). Dev port 3403 is not in any lane of the machine map; pick another if it is taken.
 //
@@ -12,7 +13,7 @@ import react from '@vitejs/plugin-react';
 // to start without one. The repository's own `pnpm build` (CI) builds it without one; that build is never served.
 export default defineConfig(() => {
   return {
-    plugins: [react()],
+    plugins: [react(), headlineTemplates()],
     server: { port: 3403, host: true },
     build: {
       // Asset file names carry their hash (plan 8). Subresource integrity and the per-file SHA-256 list are step 10.

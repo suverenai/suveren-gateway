@@ -2,7 +2,7 @@
  * The list of a person's devices, ONE implementation for the gateway page and the phone app (UI review, DEC-88): the Team page's
  * member rows (TileList / TileRow), two lines per device — the name with its tag ("This phone", "This computer", "new"), then the
  * kind and when it was added. A device added in the last 14 days carries its warning on its own row, where it can be removed.
- * Labels are plain text from a chain the device verified itself. Words: lib/pairing-texts.ts (shared, DRAFT).
+ * Labels are plain text from a chain the device verified itself. Words: lib/pairing-texts.ts (shared).
  */
 import { TileList, TileRow } from './TileRows';
 import { SP, whenText } from '../lib/pairing-texts';

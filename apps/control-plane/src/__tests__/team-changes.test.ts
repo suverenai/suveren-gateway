@@ -12,6 +12,7 @@ import { CodeGate, type TeamJoin } from '../lib/team-join';
 import { deviceKeys } from '../lib/device-keys-lazy';
 import { TeamTrustUnavailable } from '../lib/mandate-grants';
 import type { MemberList } from '@hap/core/device-keys';
+import { teamListCode } from '@suveren/team-trust-walk';
 
 const TEAM = 't1';
 const kid = (c: string): string => Buffer.alloc(32, c).toString('base64url');
@@ -23,7 +24,7 @@ interface Rig { verified: number; c: TeamListChanges; posts: Array<{ method: str
 
 /** `own` is this gateway's person; `members` the verified list (own first: the admin when `admin` is true). */
 type Who = Record<'own' | 'maria' | 'jonas' | 'other' | 'newMaria', string>;
-async function rig(o: { admin: boolean; oneDevice?: boolean; offers?: (w: Who) => Record<string, unknown>; signerActive?: boolean; pin?: (head: { list: MemberList; hash: string }) => { version: number; hash: string } | null; asLists?: (head: { list: MemberList; hash: string }) => MemberList[]; handover?: (head: { list: MemberList; hash: string }, w: Who) => unknown; anchor?: 'none' | 'ok' | 'invalid'; withHead?: boolean }): Promise<Rig> {
+async function rig(o: { admin: boolean; oneDevice?: boolean; offers?: (w: Who) => Record<string, unknown>; signerActive?: boolean; pin?: (head: { list: MemberList; hash: string }) => { version: number; hash: string } | null; asLists?: (head: { list: MemberList; hash: string }) => MemberList[]; handover?: (head: { list: MemberList; hash: string }, w: Who) => unknown; anchor?: 'none' | 'ok' | 'invalid'; withHead?: boolean; /** The list to confirm when it cannot be verified (read at every call). */ repair?: (r: Rig) => unknown }): Promise<Rig> {
   const dk = await deviceKeys();
   const own = await did(); const maria = await did(); const jonas = await did(); const other = await did(); const newMaria = await did();
   const adminDid = o.admin ? own : other;
@@ -53,7 +54,7 @@ async function rig(o: { admin: boolean; oneDevice?: boolean; offers?: (w: Who) =
     anchorState: async () => o.anchor ?? 'none',
     adminGate: gate,
     verifyAgain: async () => { out.verified++; },
-    d: { trust: { head: async () => (o.withHead === false ? (() => { throw new TeamTrustUnavailable('stale'); })() : head) }, grants: { verifiedChainOf: async () => ({ devices: {}, root_did: 'x' }) } },
+    d: { trust: { forRepair: async () => (o.repair ? o.repair(out) : null), head: async () => (o.withHead === false ? (() => { throw new TeamTrustUnavailable('stale'); })() : head) }, grants: { verifiedChainOf: async () => ({ devices: {}, root_did: 'x' }) } },
   } as unknown as TeamJoin;
   out.c = new TeamListChanges({ join, now: () => 1794000100 });
   return out;
@@ -187,6 +188,94 @@ describe('re-sign', () => {
     expect(post.path).toBe(`/api/teams/${TEAM}/members/resign`);
     expect(post.body.list.members).toEqual(r.head.list.members);
     expect(post.body.sigs[0].key_id).toBe(K_ME);
+  });
+});
+
+describe('repair: the list this computer cannot verify, because the device that signed it is gone', () => {
+  const since = 1794000000;
+  const toConfirm = (r: Rig, left: string[] = []) => ({ version: 3, hash: r.head.hash, head: r.head.list, members: r.head.list.members.map(m => ({ did: m.did, name: m.name, since })), left: new Set(left) });
+  const broken = (o: Partial<Parameters<typeof rig>[0]> = {}) => rig({ admin: true, signerActive: false, withHead: false, repair: r => toConfirm(r), ...o });
+  const shown = async (r: Rig) => { const v = await r.c.status(TEAM); if (v.role !== 'repair') throw new Error(`role ${v.role}`); return { version: v.version, hash: v.hash, off: v.off.map(x => x.did) }; };
+
+  it('shows every name with its date, this person first; the code is needed; nothing is signed by looking', async () => {
+    const r = await broken();
+    const v = await r.c.status(TEAM);
+    expect(v).toMatchObject({ role: 'repair', version: 3, hash: r.head.hash, codeNeeded: true, compared: false, triesLeft: 3, off: [] });
+    expect(v.role === 'repair' && v.members.map(m => [m.name, m.you, m.since])[0]).toEqual(['Me', true, since]);
+    expect(v.role === 'repair' && v.members.map(m => m.name).sort()).toEqual(['Jonas', 'Maria', 'Me', 'Other']);
+    expect(r.touches).toBe(0);
+  });
+  it('without the matching code nothing is signed; the code of ANOTHER list does not match; three wrong codes close it', async () => {
+    const r = await broken();
+    const s = await shown(r);
+    await expect(r.c.repairSign(TEAM, s)).rejects.toMatchObject({ code: 'list_code_needed' });
+    const other = await teamListCode(TEAM, 'sha256:' + 'd'.repeat(64));
+    expect(await r.c.repairCheck(TEAM, s, other)).toEqual({ match: false, triesLeft: 2 });
+    await r.c.repairCheck(TEAM, s, '1'); await r.c.repairCheck(TEAM, s, '');
+    await expect(r.c.repairCheck(TEAM, s, await teamListCode(TEAM, r.head.hash))).rejects.toMatchObject({ code: 'tries_used' });
+    await expect(r.c.repairSign(TEAM, s)).rejects.toMatchObject({ code: 'list_code_needed' });
+    expect(r.touches).toBe(0);
+    expect(r.posts.filter(p => p.method === 'POST')).toEqual([]);
+  });
+  it('the tries count for the team: another list or other people taken off gives no new ones', async () => {
+    let gone = false;
+    const r = await broken({ repair: x => toConfirm(x, gone ? [x.people.jonas] : []) });
+    for (let i = 0; i < 2; i++) await r.c.repairCheck(TEAM, await shown(r), '1');
+    gone = true;
+    expect(await r.c.status(TEAM)).toMatchObject({ role: 'repair', triesLeft: 1 });
+    await r.c.repairCheck(TEAM, await shown(r), '1');
+    await expect(r.c.repairCheck(TEAM, await shown(r), await teamListCode(TEAM, r.head.hash))).rejects.toMatchObject({ code: 'tries_used' });
+  });
+  it('with the right code: the same members, version + 1 on exactly the hash shown, one touch', async () => {
+    const r = await broken();
+    const s = await shown(r);
+    expect(await r.c.repairCheck(TEAM, s, await teamListCode(TEAM, r.head.hash))).toEqual({ match: true });
+    expect(await r.c.repairSign(TEAM, s)).toEqual({ version: 4 });
+    const post = r.posts.find(p => p.method === 'POST')!;
+    expect(post.path).toBe(`/api/teams/${TEAM}/members/resign`);
+    expect([post.body.list.prev, post.body.list.version, post.body.list.key_id]).toEqual([r.head.hash, 4, K_ME]);
+    expect(post.body.list.members).toEqual(r.head.list.members);
+    expect([r.touches, r.verified]).toEqual([1, 1]);
+  });
+  it('people who left (the server\'s word, or their own signed leave) are named and taken off in the same step; this person and strangers never', async () => {
+    const r = await broken({ offers: w => ({ remove: [{ did: w.maria, reason: 'removed' }, { did: w.own, reason: 'left' }, { did: w.other, reason: 'left' }, { did: w.newMaria, reason: 'left' }] }), repair: x => toConfirm(x, [x.people.jonas]) });
+    const v = await r.c.status(TEAM);
+    expect(v.role === 'repair' && v.off.map(o => [o.name, o.reason]).sort()).toEqual([['Jonas', 'left'], ['Maria', 'removed'], ['Other', 'left']]);
+    expect(v.role === 'repair' && v.codeNeeded, 'alone on the list: nobody is there to read a code').toBe(false);
+    expect(await r.c.repairSign(TEAM, await shown(r))).toEqual({ version: 4 });
+    const post = r.posts.find(p => p.method === 'POST')!;
+    expect(post.path).toBe(`/api/teams/${TEAM}/members/remove`);
+    expect(post.body.list.members.map((m: { did: string }) => m.did)).toEqual([r.people.own]);
+  });
+  it('another list, or other people taken off, between looking and signing: refused, also after the code matched', async () => {
+    let hash: string | null = null; let gone = false;
+    const r = await broken({ repair: x => ({ ...toConfirm(x, gone ? [x.people.jonas] : []), ...(hash ? { hash } : {}) }) });
+    const s = await shown(r);
+    await r.c.repairCheck(TEAM, s, await teamListCode(TEAM, r.head.hash));
+    gone = true;
+    await expect(r.c.repairSign(TEAM, s)).rejects.toMatchObject({ code: 'list_changed' });
+    await expect(r.c.repairSign(TEAM, await shown(r)), 'the match was for the list as it was shown').rejects.toMatchObject({ code: 'list_code_needed' });
+    gone = false; hash = 'sha256:' + 'e'.repeat(64);
+    await expect(r.c.repairSign(TEAM, s)).rejects.toMatchObject({ code: 'list_changed' });
+    for (const bad of [null, {}, { version: 3, hash: r.head.hash }, { version: '3', hash: r.head.hash, off: [] }]) await expect(r.c.repairSign(TEAM, bad)).rejects.toMatchObject({ code: 'bad_request' });
+    expect(r.touches).toBe(0);
+  });
+  it('a list this gateway verifies is never repaired, and a member never gets the repair', async () => {
+    const ok = await rig({ admin: true, signerActive: false, repair: r => toConfirm(r) });
+    expect((await ok.c.status(TEAM)).role).toBe('admin');
+    await expect(ok.c.repairSign(TEAM, { version: 3, hash: ok.head.hash, off: [] })).rejects.toMatchObject({ code: 'resign_not_needed' });
+    const m = await rig({ admin: false, withHead: false, repair: r => toConfirm(r) });
+    expect((await m.c.status(TEAM)).role).toBe('member');
+    await expect(m.c.repairSign(TEAM, { version: 3, hash: m.head.hash, off: [] })).rejects.toMatchObject({ code: 'not_admin' });
+  });
+  it('an admin whose list cannot be repaired is not told that the team has a new admin (that would be themselves)', async () => {
+    const r = await broken({ repair: () => null, offers: w => ({ admin_did: w.own }) });
+    expect(await r.c.status(TEAM)).toMatchObject({ role: 'member', adminChanged: false, listCode: null });
+  });
+  it('the code of the verified list shows for the admin and for a member, the same one', async () => {
+    const a = await rig({ admin: true }); const m = await rig({ admin: false });
+    expect(await a.c.status(TEAM)).toMatchObject({ listCode: await teamListCode(TEAM, a.head.hash) });
+    expect(await m.c.status(TEAM)).toMatchObject({ role: 'member', listCode: await teamListCode(TEAM, m.head.hash) });
   });
 });
 
