@@ -27,6 +27,17 @@ describe('dashboard passkey card: the approval look on every device', () => {
     expect(s).not.toContain(PASSKEY_TEXT.cancel);
     expect(s).not.toContain(PASSKEY_TEXT.button);
   });
+  it('a computer that approves with the unlock password: no sentence names a touch (text round 2027-01-01)', () => {
+    const pw = (view: PasskeyCardView) =>
+      renderToStaticMarkup(<DashboardPasskeyCard request={request} view={view} canApprove onApprove={noop} onCancel={noop} onClose={noop} byPassword />);
+    const o = pw({ s: 'offered' });
+    expect(o).toContain(PASSKEY_TEXT.buttonPassword);
+    expect(o).not.toContain(PASSKEY_TEXT.button);
+    const t = pw({ s: 'touch' });
+    expect(t).toContain(PASSKEY_TEXT.waitingPassword);
+    expect(t).not.toContain(PASSKEY_TEXT.waiting);
+    expect(o + t).not.toMatch(/touch/i);
+  });
   it('added: the result stamp and Close, nothing else', () => {
     const h = html({ s: 'added' });
     expect(h).toContain('av3-stamp');

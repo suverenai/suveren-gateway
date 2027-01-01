@@ -8,7 +8,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, cleanup, waitFor, fireEvent, act } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { AuthContext, type AuthContextValue } from '../../contexts/AuthContext';
-import { T, DRAFT, textForCode, touchScreenReason } from '../../lib/device-texts';
+import { T, DT, textForCode, touchScreenReason } from '../../lib/device-texts';
 
 vi.hoisted(() => {
   const m = new Map<string, string>();
@@ -73,11 +73,11 @@ describe('the first-start page: the touch did not turn Touch ID on', () => {
     at(<StartPage />, '/start');
     await fillAndSet();
     const msg = await screen.findByTestId('touch-not-on-yet');
-    expect(msg.textContent).toBe(`${DRAFT.touchNotOnYet} ${DRAFT.tryAgain} ${DRAFT.touchOnLater}`);
+    expect(msg.textContent).toBe(`${DT.touchNotOnYet} ${DT.tryAgain} ${DT.touchOnLater}`);
     expect(screen.getByText('You cancelled the touch.')).toBeTruthy();
     expect(screen.queryByTestId('device-setup')).toBeNull();
     expect(client.enablePlatform).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: DRAFT.tryAgain }));
+    fireEvent.click(screen.getByRole('button', { name: DT.tryAgain }));
     await waitFor(() => expect(screen.getByTestId('device-setup')).toBeTruthy());
     expect(client.enablePlatform.mock.calls).toEqual([[PW], [PW]]);
   });
@@ -88,7 +88,7 @@ describe('the first-start page: the touch did not turn Touch ID on', () => {
     at(<StartPage />, '/start');
     await fillAndSet();
     await screen.findByTestId('touch-not-on-yet');
-    fireEvent.click(screen.getByRole('button', { name: DRAFT.tryAgain }));
+    fireEvent.click(screen.getByRole('button', { name: DT.tryAgain }));
     await waitFor(() => expect(client.enablePlatform).toHaveBeenCalledTimes(2));
     await screen.findByTestId('touch-not-on-yet');
     expect(screen.queryByTestId('device-setup')).toBeNull();
@@ -115,10 +115,10 @@ describe('the first-start page: the touch did not turn Touch ID on', () => {
     at(<StartPage />, '/start');
     await fillAndSet();
     await screen.findByTestId('touch-not-on-yet');
-    fireEvent.click(screen.getByRole('button', { name: DRAFT.tryAgain }));
+    fireEvent.click(screen.getByRole('button', { name: DT.tryAgain }));
     await waitFor(() => expect(screen.getByText(T.sessionClosed)).toBeTruthy());
     expect(screen.queryByTestId('device-setup')).toBeNull();
-    expect(screen.queryByRole('button', { name: DRAFT.tryAgain })).toBeNull();
+    expect(screen.queryByRole('button', { name: DT.tryAgain })).toBeNull();
     expect(screen.getByRole('button', { name: T.connectedContinue })).toBeTruthy();
   });
 });
@@ -140,7 +140,7 @@ describe('the reasons', () => {
   it('too many tries: the wait is said, only Continue is offered', () => {
     render(<MemoryRouter><TouchNotOnYet password={PW} reason={{ code: 'too_many_attempts', retryAfterSeconds: 120 }} onContinue={() => {}} /></MemoryRouter>);
     expect(screen.getByText(textForCode('too_many_attempts', { retryAfterSeconds: 120 }))).toBeTruthy();
-    expect(screen.queryByRole('button', { name: DRAFT.tryAgain })).toBeNull();
+    expect(screen.queryByRole('button', { name: DT.tryAgain })).toBeNull();
     expect(screen.getByTestId('touch-not-on-yet').textContent).toBe('Touch ID is not on yet. Turn it on later in Settings.');
     expect(screen.getByRole('button', { name: T.connectedContinue })).toBeTruthy();
   });
@@ -149,12 +149,12 @@ describe('the reasons', () => {
     vi.useFakeTimers();
     try {
       render(<MemoryRouter><TouchNotOnYet password={PW} reason={{ code: 'too_many_attempts', retryAfterSeconds: 30 }} onContinue={() => {}} /></MemoryRouter>);
-      expect(screen.queryByRole('button', { name: DRAFT.tryAgain })).toBeNull();
+      expect(screen.queryByRole('button', { name: DT.tryAgain })).toBeNull();
       act(() => { vi.advanceTimersByTime(29_000); });
-      expect(screen.queryByRole('button', { name: DRAFT.tryAgain })).toBeNull();
+      expect(screen.queryByRole('button', { name: DT.tryAgain })).toBeNull();
       act(() => { vi.advanceTimersByTime(2_000); });
-      expect(screen.getByRole('button', { name: DRAFT.tryAgain })).toBeTruthy();
-      expect(screen.getByTestId('touch-not-on-yet').textContent).toBe(`${DRAFT.touchNotOnYet} ${DRAFT.tryAgain} ${DRAFT.touchOnLater}`);
+      expect(screen.getByRole('button', { name: DT.tryAgain })).toBeTruthy();
+      expect(screen.getByTestId('touch-not-on-yet').textContent).toBe(`${DT.touchNotOnYet} ${DT.tryAgain} ${DT.touchOnLater}`);
     } finally { vi.useRealTimers(); }
   });
 
@@ -182,7 +182,7 @@ describe('the reasons', () => {
   it('Try again follows the reason: offered for a miss and for a locked sensor, hidden where a retry cannot work', () => {
     for (const [code, offered] of [['not_recognised', true], ['biometry_locked', true], ['interaction_required', true], ['key_invalid', false], ['check_invalid', false], ['hello_not_deterministic', false]] as const) {
       render(<MemoryRouter><TouchNotOnYet password={PW} reason={{ code }} onContinue={() => {}} /></MemoryRouter>);
-      expect(screen.queryByRole('button', { name: DRAFT.tryAgain }) !== null, code).toBe(offered);
+      expect(screen.queryByRole('button', { name: DT.tryAgain }) !== null, code).toBe(offered);
       cleanup();
     }
   });

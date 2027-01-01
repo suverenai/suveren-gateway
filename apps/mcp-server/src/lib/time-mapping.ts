@@ -46,8 +46,11 @@ export async function completeMappingArgs(
 }
 
 /** The AI-facing refusal for a {@link MappingRefusal} (Wording approved, 2026-12-05). */
-export function mappingRefusalText(_toolName: string, reason: string): string {
-  return `The event times are unclear (${reason}). Give start and end as full times with a time zone, like 2026-03-01T10:00:00+01:00. Nothing ran and no ticket was requested.`;
+export function mappingRefusalText(_toolName: string, reason: string, opts: { afterTicket?: boolean } = {}): string {
+  const fix = `The event times are unclear (${reason}). Give start and end as full times with a time zone, like 2026-03-01T10:00:00+01:00.`;
+  // After the ticket (the times are filled in just before the run): it was issued and counted (text round 2027-01-01).
+  if (opts.afterTicket) return `${fix} Nothing ran. The ticket was already issued and stays counted against the mandate's limits. A corrected call is a new action and counts again.`;
+  return `${fix} Nothing ran and no ticket was requested.`;
 }
 
 /**

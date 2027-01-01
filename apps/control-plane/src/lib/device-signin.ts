@@ -106,7 +106,7 @@ export const RENEW_BEFORE_SECONDS = 5 * 60;
 export const CHECK_EVERY_MS = 30_000;
 const RETRY_DELAYS_SECONDS = [30, 60, 120, 300];
 /** Never worth trying again by themselves: nothing about them changes with time. */
-const NO_RETRY = new Set(['locked', 'not_set_up', 'as_url_mismatch', 'chain_unreadable', 'key_missing', 'key_mismatch']);
+const NO_RETRY = new Set(['locked', 'not_set_up', 'as_url_mismatch', 'key_missing', 'key_mismatch']);
 /** Alarms after which this gateway does not trust the Authority Server's chain: an older token of it is dropped. */
 const DISTRUSTED = new Set(['chain_rollback', 'chain_fork']);
 /**
@@ -260,6 +260,8 @@ export class DeviceSignin {
     try {
       stored = this.d.store.read();
     } catch {
+      // A failed read may pass by itself (a busy file): tried again with the usual waits, like every other failure.
+      this.planRetry();
       return { ok: false, code: 'chain_unreadable', transient: false };
     }
     if (!stored) return { ok: false, code: 'not_set_up', transient: false };
@@ -271,14 +273,19 @@ export class DeviceSignin {
       this.retries = 0;
       this.nextAt = r.session.expiresAt - RENEW_BEFORE_SECONDS;
     } else if (!NO_RETRY.has(r.code)) {
-      const delay = RETRY_DELAYS_SECONDS[Math.min(this.retries, RETRY_DELAYS_SECONDS.length - 1)];
-      this.retries++;
-      this.nextAt = this.now() + delay;
+      this.planRetry();
+      return r;
     } else {
       this.nextAt = null;
     }
     this.arm();
     return r;
+  }
+
+  private planRetry(): void {
+    this.nextAt = this.now() + RETRY_DELAYS_SECONDS[Math.min(this.retries, RETRY_DELAYS_SECONDS.length - 1)];
+    this.retries++;
+    this.arm();
   }
 
   private arm(): void {
@@ -322,7 +329,8 @@ export class DeviceSignin {
 
       // Never makes a key: a vault without one cannot be this computer.
       let signing;
-      try { signing = loadDeviceSigningKey(d.vault); } catch { return locked(); }
+      // Unreadable with the vault open is a failed read, tried again; `locked` would end the retries and tell nobody.
+      try { signing = loadDeviceSigningKey(d.vault); } catch { return d.vault.isUnlocked() ? { ok: false, code: 'key_unreadable', transient: true } : locked(); }
       if (!signing) return { ok: false, code: 'key_missing', transient: false };
       if ((await dk.keyIdOf(signing.publicKey)) !== ref.keyId) return { ok: false, code: 'key_mismatch', transient: false };
 

@@ -195,7 +195,7 @@ export class DeviceClient {
   setupFinish(setupId: string) { return this.go<SetupFinished>('/auth/device/setup/finish', json({ setupId })); }
 
   // Recovery with the master code, replacing it, cancelling a request for a new identity
-  recoverStart(code: string, label?: string, checkKey?: boolean, password?: string) { return this.go<HandoffStarted>('/auth/device/recover/start', json({ code, ...(label ? { label } : {}), ...(checkKey !== undefined ? { checkKey } : {}), ...withPassword(password) })); }
+  recoverStart(code: string, label?: string, checkKey?: boolean, password?: string, checkWith?: 'password') { return this.go<HandoffStarted>('/auth/device/recover/start', json({ code, ...(label ? { label } : {}), ...(checkKey !== undefined ? { checkKey } : {}), ...(checkWith ? { checkWith } : {}), ...withPassword(password) })); }
   recoverStatus(recoveryId: string) { return this.go<HandoffStatus>(`/auth/device/recover/status?recoveryId=${encodeURIComponent(recoveryId)}`); }
   recoverFinish(recoveryId: string) { return this.go<RecoverFinished>('/auth/device/recover/finish', json({ recoveryId })); }
   recoverCancel() { return this.go<{ cancelled?: true }>('/auth/device/recover/cancel', json({})); }

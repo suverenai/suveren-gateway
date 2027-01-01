@@ -1,6 +1,16 @@
 import { useNavigate } from 'react-router-dom';
 
 const STEP_LABELS = ['Scope & Limits', 'Intent', 'Sign'];
+/** The first step's id (the wizard's `?step=` and `currentStep`): ids start at 2, the circles the person sees at 1. */
+const FIRST_STEP = 2;
+
+/** The wizard's steps by what they hold: the id a link navigates to (`?step=`). */
+export const WIZARD_STEP = { limits: FIRST_STEP, intent: FIRST_STEP + 1, sign: FIRST_STEP + 2 } as const;
+
+/** The number the person sees in the step's circle, for a step id: the same rule the indicator draws with. */
+export function shownStepNumber(step: number): number {
+  return step - FIRST_STEP + 1;
+}
 
 interface Props {
   currentStep: number; // 2-4: scope+limits, intent, authorize
@@ -23,7 +33,7 @@ export function StepIndicator({ currentStep, onStepClick, disabled = false }: Pr
     <div className="wizard-progress">
       <ol className="wizard-steps">
         {STEP_LABELS.map((label, i) => {
-          const step = i + 2;
+          const step = i + FIRST_STEP;
           const isCompleted = step < currentStep;
           const isCurrent = step === currentStep;
           // The connector into this step is "done" once the previous step is.
@@ -42,7 +52,7 @@ export function StepIndicator({ currentStep, onStepClick, disabled = false }: Pr
                 disabled={!clickable}
                 aria-label={`${label}${isCompleted ? ' (done)' : isCurrent ? ' (current)' : ''}`}
               >
-                {isCompleted ? '✓' : i + 1}
+                {isCompleted ? '✓' : shownStepNumber(step)}
               </button>
               <span className={`step-label-text${isCurrent ? ' current' : isCompleted ? ' completed' : ''}`}>
                 {label}

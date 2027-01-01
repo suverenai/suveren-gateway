@@ -133,7 +133,7 @@ describe('gated write tool — the AS session ending mid-call', () => {
     const { state } = buildState(err, 'expired', false);
     const { integrationManager } = buildIntegrationManager();
     const result = await createGatedToolHandler(TOOL, integrationManager, state)({ amount: 10 });
-    expect(result.content[0].text).toContain('SP unavailable');
+    expect(result.content[0].text).toContain('The Authority Server cannot be reached — tool call blocked.');
   });
 
   it('a 401 on a device session (vault still open, reconnecting): the reconnecting notice, never LOCKED or a sign-in (approved copy A2)', async () => {
@@ -164,7 +164,7 @@ describe('gated write tool — the AS session ending mid-call', () => {
 
     expect(postReceipt).toHaveBeenCalledOnce();
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain('SP unavailable');
+    expect(result.content[0].text).toContain('The Authority Server cannot be reached — tool call blocked.');
     expect(result.content[0].text).not.toContain('LOCKED');
     expect(callTool).not.toHaveBeenCalled();
   });
@@ -178,7 +178,7 @@ describe('gated write tool — the AS session ending mid-call', () => {
     const result = await createGatedToolHandler(TOOL, integrationManager, state)({ amount: 10 });
 
     expect(postReceipt).toHaveBeenCalledOnce();
-    expect(result.content[0].text).toContain('SP unavailable');
+    expect(result.content[0].text).toContain('The Authority Server cannot be reached — tool call blocked.');
     expect(result.content[0].text).not.toContain('LOCKED');
     expect(callTool).not.toHaveBeenCalled();
   });

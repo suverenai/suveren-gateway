@@ -24,6 +24,7 @@ describe('screen 3: on hold (mockup v2)', () => {
     for (const c of ['mandate_body_not_received', 'body_not_received', 'no_grant']) expect(heldReason(c)).toBe('not_received');
     for (const c of ['grant_check_required', 'mandate_not_granted', 'CHECK_REQUIRED', 'check_required']) expect(heldReason(c)).toBe('touch_missing');
     for (const c of ['owner_unknown', 'owner_not_this_person']) expect(heldReason(c)).toBe('waiting_confirm');
+    expect(heldReason('given_on_removed_device')).toBe('device_removed');
     expect(heldReason('profile_hash_mismatch')).toBe('rules_changed');
     for (const c of ['mandate_body_mismatch', 'grant_mismatch', 'grant_invalid', 'grant_other_authorization', 'grant_other_team', 'mandate_body_refused', 'grant_version_refused']) expect(heldReason(c)).toBe('alarm');
     expect(heldReason('mandate_revoked')).toBe('ended');
@@ -67,9 +68,9 @@ describe('screen 3: on hold (mockup v2)', () => {
     const r = t(own({ title: 'Email · Replies to customers', profileName: 'Email', reason: 'rules_changed' }));
     expect(r).toContain('The rules for Email changed after you gave this. Give it again under the new rules so your AI can use it.');
     expect(r).toContain('Give again'); expect(r).not.toMatch(/\bEnd\b/);
-    expect(t(own({ reason: 'touch_missing' }))).toContain('This was given without your touch. Give it again so your AI can use it.');
+    expect(t(own({ reason: 'touch_missing' }))).toContain('None of your devices signed this mandate, so nothing can run under it. Give it again if you want your AI to use it.');
     const c = held({ reason: 'touch_missing' });
-    expect(t(c)).toContain('Anna Muster gave this without their touch.'); expect(t(c)).toContain('Only Anna Muster can give it again.');
+    expect(t(c)).toContain("None of Anna Muster's devices signed this mandate. Your AI cannot use it."); expect(t(c)).toContain('Only Anna Muster can give it again.');
     expect(html(c)).not.toContain('<button');
     expect(html(held({ reason: 'rules_changed' }))).not.toContain('<button');
   });
@@ -113,9 +114,9 @@ describe('screen 3: on hold (mockup v2)', () => {
     expect(html(w)).not.toContain('<button');
   });
 
-  it('the phone says "Give again with your touch" and its own title', () => {
+  it('the phone says "Give again with your screen lock" and its own title', () => {
     const s = text(<HeldBackList mandates={[own({ reason: 'unknown' })]} host="phone" onGiveAgain={noop} />);
-    expect(s).toContain('Give again with your touch'); expect(s).toContain(S13.heldTitlePhone);
+    expect(s).toContain('Give again with your screen lock'); expect(s).toContain(S13.heldTitlePhone);
   });
 
   it('a host that cannot act shows the words without a dead button', () => {
@@ -377,6 +378,36 @@ describe('screen 1: give a mandate (review step, chain accounts)', () => {
     expect(s).toContain('Ben Huber'); expect(s).toContain('confirmed by Anna Muster'); expect(s).toContain('not confirmed by your admin yet');
     expect(s).toContain(S13.giveYouNote);
   });
+  it('no cap: the header says the approvers gate nothing, and there is no "You" row (its note would be untrue)', () => {
+    const s = text(<GiveApprovers capText={null} count={1} approvers={list([])} adminName="Anna Muster" ownId="me" />);
+    expect(s).toContain(S13.giveApproversAll(1));
+    expect(s).not.toContain(S13.giveYouNote);
+    expect(s).not.toMatch(/must approve/);
+  });
+  it('no cap and the giver the only approver: one true sentence, no header over an empty list', () => {
+    const s = text(<GiveApprovers capText={null} count={1} approvers={approverLines([{ userId: 'me', name: 'Me' }], new Set())} adminName="A" ownId="me" />);
+    expect(s).toBe(S13.giveApproversNoneOther);
+    expect(s).not.toContain(S13.giveApproversAll(1));
+  });
+  it('nobody can approve above the cap (only hard caps, too few approvers, the giver alone): no "must approve first", no "You" note, the refusal instead', () => {
+    const refused = 'If an action breaks a cap (500 EUR), it is refused. Nobody can approve it.';
+    for (const capText of [null, '500 EUR']) {
+      const s = text(<GiveApprovers capText={capText} anyCap allCapsText="500 EUR" cannotClear refusedLine={refused} count={2} approvers={list([])} adminName="Anna Muster" ownId="me" />);
+      expect(s).toContain(refused);
+      expect(s).not.toMatch(/must approve/);
+      expect(s).not.toContain(S13.giveYouNote);
+      expect(s).not.toContain(S13.giveApproversAll(2));
+    }
+  });
+  it('a cap that counts over time or several caps: labelled, "when an action goes over"; caps nobody can approve past are named as refused', () => {
+    expect(text(<GiveApprovers capText="Daily total 500 EUR" capForm="one" count={1} approvers={list([])} adminName="A" ownId="me" />))
+      .toContain('When an action goes over the cap (Daily total 500 EUR), 1 of these people must approve it first:');
+    const mixed = text(<GiveApprovers capText="100 EUR" anyCap allCapsText="Amount 100 EUR, Daily total 500 EUR" refusedLine="If an action breaks the other cap (Daily total 500 EUR), it is refused. Nobody can approve it." count={1} approvers={list([])} adminName="A" ownId="me" mode="automatic" />);
+    expect(mixed).toContain('Above 100 EUR, 1 of these people must approve first:');
+    expect(mixed).toContain('If an action breaks the other cap (Daily total 500 EUR), it is refused. Nobody can approve it.');
+    expect(mixed).toContain('Up to Amount 100 EUR, Daily total 500 EUR your AI acts alone.');
+    expect(mixed).toContain(S13.giveYouNote);
+  });
   it('an unconfirmed approver blocks with the reason and one next step', () => {
     expect(view(['u2'])).toContain('Carla Weiss is not confirmed by your admin yet. They cannot approve until Anna Muster confirms them. Ask Anna Muster to confirm them.');
     expect(giveBlocked(list(['u2']), 'me')).toBe(true);
@@ -521,6 +552,12 @@ describe('removing someone from the team (team approval S2)', () => {
     const b = renderToStaticMarkup(<TeamChangesPanel {...props({ removeChosen: 'did:key:zBen' })} />);
     expect(b).toContain(S13.changesRemoveButton('Ben Colleague'));
     expect(b).not.toMatch(/data-testid="changes-remove-member-button"[^>]*disabled/);
+  });
+  it('while it runs, a computer that signs with the unlock password never says "Waiting for your touch" (text round 2027-01-01)', () => {
+    const pw = renderToStaticMarkup(<TeamChangesPanel {...props({ removeChosen: 'did:key:zBen', busy: true, byPassword: true })} />);
+    expect(pw).toContain(S13.joinBusyPassword); expect(pw).not.toContain(S13.giveBusy);
+    const touch = renderToStaticMarkup(<TeamChangesPanel {...props({ removeChosen: 'did:key:zBen', busy: true })} />);
+    expect(touch).toContain(S13.giveBusy);
   });
   it('a team of one has nobody to remove', () => {
     expect(renderToStaticMarkup(<TeamChangesPanel {...props({ changes: { ...admin, candidates: [] } })} />)).not.toContain(S13.changesRemoveTitle);

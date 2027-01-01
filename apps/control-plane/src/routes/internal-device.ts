@@ -162,6 +162,15 @@ export function createInternalDeviceRouter(getSecret: () => string, store: Devic
       }
     });
 
+    // This person's mandates no device of their account stands behind any more (given on a device that was removed, or before device keys):
+    // so that the AI can be told they are on hold. Verdicts and ids only.
+    router.get('/mandate-grant/not-standing', async (req: Request, res: Response) => {
+      if (!isInternalCallerAuthed(req, getSecret())) { res.status(401).json({ error: 'unauthorized' }); return; }
+      res.setHeader('Cache-Control', 'no-store');
+      // Never an empty list for "could not be asked": the caller then keeps what it held.
+      try { res.json({ mandates: await mandates.grants.notStanding() }); } catch { res.status(502).json({ error: 'unavailable' }); }
+    });
+
     // The sealed body of a verified grant, opened with THIS computer's key (plan 20.19). The grant is verified here again; the MCP server
     // compares what comes back with the hashes of the mandate before it uses any of it. Not a log line, not an error text carries a body.
     router.post('/mandate-grant/body', async (req: Request, res: Response) => {

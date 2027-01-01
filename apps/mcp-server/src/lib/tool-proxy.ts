@@ -39,14 +39,17 @@ import {
   stripAttachmentsSealedMeta,
 } from './attachment-resolution';
 import { validateDocumentReferences, validateInsertReferences } from './attachment-reference';
-import { attachmentNotAllowedText, refusalNextStep, usedUpLimitText, pickerCard, howToGetMandate } from './guidance';
+import { attachmentNotAllowedText, refusalNextStep, usedUpLimitText, pickerCard, howToGetMandate, onHoldRefusal } from './guidance';
+import { givenOnRemovedDevice } from './kept-gates';
 import { setupMandateFacts, newestProfileOf, withSignWay } from './guidance-runtime';
 import { verifyTicket, TicketBindingMismatchError, mandateForTicket } from './ticket-verify';
 import { wireExecutionContext as hapWireExecutionContext, checkExecutionValues, missingSumFields } from '@hap/core';
 import { notifyControlPlane } from './cp-notify';
-import { resolveWhoLabel } from './who-label';
+import { resolveWhoLabel, UNKNOWN_DECIDER } from './who-label';
+import { getIdentityDirectory } from './report/identity';
 import { encodeOutgoingArgs } from './arg-encoding';
 import { checkAddressArgs, addressRefusalText } from './address-safety';
+import { safeName, whoPhrase } from './safe-name';
 import { completeMappingArgs, injectComputedArgs, mappingRefusalText, MappingRefusal } from './time-mapping';
 import { normalizeIncomingArgs } from './arg-normalization';
 import { selectAuthorization } from './scope-specificity';
@@ -106,28 +109,78 @@ function sourceTitleOf(connector: string, kind: string): string {
 }
 
 /**
- * PE1 G4: some recipients the submission wanted to reach had no registered
- * end-to-end key, so the proposal's content was sealed for everyone ELSE
- * only (the submission itself is never blocked on this). Tells the AI who —
- * resolved to a display name where this gateway can verify one locally
- * (resolveWhoLabel), falling back to the raw user id otherwise, same as
- * every other "who" shown to the AI in this file.
+ * PE1 G4: some recipients the submission wanted to reach had no registered end-to-end key, so the proposal's content was sealed
+ * for everyone ELSE only (the submission itself is never blocked on this). Tells the AI who: a display name where this gateway
+ * knows one from its own records, made safe (safe-name.ts: the names come from disclosures the Authority Server relays), else
+ * the person is counted. Never an id.
  */
 async function unreadableForNote(unreadableFor: string[], state: SharedState): Promise<string> {
   if (unreadableFor.length === 0) return '';
   const labels = await Promise.all(
-    unreadableFor.map((id) => resolveWhoLabel(state.receiptArchive, id, id)),
+    [...new Set(unreadableFor)].map(async (id) => {
+      const l = await resolveWhoLabel(state.receiptArchive, id, id);
+      return l === UNKNOWN_DECIDER || l === id ? undefined : l;
+    }),
   );
-  return `\nNote: ${labels.join(', ')} cannot read this proposal's content yet — no device of theirs has registered an end-to-end key.`;
+  return `\nNote: ${whoPhrase(labels)} cannot read this proposal's content yet — no device of theirs has registered an end-to-end key.`;
 }
 
 /**
- * Device keys, step 8: readers that got no wrap, as CODES. The sentence is the maintainer's (approval-card `S8`,
- * DRAFT); until then the AI is told the code and the person, never an invented explanation.
+ * A ticket was issued (the Authority Server counted it) and the action did not run. The Authority Server never gives a count
+ * back (protocol 0.8, Execution Context Schema rule 6), so a new try is a new ticket and counts again (text round 2027-01-01).
  */
-function unreadableReadersNote(readers: Array<{ did: string; code: string }> | undefined): string {
+export const TICKET_COUNTED_NOT_RUN = 'The ticket was issued and stays counted against the mandate\'s limits. Trying again is a new action and counts again.';
+
+/**
+ * The reader codes that are ALARMS (control-plane lib/device-readers.ts `ALARM_CODES`; a test keeps the two equal): the Authority
+ * Server served something about the person's devices this gateway does not accept.
+ */
+export const READER_ALARM_CODES: ReadonlySet<string> = new Set(['chain_invalid', 'chain_fork', 'chain_rollback', 'head_mismatch', 'chain_missing', 'not_a_team_member']);
+/** Known outages: the Authority Server or the gateway's own session could not be used right now. */
+const READER_OUTAGE_CODES: ReadonlySet<string> = new Set(['as_unreachable', 'not_signed_in']);
+/** The person's chain is valid and names no active device. */
+const READER_NO_DEVICE_CODES: ReadonlySet<string> = new Set(['no_active_device']);
+// Everything else is NEUTRAL: the answer about the person could not be used, and the gateway cannot tell why. That includes
+// as_answer_invalid, device_key_invalid (a device key in the chain that does not decode) and no_reading_key (content-crypto.ts:
+// no legacy key, one that does not decode, or an answer that names another DID), and any code this gateway does not know.
+
+/**
+ * Device keys, step 8: readers that got no wrap. The AI is told, as facts, who is affected by a security warning, who could
+ * not be reached right now, whose answer could not be used, and who has no device yet (independent reviews 2027-01-01): the
+ * person's card names who cannot read the proposal but not why (it gets the readers' DIDs, not the codes). The gateway never
+ * says there is no security problem: it does not know that. `names`: DID → display name from this gateway's own records, made
+ * safe (safe-name.ts); otherwise the person is counted, never named by a DID.
+ */
+export function unreadableReadersNote(readers: Array<{ did: string; code: string }> | undefined, names: ReadonlyMap<string, string> = new Map()): string {
   if (!readers || readers.length === 0) return '';
-  return `\nNote: ${readers.length} reader(s) of this proposal could not be given a key (${[...new Set(readers.map((r) => r.code))].join(', ')}). Tell the person.`;
+  const group = (pick: (code: string) => boolean): { who: string; codes: string } | null => {
+    const rs = readers.filter((r) => pick(r.code));
+    if (rs.length === 0) return null;
+    const dids = [...new Set(rs.map((r) => r.did))];
+    return { who: whoPhrase(dids.map((d) => names.get(d))), codes: [...new Set(rs.map((r) => r.code))].join(', ') };
+  };
+  const alarm = group((c) => READER_ALARM_CODES.has(c));
+  const outage = group((c) => READER_OUTAGE_CODES.has(c));
+  const noDevice = group((c) => READER_NO_DEVICE_CODES.has(c));
+  const neutral = group((c) => !READER_ALARM_CODES.has(c) && !READER_OUTAGE_CODES.has(c) && !READER_NO_DEVICE_CODES.has(c));
+  const n = new Set(readers.map((r) => r.did)).size;
+  return `\nNote: ${n === 1 ? '1 person who should see this proposal cannot' : `${n} people who should see this proposal cannot`} read its content.` +
+    (alarm ? ` Security warning for ${alarm.who}: this gateway did not accept what the Authority Server sent about their devices, so the proposal was not shared with them (${alarm.codes}).` : '') +
+    (outage ? ` Could not be reached right now: ${outage.who} (${outage.codes}).` : '') +
+    (neutral ? ` No usable answer about ${neutral.who} (${neutral.codes}). The cause is unknown.` : '') +
+    (noDevice ? ` Has no device yet that can open it: ${noDevice.who} (${noDevice.codes}).` : '') +
+    ' Tell the person who is affected and why. The approval page names who cannot read it, not why.';
+}
+
+/** The display names this gateway knows for these DIDs, from its own verified records (report/identity); none when unknown. */
+async function readerNames(state: SharedState, readers: Array<{ did: string }> | undefined): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!readers || readers.length === 0 || !state.receiptArchive) return out;
+  try {
+    const dir = await getIdentityDirectory(state.receiptArchive);
+    for (const r of readers) { const name = safeName(dir.names.get(r.did)); if (name) out.set(r.did, name); }
+  } catch { /* no names: counted, not named */ }
+  return out;
 }
 
 /**
@@ -1141,7 +1194,9 @@ function createGatedToolHandlerInner(
         type: 'text',
         text: refusals.length > 0
           ? `Refused: ${reasons.charAt(0).toUpperCase() + reasons.slice(1)} No ticket was requested.`
-          : noMandateRefusal(tool.namespacedName, profile!, integrationManager.noMandateText?.(tool.integrationId), cardNameOf(tool), profile!, await setupWay()),
+          : givenOnRemovedDevice(state.cache).some(p => toolAreas.some(a => profileMatches(p, a)))
+            ? onHoldRefusal(tool.namespacedName, areaName(profile!))
+            : noMandateRefusal(tool.namespacedName, profile!, integrationManager.noMandateText?.(tool.integrationId), cardNameOf(tool), profile!, await setupWay()),
       }],
       isError: true,
     };
@@ -2152,7 +2207,7 @@ function createGatedToolHandlerInner(
         // from THIS call's pool and select again among the rest; when none is
         // left, one refusal with the real reason(s) and no proposal anywhere.
         const retryWithoutThisMandate = (note: ProposalRefusalNote): Promise<ToolResult> => {
-          if (note.kind === 'dead-mandate') state.cache.invalidate(auth.authorizationId);
+          if (note.kind === 'dead-mandate') state.cache.invalidate(auth.authorizationId, note.code);
           const remaining = candidates.filter(c => c.authorizationId !== auth.authorizationId);
           const notes = [...earlier, note];
           if (remaining.length === 0) {
@@ -2289,16 +2344,16 @@ function createGatedToolHandlerInner(
             const deciders = auth.deferredCommitmentDomains.length > 1 ? `the approval of ${auth.deferredCommitmentDomains.length} people` : 'the person\'s approval';
             const colleaguesToo = (proposal.pendingApprovers?.length ?? 0) > 0 ? (() => {
               const n = signedMandateFacts(auth.attestations, auth.mandateId)?.aboveCapApprovals ?? 1;
-              return ` It is above the team's limit, so ${n === 1 ? 'a colleague' : `${n} colleagues`} must approve it too.`;
+              return ` It is above the team's approval cap, so ${n === 1 ? 'a colleague' : `${n} colleagues`} must approve it too.`;
             })() : '';
             return {
               content: [{
                 type: 'text',
-                // DRAFT text (owner to approve): "from domain <account id>" replaced by the area and who decides.
+                // "from domain <account id>" replaced by the area and who decides (text round 2027-01-01: kept).
                 text: `Awaiting commitment: ${tool.originalName} (${areaName(auth.profileId)}) waits for ${deciders}.${colleaguesToo}\n` +
                   `Proposal ID: ${proposal.id}. Check status with check-pending-commitments(proposal_id: "${proposal.id}").` +
                   (await unreadableForNote(unreadableFor ?? [], state)) +
-                  unreadableReadersNote(unreadableReaders) +
+                  unreadableReadersNote(unreadableReaders, await readerNames(state, unreadableReaders)) +
                   // Optional wait (2026-10-19): the AI can stay on the line instead of ending its turn.
                   `\nTell the person what you proposed and that it waits until the person approves it under **Approvals** on the Suveren Gateway page, or in the Suveren app on their phone if they added one; ` +
                   `then you may wait for the decision: check-pending-commitments(proposal_id: "${proposal.id}", wait_seconds: 50).`,
@@ -2565,7 +2620,7 @@ function createGatedToolHandlerInner(
           // the gateway.
           if (err instanceof ArchiveWriteError) {
             return {
-              content: [{ type: 'text', text: `Blocked: the ticket could not be archived locally — ${err.message}. The action was not executed.` }],
+              content: [{ type: 'text', text: `Blocked: the ticket could not be archived locally — ${err.message}. The action was not executed. ${TICKET_COUNTED_NOT_RUN}` }],
               isError: true,
             };
           }
@@ -2642,8 +2697,8 @@ function createGatedToolHandlerInner(
             // THIS call's candidate pool and recurse. A sibling call already
             // in flight keeps its own pool, so this never cross-cancels
             // another invocation's in-progress selection.
-            state.cache.invalidate(auth.authorizationId);
             const staleErr = (err.body?.errors as Array<{ code?: unknown }> | undefined)?.[0];
+            state.cache.invalidate(auth.authorizationId, staleErr?.code);
             const code = staleErr?.code ?? 'unknown';
             const remaining = candidates.filter(c => c.authorizationId !== auth.authorizationId);
             if (remaining.length === 0) {
@@ -2825,7 +2880,7 @@ function createGatedToolHandlerInner(
                   text: `Action exceeds team cap. Approval required from ${reviewers.length} reviewer(s).\n` +
                     `Proposal ID: ${proposal.id}. Use check-pending-commitments to track status.` +
                     (await unreadableForNote(unreadableFor ?? [], state)) +
-                    unreadableReadersNote(unreadableReaders),
+                    unreadableReadersNote(unreadableReaders, await readerNames(state, unreadableReaders)),
                 }],
               };
             } catch (proposalErr) {
@@ -2861,7 +2916,7 @@ function createGatedToolHandlerInner(
             // Matched on the canonical code, never the free-text message.
             const errors403 = err.body?.errors as Array<{ code?: unknown; field?: unknown; expected?: unknown; actual?: unknown }> | undefined;
             if (errors403?.[0]?.code === 'MANDATE_REVOKED') {
-              state.cache.invalidate(auth.authorizationId);
+              state.cache.invalidate(auth.authorizationId, 'MANDATE_REVOKED');
             }
             recordAsRefusal(state, tool, auth.authorizationId, errors403?.[0]);
             return {
@@ -2884,7 +2939,7 @@ function createGatedToolHandlerInner(
           if (retryLater) return { content: [{ type: 'text', text: retryLater }], isError: true };
           // SP unreachable — fail closed
           return {
-            content: [{ type: 'text', text: `SP unavailable — tool call blocked. ${err instanceof Error ? err.message : ''} Nothing ran. Tell the person the Authority Server cannot be reached; they check their connection and the gateway's sign-in on the page, then you try again.` }],
+            content: [{ type: 'text', text: `The Authority Server cannot be reached — tool call blocked. ${err instanceof Error ? err.message : ''} Nothing ran. The Authority Server may still have counted this request against the mandate's limits. A new try counts again. Tell the person the Authority Server cannot be reached; they check their connection and the gateway's sign-in on the page, then you try again.` }],
             isError: true,
           };
         }
@@ -2914,7 +2969,8 @@ function createGatedToolHandlerInner(
         // The values the gateway computed (manifest `injectArgs`), not the AI's: the connector requires them.
         try { outgoingArgs = injectComputedArgs(tool, outgoingArgs); } catch (err) {
           if (!(err instanceof MappingRefusal)) throw err;
-          return { content: [{ type: 'text', text: mappingRefusalText(tool.namespacedName, err.message) }], isError: true };
+          // After the ticket: it was issued and counted, so "no ticket was requested" would be untrue here.
+          return { content: [{ type: 'text', text: mappingRefusalText(tool.namespacedName, err.message, { afterTicket: true }) }], isError: true };
         }
         // AU10 — `_source` (the AI's request link) is a card-display-only
         // field; the downstream tool never sees it (doc §1).

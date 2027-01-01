@@ -78,6 +78,28 @@ describe('SPClient — session-end detection', () => {
     await vi.waitFor(() => expect(notifyCalls).toHaveLength(1));
   });
 
+  it('a 401 that answers a token dropped or replaced meanwhile changes nothing: not the reason told, not the new session', async () => {
+    const client = new SPClient(BASE);
+    const answers: Array<() => void> = [];
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes('/internal/event')) { notifyCalls.push({ url, body: null }); return jsonResponse(200, { ok: true }); }
+      await new Promise<void>(r => answers.push(r));
+      return jsonResponse(401, { error: 'Authentication required' });
+    });
+    client.setSessionCookie('Bearer old');
+    const late = [client.getAttestations('a'), client.getAttestations('b')].map(p => p.catch(() => 'refused'));
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    client.clearSession('reconnecting'); // the control plane dropped the ended token
+    answers[0]();
+    await late[0];
+    expect(client.getLockReason()).toBe('reconnecting');
+    client.setSessionCookie('Bearer new');
+    answers[1]();
+    await late[1];
+    expect(client.isUnlocked()).toBe(true);
+    expect(notifyCalls).toHaveLength(0);
+  });
+
   it('the control plane can name Logout or a reconnect as the reason', () => {
     const client = new SPClient(BASE);
     client.setSessionCookie('Bearer dev-token');

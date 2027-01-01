@@ -581,8 +581,8 @@ async function stop() {
 function printAiConnection(body) {
   const held = body?.mcpPortHeld;
   if (!held || held.state !== 'other_program' || !Number.isInteger(held.port)) return;
-  // DRAFT (re-check R1 F3, low "status says running"): wording not yet the owner's.
-  console.log(`  AI connection: not running — another program uses port ${held.port}`);
+  // Re-check R1 F3 ("status says running"); text round 2027-01-01.
+  console.log(`  AI connection: not working. Another program uses port ${held.port}, so your AI cannot reach the gateway.`);
 }
 
 async function status() {

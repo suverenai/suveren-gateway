@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { T, DRAFT, PW, identityResetText } from '../../lib/device-texts';
+import { T, DT, PW, identityResetText } from '../../lib/device-texts';
 import { DeviceClient, deviceClient } from '../../lib/device-client';
 import { ResetDriver, type ResetState } from '../../lib/reset-driver';
 import { useAuth } from '../../contexts/AuthContext';
@@ -28,7 +28,7 @@ export function IdentityResetNotice({ state, nowSeconds, onCancel, passwordCheck
       {passwordCheck && !hello.hello && <PasswordField id="reset-cancel-password" value={pw.value} onChange={pw.set} hint={PW.cancelResetHint} disabled={state.busy} />}
       {passwordCheck && <HelloSwitch choice={hello} disabled={state.busy} />}
       <button className="btn btn-primary btn-sm" onClick={() => onCancel(passwordCheck ? (hello.hello ? WITH_HELLO : pw.take()) : undefined)} disabled={state.busy || (passwordCheck === true && !hello.hello && !pw.value)}>
-        {state.busy ? DRAFT.cancelling : T.identityResetCancel}
+        {state.busy ? DT.cancelling : T.identityResetCancel}
       </button>
     </div>
   );

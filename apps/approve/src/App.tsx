@@ -1017,6 +1017,7 @@ function Devices({ rt, persistent, updated, onAdd, onEnded, onRemovedSelf, start
       <DashboardPasskeyCard
         request={{ code: item.code, email: item.email, credentialAt: item.credentialAt, expiresAt: item.expiresAt }}
         view={passkeyView} canApprove
+        buttonLabel={P.passkeyApprove} waitingLabel={P.touchWait}
         onApprove={() => void approveOne(item)}
         onCancel={() => { passkeyGen.current++; setPasskeyView({ s: 'offered' }); }}
         onClose={() => { setPasskeyOpen(false); setPasskeyView({ s: 'offered' }); void readPasskeys(); }} />

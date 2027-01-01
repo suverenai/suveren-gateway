@@ -13,6 +13,7 @@ import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
 import { resolveAdvisoryLinks, type AdvisoryGrant } from '../lib/advisory-links';
 import type { AgentProfile, AgentBoundsParams, AgentScopeParams } from '@hap/core';
 
+import { OLD_INTENT_UNREAD, OLD_LIMITS_UNREAD, OLD_OTHER_THAN_SEEN, OLD_SCOPE_UNREAD } from '../lib/give-again-texts';
 import { intentPlaceholder, intentReady, STARTER_UNCHANGED_HINT } from '../lib/intent-placeholder';
 
 interface AuthData {
@@ -60,6 +61,8 @@ function renderAdvisory(
 export function GateWizardPage() {
   // Item 77: limits carried from the old mandate that this area does not allow as they were (said, never cut silently).
   const [boundsCut, setBoundsCut] = useState<BoundCut[]>([]);
+  /** Give again of a mandate given on a removed device: what of the old one this computer could not read, said where the person fills it in. */
+  const [oldUnread, setOldUnread] = useState({ limits: false, scope: false, intent: false, other: false });
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initialStep = Number(searchParams.get('step')) || 2;
@@ -109,6 +112,7 @@ export function GateWizardPage() {
       if (gate.context) setContext(gate.context);
       if (gate.gateContent?.intent) { setIntent(gate.gateContent.intent); restoredIntent = true; }
       if (Array.isArray(gate.boundsCut)) setBoundsCut(gate.boundsCut);
+      setOldUnread({ limits: gate.oldLimitsUnread === true, scope: gate.oldScopeUnread === true, intent: gate.oldIntentUnread === true, other: gate.oldOtherThanSeen === true });
     }
     // The integration's starter text is real text in the field from the start, ready to edit (owner, 2026-12-30: as a
     // placeholder it looked like text, and the first key cleared all of it). A restored intent (Back, Give again) wins.
@@ -282,6 +286,9 @@ export function GateWizardPage() {
       {step === 2 && (
         <div className="card">
           <BoundsCutNotice cuts={boundsCut} profile={profile} />
+          {oldUnread.other && <div className="hint-box" role="note" data-testid="old-other-than-seen">{OLD_OTHER_THAN_SEEN}</div>}
+          {!oldUnread.other && oldUnread.limits && <div className="hint-box" role="note" data-testid="old-limits-unread">{OLD_LIMITS_UNREAD}</div>}
+          {!oldUnread.other && oldUnread.scope && <div className="hint-box" role="note" data-testid="old-scope-unread">{OLD_SCOPE_UNREAD}</div>}
           <BoundsEditor
             profile={profile}
             onConfirm={handleBoundsConfirm}
@@ -317,6 +324,7 @@ export function GateWizardPage() {
           {/* RIGHT — the document, the centerpiece */}
           <div className="card intent-pane document">
             <h3 className="card-title">What should your agent know?</h3>
+            {!oldUnread.other && oldUnread.intent && <div className="hint-box" role="note" data-testid="old-intent-unread" style={{ marginBottom: '0.75rem' }}>{OLD_INTENT_UNREAD}</div>}
 
             <div className="field-editable" style={{ marginBottom: 0 }}>
               <div className="field-label"><span className="pen">✎</span> Intent — your words, signed with the grant</div>

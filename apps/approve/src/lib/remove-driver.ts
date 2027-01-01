@@ -29,11 +29,12 @@ import type { AsApi } from './as-api';
 import type { AccountStore } from './account-store';
 import type { DeviceSession } from './session';
 import { deviceRows, type DeviceRow } from './chain-view';
+import { readOwnMandates } from './mandate-end';
 import { errorText } from '../texts';
 
 export type RemoveState =
   | { step: 'idle' }
-  | { step: 'confirm'; target: DeviceRow; after: DeviceRow[]; self: boolean; /** After this, exactly one device that can confirm changes is left (read from this person's own verified chain). */ lastButOne: boolean }
+  | { step: 'confirm'; target: DeviceRow; after: DeviceRow[]; self: boolean; /** After this, exactly one device that can confirm changes is left (read from this person's own verified chain). */ lastButOne: boolean; /** The active mandates given on that device, verified on this phone; absent while it is read or when it could not be. */ mandates?: number }
   | { step: 'refused'; target: DeviceRow; self: boolean; error: string }
   | { step: 'checking'; target: DeviceRow; self: boolean; error?: string }
   | { step: 'sending'; target: DeviceRow; self: boolean }
@@ -94,7 +95,11 @@ export class RemoveDriver extends Driver<RemoveState> {
     // Only the person's own verified chain decides this, never the server: one device left that can confirm changes is a warning, not a block
     // (a lost or stolen device must always be removable).
     const lastButOne = activeDevices(s.chain).find((d) => d.key_id === targetKeyId)?.check != null && grantingLeft(s.chain, targetKeyId) === 1;
-    this.set({ step: 'confirm', target, after: rows.filter((r) => r.keyId !== targetKeyId), self, lastButOne });
+    const confirm: Extract<RemoveState, { step: 'confirm' }> = { step: 'confirm', target, after: rows.filter((r) => r.keyId !== targetKeyId), self, lastButOne };
+    this.set(confirm);
+    // How many mandates stop with it, from the mandates this phone verifies. Read beside the screen: a lost device can be removed at once.
+    const own = await readOwnMandates({ keys: this.d.keys, api: this.d.api, accounts: this.d.accounts, session: this.d.session, now: this.d.now }, { only: 'active' }).catch(() => null);
+    if (own?.ok && this.state === confirm) this.set({ ...confirm, mandates: own.items.filter((m) => m.givenByKey === targetKeyId).length });
   }
 
   cancel(): void {

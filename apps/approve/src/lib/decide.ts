@@ -18,7 +18,7 @@
  */
 import { buildDecision, b64uEncode, randomBytes, signedBytes } from '@hap/core/device-keys';
 import { decisionBody, decisionFields, readProposalHead, type DecisionKind } from '@hap/core/decision-input';
-import { colleagueApprovedResult, type DecisionResult } from '@suveren/approval-card/lib/approval-flow';
+import { colleagueApprovedResult, colleagueApprovedOwnerOpen, type DecisionResult } from '@suveren/approval-card/lib/approval-flow';
 import type { Proposal } from '@suveren/approval-card/types';
 import type { AsApi } from './as-api';
 import type { AccountStore } from './account-store';
@@ -151,8 +151,23 @@ export class PhoneDecider {
     // approval that needs no further one: the owner's gateway runs it now (its name from the team's signed member list).
     if (what !== 'approve' || route.kind !== 'approver') return {};
     // Only the server's own word that the proposal is now committed (no further approval needed) says so.
-    return (reply.data as { status?: unknown }).status === 'committed' ? colleagueApprovedResult(ready.colleague?.name) : {};
+    const answer = reply.data as { status?: unknown; requiredApprovals?: unknown; approvedCount?: unknown };
+    if (answer.status === 'committed') return colleagueApprovedResult(ready.colleague?.name);
+    // Still pending with no colleague left to approve: a Review mandate's owner approves too (the request as read just now).
+    if (answer.status === 'pending') {
+      const stillNeeded = typeof answer.requiredApprovals === 'number' && typeof answer.approvedCount === 'number' ? answer.requiredApprovals - answer.approvedCount : undefined;
+      return colleagueApprovedOwnerOpen(ownerPartOf(fresh.data), ready.colleague?.name, stillNeeded) ?? {};
+    }
+    return {};
   }
+}
+
+/** The owner's part of a request as the server served it just before the decision: the Review domains and who committed them. */
+function ownerPartOf(p: unknown): { pendingDomains: string[]; committedBy: Record<string, unknown> } {
+  const o = typeof p === 'object' && p !== null ? p as { pendingDomains?: unknown; committedBy?: unknown } : {};
+  const pendingDomains = Array.isArray(o.pendingDomains) ? o.pendingDomains.filter((d): d is string => typeof d === 'string') : [];
+  const committedBy = typeof o.committedBy === 'object' && o.committedBy !== null && !Array.isArray(o.committedBy) ? o.committedBy as Record<string, unknown> : {};
+  return { pendingDomains, committedBy };
 }
 
 /** The Authority Server's refusal codes of a decision that have a sentence of their own (texts.ts); every other code reads as the generic one. */

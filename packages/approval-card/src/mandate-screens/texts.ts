@@ -2,7 +2,7 @@
  * Step 13: every word the person reads on the mandate screens (held back, End, Change, identity codes at the join).
  * ONE module for every device: the gateway page and the later phone app import these same strings. The number in a
  * comment is the item in temp/device-keys-mockup/step13.html rev 2 (signed off), terms in terms.md (DEC-75/78/79).
- * `DRAFT` marks a text the mockup has no sentence for; it is listed in the hand-over report.
+ * A text the mockup has no sentence for was settled in the text round of 2027-01-01, with a neutral Fable check.
  *
  * Pure: no React, no network.
  */
@@ -47,27 +47,40 @@ const S13_BASE = liveTexts({
   giveButton: 'Give this mandate with Touch ID', // 211
   /** The give button once the signed duration is known: `duration` is givenDuration(ttl_seconds) (owner decision 2026-12-30, verbatim pattern). */
   giveButtonFor: (duration: string): string => `Give for ${duration} with Touch ID`, // approved 2026-12-30
-  /** DRAFT: while the touch is asked for. */
+  /** while the touch is asked for. */
   giveBusy: 'Waiting for your touch...',
-  /** DRAFT: after the touch, while the give runs (never a silent wait). */
+  /** after the touch, while the give runs (never a silent wait). */
   giveWorkingSigning: 'Signing…',
   giveWorkingSending: 'Sending to suveren.ai…',
   giveWorkingDelivering: 'Getting it ready on this computer…',
-  /** DRAFT: the gateway's result stamp after a give with Touch ID. */
+  /** the gateway's result stamp after a give with Touch ID. */
   giveSigned: 'Signed',
   giveRecorded: 'Recorded',
   giveResultClose: 'Close',
-  giveCardButton: 'Give this mandate', // DRAFT: the AI-proposal card's "Sign mandate" only until the gateway knows how this computer gives it
+  giveCardButton: 'Give this mandate', // the AI-proposal card's "Sign mandate" only until the gateway knows how this computer gives it
   giveCardButtonFor: (duration: string): string => `Give for ${duration}`, // approved 2026-12-30 (pattern)
   /** The card's give button where this computer gives with Touch ID is `giveButton`; where it gives on the phone, this (maintainer 2026-11-22). */
   giveCardPhoneButton: 'Give this mandate on your phone',
   giveCardPhoneButtonFor: (duration: string): string => `Give for ${duration} on your phone`, // approved 2026-12-30 (pattern)
-  giveCardApprove: 'Approve', // DRAFT: the card's "Approve and sign"
+  giveCardApprove: 'Approve', // the card's "Approve and sign"
   giveTouchNote: 'Your device asks for your touch. It names only the area ({area}). The details are on this page.', // 212 (device, not Mac)
   giveHowLong: 'How long', // 206
   giveUntil: (duration: string, end: string): string => `${duration} (until ${end})`, // 206
   giveApproversAbove: (cap: string, n: number): string => `Above ${cap}, ${n} of these people must approve first:`, // 208
-  giveApproversAll: (n: number): string => `${n} of these people must approve first:`, // DRAFT: team without caps
+  /** The header for a cap that counts over time (`several` false) or several caps, labelled (text round 2027-01-01, Fable check). */
+  giveApproversOver: (caps: string, n: number, several: boolean): string => `When an action goes over ${several ? 'a cap' : 'the cap'} (${caps}), ${n} of these people must approve it first:`,
+  /** A limit of the mandate above a team cap nobody can approve past: the server refuses the give; the button is off (2027-01-01). */
+  // A limit of the mandate above a team cap nobody can approve past (the Authority Server refuses the give). `allowed`: for a
+  // choice (enum) cap, the choices at or below it, in the profile's order; absent for a number. `hiddenStep`: the limit is not
+  // listed on this page (only test-data tools use it) and the wizard's step with this number lowers it to the cap itself.
+  giveLimitAboveHardCap: (label: string, value: string, cap: string, o: { allowed?: readonly string[]; hiddenStep?: number } = {}): string => {
+    if (o.hiddenStep !== undefined) return `${label} is ${value}. Your team allows at most ${cap}, and nobody can approve more. This limit is not on this page because only test-data tools use it. Open step ${o.hiddenStep}, which sets it to ${cap}. Then give this mandate.`;
+    if (o.allowed) return `${label} is ${value}. Your team allows at most ${cap}, and nobody can approve more. Set ${label} to ${o.allowed.join(' or ')} to give this mandate.`;
+    return `${label} is ${value}, above your team's cap of ${cap}. Nobody can approve more than that cap. Lower ${label} to ${cap} or less to give this mandate.`;
+  },
+  /** No caps, and the person giving is the only approver: nothing needs approval and there is nobody else to list (2027-01-01). */
+  giveApproversNoneOther: 'Your team set no caps, so no action needs anyone else\'s approval.', // (true under Review too: the giver still approves their own)
+  giveApproversAll: (_n: number): string => "Your team set no caps, so no action needs these people's approval. They can read your intent:", // team without caps: approvers gate nothing (text round 2027-01-01)
   giveWithinCaps: (cap: string): string => `Up to ${cap} your AI acts alone.`, // 207
   giveApproverConfirmed: (admin: string): string => `confirmed by ${admin}`, // 330
   giveApproverUnconfirmed: 'not confirmed by your admin yet', // 330
@@ -75,8 +88,8 @@ const S13_BASE = liveTexts({
   giveYouNote: 'Someone else must approve your AI\'s actions above this limit.', // 245
   giveUnconfirmedReason: (name: string, admin: string): string => `${name} is not confirmed by your admin yet. They cannot approve until ${admin} confirms them.`, // 214
   giveUnconfirmedStep: (admin: string): string => `Ask ${admin} to confirm them.`, // 215
-  /** DRAFT: shown until the check can read confirmations before the touch (DEC-73 member list). */
-  giveApproversChecked: 'Checking with the team settings…', // DRAFT: shown only until the gateway has answered
+  /** shown until the check can read confirmations before the touch (DEC-73 member list). */
+  giveApproversChecked: 'Checking who can approve…', // shown only until the gateway has answered
   giveDone: (area: string, end: string): string => `Done. The mandate for ${area} is active until ${end}.`, // 217
   giveErrCap: 'A limit is higher than your team allows. Nothing changed. Lower it and try again.', // 218
   giveErrApprovers: 'suveren.ai did not say who may approve for this team. Nothing changed. Try again.', // 219
@@ -88,7 +101,7 @@ const S13_BASE = liveTexts({
   giveErrTouch: 'Touch ID did not work this time. Nothing changed. Try again.', // 222
   /** No prompt was shown: the helper could not be used (lib/touch-start.ts). A Mac's Touch ID check key has no password to fall back on. */
   giveErrTouchNotStarted: 'Touch ID did not start. Nothing changed. Try again.', // approved 2026-12-30 (owner: "as you recommend"), give wording
-  giveErrChanged: 'What would be granted changed since you looked. Look at it again.', // DRAFT
+  giveErrChanged: 'This mandate changed after you opened it. Nothing was given. Look at it again.',
   giveErrNotAccepted: 'suveren.ai did not accept the mandate. Try again.', // 223
   giveErrApproverNotInList: 'One of the approvers is not on the member list. Nothing changed. Ask your admin to add them (Team page) or to choose other approvers.', // approved (owner, 2026-12-23)
   /** The team has no member list at all (not "could not be checked"): the admin starts it. */
@@ -96,51 +109,56 @@ const S13_BASE = liveTexts({
   giveErrTeamListUnavailable: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // approved 2026-12-01
   giveErrNotDelivered: 'The mandate could not reach the gateway, so it was ended again. Give it again.', // 224
   giveAnyDevice: 'You can do this on any of your devices. The mandate then holds for all of them.', // 225
-  // "Give on your phone" on a computer without Touch ID (DEC-90, mockup phone-d3-live.html v7, Gateway view). All DRAFT.
-  givePhoneOffer: 'This computer has no Touch ID. Give this mandate on your phone: it shows you the same, and you give it there with your touch.', // DRAFT
+  // "Give on your phone" on a computer without Touch ID (DEC-90, mockup phone-d3-live.html v7, Gateway view).
+  givePhoneOffer: 'This computer cannot give mandates. Give this one on your phone instead. It shows you the same mandate.',
   givePhoneButton: 'Give this mandate on your phone', // maintainer 2026-11-22 (was "Give on your phone")
   givePhoneButtonFor: (duration: string): string => `Give for ${duration} on your phone`, // approved 2026-12-30 (pattern)
-  givePhoneWaiting: 'Waiting for your phone… Open Suveren on your phone and give it there.', // DRAFT
-  givePhoneWaitingNote: 'Nothing is given until you touch on your phone. You can close this page; you can give it on your phone later.', // approved 2026-12-01
-  givePhoneStop: 'Stop waiting', // DRAFT
-  givePhoneGiven: 'Signed', // DRAFT: the gateway's result stamp
-  givePhoneGivenOn: 'Given on your phone', // DRAFT
-  givePhoneStopped: 'Stopped. Nothing was given. The request on your phone runs out by itself.', // DRAFT
-  givePhoneAgain: 'Give on your phone again', // DRAFT
-  givePhoneMismatch: 'The answer from your phone does not match what is shown here. Nothing was given.', // DRAFT
-  givePhoneClose: 'Close', // DRAFT
-  givePhoneCancel: 'Cancel', // DRAFT
+  givePhoneWaiting: 'Waiting for your phone… Open Suveren on your phone and give it there.',
+  givePhoneWaitingNote: 'Nothing is given until you confirm it on your phone with your screen lock. You can close this page and give it on your phone later.', // approved 2026-12-01; 2027-01-01 "screen lock" (a "touch" is untrue on Face ID and PIN phones)
+  givePhoneStop: 'Stop waiting',
+  givePhoneGiven: 'Signed', // the gateway's result stamp
+  givePhoneGivenOn: 'Given on your phone',
+  givePhoneStopped: 'Stopped. Nothing was given. The request on your phone runs out by itself.',
+  givePhoneAgain: 'Give on your phone again',
+  givePhoneMismatch: 'The answer from your phone does not match what is shown here. Nothing was given.',
+  givePhoneClose: 'Close',
+  givePhoneCancel: 'Cancel',
 
-  // Screen 3: a mandate held back (approved On-hold mockup v2, maintainer 2026-11-24; every new text DRAFT)
+  // Screen 3: a mandate held back (approved On-hold mockup v2, maintainer 2026-11-24; new texts settled 2027-01-01)
   heldTitle: 'On hold: Your AI cannot use these yet', // 250
-  heldTitlePhone: 'On hold', // DRAFT (mockup v2, phone)
+  heldTitlePhone: 'On hold', // (mockup v2, phone)
   heldName: (profile: string, owner: string): string => `${profile}, from ${owner}`, // 251
   heldOwnerYou: 'you', // 251
   heldNotReceived: 'This device has not received this mandate yet. Your AI cannot use it until it does.', // 252
   heldCheckAgain: 'Check again', // 253
   heldOnHold: 'This mandate is on hold. Your AI cannot use it until it is given again.', // maintainer 2026-11-24 (B): any reason that is not a known, specific one
-  heldAlarm: (owner: string): string => `✕ This mandate does not match what ${owner} confirmed.`, // DRAFT (mockup v2, case 3)
-  heldAlarmPersonal: 'Your AI cannot use it. If you did not change it yourself, end it.', // DRAFT (mockup v2, case 3, Personal workspace)
-  heldAlarmTeam: 'Your AI cannot use it. If you did not change it yourself, end it and tell your admin.', // DRAFT (mockup v2, case 3, team)
-  heldAlarmColleague: (owner: string): string => `Your AI cannot use it. Only ${owner} can give it again. Tell them, and tell your admin.`, // DRAFT (mockup v2: "Tell her" made neutral)
-  heldRulesChanged: (area: string): string => `The rules for ${area} changed after you gave this. Give it again under the new rules so your AI can use it.`, // DRAFT (mockup v2, case 4)
-  heldRulesChangedColleague: (area: string, owner: string): string => `The rules for ${area} changed after ${owner} gave this. Your AI cannot use it.`, // DRAFT
-  heldTouchMissing: 'This was given without your touch. Give it again so your AI can use it.', // DRAFT (mockup v2, case 4)
-  heldTouchMissingColleague: (owner: string): string => `${owner} gave this without their touch. Your AI cannot use it.`, // DRAFT
-  heldOnlyOwner: (owner: string): string => `Only ${owner} can give it again.`, // DRAFT (mockup v2 table: a colleague's mandate)
-  heldGiveAgain: 'Give again', // DRAFT (mockup v2; was "Give it again")
-  heldGiveAgainPhone: 'Give again with your touch', // DRAFT (mockup v2, phone)
+  heldAlarm: (owner: string): string => `✕ This mandate does not match what ${owner} confirmed.`, // (mockup v2, case 3)
+  heldAlarmPersonal: 'Your AI cannot use it. If you did not change it yourself, end it.', // (mockup v2, case 3, Personal workspace)
+  heldAlarmTeam: 'Your AI cannot use it. If you did not change it yourself, end it and tell your admin.', // (mockup v2, case 3, team)
+  heldAlarmColleague: (owner: string): string => `Your AI cannot use it. Only ${owner} can give it again. Tell them, and tell your admin.`, // (mockup v2: "Tell her" made neutral)
+  heldRulesChanged: (area: string): string => `The rules for ${area} changed after you gave this. Give it again under the new rules so your AI can use it.`, // (mockup v2, case 4)
+  heldRulesChangedColleague: (area: string, owner: string): string => `The rules for ${area} changed after ${owner} gave this. Your AI cannot use it.`,
+  heldTouchMissing: 'None of your devices signed this mandate, so nothing can run under it. Give it again if you want your AI to use it.', // (no End here: ending needs a grant of this chain, mandate-grants revoke; review 2027-01-01) // mockup v2, case 4 (text round 2027-01-01: true on every way of giving)
+  heldTouchMissingColleague: (owner: string): string => `None of ${owner}'s devices signed this mandate. Your AI cannot use it.`,
+  /** Given on a device that was removed since, by another device or by a recovery with the master code. Nobody revoked it. */
+  heldDeviceRemoved: 'You gave this on a device that is no longer in your account. Your AI cannot use it until you give it again.',
+  heldDeviceRemovedPhone: 'You gave this on a device that is no longer in your account. Your AI cannot use it until you give it again on your computer.',
+  /** This computer never held it: what the card shows comes from the server, until the person gives it again. */
+  heldListedBy: (server: string): string => `This card comes from the list of ${server}, not from this computer. Check every value before you give it again.`,
+  heldOnlyOwner: (owner: string): string => `Only ${owner} can give it again.`, // (mockup v2 table: a colleague's mandate)
+  heldGiveAgain: 'Give again', // (mockup v2; was "Give it again")
+  heldGiveAgainPhone: 'Give again with your screen lock', // (mockup v2, phone; 2027-01-01 "screen lock": true on Face ID, fingerprint and PIN phones)
   heldEnd: 'End', // the End button's word, as on the mandate list
   /** A mandate this gateway keeps but does not use (the server no longer knows it): the person removes the kept copy (C4). */
   heldRemove: 'Remove from this computer', // approved (owner 2026-12-30, text round addendum 2, C4)
-  heldWaitTitle: 'Waiting for someone else', // DRAFT (mockup v2, case 1)
-  heldWaitPill: 'Waiting', // DRAFT (mockup v2, case 1)
-  heldWaitConfirm: (admin: string, owner: string): string => `Waiting for ${admin} to confirm ${owner}. Your AI cannot use this mandate until then.`, // DRAFT (mockup v2 table)
-  heldNotReceivedPhone: (device: string): string => `${device} has not received this yet, so your AI cannot use it. Is ${device} switched off or asleep?`, // DRAFT (mockup v2, case 2)
-  heldGivenAgo: (minutes: number): string => `Given ${minutes} minutes ago.`, // DRAFT (mockup v2, case 2)
-  /** DRAFT: the mockup names no admin when the gateway does not know one; the step is then said without a name. */
+  heldWaitTitle: 'Waiting for someone else', // (mockup v2, case 1)
+  heldWaitPill: 'Waiting', // (mockup v2, case 1)
+  heldWaitConfirm: (admin: string, owner: string): string => `Waiting for ${admin} to confirm ${owner}. Your AI cannot use this mandate until then.`, // (mockup v2 table)
+  heldNotReceivedPhone: (device: string): string => `${device} has not received this yet, so your AI cannot use it. Is ${device} switched off or asleep?`, // (mockup v2, case 2)
+  heldGivenAgo: (minutes: number): string => `Given ${minutes} minutes ago.`, // (mockup v2, case 2)
+  /** the mockup names no admin when the gateway does not know one; the step is then said without a name. */
   heldAdminUnknown: 'your admin',
-  heldSomeone: 'someone in your team', // DRAFT: a colleague whose name this gateway does not know
+  heldSomeone: 'someone in your team', // a colleague whose name this gateway does not know
 
   // Screen 4: End a mandate
   endTitle: 'End a mandate', // 270
@@ -150,16 +168,16 @@ const S13_BASE = liveTexts({
   endNoTouch: 'You do not need Touch ID to end a mandate.', // 273
   endButton: 'End this mandate', // 274
   endKeep: 'Keep it', // 275
-  /** DRAFT (UI review, DEC-88): the destructive button names what ends. Replaces endButton on the screen. */
+  /** (UI review, DEC-88): the destructive button names what ends. Replaces endButton on the screen. */
   endButtonNamed: (profile: string): string => `End the mandate for ${profile}`,
   endActiveUntil: 'Active until', // (row label of 4a)
   endDone: (profile: string): string => `Ended. Your AI can no longer act under the mandate for ${profile}.`, // 276
   endAlready: 'This mandate was already ended.', // 277
   endUnknown: 'This mandate could not be found. Nothing changed.', // 278
   endOffline: 'Cannot reach suveren.ai. Nothing changed. Check your internet connection and try again.', // 279
-  /** DRAFT: not in the mockup: the gateway refused for another reason (locked, device removed, bad request). */
-  /** DRAFT: closes the result of End. */
+  /** Closes the result of End. */
   endClose: 'Close',
+  /** Not in the mockup: the gateway refused for another reason (locked, device removed, bad request). */
   endOther: 'The mandate was not ended. Nothing changed. Try again.',
 
   // Screen 5: change a mandate
@@ -177,7 +195,7 @@ const S13_BASE = liveTexts({
   changeWhenPassword: 'When you type your unlock password, the new mandate starts and the old one ends.', // approved 2026-11-30
   changeButton: 'Change with Touch ID', // 299
   changeCancel: 'Cancel', // 213
-  changeFromAi: 'The AI wrote these words.', // DRAFT: amber marker of the why (open Q5 of the mockup)
+  changeFromAi: 'The AI wrote these words.', // amber marker of the why (open Q5 of the mockup)
   extendTitle: (profile: string): string => `Extend the mandate for ${profile}`, // 300
   extendNothingElse: 'Nothing else changes.', // 301
   extendButton: 'Extend with Touch ID', // 302
@@ -189,9 +207,9 @@ const S13_BASE = liveTexts({
   changeCancelled: 'Cancelled. Nothing changed.', // 308
   changeVersionMove: (from: string, to: string): string => `This also moves the area from version ${from} to ${to}.`, // 297
   // Step 13 rule: the difference list also covers approvers, team limits and the approval count (open Q15 of the mockup).
-  // DRAFT, no sentence in the mockup:
+  // No sentence in the mockup (settled 2027-01-01):
   changeApprovals: 'Approvals',
-  /** DRAFT: label of the commitment-mode line ("Your AI asks you before every action" -> "acts alone"). */
+  /** label of the commitment-mode line ("Your AI asks you before every action" -> "acts alone"). */
   changeMode: 'How your AI acts',
   changeApprovers: 'Who must approve',
   changeApprovalCount: 'How many must approve',
@@ -200,54 +218,54 @@ const S13_BASE = liveTexts({
 
   // Screen 2: identity codes at the join (option B, DEC-73 design 20.21.5: each side shows its own code and TYPES the other's).
   // Numbers are the mockup's (step13.html rev 2). Every code is named with its noun (terms.md row 32), so "Your code" became
-  // "Your identity code" (DRAFT noun). Where the typed variant needs a sentence the mockup has none for, the line says DRAFT.
+  // "Your identity code". Where the typed variant needs a sentence the mockup has none for, it was settled in the text round of 2027-01-01.
   joinAdminTitle: (member: string, team: string): string => `Confirm ${member} to join ${team}`, // 310
   joinAdminIntro: (member: string): string => `${member} asked to join your team. Compare identity codes with them first. You do this once.`, // 311 (+ "identity")
-  /** DRAFT: the name from the sign-up is not checked by anyone (design 20.21.5 step 1). */
-  joinNameNotChecked: (member: string): string => `The name ${member} comes from the sign-up and is not checked.`,
+  /** the name from the sign-up is not checked by anyone (design 20.21.5 step 1). */
+  joinNameNotChecked: (member: string): string => `${member} typed this name at sign-up. Nobody has checked it.`,
   joinYourCode: 'Your identity code', // 312 (+ noun)
   joinTheirCode: (name: string): string => `${name}'s identity code`, // 313 (+ noun)
   /** Under "Your identity code", on both sides (admin and member, every variant): `other` is the other person, the colleague on the
    * admin's side, the admin on the member's side. One instruction for both (owner walk 2026-12-28, finding 2). */
   joinRead: (other: string): string => `Read it to ${other} in person or by phone. Never send it by email or chat, and never take it from your AI.`, // approved 2026-12-28
-  /** DRAFT: label of the field. */
+  /** label of the field. */
   joinAdminType: (member: string): string => `Type ${member}'s identity code`,
-  /** DRAFT: label of the check button (239 "Check the code", with the noun). */
+  /** label of the check button (239 "Check the code", with the noun). */
   joinCheck: 'Check the identity code',
-  joinChecking: 'Checking...', // DRAFT
-  /** DRAFT: the design's wrong-code text (20.21.5 step 2). */
+  joinChecking: 'Checking...',
+  /** the design's wrong-code text (20.21.5 step 2). */
   joinWrongAdmin: (member: string): string => `This is not ${member}'s identity code. Do not continue.`,
   joinWrongMember: "This is not the admin's identity code. Do not continue.",
-  /** DRAFT. */
+  /** How many tries are left. */
   joinTriesLeft: (n: number): string => `${n} ${n === 1 ? 'try' : 'tries'} left.`,
-  /** DRAFT: after three wrong codes, before 318 / 329. */
+  /** after three wrong codes, before 318 / 329. */
   joinTriesUsed: 'Three identity codes did not match.',
-  /** DRAFT: after the right code, on the admin's side. */
+  /** after the right code, on the admin's side. */
   joinAdminMatched: (member: string): string => `The identity code is ${member}'s.`,
-  /** DRAFT: design 20.21.5 step 4, the button is off. */
+  /** design 20.21.5 step 4, the button is off. */
   joinAnchorWaiting: (member: string): string => `${member} has not compared your identity code yet.`,
-  /** DRAFT: the member's anchor is there and verified. */
+  /** the member's anchor is there and verified. */
   joinAnchorThere: (member: string): string => `${member} compared your identity code.`,
-  /** DRAFT: the member's anchor does not verify against their own device list. */
+  /** the member's anchor does not verify against their own device list. */
   joinAnchorInvalid: (member: string): string => `What ${member} signed does not match their devices. Do not add them. Ask them to try again.`,
-  /** DRAFT: the admin's button (design: "Add Maria"); the touch follows. */
+  /** the admin's button (design: "Add Maria"); the touch follows. */
   joinAddButton: (member: string): string => `Add ${member} with Touch ID`,
   /** The same button on a computer that signs with the unlock password (no Touch ID, no Windows Hello). */
   joinAddPasswordButton: (member: string): string => `Add "${member}" with your unlock password`, // approved 2026-12-27
-  /** DRAFT: names what the system window will say, as step 13 screen 1 does (212). */
+  /** names what the system window will say, as step 13 screen 1 does (212). */
   joinAdminPasswordNote: (member: string): string => `Type your unlock password to add ${member}. Check the code first.`, // approved 2026-11-30 (password computers)
   joinAdminTouchNote: (member: string): string => `Your device asks for your touch. It says you add ${member} and shows the code.`,
   joinMemberTitle: (admin: string): string => `Compare identity codes with ${admin}`, // 320 (+ "identity")
   joinMemberIntro: (team: string, admin: string): string => `You asked to join ${team}. ${admin} confirms it. Compare identity codes with them first. You do this once.`, // 321 (+ "identity")
-  /** DRAFT: label of the field. */
+  /** label of the field. */
   joinMemberType: (admin: string): string => `Type ${admin}'s identity code`,
-  /** DRAFT: the button after the right code; the touch follows. */
+  /** the button after the right code; the touch follows. */
   joinMemberTrust: (admin: string): string => `Trust ${admin} with Touch ID`,
   joinMemberTrustPassword: (admin: string): string => `Trust ${admin} with your unlock password`, // approved 2026-12-28 (password computers)
-  /** DRAFT: names what the system window will say. */
+  /** names what the system window will say. */
   joinMemberPasswordNote: 'Type your unlock password to confirm your team\'s admin. Check the code first.', // approved 2026-12-23 (password computers)
   joinMemberTouchNote: 'Your device asks for your touch. Its window says it is trying to confirm your team\'s admin. Check the code first.', // approved 2026-12-23
-  joinMemberMatched: (admin: string): string => `The identity code is ${admin}'s.`, // DRAFT
+  joinMemberMatched: (admin: string): string => `The identity code is ${admin}'s.`,
   joinWaiting: (admin: string): string => `Waiting for ${admin} to confirm.`, // 327
   joinAdminDone: (member: string): string => `${member} has joined. Your members now trust them because you confirmed them.`, // 317
   joinDifferResult: (member: string): string => `${member} is not added. Nothing changed. Do not go on until you know why the codes differ: suveren.ai may have shown one of you the wrong code.`, // 318
@@ -256,21 +274,21 @@ const S13_BASE = liveTexts({
   joinBusyPassword: 'Signing...', // approved 2026-11-30 (password computers; the touch version is giveBusy)
   joinErrTouch: 'Touch ID did not work this time. Nothing changed. Try again.', // 222
   joinErrOffline: 'Cannot reach suveren.ai. Nothing changed. Check your internet connection and try again.', // 279
-  /** DRAFT: the list moved while the admin looked (409 LIST_HEAD_MOVED). */
+  /** the list moved while the admin looked (409 LIST_HEAD_MOVED). */
   joinErrMoved: "The team's list changed while you were adding. Nothing changed. Try again.",
-  /** DRAFT: the gateway could not check the team's list. */
-  joinErrTrust: "This gateway could not check the team's list. Nothing changed.",
-  /** DRAFT: the person asking has no device keys (the request carries no identity). */
+  /** the gateway could not check the team's list. */
+  joinErrTrust: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // = giveErrTeamListUnavailable (approved 2026-12-01)
+  /** the person asking has no device keys (the request carries no identity). */
   joinErrNoChain: (member: string): string => `${member} has not finished setting up Suveren yet. Ask them to finish it.`,
-  /** DRAFT: the check key of this device is missing or not named by the device list. */
-  joinErrNoCheck: 'This device cannot ask for your touch. Nothing changed.',
-  joinErrLocked: 'The gateway is locked. Unlock it and try again.', // DRAFT
-  /** DRAFT: anything else. */
+  /** the check key of this device is missing or not named by the device list. */
+  joinErrNoCheck: 'This device cannot confirm team changes yet. Nothing changed.',
+  joinErrLocked: 'The gateway is locked. Unlock it and try again.',
+  /** anything else. */
   joinErrOther: 'This did not work. Nothing changed. Try again.',
-  /** DRAFT: the admin's list of requests on the Team page. */
-  joinRequestsTitle: 'Requests to join', // DRAFT
-  joinRequestsNone: 'No one is asking to join.', // DRAFT
-  joinOpen: 'Compare identity codes', // DRAFT: the button on a request
+  /** the admin's list of requests on the Team page. */
+  joinRequestsTitle: 'Requests to join',
+  joinRequestsNone: 'No one is asking to join.',
+  joinOpen: 'Compare identity codes', // the button on a request
   // Team approval S1 (all approved 2026-12-23): the admin starts the team's member list; people already in the team
   // are added to it one by one after the same identity-code comparison as a new member.
   listStartTitle: "Your team's member list", // approved 2026-12-28 (owner walk, finding 1, option A)
@@ -305,9 +323,9 @@ const S13_BASE = liveTexts({
   confirmedByYou: 'confirmed by you', // 333
   colleaguesWhy: (admin: string): string => `You trust them because ${admin}, your admin, compared codes with each of them. You do not compare codes yourself.`, // 332
 
-  // Changes of the team's list after the join (DEC-73 step 5, design 20.21.5, 20.21.3, 20.21.8). ALL of these are DRAFT: the
-  // mockup has no sentence for them; wording is the maintainer's. Never a gendered pronoun for a named person.
-  /** DRAFT: title of the panel on the Team page. */
+  // Changes of the team's list after the join (DEC-73 step 5, design 20.21.5, 20.21.3, 20.21.8). The mockup has no sentence for
+  // them; settled in the text round of 2027-01-01. Never a gendered pronoun for a named person.
+  /** title of the panel on the Team page. */
   changesTitle: 'Changes to your team',
   changesNone: 'Nothing to change.',
   changesChecking: 'Checking...',
@@ -330,7 +348,7 @@ const S13_BASE = liveTexts({
   changesErrNotMember: 'They are already off the list. Nothing changed.', // approved (owner, 2026-12-23)
   // a new identity of a member (admin): a new join
   changesNewIdentityIntro: (name: string): string => `${name} took a new identity. Compare identity codes with them again, as when they joined. Until you do, they are not trusted.`,
-  /** DRAFT: which identity is replaced by which (the ends of the two identities), so the admin sees WHAT is confirmed. */
+  /** which identity is replaced by which (the ends of the two identities), so the admin sees WHAT is confirmed. */
   changesNewIdentityFromTo: (oldTail: string, newTail: string | null): string => (newTail ? `Old identity ${oldTail}, new identity ${newTail}.` : `Old identity ${oldTail}.`),
   changesNewIdentityNotYet: (name: string): string => `${name} has not set up the new identity yet.`,
   changesNewIdentityType: (name: string): string => `Type ${name}'s new identity code`,
@@ -368,7 +386,7 @@ const S13_BASE = liveTexts({
   againDone: 'Done. This computer accepts your team again.',
   // hand-over, both sides
   changesHandoverTitle: 'Hand the team over',
-  changesHandoverIntro: 'Choose who becomes the admin. You and they both confirm with Touch ID. Your members do not need to do anything.',
+  changesHandoverIntro: 'Choose who becomes the admin. You and they both confirm on your own devices. Your members do not need to do anything.', // = the approved Windows sentence: true on every way of confirming
   changesHandoverChoose: 'New admin',
   changesHandoverStart: (name: string): string => `Ask ${name} to take over`,
   changesHandoverWaitingNew: 'Waiting for the new admin to confirm.',
@@ -384,10 +402,10 @@ const S13_BASE = liveTexts({
   // the admin changed (member): compare again
   changesAdminChanged: 'Your team has a new admin. Compare identity codes with them so you trust them.',
   // the admin took a new identity (member)
-  /** DRAFT: the admin took a new identity; a take-over is deferred (DEC-82), so the member is only told what must happen. */
+  /** the admin took a new identity; a take-over is deferred (DEC-82), so the member is only told what must happen. */
   changesAdminGone: 'Your admin took a new identity and cannot sign for the team any more. The admin must set up the team again. Until then your team list does not change.',
   // refusals
-  changesErrTrust: "This gateway could not check the team's list. Nothing changed.",
+  changesErrTrust: "Your team's member list could not be checked. Nothing changed. Try again in a moment.", // = giveErrTeamListUnavailable (approved 2026-12-01)
   changesErrNoReplacement: 'There is nothing to confirm for this person any more. Nothing changed.',
   changesErrNotCompared: 'Compare identity codes first. Nothing changed.',
   changesErrAnchor: 'This person has not compared your identity code yet. Nothing changed.',

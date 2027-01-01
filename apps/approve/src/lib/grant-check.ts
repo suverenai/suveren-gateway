@@ -23,12 +23,12 @@
  */
 import { buildMandateProjection, type MandatePayload } from '@hap/core/browser';
 import { verifyGrant, jcs, type ChainState } from '@hap/core/device-keys';
-import { createGrantMembers, GRANT_FIXED_MEMBERS } from '@hap/core/mandate-grant';
+import { createGrantMembers, GIVEN_ON_REMOVED_DEVICE, GRANT_FIXED_MEMBERS, verifyFormerDeviceGrant } from '@hap/core/mandate-grant';
 import type { AccountStore } from './account-store';
 
 const { grantMembersOf } = createGrantMembers(buildMandateProjection);
 
-export type GrantCode = 'mandate_not_granted' | 'mandate_revoked' | 'grant_invalid';
+export type GrantCode = 'mandate_not_granted' | 'mandate_revoked' | 'grant_invalid' | 'given_on_removed_device';
 /** `groupId`: where the owner's own signed grant says the mandate lives (a team's id for a team mandate). */
 export type GrantVerdict = { ok: true; version: number; groupId: string } | { ok: false; code: GrantCode };
 
@@ -112,6 +112,7 @@ export async function checkGrant(i: { payload: MandatePayload; authorizationId: 
   const candidates = i.rows.filter((r) => (r.op === 'grant' || r.op === 'change') && isObj(r.grant)).sort((x, y) => y.mandate_version - x.mandate_version);
   if (candidates.length === 0) return { ok: false, code: 'mandate_not_granted' };
   const approvers = Array.isArray(payload.above_cap_approvers) ? payload.above_cap_approvers : [];
+  let former = false;
   for (const c of candidates) {
     const g = c.grant as Record<string, unknown>;
     const groupId = g.group_id;
@@ -126,16 +127,18 @@ export async function checkGrant(i: { payload: MandatePayload; authorizationId: 
     try {
       members = grantMembersOf(payload, { authorizationId: i.authorizationId, groupId, replaces: replaces as string | null, chainDids: [...dids].sort() });
     } catch { continue; }
+    const env = { grant: c.grant, sig: c.sig, check: c.check ?? undefined };
+    const ctx = { chain, mandateFields: members, expect: { ops: [c.op as 'grant' | 'change'], mandate_id: mandateId, mandate_version: c.mandate_version } };
     try {
-      await verifyGrant({ grant: c.grant, sig: c.sig, check: c.check ?? undefined }, {
-        chain, mandateFields: members, expect: { ops: [c.op as 'grant' | 'change'], mandate_id: mandateId, mandate_version: c.mandate_version },
-      });
+      await verifyGrant(env, ctx);
       // A verified grant older than the one this phone verified before: the newer one was withheld or no longer verifies. Not honoured.
       if (c.mandate_version < (i.floor ?? 0)) return { ok: false, code: 'grant_invalid' };
       return { ok: true, version: c.mandate_version, groupId };
     } catch (e) {
       if (!isDkError(e)) throw e;
+      // Not honoured either way: only the reason the person reads is the true one.
+      if (await verifyFormerDeviceGrant(verifyGrant, env, ctx)) former = true;
     }
   }
-  return { ok: false, code: 'mandate_not_granted' };
+  return { ok: false, code: former ? GIVEN_ON_REMOVED_DEVICE : 'mandate_not_granted' };
 }

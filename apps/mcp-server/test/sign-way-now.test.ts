@@ -38,7 +38,7 @@ describe('signWayNow', () => {
     on();
     cp(() => json({ chain: true, touch: false, phone: false, password: true }));
     const text = await withSignWay(way => signStep(way));
-    expect(text).toContain('then type their unlock password on the page and press **Give this mandate**.');
+    expect(text).toContain('then type their unlock password on the page and press the button that starts with **Give**. If the page offers Windows Hello instead, pressing that button is enough.');
   });
   it('neither Touch ID nor a phone: none', async () => {
     on();

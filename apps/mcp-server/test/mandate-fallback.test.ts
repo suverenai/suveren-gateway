@@ -176,7 +176,7 @@ describe('stale-mandate fallback (revoked / expired / not-found)', () => {
     expect(postReceipt.mock.calls[0][0].authorizationId).toBe(WORK.authorizationId);
     expect(postReceipt.mock.calls[1][0].authorizationId).toBe(SETUP.authorizationId);
     // The revoked mandate is purged from the cache so later calls stop offering it.
-    expect(invalidate).toHaveBeenCalledWith(WORK.authorizationId);
+    expect(invalidate).toHaveBeenCalledWith(WORK.authorizationId, 'MANDATE_REVOKED');
     // The tool executes exactly ONCE, and only after the fallback ticket issued.
     expect(callTool).toHaveBeenCalledTimes(1);
     // Each attempt generates its own idempotencyKey — a retry under a
@@ -198,7 +198,7 @@ describe('stale-mandate fallback (revoked / expired / not-found)', () => {
     const text = (result.content[0] as { text: string }).text;
     expect(text).toContain('revoked');
     expect(postReceipt).toHaveBeenCalledTimes(1);
-    expect(invalidate).toHaveBeenCalledWith(WORK.authorizationId);
+    expect(invalidate).toHaveBeenCalledWith(WORK.authorizationId, 'MANDATE_REVOKED');
     expect(callTool).not.toHaveBeenCalled();
   });
 

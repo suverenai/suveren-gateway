@@ -1,7 +1,7 @@
 /**
  * Mandates on the phone (stage D3; mockup phone-d3-live.html v6 A1–A6, B2, F2; DEC-85/86/88). The card is the gateway's card (`av3-card`,
  * `av3-scroll` / `av3-body` with the "More below" cue, `av3-foot` pinned at the bottom, the `av3-stamp` result, the shared not-known
- * pieces `UnknownTop` / `ResultFoot`); the words are DRAFT (texts.ts). Everything shown comes from the give the phone checked
+ * pieces `UnknownTop` / `ResultFoot`); the words are in texts.ts. Everything shown comes from the give the phone checked
  * (lib/mandate-give.ts): what is shown is what is signed.
  */
 import { useEffect, useRef, useState } from 'react';

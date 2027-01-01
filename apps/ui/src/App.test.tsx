@@ -129,7 +129,10 @@ describe('guards on the wiring (no DOM is available in this suite, so effects ca
   it('3: after a recovery or a replacement, Continue navigates inside the app', () => {
     const src = readFileSync(join(dir, 'RecoverScreens.tsx'), 'utf8');
     expect(src).toMatch(/useNavigate\(\)/);
-    expect(src).toMatch(/onDone=\{\(\) => navigate\('\/', \{ replace: true \}\)\}/);
+    expect(src).toMatch(/onDone=\{.*navigate\('\/', \{ replace: true \}\)/);
+    expect(src).not.toMatch(/window\.location/);
+    // A recovery adopts the person only on that press: adopted earlier, the dashboard replaces the screen that says the mandates stopped.
+    expect(src).toMatch(/kind === 'rotate' \? \{ onSignedIn: adoptSessionUser \} : \{\}/);
   });
   it('5: the set-up driver is built from [client] only and reads the check key from a ref at call time', () => {
     const src = readFileSync(join(dir, 'SetupScreens.tsx'), 'utf8');

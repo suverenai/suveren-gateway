@@ -974,6 +974,9 @@ async function requestGranted(ctx: StoredContext, issued: Issued, deps: Ceremony
   // A new mandate in place of one from before this chain: the old one is a different mandate, so the Authority Server did not end it.
   // It stops here first, then it is revoked (the same retirement as a give without device keys; a failed revoke is told and retried).
   if (req.replaces && issued.retiresReplaced) {
+    // Given on a removed device: this device can also sign its end, so the person's other devices see a proven end. Without a grant to end
+    // (from before device keys) this is refused, and the retirement below does it alone.
+    await grants.revoke(req.replaces).catch(() => {});
     const retired = await retireReplaced(req.replaces, authorizationId, deps);
     return { authorizationId, plan, ...retired };
   }

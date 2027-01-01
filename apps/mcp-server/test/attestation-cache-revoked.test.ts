@@ -127,6 +127,60 @@ describe('AttestationCache — not confirmed for 15 minutes (device keys off)', 
   });
 });
 
+describe('why a mandate is missing from the list (the change note reads it)', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('not confirmed for too long: no reason is known, so it is never called revoked; once the server says revoked, it is', async () => {
+    let answer: 'ok' | 'offline' | 'revoked' = 'ok';
+    const sp = { getPublicKey: async () => KEY.publicKeyHex, getAttestations: async () => {
+      if (answer === 'offline') throw new Error('fetch failed');
+      return { ...baseResult(answer === 'revoked'), authorization_id: 'authz_act' };
+    } } as unknown as ConstructorParameters<typeof AttestationCache>[0];
+    const cache = new AttestationCache(sp);
+    await cache.syncAuthorization('authz_act');
+    answer = 'offline';
+    vi.useFakeTimers({ now: Date.now() + 20 * 60_000, toFake: ['Date'] });
+    await cache.recheckAll();
+    expect(cache.getAllAuthorizations()).toHaveLength(0); // still not honoured
+    expect(cache.whyGone('authz_act')).toBeUndefined();
+    answer = 'revoked';
+    await cache.recheckAll();
+    expect(cache.whyGone('authz_act')).toBe('revoked');
+  });
+
+  it('a stored gate the server did not answer about after a restart is asked about again, until it answers', async () => {
+    let answer: 'offline' | 'revoked' = 'offline';
+    let asked = 0;
+    let workspace = 0;
+    const sp = { getActiveTeamGroupId: async () => { workspace++; return null; }, getPublicKey: async () => KEY.publicKeyHex, getAttestations: async () => {
+      asked++;
+      if (answer === 'offline') throw new Error('fetch failed');
+      return { ...baseResult(true), authorization_id: 'authz_act' };
+    } } as unknown as ConstructorParameters<typeof AttestationCache>[0];
+    const cache = new AttestationCache(sp);
+    cache.useStoredGates(() => ['authz_act']);
+    await cache.recheckAll();
+    expect(cache.whyGone('authz_act')).toBeUndefined();
+    answer = 'revoked';
+    await cache.recheckAll();
+    expect(cache.whyGone('authz_act')).toBe('revoked');
+    await cache.recheckAll();
+    expect(asked).toBe(2); // answered: not asked for ever
+    expect(workspace).toBe(2); // the active workspace is learned first, each time a stored gate is asked about
+  });
+
+  it('dropped after a refusal: the code says why, anything else is "unusable"', async () => {
+    const cache = new AttestationCache(fakeSP(baseResult(false)));
+    for (const [code, why] of [['MANDATE_REVOKED', 'revoked'], ['MANDATE_EXPIRED', 'expired'], ['MANDATE_NOT_FOUND', 'unusable'], [undefined, 'unusable']] as const) {
+      await cache.syncAuthorization('authz_act');
+      expect(cache.whyGone('authz_act')).toBe('unusable'); // honoured: only hidden from a list for another reason
+      cache.invalidate('authz_act', code);
+      expect(cache.whyGone('authz_act')).toBe(why);
+    }
+    expect(cache.whyGone('authz_never_asked')).toBeUndefined();
+  });
+});
+
 describe('a suspended account (the Authority Server answers 401 to the re-check)', () => {
   afterEach(() => { vi.unstubAllGlobals(); delete process.env.SUVEREN_INTERNAL_SECRET; });
 

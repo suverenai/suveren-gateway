@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthContext, type AuthContextValue } from '../../contexts/AuthContext';
-import { T, DRAFT } from '../../lib/device-texts';
+import { T, DT } from '../../lib/device-texts';
 import { PasswordScreen } from './PasswordScreen';
 import { UnlockScreen } from './UnlockScreen';
 import { SetupScreen, type SetupScreenProps } from './SetupScreens';
@@ -79,7 +79,7 @@ describe('screen 4: unlock', () => {
     const t = text(render({}));
     expect(t).toContain(T.unlockTitle); expect(t).toContain(T.unlockWhy); expect(t).toContain(T.unlockButton);
     expect(t).not.toContain(T.unlockTouchButton);
-    expect(t).not.toContain(DRAFT.unlockForgot); // item 15 does not ship: no route behind it
+    expect(t).not.toContain(DT.unlockForgot); // item 15 does not ship: no route behind it
   });
   it('with Touch ID: the button, "or", then the password', () => {
     const h = render({ touchAvailable: true });
@@ -94,7 +94,7 @@ describe('screen 4: unlock', () => {
     expect(t).toContain(T.sessionClosed);
   });
   it('B3: the restart sentence, or after a lock while it ran the plain locked sentence (approved 2026-11-30)', () => {
-    expect(T.unlockWhy).toBe('The computer restarted, so the gateway is locked. Your AI cannot work until you unlock it.');
+    expect(T.unlockWhy).toBe('The gateway restarted, so it is locked. Your AI cannot work until you unlock it.');
     expect(T.unlockWhyLocked).toBe('The gateway is locked. Your AI cannot work until you unlock it.');
     const after = text(render({ lockedThisRun: true }));
     expect(after).toContain(T.unlockWhyLocked);
@@ -136,8 +136,8 @@ describe('screens 2 and 3: set up this computer', () => {
 
   it('the stuck set-up of a connected account: the new-code button, and "Other ways to set up this computer" only where the page offers the choices', () => {
     const with_ = text(render({ step: 'stuck', busy: false, restart: true }, { onRestart: noop, onOtherWays: noop }));
-    expect(with_).toContain(DRAFT.setupResumeWhy);
-    expect(with_).toContain(DRAFT.setupResumeButton);
+    expect(with_).toContain(DT.setupResumeWhy);
+    expect(with_).toContain(DT.setupResumeButton);
     expect(with_).toContain('Other ways to set up this computer');
     expect(text(render({ step: 'stuck', busy: false, restart: true }, { onRestart: noop }))).not.toContain('Other ways to set up this computer');
     // The plain stuck screen (no connected account) is unchanged.
@@ -145,9 +145,9 @@ describe('screens 2 and 3: set up this computer', () => {
   });
 
   it('the second Touch ID prompt of set-up says what it is for, before the Mac asks; nothing when no check key is made', () => {
-    expect(text(render({ step: 'start', busy: true }, { touchForCheckKey: true }))).toContain(DRAFT.touchCheckKeyWaiting);
-    expect(text(render({ step: 'start', busy: true }, { touchForCheckKey: false }))).not.toContain(DRAFT.touchCheckKeyWaiting);
-    expect(text(render({ step: 'start', busy: false }, { touchForCheckKey: true }))).not.toContain(DRAFT.touchCheckKeyWaiting);
+    expect(text(render({ step: 'start', busy: true }, { touchForCheckKey: true }))).toContain(DT.touchCheckKeyWaiting);
+    expect(text(render({ step: 'start', busy: true }, { touchForCheckKey: false }))).not.toContain(DT.touchCheckKeyWaiting);
+    expect(text(render({ step: 'start', busy: false }, { touchForCheckKey: true }))).not.toContain(DT.touchCheckKeyWaiting);
   });
   it('the done screen names the connected account (DEC-93) before the dashboard', () => {
     const h = render({ step: 'connected', account: { name: 'Anna Muster', email: 'anna@example.com' }, signedIn: true, busy: false });
@@ -161,8 +161,8 @@ describe('screens 2 and 3: set up this computer', () => {
     for (const e of [T.nameInvalid, T.setupPasswordFirst, T.setupAlreadyDone, T.setupUnfinished, T.setupBusy, T.setupGone, T.setupNotFinished]) expect(text(render({ step: 'start', busy: false, error: e }))).toContain(e);
   });
   it('the start offers the master code only where a handler exists', () => {
-    expect(text(render({ step: 'start', busy: false }))).not.toContain(DRAFT.recoverLink);
-    expect(text(render({ step: 'start', busy: false }, { onRecover: noop }))).toContain(DRAFT.recoverLink);
+    expect(text(render({ step: 'start', busy: false }))).not.toContain(DT.recoverLink);
+    expect(text(render({ step: 'start', busy: false }, { onRecover: noop }))).toContain(DT.recoverLink);
   });
   it('2b Connect, and its refusals', () => {
     const t = text(render({ step: 'connect', busy: false, setupId: 's' }));
@@ -173,15 +173,15 @@ describe('screens 2 and 3: set up this computer', () => {
     const t = text(render({ step: 'waiting', setupId: 's' }));
     expect(t).toContain(T.connectWaiting); expect(t).toContain(T.connectCancel);
     // It says what is still missing; no "Start again" before the wait has run long.
-    expect(t).toContain(DRAFT.connectWaitingWhat);
-    expect(t).not.toContain(DRAFT.connectStuck);
-    expect(t).not.toContain(DRAFT.connectStartAgain);
+    expect(t).toContain(DT.connectWaitingWhat);
+    expect(t).not.toContain(DT.connectStuck);
+    expect(t).not.toContain(DT.connectStartAgain);
   });
   it('Connect waiting that ran long: says nothing arrived yet and offers Start again (never waits for good)', () => {
     const t = text(html(<ConnectWaiting onStartAgain={noop} initiallyStuck />));
-    expect(t).toContain(DRAFT.connectWaitingWhat);
-    expect(t).toContain(DRAFT.connectStuck);
-    expect(t).toContain(DRAFT.connectStartAgain);
+    expect(t).toContain(DT.connectWaitingWhat);
+    expect(t).toContain(DT.connectStuck);
+    expect(t).toContain(DT.connectStartAgain);
     expect(CONNECT_STUCK_MS).toBeGreaterThan(10_000);
   });
   it('3 DEC-91: the code, the tick and the one condition on one screen; Continue stays off until ticked, the code stays', () => {
@@ -201,7 +201,7 @@ describe('screens 2 and 3: set up this computer', () => {
     expect(ok).toContain(T.connectedTitle);
     expect(ok).toContain('Connected as Anna Muster (anna@example.com). You are signed in.');
     const bad = text(render({ step: 'connected', signedIn: false, busy: false, error: T.connectedSigninFailed }));
-    expect(bad).toContain(T.connectedSigninFailed); expect(bad).toContain(DRAFT.tryAgain);
+    expect(bad).toContain(T.connectedSigninFailed); expect(bad).toContain(DT.tryAgain);
   });
   it('a set-up left half-way offers the cancel', () => {
     const t = text(render({ step: 'stuck', busy: false, error: T.setupUnfinished }));
@@ -242,23 +242,23 @@ describe('recovery and replacing the master code', () => {
   it('recover: form, waiting with what it removes, done', () => {
     expect(text(render({ kind: 'reset', step: 'form', busy: false, error: 'No account belongs to this master code. Check it and try again.' }))).toContain('No account belongs');
     const w = text(render({ kind: 'reset', step: 'waiting', recoveryId: 'r', confirmCode: '4821', removes: [{ label: 'Old Mac', kind: 'device' }], hadPendingReset: true }));
-    expect(w).toContain('4821'); expect(w).toContain('Old Mac'); expect(w).toContain(DRAFT.recoverPendingClosed); expect(w).toContain(DRAFT.recoverWaiting);
-    expect(text(render({ kind: 'reset', step: 'done', signedIn: true }))).toContain(DRAFT.recoverDone);
-    expect(text(render({ kind: 'reset', step: 'done', signedIn: false }))).toContain(DRAFT.recoverDoneNoSignin);
+    expect(w).toContain('4821'); expect(w).toContain('Old Mac'); expect(w).toContain(DT.recoverPendingClosed); expect(w).toContain(DT.recoverWaiting);
+    expect(text(render({ kind: 'reset', step: 'done', signedIn: true }))).toContain(DT.recoverDone);
+    expect(text(render({ kind: 'reset', step: 'done', signedIn: false }))).toContain(DT.recoverDoneNoSignin);
   });
   it('rotate: the new code once, old and new typed, waiting, done', () => {
-    expect(text(render({ kind: 'rotate', step: 'intro', busy: false }))).toContain(DRAFT.rotateStart);
+    expect(text(render({ kind: 'rotate', step: 'intro', busy: false }))).toContain(DT.rotateStart);
     const s = render({ kind: 'rotate', step: 'show', rotateId: 'n', checked: false }, 'SV1-NEW-CODE');
     expect(s).toContain('SV1-NEW-CODE'); expect(text(s)).toContain(T.codeKeptBox);
     // the code is hidden before the person is asked to type it again
-    expect(text(s)).not.toContain(DRAFT.rotateOldLabel); expect(s).not.toContain('type="password"');
+    expect(text(s)).not.toContain(DT.rotateOldLabel); expect(s).not.toContain('type="password"');
     expect(s).toMatch(/<button[^>]*disabled=""[^>]*>Continue/);
     const e = render({ kind: 'rotate', step: 'enter', rotateId: 'n', busy: false }, 'SV1-NEW-CODE');
-    expect(e).not.toContain('SV1-NEW-CODE'); expect(text(e)).toContain(DRAFT.rotateOldLabel); expect(text(e)).toContain(DRAFT.rotateNewLabel);
+    expect(e).not.toContain('SV1-NEW-CODE'); expect(text(e)).toContain(DT.rotateOldLabel); expect(text(e)).toContain(DT.rotateNewLabel);
     // master codes are plain text fields that password managers are told to leave alone
     expect(e).not.toContain('type="password"'); expect(e).toContain('data-1p-ignore'); expect(e).toContain('data-lpignore'); expect(e).toContain('spellCheck="false"'.replace('C','c'));
     expect(text(render({ kind: 'rotate', step: 'waiting', recoveryId: 'r', confirmCode: '77' }))).toContain('77');
-    expect(text(render({ kind: 'rotate', step: 'done' }))).toContain(DRAFT.rotateDone);
+    expect(text(render({ kind: 'rotate', step: 'done' }))).toContain(DT.rotateDone);
     expect(render({ kind: 'rotate', step: 'waiting', recoveryId: 'r', confirmCode: '77' })).not.toContain('SV1-');
   });
 });
@@ -280,7 +280,7 @@ describe('a gateway without an unlock password keeps today\'s sign-in page', () 
     const h = html(<LoginPage />, { access: 'legacy', deviceKeysSwitch: false, passwordSet: false });
     const t = text(h);
     expect(t).toContain('Sign In'); expect(t).toContain('Enter your API key to manage mandates.'); expect(t).toContain('API Key');
-    for (const v of ([...Object.values(T), ...Object.values(DRAFT)] as unknown[]).filter((x): x is string => typeof x === 'string')) {
+    for (const v of ([...Object.values(T), ...Object.values(DT)] as unknown[]).filter((x): x is string => typeof x === 'string')) {
       if (v.length < 12) continue; // single words (Cancel, Continue, Connect) also exist on the old page
       expect(t, v).not.toContain(v);
     }
@@ -297,19 +297,19 @@ describe('turn on Touch ID for approvals (a computer set up without it)', () => 
   const props = { onSubmit: noop, onCancel: noop, onBack: noop, onDone: noop };
   it('the form asks for the master code and the unlock password; each touch says what it is for; the email step shows the code to compare', () => {
     const f = text(html(<CheckKeyScreen {...props} state={{ step: 'form', busy: false }} />));
-    expect(f).toContain(DRAFT.addCheckTitle);
-    expect(f).toContain(DRAFT.addCheckWhy);
-    expect(f).toContain(DRAFT.recoverCodeLabel);
+    expect(f).toContain(DT.addCheckTitle);
+    expect(f).toContain(DT.addCheckWhy);
+    expect(f).toContain(DT.recoverCodeLabel);
     expect(f).toContain(T.passwordLabel);
-    expect(text(html(<CheckKeyScreen {...props} state={{ step: 'touch-key' }} />))).toContain(DRAFT.touchCheckKeyWaiting);
+    expect(text(html(<CheckKeyScreen {...props} state={{ step: 'touch-key' }} />))).toContain(DT.touchCheckKeyWaiting);
     const w = text(html(<CheckKeyScreen {...props} state={{ step: 'waiting', recoveryId: 'r', confirmCode: '654321' }} />));
     expect(w).toContain('654321');
-    expect(w).toContain(DRAFT.recoverMail);
-    expect(text(html(<CheckKeyScreen {...props} state={{ step: 'touch-unlock' }} />))).toContain(DRAFT.touchSetupWaiting);
+    expect(w).toContain(DT.recoverMail);
+    expect(text(html(<CheckKeyScreen {...props} state={{ step: 'touch-unlock' }} />))).toContain(DT.touchSetupWaiting);
     const fin = html(<CheckKeyScreen {...props} state={{ step: 'finishing' }} />);
     expect(fin).toContain('shell-skeleton-settings');  // DEC-100: Settings greyed out, the page this step returns to
     expect(fin).not.toContain('brand-spin');
-    expect(text(html(<CheckKeyScreen {...props} state={{ step: 'done', unlockOn: true }} />))).toContain(DRAFT.addCheckDone);
-    expect(text(html(<CheckKeyScreen {...props} state={{ step: 'done', unlockOn: false }} />))).toContain(DRAFT.addCheckDoneNoUnlock);
+    expect(text(html(<CheckKeyScreen {...props} state={{ step: 'done', unlockOn: true }} />))).toContain(DT.addCheckDone);
+    expect(text(html(<CheckKeyScreen {...props} state={{ step: 'done', unlockOn: false }} />))).toContain(DT.addCheckDoneNoUnlock);
   });
 });

@@ -14,8 +14,8 @@ is the gated release path (step 10, DEC-18), which this stage does not build.
 The approval card is the shared one (`packages/approval-card`), configured for the phone in
 `src/lib/app-host.ts`. The phone loads the gateway page's `tokens.css` and `design-system.css`
 (`src/main.tsx`) and adds a few rules of its own in `src/approve.css` (tokens only, tested in
-`approve-css.test.ts`). The words are in ONE module, `src/texts.ts`, every text `DRAFT` (the maintainer's
-wording); texts that already exist in the shared package (`S8`, `S13`) are imported, not copied.
+`approve-css.test.ts`). The words are in ONE module, `src/texts.ts` (wording settled in the
+2027-01-01 text round); texts that already exist in the shared package (`S8`, `S13`) are imported, not copied.
 
 ## Layout
 
