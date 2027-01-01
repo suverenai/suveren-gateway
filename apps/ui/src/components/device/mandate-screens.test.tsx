@@ -1,3 +1,4 @@
+import { setReader } from '@suveren/approval-card/lib/tell-admin';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { MandateDiff } from '@hap/core/mandate-change';
@@ -435,7 +436,13 @@ describe('screen 1: give a mandate (review step, chain accounts)', () => {
     expect(giveErrorText({ code: 'approvers_unavailable' })).toBe(S13.giveErrApprovers);
     // The gateway's own member-list refusals (mandate-grants.ts) have their own words, never the generic "did not accept".
     expect(giveErrorText({ code: 'approver_not_in_team_list' })).toBe(S13.giveErrApproverNotInList);
-    expect(giveErrorText({ code: 'team_list_unavailable' })).toBe("Your team's member list could not be checked. Nothing changed. Open Team on this computer: if it shows a step, do it. If not, try again later or ask your admin.");
+    expect(giveErrorText({ code: 'team_list_unavailable' })).toMatch(/^Your team's member list could not be checked\. Nothing changed\. Open Team on this computer: if it shows a step, do it\. If not, try again later\./);
+    // Who reads decides the ending: the admin is never told to ask the admin.
+    setReader({ kind: 'admin' });
+    expect(giveErrorText({ code: 'team_list_unavailable' })).toMatch(/try again later\.$/);
+    setReader({ kind: 'member', adminName: 'Nora Admin' });
+    expect(giveErrorText({ code: 'team_list_unavailable' })).toMatch(/Tell Nora Admin, your team admin\.$/);
+    setReader({ kind: 'unknown' });
     // A team with no list at all is not "try again": it says the admin starts the list (team approval S1).
     expect(giveErrorText({ code: 'team_list_missing' })).toBe(S13.giveErrTeamListMissing);
     expect(S13.giveErrTeamListMissing).toContain('no member list');

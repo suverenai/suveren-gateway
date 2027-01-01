@@ -689,8 +689,15 @@ async function sendGive(req: MandateRequest, deps: CeremonyDeps, o: { proposalId
     }
     if (waiting) {
       const g = waiting.record.give as unknown as PhoneGive;
-      if (await sameGive(waiting.record, ctx.issueInput, deps)) return { mandateId: waiting.mandateId, mandateVersion: g.mandateVersion, expiresAt: g.expiresAt };
-      if (!(await dropWaitingIfProposalEnded(waiting.mandateId, deps))) return g.op === 'change' ? refuse(PHONE_KEEPS_CHANGE, 'phone_keeps_change') : refuse(PHONE_HOLDS_OTHER, 'phone_holds_other');
+      const theOneWaiting = { mandateId: waiting.mandateId, mandateVersion: g.mandateVersion, expiresAt: g.expiresAt };
+      const same = await sameGive(waiting.record, ctx.issueInput, deps);
+      // Not when its request was decided (rejected on the phone): the phone shows that give no more, so waiting for it would wait for
+      // nothing. Only the Authority Server's plain answer counts; "not found" does not.
+      if (same && !(await proposalDecided(proposalId, deps))) return theOneWaiting;
+      if (!(await dropWaitingIfProposalEnded(waiting.mandateId, deps))) {
+        if (same) return theOneWaiting; // the phone's grant is stored already: it is finished, never given twice
+        return g.op === 'change' ? refuse(PHONE_KEEPS_CHANGE, 'phone_keeps_change') : refuse(PHONE_HOLDS_OTHER, 'phone_holds_other');
+      }
     }
     // A request that is closed (the person rejected the earlier version on the phone): this is the person's own give. Under the closed
     // request the phone would not show it.

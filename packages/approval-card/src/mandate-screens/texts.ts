@@ -7,6 +7,7 @@
  * Pure: no React, no network.
  */
 
+import { TELL_ADMIN } from '../lib/tell-admin';
 import { liveTexts } from '../lib/as-host';
 import { onWindows } from '../lib/platform-words';
 
@@ -106,7 +107,7 @@ const S13_BASE = liveTexts({
   giveErrApproverNotInList: 'One of the approvers is not on the member list. Nothing changed. Ask your admin to add them (Team page) or to choose other approvers.', // approved (owner, 2026-12-23)
   /** The team has no member list at all (not "could not be checked"): the admin starts it. */
   giveErrTeamListMissing: 'No colleague can approve yet: your team has no member list. Nothing changed. Ask your admin to start it on the Team page.', // approved 2026-12-22
-  giveErrTeamListUnavailable: "Your team's member list could not be checked. Nothing changed. Open Team on this computer: if it shows a step, do it. If not, try again later or ask your admin.",
+  giveErrTeamListUnavailable: "Your team's member list could not be checked. Nothing changed. Open Team on this computer: if it shows a step, do it. If not, try again later." + TELL_ADMIN,
   giveErrNotDelivered: 'The mandate could not reach the gateway, so it was ended again. Give it again.', // 224
   giveAnyDevice: 'You can do this on any of your devices. The mandate then holds for all of them.', // 225
   // "Give on your phone" on a computer without Touch ID (DEC-90, mockup phone-d3-live.html v7, Gateway view).
@@ -115,7 +116,7 @@ const S13_BASE = liveTexts({
   givePhoneButtonFor: (duration: string): string => `Give for ${duration} on your phone`, // approved 2026-12-30 (pattern)
   /** The phone holds an earlier version than the one on this page (owner's order 2027-01-01: never sign something else without being told). */
   givePhoneHoldsOther: 'Your phone still shows an earlier version of this mandate. It differs from this one. Reject it there first. Then you can send this one.',
-  givePhoneKeepsChange: 'Your phone still holds an earlier change of this mandate. Another one cannot be sent there until that one runs out, at most 7 days after it was sent.',
+  givePhoneKeepsChange: 'An earlier change of this mandate was already sent to your phone. Another one cannot be sent there until that one runs out, at most 7 days after it was sent.',
   giveErrGivenAlready: 'You already gave this mandate on your phone. Nothing more was given.',
   giveErrPhoneUnchecked: 'The gateway could not check whether your phone has given this mandate already. Nothing was given. Try again.',
   givePhoneStoppedKept: 'This page stopped waiting. Nothing was given. Your phone still shows the request, and you can give it there.',

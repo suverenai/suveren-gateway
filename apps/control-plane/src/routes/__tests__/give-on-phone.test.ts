@@ -669,6 +669,27 @@ describe('give on the phone', () => {
     expect(w.mandates.issued[0].payload.bounds_hash).toBe(computeBoundsHash({ ...edited.limits, profile: SALES.id } as never, SALES));
   });
 
+  it('the same version sent again after it was rejected on the phone goes out anew, never waiting for the one the phone shows no more', async () => {
+    const w = await world();
+    const phone = await makePhone();
+    await w.addPhone(phone);
+    const t = asTrouble(w);
+    t.proposals.set(P, 'pending');
+    await sendFor(w, REQ);
+    const first = waitingFor(w);
+    expect(first).toBeTruthy();
+    t.proposals.set(P, 'rejected');
+    const { sent } = await sendFor(w, REQ);
+    expect(sent.status, sent.text).toBe(200);
+    expect(sent.body.mandateId, 'a new give, not the rejected one').not.toBe(first);
+    const { c } = await phoneOpens(w, phone);
+    expect(c.give.proposal_id).toBeUndefined();
+    expect((await phoneSigns(w, phone, c)).status).toBe(201);
+    w.clock.t += 2;
+    await tick(w);
+    expect(w.mandates.issued).toHaveLength(1);
+  });
+
   it('given on the phone already, not yet in force: an edited send is told so, never that the phone can reject it', async () => {
     const w = await world();
     const phone = await makePhone();

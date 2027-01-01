@@ -64,6 +64,10 @@ describe('a mandate to give on the phone', () => {
     expect(row(again)).toBe('New mandate for Sales Title: Quotes');
     expect(card({ step: 'review', item: again })).toContain('Intent — written by the AI');
     expect(row({ ...item, personsWords: [] })).toBe('New mandate for Sales Written by the AI: Quotes');
+    // A change the AI proposed with a new intent: its words are the AI's on the phone too, as on the computer's card.
+    const reworded = { ...ai, op: 'change' as const, diff: { rows: [], intent: [{ kind: 'del', text: 'Old words' }, { kind: 'add', text: 'New words' }] } as never };
+    expect(card({ step: 'review', item: reworded })).toContain('words proposed by the AI');
+    expect(card({ step: 'review', item: { ...reworded, personsWords: ['intent'] as Array<'title' | 'intent'> } })).not.toContain('words proposed by the AI');
     // A change or an extension keeps the title the person gave, also when the AI proposed the change.
     expect(row({ ...ai, op: 'change' })).toBe('Change the mandate for Sales Title: Quotes');
   });
