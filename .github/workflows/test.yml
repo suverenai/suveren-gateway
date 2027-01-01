@@ -67,6 +67,11 @@ jobs:
 
       # The connector lockfile matches the manifests' pins, and no gateway source names a shipped connector, tool,
       # profile or field that is not already on the known list (scripts/name-scan.mjs).
+      # Each workflow's `ci-result: <workflow>` job (the required checks) needs every other job of its workflow.
+      - name: Every ci-result job needs all jobs of its workflow
+        working-directory: suveren-gateway
+        run: node scripts/ci-result-check.mjs
+
       - name: Connector lockfile matches the manifests
         working-directory: suveren-gateway
         run: node scripts/connector-locks.mjs --check
@@ -262,3 +267,51 @@ jobs:
           node-version: 22
       - name: The file list matches the lock's tarballs
         run: node scripts/connector-locks.mjs --check-files
+
+  # The one check of this workflow that the ruleset requires (ruleset 30739467 on main). It always runs, and it
+  # passes only if every job above succeeded, or was skipped because the decide job said this change does not need it.
+  # Failed, cancelled (also: no runner found), or skipped for any other reason: it fails. Require THIS check, never the
+  # jobs above: GitHub counts a skipped check as passed. Every job of this workflow belongs in `needs`
+  # (scripts/ci-result-check.mjs checks that in the test job).
+  result:
+    name: 'ci-result: test'
+    if: always()
+    needs: [test, approve-playwright, windows-helper, connector-files]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job passed, or was skipped by the decide job
+        shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          DECIDE: ''
+        run: |
+          set -euo pipefail
+          echo "Jobs this check stands for:"
+          jq -r 'to_entries[] | "  \(.key): \(.value.result)"' <<<"$NEEDS"
+          n=$(jq --arg d "$DECIDE" '[to_entries[] | select(.key != $d)] | length' <<<"$NEEDS")
+          if [ "${n:-0}" -lt 1 ]; then echo "::error::This check stands for no job. Nothing is passed."; exit 1; fi
+          run=true
+          if [ -n "$DECIDE" ]; then
+            decided=$(jq -r --arg d "$DECIDE" '.[$d].result // "missing"' <<<"$NEEDS")
+            run=$(jq -r --arg d "$DECIDE" '.[$d].outputs.run // "missing"' <<<"$NEEDS")
+            if [ "$decided" != "success" ] || { [ "$run" != "true" ] && [ "$run" != "false" ]; }; then
+              echo "::error::The decide job '$DECIDE' gave no clear answer (result: $decided, run: $run). Nothing is passed."
+              exit 1
+            fi
+          fi
+          # A job passes only as success; as skipped only when the decide job said this change does not need it.
+          bad=$(jq -r --arg d "$DECIDE" --arg run "$run" '
+            to_entries[] | select(.key != $d)
+            | select(.value.result != "success" and ($run == "true" or .value.result != "skipped"))
+            | "\(.key)=\(.value.result)"' <<<"$NEEDS")
+          if [ -n "$bad" ]; then
+            echo "::error::Not passed (failed, cancelled, no runner, or skipped without a decision): $(tr "\n" " " <<<"$bad")"
+            exit 1
+          fi
+          if [ "$run" = "false" ]; then
+            echo "Passed: the decide job found no change in this workflow's paths, so its jobs were skipped on purpose."
+          else
+            echo "Passed: every job ran and succeeded."
+          fi

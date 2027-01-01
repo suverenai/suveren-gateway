@@ -18,15 +18,15 @@ name: Publish Windows installer
 on:
   push:
     tags: ['v*']
+  # No `paths` on the pull request trigger: the workflow always starts, so its required check always reports. The
+  # `changes` job below skips the jobs for a pull request that does not touch bundle/windows/**,
+  # bundle/lib/helper-check.mjs, packages/unlock-helper/windows/** or this file, as the filter did.
   pull_request:
-    paths:
-      - 'bundle/windows/**'
-      - 'bundle/lib/helper-check.mjs'
-      - 'packages/unlock-helper/windows/**'
-      - '.github/workflows/publish-windows.yml'
-  # Not on merge_group on purpose: this workflow is no required check, and on a queued commit it would build and install
-  # the MSI for every pull request (a merge_group trigger here would carry no path filter). It runs on the pull requests that touch the
-  # installer, as before, and on release tags.
+  # The merge queue: its required check (`ci-result: publish-windows`) must report on the queued commit, so this
+  # workflow runs there too, in full: the MSI is built and installed for every queued pull request (Windows runners,
+  # including windows-11-arm). Nothing is published: the release job runs on `v*` tags only.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 # Only superseded commits of the SAME pull request cancel each other (the group is the PR's ref). Every other event
@@ -41,10 +41,51 @@ permissions:
   contents: read
 
 jobs:
+  # The decide job. On a pull request: does it change anything the Windows installer? Same list as the old `paths` filter. Every
+  # other event (merge queue, push, tag, dispatch, schedule) runs everything. The workflow itself always starts, so
+  # its required check (`result` below) always reports. If this job fails, the check fails.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - id: decide
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PATHS: '^(bundle/windows/|bundle/lib/helper-check\.mjs$|packages/unlock-helper/windows/|\.github/workflows/publish-windows\.yml$)'
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "$EVENT: everything runs"; exit 0
+          fi
+          # --no-renames lists a renamed file under its old and its new name, so both are matched.
+          changed=$(git diff --no-renames --name-only "$BASE...$HEAD")
+          printf '%s\n' "$changed"
+          if grep -qE "$PATHS" <<<"$changed"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "a file in these paths changed: the jobs run"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "nothing these jobs test changed: they are skipped, and the result check passes"
+          fi
+
   # ─── Build the offline payload: bundled Node + gateway bundle + every
   #     manifest-pinned connector, installed with THAT Node build. ──────────
   build-payload:
     name: build payload
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     outputs:
@@ -1605,3 +1646,51 @@ jobs:
             release/out/*.msi
             release/out/*.zip
             release/out/SHA256SUMS
+
+  # The one check of this workflow that the ruleset requires (ruleset 30739467 on main). It always runs, and it
+  # passes only if every job above succeeded, or was skipped because the decide job said this change does not need it.
+  # Failed, cancelled (also: no runner found), or skipped for any other reason: it fails. Require THIS check, never the
+  # jobs above: GitHub counts a skipped check as passed. Every job of this workflow belongs in `needs`
+  # (scripts/ci-result-check.mjs checks that in the test job).
+  result:
+    name: 'ci-result: publish-windows'
+    if: always()
+    needs: [changes, build-payload, build-msi, prove-signing-kit, install-test, upgrade-test, settings-test, failure-and-system-test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job passed, or was skipped by the decide job
+        shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          DECIDE: 'changes'
+        run: |
+          set -euo pipefail
+          echo "Jobs this check stands for:"
+          jq -r 'to_entries[] | "  \(.key): \(.value.result)"' <<<"$NEEDS"
+          n=$(jq --arg d "$DECIDE" '[to_entries[] | select(.key != $d)] | length' <<<"$NEEDS")
+          if [ "${n:-0}" -lt 1 ]; then echo "::error::This check stands for no job. Nothing is passed."; exit 1; fi
+          run=true
+          if [ -n "$DECIDE" ]; then
+            decided=$(jq -r --arg d "$DECIDE" '.[$d].result // "missing"' <<<"$NEEDS")
+            run=$(jq -r --arg d "$DECIDE" '.[$d].outputs.run // "missing"' <<<"$NEEDS")
+            if [ "$decided" != "success" ] || { [ "$run" != "true" ] && [ "$run" != "false" ]; }; then
+              echo "::error::The decide job '$DECIDE' gave no clear answer (result: $decided, run: $run). Nothing is passed."
+              exit 1
+            fi
+          fi
+          # A job passes only as success; as skipped only when the decide job said this change does not need it.
+          bad=$(jq -r --arg d "$DECIDE" --arg run "$run" '
+            to_entries[] | select(.key != $d)
+            | select(.value.result != "success" and ($run == "true" or .value.result != "skipped"))
+            | "\(.key)=\(.value.result)"' <<<"$NEEDS")
+          if [ -n "$bad" ]; then
+            echo "::error::Not passed (failed, cancelled, no runner, or skipped without a decision): $(tr "\n" " " <<<"$bad")"
+            exit 1
+          fi
+          if [ "$run" = "false" ]; then
+            echo "Passed: the decide job found no change in this workflow's paths, so its jobs were skipped on purpose."
+          else
+            echo "Passed: every job ran and succeeded."
+          fi

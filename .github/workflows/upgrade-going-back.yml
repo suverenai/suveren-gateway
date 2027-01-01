@@ -32,15 +32,10 @@ name: Upgrade and going back
 # give, and the harness sees only a process tree's leader there.
 
 on:
+  # No `paths` on the pull request trigger: the workflow always starts, so its required check always reports. The
+  # `plan` job below skips the jobs for a pull request outside bundle/, apps/, packages/, content/, the root
+  # package.json, pnpm-lock.yaml and this file, as the filter did.
   pull_request:
-    paths:
-      - 'bundle/**'
-      - 'apps/**'
-      - 'packages/**'
-      - 'content/**'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
-      - '.github/workflows/upgrade-going-back.yml'
   push:
     branches: ['release/**']
   # The merge queue: this workflow also runs on the queued merge commit (main + the pull requests ahead of it). Only the
@@ -79,18 +74,25 @@ env:
   AS_REF: ${{ github.event.inputs.as_ref || 'main' }}
 
 jobs:
-  # Whether the macOS job runs on this pull request (see the top of the file).
+  # The decide job. On a pull request: whether the jobs run at all (`run`, the old `paths` filter), and whether the
+  # macOS leg runs (`macos`, see the top of the file). Every other event runs everything. If this job fails, the
+  # required check (`result` below) fails.
   plan:
     name: plan
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
-      macos: ${{ steps.mac.outputs.run }}
+      run: ${{ steps.decide.outputs.jobs }}
+      macos: ${{ steps.decide.outputs.macos }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
-      - id: mac
+          filter: blob:none
+          persist-credentials: false
+      - id: decide
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
@@ -98,18 +100,28 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          if [ "$EVENT" != "pull_request" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; echo "not a pull request: macOS runs"; exit 0; fi
-          changed=$(git diff --name-only "$BASE...$HEAD")
+          if [ "$EVENT" != "pull_request" ]; then
+            { echo "jobs=true"; echo "macos=true"; } >> "$GITHUB_OUTPUT"; echo "not a pull request: everything runs"; exit 0
+          fi
+          # --no-renames lists a renamed file under its old and its new name, so both are matched.
+          changed=$(git diff --no-renames --name-only "$BASE...$HEAD")
           echo "$changed"
-          if echo "$changed" | grep -qE '^(apps/|packages/|bundle/|\.github/workflows/upgrade-going-back\.yml$|package\.json$|pnpm-lock\.yaml$)'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "product code, packaging or workflow changed: macOS runs"
+          if echo "$changed" | grep -qE '^(apps/|packages/|bundle/|content/|\.github/workflows/upgrade-going-back\.yml$|package\.json$|pnpm-lock\.yaml$)'; then
+            echo "jobs=true" >> "$GITHUB_OUTPUT"
           else
-            echo "run=false" >> "$GITHUB_OUTPUT"; echo "only content/ changed: macOS is skipped on this pull request"
+            { echo "jobs=false"; echo "macos=false"; } >> "$GITHUB_OUTPUT"
+            echo "nothing these jobs test changed: they are skipped, and the result check passes"; exit 0
+          fi
+          if echo "$changed" | grep -qE '^(apps/|packages/|bundle/|\.github/workflows/upgrade-going-back\.yml$|package\.json$|pnpm-lock\.yaml$)'; then
+            echo "macos=true" >> "$GITHUB_OUTPUT"; echo "product code, packaging or workflow changed: macOS runs"
+          else
+            echo "macos=false" >> "$GITHUB_OUTPUT"; echo "only content/ changed: macOS is skipped on this pull request"
           fi
 
   going-back:
     name: upgrade and going back (${{ matrix.os }})${{ startsWith(matrix.os, 'macos') && needs.plan.outputs.macos != 'true' && ' — skipped' || '' }}
     needs: plan
+    if: needs.plan.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -292,3 +304,51 @@ jobs:
         env:
           HAP_E2E_GOING_BACK_DIR: ${{ runner.temp }}
         run: npx vitest run test/going-back.test.ts --reporter=verbose
+
+  # The one check of this workflow that the ruleset requires (ruleset 30739467 on main). It always runs, and it
+  # passes only if every job above succeeded, or was skipped because the decide job said this change does not need it.
+  # Failed, cancelled (also: no runner found), or skipped for any other reason: it fails. Require THIS check, never the
+  # jobs above: GitHub counts a skipped check as passed. Every job of this workflow belongs in `needs`
+  # (scripts/ci-result-check.mjs checks that in the test job).
+  result:
+    name: 'ci-result: upgrade-going-back'
+    if: always()
+    needs: [plan, going-back]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job passed, or was skipped by the decide job
+        shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          DECIDE: 'plan'
+        run: |
+          set -euo pipefail
+          echo "Jobs this check stands for:"
+          jq -r 'to_entries[] | "  \(.key): \(.value.result)"' <<<"$NEEDS"
+          n=$(jq --arg d "$DECIDE" '[to_entries[] | select(.key != $d)] | length' <<<"$NEEDS")
+          if [ "${n:-0}" -lt 1 ]; then echo "::error::This check stands for no job. Nothing is passed."; exit 1; fi
+          run=true
+          if [ -n "$DECIDE" ]; then
+            decided=$(jq -r --arg d "$DECIDE" '.[$d].result // "missing"' <<<"$NEEDS")
+            run=$(jq -r --arg d "$DECIDE" '.[$d].outputs.run // "missing"' <<<"$NEEDS")
+            if [ "$decided" != "success" ] || { [ "$run" != "true" ] && [ "$run" != "false" ]; }; then
+              echo "::error::The decide job '$DECIDE' gave no clear answer (result: $decided, run: $run). Nothing is passed."
+              exit 1
+            fi
+          fi
+          # A job passes only as success; as skipped only when the decide job said this change does not need it.
+          bad=$(jq -r --arg d "$DECIDE" --arg run "$run" '
+            to_entries[] | select(.key != $d)
+            | select(.value.result != "success" and ($run == "true" or .value.result != "skipped"))
+            | "\(.key)=\(.value.result)"' <<<"$NEEDS")
+          if [ -n "$bad" ]; then
+            echo "::error::Not passed (failed, cancelled, no runner, or skipped without a decision): $(tr "\n" " " <<<"$bad")"
+            exit 1
+          fi
+          if [ "$run" = "false" ]; then
+            echo "Passed: the decide job found no change in this workflow's paths, so its jobs were skipped on purpose."
+          else
+            echo "Passed: every job ran and succeeded."
+          fi
