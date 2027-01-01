@@ -345,6 +345,7 @@ describe('member: one match, one anchor (owner\'s walk 2026-12-30)', () => {
     const { join } = rig(MEMBER, (_method, path) => (path.endsWith('/trust')
       ? { status: 200, body: { team_id: 't1', admin_did: ADMIN, head: null } }
       : { status: 200, body: { anchor: { anchor: { member_did: MEMBER, team_id: 't1', admin_did: ADMIN, version: 1, key_id: 'k0' }, hash: 'sha256:' + 'a'.repeat(64), sig: 's' } } }));
+    expect((await join.memberView('t1')).anchored, 'not "waiting for the admin"').toBe(false);
     await join.memberCheck('t1', await dk.identityCode(ADMIN));
     // It goes on to sign (this stand-in has no check key), instead of answering "stored" with nothing signed.
     await expect(join.memberAnchor('t1')).rejects.toMatchObject({ code: expect.not.stringMatching(/^not_compared$/) });

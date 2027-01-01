@@ -257,7 +257,8 @@ export class TeamJoin {
       yourCode: await dk.identityCode(s.stored.rootDid),
       triesLeft: this.memberGate.triesLeft(key),
       compared: this.memberGate.matched(key),
-      anchored: !!mine && mine.anchor.admin_did === adminDid && mine.admitted === null,
+      // (A statement signed by a device that is gone counts for nobody: the person is not waiting for the admin, they sign it again.)
+      anchored: !!mine && mine.anchor.admin_did === adminDid && mine.admitted === null && dk.isActive(s.own, mine.anchor.key_id),
       list: await this.listStateOf(s, teamId, fresh),
     };
   }
