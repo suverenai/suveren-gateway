@@ -256,7 +256,7 @@ export const P = liveTexts({
   // The same step on a company's server that sends no email: its administrator's one-time code confirms.
   rotateAskAdmin: 'Ask the administrator of your server for a one-time code, in person or by phone. You have 10 minutes. Then open the page below and type the code there.',
   rotateAskAdminOpen: 'Open the page for the code',
-  rotateAskAdminCompare: 'Check that the page shows this number before you confirm:',
+  rotateAskAdminCompare: 'Tell the administrator this number. The page must show the same number before you confirm:',
   rotateAskAdminWaiting: 'Waiting for you to confirm on that page...',
   rotateCompare: 'Check that the page from the email shows this number:',
   rotateWaiting: 'Waiting for the email link...',
