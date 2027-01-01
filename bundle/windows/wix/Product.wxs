@@ -76,6 +76,14 @@
 
     <MediaTemplate EmbedCab="yes" />
 
+    <!-- Never close a program that is not ours. By default a silent install, update or uninstall (/qn, the Intune path) asks
+         Windows' Restart Manager which programs use our files and force-closes every one of them, without asking. On GitHub's
+         Windows machines that was GitHub's own job program, so the whole job died; on a person's computer it is whatever
+         program has one of our files open. StopGateway ends the gateway itself; nothing else needs closing. A file another program keeps
+         locked stays until the next restart. Limit: an update FROM a version without this line still closes such programs,
+         because Windows runs the old package's own removal, and that package decides. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+
     <!-- Per-user install root: %LOCALAPPDATA%\Programs\Suveren -->
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsRootFolder" Name="Programs">
