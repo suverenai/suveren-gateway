@@ -341,3 +341,4 @@ Protocol specification: [humanagencyprotocol.org](https://humanagencyprotocol.or
 ## License
 
 Apache-2.0 — see [LICENSE](LICENSE).
+
