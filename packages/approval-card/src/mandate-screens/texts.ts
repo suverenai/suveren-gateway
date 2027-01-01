@@ -106,7 +106,7 @@ const S13_BASE = liveTexts({
   giveErrApproverNotInList: 'One of the approvers is not on the member list. Nothing changed. Ask your admin to add them (Team page) or to choose other approvers.', // approved (owner, 2026-12-23)
   /** The team has no member list at all (not "could not be checked"): the admin starts it. */
   giveErrTeamListMissing: 'No colleague can approve yet: your team has no member list. Nothing changed. Ask your admin to start it on the Team page.', // approved 2026-12-22
-  giveErrTeamListUnavailable: "Your team's member list could not be checked. Nothing changed. Open Team on this computer: if it shows a step, do it. If not, try again in a moment.",
+  giveErrTeamListUnavailable: "Your team's member list could not be checked. Nothing changed. Open Team on this computer: if it shows a step, do it. If not, try again later or ask your admin.",
   giveErrNotDelivered: 'The mandate could not reach the gateway, so it was ended again. Give it again.', // 224
   giveAnyDevice: 'You can do this on any of your devices. The mandate then holds for all of them.', // 225
   // "Give on your phone" on a computer without Touch ID (DEC-90, mockup phone-d3-live.html v7, Gateway view).
@@ -363,28 +363,28 @@ const S13_BASE = liveTexts({
   changesResignDone: 'The list is signed again.',
   // ── the list is signed again on a computer that cannot check it by itself (recovery with the master code, signing computer removed) ──
   repairTitle: 'Check your member list and sign it again',
-  repairIntro: 'The device that signed the member list of your team is no longer in your account. This computer cannot tell on its own whether the list below is the right one. Read the names: is this your team? Then sign the list again. Your members do not need to do anything.',
+  repairIntro: 'The device that signed this list is no longer in your account, so check the names before you sign it again.',
   repairYou: '(you)',
   repairSince: (date: string): string => `On the list since ${date}`,
-  repairChanged: (date: string): string => `The list was last changed on ${date}.`,
-  repairLeft: (name: string): string => `${name} left the team. Signing takes them off the list.`,
-  repairRemoved: (name: string): string => `${name} was removed from the team. Signing takes them off the list.`,
-  repairGone: (name: string): string => `${name} is no longer in the team. Signing takes them off the list.`,
-  repairAsk: 'Ask a member you know is in your team today for the list code. They find it on the Team page of their Suveren Gateway. Let them read it to you in person or by phone, never by email or chat.',
-  repairNoCode: 'If they see no list code there, they update Suveren Gateway and open Team again, or you ask another member. If nobody can read you a code, this list cannot be signed here: you then need a new team.',
+  repairLeft: (name: string): string => `${name} left the team and is taken off.`,
+  repairRemoved: (name: string): string => `${name} was removed from the team and is taken off.`,
+  repairGone: (name: string): string => `${name} is no longer in the team and is taken off.`,
+  repairAsk: 'Ask someone who is in your team today to read you the list code from their Team page, in person or by phone.',
+  repairNoCodeTitle: 'They see no code?',
+  repairNoCode: 'They update Suveren Gateway and open Team again, or you ask someone else. If nobody can read you a code, you cannot sign this list and need a new team.',
   repairType: 'List code',
   repairCheck: 'Check the list code',
-  repairWrong: 'This is not the code of the list shown here. Do not sign this list. Ask another member for their list code.',
-  repairMatched: 'The list code matches: your member has the same list.',
-  repairClosed: 'Three list codes did not match. Nothing was signed: this computer may have received a wrong list. If you only mistyped, restart Suveren Gateway and try again. If the codes still differ, do not sign: you then need a new team.',
-  repairAlone: 'This list names only you. If your team has other members, do not sign it.',
-  repairWrongName: 'Is someone on the list who should not be there? Sign first, then remove them on this page.',
-  repairErrChanged: 'The list changed since you looked. Look at it again and ask for the list code again. Nothing was signed.',
+  repairWrong: 'This code does not match. Check what you typed, or ask someone else for theirs.',
+  repairMatched: 'The code matches.',
+  repairClosed: 'Three list codes did not match. Nothing was signed. If you mistyped, restart Suveren Gateway and try again. If not, do not sign this list: you need a new team.',
+  repairAlone: 'This list names only you. If your team has other members, do not sign it: this is the wrong list.',
+  repairWrongName: 'Someone should not be on the list? Sign first, then remove them on this page.',
+  repairErrChanged: 'The list changed since you looked. Nothing was signed. Check it again from the start.',
   repairErrCode: 'Check the list code first. Nothing was signed.',
   listCodeTitle: 'List code of your team',
   listCodeWhy: 'Your admin may ask you for this code after losing a device. Read it to them in person or by phone, never by email or chat. You do not need to do anything else.',
-  listCodeWhyAdmin: 'Your members see the same code on their Team page.',
-  againIntro: (admin: string): string => `The device you confirmed ${admin} with is no longer in your account. Until you confirm them again, your computers accept no approval from your colleagues. Ask ${admin} for their identity code: they find it under Devices. Let them read it to you in person or by phone, never by email or chat. They do not need to do anything else.`,
+  listCodeWhyAdmin: 'Your members see the same code. After losing a device, you ask one of them for it.',
+  againIntro: (admin: string): string => `This computer can no longer check that you confirmed ${admin}. Ask ${admin} to read you the identity code from their Devices page, in person or by phone, never by email or chat. Until then, approvals from your colleagues do not count here.`,
   againTitle: (admin: string): string => `Confirm ${admin} again`,
   againDone: 'Done. This computer accepts your team again.',
   // hand-over, both sides

@@ -4685,6 +4685,8 @@ video.document-preview-media { width: 100%; }
 }
 .ob-btn:hover:not(:disabled) { background: var(--border); text-decoration: none; }
 .ob-btn:disabled { color: var(--text-muted); cursor: default; }
+/* One long label on a narrow screen: it breaks into two lines instead of standing out of the card. */
+.ob-btn.is-wrap { white-space: normal; text-align: center; min-width: 0; padding-block: var(--space-2); }
 .ob-btn-q { color: var(--text-muted); font-weight: 400; white-space: pre; }
 .ob-link { background: none; border: 0; padding: 0; font: inherit; color: var(--text-primary); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; border-radius: var(--radius-xs); }
 .ob-link:disabled { color: var(--text-muted); cursor: default; }

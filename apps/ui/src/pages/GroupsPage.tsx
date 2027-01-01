@@ -34,7 +34,11 @@ export function GroupsPage() {
   const deviceChain = useDeviceChain();
   const [groupDetail, setGroupDetail] = useState<GroupDetail | null>(null);
   // Read the members again after an add or a removal on this page: the box shows the server's answer, never a stale one.
-  const [listRepair, setListRepair] = useState(false);
+  // While this computer cannot check the member list, the one step that repairs it is all the page shows: the Authority Server's own list of
+  // people is unchecked and would stand above the warning as if it were true. null: the gateway has not answered yet.
+  const [listRepair, setListRepair] = useState<boolean | null>(null);
+  const [confirmAgain, setConfirmAgain] = useState<boolean | null>(null);
+  useEffect(() => { setListRepair(null); setConfirmAgain(null); }, [activeTeam?.id]);   // another team: nothing is known yet
   const [membersRound, setMembersRound] = useState(0);
   // Only the newest result of a change of the team's list shows: an add clears the changes' last result, a change clears the adds'.
   const [joinClear, setJoinClear] = useState(0);
@@ -133,6 +137,7 @@ export function GroupsPage() {
   const browseTeamsHref = spUrl ? `${spUrl}/dashboard/groups` : undefined;
 
   const memberCount = groupDetail?.members?.length ?? 0;
+  const showPeople = !deviceChain || (isTeamAdmin ? listRepair : confirmAgain) === false;
 
   const copyInvite = async () => {
     if (!inviteCode) return;
@@ -161,12 +166,12 @@ export function GroupsPage() {
             tag="TEAM"
             parts={[
               <span className="ob-st">Active</span>,
-              `${memberCount} ${memberCount === 1 ? 'member' : 'members'}`,
+              ...(showPeople ? [`${memberCount} ${memberCount === 1 ? 'member' : 'members'}`] : []),
             ]}
           />
           <h2 className="ob-title is-h3">{activeTeam.name}</h2>
 
-          {memberCount > 0 && (
+          {showPeople && memberCount > 0 && (
             <TileList title="Members">
               {groupDetail?.members.map(member => (
                 <TileRow key={member.id} mark={member.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()}
@@ -175,7 +180,7 @@ export function GroupsPage() {
             </TileList>
           )}
 
-          {inviteCode && isTeamAdmin && (
+          {showPeople && inviteCode && isTeamAdmin && (
             <div className="ob-part su-invite" data-testid="team-invite-code">
               <h3 className="ob-title">{TEAM_INVITE.label}</h3>
               {/* The code and its Copy button on one line, centred on each other (owner re-walk 2026-12-28). */}
@@ -190,20 +195,20 @@ export function GroupsPage() {
           )}
 
           {/* Option B: mandates signed before the team grew from a Personal workspace, or before this admin took over. */}
-          <EarlierRulesNotice teamId={activeTeam.id} />
+          {showPeople && <EarlierRulesNotice teamId={activeTeam.id} />}
 
           {/* The team's member list (device keys): one block with one spacing rhythm (`.su-team`, design-system.css). */}
           {deviceChain && (
             <div className="su-team" data-testid="team-list-steps">
               {/* DEC-73: the admin of a team with device keys compares identity codes with each person who asks to join, then adds them with Touch ID. */}
               {/* While this computer cannot check the list, only its repair shows: every other step needs a checked list. */}
-              {activeTeam.isAdmin === true && !listRepair && (
+              {activeTeam.isAdmin === true && listRepair !== true && (
                 <JoinRequestsHost teamId={activeTeam.id} teamName={activeTeam.name} clearResults={joinClear} onAdded={() => { void refreshGroups(); setMembersRound(n => n + 1); setChangesClear(n => n + 1); }} />
               )}
 
               {/* Team approval S1: a member the admin's member list does not name yet compares codes with the admin and is added. */}
               {activeTeam.isAdmin !== true && (
-                <ListMemberHost teamId={activeTeam.id} teamName={activeTeam.name} adminName={adminMembers[0]?.name ?? null} />
+                <ListMemberHost onAgain={setConfirmAgain} teamId={activeTeam.id} teamName={activeTeam.name} adminName={adminMembers[0]?.name ?? null} />
               )}
 
               {/* DEC-73 step 5: someone left, a new identity, a signer device gone, a hand-over. Every touch builds on the list this gateway verified. */}
@@ -257,8 +262,8 @@ export function GroupsPage() {
 
           {manageHref && (
             <div className="ob-btns">
-              <a className="ob-btn" href={manageHref} target="_blank" rel="noopener noreferrer">
-                Manage this team in your Authority Server &#8599;
+              <a className="ob-btn is-wrap" data-testid="team-manage" href={manageHref} target="_blank" rel="noopener noreferrer">
+                Manage this team in your Authority Server&nbsp;&#8599;
               </a>
             </div>
           )}

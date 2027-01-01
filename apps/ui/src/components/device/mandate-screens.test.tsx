@@ -435,7 +435,7 @@ describe('screen 1: give a mandate (review step, chain accounts)', () => {
     expect(giveErrorText({ code: 'approvers_unavailable' })).toBe(S13.giveErrApprovers);
     // The gateway's own member-list refusals (mandate-grants.ts) have their own words, never the generic "did not accept".
     expect(giveErrorText({ code: 'approver_not_in_team_list' })).toBe(S13.giveErrApproverNotInList);
-    expect(giveErrorText({ code: 'team_list_unavailable' })).toBe("Your team's member list could not be checked. Nothing changed. Open Team on this computer: if it shows a step, do it. If not, try again in a moment.");
+    expect(giveErrorText({ code: 'team_list_unavailable' })).toBe("Your team's member list could not be checked. Nothing changed. Open Team on this computer: if it shows a step, do it. If not, try again later or ask your admin.");
     // A team with no list at all is not "try again": it says the admin starts the list (team approval S1).
     expect(giveErrorText({ code: 'team_list_missing' })).toBe(S13.giveErrTeamListMissing);
     expect(S13.giveErrTeamListMissing).toContain('no member list');

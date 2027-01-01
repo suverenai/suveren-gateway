@@ -292,7 +292,9 @@ export function JoinRequestsHost({ teamId, teamName, api = spClient.adminJoin, o
  * with the admin and sign the anchor, then wait for the admin to add them. Shown only when THIS gateway verified a list and found
  * the person missing from it; nothing is assumed (the host asks the gateway again every few seconds while the step is open).
  */
-export function ListMemberHost({ teamId, teamName, adminName, api = spClient.memberJoin }: { teamId: string; teamName: string; adminName: string | null; api?: MemberJoinApi }) {
+export function ListMemberHost({ teamId, teamName, adminName, api = spClient.memberJoin, onAgain }: { teamId: string; teamName: string; adminName: string | null; api?: MemberJoinApi; /** Told after every answer: must this person confirm the admin again? The page then shows only that. */ onAgain?: (on: boolean) => void }) {
+  const onAgainRef = useRef(onAgain);
+  onAgainRef.current = onAgain;
   const [list, setList] = useState<'none' | 'listed' | 'unlisted' | 'again' | null>(null);
   const [wasUnlisted, setWasUnlisted] = useState(false);
   const [wasAgain, setWasAgain] = useState(false);
@@ -302,6 +304,7 @@ export function ListMemberHost({ teamId, teamName, adminName, api = spClient.mem
     const tick = async () => {
       const r = await api.view(teamId);
       if (!live) return;
+      onAgainRef.current?.(r.ok && r.list === 'again');
       if (r.ok) { setList(r.list ?? 'none'); if (r.list === 'unlisted') setWasUnlisted(true); if (r.list === 'again') setWasAgain(true); }
       if (!r.ok || r.list !== 'listed') timer = setTimeout(() => { void tick(); }, r.ok && (r.list === 'unlisted' || r.list === 'again') ? POLL_MS : 3 * POLL_MS);
     };

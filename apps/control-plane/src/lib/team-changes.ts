@@ -94,8 +94,6 @@ export interface RepairChanges {
   /** Exactly this list is signed again: the page sends version and hash back. */
   version: number;
   hash: string;
-  /** Epoch s of the newest version, as signed. */
-  changedAt: number;
   /** Everyone who stays, this person first. */
   members: { did: string; name: string; since: number; you: boolean }[];
   /** Still named, but they left or were removed: taken off in the same step. */
@@ -249,7 +247,7 @@ export class TeamListChanges {
     const off = list.members.filter(m => gone.has(m.did)).map(m => ({ did: m.did, name: m.name, reason: gone.get(m.did)! }));
     const key = this.repairKey(teamId, list.hash, off.map(o => o.did));
     const view: RepairChanges = {
-      role: 'repair', version: list.version, hash: list.hash, changedAt: list.head.created_at,
+      role: 'repair', version: list.version, hash: list.hash,
       members: [...stay.filter(m => m.did === me), ...stay.filter(m => m.did !== me)].map(m => ({ ...m, you: m.did === me })),
       off,
       codeNeeded: stay.some(m => m.did !== me),

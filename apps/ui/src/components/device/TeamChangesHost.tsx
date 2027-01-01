@@ -58,6 +58,9 @@ export function TeamChangesHost({ teamId, teamName, api: apiProp = spClient.team
   const hello = useHelloChoice(modes);
   const pw = usePasswordInput();
 
+  // The page shows everything else again once the list is signed: bring the answer to where the person is looking.
+  const signedAgain = result?.near === 'top';
+  useEffect(() => { if (signedAgain && !busy) document.querySelector('[data-testid="changes-result"]')?.scrollIntoView?.({ block: 'center' }); }, [signedAgain, busy, changes?.role]);
   const repairing = changes?.role === 'repair';
   const onRepairRef = useRef(onRepair);
   onRepairRef.current = onRepair;

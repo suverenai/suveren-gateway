@@ -124,7 +124,7 @@ export interface AdminChangesView {
 export interface MemberChangesView { role: 'member'; adminChanged: boolean; adminGone: boolean; handover: HandoverStateView | null; /** As for the admin; null without a verified list. */ listCode?: string | null }
 /** The admin's computer cannot verify the list, because the device that signed it is gone: to read, compare and sign again. */
 export interface RepairChangesView {
-  role: 'repair'; version: number; hash: string; changedAt: number;
+  role: 'repair'; version: number; hash: string;
   members: Array<{ did: string; name: string; since: number; you: boolean }>;
   off: RemoveOfferView[]; codeNeeded: boolean; compared: boolean; triesLeft: number;
 }

@@ -39,13 +39,11 @@ export function TeamListRepair({ repair: r, typed, onType, onCheck, onSign, busy
           ))}
         </ul>
         {r.off.map(o => <p key={o.did} data-testid="repair-off">{o.reason === 'left' ? S13.repairLeft(o.name) : o.reason === 'removed' ? S13.repairRemoved(o.name) : S13.repairGone(o.name)}</p>)}
-        <small data-testid="repair-changed">{S13.repairChanged(day(r.changedAt))}</small>
       </div>
       {closed && <p role="alert" data-testid="repair-closed" className="msg-error">{S13.repairClosed}</p>}
       {r.codeNeeded && !r.compared && !closed && (
         <form onSubmit={e => { e.preventDefault(); if (!busy && typed.trim()) onCheck(); }}>
           <p>{S13.repairAsk}</p>
-          <p style={{ color: 'var(--text-secondary)' }}>{S13.repairNoCode}</p>
           <div className="form-group">
             <label className="form-label" htmlFor="repair-typed">{S13.repairType}</label>
             <input id="repair-typed" data-testid="repair-typed" className="form-input" inputMode="numeric" autoComplete="off" autoCorrect="off" spellCheck={false}
@@ -53,6 +51,10 @@ export function TeamListRepair({ repair: r, typed, onType, onCheck, onSign, busy
           </div>
           {wrong && <p role="alert" data-testid="repair-wrong" className="msg-error">{S13.repairWrong} {S13.joinTriesLeft(r.triesLeft)}</p>}
           <button type="submit" data-testid="repair-check" className="btn btn-primary btn-full" disabled={busy || !typed.trim()}>{busy ? S13.joinChecking : S13.repairCheck}</button>
+          <details data-testid="repair-no-code" style={{ marginTop: '0.75rem' }}>
+            <summary style={{ cursor: 'pointer' }}>{S13.repairNoCodeTitle}</summary>
+            <p style={{ margin: '0.5rem 0 0' }}>{S13.repairNoCode}</p>
+          </details>
         </form>
       )}
       {canSign && (
@@ -64,7 +66,8 @@ export function TeamListRepair({ repair: r, typed, onType, onCheck, onSign, busy
           </button>
         </>
       )}
-      {!closed && r.codeNeeded && <p style={{ color: 'var(--text-secondary)' }}>{S13.repairWrongName}</p>}
+      {/* Only after the match: before it, and after a wrong code, nothing here may speak of signing. */}
+      {r.codeNeeded && r.compared && <p data-testid="repair-wrong-name" style={{ color: 'var(--text-secondary)' }}>{S13.repairWrongName}</p>}
       {error && <p role="alert" data-testid="repair-error" className="msg-error">{error}</p>}
     </section>
   );
