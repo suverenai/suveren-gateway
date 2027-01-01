@@ -110,7 +110,10 @@ export function createFirstStartRouter(deps: { firstStart: FirstStart; pageSessi
       fail(res, 400, 'password_invalid', { minLength: MIN_PASSWORD_LENGTH });
       return;
     }
-    const { account } = await firstStart.setPassword(password, idOf(req));
+    // `withoutConnect`: the account already has a device, so this computer is added from it or recovered with the master code next.
+    const without = (req.body as { withoutConnect?: unknown }).withoutConnect === true;
+    if (without) await firstStart.setPasswordWithoutConnect(password, idOf(req));
+    const account = without ? undefined : (await firstStart.setPassword(password, idOf(req))).account;
     // The first page session, the way the password route opens one; the start cookie is cleared with it.
     const s = pageSession.sessions.open();
     res.setHeader('Set-Cookie', [sessionCookieHeader(s.cookie), START_COOKIE_CLEAR]);
@@ -122,7 +125,7 @@ export function createFirstStartRouter(deps: { firstStart: FirstStart; pageSessi
       const b = pageSession.touchBrowsers?.issue(req.socket.localPort ?? 0);
       if (b) { appendSetCookie(res, b.setCookie); touchBrowserKey = b.key; }
     } catch { /* the password and the session stand; a touch here needs the password once */ }
-    res.json({ ok: true, sessionToken: s.token, account, ...(touchBrowserKey ? { touchBrowserKey } : {}) });
+    res.json({ ok: true, sessionToken: s.token, ...(account ? { account } : {}), ...(touchBrowserKey ? { touchBrowserKey } : {}) });
     deps.afterPassword?.();
   }));
 
