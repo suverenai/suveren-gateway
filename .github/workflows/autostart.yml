@@ -361,6 +361,8 @@ jobs:
       - name: service install — logon task for this user, node + server.js, headless
         shell: pwsh
         run: |
+          # Task Scheduler's own log is off by default; the failure step below reads it.
+          wevtutil sl Microsoft-Windows-TaskScheduler/Operational /e:true
           suveren-gateway service install
           if ($LASTEXITCODE -ne 0) { throw "service install exited $LASTEXITCODE" }
           $t = Get-ScheduledTask -TaskName "Suveren-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)" -ErrorAction Stop
@@ -416,6 +418,46 @@ jobs:
           if ($rc -eq 0 -or $out -notmatch 'login service') { throw "stop on a task-run gateway: exit $rc" }
           $global:LASTEXITCODE = 0
           Wait-Health $env:CP_PORT 10 | Out-Null
+
+      # The task's wrapper process outlives the gateway for a moment. While it does, Task Scheduler drops a new start
+      # (event 322), and `schtasks /Run` still reports success: `restart` said "restarted" with nothing running, once
+      # in a while (2 of 60 on an idle PC). Here the wrapper always stays 20 s longer, so the fault cannot hide.
+      - name: CLI restart while the old task run is still ending, and when Windows does not start the task
+        shell: pwsh
+        run: |
+          . .github/autostart/wait-health.ps1
+          $tn = "Suveren-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
+          function Pids { @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*server.js*--autostart*' }).ProcessId }
+          $a = (Get-ScheduledTask -TaskName $tn).Actions[0]
+          $server = $a.Arguments -replace '^--headless ', ''
+          $slow = Join-Path $env:RUNNER_TEMP 'slow-to-end.cmd'
+          Set-Content $slow "@$server`r`n@ping -n 21 127.0.0.1 >nul"
+          Set-ScheduledTask -TaskName $tn -Action (New-ScheduledTaskAction -Execute $a.Execute -Argument "--headless cmd.exe /d /c `"$slow`"") | Out-Null
+          suveren-gateway restart
+          if ($LASTEXITCODE -ne 0) { throw "restart onto the slow task exited $LASTEXITCODE" }
+          Wait-Health $env:CP_PORT 180 | Out-Null
+          $old = Pids
+          if (-not $old) { throw "the slow task runs no gateway" }
+
+          suveren-gateway restart
+          if ($LASTEXITCODE -ne 0) { throw "restart exited $LASTEXITCODE" }
+          Wait-Health $env:CP_PORT 10 | Out-Null
+          $new = Pids
+          Write-Host "before: $old  after: $new"
+          if (-not $new -or @($new | Where-Object { $old -contains $_ }).Count -gt 0) { throw "restart did not replace the process" }
+
+          Disable-ScheduledTask -TaskName $tn | Out-Null
+          $out = suveren-gateway restart 2>&1 | Out-String
+          $rc = $LASTEXITCODE
+          Write-Host $out
+          if ($rc -eq 0 -or $out -match 'restarted via' -or $out -notmatch 'did not start it again') { throw "restart with a task Windows refuses to start: exit $rc" }
+          Enable-ScheduledTask -TaskName $tn | Out-Null
+
+          suveren-gateway service install
+          if ($LASTEXITCODE -ne 0) { throw "service install exited $LASTEXITCODE" }
+          schtasks /Run /TN $tn
+          if ($LASTEXITCODE -ne 0) { throw "schtasks /Run exited $LASTEXITCODE" }
+          Wait-Health $env:CP_PORT 180 | Out-Null
 
       - name: Install again while the gateway runs — it counts as the login service's
         shell: pwsh
@@ -562,6 +604,24 @@ jobs:
             Remove-LocalUser -Name suvB
             $global:LASTEXITCODE = 0
           }
+
+      # Before the clean-up, which removes the task and its processes.
+      - name: What Windows knows about the task, on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-ScheduledTask | Where-Object { $_.TaskName -like 'Suveren*' } | ForEach-Object {
+            $i = $_ | Get-ScheduledTaskInfo
+            Write-Host "$($_.TaskName): $($_.State), last run $($i.LastRunTime), last result $($i.LastTaskResult)"
+          }
+          Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'node.exe', 'conhost.exe', 'cmd.exe' } |
+            ForEach-Object { Write-Host "$($_.ProcessId) (parent $($_.ParentProcessId)) $($_.CreationDate.ToString('HH:mm:ss')) $($_.Name) $($_.CommandLine)" }
+          Get-NetTCPConnection -State Listen -LocalPort $env:CP_PORT, $env:MCP_PORT -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Host "port $($_.LocalPort) held by $($_.OwningProcess)" }
+          Get-WinEvent -LogName Microsoft-Windows-TaskScheduler/Operational -MaxEvents 400 -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -like '*Suveren*' } | Select-Object -First 60 |
+            ForEach-Object { Write-Host "$($_.TimeCreated.ToString('HH:mm:ss.fff')) $($_.Id) $(($_.Message -split "`n")[0])" }
+          $global:LASTEXITCODE = 0
 
       - name: Clean up and log on failure
         if: always()
