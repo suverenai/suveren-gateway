@@ -15,6 +15,7 @@
  */
 import { LoadGate, Gated, SkelArea, SkelBlock, SkelLine, useNetworkSettled } from './LoadGate';
 import { S13 } from '../mandate-screens/texts';
+import { giveLabel } from '../mandate-screens/give-view';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ProposalLink } from '../lib/proposal-links';
 import type { IntegrationManifest, Proposal, ShownSnapshotPayload } from '../types';
@@ -29,12 +30,12 @@ import { isAutomatedBrowser, AUTOMATION_REFUSAL } from '../lib/automation';
 import { GiveProblemTop, RefusedTop, ResultFoot, StampNext, UnknownTop } from './ApprovalResult';
 import { ApprovalSummary } from './ApprovalSummary';
 import {
-  OUTCOME_POLL_MS, OUTCOME_WAIT_MS, OUTCOME_WAITING_LINE, OUTCOME_UNKNOWN_LINE, MANDATE_ENDED_DETAIL,
+  OUTCOME_POLL_MS, OUTCOME_WAIT_MS, OUTCOME_WAITING_LINE, MANDATE_ENDED_DETAIL, outcomeUnknownLine,
   decisionAwaitsOutcome, decisionErrorWords, mandateEndedHead, outcomeOfProposal, type ApprovalOutcome,
 } from '../lib/approval-outcome';
 import { useVisiblePolling } from '../hooks/useVisiblePolling';
 import { APPROVE_GATE_TEXTS } from '../lib/approve-gate';
-import { approveRoute, workingWord, stampWord, stampLine, announceApprovalGone, isNoLongerWaiting, isAlreadyDecidedRefusal, isUnclearFailure, serverHoldsKind, DECIDED_ELSEWHERE, type DecisionKind, type DecisionResult } from '../lib/approval-flow';
+import { approveRoute, workingWord, stampWord, stampLine, announceApprovalGone, isNoLongerWaiting, isAlreadyDecidedRefusal, isUnclearFailure, serverHoldsKind, resultAfterTicket, DECIDED_ELSEWHERE, type DecisionKind, type DecisionResult } from '../lib/approval-flow';
 
 /** How often an open, undecided card asks whether its proposal is still waiting. */
 const GONE_CHECK_MS = 5_000;
@@ -100,9 +101,14 @@ type Phase =
   | { t: 'working'; kind: DecisionKind }
   | { t: 'done'; kind: DecisionKind; result: DecisionResult };
 
-/** The card's give button says how the mandate is given on this computer (maintainer 2026-11-22): with Touch ID, or on the phone. */
-export function giveButtonText(via: 'touch' | 'phone' | null | undefined): string {
-  return via === 'touch' ? S13.giveButton : via === 'phone' ? S13.giveCardPhoneButton : S13.giveCardButton;
+/**
+ * The card's give button says how the mandate is given on this computer (maintainer 2026-11-22): with Touch ID, or on the phone; and,
+ * once the gateway has checked the plan, for how long (`seconds`, the ttl_seconds that will be signed; owner decision 2026-12-30).
+ */
+export function giveButtonText(via: 'touch' | 'phone' | null | undefined, seconds?: number | null): string {
+  return via === 'touch' ? giveLabel(S13.giveButton, S13.giveButtonFor, seconds)
+    : via === 'phone' ? giveLabel(S13.giveCardPhoneButton, S13.giveCardPhoneButtonFor, seconds)
+    : giveLabel(S13.giveCardButton, S13.giveCardButtonFor, seconds);
 }
 
 export function ApprovalCard({
@@ -285,6 +291,8 @@ export function ApprovalCard({
   // success. Only what the server says is shown.
   const [refusedAfter, setRefusedAfter] = useState<Proposal | null>(null);
   const [settled, setSettled] = useState(false);
+  // The Authority Server read the proposal `executed`: it issued the ticket (D2). Only what the server says, never assumed.
+  const [ticketIssued, setTicketIssued] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
   const awaits = phase.t === 'done' && decisionAwaitsOutcome(phase.kind, phase.result);
   const outcome: ApprovalOutcome = phase.t !== 'done' ? 'none'
@@ -299,7 +307,7 @@ export function ApprovalCard({
       .then((p) => {
         const o = outcomeOfProposal(p);
         if (o === 'refused') setRefusedAfter(p);
-        else if (o === 'done') setSettled(true);
+        else if (o === 'done') { setSettled(true); if (p.status === 'executed') setTicketIssued(true); }
       })
       .catch(() => { /* the card stays at what the server last confirmed */ });
   };
@@ -329,7 +337,7 @@ export function ApprovalCard({
       .then((p) => {
         const o = outcomeOfProposal(p);
         if (o === 'refused') setRefusedAfter(p);
-        else if (o === 'done') setSettled(true);
+        else if (o === 'done') { setSettled(true); if (p.status === 'executed') setTicketIssued(true); }
       })
       .catch(() => { /* still not known: the card says so */ })
       .finally(() => { setChecking(false); setCheckedOnce(true); });
@@ -366,7 +374,7 @@ export function ApprovalCard({
   // A chain account gives a mandate with its device touch (DEC-80): same words as the review step, shared text module.
   const giveWording = (approvalHost().useGiveWording ?? (() => false))();
   const approveWord = giveWording
-    ? (isMandate && hostGive ? giveButtonText(hostGive.via) : isChange ? S13.giveCardApprove : isMandate ? giveButtonText(hostGive?.via) : 'Approve')
+    ? (isMandate && hostGive ? giveButtonText(hostGive.via, hostGive.seconds) : isChange ? S13.giveCardApprove : isMandate ? giveButtonText(hostGive?.via, hostGive?.seconds) : 'Approve')
     : isChange ? 'Approve and sign' : isMandate ? 'Sign mandate' : 'Approve';
   const approveLabel = gate ? gate.label : approveWord;
   const describedBy = `human-only-${proposal.id}`;
@@ -387,7 +395,7 @@ export function ApprovalCard({
           {nextLabelText && <div className="av3-next" role="status" style={{ order: -1 }}>{nextLabelText}</div>}
           {phase.t === 'done' && refusedAfter && <RefusedTop proposal={refusedAfter} manifests={manifests} />}
           {giveProblem && <GiveProblemTop text={giveProblem} />}
-          {outcome === 'unknown' && phase.t === 'done' && <UnknownTop word={stampWord(phase.kind, isMandate)} line={OUTCOME_UNKNOWN_LINE} />}
+          {outcome === 'unknown' && phase.t === 'done' && <UnknownTop word={stampWord(phase.kind, isMandate)} line={outcomeUnknownLine(phase.result)} />}
           <ApprovalBody
             proposal={proposal}
             currentUserId={currentUserId}
@@ -491,7 +499,7 @@ export function ApprovalCard({
       )}
       {outcome === 'unknown' && phase.t === 'done' && <ResultFoot check={{ busy: checking, checkedOnce, onCheck: checkAgain }} dismiss={dismiss} />}
       {outcome === 'done' && phase.t === 'done' && (
-        <DecisionStamp kind={phase.kind} isMandate={isMandate} result={phase.result}>
+        <DecisionStamp kind={phase.kind} isMandate={isMandate} result={ticketIssued ? resultAfterTicket(phase.result) : phase.result}>
           {nextProposal && <StampNext><ApprovalSummary proposal={nextProposal} manifests={manifests} /></StampNext>}
         </DecisionStamp>
       )}

@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { registerProfile, clearProfiles, type AgentProfile } from '@hap/core';
 import { createGatedToolHandler } from '../src/lib/tool-proxy';
 import { ProposalRate, proposalRate, PER_MANDATE, PER_GATEWAY, proposalRateRefusalText } from '../src/lib/proposal-rate';
-import { SPProposalError } from '../src/lib/sp-client';
+import { SPProposalError, SPReceiptError } from '../src/lib/sp-client';
 import type { SharedState, EnrichedAuthorization } from '../src/lib/shared-state';
 import type { CachedAuthorization } from '../src/lib/attestation-cache';
 import type { IntegrationManager, DiscoveredTool } from '../src/lib/integration-manager';
@@ -126,5 +126,57 @@ describe('A4-3 (re-run): 400 parallel review requests', () => {
   it('the gateway-wide limit holds across mandates', () => {
     expect(PER_GATEWAY[0].max).toBeGreaterThan(PER_MANDATE[0].max);
     expect(proposalRate).toBeInstanceOf(ProposalRate);
+  });
+});
+
+// The above-cap (team cap) path: the ticket request answers 409 APPROVAL_REQUIRED, then the gateway files a proposal.
+// Bug found 2026-12-30: that path's catch tested the ticket error (`err`) instead of the proposal's own error, so a proposal
+// the Authority Server refused stayed counted, and after PER_MANDATE refusals the AI could not ask for any approval.
+function teamCapHarness(id: string, submitFails: 'refused' | 'timeout') {
+  const auths = [{
+    authorizationId: id, profileId: PROFILE_ID, path: 'rate-routine',
+    frame: { profile: PROFILE_ID, note_daily_max: 1000 }, bounds: { profile: PROFILE_ID, note_daily_max: 1000 }, context: {}, attestations: [], requiredDomains: [], attestedDomains: [],
+    deferredCommitmentDomains: [], complete: true, gateContent: null,
+  } as unknown as EnrichedAuthorization];
+  const postReceipt = vi.fn().mockImplementation(async () => {
+    throw new SPReceiptError('above', 409, { errors: [{ code: 'APPROVAL_REQUIRED', message: 'above', approvers: ['u-colleague'] }] });
+  });
+  const submitProposal = vi.fn().mockImplementation(async () => {
+    if (submitFails === 'refused') throw new SPProposalError('refused', 400, { errors: [{ code: 'BAD_REQUEST' }] });
+    throw new Error('The operation was aborted due to timeout');
+  });
+  const state = {
+    getEnrichedAuthorizations: () => auths,
+    spClient: { postReceipt, submitProposal, getAuthorizationSummary: async () => ({ created_by: 'u-owner' }), isUnlocked: () => true, getLockReason: () => null, url: 'https://as.example' },
+    cache: { getAllAuthorizations: () => auths as unknown as CachedAuthorization[], invalidate: vi.fn(), markNeedsReapproval: vi.fn(), isTeamGroup: () => true },
+    gatekeeper: { verifyExecution: vi.fn().mockImplementation(async () => ({ result: { approved: true, errors: [] }, authorization: auths[0] })) },
+    executionLog: { record: vi.fn() },
+    executionJournal: { begin: () => ({ ok: true }), complete: () => {} },
+    proposalSubmissions: { record: vi.fn(), get: () => undefined },
+    denialLog: { record: vi.fn() },
+  } as unknown as SharedState;
+  const im = { getAllTools: () => [TOOL], callTool: vi.fn(), isBuiltin: () => false } as unknown as IntegrationManager;
+  return { handler: createGatedToolHandler(TOOL, im, state), postReceipt, submitProposal, callTool: im.callTool };
+}
+
+describe('the team-cap path (ticket refused with 409, approval proposal filed)', () => {
+  // The gateway-wide 10-minute window is shared with the tests above: each test here starts 11 minutes later (only Date is faked).
+  let offset = 0;
+  const start = Date.now();
+  beforeEach(() => { offset += 11 * 60_000; vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(start + offset); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('a proposal the Authority Server refused is not counted', async () => {
+    const h = teamCapHarness('authz_00000000-0000-4000-8000-00000000rat4', 'refused');
+    for (let i = 0; i < 30; i++) await h.handler({ note: 'x' });
+    expect(h.postReceipt).toHaveBeenCalledTimes(30);
+    expect(h.submitProposal).toHaveBeenCalledTimes(30);
+    expect(h.callTool).not.toHaveBeenCalled();
+  });
+
+  it('a proposal whose answer was lost (timeout) stays counted: it may have been filed', async () => {
+    const h = teamCapHarness('authz_00000000-0000-4000-8000-00000000rat5', 'timeout');
+    for (let i = 0; i < 30; i++) await h.handler({ note: 'x' });
+    expect(h.submitProposal).toHaveBeenCalledTimes(PER_MANDATE[0].max);
   });
 });

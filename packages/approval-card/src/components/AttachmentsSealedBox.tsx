@@ -37,7 +37,7 @@ import { systemDisplayName } from '../lib/approval-view';
 import type { IntegrationManifest } from '../types';
 
 
-/** R3-1, DRAFT (text round addendum 2): an attachment of a request filed on another computer. */
+/** R3-1 (text round addendum 2, A4, approved 2026-12-30): an attachment of a request filed on another computer. */
 export const ATTACHMENT_NOT_THIS_COMPUTER = 'Not available on this computer.';
 
 export interface AttachmentsSealedBoxProps {
@@ -59,7 +59,7 @@ export interface AttachmentsSealedBoxProps {
   onChecks?: (checks: LimitCheckLike[]) => void;
 }
 
-function AttachmentBox({ a, manifests, preview }: {
+export function AttachmentBox({ a, manifests, preview }: {
   a: SealedAttachmentDisplay;
   manifests?: IntegrationManifest[];
   preview: AttachmentPreviewResult | 'loading' | undefined;

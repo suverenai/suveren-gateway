@@ -184,6 +184,22 @@ describe('lockedNotice(action, "device-refused") — the Authority Server refuse
   });
 });
 
+describe('lockedNotice(action, "device-alarm") — this gateway refused the device chain the server showed (approved 2026-12-30, addendum 2 B1)', () => {
+  it('says the gateway does not trust the server\'s answer, nothing ran, and sends the person to the page', () => {
+    expect(lockedNotice('use gmail__send_message', 'device-alarm', { SUVEREN_DEVICE_KEYS: 'on' }, true, { asUrl: 'https://www.suveren.ai' })).toBe(
+      "Cannot use gmail__send_message: the Suveren gateway does not trust suveren.ai's answer about this person's devices, so it did not sign in. Nothing ran. " +
+      'TELL THE USER: open the Suveren Gateway page in your own browser; it shows what to do.',
+    );
+    expect(lockedNotice(undefined, 'device-alarm', { SUVEREN_DEVICE_KEYS: 'on' }, true, { asUrl: 'http://localhost:4100' })).toBe(
+      "The Suveren gateway does not trust localhost:4100's answer about this person's devices, so it did not sign in. Nothing ran. " +
+      'TELL THE USER: open the Suveren Gateway page in your own browser; it shows what to do.',
+    );
+  });
+  it('never sends the person to look for a network problem', () => {
+    expect(lockedNotice('use x', 'device-alarm', { SUVEREN_DEVICE_KEYS: 'on' }, true, { asUrl: 'https://as.example.com' })).not.toMatch(/cannot reach|reconnecting|internet|Try again/);
+  });
+});
+
 describe('lockedNotice(action, "expired") with device keys on (approved 2026-11-30)', () => {
   it('unlock, then Connect; no "30 days", no "sign in again"', () => {
     expect(lockedNotice('use x', 'expired', { SUVEREN_DEVICE_KEYS: 'on' }, false, { asUrl: 'https://suveren.ai', platform: 'darwin' })).toBe(

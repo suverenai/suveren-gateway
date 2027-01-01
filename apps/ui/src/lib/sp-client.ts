@@ -6,6 +6,7 @@
  * No cookies are used — the API key is stored in React state only.
  */
 
+import { touchNotStarted } from '@suveren/approval-card/lib/touch-start';
 import { readRefusal } from '@hap/core/refusal';
 import { mandateRowFromMine } from '@suveren/approval-card/lib/mandate-rows';
 import type { MandateRow } from '@suveren/approval-card/pages-host/mandates/host';
@@ -510,7 +511,8 @@ export class MandateSignError extends Error {
 
 /** A refusal of the device check an approval needs (B3): the gateway's neutral code, and the wait it named for too many tries. */
 export class ApproveCheckError extends Error {
-  constructor(readonly code: string, readonly status: number, readonly retryAfterSeconds?: number) { super(code); this.name = 'ApproveCheckError'; }
+  /** `helperCode`: the helper's own code where the check failed there (lib/touch-start.ts tells a touch that never started). */
+  constructor(readonly code: string, readonly status: number, readonly retryAfterSeconds?: number, readonly helperCode?: string) { super(code); this.name = 'ApproveCheckError'; }
 }
 
 /** How this computer approves, as `/device-decision/approve-way` says it. */
@@ -1114,13 +1116,26 @@ class SPClient {
   }
 
   /** Mandates this gateway holds back, with its own verdict code (step 13, screen 3). `null` when it cannot say (no chain, offline). Read-only. */
-  async getHeldBack(): Promise<Array<{ authorizationId: string; mandateId: string; code: string; profileName: string; ownerIsYou: boolean; ownerName: string | null; adminName: string | null; workspace?: 'personal' | 'team'; title?: string | null }> | null> {
+  async getHeldBack(): Promise<Array<{ authorizationId: string; mandateId: string; code: string; profileName: string; ownerIsYou: boolean; ownerName: string | null; adminName: string | null; workspace?: 'personal' | 'team'; title?: string | null; removable?: boolean }> | null> {
     try {
       const res = await this.fetch('/api/mandate/held-back');
       if (!res.ok) return null;
       const body = await res.json() as { held?: unknown };
       return Array.isArray(body.held) ? body.held as never : null;
     } catch { return null; }
+  }
+
+  /**
+   * "Remove from this computer" (C4): the gateway removes a mandate it keeps but does not use. `ok: true` only when the gateway confirmed;
+   * the page then reads the held-back list again (the card goes only when the gateway no longer lists it).
+   */
+  async removeKeptMandate(authorizationId: string): Promise<{ ok: true } | { ok: false; code: string }> {
+    try {
+      const res = await this.fetch('/api/mandate/held-back/remove', { method: 'POST', body: JSON.stringify({ authorizationId }) });
+      const body = await res.json().catch(() => ({})) as { ok?: unknown; code?: unknown };
+      if (res.ok && body.ok === true) return { ok: true };
+      return { ok: false, code: typeof body.code === 'string' ? body.code : 'other' };
+    } catch { return { ok: false, code: 'offline' }; }
   }
 
   /** The prepared change for a mandate: the gateway's diff and the team's terms before (signed) and after (settings now). Signs nothing. */
@@ -1138,18 +1153,19 @@ class SPClient {
   }
 
   /** Sign the change with this computer's check (Touch ID). `sealedDiff` is the diff that was shown: a different change is refused. */
-  async changeMandate(authorizationId: string, changes: Record<string, unknown>, sealedDiff: unknown, fromProposal?: string, password?: CheckSecret): Promise<{ ok: true } | { ok: false; code: 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'no_check_key' | 'automation' | PasswordRefusal | 'other'; retryAfterSeconds?: number }> {
+  async changeMandate(authorizationId: string, changes: Record<string, unknown>, sealedDiff: unknown, fromProposal?: string, password?: CheckSecret): Promise<{ ok: true } | { ok: false; code: 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'touch_not_started' | 'no_check_key' | 'automation' | PasswordRefusal | 'other'; retryAfterSeconds?: number }> {
     // Signing is for a person only: automation that announces itself may not change a mandate (defense in depth, lib/automation.ts).
     if (isAutomatedBrowser()) return { ok: false, code: 'automation' };
     let res: Response;
     try { res = await this.fetch('/api/mandate/change', { method: 'POST', body: JSON.stringify({ authorizationId, changes, sealedDiff, ...(fromProposal ? { fromProposal } : {}), ...passwordBody(password) }) }); } catch { return { ok: false, code: 'other' }; }
     if (res.ok) return { ok: true };
-    const body = await res.json().catch(() => ({})) as { code?: string; grantCode?: string; retryAfterSeconds?: number };
+    const body = await res.json().catch(() => ({})) as { code?: string; grantCode?: string; retryAfterSeconds?: number; reason?: string };
     // The password refusals are the answer's `grantCode` (its `code` is `grant_refused`): matched on the code, not the status.
     if (body.grantCode === 'check_password_required' || body.grantCode === 'wrong_password' || body.grantCode === 'too_many_attempts') {
       return { ok: false, code: body.grantCode, ...(typeof body.retryAfterSeconds === 'number' ? { retryAfterSeconds: body.retryAfterSeconds } : {}) };
     }
-    if (body.grantCode === 'check_failed') return { ok: false, code: 'cancelled' };
+    // A touch that never started (the helper could not be used) is not a cancel (owner, 2026-12-30).
+    if (body.grantCode === 'check_failed') return { ok: false, code: touchNotStarted(body.reason) ? 'touch_not_started' : 'cancelled' };
     if (body.grantCode === 'no_check_key') return { ok: false, code: 'no_check_key' };
     const c = body.code;
     return { ok: false, code: c === 'changed_since_proposal' || c === 'no_change' || c === 'not_your_mandate' || c === 'mandate_not_active' ? c : 'other' };
@@ -1562,7 +1578,10 @@ class SPClient {
 
   async getMcpHealth(): Promise<McpHealthResponse> {
     const res = await this.fetch('/mcp/health');
-    if (!res.ok) throw new Error(`MCP server unreachable: ${res.status}`);
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { code?: unknown; port?: unknown };
+      throw Object.assign(new Error(`MCP server unreachable: ${res.status}`), { code: body.code, port: body.port });
+    }
     return res.json();
   }
 
@@ -1858,9 +1877,9 @@ class SPClient {
       method: 'POST',
       body: JSON.stringify({ ...(contentHash ? { content_hash: contentHash, proposalContentHash: contentHash } : {}), ...passwordBody(secret) }),
     });
-    const body = await res.json().catch(() => null) as { checkProof?: unknown; code?: unknown; retryAfterSeconds?: unknown } | null;
+    const body = await res.json().catch(() => null) as { checkProof?: unknown; code?: unknown; retryAfterSeconds?: unknown; helperCode?: unknown } | null;
     if (!res.ok || typeof body?.checkProof !== 'string') {
-      throw new ApproveCheckError(typeof body?.code === 'string' ? body.code : 'check_unavailable', res.status, typeof body?.retryAfterSeconds === 'number' ? body.retryAfterSeconds : undefined);
+      throw new ApproveCheckError(typeof body?.code === 'string' ? body.code : 'check_unavailable', res.status, typeof body?.retryAfterSeconds === 'number' ? body.retryAfterSeconds : undefined, typeof body?.helperCode === 'string' ? body.helperCode : undefined);
     }
     return body.checkProof;
   }

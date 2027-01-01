@@ -7,6 +7,7 @@ import { S13 } from './texts';
 import { AUTOMATION_REFUSAL } from '../lib/automation';
 import { formatLimitValue } from '../lib/bound-format';
 import { listItems, listText } from '../lib/mandate-facts';
+import { touchNotStarted } from '../lib/touch-start';
 
 export interface FieldLike { displayName?: string; unit?: string }
 export interface SchemaLike { fields?: Record<string, FieldLike> }
@@ -39,6 +40,19 @@ export function durationText(seconds: number): string {
   return m === 0 ? hours : `${hours} ${m} ${m === 1 ? 'minute' : 'minutes'}`;
 }
 
+/**
+ * The duration a give button names (owner decision 2026-12-30): "1 year" for exactly 365 days, else the card's words ("30 days",
+ * "1 day", "8 hours"). Always from the seconds that will be signed (ttl_seconds), never from what a field says.
+ */
+export function givenDuration(seconds: number): string {
+  return seconds === 31_536_000 ? '1 year' : durationText(seconds);
+}
+
+/** A give button's words: with the signed duration when it is known (`seconds` > 0), else today's words. */
+export function giveLabel(base: string, withDuration: (duration: string) => string, seconds: number | null | undefined): string {
+  return typeof seconds === 'number' && seconds > 0 && Number.isFinite(seconds) ? withDuration(givenDuration(seconds)) : base;
+}
+
 export function endDateText(nowMs: number, seconds: number): string {
   return new Date(nowMs + seconds * 1000).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
@@ -64,7 +78,7 @@ export function giveErrorText(e: GiveError): string {
     case 'as_unreachable': case 'as_tls_mismatch': return S13.endOffline;
     case 'approver_has_no_chain': return e.approverNames && e.approverNames.length > 0 ? S13.giveErrNoChainNamed(e.approverNames) : S13.giveErrNoChain;
     case 'no_check_key': return S13.giveErrNoCheckKey;
-    case 'check_failed': return e.reason === 'user_cancelled' ? S13.giveErrCancelled : S13.giveErrTouch;
+    case 'check_failed': return e.reason === 'user_cancelled' ? S13.giveErrCancelled : touchNotStarted(e.reason) ? S13.giveErrTouchNotStarted : S13.giveErrTouch;
     case 'changed_since_prepare': case 'prepare_required': return S13.giveErrChanged;
     case 'delivery_failed': return S13.giveErrNotDelivered;
     case 'approver_not_in_team_list': return S13.giveErrApproverNotInList;

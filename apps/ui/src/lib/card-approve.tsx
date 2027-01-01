@@ -13,6 +13,7 @@ import { createElement, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ApproveGate } from '@suveren/approval-card/lib/approve-gate';
 import { APPROVE_GATE_TEXTS as T, CHECK_BUSY_PASSWORD, passwordHintFor } from '@suveren/approval-card/lib/approve-gate';
+import { touchNotStarted } from '@suveren/approval-card/lib/touch-start';
 import { contentHashForDecision } from '@suveren/approval-card/lib/use-proposal-content';
 import type { Proposal } from '@suveren/approval-card/types';
 import { spClient, ApproveCheckError, type ApproveWayAnswer } from './sp-client';
@@ -28,7 +29,8 @@ export function approveCheckWords(err: unknown, via?: string): string {
     case 'check_password_required':
     case 'wrong_password':
     case 'too_many_attempts': return passwordCheckText(err.code, err.retryAfterSeconds);
-    case 'check_unavailable': return T.touchFailed;
+    // No prompt was shown at all (the helper could not be used): say so, never "did not work this time" (owner, 2026-12-30).
+    case 'check_unavailable': return touchNotStarted(err.helperCode) ? T.touchNotStarted : T.touchFailed;
     // touch: the Touch ID / Windows Hello sentence of this platform; password: no touch window is involved
     case 'check_busy': return via === 'password' ? CHECK_BUSY_PASSWORD : T.checkBusy;
     case 'check_unreadable': return T.wayUnknown;

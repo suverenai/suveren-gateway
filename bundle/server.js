@@ -27,6 +27,7 @@ import { tightenLogFile } from './lib/log-file.mjs';
 import { childNodeFlags } from './lib/child-node-flags.mjs';
 import { checkDataDir, isDataFileFormatError } from './lib/data-format.mjs';
 import { secureDataDir, DataDirRefused } from './lib/data-dir-secure.mjs';
+import { portHeldRetryMs, MCP_LISTENING_MSG, MCP_PORT_STATE_MSG, MCP_PORT_STATE_QUERY } from './lib/mcp-port-held.mjs';
 
 // Docker and the login service start this file directly, not through the CLI,
 // so it checks the Node version too (see lib/node-version.mjs).
@@ -403,8 +404,9 @@ function spawnWithSecret(script) {
   return child;
 }
 
+const MCP_SCRIPT = join(__dirname, 'dist', 'mcp-server', 'http.mjs');
 const cp = spawnWithSecret(join(__dirname, 'dist', 'control-plane', 'index.mjs'));
-const mcp = spawnWithSecret(join(__dirname, 'dist', 'mcp-server', 'http.mjs'));
+const mcp = spawnWithSecret(MCP_SCRIPT);
 
 const children = [
   { name: 'control-plane', proc: cp },
@@ -417,23 +419,68 @@ if (process.channel) {
   process.channel.unref();
   process.once('disconnect', () => {
     console.error('[suveren-gateway] The outer process is gone; stopping.');
+    stopping = true;
+    if (portRetryTimer) { clearTimeout(portRetryTimer); portRetryTimer = null; }
     for (const { proc } of children) if (proc.exitCode === null) proc.kill('SIGTERM');
     setTimeout(() => process.exit(1), 10_000).unref();
   });
 }
 
+// The MCP server's port held by another program (lib/mcp-port-held.mjs, re-check R1 F3): the control plane stays open,
+// is told so (it shows it on the page), and the MCP server is tried again later — no restart loop of both halves that
+// hides the reason. Only before the MCP server ever listened.
+let portRetries = 0;
+let portRetryTimer = null;
+let portHeld = false;
+let mcpEverListened = false;
+let stopping = false;
+
+function tellControlPlane() {
+  const cpProc = children[0].proc;
+  if (!cpProc.connected) return;
+  try { cpProc.send({ type: MCP_PORT_STATE_MSG, held: portHeld, port: Number(MCP_PORT) }); } catch { /* it is exiting */ }
+}
+cp.on('message', (m) => { if (m && m.type === MCP_PORT_STATE_QUERY) tellControlPlane(); });
+
 // If either child dies, take down the other one and exit. Docker / launchd
-// will then decide whether to restart us.
+// will then decide whether to restart us. One exception: the MCP server's port held by another program (above).
 let firstExitCode = null; // the first child's exit decides this process's exit code; the later exit (the one we asked for) must not change it
-for (const { name, proc } of children) {
-  proc.on('exit', (code, signal) => {
-    console.error(`[suveren-gateway] ${name} exited (code=${code} signal=${signal}); shutting down`);
+function watchChild(entry) {
+  if (entry.name === 'mcp-server') {
+    entry.proc.on('message', (m) => {
+      if (!m || m.type !== MCP_LISTENING_MSG) return;
+      mcpEverListened = true;
+      if (portHeld) { portHeld = false; tellControlPlane(); }
+    });
+  }
+  entry.proc.on('exit', (code, signal) => {
+    const cpProc = children[0].proc;
+    const wait = entry.name === 'mcp-server' && firstExitCode === null
+      ? portHeldRetryMs({ code, stopping, controlPlaneAlive: cpProc.exitCode === null && cpProc.signalCode === null, mcpEverListened, retries: portRetries })
+      : null;
+    if (wait !== null) {
+      portRetries += 1;
+      portHeld = true;
+      tellControlPlane();
+      console.error(`[suveren-gateway] Port ${MCP_PORT} is used by another program, so the AI connection is not running. ` +
+        `The page stays open and says so. Trying again in ${wait / 1000} s.`);
+      portRetryTimer = setTimeout(() => {
+        portRetryTimer = null;
+        if (stopping) return;
+        entry.proc = spawnWithSecret(MCP_SCRIPT);
+        watchChild(entry);
+      }, wait);
+      return;
+    }
+    console.error(`[suveren-gateway] ${entry.name} exited (code=${code} signal=${signal}); shutting down`);
     if (firstExitCode !== null) return;
+    stopping = true;
+    if (portRetryTimer) { clearTimeout(portRetryTimer); portRetryTimer = null; }
     const exitCode = code ?? (signal ? 1 : 0);
     firstExitCode = exitCode;
     const waiting = [];
     for (const other of children) {
-      if (other.proc !== proc && other.proc.exitCode === null && other.proc.signalCode === null) {
+      if (other !== entry && other.proc.exitCode === null && other.proc.signalCode === null) {
         waiting.push(new Promise((resolve) => other.proc.once('exit', resolve)));
         other.proc.kill('SIGTERM');
       }
@@ -445,12 +492,15 @@ for (const { name, proc } of children) {
     Promise.all(waiting).then(() => { clearTimeout(bound); process.exit(exitCode); });
   });
 }
+for (const entry of children) watchChild(entry);
 
 // Forward graceful-shutdown signals to children so they get a chance to
 // flush state. Windows doesn't deliver SIGTERM the same way; SIGINT works.
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
-    for (const { proc } of children) proc.kill(sig);
+    stopping = true;
+    if (portRetryTimer) { clearTimeout(portRetryTimer); portRetryTimer = null; }
+    for (const { proc } of children) if (proc.exitCode === null && proc.signalCode === null) proc.kill(sig);
   });
 }
 

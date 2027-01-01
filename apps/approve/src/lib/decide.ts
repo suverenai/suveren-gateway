@@ -18,7 +18,7 @@
  */
 import { buildDecision, b64uEncode, randomBytes, signedBytes } from '@hap/core/device-keys';
 import { decisionBody, decisionFields, readProposalHead, type DecisionKind } from '@hap/core/decision-input';
-import { ownerRunsItLine, type DecisionResult } from '@suveren/approval-card/lib/approval-flow';
+import { colleagueApprovedResult, type DecisionResult } from '@suveren/approval-card/lib/approval-flow';
 import type { Proposal } from '@suveren/approval-card/types';
 import type { AsApi } from './as-api';
 import type { AccountStore } from './account-store';
@@ -67,6 +67,11 @@ export class PhoneDecider {
    * A session that ended (here or at the server) is opened again with the person's check, once; the card is read again after it.
    */
   async decide(proposal: Proposal, ready: ReadyCard, what: PhoneDecision, extras: DecisionExtras = {}): Promise<DecisionResult> {
+    // The card stays on screen while the session is opened again (B3 review): the screens hear of an ended session only from the outcome.
+    return this.d.session.hold(() => this.decideHeld(proposal, ready, what, extras));
+  }
+
+  private async decideHeld(proposal: Proposal, ready: ReadyCard, what: PhoneDecision, extras: DecisionExtras): Promise<DecisionResult> {
     let reopened = false;
     for (;;) {
       if (!this.d.session.bearer()) {
@@ -136,7 +141,7 @@ export class PhoneDecider {
     const path = route.kind === 'approver' ? what : 'resolve';
     const reply = await d.api.decide(head.head.id, path, decisionBody({ extras: extra, contentHash: ready.contentHash, decision, sig }), bearer);
     if (!reply.ok) {
-      if (reply.status === 401 || reply.code === 'SESSION_EXPIRED') { d.session.lost(); return 'session_ended'; }
+      if (reply.status === 401 || reply.code === 'SESSION_EXPIRED') { d.session.lost(bearer); return 'session_ended'; }
       if (reply.status === 0) throw new DecideError('as_unreachable');
       // A server failure after the request: the decision may have gone through (the card then reads the proposal again).
       if (reply.status >= 500) throw Object.assign(new DecideError('generic'), { status: reply.status });
@@ -146,7 +151,7 @@ export class PhoneDecider {
     // approval that needs no further one: the owner's gateway runs it now (its name from the team's signed member list).
     if (what !== 'approve' || route.kind !== 'approver') return {};
     // Only the server's own word that the proposal is now committed (no further approval needed) says so.
-    return (reply.data as { status?: unknown }).status === 'committed' ? { line: ownerRunsItLine(ready.colleague?.name) } : {};
+    return (reply.data as { status?: unknown }).status === 'committed' ? colleagueApprovedResult(ready.colleague?.name) : {};
   }
 }
 

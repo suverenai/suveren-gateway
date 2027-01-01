@@ -18,6 +18,12 @@ describe('buildMyQueue ("For me")', () => {
   it('leaves out a workspace proposal that waits on named approvers (those are others\' to decide)', () => {
     expect(buildMyQueue([p('x', { pendingApprovers: ['someone'] })], [], none, 'me')).toEqual([]);
   });
+  it('keeps a review-mode proposal above the team\'s cap in the owner\'s queue until the owner decided it (Group roles, rule 7)', () => {
+    const above = p('above', { pendingDomains: ['me'], committedBy: {}, pendingApprovers: ['ben'] });
+    expect(buildMyQueue([above], [], none, 'me').map((e) => [e.id, e.route])).toEqual([['above', 'queue']]);
+    const decided = p('above', { pendingDomains: ['me'], committedBy: { me: { userId: 'me', at: 1 } }, pendingApprovers: ['ben'] });
+    expect(buildMyQueue([decided], [], none, 'me')).toEqual([]);
+  });
   it('never offers my own above-limit proposal for approval', () => {
     const own = p('own', { pendingApprovers: ['me'], createdBy: 'me' });
     expect(buildMyQueue([], [own], none, 'me')).toEqual([]);

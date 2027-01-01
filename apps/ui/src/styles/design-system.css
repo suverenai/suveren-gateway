@@ -2947,17 +2947,12 @@ body.is-updating .simulation-banner {
   color: var(--placeholder-field);
   opacity: 1;
 }
-/* Under the intent field: "Start from this text" (left, only while empty) and the counter (right). */
+/* Under the intent field: the counter, on the right. */
 .intent-field-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 0.5rem;
-  min-height: 2.1rem; /* the button's height: no jump when it goes at the first key */
-}
-.intent-start-btn {
-  font-size: 0.8rem;
-  padding: 0.3rem 0.6rem;
 }
 
 .intent-footer {
@@ -5422,3 +5417,7 @@ body.apr-has-strip .main-content { margin-right: 2.75rem; }
   .ob-page .page-header .page-title { margin-bottom: 0; }
   .ob-page .page-header .page-subtitle { display: none; }
 }
+
+/* Custom duration unit (hours | days): a visible focus ring for Tab (owner decision 2026-12-30: two buttons, keyboard accessible). */
+.duration-unit-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; position: relative; z-index: 1; }
+.duration-unit-btn:disabled { cursor: default; opacity: 0.6; }

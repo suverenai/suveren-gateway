@@ -282,8 +282,11 @@ describe('outcomeEntryFor — which rejections become an outbox entry', () => {
 describe('a replaced AI mandate proposal the person GAVE (dev lane 2026-11-23: the notice said "the person\'s own mandate")', () => {
   it('the notice names it GIVEN, with the mandate in force — the same words as check-pending-commitments', async () => {
     const { formatOutcomeLine } = await import('../src/lib/outcome-outbox');
-    const line = formatOutcomeLine({ proposalId: 'p9', outcome: 'replaced', who: 'x', decidedAt: 0, given: { authorizationId: 'authz_new', isChange: true } });
-    expect(line).toBe('[Suveren gateway] Since your last call: proposal p9 was GIVEN: the person gave the change you proposed with their touch, exactly as proposed. It is in force now as authz_new.');
+    const line = formatOutcomeLine({ proposalId: 'p9', outcome: 'replaced', who: 'x', decidedAt: 0, given: { authorizationId: 'authz_new', isChange: true, via: 'windows-hello' } });
+    expect(line).toBe('[Suveren gateway] Since your last call: proposal p9 was GIVEN: the person gave the change you proposed with Windows Hello, exactly as proposed. It is in force now as authz_new.');
+    for (const [via, phrase] of [['touch-id', 'with Touch ID'], ['password', 'with their unlock password'], ['phone', 'on their phone'], [undefined, 'with their touch']] as const) {
+      expect(formatOutcomeLine({ proposalId: 'p9', outcome: 'replaced', who: 'x', decidedAt: 0, given: { authorizationId: 'a', isChange: false, ...(via ? { via } : {}) } })).toContain(`the person gave the mandate you proposed ${phrase}, exactly as proposed.`);
+    }
     expect(formatOutcomeLine({ proposalId: 'p9', outcome: 'replaced', who: 'x', decidedAt: 0 })).toContain("REPLACED by the person's own mandate");
   });
 

@@ -96,10 +96,21 @@ describe('replaced — an AI-proposed mandate or change the person GAVE (on the 
   const change = { ...BASE, tool: 'setup__change_mandate', rejectedBy: { domain: 'owner', userId: 'maria', at: 0, outcome: 'replaced' } } as SPProposal;
 
   it('given: the AI hears that ITS change is in force, with the new mandate id (dev lane 2026-11-23 said "their own version")', async () => {
-    const text = await withGateway({ given: { authorizationId: 'authz_new', op: 'change' } }, change);
-    expect(text).toBe('Proposal p1 was GIVEN: the person gave the change you proposed with their touch, exactly as proposed. It is in force now as authz_new. Check list-authorizations before you use it.');
+    const text = await withGateway({ given: { authorizationId: 'authz_new', op: 'change', via: 'touch-id' } }, change);
+    expect(text).toBe('Proposal p1 was GIVEN: the person gave the change you proposed with Touch ID, exactly as proposed. It is in force now as authz_new. Check list-authorizations before you use it.');
     expect(asked.at(-1)).toContain('/internal/mandate/given/p1');
     expect(text).not.toContain('own version');
+  });
+
+  it.each([
+    ['windows-hello', 'with Windows Hello'],
+    ['password', 'with their unlock password'],
+    ['phone', 'on their phone'],
+    [undefined, 'with their touch'],   // DRAFT: method not known (old sentence kept)
+    ['made-up', 'with their touch'],   // an unknown value from the control plane is never repeated
+  ])('given via %s: the AI is told "%s"', async (via, phrase) => {
+    const text = await withGateway({ given: { authorizationId: 'authz_new', op: 'grant', ...(via ? { via } : {}) } }, change);
+    expect(text).toContain(`the person gave the change you proposed ${phrase}, exactly as proposed.`);
   });
 
   it('given on the phone, not yet in force: it comes in a moment', async () => {

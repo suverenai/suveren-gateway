@@ -109,7 +109,7 @@ export const mcpRekeyClient = { state: mcpKeyState, rekey: rekeyMcp };
 /**
  * Drop the Authority Server session in the MCP server, with the reason the AI is told: `locked` = Logout on the page,
  * `reconnecting` = a device session dropped while the vault stays open, `device-refused` = the Authority Server refused
- * this computer's sign-in for good, none = the session ended (the default there). See session-reasons.ts.
+ * this computer's sign-in for good, `device-alarm` = this gateway refused the device chain the Authority Server showed, none = the session ended (the default there). See session-reasons.ts.
  */
 export async function unconfigureSession(reason?: McpSessionReason): Promise<void> {
   const res = await mcpFetch(`${MCP_BASE}/internal/clear-session`, {
@@ -273,11 +273,24 @@ export async function getProposalFacts(p: { proposalId: string; authorizationId:
 }
 
 /** The mandates this gateway holds back, with its own verdict code (read-only; the MCP server owns the verdicts). */
-export async function getHeldBack(): Promise<Array<{ authorizationId: string; code: string; profileId?: string; ownerDid?: string; mandateId?: string }>> {
+export async function getHeldBack(): Promise<Array<{ authorizationId: string; code: string; profileId?: string; ownerDid?: string; mandateId?: string; removable?: boolean }>> {
   const res = await mcpFetch(`${MCP_BASE}/internal/held-back`, { signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw new Error(`MCP held-back failed: ${res.status}`);
   const body = await res.json() as { held?: unknown };
   return Array.isArray(body.held) ? body.held as never : [];
+}
+
+/**
+ * "Remove from this computer" (C4): the MCP server removes a mandate it keeps but does not use (its lib/kept-gates.ts). `not_kept`:
+ * it is not such a mandate (an active one, another verdict, unknown) and nothing was removed. Throws when the server cannot say.
+ */
+export async function removeKeptMandate(authorizationId: string): Promise<{ removed: true } | { refused: 'not_kept' | 'bad_request' }> {
+  const res = await mcpFetch(`${MCP_BASE}/internal/kept-mandate/remove`, { method: 'POST', body: JSON.stringify({ authorizationId }), signal: AbortSignal.timeout(10_000) });
+  const body = await res.json().catch(() => ({})) as { ok?: unknown; removed?: unknown; code?: unknown };
+  if (res.status === 200 && body.ok === true && body.removed === authorizationId) return { removed: true };
+  if (res.status === 409) return { refused: 'not_kept' };
+  if (res.status === 400) return { refused: 'bad_request' };
+  throw new Error(`MCP kept-mandate/remove failed: ${res.status}`);
 }
 
 /** The signed mandate as the MCP server read it, plus the team terms the owner signed. A refusal comes back as `{ refusal, code }`. */

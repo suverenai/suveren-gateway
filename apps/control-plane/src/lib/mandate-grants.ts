@@ -35,7 +35,7 @@ import { MandateGrantStore } from './mandate-grant-store';
 import { PhoneGiveStore } from './phone-give-store';
 import { BLOCKING_CODES, type TeamTrustStore, type TeamTrustCode, type VerifiedTeam } from './team-trust-store';
 import { ensureTeamTrust, refreshTeamTrust, honouredTeam, teamTrustFresh, type TeamTrustEnv } from './team-trust';
-import { CheckError, passwordCheckRefusal, isPasswordCheckKey, type CheckAuth, type CheckKeyStore, type PlatformChecks } from './platform-checks';
+import { CheckError, passwordCheckRefusal, isPasswordCheckKey, type CheckAuth, type CheckVia, type CheckKeyStore, type PlatformChecks } from './platform-checks';
 
 /** Trust in the team's list is refused, blocked, or older than the grace window: the join screens do not build on it. `code` is a TeamTrustCode or 'stale'. */
 export class TeamTrustUnavailable extends Error {
@@ -48,7 +48,7 @@ export class TeamTrustUnavailable extends Error {
 /** What the join screens (step 4) ask: the verified head of the team's list, from the slot, brought up to date when older than 5 minutes. */
 export interface TeamTrustPort {
   /** The newest verified list and its hash; null when this person has no team or no list; throws {@link TeamTrustUnavailable} when trust is refused, blocked, or stale beyond the grace window. */
-  head(teamId: string, session: Session): Promise<{ list: MemberList; hash: string } | null>;
+  head(teamId: string, session: Session, opts?: { fresh?: boolean }): Promise<{ list: MemberList; hash: string } | null>;
   /** Has this gateway ever accepted a list for the team (a pin)? Read from the local slot only, never from the Authority Server; unreadable counts as yes. */
   pinned?(teamId: string): boolean;
 }
@@ -159,7 +159,12 @@ export interface Issued {
   approvers: Array<{ userId: string; did: string; identityCode: string }>;
   /** A new mandate in place of one from before this chain (`replaces` names it): the ceremony ends the old one after delivery. */
   retiresReplaced?: true;
+  /** What the person gave it with, from the signing path that ran (never guessed); unset when the path does not report it. */
+  via?: GiveVia;
 }
+
+/** How a give was made: the check the signing path used, or the phone. */
+export type GiveVia = CheckVia | 'phone';
 
 /** The version a change continues, as this computer holds it (plaintext); the phone checks it against that version's grant. */
 export interface PhonePrevious {
@@ -702,7 +707,7 @@ export class MandateGrants {
 
     // 8. what the ceremony adds to its request (a renewal names `replaces` as the grant before it did: the AS checks the grant against it)
     const request = this.requestOf(i, { mandateId, version, expiresAt, team, carries, replaces });
-    return { mandateId, mandateVersion: version, expiresAt, request, approvers: team.identities, ...(retiresReplaced ? { retiresReplaced: true as const } : {}) };
+    return { mandateId, mandateVersion: version, expiresAt, request, approvers: team.identities, ...(retiresReplaced ? { retiresReplaced: true as const } : {}), ...(check.via ? { via: check.via } : {}) };
   }
 
   /** What the ceremony adds to its mandate request for a planned give (step 8 of `issue`). */
@@ -791,7 +796,7 @@ export class MandateGrants {
     }
     const hash = await dk.grantHash(grant);
     try { d.grants.observe(p.mandateId, p.mandateVersion, hash, p.op); } catch { return refuse('grant_not_recorded', 'This computer could not record the grant.'); }
-    return { mandateId: p.mandateId, mandateVersion: p.mandateVersion, expiresAt: p.expiresAt, request: p.request, approvers: p.approvers, ...(p.retiresReplaced ? { retiresReplaced: true as const } : {}) };
+    return { mandateId: p.mandateId, mandateVersion: p.mandateVersion, expiresAt: p.expiresAt, request: p.request, approvers: p.approvers, ...(p.retiresReplaced ? { retiresReplaced: true as const } : {}), via: 'phone' };
   }
 
   // ─── revoke: device-signed and final ─────────────────────────────────────
@@ -882,13 +887,15 @@ export class MandateGrants {
    * first, never does. A Personal group has no list and honours no colleague (the Authority Server's word that a group is "Personal" must
    * never make another team's list answer; review of 4c, F1). Never throws.
    */
-  private async honouredTeamFor(teamId: string, s?: Session): Promise<VerifiedTeam | null> {
+  // `fresh`: verify now even if a refusal for this team was recorded a moment ago (the caller knows something changed since, e.g. this
+  // person's own anchor was used by the admin; that refusal is older than the add).
+  private async honouredTeamFor(teamId: string, s?: Session, fresh = false): Promise<VerifiedTeam | null> {
     const { teamTrust: store } = this.d;
     let cur: string | null = null;
     try { cur = store.currentTeam(); } catch { return null; }
     if (cur === teamId && teamTrustFresh(store, this.now())) return honouredTeam(store, this.now(), teamId);
     // Not fresh, or another team is current (or none): verify the named one now, unless a refusal for it was recorded a moment ago.
-    try { const w = store.warning(); if (w && w.teamId === teamId && this.now() - w.at < 30) return honouredTeam(store, this.now(), teamId); } catch { return null; }
+    if (!fresh) { try { const w = store.warning(); if (w && w.teamId === teamId && this.now() - w.at < 30) return honouredTeam(store, this.now(), teamId); } catch { return null; } }
     if (this.teamInflight) {
       try { await this.teamInflight; } catch { /* below */ }
       try { if (store.currentTeam() === teamId && teamTrustFresh(store, this.now())) return honouredTeam(store, this.now(), teamId); } catch { return null; }
@@ -907,10 +914,10 @@ export class MandateGrants {
   teamTrustPort(): TeamTrustPort {
     return {
       pinned: (teamId) => { try { return this.d.teamTrust.pin(teamId) !== null; } catch { return true; } },
-      head: async (teamId, session) => {
+      head: async (teamId, session, opts) => {
         const store = this.d.teamTrust;
         // The team the screen names (review of 4c, F3): never "the current team", which may be another one.
-        const v = await this.honouredTeamFor(teamId, session);
+        const v = await this.honouredTeamFor(teamId, session, opts?.fresh === true);
         let cur: string | null;
         try { cur = store.currentTeam(); } catch { throw new TeamTrustUnavailable('stale'); }
         if (v && cur === teamId) {

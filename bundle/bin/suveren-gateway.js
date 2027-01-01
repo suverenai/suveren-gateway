@@ -14,10 +14,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createConnection } from 'node:net';
 import { secureDataDir, DataDirRefused } from '../lib/data-dir-secure.mjs';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, unlinkSync, statSync, renameSync } from 'node:fs';
-import { homedir, platform, userInfo } from 'node:os';
+import { homedir, platform, tmpdir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { buildLaunchAgentPlist, buildMacLauncher, buildSystemdUnit, buildWindowsTaskXml, serviceOwnsInstall } from '../lib/autostart-templates.mjs';
+import { buildLaunchAgentPlist, buildMacLauncher, buildSystemdUnit, buildWindowsTaskXml, serviceOwnsInstall, parseWhoamiSid, windowsTaskName, WINDOWS_LEGACY_TASK_NAME } from '../lib/autostart-templates.mjs';
 import { keepUsedAuthorityServer, keptAuthorityServerLine } from '../lib/as-url-migration.mjs';
 import { asInUseLine } from '../lib/as-in-use-words.mjs';
 import { describeAsUrl, testServerStartNote, readConfig, writeConfig, validateAsUrl, validateCaFile, validateAppOrigin, validateProxyUrl, validatePinTls, resolveProxyUrl, resolveAsUrl, resolveAsUrlWithSource, resolvePinTls, resolvePinTlsExpectedFingerprint, resolveSimulation, resolveDeviceKeys } from '../lib/config.mjs';
@@ -30,6 +30,7 @@ import { unsupportedNodeReason } from '../lib/node-version.mjs';
 import { readPolicy, isPolicyLocked, judgePolicyFileByAccessList, PolicyUnreadableError, policyUnreadableLine } from '../lib/policy.mjs';
 import { claimFragment, openerFragment, touchOpenerFragment } from '../lib/claim-fragment.mjs';
 import { handoffUrl } from '../lib/handoff.mjs';
+import { browserLaunch } from '../lib/open-browser.mjs';
 import { OPENER_TTL_MS } from '../lib/first-start-opener.mjs';
 import { openLogForAppend } from '../lib/log-file.mjs';
 import { isPidAlive, judgePid, parsePid, parseStartRecord, processStartTime, startRecordText } from '../lib/process-identity.mjs';
@@ -573,6 +574,17 @@ async function stop() {
   }
 }
 
+/**
+ * The page is open, but the AI connection may not be: another program holds its port (/health `mcpPortHeld`, re-check
+ * R1 F3). `status` must not read as all fine then. Nothing for a gateway that does not report it.
+ */
+function printAiConnection(body) {
+  const held = body?.mcpPortHeld;
+  if (!held || held.state !== 'other_program' || !Number.isInteger(held.port)) return;
+  // DRAFT (re-check R1 F3, low "status says running"): wording not yet the owner's.
+  console.log(`  AI connection: not running — another program uses port ${held.port}`);
+}
+
 async function status() {
   const pid = readPid();
   if (!pid) {
@@ -591,6 +603,7 @@ async function status() {
         console.log(`  Vault:        ${body.vaultUnlocked ? 'unlocked' : 'locked'}`);
         console.log(`  Simulation:   ${body.simulation ? 'on — real systems are blocked' : 'off'}`);
         console.log(`  Version:      ${body.version ?? 'unknown'} (running)`);
+        printAiConnection(body);
         console.log(`  Service:      suveren-gateway service status`);
         return;
       }
@@ -620,6 +633,7 @@ async function status() {
     console.log(`  Simulation:   ${body.simulation ? 'on — real systems are blocked' : 'off'}`);
     console.log(`  Version:      ${body.version ?? 'unknown'} (running)`);
     if (CLI_VERSION) console.log(`                ${CLI_VERSION} (installed CLI)`);
+    printAiConnection(body);
     if (CLI_VERSION && body.version && body.version !== CLI_VERSION && body.version !== 'dev') {
       console.log('');
       console.log(`  ⚠  Running version differs from the installed CLI.`);
@@ -1244,8 +1258,10 @@ function serviceRunning() {
     // every non-English machine as stopped, and restart silently falls back to
     // the manual path. Get-ScheduledTask's State is a .NET enum; its name is
     // English on every locale.
+    let taskName;
+    try { taskName = windowsActiveTaskName(); } catch { return false; }
     const p = runQuiet('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-      `(Get-ScheduledTask -TaskName '${WIN_TASK_NAME}' -ErrorAction Stop).State`]);
+      `(Get-ScheduledTask -TaskName '${taskName}' -ErrorAction Stop).State`]);
     if (p.status === 0 && /^Running/m.test((p.stdout || '').trim())) return true;
     // Installed again while the instance of the earlier task still runs: the
     // new task is "Ready", the gateway it will replace is serving.
@@ -1262,7 +1278,7 @@ function serviceRunning() {
  * outlives its task.
  */
 function serviceInstalled() {
-  if (platform() === 'win32') return runQuiet('schtasks', ['/Query', '/TN', WIN_TASK_NAME]).status === 0;
+  if (platform() === 'win32') { try { return windowsTaskExists(windowsActiveTaskName()); } catch { return false; } }
   return serviceDefinitionText() != null;
 }
 
@@ -1371,7 +1387,7 @@ function serviceRestart() {
       `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | ` +
       `Where-Object { $_.CommandLine -like '*${like}*' } | ` +
       `ForEach-Object { taskkill.exe /PID $_.ProcessId /T /F } | Out-Null`]);
-    runQuiet('schtasks', ['/Run', '/TN', WIN_TASK_NAME]);
+    runQuiet('schtasks', ['/Run', '/TN', windowsActiveTaskName()]); // serviceInstalled() already proved the name resolves
   } else {
     runQuiet('systemctl', ['--user', 'restart', SYSTEMD_UNIT]);
   }
@@ -1532,7 +1548,59 @@ async function serviceStatusMac() {
 
 // ─── Windows: Task Scheduler (ONLOGON) ──────────────────────────────────
 
-const WIN_TASK_NAME = 'Suveren';
+let windowsSidCache = null;
+
+/**
+ * This account's SID (`whoami /user`, whose CSV output is the same on every
+ * locale). Throws when it cannot be read: the task name is derived from it, and
+ * falling back to a shared name is exactly the bug this replaces.
+ */
+function windowsSid() {
+  if (windowsSidCache) return windowsSidCache;
+  const r = runQuiet(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'whoami.exe'), ['/user', '/fo', 'csv', '/nh']);
+  const sid = r.status === 0 ? parseWhoamiSid(r.stdout) : null;
+  if (!sid) throw new Error(`could not read this Windows account's id (whoami exited ${r.status}): ${(r.stderr || r.stdout || '').trim()}`);
+  windowsSidCache = sid;
+  return sid;
+}
+
+/** The task of THIS account: Suveren-<SID>. */
+function windowsOwnTaskName() {
+  return windowsTaskName(windowsSid());
+}
+
+function windowsTaskExists(name) {
+  return runQuiet('schtasks', ['/Query', '/TN', name]).status === 0;
+}
+
+/**
+ * Is the old, machine-wide task "Suveren" THIS account's? Earlier versions
+ * registered every account's task under that one name; whoever came first owned
+ * it. Ours only if it exists and its principal resolves to our SID. Another
+ * account's task, or one we cannot read, is never ours and is never touched.
+ */
+function windowsLegacyTaskIsOurs() {
+  if (!windowsTaskExists(WINDOWS_LEGACY_TASK_NAME)) return false;
+  const p = runQuiet('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+    `$u = (Get-ScheduledTask -TaskName '${WINDOWS_LEGACY_TASK_NAME}' -ErrorAction Stop).Principal.UserId; ` +
+    `if (-not $u) { exit 3 }; ` +
+    `try { ([Security.Principal.NTAccount]$u).Translate([Security.Principal.SecurityIdentifier]).Value } catch { $u }`]);
+  if (p.status !== 0) return false;
+  const owner = (p.stdout || '').trim().toUpperCase();
+  // A SID, or the name we registered it under (windowsUserId); Entra ID and some domain names do not translate.
+  return owner === windowsSid().toUpperCase() || owner === windowsUserId().toUpperCase();
+}
+
+/**
+ * The task name every status / restart / uninstall works on: this account's own;
+ * or, before the first `service install` after an update, the old shared one
+ * when it is ours.
+ */
+function windowsActiveTaskName() {
+  const own = windowsOwnTaskName();
+  if (windowsTaskExists(own)) return own;
+  return windowsLegacyTaskIsOurs() ? WINDOWS_LEGACY_TASK_NAME : own;
+}
 
 /**
  * Who the login task runs as, as `DOMAIN\user` when a domain is known.
@@ -1550,8 +1618,17 @@ function windowsUserId() {
   return domain ? `${domain}\\${name}` : name;
 }
 
+/** A failed setup: say it, and leave the reason where a silent installer's log can be found (best effort). */
+function windowsSetupFailed(lines) {
+  for (const l of lines) console.error(l);
+  try { writeFileSync(join(tmpdir(), 'suveren-gateway-setup.log'), lines.join('\n') + '\n'); } catch { /* best effort */ }
+  process.exit(1);
+}
+
 async function serviceInstallWindows() {
-  ensureDataDir();
+  try { ensureDataDir(); } catch (e) {
+    windowsSetupFailed([`Setup stopped: Suveren cannot create its data folder ${DATA_DIR}. Pick a folder you can write to.`, String(e && e.message || e)]);
+  }
   safeUnlink(AUTOSTART_REMOVED_FILE);
 
   // Deliberately does NOT stop the running gateway — see the macOS note.
@@ -1584,13 +1661,28 @@ async function serviceInstallWindows() {
   writeFileSync(xmlPath, '\ufeff' + xml, { encoding: 'utf16le' });
 
   // /F overwrites an existing task, so install is idempotent.
-  const r = runQuiet('schtasks', ['/Create', '/TN', WIN_TASK_NAME, '/XML', xmlPath, '/F']);
+  let taskName;
+  try { taskName = windowsOwnTaskName(); } catch (e) {
+    safeUnlink(xmlPath);
+    windowsSetupFailed(['Setup stopped: your Windows account could not be identified.', String(e && e.message || e)]);
+  }
+  const r = runQuiet('schtasks', ['/Create', '/TN', taskName, '/XML', xmlPath, '/F']);
   safeUnlink(xmlPath);
 
   if (r.status !== 0) {
-    console.error('Could not register the scheduled task.');
-    console.error(r.stderr || r.stdout || '');
-    process.exit(1);
+    windowsSetupFailed(['Could not register the scheduled task.', (r.stderr || r.stdout || '').trim()]);
+  }
+
+  // Migration: an update from a version that registered the one shared task
+  // "Suveren". Our own task now exists, so remove the old one — but only if it
+  // is ours; another account's is never touched. Never two tasks for one person.
+  if (windowsLegacyTaskIsOurs()) {
+    const d = runQuiet('schtasks', ['/Delete', '/TN', WINDOWS_LEGACY_TASK_NAME, '/F']);
+    if (d.status !== 0) {
+      // A warning, not a failure: the new task works; a failed install would only roll the update back.
+      console.error(`Your login task works. An old task named "${WINDOWS_LEGACY_TASK_NAME}" is still there. Remove it in Task Scheduler.`);
+      console.error((d.stderr || d.stdout || '').trim());
+    }
   }
 
   console.log('✓ Suveren gateway installed as a login task.');
@@ -1599,33 +1691,50 @@ async function serviceInstallWindows() {
   if (await isAlreadyRunning()) console.log('  Your current gateway keeps running — nothing was interrupted.');
   printAfterRestart();
   console.log('');
-  console.log(`  Task:       ${WIN_TASK_NAME} (Task Scheduler, current user)`);
+  console.log(`  Task:       ${taskName} (Task Scheduler, current user)`);
   console.log('  Status:     suveren-gateway service status');
   console.log('  Remove:     suveren-gateway service uninstall');
 }
 
 async function serviceUninstallWindows() {
   recordUninstalledInstance(windowsAutostartPids());
-  const r = runQuiet('schtasks', ['/Delete', '/TN', WIN_TASK_NAME, '/F']);
-  if (r.status !== 0 && !/cannot find/i.test(r.stderr + r.stdout)) {
-    console.error('Could not remove the scheduled task.');
-    console.error(r.stderr || r.stdout || '');
+  // This account's own task, and the old shared one only if it is ours.
+  const names = [];
+  try {
+    const own = windowsOwnTaskName();
+    if (windowsTaskExists(own)) names.push(own);
+    if (windowsLegacyTaskIsOurs()) names.push(WINDOWS_LEGACY_TASK_NAME);
+  } catch (e) {
+    console.error('Could not remove the scheduled task: ' + e.message);
     process.exit(1);
+  }
+  for (const name of names) {
+    const r = runQuiet('schtasks', ['/Delete', '/TN', name, '/F']);
+    if (r.status !== 0) {
+      console.error('Could not remove the scheduled task.');
+      console.error(r.stderr || r.stdout || '');
+      process.exit(1);
+    }
   }
   console.log('✓ Login task removed. The gateway will no longer start on login.');
   console.log('  (A currently-running instance keeps running until you `suveren-gateway stop`.)');
 }
 
 async function serviceStatusWindows() {
-  const r = runQuiet('schtasks', ['/Query', '/TN', WIN_TASK_NAME, '/FO', 'LIST']);
-  const installed = r.status === 0;
+  let name;
+  try { name = windowsActiveTaskName(); } catch (e) {
+    console.log('Login service: not installed');
+    console.log(`  (${e.message})`);
+    return;
+  }
+  const installed = windowsTaskExists(name);
   console.log(`Login service: ${installed ? 'installed' : 'not installed'}`);
   if (installed) {
-    console.log(`  Task:   ${WIN_TASK_NAME}`);
+    console.log(`  Task:   ${name}`);
     // Locale-independent state (see serviceRunning): the schtasks LIST value
     // is localized; the PowerShell enum name is not.
     const st = runQuiet('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-      `(Get-ScheduledTask -TaskName '${WIN_TASK_NAME}' -ErrorAction Stop).State`]);
+      `(Get-ScheduledTask -TaskName '${name}' -ErrorAction Stop).State`]);
     const state = (st.stdout || '').trim();
     if (st.status === 0 && state) console.log(`  State:  ${state}`);
   }
@@ -1980,32 +2089,14 @@ async function openUi() {
   // Linux has no touch unlock: only the first-start opener, as before.
   const fragment = openerFragment(DATA_DIR) || (os === 'linux' ? '' : touchOpenerFragment(DATA_DIR));
   // Never the opener itself on a command line: every user of the computer can read the arguments of another user's
-  // processes (`ps` on macOS, /proc on Linux) and would use the opener first.
-  // macOS: the default browser gets the address through AppleScript on stdin (`open location`), nothing on argv.
-  // Windows: a hand-off page in the owner-only data folder carries it; only the page's path is passed on (lib/handoff.mjs).
-  // Linux: as before (snap and Flatpak browsers cannot read a hidden folder; the first-start opener is short-lived).
-  let child;
-  if (os === 'darwin' && fragment) {
-    child = spawn('osascript', ['-'], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
-    child.stdin.on('error', () => {});
-    child.stdin.end(`open location ${JSON.stringify(base + '/' + fragment)}\n`);
-    child.on('error', () => { console.log(`Open ${base} in your browser.`); });
-    child.unref();
-    console.log(`Opening ${base}`);
-    return;
-  }
-  const url = !fragment ? base : os === 'win32' ? (handoffUrl(DATA_DIR, base + '/' + fragment, OPENER_TTL_MS) || base) : base + fragment;
-  if (os === 'win32') {
-    // `start ""` — the empty title is required before a quoted target.
-    // Verbatim, or Node escapes those quotes into something cmd misreads.
-    child = spawn('cmd.exe', ['/d', '/s', '/c', `start "" "${url}"`], {
-      detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true,
-    });
-  } else {
-    child = spawn(os === 'darwin' ? 'open' : 'xdg-open', [url], { detached: true, stdio: 'ignore' });
-  }
-  // Could not launch a browser: the address for the person, with the code only at a terminal.
-  child.on('error', () => { console.log(`Open ${base}${process.stdout.isTTY ? claimFragment(DATA_DIR) : ''} in your browser.`); });
+  // processes (`ps` on macOS, /proc on Linux) and would use the opener first. lib/open-browser.mjs builds the command:
+  // macOS through AppleScript on stdin, Windows through a hand-off page in the owner-only data folder (lib/handoff.mjs).
+  const l = browserLaunch({ os, base, fragment, handoff: (target) => handoffUrl(DATA_DIR, target, OPENER_TTL_MS) });
+  const child = spawn(l.cmd, l.args, l.options);
+  if (l.stdin !== undefined) { child.stdin.on('error', () => {}); child.stdin.end(l.stdin); }
+  // Could not launch a browser: the address for the person, with the code only at a terminal (macOS by AppleScript: the
+  // plain address, as before).
+  child.on('error', () => { console.log(`Open ${base}${l.stdin === undefined && process.stdout.isTTY ? claimFragment(DATA_DIR) : ''} in your browser.`); });
   child.unref();
   console.log(`Opening ${base}`);
 }

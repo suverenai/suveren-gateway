@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { deviceClient } from '../../lib/device-client';
-import { DRAFT, PW, T, textForCode } from '../../lib/device-texts';
+import { DRAFT, PW, T, textForCode, touchStartRefusal } from '../../lib/device-texts';
 import { canAddCheckKey, checkModesOf, passwordChoiceOf } from '../../lib/check-modes';
 import { PT } from '../../lib/pairing-texts';
 import { useAuth } from '../../contexts/AuthContext';
@@ -96,24 +96,31 @@ function TouchUnlockSection() {
     setError(undefined);
     const r = await deviceClient.enablePlatform(password);
     setBusy(false);
-    if (!r.ok) { setError(textForCode(r.code, { screen: 'unlock', retryAfterSeconds: r.retryAfterSeconds })); return; }
+    // A touch that never started (the helper could not be used) is said as such, never the generic line (owner, 2026-12-30).
+    if (!r.ok) { setError(touchStartRefusal(r) ? T.touchOnNotStarted : textForCode(r.code, { screen: 'unlock', retryAfterSeconds: r.retryAfterSeconds })); return; }
     setPassword('');
     setDone(true);
   };
+  return <TouchUnlockForm password={password} onPassword={setPassword} busy={busy} error={error} onTurnOn={() => void turnOn()} />;
+}
+
+/** The form of "Turn on Touch ID" (presentational): the password, then the button; a refusal right above the button. */
+export function TouchUnlockForm({ password, onPassword, busy, error, onTurnOn }: { password: string; onPassword: (v: string) => void; busy: boolean; error?: string; onTurnOn: () => void }) {
   return (
     <div className="ob-part">
       <h3 className="ob-title">{DRAFT.touchCardTitle}</h3>
       <p className="ob-one">{DRAFT.touchCardBody}</p>
-      {error && <Notice kind="error">{error}</Notice>}
       {busy && <Notice kind="info">{DRAFT.touchSetupWaiting}</Notice>}
       <div className="form-group" style={{ margin: '0.75rem 0' }}>
         <label className="form-label" htmlFor="touch-unlock-password">{T.passwordLabel}</label>
         <input id="touch-unlock-password" className="form-input" type="password" autoComplete="current-password"
-          value={password} onChange={e => setPassword(e.target.value)} disabled={busy}
-          onKeyDown={e => e.key === 'Enter' && void turnOn()} />
+          value={password} onChange={e => onPassword(e.target.value)} disabled={busy}
+          onKeyDown={e => e.key === 'Enter' && onTurnOn()} />
       </div>
+      {/* Right above the button it answers (owner, 2026-12-30), read out at once (Notice error = role="alert"). */}
+      {error && <div data-testid="touch-on-error"><Notice kind="error">{error}</Notice></div>}
       <div className="ob-btns" style={{ marginTop: 0 }}>
-        <button type="button" className="ob-btn is-solid" onClick={() => void turnOn()} disabled={busy || !password}>{DRAFT.touchCardButton}</button>
+        <button type="button" className="ob-btn is-solid" data-testid="touch-on-button" onClick={onTurnOn} disabled={busy || !password}>{DRAFT.touchCardButton}</button>
       </div>
     </div>
   );

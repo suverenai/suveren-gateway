@@ -12,6 +12,7 @@
 import { liveTexts } from '@suveren/approval-card/lib/as-host';
 import { onWindows } from '@suveren/approval-card/lib/platform-words';
 import { APPROVE_GATE_TEXTS } from '@suveren/approval-card/lib/approve-gate';
+import { touchNotStarted } from '@suveren/approval-card/lib/touch-start';
 
 const T_BASE = liveTexts({
   // Screen 1: password
@@ -47,6 +48,11 @@ const T_BASE = liveTexts({
   connectWhy: 'This gateway is not yet connected to your account. This step connects it. You do it once on every computer.', // 106
   connectHow: 'The button opens suveren.ai in your browser. Sign in there with your email, then follow the steps on that page. Then press Connect there and come back to this page.', // 53 (approved 2026-11-30, B5; sign-in sentence approved 2026-12-16)
   connectButton: 'Connect', // 54
+  // Under the start page's Setup code field, and after a wrong code: where a person without a terminal gets a page that has it
+  // (startCodeHint picks by the gateway's computer). Approved 2026-12-30: the Start-menu sentence on Windows only; macOS and
+  // Linux have no Suveren app to open until the 1.1 .pkg.
+  startCodeHintWindows: "Open Suveren again from your Start menu or your apps. If you can't find it, ask whoever set up Suveren on this computer.",
+  startCodeHintOther: 'Ask whoever set up Suveren on this computer.',
   // Shown only while the gateway uses the hosted Authority Server (isHostedAs); never sent to the AI. Approved 2026-12-10 (B1, B2).
   testServerNote: 'This gateway uses Suveren\'s test server. It is for trying Suveren out, not for real work. For real work, your company runs its own server.', // B1
   testServerCardNote: 'This is Suveren\'s test server. It is for testing only. Your IT can set your company\'s own server instead.', // B2
@@ -155,6 +161,10 @@ const T_BASE = liveTexts({
   touchLocked: 'Touch ID is locked. Use your Mac password, or the unlock password here.', // 23
   touchCannot: 'Touch ID cannot open the gateway right now. Type your password.', // 24 (B)
   touchNoAsk: 'Touch ID could not ask for your touch. Bring this window to the front and try again.', // 25
+  /** No prompt was shown: the helper could not be used (approval-card lib/touch-start.ts). Approved 2026-12-30 (owner: "as you recommend"). */
+  touchNotStarted: 'Touch ID did not start. Type your unlock password instead.',
+  /** The same on "Turn on Touch ID" (Settings): the password there is for turning it on, so it cannot be typed "instead". */
+  touchOnNotStarted: 'Touch ID did not start. Nothing changed. Try again.',
 
   // The Touch ID window's own sentences (sent by the helper; kept here so the screens and the helper agree)
   touchWindowReplace: (name: string): string => `replace the login of "${name}"`, // 78
@@ -171,6 +181,8 @@ const T_WINDOWS = liveTexts({
   touchLocked: 'Windows Hello is locked after too many tries. Type your unlock password here.', // approved 2026-12-01
   touchCannot: 'Windows Hello cannot open the gateway right now. Type your password.', // approved 2026-12-01
   touchNoAsk: 'Windows Hello could not ask you. Bring this window to the front and try again.', // approved 2026-12-01
+  touchNotStarted: 'Windows Hello did not start. Type your unlock password instead.', // approved 2026-12-30
+  touchOnNotStarted: 'Windows Hello did not start. Nothing changed. Try again.',
 });
 export const T = onWindows(T_BASE, T_WINDOWS as unknown as Partial<typeof T_BASE>);
 
@@ -363,6 +375,8 @@ export const PW = liveTexts({
   fieldLabel: 'Unlock password', // approved 2026-11-30
   giveHint: 'Type your unlock password to give this mandate.', // approved 2026-11-30
   giveButton: 'Give this mandate', // approved 2026-11-30
+  /** Once the signed duration is known (owner decision 2026-12-30, the give button's pattern). */
+  giveButtonFor: (duration: string): string => `Give for ${duration}`, // approved 2026-12-30
   giveBusy: 'Giving this mandate...', // approved 2026-11-30
   changeHint: 'Type your unlock password to sign this change.', // approved 2026-11-30
   addPhoneHint: 'Type your unlock password to add this phone.', // approved 2026-11-30
@@ -392,8 +406,16 @@ export const PW = liveTexts({
   helloButton: 'Confirm with Windows Hello', // approved 2026-12-01
 });
 
-/** A first-start code that is not the gateway's (POST /auth/start/open answers claim_wrong). */
-const CLAIM_WRONG = 'The code does not match. Run `suveren-gateway open` to get a page that already has it.';
+/**
+ * The sentence under the start page's Setup code field, for the GATEWAY's computer (`platform` from GET /auth/start/status,
+ * the control plane's process.platform), never the browser's. Not known: the sentence that is true everywhere.
+ */
+export function startCodeHint(gatewayPlatform?: string): string {
+  return gatewayPlatform === 'win32' ? T.startCodeHintWindows : T.startCodeHintOther;
+}
+
+/** A first-start code that is not the gateway's (POST /auth/start/open answers claim_wrong). Approved 2026-12-30. */
+const claimWrongText = (gatewayPlatform?: string): string => `The code does not match. ${startCodeHint(gatewayPlatform)}`;
 
 /** The three codes a check by password can be refused with. */
 export const PASSWORD_CHECK_CODES: readonly string[] = ['check_password_required', 'wrong_password', 'too_many_attempts'];
@@ -403,7 +425,6 @@ export const PASSWORD_CHECK_CODES: readonly string[] = ['check_password_required
  * Match on the body's `code`, never the HTTP status. Any other code falls to {@link textForCode}.
  */
 export function passwordCheckText(code: string | undefined, retryAfterSeconds?: number, fallback?: (code: string | undefined) => string): string {
-  if (code === 'claim_wrong') return CLAIM_WRONG;
   if (code === 'check_password_required') return PW.required;
   if (code === 'wrong_password') return PW.wrong;
   if (code === 'too_many_attempts') return PW.tooMany(minutesText(retryAfterSeconds));
@@ -421,6 +442,8 @@ export interface TextContext {
   asCode?: string;
   /** The request carried the unlock password as a check (a computer without Touch ID): the three password codes read as the PW texts. */
   check?: 'password';
+  /** The gateway's computer (`platform` of GET /auth/start/status): the wrong-code text names the Start menu only on Windows. */
+  gatewayPlatform?: string;
 }
 
 /** "10 minutes" for the wait the control plane named; at least one minute. */
@@ -457,7 +480,7 @@ export function textForCode(code: string | undefined, ctx: TextContext = {}): st
     case 'not_local': return T.notLocal;
     // Password
     case 'wrong_password': return T.wrongPassword;
-    case 'claim_wrong': return CLAIM_WRONG; // the Connect screen's typed code
+    case 'claim_wrong': return claimWrongText(ctx.gatewayPlatform); // the Connect screen's typed code
     case 'too_many_attempts':
     case 'rate_limited': return `Too many tries. Try again in ${minutesText(ctx.retryAfterSeconds)}.`; // 87
     case 'password_invalid': return T.passwordTooShort;
@@ -530,7 +553,8 @@ export function textForCode(code: string | undefined, ctx: TextContext = {}): st
     // Recovery, decisions, Touch ID settings
     default:
       if (code && Object.prototype.hasOwnProperty.call(DRAFT_CODES, code)) return DRAFT_CODES[code];
-      // No text: no button, no message (item "no_biometry, helper_unavailable", "already_unlocked"; and "touch_not_here")
+      // No text of its own: "no_biometry", "already_unlocked" and "touch_not_here" are silent (isSilentCode); a touch that did not start
+      // (helper_unavailable) has its words where its button is (touchStartRefusal, owner 2026-12-30), the generic line elsewhere.
       return T.generic;
   }
 }
@@ -562,7 +586,20 @@ export function touchScreenReason(code: string, retryAfterSeconds?: number): str
  */
 export function isSilentCode(code: string | undefined): boolean {
   // touch_not_here: this browser has not signed in here with the password yet (finding 1b); no prompt was shown.
-  return code === 'no_biometry' || code === 'helper_unavailable' || code === 'already_unlocked' || code === 'touch_not_here';
+  // Not `helper_unavailable` (owner, 2026-12-30: never fail silently): the person pressed the button, so they are told the touch
+  // did not start ({@link touchStartRefusal}).
+  return code === 'no_biometry' || code === 'already_unlocked' || code === 'touch_not_here';
+}
+
+/**
+ * A refusal of a Touch ID / Windows Hello route that means the touch never started (the helper could not be used, so no prompt
+ * was shown): `helper_unavailable` (any reason), or `helper_failed` whose `helperCode` is a start failure. Reads the refusal as
+ * device-client.ts gives it (`code`, `extra`).
+ */
+export function touchStartRefusal(r: { code: string; extra?: Record<string, unknown> }): boolean {
+  if (r.code === 'helper_unavailable') return true;
+  const h = r.extra?.helperCode;
+  return r.code === 'helper_failed' && typeof h === 'string' && touchNotStarted(h);
 }
 
 /** Hours until a request for a new identity takes effect, from epoch seconds; never below 0. */

@@ -42,6 +42,12 @@ export async function bootColleague(): Promise<void> {
   const platform: PushPlatform = { supported: () => false, permission: () => 'default', requestPermission: async () => 'default', getSubscription: async () => null, subscribe: async () => { throw new Error('no'); } };
   const push = new PushControl({ platform, api: rt.api, kv: rt.kv, now: rt.now });
   const appRt = { ...rt, push, asUrl: rt.asUrl, rpId: rt.rpId } as never;
-  (window as unknown as { __colleague: unknown }).__colleague = { decisions: () => as.decisions.map((d) => ({ route: d.route, kind: d.decision.decision })), ownerName: w.names.owner };
+  (window as unknown as { __colleague: unknown }).__colleague = {
+    decisions: () => as.decisions.map((d) => ({ route: d.route, kind: d.decision.decision })),
+    ownerName: w.names.owner,
+    // What the real Authority Server does when the owner's gateway asks for the ticket of an approved proposal: `committed` → `executed`
+    // in the transaction that issues the ticket (suveren-authority-server api/as/ticket, executeProposalAtomic).
+    issueTicket: () => { for (const d of as.decisions) { const p = as.byId.get(d.id) as { status?: string } | undefined; if (p?.status === 'committed') p.status = 'executed'; } },
+  };
   createRoot(document.getElementById('root')!).render(<StrictMode><div style={{ maxWidth: 480, margin: '0 auto' }}><Host rt={appRt} /></div></StrictMode>);
 }

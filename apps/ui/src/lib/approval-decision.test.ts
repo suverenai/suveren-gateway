@@ -96,11 +96,12 @@ describe.each([
 
 describe('Approve as an above-cap approver', () => {
   it("names no ticket: the answer is the approver's own approval record; the one ticket comes when the owner's gateway runs it", async () => {
+    // With its own "not known" line (text round addendum 2, D3, approved 2026-12-30; the fallback follows D1's pattern).
     // 0.59 kit walk: Ben's stamp said "Ticket 2f1e5a40" (his approval record) while Anna's Tickets page showed the real ticket.
-    expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub', names: names(D.alice) })).toEqual({ line: "Alice's gateway runs it now" });
+    expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub', names: names(D.alice) })).toEqual({ line: "Alice's gateway runs it now", unknownLine: "No answer yet. Alice's gateway will run it once it gets the ticket; nothing more is needed from you.", ticketLine: "Alice's gateway got the ticket." });
     // no name known for the owner (a bare DID, or no member list)
-    expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub', names: names('did:key:stranger') })).toEqual({ line: "The owner's gateway runs it now" });
-    expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub' })).toEqual({ line: "The owner's gateway runs it now" });
+    expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub', names: names('did:key:stranger') })).toEqual({ line: "The owner's gateway runs it now", unknownLine: "No answer yet. The owner's gateway will run it once it gets the ticket; nothing more is needed from you.", ticketLine: "The owner's gateway got the ticket." });
+    expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub' })).toEqual({ line: "The owner's gateway runs it now", unknownLine: "No answer yet. The owner's gateway will run it once it gets the ticket; nothing more is needed from you.", ticketLine: "The owner's gateway got the ticket." });
   });
   it('says nothing about running while the server still has it pending (another approval needed, whatever the counts say)', async () => {
     approveAnswer = { receipt: { id: 'r', type: 'action-approval' }, status: 'pending', approvedBy: {}, requiredApprovals: 1, approvedCount: 1 };
@@ -110,6 +111,6 @@ describe('Approve as an above-cap approver', () => {
   });
   it("the server's committed wins over counts that say more are needed (v0.8: signed count 1, team setting raised to 2 since)", async () => {
     approveAnswer = { receipt: { id: 'r', type: 'action-approval' }, status: 'committed', approvedBy: {}, requiredApprovals: 2, approvedCount: 1 };
-    expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub', names: names(D.alice) })).toEqual({ line: "Alice's gateway runs it now" });
+    expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub', names: names(D.alice) })).toEqual({ line: "Alice's gateway runs it now", unknownLine: "No answer yet. Alice's gateway will run it once it gets the ticket; nothing more is needed from you.", ticketLine: "Alice's gateway got the ticket." });
   });
 });

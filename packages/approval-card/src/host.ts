@@ -163,6 +163,8 @@ export interface MandateGive {
   footer: ReactNode;
   /** How this computer gives it: with Touch ID (or Windows Hello) here, or on the phone (no check key). Null until the gateway has checked the plan. */
   via?: 'touch' | 'phone' | null;
+  /** The duration the give would sign (the checked plan's ttl_seconds), or null until it is checked: the give button names it. */
+  seconds?: number | null;
   /** The footer waits for the person to choose or type (the unlock password, or Windows Hello again after a cancel): the mandate stays
    *  readable above it instead of being hidden as during a running touch. */
   keepsCard?: boolean;

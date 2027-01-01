@@ -49,7 +49,13 @@ $ErrorActionPreference = 'SilentlyContinue'
 # the task doesn't exist or isn't running — both expected outcomes, not
 # errors: a fresh install has no task yet, and a plain "stop before
 # uninstall" may run while the task isn't mid-execution at all.
-& schtasks.exe /End /TN Suveren 2>$null | Out-Null
+# The task is per person: Suveren-<SID> (the old shared name "Suveren" only when it runs from THIS install folder).
+$sid = (& whoami /user /fo csv /nh) -replace '^.*\x22(S-1-\d+(-\d+)+)\x22.*$', '$1'
+& schtasks.exe /End /TN "Suveren-$sid" 2>$null | Out-Null
+$legacyArgs = (Get-ScheduledTask -TaskName 'Suveren' -ErrorAction SilentlyContinue).Actions.Arguments
+if ($legacyArgs -and $legacyArgs.ToLower().Contains($InstallFolder.TrimEnd('\').ToLower() + '\')) {
+  & schtasks.exe /End /TN Suveren 2>$null | Out-Null
+}
 
 # Kill every node.exe whose OWN executable is the one this install shipped —
 # not by command line (fragile: differs between `run` and `start --detach`,

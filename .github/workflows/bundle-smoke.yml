@@ -24,7 +24,21 @@ on:
       - 'content/**'
       - 'Dockerfile'
       - '.github/workflows/bundle-smoke.yml'
+  # The merge queue: this workflow also runs on the queued merge commit (main + the pull requests ahead of it). Only the
+  # ruleset's required checks hold the merge back. No path filter here: a queued commit runs the whole workflow.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
+
+# Only superseded commits of the SAME pull request cancel each other (the group is the PR's ref). Every other event
+# (push to main or a release branch, a merge-queue group, a tag, a dispatch, the schedule) gets a group of its own
+# (run_id), so a later run never cancels it and never leaves it pending.
+concurrency:
+  group: bundle-smoke-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   # Deliberately a SEPARATE job from `smoke`. The smoke job sets a fixed
@@ -360,6 +374,23 @@ jobs:
           else
             node scripts/loopback-squat-smoke.mjs
           fi
+
+      # Re-check R1 F3: another program on the MCP port at start. server.js keeps the page open, says why, and starts
+      # the MCP server by itself once the port is free (before: a silent restart loop of both halves).
+      - name: Another program on the MCP port is named, not a restart loop
+        shell: bash
+        env:
+          SUVEREN_CP_PORT: 3574
+          SUVEREN_MCP_PORT: 3575
+          SMOKE_HEALTH_OUT: ${{ runner.temp }}/mcp-port-held-health.json
+        run: node scripts/mcp-port-held-smoke.mjs
+
+      # Review M3: the banner, rendered from the real /health answer the step above wrote (text round addendum 2, R1a B).
+      - name: The page's banner from that real answer
+        shell: bash
+        env:
+          MCP_PORT_HELD_HEALTH_FILE: ${{ runner.temp }}/mcp-port-held-health.json
+        run: pnpm --filter @suveren/ui exec vitest run src/components/McpPortHeldBanner.test.tsx
 
       # Re-check R1 F2: the login-service path (`node server.js`), then kill -9 of the supervisor alone. Both halves
       # must stop within 20 s; before the fix they kept serving with no parent.

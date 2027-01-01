@@ -53,3 +53,7 @@ export declare function serviceOwnsInstall(opts: {
   envDataDir: string | undefined;
   same: (a: string, b: string) => boolean;
 }): boolean;
+
+export declare const WINDOWS_LEGACY_TASK_NAME: 'Suveren';
+export declare function parseWhoamiSid(text: string): string | null;
+export declare function windowsTaskName(sid: string): string;

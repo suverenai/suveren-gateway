@@ -12,6 +12,8 @@ import { StepIndicator } from '../components/StepIndicator';
 import { DomainBadge } from '../components/DomainBadge';
 import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
 import { offeredCommitModes, settleCommitMode, toProtocolMode } from '../lib/commit-mode';
+import { overCapText } from '../lib/over-cap-text';
+import { effectiveCapKind } from '../lib/team-caps';
 import { scopesOverlap } from '../lib/scope-overlap';
 import { formatScopeFieldValue } from '../lib/scope-labels';
 import { useSourceManifests } from '@suveren/approval-card/lib/source-manifests';
@@ -39,6 +41,11 @@ import { useGive, closeReplacedProposal } from '../lib/use-give';
 import { DurationField, DURATION_TEXT } from '../components/DurationField';
 import { ttlMaxOf, prefillDuration, customFieldFor, exceedsMax, durationLabel } from '../lib/duration-choice';
 import { useSpUrl, teamSettingsHref, ENABLE_IN_TEAM_SETTINGS } from '../lib/use-sp-url';
+
+/** Under Commitment, and above the give button, when the profile allows no mode at all. */
+const NO_MODE_TEXT = 'This profile allows no commitment mode, so no mandate can be signed under it. Its publisher must fix the profile.';
+/** Above the give button when the title field is empty. DRAFT: wording not yet approved by the owner. */
+export const GIVE_TITLE_NEEDED = 'Give this mandate a title.';
 
 /** An existing active grant under the same profile, with its local scope. */
 interface ExistingGrant {
@@ -364,6 +371,8 @@ export function AgentReviewPage() {
   const fromProposal = sessionStorage.getItem('agentReplacesProposal') || undefined;
   const driver = useGive(chain ? giveRequest : null, { chain, fromProposal, userId: user?.id ?? '' });
   const { prepared, prepareError, touchView, phoneGive } = driver;
+  // A give under way (chain gateways: the driver; the plain path: `submitting`) locks the form (owner decision 2026-12-30).
+  const giveLocked = driver.locked || submitting;
   const setPrepareTick = (_: unknown) => driver.recheck();
   const unconfirmedIds: Set<string> | null = prepared?.team ? new Set(prepared.team.approvers.filter(a => !a.isYou && !a.confirmed).map(a => a.userId)) : prepared ? new Set() : null;
 
@@ -510,13 +519,6 @@ export function AgentReviewPage() {
   const approverNamesStr = approverNames.length > 0
     ? approverNames.join(', ')
     : (profileConfig?.approvers ?? []).join(', ');
-  const approversSubLine = hasCaps
-    ? `Within-cap actions run per the mode you choose above. Over-cap actions will require approval from you and ${approverNamesStr}, regardless of your mode.`
-    : `No caps set — they won't gate any action, but your intent is encrypted and shared with them as an accountability record.`;
-  const bottomNote = hasCaps
-    ? `Over-cap actions will be reviewed by you and ${approverNamesStr}. Within-cap actions run per the mode you chose above.`
-    : `Approvers ${approverNamesStr} can read your intent but won't gate any action — no caps configured on this profile.`;
-  const showBottomNote = !!(profileConfig?.approvers?.length);
   // The AS's team authority gate (PROFILE_NOT_ENABLED_FOR_GROUP /
   // OWNER_NOT_APPROVER), same rule as the profile picker — block the button
   // and say why, instead of letting the person sign into a refusal.
@@ -533,6 +535,20 @@ export function AgentReviewPage() {
   const blockedByTeamGate = !right.can;
   const giveCaps = Object.entries(profileConfig?.caps ?? {}).map(([k, v]) => ({ label: profile?.boundsSchema?.fields?.[k]?.displayName ?? k, value: limitValueText(profile?.boundsSchema?.fields?.[k], v) }));
   const giveCapText = giveCaps.length === 0 ? null : giveCaps.length === 1 ? giveCaps[0].value : giveCaps.map(c => `${c.label} ${c.value}`).join(', ');
+  // Only caps an approver clears count here: a hard cap, an enum cap or a read limit is refused, never routed to anyone.
+  const approvalCaps = profileConfig ? Object.entries(profileConfig.caps ?? {}).filter(([k]) => effectiveCapKind(profileConfig, profile?.boundsSchema?.fields?.[k] as never, k) === 'approval') : [];
+  const approvalCapText = approvalCaps.length === 0 ? null : approvalCaps.length === 1
+    ? limitValueText(profile?.boundsSchema?.fields?.[approvalCaps[0][0]], approvalCaps[0][1])
+    : approvalCaps.map(([k, v]) => `${limitLabel(k)} ${limitValueText(profile?.boundsSchema?.fields?.[k], v)}`).join(', ');
+  const { subLine: approversSubLine, bottomNote } = overCapText({
+    mode: toProtocolMode(commitMode),
+    anyCap: hasCaps,
+    approvalCapText,
+    otherApprovers: approverNames.filter((_, i) => approverIds[i] !== user?.id),
+    allApprovers: approverNamesStr,
+    approvals: profileConfig?.approvals ?? 1,
+  });
+  const showBottomNote = !!(profileConfig?.approvers?.length) && bottomNote !== '';
   const approverBlocked = chain && giveBlocked(approverLines(approverIds.map(id => ({ userId: id, name: id })), unconfirmedIds), user?.id);
   // The profile may allow only some modes (e.g. review only); offer exactly
   // those — the AS refuses any other (commitment_mode_not_allowed).
@@ -599,11 +615,27 @@ export function AgentReviewPage() {
 
   const giveDisabled = submitting || approverBlocked || (chain && (!prepared || !!prepared.blocked)) || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || ttlExceedsMax || atLeastOneUnmet.length > 0;
 
+  // Owner, 2026-12-30: a reason that keeps the give button off is said right above the button too, not only at its
+  // field further up (a duration of 372 days left "Give this mandate with Touch ID" off with the reason out of sight).
+  // The same sentence as at the field. The refusals of a give (prepare, AS, touch) and the at-least-one hint already
+  // sit above the button and are not repeated here.
+  const firstUnconfirmed = approverBlocked
+    ? approverLines(approverIds.map((id, i) => ({ userId: id, name: approverNames[i] ?? id })), unconfirmedIds).find(a => a.userId !== user?.id && a.state === 'unconfirmed')
+    : undefined;
+  const giveBlockedReason: string | null =
+    blockedByTeamGate ? [right.reason, right.fix].filter(Boolean).join(' ')
+    : noModeAllowed ? NO_MODE_TEXT
+    : firstUnconfirmed ? `${S13.giveUnconfirmedReason(firstUnconfirmed.name, adminName || S13.heldAdminUnknown)} ${S13.giveUnconfirmedStep(adminName || S13.heldAdminUnknown)}`
+    : !authTitle.trim() ? GIVE_TITLE_NEEDED
+    : ttlSeconds <= 0 ? DURATION_TEXT.needed
+    : ttlExceedsMax && ttlMax !== null ? DURATION_TEXT.tooLong(durationText(ttlSeconds), durationLabel(ttlMax))
+    : null;
+
   return (
     <>
       <StepIndicator currentStep={4} onStepClick={s => {
-        if (s <= 3) navigate(`/mandates/new/intent?step=${s}`);
-      }} />
+        if (s <= 3 && !giveLocked) navigate(`/mandates/new/intent?step=${s}`);
+      }} disabled={giveLocked} />
 
       {/* DEC-98: the whole review card appears once the profile and its team rules are in. */}
       <LoadGate parts={['give']}>
@@ -614,6 +646,9 @@ export function AgentReviewPage() {
           Review your mandate details before signing.
         </p>
         {chain && giveSummary && <p className="sum-line" data-testid="mandate-summary">{giveSummary}</p>}
+        {/* From the press until the give finishes, nothing that is signed can change (owner decision 2026-12-30): every field, choice and
+            "edit in step" link below is off. A cancel or a refusal unlocks it with the form as it was. */}
+        <fieldset disabled={giveLocked} aria-busy={giveLocked} data-testid="give-form" data-locked={giveLocked ? 'true' : 'false'} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
 
         {/* Copy/Edit moved this mandate to a newer profile version — the AS
             refuses to sign a new one under the old version it was pinned to
@@ -626,8 +661,6 @@ export function AgentReviewPage() {
             </div>
           </div>
         )}
-
-        {error && <div className="error-message">{error}</div>}
 
         {/* Replacing a signed mandate: the differences, as on the change card. */}
         {editDiff && (
@@ -684,7 +717,7 @@ export function AgentReviewPage() {
           )}
           {noModeAllowed && (
             <div className="msg-error" style={{ fontSize: '0.75rem', marginTop: '0.25rem' }}>
-              This profile allows no commitment mode, so no mandate can be signed under it. Its publisher must fix the profile.
+              {NO_MODE_TEXT}
             </div>
           )}
         </div>
@@ -815,9 +848,11 @@ export function AgentReviewPage() {
                 ) : (
                   <>
                     {approverNamesStr}
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginTop: '0.125rem' }}>
-                      {approversSubLine}
-                    </div>
+                    {approversSubLine && (
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', marginTop: '0.125rem' }}>
+                        {approversSubLine}
+                      </div>
+                    )}
                   </>
                 )}
               </dd>
@@ -873,6 +908,7 @@ export function AgentReviewPage() {
           </div>
         ) : null}
 
+        </fieldset>
         {atLeastOneUnmet.length > 0 && profile && (
           <p className="cta-helper" data-testid="at-least-one-needed" style={{ marginBottom: '0.5rem' }}>
             {atLeastOneSignHint(profile, atLeastOneUnmet[0])}
@@ -890,11 +926,21 @@ export function AgentReviewPage() {
           </p>
         )}
 
+        {/* Every refusal of the give sits right above the button that was pressed, never at the top of a long form (owner,
+            2026-12-30; GiveTouch.tsx): read out at once (role="alert"), and the button is offered again below it. */}
+        {error && <div className="error-message" role="alert" data-testid="give-error">{error}</div>}
+        {/* Shown wherever a give button is offered (the phone footer has one in "offered" and "stopped"), and also under an
+            older refusal: that one is about the last attempt, this one about why the button is off now. */}
+        {giveBlockedReason && giveBlockedReason !== error && (phoneGive.s === 'offered' || phoneGive.s === 'stopped') && (
+          <p role="alert" className="msg-error" data-testid="give-blocked-reason" style={{ margin: '0 0 0.5rem' }}>{giveBlockedReason}</p>
+        )}
+
         {phoneOffered || phoneGive.s !== 'offered' ? (
           <div className={phoneGive.s === 'given' ? 'card av3-card av3-given-alone' : 'card av3-card'} data-testid="give-phone-card" style={{ position: 'relative' }}>
             <GivePhoneFooter
               view={phoneGive.s === 'refused' ? { s: 'refused', message: phoneGive.message } : { s: phoneGive.s }}
               disabled={!giveRequest || !prepared || approverBlocked || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || ttlExceedsMax || atLeastOneUnmet.length > 0}
+              seconds={driver.signedSeconds}
               onGive={() => { void handleGiveOnPhone(); }}
               onStop={handleStopPhone}
               onClose={() => {
@@ -920,6 +966,7 @@ export function AgentReviewPage() {
               view={touchView}
               disabled={submitting || approverBlocked || !prepared || !!prepared.blocked || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || ttlExceedsMax || atLeastOneUnmet.length > 0}
               // A refusal (a wrong password too) shows in the page's error line above, and the footer stays at its offer.
+              seconds={driver.signedSeconds}
               onGive={pw => { void handleCommit(pw); }}
               onBack={() => navigate('/mandates/new/intent')}
               onClose={() => {}}
@@ -931,6 +978,7 @@ export function AgentReviewPage() {
             <GiveTouchFooter
               view={touchView}
               disabled={submitting || approverBlocked || !prepared || !!prepared.blocked || !authTitle.trim() || blockedByTeamGate || noModeAllowed || ttlSeconds <= 0 || ttlExceedsMax || atLeastOneUnmet.length > 0}
+              seconds={driver.signedSeconds}
               onGive={() => { void handleCommit(); }}
               onBack={() => navigate('/mandates/new/intent')}
               onClose={() => {}}
@@ -938,7 +986,7 @@ export function AgentReviewPage() {
           </div>
         ) : (
         <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <button className="btn btn-ghost" onClick={() => navigate('/mandates/new/intent')}>Back</button>
+            <button className="btn btn-ghost" disabled={submitting} onClick={() => navigate('/mandates/new/intent')}>Back</button>
             <button
               className="btn btn-primary btn-lg"
               style={{ flex: 1 }}

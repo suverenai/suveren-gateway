@@ -60,7 +60,7 @@ function PausedRow({ entry }: { entry: IntegrationEntry }) {
 }
 
 export function IntegrationsPage() {
-  const { loading, mcpServerUp, manifestsError, entries, companyConnectors, policyFileNotice, refresh } = useIntegrationStatus();
+  const { loading, mcpServerUp, mcpPortHeldBy, manifestsError, entries, companyConnectors, policyFileNotice, refresh } = useIntegrationStatus();
   const simulationOn = useSimulationMode();
   const [successMsg, setSuccessMsg] = useState('');
   const catalog = useAreaCatalog();
@@ -99,7 +99,10 @@ export function IntegrationsPage() {
       <ConnectorsGated>
       {/* At the top, above the connector list: what the company's IT set up but this gateway did not load. */}
       <CompanyRefusals info={companyConnectors} notice={policyFileNotice} />
-      {mcpServerUp === false ? (
+      {mcpServerUp === false && mcpPortHeldBy !== null ? (
+        // Another program holds the AI's port: the banner above every page says so (McpPortHeldBanner), once.
+        null
+      ) : mcpServerUp === false ? (
         <div className="status-banner status-banner-error">
           <span className="status-banner-icon">!</span>
           <span className="status-banner-text">

@@ -226,8 +226,11 @@ Three layers, all in `CallerPolicy.swift`:
      gateway runs under;
    - the parent's `argv[1]`, resolved, lies **inside the gateway's install directory**
      (`scriptPrefix`, compared as a path prefix after resolving `..` and links);
-   - `argv[1]` is a script, not an option: a parent started as `node --require evil.js gateway.js`
-     is refused; so is a parent with `NODE_OPTIONS` set.
+   - the first argument after the runtime is a script, not an option: a parent started as
+     `node --require evil.js gateway.js` is refused; so is a parent with `NODE_OPTIONS` set. The one
+     exception is `--disable-sigusr1` (it only switches the debugger signal off), which the gateway
+     puts before the control plane's script since 0.59 (bundle/lib/child-node-flags.mjs); any other
+     option, also after it, is refused.
    The parent's arguments and environment come from the kernel (`sysctl KERN_PROCARGS2`), not from
    anything the caller sends.
 3. On refusal the helper sends `caller_refused` (no id) and exits with 77. A missing or unreadable list

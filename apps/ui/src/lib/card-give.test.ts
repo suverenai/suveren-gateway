@@ -19,7 +19,7 @@ vi.mock('./sp-client', () => ({
 vi.mock('../contexts/AuthContext', () => ({ useAuth: () => ({}) }));
 vi.mock('../contexts/EventSourceContext', () => ({ useSSEEvent: () => {} }));
 
-const { giveRequestFromProposal, giveProblemText } = await import('./card-give');
+const { giveRequestFromProposal, giveProblemText, touchErrorText } = await import('./card-give');
 const { mandatePrefillGate } = await import('@suveren/approval-card/lib/create-mandate-prefill');
 const { carryBoundsForward, carryContextForward } = await import('@suveren/approval-card/lib/profile-upgrade');
 
@@ -51,18 +51,29 @@ describe('giveRequestFromProposal: the card gives exactly what the give page wou
   });
 });
 
-describe('giveProblemText: a give that did not go through stays on the card as a result with its reason (DEC-88)', () => {
-  const base = { given: false, phone: { s: 'offered' }, onPhone: false, error: '', touch: 'offered', tried: true };
-  it('a refusal from the phone, a stopped wait, a failed touch here: each has its reason', () => {
-    expect(giveProblemText({ ...base, onPhone: true, phone: { s: 'refused', message: 'The answer from your phone does not match what is shown here. Nothing was given.' } }))
+describe('giveProblemText: a give on the PHONE that did not go through stays on the card as a result with its reason (DEC-88)', () => {
+  const base = { given: false, phone: { s: 'offered' } };
+  it('a refusal from the phone, a stopped wait: each has its reason', () => {
+    expect(giveProblemText({ ...base, phone: { s: 'refused', message: 'The answer from your phone does not match what is shown here. Nothing was given.' } }))
       .toBe('The answer from your phone does not match what is shown here. Nothing was given.');
-    expect(giveProblemText({ ...base, onPhone: true, phone: { s: 'stopped' } })).toMatch(/Stopped\. Nothing was given\./);
-    expect(giveProblemText({ ...base, error: 'Your touch did not work. Nothing changed.' })).toBe('Your touch did not work. Nothing changed.');
+    expect(giveProblemText({ ...base, phone: { s: 'stopped' } })).toMatch(/Stopped\. Nothing was given\./);
   });
-  it('none while it runs, before anything was tried, or once it is given', () => {
-    expect(giveProblemText({ ...base, onPhone: true, phone: { s: 'waiting' } })).toBeNull();
-    expect(giveProblemText({ ...base, touch: 'touch', error: 'x' })).toBeNull();
-    expect(giveProblemText({ ...base, tried: false, error: 'x' })).toBeNull();
+  it('none while it runs, or once it is given', () => {
+    expect(giveProblemText({ ...base, phone: { s: 'waiting' } })).toBeNull();
     expect(giveProblemText({ ...base, given: true, phone: { s: 'refused', message: 'x' } })).toBeNull();
+  });
+});
+
+describe('touchErrorText: a give on THIS computer that did not go through keeps its words right above its button (owner, 2026-12-30)', () => {
+  const base = { given: false, onPhone: false, error: '', touch: 'offered', tried: true };
+  it('a failed touch here is no longer a problem at the top of the card: its words go to the button', () => {
+    expect(giveProblemText({ given: false, phone: { s: 'offered' } })).toBeNull();
+    expect(touchErrorText({ ...base, error: 'Touch ID did not start. Nothing changed. Try again.' })).toBe('Touch ID did not start. Nothing changed. Try again.');
+  });
+  it('none while it runs, before anything was tried, on the phone, or once it is given', () => {
+    expect(touchErrorText({ ...base, touch: 'touch', error: 'x' })).toBeUndefined();
+    expect(touchErrorText({ ...base, tried: false, error: 'x' })).toBeUndefined();
+    expect(touchErrorText({ ...base, onPhone: true, error: 'x' })).toBeUndefined();
+    expect(touchErrorText({ ...base, given: true, error: 'x' })).toBeUndefined();
   });
 });

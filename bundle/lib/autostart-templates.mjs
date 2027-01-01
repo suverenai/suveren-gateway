@@ -102,7 +102,8 @@ export function shellQuote(value) {
 
 function noLineBreak(value) {
   const v = String(value);
-  if (/[\r\n]/.test(v)) throw new Error(`A path for the login service cannot contain a line break: ${JSON.stringify(v)}`);
+  // "Autostart was not set up." first, as before #395 (text round addendum 2, D6, approved 2026-12-30).
+  if (/[\r\n]/.test(v)) throw new Error(`Autostart was not set up. A path for the login service cannot contain a line break: ${JSON.stringify(v)}`);
   return v;
 }
 
@@ -288,6 +289,33 @@ ${principalUser}      <LogonType>InteractiveToken</LogonType>
   </Actions>
 </Task>
 `;
+}
+
+/**
+ * The Windows login task is per user, because a task name is machine-wide: the
+ * old fixed name "Suveren" let the first person on a PC own it, and every other
+ * account then got "Access is denied" from `schtasks /Create`.
+ *
+ * The name carries the user's SID, not the user name: a SID never changes when
+ * an account is renamed, and has only digits and hyphens, so Task Scheduler
+ * cannot reject it.
+ */
+export const WINDOWS_LEGACY_TASK_NAME = 'Suveren';
+
+const SID_RE = /^S-1-\d+(?:-\d+)+$/;
+
+/** The SID in the output of `whoami /user /fo csv /nh` ("DOMAIN\\user","S-1-5-..."), or null. */
+export function parseWhoamiSid(text) {
+  const m = /"(S-1-\d+(?:-\d+)+)"\s*$/m.exec(String(text ?? ''));
+  return m ? m[1] : null;
+}
+
+/** `Suveren-<SID>`. Throws on anything that is not a SID, never falls back to the shared name. */
+export function windowsTaskName(sid) {
+  if (typeof sid !== 'string' || !SID_RE.test(sid)) {
+    throw new Error(`not a Windows SID: ${JSON.stringify(sid)}`);
+  }
+  return `${WINDOWS_LEGACY_TASK_NAME}-${sid}`;
 }
 
 /**

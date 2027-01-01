@@ -16,9 +16,12 @@ import { onWindows } from '../lib/platform-words';
  */
 const S13_WINDOWS = liveTexts({
   giveButton: 'Give this mandate with Windows Hello', // approved 2026-12-01
+  /** The give button once the signed duration is known (owner decision 2026-12-30, verbatim pattern). */
+  giveButtonFor: (duration: string): string => `Give for ${duration} with Windows Hello`, // approved 2026-12-30
   giveBusy: 'Waiting for Windows Hello...', // approved 2026-12-01
   giveTouchNote: 'Windows Hello asks you to confirm. It does not show the mandate ({area}); the details are on this page.', // approved 2026-12-01
   giveErrTouch: 'Windows Hello did not work this time. Nothing changed. Try again, or use your unlock password.', // approved 2026-12-01
+  giveErrTouchNotStarted: 'Windows Hello did not start. Type your unlock password instead.', // approved 2026-12-30 (owner: "as you recommend")
   changeWhenTouch: 'When you confirm with Windows Hello, the new mandate starts and the old one ends.', // approved 2026-12-01
   changeButton: 'Change with Windows Hello', // approved 2026-12-01
   extendButton: 'Extend with Windows Hello', // approved 2026-12-01
@@ -42,6 +45,8 @@ const S13_WINDOWS = liveTexts({
 const S13_BASE = liveTexts({
   // Screen 1: give a mandate (step 13; today's review step, changed in place: DEC-80)
   giveButton: 'Give this mandate with Touch ID', // 211
+  /** The give button once the signed duration is known: `duration` is givenDuration(ttl_seconds) (owner decision 2026-12-30, verbatim pattern). */
+  giveButtonFor: (duration: string): string => `Give for ${duration} with Touch ID`, // approved 2026-12-30
   /** DRAFT: while the touch is asked for. */
   giveBusy: 'Waiting for your touch...',
   /** DRAFT: after the touch, while the give runs (never a silent wait). */
@@ -53,8 +58,10 @@ const S13_BASE = liveTexts({
   giveRecorded: 'Recorded',
   giveResultClose: 'Close',
   giveCardButton: 'Give this mandate', // DRAFT: the AI-proposal card's "Sign mandate" only until the gateway knows how this computer gives it
+  giveCardButtonFor: (duration: string): string => `Give for ${duration}`, // approved 2026-12-30 (pattern)
   /** The card's give button where this computer gives with Touch ID is `giveButton`; where it gives on the phone, this (maintainer 2026-11-22). */
   giveCardPhoneButton: 'Give this mandate on your phone',
+  giveCardPhoneButtonFor: (duration: string): string => `Give for ${duration} on your phone`, // approved 2026-12-30 (pattern)
   giveCardApprove: 'Approve', // DRAFT: the card's "Approve and sign"
   giveTouchNote: 'Your device asks for your touch. It names only the area ({area}). The details are on this page.', // 212 (device, not Mac)
   giveHowLong: 'How long', // 206
@@ -79,6 +86,8 @@ const S13_BASE = liveTexts({
   giveNoCheckKeyOpen: 'Open Settings',
   giveErrCancelled: 'Cancelled. Nothing changed.', // 221
   giveErrTouch: 'Touch ID did not work this time. Nothing changed. Try again.', // 222
+  /** No prompt was shown: the helper could not be used (lib/touch-start.ts). A Mac's Touch ID check key has no password to fall back on. */
+  giveErrTouchNotStarted: 'Touch ID did not start. Nothing changed. Try again.', // approved 2026-12-30 (owner: "as you recommend"), give wording
   giveErrChanged: 'What would be granted changed since you looked. Look at it again.', // DRAFT
   giveErrNotAccepted: 'suveren.ai did not accept the mandate. Try again.', // 223
   giveErrApproverNotInList: 'One of the approvers is not on the member list. Nothing changed. Ask your admin to add them (Team page) or to choose other approvers.', // approved (owner, 2026-12-23)
@@ -90,6 +99,7 @@ const S13_BASE = liveTexts({
   // "Give on your phone" on a computer without Touch ID (DEC-90, mockup phone-d3-live.html v7, Gateway view). All DRAFT.
   givePhoneOffer: 'This computer has no Touch ID. Give this mandate on your phone: it shows you the same, and you give it there with your touch.', // DRAFT
   givePhoneButton: 'Give this mandate on your phone', // maintainer 2026-11-22 (was "Give on your phone")
+  givePhoneButtonFor: (duration: string): string => `Give for ${duration} on your phone`, // approved 2026-12-30 (pattern)
   givePhoneWaiting: 'Waiting for your phone… Open Suveren on your phone and give it there.', // DRAFT
   givePhoneWaitingNote: 'Nothing is given until you touch on your phone. You can close this page; you can give it on your phone later.', // approved 2026-12-01
   givePhoneStop: 'Stop waiting', // DRAFT
@@ -121,6 +131,8 @@ const S13_BASE = liveTexts({
   heldGiveAgain: 'Give again', // DRAFT (mockup v2; was "Give it again")
   heldGiveAgainPhone: 'Give again with your touch', // DRAFT (mockup v2, phone)
   heldEnd: 'End', // the End button's word, as on the mandate list
+  /** A mandate this gateway keeps but does not use (the server no longer knows it): the person removes the kept copy (C4). */
+  heldRemove: 'Remove from this computer', // approved (owner 2026-12-30, text round addendum 2, C4)
   heldWaitTitle: 'Waiting for someone else', // DRAFT (mockup v2, case 1)
   heldWaitPill: 'Waiting', // DRAFT (mockup v2, case 1)
   heldWaitConfirm: (admin: string, owner: string): string => `Waiting for ${admin} to confirm ${owner}. Your AI cannot use this mandate until then.`, // DRAFT (mockup v2 table)

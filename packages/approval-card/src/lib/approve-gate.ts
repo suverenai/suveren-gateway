@@ -21,6 +21,8 @@ const BASE = liveTexts({
   touchWait: 'Waiting for your touch...',
   /** The touch did not work (cancelled, no sensor, helper failed). */
   touchFailed: 'Touch ID did not work this time. Nothing changed. Try again.',
+  /** No prompt was shown: the helper could not be used (lib/touch-start.ts). Approved 2026-12-30 (owner: "as you recommend"). */
+  touchNotStarted: 'Touch ID did not start. Nothing changed. Try again.',
   /** Computer without Touch ID, unlock password. */
   passwordHint: 'Type your unlock password to approve this action.',
   /** N-01 (owner, 2026-12-18): added to the password hint only where a phone of the chain can approve instead. */
@@ -55,6 +57,7 @@ const WINDOWS = liveTexts({
   /** N-04 (owner, 2026-12-18). */
   checkBusy: 'Windows Hello is already asking you to confirm another approval. If you did not start that one, press Cancel in the Windows Hello window. Then try again.',
   touchFailed: 'Windows Hello did not work this time. Nothing changed. Try again, or use your unlock password.',
+  touchNotStarted: 'Windows Hello did not start. Type your unlock password instead.',
 });
 
 /** N-05 (owner, 2026-12-18): the password check has no window to cancel. */

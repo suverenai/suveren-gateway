@@ -47,6 +47,7 @@ const ALLOWED: Record<string, string> = {
   'POST /api/mandate/revoke': 'ends a mandate',
   'DELETE /api/mandate/give-on-phone/:mandateId': 'withdraws a give offered on the phone',
   'POST /api/mandate/forget-identity': 'withdraws a confirmed identity',
+  'POST /api/mandate/held-back/remove': 'removes a mandate this gateway keeps but does not use (C4); grants nothing',
   // sign-in, unlock, the person's own computer
   'POST /auth/login': 'sign-in', 'POST /auth/logout': 'sign-out', 'POST /auth/unlock': 'unlock', 'POST /auth/unlock/platform': 'unlock',
   'POST /auth/password/set': 'local password', 'POST /auth/password/change': 'local password', 'POST /auth/reset-data': 'local data',

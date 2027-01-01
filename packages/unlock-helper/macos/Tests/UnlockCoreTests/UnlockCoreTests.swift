@@ -258,6 +258,22 @@ func sha256hex(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: 
         #expect(CallerPolicy.evaluate(parent: dotdot, parentExe: "/bin/sh", allowed: [node]) != nil)
     }
 
+    /// The gateway starts its control plane as `node --disable-sigusr1 <script>` (bundle/lib/child-node-flags.mjs): that one
+    /// flag only takes a debugger away, so it is served. Any other option before the script is still refused.
+    @Test func servesTheGatewayStartedWithoutItsDebuggerSignal() {
+        let gw = ProcArgs(execPath: "/bin/sh", argv: ["node", "--disable-sigusr1", "/opt/suveren/app/dist/bin.js"], env: [])
+        #expect(CallerPolicy.evaluate(parent: gw, parentExe: "/bin/sh", allowed: [node]) == nil)
+        for argv in [
+            ["node", "--disable-sigusr1", "--require", "/tmp/x.js", "/opt/suveren/app/dist/bin.js"],
+            ["node", "--inspect", "/opt/suveren/app/dist/bin.js"],
+            ["node", "--disable-sigusr1=1", "/opt/suveren/app/dist/bin.js"],
+            ["node", "--disable-sigusr1", "/tmp/evil.js"],
+            ["node", "--disable-sigusr1"],
+        ] {
+            #expect(CallerPolicy.evaluate(parent: ProcArgs(execPath: "/bin/sh", argv: argv, env: []), parentExe: "/bin/sh", allowed: [node]) != nil)
+        }
+    }
+
     @Test func readsOwnProcessArgs() {
         let me = CallerPolicy.procArgs(pid: getpid())
         #expect(me != nil)

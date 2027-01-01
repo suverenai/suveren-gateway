@@ -45,13 +45,21 @@ export async function giveRequestFromProposal(args: Record<string, unknown>, tea
   };
 }
 
-/** Why a give on the card did not go through, or null while it runs or once it is given. Shown at the top of the card (DEC-88). */
-export function giveProblemText(i: { given: boolean; phone: { s: string; message?: string }; onPhone: boolean; error: string; touch: string; tried: boolean }): string | null {
+/**
+ * Why a give ON THE PHONE did not go through, or null: shown at the top of the card (DEC-88), with one button back. A give on this
+ * computer that did not go through is not a problem here: its words sit right above its button, which is offered again
+ * ({@link touchErrorText}; owner, 2026-12-30: the error goes next to the control that failed).
+ */
+export function giveProblemText(i: { given: boolean; phone: { s: string; message?: string } }): string | null {
   if (i.given) return null;
   if (i.phone.s === 'refused') return i.phone.message || S13.giveErrNotAccepted;
   if (i.phone.s === 'stopped') return S13.givePhoneStopped;
-  if (!i.onPhone && i.tried && i.error && i.touch === 'offered') return i.error;
   return null;
+}
+
+/** The refusal of a give on this computer, for the line above its button: only once it was tried and is back at the offer. */
+export function touchErrorText(i: { given: boolean; onPhone: boolean; error: string; touch: string; tried: boolean }): string | undefined {
+  return !i.given && !i.onPhone && i.tried && i.error && i.touch === 'offered' ? i.error : undefined;
 }
 
 export function useCardMandateGive(proposal: { id: string; tool: string }, args: Record<string, unknown> | null, o: { onClose: () => void; onGiven: () => void }): MandateGive | null {
@@ -92,9 +100,10 @@ export function useCardMandateGive(proposal: { id: string; tool: string }, args:
   const back = () => { fired.current = false; setStarted(false); driver.resetPhone(); };
   // Started: the card shows the give's footer until it is back at the offer (a refusal stays, with its words, never "Signed").
   const active = started;
-  // It did not go through: the reason sits at the top of the card (the card renders `problem`), the mandate stays readable, and the
-  // footer is ONE full-width pinned button that goes back to the card's buttons (DEC-88, as after a refused decision).
-  const problem = giveProblemText({ given: !!driver.givenId, phone: driver.phoneGive, onPhone, error: driver.error, touch: driver.touchView.s, tried: fired.current && !byPassword });
+  // A give on the phone did not go through: the reason sits at the top of the card (the card renders `problem`), the mandate stays
+  // readable, and the footer is ONE full-width pinned button that goes back to the card's buttons (DEC-88, as after a refused decision).
+  const problem = giveProblemText({ given: !!driver.givenId, phone: driver.phoneGive });
+  const touchError = touchErrorText({ given: !!driver.givenId, onPhone, error: driver.error, touch: driver.touchView.s, tried: fired.current && !byPassword });
   // One result screen after a give, however it was given (DEC-86/88): the gateway's stamp — check mark, "Signed", "Recorded", Close.
   const footer = driver.givenId
     ? createElement(GiveTouchFooter, { view: { s: 'given' }, onGive: () => {}, onBack: () => {}, onClose: o.onClose })
@@ -104,6 +113,7 @@ export function useCardMandateGive(proposal: { id: string; tool: string }, args:
     ? createElement(GivePhoneFooter, {
         view: { s: driver.phoneGive.s === 'refused' || driver.phoneGive.s === 'stopped' ? 'offered' : driver.phoneGive.s } as never,
         disabled: !driver.prepared,
+        seconds: driver.signedSeconds,
         onGive: () => { void driver.giveOnPhone(); },
         onStop: driver.stopPhone,
         onClose: back,
@@ -112,6 +122,7 @@ export function useCardMandateGive(proposal: { id: string; tool: string }, args:
     ? createElement(GivePasswordFooter, {
         view: !driver.prepared ? { s: 'touch' } : driver.touchView,
         disabled: !driver.prepared || !!driver.prepared.blocked || driver.busy,
+        seconds: driver.signedSeconds,
         // A refusal (a wrong password too) stays in the footer, so the password can be typed again.
         error: driver.error || undefined,
         onGive: pw => { void driver.give(pw); },
@@ -123,11 +134,15 @@ export function useCardMandateGive(proposal: { id: string; tool: string }, args:
     : createElement(GiveTouchFooter, {
         view: !driver.prepared ? { s: 'touch' } : driver.touchView,
         disabled: !driver.prepared || !!driver.prepared.blocked || driver.busy,
+        seconds: driver.signedSeconds,
+        // A refusal stays right above the button, which is offered again (as the password footer does).
+        error: touchError,
         onGive: () => { void driver.give(); },
         onBack: back,
         onClose: o.onClose,
       });
   const via = driver.prepared && (!byPassword || hello) ? (driver.phoneOffered ? 'phone' as const : 'touch' as const) : null;
-  const keepsCard = byPassword && !onPhone && !driver.givenId && !!driver.prepared && driver.touchView.s === 'offered';
-  return { start, active, footer, problem, via, keepsCard };
+  // The card stays readable under the footer while it offers the give again: the password footer, or a touch that was refused.
+  const keepsCard = (byPassword || touchError !== undefined) && !onPhone && !driver.givenId && !!driver.prepared && driver.touchView.s === 'offered';
+  return { start, active, footer, problem, via, keepsCard, seconds: driver.signedSeconds };
 }

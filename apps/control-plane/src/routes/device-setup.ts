@@ -188,8 +188,13 @@ export function createDeviceSetupRouter(deps: DeviceSetupRouterDeps): Router {
   }));
 
   api.post('/signin', run(async (_req, res) => {
+    const wasIn = signin.status().signedIn;
     const r = await signin.signIn();
     res.setHeader('Cache-Control', 'no-store');
+    // The page's sign-in after an unlock (not signed in until it is decided): no definite answer (an outage), but a token
+    // that is still valid is kept, so the gateway is signed in on it, as before the unlock.
+    const held = !wasIn && !r.ok ? signin.status() : null;
+    if (held?.signedIn) { res.json({ ok: true, expiresAt: held.expiresAt }); return; }
     if (!r.ok) {
       fail(res, SIGNIN_STATUS[r.code] ?? 500, r.code, {
         ...(r.asCode ? { asCode: r.asCode } : {}),
