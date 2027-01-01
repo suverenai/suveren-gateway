@@ -26,6 +26,8 @@ export const PASSKEY_TEXT = liveTexts({
   waiting: 'Waiting for your touch…',
   /** While a typed unlock password is checked and sent (no touch is asked). */
   waitingPassword: 'Signing…',
+  /** While Windows Hello is asked in place of the typed password: the person acts in the window Windows shows (text round 2027-01-01). */
+  waitingHello: 'Confirm in the Windows Hello window…',
   sending: 'Sending to suveren.ai…',
   cancel: 'Cancel',
   added: 'Added',
@@ -57,7 +59,7 @@ export type PasskeyCardView =
 
 const time = (sec: number) => new Date(sec * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-export function DashboardPasskeyCard({ request, view, canApprove, onApprove, onCancel, onClose, buttonLabel, byPassword = false }: {
+export function DashboardPasskeyCard({ request, view, canApprove, onApprove, onCancel, onClose, buttonLabel, byPassword = false, byHello = false, waitingLabel }: {
   request: PasskeyRequestView;
   view: PasskeyCardView;
   /** False on a device that cannot approve (a computer without a Touch ID key): the button is replaced by the hint. */
@@ -67,6 +69,10 @@ export function DashboardPasskeyCard({ request, view, canApprove, onApprove, onC
   buttonLabel?: string;
   /** This computer approves with the typed unlock password: no sentence names a touch. */
   byPassword?: boolean;
+  /** This computer approves with Windows Hello (in place of the typed password): the wait line says to confirm in its window. */
+  byHello?: boolean;
+  /** The host's own wait line while its check is asked (the phone: its screen lock, never a "touch" a Face ID phone has not). */
+  waitingLabel?: string;
   onCancel: () => void;
   onClose: () => void;
 }) {
@@ -102,7 +108,7 @@ export function DashboardPasskeyCard({ request, view, canApprove, onApprove, onC
         {busy ? (
           <>
             <div className="av3-stamp-wait" role="status" aria-live="polite" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 44 }}>
-              <span className="av3-spin" aria-hidden="true" />{view.s === 'touch' ? (byPassword ? PASSKEY_TEXT.waitingPassword : PASSKEY_TEXT.waiting) : PASSKEY_TEXT.sending}
+              <span className="av3-spin" aria-hidden="true" />{view.s === 'touch' ? waitingLabel ?? (byHello ? PASSKEY_TEXT.waitingHello : byPassword ? PASSKEY_TEXT.waitingPassword : PASSKEY_TEXT.waiting) : PASSKEY_TEXT.sending}
             </div>
             {view.s === 'touch' && (
               <button type="button" className="btn btn-ghost btn-full" style={{ minHeight: 44 }} onClick={onCancel} data-testid="passkey-cancel">{PASSKEY_TEXT.cancel}</button>

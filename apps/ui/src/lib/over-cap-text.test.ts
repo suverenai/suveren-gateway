@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { overCapText, aboveCapAutomatic, whoMust, joinNames, shortApproverNames } from './over-cap-text';
+import { overCapText, aboveCapAutomatic, whoMust, joinNames, shortApproverNames, noApproverCanClear, hardCapSentence } from './over-cap-text';
 
 const base = { anyCap: true, approvalCapText: '100 EUR', allCapsText: '100 EUR', otherApprovers: ['Ben'], approvals: 1 };
 
@@ -60,6 +60,20 @@ describe('overCapText: what is true per mode x cap', () => {
       expect(overCapText({ ...base, mode, otherApprovers: [] }).bottomNote).toContain(refused);
       expect(overCapText({ ...base, mode, otherApprovers: [] }).bottomNote).not.toMatch(/must approve/);
     }
+  });
+  it('mixed caps: the approval cap and its approver, then every cap nobody can approve past, named as refused', () => {
+    expect(overCapText({ ...base, mode: 'automatic', hardCapsText: 'Daily total 500 EUR', hardCapCount: 1 }).bottomNote)
+      .toBe('Above 100 EUR, Ben must approve each action before it runs. If an action breaks the other cap (Daily total 500 EUR), it is refused. Nobody can approve it.');
+    expect(overCapText({ ...base, mode: 'review', hardCapsText: 'Daily total 500 EUR, Reads 10', hardCapCount: 2 }).bottomNote)
+      .toBe('You approve each action before it runs. Above 100 EUR, Ben must approve it too. If an action breaks one of the other caps (Daily total 500 EUR, Reads 10), it is refused. Nobody can approve it.');
+    expect(hardCapSentence('X 1', 1)).toBe('If an action breaks the other cap (X 1), it is refused. Nobody can approve it.');
+  });
+  it('noApproverCanClear: true exactly where the Authority Server refuses above the cap', () => {
+    expect(noApproverCanClear({ ...base })).toBe(false);
+    expect(noApproverCanClear({ ...base, approvalCapText: null })).toBe(true);
+    expect(noApproverCanClear({ ...base, otherApprovers: [] })).toBe(true);
+    expect(noApproverCanClear({ ...base, approvals: 2 })).toBe(true);
+    expect(noApproverCanClear({ ...base, anyCap: false, approvalCapText: null })).toBe(false);
   });
   it('the amount comes from the data, not from a field or profile name', () => {
     expect(overCapText({ ...base, mode: 'automatic', approvalCapText: '€2,500' }).bottomNote).toMatch(/^Above €2,500, Ben must/);

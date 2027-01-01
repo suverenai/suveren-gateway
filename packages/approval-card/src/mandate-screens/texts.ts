@@ -67,6 +67,8 @@ const S13_BASE = liveTexts({
   giveHowLong: 'How long', // 206
   giveUntil: (duration: string, end: string): string => `${duration} (until ${end})`, // 206
   giveApproversAbove: (cap: string, n: number): string => `Above ${cap}, ${n} of these people must approve first:`, // 208
+  /** The header for a cap that counts over time (`several` false) or several caps, labelled (text round 2027-01-01, Fable check). */
+  giveApproversOver: (caps: string, n: number, several: boolean): string => `When an action goes over ${several ? 'a cap' : 'the cap'} (${caps}), ${n} of these people must approve it first:`,
   giveApproversAll: (_n: number): string => "Your team set no caps, so no action needs these people's approval. They can read your intent:", // team without caps: approvers gate nothing (text round 2027-01-01)
   giveWithinCaps: (cap: string): string => `Up to ${cap} your AI acts alone.`, // 207
   giveApproverConfirmed: (admin: string): string => `confirmed by ${admin}`, // 330

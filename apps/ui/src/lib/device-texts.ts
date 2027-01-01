@@ -79,7 +79,7 @@ const T_BASE = liveTexts({
   codeWhy: 'This code is the master key to your account. With it you add new devices and replace lost ones. Suveren cannot make it again.', // 40, approved 2026-11-30
   codeOnce: 'It is shown only once.', // 41
   codePaper: 'Write it on paper or print it. Do not take a screenshot or save it in a file on this computer.', // 42
-  codeNever: 'Never give this code to your AI or anyone else. Enter it only on your gateway page.', // 43
+  codeNever: 'Never give this code to your AI or anyone else. Type it only on your gateway page or in the Suveren app on your phone.', // 43 (2027-01-01: the phone app takes the code too, to replace it)
   codePrint: 'Print the code', // 44
   codeCancel: 'Cancel set-up. This code stops working.', // 45
   codeKeptTitle: 'Did you keep it?', // 46
@@ -91,7 +91,7 @@ const T_BASE = liveTexts({
 
   // Screen 4: unlock
   unlockTitle: 'Unlock the gateway', // 12
-  unlockWhy: 'The gateway restarted, so it is locked. Your AI cannot work until you unlock it.', // 13 (approved 2026-11-30, B3)
+  unlockWhy: 'The gateway restarted, so it is locked. Your AI cannot work until you unlock it.', // 13 (changed 2027-01-01 from B3's approved wording of 2026-11-30, which was untrue after an update or a crash)
   /** After a Logout or another lock while the gateway ran (approved 2026-11-30, B3). */
   unlockWhyLocked: 'The gateway is locked. Your AI cannot work until you unlock it.',
   unlockButton: 'Unlock', // 14

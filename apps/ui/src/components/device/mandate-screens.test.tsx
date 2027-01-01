@@ -377,6 +377,31 @@ describe('screen 1: give a mandate (review step, chain accounts)', () => {
     expect(s).toContain('Ben Huber'); expect(s).toContain('confirmed by Anna Muster'); expect(s).toContain('not confirmed by your admin yet');
     expect(s).toContain(S13.giveYouNote);
   });
+  it('no cap: the header says the approvers gate nothing, and there is no "You" row (its note would be untrue)', () => {
+    const s = text(<GiveApprovers capText={null} count={1} approvers={list([])} adminName="Anna Muster" ownId="me" />);
+    expect(s).toContain(S13.giveApproversAll(1));
+    expect(s).not.toContain(S13.giveYouNote);
+    expect(s).not.toMatch(/must approve/);
+  });
+  it('nobody can approve above the cap (only hard caps, too few approvers, the giver alone): no "must approve first", no "You" note, the refusal instead', () => {
+    const refused = 'If an action breaks a cap (500 EUR), it is refused. Nobody can approve it.';
+    for (const capText of [null, '500 EUR']) {
+      const s = text(<GiveApprovers capText={capText} anyCap allCapsText="500 EUR" cannotClear refusedLine={refused} count={2} approvers={list([])} adminName="Anna Muster" ownId="me" />);
+      expect(s).toContain(refused);
+      expect(s).not.toMatch(/must approve/);
+      expect(s).not.toContain(S13.giveYouNote);
+      expect(s).not.toContain(S13.giveApproversAll(2));
+    }
+  });
+  it('a cap that counts over time or several caps: labelled, "when an action goes over"; caps nobody can approve past are named as refused', () => {
+    expect(text(<GiveApprovers capText="Daily total 500 EUR" capForm="one" count={1} approvers={list([])} adminName="A" ownId="me" />))
+      .toContain('When an action goes over the cap (Daily total 500 EUR), 1 of these people must approve it first:');
+    const mixed = text(<GiveApprovers capText="100 EUR" anyCap allCapsText="Amount 100 EUR, Daily total 500 EUR" refusedLine="If an action breaks the other cap (Daily total 500 EUR), it is refused. Nobody can approve it." count={1} approvers={list([])} adminName="A" ownId="me" mode="automatic" />);
+    expect(mixed).toContain('Above 100 EUR, 1 of these people must approve first:');
+    expect(mixed).toContain('If an action breaks the other cap (Daily total 500 EUR), it is refused. Nobody can approve it.');
+    expect(mixed).toContain('Up to Amount 100 EUR, Daily total 500 EUR your AI acts alone.');
+    expect(mixed).toContain(S13.giveYouNote);
+  });
   it('an unconfirmed approver blocks with the reason and one next step', () => {
     expect(view(['u2'])).toContain('Carla Weiss is not confirmed by your admin yet. They cannot approve until Anna Muster confirms them. Ask Anna Muster to confirm them.');
     expect(giveBlocked(list(['u2']), 'me')).toBe(true);

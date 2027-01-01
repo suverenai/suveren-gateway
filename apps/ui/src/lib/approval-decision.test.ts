@@ -105,7 +105,12 @@ describe('Approve as an above-cap approver', () => {
   });
   it('says nothing about running while the server still has it pending (another approval needed, whatever the counts say)', async () => {
     approveAnswer = { receipt: { id: 'r', type: 'action-approval' }, status: 'pending', approvedBy: {}, requiredApprovals: 1, approvedCount: 1 };
-    expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub', names: names(D.alice) })).toEqual({});
+    // the owner's own decision is done (or there is none): nothing is said about running
+    const ownerDone = { ...prop('ua'), committedBy: { owner: { userId: 'ua', at: 1 } } } as unknown as Proposal;
+    expect(await decideAsApprover(ownerDone, { kind: 'approve' }, { userId: 'ub', names: names(D.alice) })).toEqual({});
+    // a Review mandate: the owner's own decision is still open, so the colleague learns the owner approves too (independent review 2027-01-01)
+    expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub', names: names(D.alice) })).toEqual({ detail: 'You approved this request. It runs only after Alice approves it too.' });
+    expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub' })).toEqual({ detail: 'You approved this request. It runs only after the owner approves it too.' });
     approveAnswer = { receipt: { id: 'r', type: 'action-approval' }, status: 'pending', approvedBy: {}, requiredApprovals: 2, approvedCount: 1 };
     expect(await decideAsApprover(prop('ua'), { kind: 'approve' }, { userId: 'ub', names: names(D.alice) })).toEqual({ detail: '1 more approval still needed' });
   });

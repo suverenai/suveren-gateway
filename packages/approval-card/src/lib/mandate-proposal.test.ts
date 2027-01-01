@@ -7,7 +7,7 @@ describe('mandate proposal card parts', () => {
     expect(modeView('automatic')).toEqual({ label: 'Commitment', title: 'Automatic', text: 'Your AI acts alone within your limits.' });
     expect(modeView('')).toBeNull();
     expect(modeView(undefined)).toBeNull();
-    expect(modeView('review_above_cap')?.title).toBe('Review above the limit');
+    expect(modeView('review_above_cap')?.title).toBe('Review above the cap');
     expect(JSON.stringify(modeView('review_above_cap'))).not.toMatch(/above.cap/i);
   });
   it('pulls the parts out of the preview and builds the technical line', () => {

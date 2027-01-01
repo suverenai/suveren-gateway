@@ -12,7 +12,7 @@ import { StepIndicator } from '../components/StepIndicator';
 import { DomainBadge } from '../components/DomainBadge';
 import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
 import { offeredCommitModes, settleCommitMode, toProtocolMode } from '../lib/commit-mode';
-import { overCapText, shortApproverNames } from '../lib/over-cap-text';
+import { overCapText, shortApproverNames, noApproverCanClear, hardCapSentence } from '../lib/over-cap-text';
 import { effectiveCapKind } from '../lib/team-caps';
 import { scopesOverlap } from '../lib/scope-overlap';
 import { formatScopeFieldValue } from '../lib/scope-labels';
@@ -550,16 +550,25 @@ export function AgentReviewPage() {
   const approvalCapText = approvalCaps.length === 0 ? null : approvalCapForm === 'amount'
     ? limitValueText(profile?.boundsSchema?.fields?.[approvalCaps[0][0]], approvalCaps[0][1])
     : approvalCaps.map(([k, v]) => `${limitLabel(k)} ${limitValueText(profile?.boundsSchema?.fields?.[k], v)}`).join(', ');
-  const { subLine: approversSubLine, bottomNote } = overCapText({
+  // The caps nobody can approve past, labelled: said beside the approval caps (mixed caps), never folded into them.
+  const hardCaps = profileConfig ? Object.entries(profileConfig.caps ?? {}).filter(([k]) => effectiveCapKind(profileConfig, profile?.boundsSchema?.fields?.[k] as never, k) !== 'approval') : [];
+  const hardCapsText = hardCaps.length === 0 ? null : hardCaps.map(([k, v]) => `${limitLabel(k)} ${limitValueText(profile?.boundsSchema?.fields?.[k], v)}`).join(', ');
+  const overCapInput = {
     mode: toProtocolMode(commitMode),
     anyCap: hasCaps,
     approvalCapText,
     approvalCapForm,
     allCapsText: giveCapText,
+    hardCapsText,
+    hardCapCount: hardCaps.length,
     otherApprovers: (approverShortNames.length === approverIds.length ? approverShortNames : approverNames).filter((_, i) => approverIds[i] !== user?.id),
     approvals: profileConfig?.approvals ?? 1,
-  });
-  const showBottomNote = !!(profileConfig?.approvers?.length) && bottomNote !== '';
+  };
+  const { subLine: approversSubLine, bottomNote } = overCapText(overCapInput);
+  // Nobody can approve above the cap: the approvers' list gets no "must approve first" header (the AS refuses such a ticket).
+  const capCannotBeCleared = noApproverCanClear(overCapInput);
+  // Also with caps and no approver at all: the person learns before giving that an action above a cap is refused.
+  const showBottomNote = !authData.isPersonal && bottomNote !== '';
   const approverBlocked = chain && giveBlocked(approverLines(approverIds.map(id => ({ userId: id, name: id })), unconfirmedIds), user?.id);
   // The profile may allow only some modes (e.g. review only); offer exactly
   // those — the AS refuses any other (commitment_mode_not_allowed).
@@ -849,7 +858,12 @@ export function AgentReviewPage() {
                   </>
                 ) : chain && approverIds.length > 0 ? (
                   <GiveApprovers
-                    capText={giveCapText}
+                    capText={approvalCapText}
+                    capForm={approvalCapForm}
+                    allCapsText={giveCapText}
+                    anyCap={hasCaps}
+                    refusedLine={capCannotBeCleared ? approversSubLine : hardCapsText ? hardCapSentence(hardCapsText, hardCaps.length) : undefined}
+                    cannotClear={capCannotBeCleared}
                     count={profileConfig?.approvals ?? 1}
                     approvers={approverLines(approverIds.map((id, i) => ({ userId: id, name: approverNames[i] ?? id })), unconfirmedIds)}
                     adminName={adminName || S13.heldAdminUnknown}
@@ -1009,7 +1023,7 @@ export function AgentReviewPage() {
           </div>
         )}
 
-        <div style={{ marginTop: '1rem', fontSize: '0.75rem', color: 'var(--text-tertiary)', textAlign: 'center', display: showBottomNote ? 'block' : 'none' }}>
+        <div data-testid="give-bottom-note" style={{ marginTop: '1rem', fontSize: '0.75rem', color: 'var(--text-tertiary)', textAlign: 'center', display: showBottomNote ? 'block' : 'none' }}>
           {bottomNote}
         </div>
       </div>

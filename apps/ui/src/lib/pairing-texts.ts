@@ -119,7 +119,7 @@ const ERRORS_BASE: Record<string, string> = liveTexts({
   pairing_unknown: 'This request to add a device has ended. Start again.',
   cannot_grant: 'This computer cannot add devices. Nothing changed.',
   admitter_cannot_grant: 'The phone that scanned this code cannot add devices. Use another device.',
-  as_key_mismatch: 'The phone and this computer do not use the same suveren.ai. Nothing was added. Do not go on, and tell whoever runs your account.',
+  as_key_mismatch: 'The phone and this computer do not use the same suveren.ai. Nothing was added. Do not go on, and tell support.',
   check_cancelled: 'Cancelled on the phone. Nothing was added.',
   cancelled_by_phone: 'The phone ended this. Nothing was added.',
   store_failed: 'suveren.ai has added this computer, but this computer could not keep the account. Use your master code to set it up again.', // (= P.store_failed)

@@ -74,9 +74,9 @@ export const P = liveTexts({
   keptButton: 'Continue', // = T.codeKeptButton (48)
 
   doKeys: 'Setting up this phone...',
-  doPasskey: 'Your phone now asks for your touch. This saves a passkey for this app.',
+  doPasskey: 'Your phone now asks for your screen lock. This saves a passkey for this app.',
   doSign: 'Preparing your account...',
-  doCheck: 'Your phone asks for your touch once more, to confirm your account.',
+  doCheck: 'Your phone asks for your screen lock once more, to confirm your account.',
   doSend: SP.sending, // shared (approval-card pairing-texts)
   setupDoneTitle: 'This phone is ready',
   setupDoneBody: SP.joinedBody, // shared (approval-card pairing-texts)
@@ -114,7 +114,7 @@ export const P = liveTexts({
   admitChooseBody: 'Tap the code your computer shows. A wrong code ends this, and nothing is added.', // (20.11)
   admitListTitle: SP.admitListTitle, // shared (approval-card pairing-texts)
   admitNew: SP.admitNew, // shared (approval-card pairing-texts)
-  admitChecking: 'Your phone asks for your touch, to add the computer.',
+  admitChecking: 'Your phone asks for your screen lock, to add the computer.',
   admitDoneTitle: SP.admitDoneTitle, // shared (approval-card pairing-texts)
   admitDoneList: SP.admitDoneList, // shared (approval-card pairing-texts)
   admitAfter: 'Do not type a login for a connected system (for example your email password) on the new computer until it appears in this list.', // (4.3 "The admitter's device list is the truth")
@@ -135,10 +135,10 @@ export const P = liveTexts({
 
   // ─── The session ──────────────────────────────────────────────────────────────
   openTitle: 'Open the app',
-  openBody: 'Touch to open the app. It locks itself when you leave it for a while, so nobody else can read your requests.', // (DEC-47)
-  openButton: 'Open with a touch',
-  openBusy: 'Waiting for your touch...', // = S13.giveBusy
-  openEnded: 'The app locked itself because you left it for a while. Touch to open it again.',
+  openBody: 'Open the app with your screen lock. It locks itself when you leave it for a while, so nobody else can read your requests.', // (DEC-47)
+  openButton: 'Open with your screen lock',
+  openBusy: 'Waiting for your screen lock...', // = S13.giveBusy
+  openEnded: 'The app locked itself because you left it for a while. Open it again with your screen lock.',
   forgetButton: 'Clear this app\'s data on this phone',
   forgetNote: 'This clears only this app\'s data on this phone. Your account and your other devices stay as they are.',
 
@@ -157,10 +157,10 @@ export const P = liveTexts({
   cardFromColleague: (name: string) => `From ${name}. Checked on this phone: ${name} is on your team and you may decide this.`,
   cardBlockedTitle: 'You cannot decide this request here',
   cardBlockedNothing: 'Nothing was decided.',
-  decideAskTouch: 'The app locked itself meanwhile. Touch to go on with your decision.', // (the check comes before the decision, DEC-47)
+  decideAskTouch: 'The app locked itself meanwhile. Use your screen lock to go on with your decision.', // (the check comes before the decision, DEC-47)
   // An AI-proposed mandate (or change) whose give the computer has not sent here (yet): the person gives it with their touch, never by approving.
   mandateGettingReady: 'Your computer is getting this ready…', // approved 2026-12-01
-  mandateGivenNotApproved: 'You give this mandate with your touch, not by approving it. It appears here once your computer has prepared it. You can also give it on your computer.',
+  mandateGivenNotApproved: 'You give this mandate with your screen lock, not by approving it. It appears here once your computer has prepared it. You can also give it on your computer.',
   listFailed: 'The list could not be read. Nothing changed. Try again.',
 
   // ─── Time ─────────────────────────────────────────────────────────────────────
@@ -196,14 +196,16 @@ export const P = liveTexts({
   removeLogins: (label: string): string => `The logins of your connected systems stay on ${label} until someone clears Suveren\'s data on it. If it was lost or stolen, change those passwords too.`,
   removeSelfEffect: 'This phone can no longer sign in, read requests or decide. The app then clears its data on this phone.',
   removeListAfter: SP.admitListTitle, // shared (approval-card pairing-texts): "Your devices after this:"
-  removeButton: 'Remove with your touch', // (DEC-85: "... with your touch")
+  removeButton: 'Remove with your screen lock', // (DEC-85 "... with your touch"; 2027-01-01 "screen lock": true on Face ID, fingerprint and PIN phones)
   /** UI review (DEC-88): the destructive button names what it removes. Replaces removeButton on the screen. */
   // Approved 2026-12-23: shown when, after this removal, ONE device that can confirm changes is left (read from this person's own verified chain).
   removeLastButOne: 'This leaves you one device that can confirm changes. If it is lost, you cannot add or remove people in your team.', // approved 2026-12-23
   // Approved 2026-12-23: the button on that screen.
   removeAnyway: (_label: string, _self: boolean): string => 'Remove it anyway', // approved 2026-12-23
-  removeButtonNamed: (label: string, self: boolean): string => (self ? 'Remove this phone with your touch' : `Remove ${label} with your touch`),
-  touchWait: 'Waiting for your touch…', // (maintainer 2026-11-20: the only line while the system's touch window comes)
+  removeButtonNamed: (label: string, self: boolean): string => (self ? 'Remove this phone with your screen lock' : `Remove ${label} with your screen lock`),
+  touchWait: 'Waiting for your screen lock…',
+  /** The dashboard passkey card's button on the phone (the shared card says "touch", untrue on a Face ID or PIN phone). */
+  passkeyApprove: 'Approve with your screen lock', // (maintainer 2026-11-20: the only line while the system's touch window comes)
   // A computer's change to a connector login, confirmed here (stage D3, mockup E1–E3; plan 7 phone path)
   changeRowType: 'Change', // (mockup E1)
   changeRemoveTitle: (name: string) => `Remove the login of "${name}"`, // (mockup E1; gateway changeSentence)
@@ -215,7 +217,7 @@ export const P = liveTexts({
   changeFieldSecret: 'changes (the value is not shown)',
   changeScope: 'This confirms this one change only.', // = T.confirmScope (72)
   changeRunsOut: (left: string) => `Runs out in ${left}.`, // (mockup E2)
-  changeConfirmButton: 'Confirm with your touch', // (DEC-85: "... with your touch")
+  changeConfirmButton: 'Confirm with your screen lock', // (DEC-85 "... with your touch"; 2027-01-01 "screen lock": true on Face ID, fingerprint and PIN phones)
   changeDeny: 'Do not allow', // (mockup E2)
   changeConfirming: 'Confirming…', // (approved mockup v6: after the touch)
   changeConfirmed: 'Confirmed', // (approved mockup v6: the gateway's result stamp)
@@ -241,7 +243,7 @@ export const P = liveTexts({
   rotateNewTitle: 'Your new master code',
   rotateNewPaper: 'Write it on paper. Do not take a screenshot or save it in a file on this phone.', // (DEC-85: paper only, no print)
   rotateNewAgain: 'New master code, typed again',
-  rotateButton: 'Replace code with your touch', // (DEC-85: "... with your touch")
+  rotateButton: 'Replace code with your screen lock', // (DEC-85 "... with your touch"; 2027-01-01 "screen lock": true on Face ID, fingerprint and PIN phones)
   rotateEmail: (to: string | null): string => (to ? `We sent an email to ${to}. Open the link in it on this phone.` : 'We sent an email to the address of your account. Open the link in it on this phone.'),
   rotateCompare: 'Check that the page from the email shows this number:',
   rotateWaiting: 'Waiting for the email link...',
@@ -266,12 +268,12 @@ export const P = liveTexts({
   giveTitle: (title: string) => `Give the mandate for ${title}`, // = S13 screen 1 title
   renewTitle: (title: string) => `Extend the mandate for ${title}`, // (DEC-90: a renewal on the phone)
   giveFrom: (device: string, when: string) => `Prepared on ${device}, ${when}.`,
-  giveRead: 'This is what you sign with your touch. Read it first.',
+  giveRead: 'This is what you sign with your screen lock. Read it first.',
   giveMay: 'What your AI may do', // = S13
   giveLimits: 'Limits', // = S13
   giveScope: 'Scope', // = S13
   giveHowLong: 'How long', // = S13
-  giveLasts: 'From your touch for', // = S13
+  giveLasts: 'From when you sign, for', // = S13
   giveApprovals: 'Approvals', // = S13
   giveAboveCap: (n: number) => `Above the limit, ${n} of these people must approve first:`,
   giveCheckCode: 'Check identity code', // (UI review, DEC-88)
@@ -280,8 +282,8 @@ export const P = liveTexts({
   giveAnyDevice: 'You can do this on any of your devices. The mandate then holds for all of them.', // = S13
   giveReject: 'Reject', // = the gateway card's word
   giveAskChanges: 'Ask for changes', // = the gateway card's word
-  giveButton: 'Give this mandate with your touch', // (DEC-85)
-  changeButton: 'Change with your touch', // (mockup B1, DEC-85)
+  giveButton: 'Give this mandate with your screen lock', // (DEC-85)
+  changeButton: 'Change with your screen lock', // (mockup B1, DEC-85)
   changeRowKind: 'Change to give',
   giveSigning: 'Signing…', // = the gateway's working word
   giveSigned: 'Signed', // = the gateway's stamp word
@@ -293,7 +295,7 @@ export const P = liveTexts({
   endTitle: 'End a mandate', // = S13 screen 4
   endStops: 'Your AI stops using it at once.', // = S13
   endFinal: 'This cannot be undone. To work again, you give a new mandate.', // = S13
-  endNoTouch: 'You do not need your touch to end a mandate.', // (mockup B2)
+  endNoTouch: 'You do not need your screen lock to end a mandate.', // (mockup B2)
   endKeep: 'Keep it', // = S13
   endButton: (title: string) => `End the mandate for ${title}`, // = S13.endButtonNamed
   endDone: (title: string) => `The mandate for ${title} has ended.`,
@@ -312,33 +314,33 @@ const BLOCKED: Record<string, string> = liveTexts({
   not_pending: 'This request was already decided, or it ran out.',
   content_not_here: 'This phone cannot open this request yet. Another of your devices will pass on the key it needs. Try again in a little while.', // (= S8.notYetOpenable, shorter)
   content_unreadable: 'This phone cannot open this request. Decide it on another of your devices.',
-  content_mismatch: 'What this phone reads in this request is not what suveren.ai says your AI asked. Do not approve it. Tell whoever runs your account.', // (the fingerprint differs)
+  content_mismatch: 'What this phone reads in this request is not what suveren.ai says your AI asked. Do not approve it. Tell support.', // (the fingerprint differs)
   context_missing: 'The details that belong to this request did not arrive. Decide it on your computer.',
   context_unreadable: 'The details that belong to this request could not be opened. Decide it on your computer.',
-  context_mismatch: 'The details suveren.ai holds for this request do not match what your AI asked. Do not approve it. Tell whoever runs your account.', // (the execution context differs)
+  context_mismatch: 'The details suveren.ai holds for this request do not match what your AI asked. Do not approve it. Tell support.', // (the execution context differs)
   crypto_unavailable: 'This browser cannot run the checks this app needs, so you cannot decide requests here. Nothing was decided. Decide this one on your computer.', // (no WebCrypto in this browser)
   mandate_unavailable: 'The mandate behind this request could not be found. Try again, or decide on your computer.',
   mandate_invalid: 'The mandate behind this request cannot be read. Decide it on your computer.',
-  mandate_signature: 'The mandate behind this request has no valid signature from suveren.ai. Do not approve it. Tell whoever runs your account.',
+  mandate_signature: 'The mandate behind this request has no valid signature from suveren.ai. Do not approve it. Tell support.',
   mandate_expired: 'The mandate behind this request has run out. Nothing can be approved under it.',
   mandate_ended: 'The mandate behind this request was ended. Nothing can be approved under it.',
   profile_unavailable: 'The rules that this mandate refers to could not be found. Try again later.',
-  profile_mismatch: 'The rules that suveren.ai gave for this mandate are not the ones it was made under. Do not approve it. Tell whoever runs your account.',
+  profile_mismatch: 'The rules that suveren.ai gave for this mandate are not the ones it was made under. Do not approve it. Tell support.',
   not_an_approver: 'You are not one of the people who may approve this request. Nothing was decided.',
   owner_chain_unavailable: 'Cannot check who made this request right now. Nothing was decided. Try again soon.',
-  owner_chain_invalid: 'Who made this request could not be confirmed. Do not approve it. Tell whoever runs your account.',
-  owner_chain_changed: 'Something about this person\'s devices changed in a way that cannot be right. Do not approve it. Tell whoever runs your account.',
+  owner_chain_invalid: 'Who made this request could not be confirmed. Do not approve it. Tell support.',
+  owner_chain_changed: 'Something about this person\'s devices changed in a way that cannot be right. Do not approve it. Tell support.',
   team_unavailable: 'Your team\'s list of members is not available. Nothing was decided. Ask your team\'s administrator.',
   team_list_invalid: 'Your team\'s list of members could not be verified. Do not approve this request. Tell your team\'s administrator.',
   team_list_changed: 'Your team\'s list of members changed in a way this phone does not accept. Do not approve this request. Tell your team\'s administrator.',
   team_anchor_missing: 'Your computer has not yet confirmed who runs your team. Do that on your computer first. Nothing was decided.',
   you_not_in_team: 'Your team\'s list does not include you. Nothing was decided. Ask your team\'s administrator.',
   owner_not_in_team: 'The person who made this request is not on your team\'s list. Do not approve it. Tell your team\'s administrator.',
-  mandate_not_granted: 'This mandate was not given on one of your devices, so nothing can be approved under it. Tell whoever runs your account.', // (no owner grant verifies)
+  mandate_not_granted: 'This mandate was not given on one of your devices, so nothing can be approved under it. Tell support.', // (no owner grant verifies)
   colleague_mandate_not_granted: 'The person who made this request did not give this mandate on one of their devices, so nothing can be approved under it. Tell them or your team\'s administrator.', // (a colleague's request: the owner's grant does not verify; recheck R5 F5, text round addendum 2)
   action_type_missing: 'This request does not say what kind of action it is, so it cannot be checked here. Decide it on your computer.',
-  action_type_unknown: 'This request names a kind of action that its rules do not know. Do not approve it. Tell whoever runs your account.',
-  session_ended: 'The app locked itself. Open it again with your touch.',
+  action_type_unknown: 'This request names a kind of action that its rules do not know. Do not approve it. Tell support.',
+  session_ended: 'The app locked itself. Open it again with your screen lock.',
   reads_failed: 'This request could not be checked right now. Nothing was decided. Try again.',
   proposal_invalid: 'This request could not be read. Nothing was decided.',
 });
@@ -356,20 +358,20 @@ const ERRORS: Record<string, string> = liveTexts({
   generic: 'This did not work. Nothing was changed. Try again.', // (= T.generic 103)
   // The phone's passkey
   cancelled: 'Cancelled. Nothing changed.', // = T.confirmCancelled (81)
-  check_failed: 'Your touch did not work this time. Nothing changed. Try again.', // (T.confirmTouchFailed 82 names Touch ID)
-  no_user_verification: 'This phone did not ask for your touch. Turn on a screen lock for this phone, then try again.',
+  check_failed: 'The screen lock check did not work this time. Nothing changed. Try again.', // (T.confirmTouchFailed 82 names Touch ID)
+  no_user_verification: 'This phone did not ask for your screen lock. Turn on a screen lock for this phone, then try again.',
   unsupported: 'This phone cannot make the passkey this app needs.',
   // suveren.ai
   as_unreachable: 'Cannot reach suveren.ai. Check your internet connection and try again.', // = T.asUnreachable (92)
   as_busy: 'The server is busy. Try again in a minute.',
-  as_unverified: 'The server that answered is not the suveren.ai this app expects. Nothing was sent. Do not go on, and tell whoever runs your account.', // (T.asWrongServer 93)
-  as_key_mismatch: 'The server that answered is not the suveren.ai this app expects. Nothing was sent. Do not go on, and tell whoever runs your account.', // (T.asWrongServer 93)
-  aud_mismatch: 'The server that answered is not the suveren.ai this app expects. Nothing was sent. Do not go on, and tell whoever runs your account.', // (T.asWrongServer 93)
+  as_unverified: 'The server that answered is not the suveren.ai this app expects. Nothing was sent. Do not go on, and tell support.', // (T.asWrongServer 93)
+  as_key_mismatch: 'The server that answered is not the suveren.ai this app expects. Nothing was sent. Do not go on, and tell support.', // (T.asWrongServer 93)
+  aud_mismatch: 'The server that answered is not the suveren.ai this app expects. Nothing was sent. Do not go on, and tell support.', // (T.asWrongServer 93)
   as_answer_invalid: 'suveren.ai had a problem. Nothing changed. Try again later.', // = T.asProblem (94)
   as_error: 'suveren.ai had a problem. Nothing changed. Try again later.', // = T.asProblem (94)
   rate_limited: 'Too many tries. Wait a few minutes, then try again.', // (T 87)
   signin_refused: 'suveren.ai did not let this phone in. Try again; if it repeats, tell support.', // = T.signinRefused (98)
-  session_ended: 'The app locked itself. Open it again with your touch.',
+  session_ended: 'The app locked itself. Open it again with your screen lock.',
   // The chain
   chain_invalid: 'Your list of devices could not be checked. Nothing was saved. Contact support.', // (T.chainMismatch 95)
   chain_rollback: 'Your list of devices does not match what this phone remembers. Contact support.', // (T.chainMismatch 95)
@@ -401,7 +403,7 @@ const ERRORS: Record<string, string> = liveTexts({
   // A decision (decide.ts): the Authority Server's codes, lower-cased. None of them tells the person a code or the server's words.
   not_pending: 'This request was already decided, or it ran out. Nothing changed.',
   content_changed: 'This request changed while you looked at it. Nothing was decided. Open it again.',
-  content_mismatch: 'What suveren.ai holds for this request is not what you saw. Nothing was decided. Tell whoever runs your account.',
+  content_mismatch: 'What suveren.ai holds for this request is not what you saw. Nothing was decided. Tell support.',
   device_decision_required: 'suveren.ai needs this phone\'s signature on the decision, and it was missing. Nothing was decided. Try again; if it repeats, tell support.',
   device_mismatch: 'suveren.ai did not accept this phone for this decision. Nothing was decided. Try again; if it repeats, tell support.',
   not_active: 'This phone is no longer one of your devices. Nothing was decided.',
@@ -416,7 +418,7 @@ const ERRORS: Record<string, string> = liveTexts({
   proposal_already_decided: 'This request was already decided. Nothing changed.',
   mandate_revoked: 'The mandate behind this request was ended. Nothing can be approved under it.',
   mandate_expired: 'The mandate behind this request has run out. Nothing can be approved under it.',
-  check_required: 'Your touch is needed first. Nothing was decided. Try again.',
+  check_required: 'Your screen lock is needed first. Nothing was decided. Try again.',
   // Notifications (push.ts; suveren-as codes lower-cased)
   push_unsupported: 'This phone cannot show notifications from this app.',
   push_denied: 'This phone blocks notifications for Suveren. Allow them in the phone\'s settings, then try again.',
@@ -445,9 +447,9 @@ const ERRORS: Record<string, string> = liveTexts({
   // Giving a mandate on the phone (stage D3, mockup A2–A6)
   give_renewal_is_a_change: 'This extension would change more than the end date. Nothing was signed. Extend it again on your computer.', // (DEC-90)
   give_expired: 'This mandate was waiting too long and has run out. Nothing was signed. Prepare it again on your computer.', // (mockup A6)
-  grant_version_refused: 'A newer version of this mandate was already given. Nothing was signed.', // (mockup A6)
+  grant_version_refused: 'suveren.ai did not accept this version of the mandate. It may have been given or changed on another device meanwhile. Nothing was signed. Prepare it again on your computer.', // (mockup A6; 2027-01-01: true for every cause of GRANT_VERSION_REFUSED, not only a newer version)
   mandate_expired_grant: 'This mandate was waiting too long and has run out. Nothing was signed. Prepare it again on your computer.',
-  check_required_grant: 'Your touch is needed to give a mandate. Nothing was signed. Try again.',
+  check_required_grant: 'Your screen lock is needed to give a mandate. Nothing was signed. Try again.',
   end_failed: 'suveren.ai did not accept ending the mandate. It still runs. Try again.',
 });
 

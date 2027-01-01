@@ -1,18 +1,45 @@
 import { S13 } from './texts';
 import type { ApproverLine } from './give-view';
 
-/** The approvers of a team mandate: who must approve above the limit, and whether the admin confirmed each. Gateway data only. */
-export function GiveApprovers({ capText, count, approvers, adminName, ownId, mode }: {
-  /** The cap in words ("500 EUR"), or null when the team set none. */
-  capText: string | null; count: number; approvers: ApproverLine[]; adminName: string; ownId?: string; mode?: 'review' | 'automatic';
+/**
+ * The approvers of a team mandate: who must approve above the limit, and whether the admin confirmed each. Gateway data only.
+ *
+ * What the header says follows what is true (the page's over-cap-text.ts):
+ *  - no cap (`anyCap` false): the approvers read the intent and gate nothing; no "You" row (nothing to approve).
+ *  - `cannotClear`: nobody can approve above a cap (only hard caps, too few other approvers, the giver the only one): no
+ *    "must approve first" header and no "You" note; `refusedLine` says that the action is refused.
+ *  - otherwise: the approval caps (`capText`, read by `capForm`) and, when there are also caps nobody can approve past, `refusedLine`.
+ */
+export function GiveApprovers({ capText, capForm = 'amount', allCapsText, anyCap, refusedLine, cannotClear = false, count, approvers, adminName, ownId, mode }: {
+  /** The caps an approver clears, in words ("500 EUR"), or null when there is none. */
+  capText: string | null;
+  /** How `capText` reads: one per-action amount, one cap that counts over time, or several (labelled). */
+  capForm?: 'amount' | 'one' | 'several';
+  /** Every cap the team set, in words, for "Up to … your AI acts alone"; defaults to `capText`. */
+  allCapsText?: string | null;
+  /** The team set at least one cap of any kind; defaults to "`capText` is set". */
+  anyCap?: boolean;
+  /** The sentence about caps nobody can approve past (all of them when `cannotClear`). */
+  refusedLine?: string;
+  cannotClear?: boolean;
+  count: number; approvers: ApproverLine[]; adminName: string; ownId?: string; mode?: 'review' | 'automatic';
 }) {
   const others = approvers.filter(a => a.userId !== ownId);
-  const you = ownId !== undefined && approvers.some(a => a.userId === ownId);
+  const capped = anyCap ?? capText !== null;
+  const within = allCapsText ?? capText;
+  // The giver is listed only where the note beside them is true: someone else approves their AI's actions above the cap.
+  const you = ownId !== undefined && approvers.some(a => a.userId === ownId) && capped && !cannotClear && capText !== null;
   const blocked = others.filter(a => a.state === 'unconfirmed');
+  const header = !capped
+    ? S13.giveApproversAll(count)
+    : cannotClear || capText === null
+      ? null
+      : capForm === 'amount' ? S13.giveApproversAbove(capText, count) : S13.giveApproversOver(capText, count, capForm === 'several');
   return (
     <div data-testid="give-approvers">
-      {capText && mode === 'automatic' && <p style={{ margin: '0 0 0.25rem' }}>{S13.giveWithinCaps(capText)}</p>}
-      <p style={{ margin: '0 0 0.25rem' }}>{capText ? S13.giveApproversAbove(capText, count) : S13.giveApproversAll(count)}</p>
+      {within && capped && mode === 'automatic' && <p style={{ margin: '0 0 0.25rem' }}>{S13.giveWithinCaps(within)}</p>}
+      {refusedLine && <p style={{ margin: '0 0 0.25rem' }} data-testid="give-refused">{refusedLine}</p>}
+      {header && <p style={{ margin: '0 0 0.25rem' }}>{header}</p>}
       <ul style={{ margin: 0, paddingLeft: '1.1rem' }}>
         {others.map(a => (
           <li key={a.userId} data-testid="give-approver" data-state={a.state}>

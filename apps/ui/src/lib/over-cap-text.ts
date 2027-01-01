@@ -24,6 +24,13 @@ export type OverCapInput = {
   approvalCapForm?: CapForm;
   /** Every cap the team set, in words as the page formats them; null when there is none. */
   allCapsText: string | null;
+  /**
+   * The caps nobody can approve past (every kind but "approval": a hard cap, an enum cap, a read limit), labelled
+   * ("Daily total 500 EUR"); null when there is none. Named beside the approval caps, so every cap is said truly.
+   */
+  hardCapsText?: string | null;
+  /** How many caps `hardCapsText` names (one reads "the other cap", several "one of the other caps"). */
+  hardCapCount?: number;
   /** The approvers by the page's names, the person giving not among them. */
   otherApprovers: string[];
   /** How many approvals above the cap. */
@@ -66,6 +73,19 @@ export function aboveCapReview(capText: string, otherApprovers: string[], approv
   return `${REVIEW_FIRST} ${above}`;
 }
 
+/** The sentence for the caps nobody can approve past, said after the approval-cap sentence (the caps are labelled). */
+export function hardCapSentence(capsText: string, count: number): string {
+  return `If an action breaks ${count > 1 ? 'one of the other caps' : 'the other cap'} (${capsText}), it is refused. Nobody can approve it.`;
+}
+
+/**
+ * Nothing an approver can clear: the team set caps, but none an approver clears, or fewer other approvers than approvals
+ * (rule 5: every cap is then hard; the Authority Server refuses the ticket, APPROVAL_IMPOSSIBLE), or the giver is the only one.
+ */
+export function noApproverCanClear(i: Pick<OverCapInput, 'anyCap' | 'approvalCapText' | 'otherApprovers' | 'approvals'>): boolean {
+  return i.anyCap && (i.approvalCapText === null || i.otherApprovers.length === 0 || i.otherApprovers.length < i.approvals);
+}
+
 export function overCapText(i: OverCapInput): OverCapText {
   const same = (s: string): OverCapText => ({ subLine: s, bottomNote: s });
   if (!i.anyCap) {
@@ -75,15 +95,17 @@ export function overCapText(i: OverCapInput): OverCapText {
   }
   // Nothing an approver can clear: only hard caps, or fewer other approvers than approvals (rule 5: every cap is then hard,
   // the action above it is refused, not routed). The person must know before giving.
-  if (i.approvalCapText === null || i.otherApprovers.length === 0 || i.otherApprovers.length < i.approvals) {
+  if (noApproverCanClear(i) || i.approvalCapText === null) {
     const caps = i.allCapsText ?? i.approvalCapText;
     if (!caps) return same('');
     const refused = `If an action breaks a cap (${caps}), it is refused. Nobody can approve it.`;
     return same(i.mode === 'review' ? `${REVIEW_FIRST} ${refused}` : refused);
   }
   const form = i.approvalCapForm ?? 'amount';
-  if (i.mode === 'automatic') return same(aboveCapAutomatic(i.approvalCapText, i.otherApprovers, i.approvals, form)); // owner 2026-12-31: exactly (b), nothing after it
-  return same(aboveCapReview(i.approvalCapText, i.otherApprovers, i.approvals, form));
+  // Mixed caps: the caps nobody can approve past are named too (a sentence after, never folded into the approval cap).
+  const hard = i.hardCapsText ? ` ${hardCapSentence(i.hardCapsText, i.hardCapCount ?? 1)}` : '';
+  if (i.mode === 'automatic') return same(aboveCapAutomatic(i.approvalCapText, i.otherApprovers, i.approvals, form) + hard); // owner 2026-12-31: exactly (b), nothing after it when it is the only cap
+  return same(aboveCapReview(i.approvalCapText, i.otherApprovers, i.approvals, form) + hard);
 }
 
 /**

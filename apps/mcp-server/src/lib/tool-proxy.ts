@@ -122,12 +122,19 @@ async function unreadableForNote(unreadableFor: string[], state: SharedState): P
 }
 
 /**
- * Device keys, step 8: readers that got no wrap. The AI is told what it means and the codes (the person's card words each
- * code, approval-card `S8`); the codes include alarms, so the line claims no cause (text round 2027-01-01).
+ * A ticket was issued (the Authority Server counted it) and the action did not run. The Authority Server never gives a count
+ * back (protocol 0.8, Execution Context Schema rule 6), so a new try is a new ticket and counts again (text round 2027-01-01).
  */
-function unreadableReadersNote(readers: Array<{ did: string; code: string }> | undefined): string {
+export const TICKET_COUNTED_NOT_RUN = 'The ticket was issued and stays counted against the mandate\'s limits. Trying again is a new action and counts again.';
+
+/**
+ * Device keys, step 8: readers that got no wrap. The AI is told what it means and the codes. The person's card names who
+ * cannot read the proposal, not why: it gets the readers' DIDs, not the codes (ApprovalBody, `proposal-cannot-read`). The
+ * codes include alarms, so the line claims no cause (text round 2027-01-01; corrected after the independent review).
+ */
+export function unreadableReadersNote(readers: Array<{ did: string; code: string }> | undefined): string {
   if (!readers || readers.length === 0) return '';
-  return `\nNote: ${readers.length === 1 ? '1 person who should see this proposal cannot' : `${readers.length} people who should see this proposal cannot`} read its content (codes: ${[...new Set(readers.map((r) => r.code))].join(', ')}). Tell the person. The approval page the person opens names them and says why; do not explain the codes yourself.`;
+  return `\nNote: ${readers.length === 1 ? '1 person who should see this proposal cannot' : `${readers.length} people who should see this proposal cannot`} read its content (codes: ${[...new Set(readers.map((r) => r.code))].join(', ')}). Tell the person. The approval page names who cannot read it. Do not explain the codes yourself.`;
 }
 
 /**
@@ -2565,7 +2572,7 @@ function createGatedToolHandlerInner(
           // the gateway.
           if (err instanceof ArchiveWriteError) {
             return {
-              content: [{ type: 'text', text: `Blocked: the ticket could not be archived locally — ${err.message}. The action was not executed.` }],
+              content: [{ type: 'text', text: `Blocked: the ticket could not be archived locally — ${err.message}. The action was not executed. ${TICKET_COUNTED_NOT_RUN}` }],
               isError: true,
             };
           }
@@ -2884,7 +2891,7 @@ function createGatedToolHandlerInner(
           if (retryLater) return { content: [{ type: 'text', text: retryLater }], isError: true };
           // SP unreachable — fail closed
           return {
-            content: [{ type: 'text', text: `SP unavailable — tool call blocked. ${err instanceof Error ? err.message : ''} Nothing ran. Tell the person the Authority Server cannot be reached; they check their connection and the gateway's sign-in on the page, then you try again.` }],
+            content: [{ type: 'text', text: `The Authority Server cannot be reached — tool call blocked. ${err instanceof Error ? err.message : ''} Nothing ran. The Authority Server may still have counted this request against the mandate's limits. A new try counts again. Tell the person the Authority Server cannot be reached; they check their connection and the gateway's sign-in on the page, then you try again.` }],
             isError: true,
           };
         }
@@ -2914,7 +2921,8 @@ function createGatedToolHandlerInner(
         // The values the gateway computed (manifest `injectArgs`), not the AI's: the connector requires them.
         try { outgoingArgs = injectComputedArgs(tool, outgoingArgs); } catch (err) {
           if (!(err instanceof MappingRefusal)) throw err;
-          return { content: [{ type: 'text', text: mappingRefusalText(tool.namespacedName, err.message) }], isError: true };
+          // After the ticket: it was issued and counted, so "no ticket was requested" would be untrue here.
+          return { content: [{ type: 'text', text: mappingRefusalText(tool.namespacedName, err.message, { afterTicket: true }) }], isError: true };
         }
         // AU10 — `_source` (the AI's request link) is a card-display-only
         // field; the downstream tool never sees it (doc §1).

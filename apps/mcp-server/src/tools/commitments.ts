@@ -1118,12 +1118,13 @@ export const STOPPED_BEFORE_RUN = 'stopped-before-run';
 /**
  * The gateway stopped between the ticket and the run and does not resume it: too old to run (RESUME_MAX_AGE_SECONDS), or no
  * readable kept copy of the approved arguments exists (#406); a later check of a row closed so says the same. One sentence for
- * both, true for both. Approved 2026-12-30 (text round addendum 2, E5 B); it replaces item 29.1's "too old" sentence.
+ * both, true for both. Approved 2026-12-30 (text round addendum 2, E5 B); it replaces item 29.1's "too old" sentence. 2027-01-01:
+ * the issued ticket stays counted and a new attempt counts again (the Authority Server never gives a count back), said too.
  * Exported for its test.
  */
 export function stoppedBeforeRunningText(proposalId: string): string {
   return `Proposal ${proposalId} was approved and its ticket was issued, but this gateway stopped before running it — nothing ran. ` +
-    'A new attempt needs a new request and approval.';
+    'That ticket still counts against the mandate\'s limits. A new attempt needs a new request and approval, and counts again.';
 }
 
 /**
@@ -1132,7 +1133,7 @@ export function stoppedBeforeRunningText(proposalId: string): string {
  */
 function notHandedBackText(proposalId: string): string {
   return `Proposal ${proposalId} was approved and its ticket was issued, but this gateway stopped before running it — nothing ran. ` +
-    'A new attempt needs a new request and approval.';
+    'That ticket still counts against the mandate\'s limits. A new attempt needs a new request and approval, and counts again.';
 }
 
 /** What the poll sweep remembers in one process: proposals it is done with, and how often it tried the others. */

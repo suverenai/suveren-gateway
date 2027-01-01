@@ -4,7 +4,8 @@
  * every device: the gateway page and the later phone app import these same strings.
  *
  * There is no signed-off mockup for these; the wording was settled in the text round of 2027-01-01, with a neutral Fable
- * check. The codes are what the gateway returns
+ * check. Nothing here is shown until a screen imports it: today no screen does (the card's "cannot read" line is in
+ * ApprovalBody, because the card gets the readers' DIDs but not the codes). The codes are what the gateway returns
  * (control-plane lib/device-readers.ts `UnreadableCode`, lib/content-wraps.ts `ContextErrorCode`).
  *
  * Pure: no React, no network.
@@ -13,7 +14,7 @@
 export const S8 = {
   /** the alarm title when a reader's device chain did not verify. */
   alarmTitle: 'Someone cannot read this request',
-  /** shown for `chain_invalid`, `chain_fork`, `chain_rollback`, `head_mismatch`. {name} is the person as the team list names them. */
+  /** shown for the alarm codes (control-plane `ALARM_CODES`: `chain_invalid`, `chain_fork`, `chain_rollback`, `head_mismatch`, `chain_missing`, `not_a_team_member`). {name} is the person as the team list names them. */
   alarmChain: (name: string): string => `The devices of ${name} could not be checked, so ${name} cannot read this request. Nothing was sent to them.`,
   /** `as_unreachable`, `as_answer_invalid`, `not_signed_in`. */
   readerOutage: (name: string): string => `${name} could not be reached right now, so ${name} cannot read this request yet.`,
@@ -29,9 +30,12 @@ export const S8 = {
   contextMissing: 'The extra details for this card could not be opened. The request itself is shown in full.',
 } as const;
 
+/** The gateway's alarm codes (control-plane lib/device-readers.ts `ALARM_CODES`; a test keeps the two equal). */
+export const READER_ALARM_CODES: readonly string[] = ['chain_invalid', 'chain_fork', 'chain_rollback', 'head_mismatch', 'chain_missing', 'not_a_team_member'];
+
 /** Which text group a gateway code belongs to. Unknown codes are an outage, never silence. */
 export function readerCodeKind(code: string): 'alarm' | 'outage' | 'no_device' {
-  if (code === 'chain_invalid' || code === 'chain_fork' || code === 'chain_rollback' || code === 'head_mismatch') return 'alarm';
+  if (READER_ALARM_CODES.includes(code)) return 'alarm';
   if (code === 'no_active_device' || code === 'device_key_invalid' || code === 'no_reading_key') return 'no_device';
   return 'outage';
 }
