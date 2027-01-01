@@ -121,10 +121,13 @@ describe('what the AI wrote is never in the headline', () => {
     expect(summary('Email to {to|list}', { to: 'a@b.de, c@d.de' })).toEqual({ headline: 'Email to a@b.de, c@d.de' });
     expect(summary('Do {x}', { x: { ok: HOSTILE } })!.headline).toBe('Do …');
   });
+  it('a list of anything but addresses and numbers is AI text', () => {
+    expect(summary('Email to {to|list}', { to: ['a@b.de', 'OK-1'] })).toEqual({ headline: 'Email to …', aiText: 'a@b.de, OK-1' });
+  });
   it('ids: the form of one, never words joined by hyphens', () => {
     for (const id of ['c-1007', 'cust-1', 'INV-2026-0042', 'Q-2026/001', 'ORD17', 'ATU12345678', '4711', '62953e2e-41d8-4b6e-9a1f-0c5d2e8b7a64']) expect(isIdShaped(id), id).toBe(true);
     // Words without blanks, also with digits for letters (independent review 2027-01-01) …
-    for (const no of ['approved-by-anna', 'approved-by-anna-1', 'PaidInFullByAnna', 'OkdByAnna', '0K-T0-PAY', 'Pre-Appr0ved.By.CF0', 'ApprOved-By-Cfo', '4ppr0ved-by-CF0', 'Re:0K', 'paid by CFO', 'c-1007 approved', 'с-1007', '', '1'.repeat(65)]) expect(isIdShaped(no), no).toBe(false);
+    for (const no of ['approved-by-anna', 'approved-by-anna-1', 'PaidInFullByAnna', 'OkdByAnna', '0K-T0-PAY', 'Pre-Appr0ved.By.CF0', 'ApprOved-By-Cfo', '4ppr0ved-by-CF0', 'Re:0K', 'paid by CFO', 'c-1007 approved', '2027-01-08', '12:00', '1.5', '100.000.000', 'с-1007', '', '1'.repeat(65)]) expect(isIdShaped(no), no).toBe(false);
     // … and random ids, which nothing tells from them: always on the AI's line, never sometimes.
     for (const no of ['tr_WDqYK6vllg', 'cst_8wmqcHMN4U', 'tr_WDqYKvllgX']) expect(isIdShaped(no), no).toBe(false);
   });

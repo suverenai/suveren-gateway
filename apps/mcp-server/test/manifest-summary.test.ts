@@ -41,7 +41,7 @@ describe('invalidSummaryReason', () => {
 
 describe('invalidSummaryScopeReason — {x|scope} only for a required, checked scope field', () => {
   const id = 'github.com/humanagencyprotocol/hap-profiles/summary-scope-test@0.1';
-  registerProfile(id, { id, scopeSchema: { fields: { repos: { type: 'string', required: true, constraint: { type: 'string', enforceable: ['subset'] } }, note: { type: 'string', required: true }, maybe: { type: 'string', constraint: { type: 'string', enforceable: ['subset'] } } } } } as never);
+  registerProfile(id, { id, scopeSchema: { fields: { repos: { type: 'string', required: true, constraint: { type: 'string', enforceable: ['subset'] } }, note: { type: 'string', required: true, constraint: { type: 'string', enforceable: [] } }, maybe: { type: 'string', constraint: { type: 'string', enforceable: ['subset'] } } } } } as never);
   const reason = (field: string) => invalidSummaryScopeReason({ profile: id, toolGating: { overrides: { t: { summary: 'Release {x|scope}', executionMapping: { x: field } } } } } as never);
   it('accepts such a field, refuses an unchecked one, an optional one, a limit', () => {
     expect(reason('repos')).toBeNull();

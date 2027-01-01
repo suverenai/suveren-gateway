@@ -19,7 +19,7 @@
  *                        card's read — the same rule as the Now / New table), else `currency`.
  *                        Not a number → AI text
  *   {path|percent}       "5 %" — the card's own percent format. Not a number → AI text
- *   {path|list}          an array as "a, b +2", when every entry is an e-mail address, a number or an id; else AI text
+ *   {path|list}          an array as "a, b +2", when every entry is an e-mail address or a number; else AI text
  *   {path|date}          an ISO date/time as a short local date. Anything else → AI text
  *   {path|id}            an identifier, in full, when it is a numbered one or a UUID (`isIdShaped`); else AI text
  *   {path|scope}         a value of a required, checked scope field: the manifest's executionMapping maps this argument
@@ -108,11 +108,11 @@ function asNumber(v: unknown): number | undefined {
 
 /**
  * A numbered identifier ("c-1007", "INV-2026-0042", "ATU12345678") or a UUID: at most four letters in front, then only
- * digits. A random id ("tr_WDqYK6vllg") is not accepted on purpose: no form tells it from words written without blanks
+ * digits; not a date, a time or an amount. A random id ("tr_WDqYK6vllg") is not accepted on purpose: no form tells it from words written without blanks
  * ("PaidInFullByAnna", "0K-T0-PAY"), so it stands on the AI's line, always, instead of passing sometimes.
  */
 export function isIdShaped(s: string): boolean {
-  return UUID.test(s) || (s.length <= 64 && /^(?:[A-Za-z]{1,4}[-_.:/]?)?\d+(?:[-_.:/]\d+)*$/.test(s));
+  return UUID.test(s) || (s.length <= 64 && !ISO_DATE.test(s) && /^(?:[A-Za-z]{1,4}[-_/]?)?\d+(?:[-_/]\d+)*$/.test(s));
 }
 
 /** A date that exists ("2027-02-31" does not), as a short local date; a date without a time is that day everywhere. */
@@ -150,10 +150,10 @@ function rawText(v: unknown): string {
   return typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v);
 }
 
-/** Entries as "a, b +2"; undefined when one is neither an address nor an id. */
+/** Entries as "a, b +2"; undefined when one is neither an address nor a number. */
 function plainList(v: unknown): string | undefined {
   const items: unknown[] = Array.isArray(v) ? v : typeof v === 'string' ? v.split(/[,;]/).map((x) => x.trim()).filter(Boolean) : [v];
-  if (!items.every((x) => typeof x === 'number' || (typeof x === 'string' && (EMAIL.test(x) || isIdShaped(x))))) return undefined;
+  if (!items.every((x) => typeof x === 'number' || (typeof x === 'string' && EMAIL.test(x)))) return undefined;
   return items.length > 2 ? `${items.slice(0, 2).join(', ')} +${items.length - 2}` : items.join(', ');
 }
 

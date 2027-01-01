@@ -336,7 +336,7 @@ Example: `"Payment of {amount|money}: {description|short}"` shows the headline "
 |---|---|
 | `{x\|money}`, `{x\|percent}` | it is a number |
 | `{x\|date}` | it is an existing date such as `2027-01-08` |
-| `{x\|list}` | every entry is an e-mail address, a number or an id |
+| `{x\|list}` | every entry is an e-mail address or a number |
 | `{x\|id}` | it is a numbered id (`c-1007`, `INV-2026-0042`) or a UUID. A random id such as `tr_WDqYK6vllg` is shown on the AI's line, because nothing tells it from words without blanks |
 | `{x\|ref}` | the gateway read the record's name itself through a `preview` with `attach`; else a short id |
 | `{x\|scope}` | `executionMapping` maps `x` straight to a required scope field that has a constraint (the gateway refuses the manifest otherwise), and it is one word |

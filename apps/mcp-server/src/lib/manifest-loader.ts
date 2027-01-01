@@ -1786,8 +1786,8 @@ export function invalidSummaryScopeReason(manifest: Pick<IntegrationManifest, 'p
     for (const m of summary.matchAll(/\{([^{}|]+)\|\s*scope\s*\}/g)) {
       for (const arg of m[1].split(',').map((p) => p.trim())) {
         const field = executionMapping?.[arg];
-        const def = typeof field === 'string' ? (profile.scopeSchema?.fields as Record<string, { required?: boolean; constraint?: unknown }> | undefined)?.[field] : undefined;
-        if (!def?.required || !def.constraint) {
+        const def = typeof field === 'string' ? (profile.scopeSchema?.fields as Record<string, { required?: boolean; constraint?: { enforceable?: unknown[] } }> | undefined)?.[field] : undefined;
+        if (!def?.required || !def.constraint?.enforceable?.length) {
           return `override "${toolName}".summary {${m[0].slice(1, -1)}} is not a scope value: "${String(field)}" is not a required, checked scope field of ${profile.id}`;
         }
       }
