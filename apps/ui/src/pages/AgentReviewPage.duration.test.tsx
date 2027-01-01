@@ -55,9 +55,17 @@ function open(gate: Record<string, unknown> = {}) {
   render(<MemoryRouter><AgentReviewPage /></MemoryRouter>);
 }
 
-/** The custom field by what the person sees (placeholder), so this test also runs against the page before the fix. */
+/**
+ * The custom field once the page is open. Until the profile is loaded the whole form is in the document but not displayed
+ * (LoadGate): a placeholder query finds the field there, a role query finds no button. So wait for the gate, not the field.
+ */
+async function customField(): Promise<HTMLInputElement> {
+  await waitFor(() => expect(document.querySelector('[data-gate]')?.getAttribute('data-gate')).toBe('open'));
+  return screen.getByPlaceholderText('Custom') as HTMLInputElement;
+}
+
 async function typeCustom(value: string, unit: 'hours' | 'days') {
-  const input = await screen.findByPlaceholderText('Custom') as HTMLInputElement;
+  const input = await customField();
   // The unit is two buttons (owner decision 2026-12-30: no <select> a key press can change).
   fireEvent.click(screen.getByTestId(`duration-unit-${unit}`));
   fireEvent.change(input, { target: { value } });
@@ -71,7 +79,7 @@ afterEach(() => cleanup());
 describe('give page: duration never cut silently', () => {
   it('offers nothing above the maximum and says the longest possible', async () => {
     open();
-    await screen.findByPlaceholderText('Custom');
+    await customField();
     expect(screen.queryByRole('button', { name: '1 year' })).toBeNull();
     expect(screen.getByRole('button', { name: '30 days' })).toBeTruthy();
     expect(screen.getByTestId('duration-longest').textContent).toContain('30 days');
@@ -94,7 +102,7 @@ describe('give page: duration never cut silently', () => {
   it('the custom field is a text field for digits (a number field steps with the arrow keys); a letter typed changes nothing', async () => {
     // Owner walkthrough 2026-12-30: in a type="number" field the down arrow, pressed to scroll, turned 400 days into 372.
     open();
-    const input = await screen.findByPlaceholderText('Custom') as HTMLInputElement;
+    const input = await customField();
     expect(input.type).toBe('text');
     expect(input.inputMode).toBe('numeric');
     expect(input.maxLength).toBe(6);
@@ -106,7 +114,7 @@ describe('give page: duration never cut silently', () => {
 
   it('the unit is two buttons, not a select', async () => {
     open();
-    await screen.findByPlaceholderText('Custom');
+    await customField();
     expect(document.querySelector('[data-testid="duration-field"] select')).toBeNull();
     expect(screen.getByTestId('duration-unit-hours').getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByTestId('duration-unit-days'));
@@ -134,6 +142,7 @@ describe('give page: duration never cut silently', () => {
 
   it('shows the cut of a prefilled duration above the maximum before signing', async () => {
     open({ templateTtl: 365 * DAY, templateMode: 'review' });
+    await customField();
     const cut = await screen.findByTestId('duration-cut');
     expect(cut.textContent).toContain('365 days');
     expect(cut.textContent).toContain('30 days');
