@@ -349,6 +349,10 @@ place: `"Delete contact {name}"` becomes "Delete contact …". Put a value in `[
 `"New contact[ {name}][ ({company})]"` becomes "New contact". A part in `[ ]` with words of its own keeps them
 (`"[ except for {name}]"` becomes "except for …"). A part in `[ ]` also goes when its value is missing.
 
+The phone app shows such a sentence only for the connectors Suveren ships. For yours its headline is the tool's name
+("Create payment"); the values stand below it as always. The phone cannot check who wrote a sentence that arrives with a
+request, so it takes none from there.
+
 ## Messages from `check-manifest`, and what to do
 
 | Message starts with | What to do |

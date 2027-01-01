@@ -3,6 +3,7 @@ import type { BoundCut } from '@suveren/approval-card/lib/profile-upgrade';
 import { useState, useEffect, useRef } from 'react';
 import { LoadGate, Gated, SkelLine, SkelBlock, SkelButton, SkelArea } from '@suveren/approval-card/components/LoadGate';
 import { autoTitleUnlessTyped } from '../lib/auto-title';
+import { personsWordsOf } from '@suveren/approval-card/lib/create-mandate-prefill';
 import { COMMITMENT_LABEL, COMMITMENT_REVIEW, COMMITMENT_AUTOMATIC } from '@suveren/approval-card/lib/commitment-words';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
@@ -61,6 +62,8 @@ interface GateData {
   /** Discovered display names per context field (value → label). */
   contextLabels?: Record<string, Record<string, string>>;
   gateContent: { intent: string };
+  /** The AI's intent, when the form was opened from its proposal (create-mandate-prefill.ts). */
+  aiIntent?: string;
 }
 
 interface AuthData {
@@ -174,6 +177,7 @@ export function AgentReviewPage() {
       context: gate.context ?? {},
       contextLabels: gate.contextLabels ?? undefined,
       gateContent: gate.gateContent,
+      ...(typeof gate.aiIntent === 'string' ? { aiIntent: gate.aiIntent } : {}),
     };
 
     setAuthData(auth);
@@ -375,7 +379,7 @@ export function AgentReviewPage() {
   } : null;
   // The one give driver (lib/use-give.ts): the same as the approval card's "Give this mandate".
   const fromProposal = sessionStorage.getItem('agentReplacesProposal') || undefined;
-  const driver = useGive(chain ? giveRequest : null, { chain, fromProposal, writtenByPerson: true, userId: user?.id ?? '' });
+  const driver = useGive(chain ? giveRequest : null, { chain, fromProposal, personsWords: personsWordsOf(gateData?.gateContent.intent ?? '', gateData?.aiIntent ?? aiIntent), userId: user?.id ?? '' });
   const { prepared, prepareError, touchView, phoneGive } = driver;
   // A give under way (chain gateways: the driver; the plain path: `submitting`) locks the form (owner decision 2026-12-30).
   const giveLocked = driver.locked || submitting;

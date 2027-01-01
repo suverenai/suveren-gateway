@@ -49,14 +49,23 @@ describe('a mandate to give on the phone', () => {
     const ai = { ...item, proposalId: 'prop-12345678' };
     expect(row(ai)).toBe('New mandate for Sales Written by the AI: Quotes');
     expect(card({ step: 'review', item: ai })).toContain('data-testid="approval-ai-text"');
-    for (const i of [item, { ...ai, writtenByPerson: true }]) {
+    for (const i of [item, { ...ai, personsWords: ['title', 'intent'] as Array<'title' | 'intent'> }]) {
       expect(row(i)).toBe('New mandate for Sales Title: Quotes');
       const html = card({ step: 'review', item: i });
       expect(html).not.toMatch(/written by the AI/i);
       expect(html).toMatch(/data-testid="mandate-title-label">Title</);
     }
+    // Title made on the form, the AI's intent left as it was: only the intent stays the AI's.
+    const mixed = card({ step: 'review', item: { ...ai, personsWords: ['title'] } });
+    expect(mixed).toMatch(/data-testid="mandate-title-label">Title</);
+    expect(mixed).toContain('Intent — written by the AI');
     // A change or an extension keeps the title the person gave, also when the AI proposed the change.
     expect(row({ ...ai, op: 'change' })).toBe('Change the mandate for Sales Title: Quotes');
+  });
+  it('an area name is cleaned and cut before it stands in the headline', () => {
+    const t = title({ ...item, profile: { ...SALES, name: `Sales\u202E\n${'x'.repeat(200)}` } });
+    expect(t).toMatch(/^New mandate for Sales x+…?$/);
+    expect(t.length).toBeLessThanOrEqual('New mandate for '.length + 40);
   });
   it('a mandate the AI gave no title: the name the gateway gave it is not called the AI\'s', () => {
     const html = card({ step: 'review', item: { ...item, proposalId: 'prop-12345678', title: 'Sales (proposed by AI)' } });

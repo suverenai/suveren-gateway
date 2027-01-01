@@ -272,6 +272,17 @@ export function renderSummary(
   };
 }
 
+/** What stands for a tool whose name is not a tool name (MCP: letters, digits, "_", "-", ".", "/"). */
+export const UNNAMED_ACTION = 'Unknown action';
+/**
+ * The plain action name ("Create contact"). The name comes from the request, outside the sealed content: a text that is no tool name,
+ * such as a sentence with blanks, is not shown, and a long one is cut. Technical details show it in full.
+ */
+export function actionName(tool: string): string {
+  const { toolName } = splitTool(tool);
+  return /^[A-Za-z0-9_./-]+$/.test(toolName) && /[A-Za-z]/.test(toolName) ? cutText(humanizeKey(toolName), SHORT_LEN) : UNNAMED_ACTION;
+}
+
 /**
  * The summary for a proposal's tool + sealed args: the manifest template when
  * declared and complete, else the plain action name ("Create contact").
@@ -285,7 +296,7 @@ export function approvalSummary(
   preview?: SummaryPreview,
   scopeChecked?: boolean,
 ): Summary {
-  return sealedSummary(tool, args, manifests, humanizeKey(splitTool(tool).toolName), locale, preview, scopeChecked);
+  return sealedSummary(tool, args, manifests, actionName(tool), locale, preview, scopeChecked);
 }
 
 /**

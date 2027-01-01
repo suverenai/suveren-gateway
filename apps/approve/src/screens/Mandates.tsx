@@ -13,6 +13,8 @@ import { RequestContextFolds } from '@suveren/approval-card/components/RequestCo
 import { SummaryLine, CardOwnTitle } from '@suveren/approval-card/components/SummaryLine';
 import type { Summary } from '@suveren/approval-card/lib/approval-summary';
 import { MANDATE_TITLE_LABEL, changeMandateHeadline, newMandateHeadline, ownMandateTitle } from '@suveren/approval-card/lib/mandate-proposal';
+import { nameFromId } from '@suveren/approval-card/lib/profile-display';
+import { cutText, shownText } from '@suveren/approval-card/lib/shown-text';
 import { cardFacts } from '@suveren/approval-card/lib/mandate-card-model';
 import type { FactSchema } from '@suveren/approval-card/lib/mandate-facts';
 import { ageLabel } from '@suveren/approval-card/lib/core-objects';
@@ -32,10 +34,10 @@ const schemaOf = (item: GiveItem, which: 'boundsSchema' | 'scopeSchema'): Schema
   (item.profile as unknown as Record<string, SchemaLike | undefined>)[which];
 
 /** The area of a give, from the area definition the give carries and this phone checked (lib/mandate-give.ts). */
-const areaOf = (item: GiveItem): string => item.profile.name ?? shortProfileId(item.profile.id);
+const areaOf = (item: GiveItem): string => cutText(shownText(nameFromId(item.profile.id, item.profile.name)), 40);
 
-/** The title and the intent are the AI's: the give carries out its proposal and the person did not edit it on the computer. */
-const writtenByAi = (item: GiveItem): boolean => !!item.proposalId && !item.writtenByPerson;
+/** This word is the AI's: the give carries out its proposal, and the computer did not say the person wrote it there. */
+const writtenByAi = (item: GiveItem, word: 'title' | 'intent'): boolean => !!item.proposalId && !item.personsWords?.includes(word);
 
 /**
  * A give's headline: the action and the area. The mandate's title stands beside it: as the AI's where the AI proposed it, else as the
@@ -47,7 +49,7 @@ export function giveSummary(item: GiveItem): Summary {
   const headline = item.renewal ? P.renewTitle(area) : item.op === 'change' ? changeMandateHeadline(area) : newMandateHeadline(area);
   // A change or an extension keeps the title the person gave the mandate; the AI can propose a title for a new one only.
   if (!title) return { headline };
-  return writtenByAi(item) && item.op === 'grant' ? { headline, aiText: title } : { headline, title };
+  return writtenByAi(item, 'title') && item.op === 'grant' ? { headline, aiText: title } : { headline, title };
 }
 
 /** The row of a give in the list (mockup A1). */
@@ -95,7 +97,7 @@ export function giveModel(item: GiveItem, nowSeconds: number): MandateCardModel 
   return {
     area, areaIcon: <AreaIcon icon={areaIcon(item.profile.id)} />, age: ageLabel(item.preparedAt * 1000, nowSeconds * 1000), mode: item.payload.commitment_mode, name: item.title,
     headline: head.headline, ...(head.aiText ? { aiTitle: head.aiText } : {}), ...(head.title ? { ownTitle: head.title } : {}),
-    summary: facts.summary, intent: item.intent, ...(writtenByAi(item) ? {} : { intentLabel: P.giveWhy }),
+    summary: facts.summary, intent: item.intent, ...(writtenByAi(item, 'intent') ? {} : { intentLabel: P.giveWhy }),
     // The AI's label only where the AI wrote the title: not on the person's own, nor on the name the gateway gives one without a title.
     ...(head.aiText ? {} : { titleLabel: MANDATE_TITLE_LABEL }),
     valid: facts.valid, limits: facts.limits, scope: facts.scope, ...(item.workspace ? { workspace: item.workspace } : {}),

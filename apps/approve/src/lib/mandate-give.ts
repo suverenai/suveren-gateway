@@ -82,8 +82,8 @@ export interface GiveItem {
    * workspace it applies to and the Request and History it read for the AI's proposal. Absent from an older computer.
    */
   workspace?: string;
-  /** The person edited the AI's proposal on the computer's form before sending it here: the title and the intent are theirs. Absent from an older computer. */
-  writtenByPerson?: boolean;
+  /** The words that are the person's although the give carries out an AI proposal (edited on the computer's form). Absent from an older computer. */
+  personsWords?: Array<'title' | 'intent'>;
   requestContext?: RequestContextResponse;
 }
 
@@ -218,7 +218,7 @@ export async function checkGive(content: Record<string, unknown>, row: PreparedR
       expiresAt: payload.expires_at, lastsSeconds: Math.max(0, payload.expires_at - ctx.now),
       ...(previous ? { previous } : {}), ...(diff ? { diff } : {}), ...(g.op === 'change' && g.renewal === true ? { renewal: true } : {}),
       ...(typeof g.proposal_id === 'string' && PROPOSAL_ID.test(g.proposal_id) ? { proposalId: g.proposal_id } : {}),
-      ...(workspace ? { workspace } : {}), ...(shown.written_by_person === true ? { writtenByPerson: true } : {}), ...(requestContext ? { requestContext } : {}),
+      ...(workspace ? { workspace } : {}), ...(Array.isArray(shown.persons_words) ? { personsWords: (['title', 'intent'] as const).filter((w) => (shown.persons_words as unknown[]).includes(w)) } : {}), ...(requestContext ? { requestContext } : {}),
     },
   };
 }

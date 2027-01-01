@@ -81,12 +81,14 @@ export function changeMandateHeadline(area: string | null): string {
 }
 
 /** A title worth a line of its own: cleaned, cut, and not a repetition of the area or of the name the gateway gives a mandate without a title. */
-export function ownMandateTitle(title: unknown, area: string | null): string | undefined {
+export function ownMandateTitle(title: unknown, area: string | null, max = TITLE_MAX): string | undefined {
   const t = typeof title === 'string' ? shownText(title) : '';
   if (!t || (area !== null && [area, untitledMandate(area)].some((x) => x.toLowerCase() === t.toLowerCase()))) return undefined;
-  return cutText(t, TITLE_MAX);
+  return cutText(t, max);
 }
 const TITLE_MAX = 140;
+/** The longest title the gateway keeps: the person's own is never cut on a change card, which shows it nowhere else. */
+const OWN_TITLE_MAX = 200;
 /** The title the gateway gives a mandate the AI proposed without one (control-plane mandate-ceremony.ts `planMandate`). */
 export function untitledMandate(area: string): string { return `${area} (proposed by AI)`; }
 
@@ -97,7 +99,7 @@ export function untitledMandate(area: string): string { return `${area} (propose
 export function mandateSummary(tool: string, args: object | null | undefined, area: string | null): Summary {
   const a = args as Record<string, unknown> | null | undefined;
   if (tool === CHANGE_MANDATE_TOOL) {
-    const title = ownMandateTitle(a?.mandate_title, area);
+    const title = ownMandateTitle(a?.mandate_title, area, OWN_TITLE_MAX);
     return { headline: changeMandateHeadline(area), ...(title ? { title } : {}) };
   }
   const aiText = ownMandateTitle(a?.title, area);
