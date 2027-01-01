@@ -22,7 +22,7 @@ name: Upgrade and going back
 #
 # macOS: one job (Apple silicon, the Touch ID path with the unlock helper's DEBUG build, because runners have no
 # Secure Enclave). macOS runners are scarce: on a pull request it runs only when product code, packaging or this
-# workflow changes (apps/, packages/, bundle/, the root package.json, the lockfile), not for content/ alone; it always
+# workflow changes (apps/, packages/, bundle/, the package lists, build settings and licence files in the root), not for content/ alone; it always
 # runs on release branches and by hand. A skipped macOS job says so in its name and its summary.
 #
 # Not covered: the Windows MSI path (publish-windows.yml has its own upgrade job), Windows Hello, a real Touch ID, a
@@ -33,8 +33,8 @@ name: Upgrade and going back
 
 on:
   # No `paths` on the pull request trigger: the workflow always starts, so its required check always reports. The
-  # `plan` job below skips the jobs for a pull request outside bundle/, apps/, packages/, content/, the root
-  # package.json, pnpm-lock.yaml and this file, as the filter did.
+  # `plan` job below skips the jobs for a pull request outside bundle/, apps/, packages/, content/, the package
+  # lists, build settings and licence files in the root, and this file.
   pull_request:
   push:
     branches: ['release/**']
@@ -125,13 +125,13 @@ jobs:
           printf '%s\n' "$changed"
           echo "::$stop::"
           # grep reads a here-string, not a pipe: with pipefail, an early match would kill `echo` and read as "no match".
-          if grep -qE '^(apps/|packages/|bundle/|content/|\.github/workflows/upgrade-going-back\.yml$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|tsconfig\.base\.json$)' <<<"$changed"; then
+          if grep -qE '^(apps/|packages/|bundle/|content/|\.github/workflows/upgrade-going-back\.yml$|LICENSE$|NOTICE$|\.gitattributes$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|tsconfig\.base\.json$)' <<<"$changed"; then
             echo "jobs=true" >> "$GITHUB_OUTPUT"
           else
             { echo "jobs=false"; echo "macos=false"; } >> "$GITHUB_OUTPUT"
             echo "nothing these jobs test changed: they are skipped, and the result check passes"; exit 0
           fi
-          if grep -qE '^(apps/|packages/|bundle/|\.github/workflows/upgrade-going-back\.yml$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|tsconfig\.base\.json$)' <<<"$changed"; then
+          if grep -qE '^(apps/|packages/|bundle/|\.github/workflows/upgrade-going-back\.yml$|LICENSE$|NOTICE$|\.gitattributes$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|tsconfig\.base\.json$)' <<<"$changed"; then
             echo "macos=true" >> "$GITHUB_OUTPUT"; echo "product code, packaging or workflow changed: macOS runs"
           else
             echo "macos=false" >> "$GITHUB_OUTPUT"; echo "only content/ changed: macOS is skipped on this pull request"

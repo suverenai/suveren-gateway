@@ -8,8 +8,8 @@ name: Publish Windows installer
 # produces the UNSIGNED installer + the signing kit that makes re-signing
 # possible.
 #
-# Runs the full build + install test on every PR touching bundle/windows/**
-# or this file (no publishing there); publishes installer assets to the
+# Runs the full build + install test on every PR touching what PATHS in the
+# `changes` job lists, or this file (no publishing there); publishes installer assets to the
 # GitHub Release for the tag on a `v*` push or workflow_dispatch. Runs
 # alongside publish-npm.yml / publish.yml (neither of those creates a GitHub
 # Release today, so there's nothing to race — this workflow is the first
@@ -19,9 +19,9 @@ on:
   push:
     tags: ['v*']
   # No `paths` on the pull request trigger: the workflow always starts, so its required check always reports. The
-  # `changes` job below skips the jobs for a pull request that does not touch bundle/windows/**, bundle/bin/**, the
-  # bundle build, the package lists or build settings in the root,
-  # bundle/lib/helper-check.mjs, packages/unlock-helper/windows/** or this file, as the filter did.
+  # `changes` job below skips the jobs for a pull request outside its PATHS: bundle/, content/, the Windows helper,
+  # the package lists, build settings and licence files in the root, and this file. apps/ and the other packages/ are in the
+  # installer too: a pull request that changes only them is tested here in the merge queue, on purpose (Windows runner time).
   pull_request:
   # The merge queue: its required check (`ci-result: publish-windows`) must report on the queued commit, so this
   # workflow runs there too, in full: the MSI is built and installed for every queued pull request (Windows runners,
@@ -42,7 +42,7 @@ permissions:
   contents: read
 
 jobs:
-  # The decide job. On a pull request: does it change anything the Windows installer? Same list as the old `paths` filter. Every
+  # The decide job. On a pull request: does it change anything the Windows installer? The list is PATHS below. Every
   # other event (merge queue, push, tag, dispatch, schedule) runs everything. The workflow itself always starts, so
   # its required check (`result` below) always reports. If this job fails, the check fails.
   changes:
@@ -68,7 +68,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          PATHS: '^(bundle/windows/|bundle/bin/|bundle/build\.mjs$|bundle/lib/helper-check\.mjs$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|tsconfig\.base\.json$|packages/unlock-helper/windows/|\.github/workflows/publish-windows\.yml$)'
+          PATHS: '^(bundle/|content/|LICENSE$|NOTICE$|\.gitattributes$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|tsconfig\.base\.json$|packages/unlock-helper/windows/|\.github/workflows/publish-windows\.yml$)'
         run: |
           set -euo pipefail
           if [ "$EVENT" != "pull_request" ]; then
