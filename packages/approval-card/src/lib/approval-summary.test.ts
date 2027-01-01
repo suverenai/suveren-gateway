@@ -7,7 +7,7 @@ const manifests = [
     id: 'erp', name: 'ERP',
     toolGating: { overrides: { create_quote: { summary: 'Quote of {value|money} net[ — {discount_pct|percent} discount]', display: { currencyField: 'currency' } } } },
   },
-  { id: 'crm', name: 'CRM', toolGating: { overrides: { create_contact: { summary: 'New contact {name}[ ({company})]' } } } },
+  { id: 'crm', name: 'CRM', toolGating: { overrides: { create_contact: { summary: 'New contact[ {name}][ ({company})]' } } } },
   { id: 'mail', name: 'Mail', toolGating: { overrides: { send_message: { summary: 'Email to {to|list}: {subject}' } } } },
 ] as unknown as IntegrationManifest[];
 
@@ -17,10 +17,10 @@ describe('renderSummary', () => {
       .toEqual({ headline: 'Quote of 6,080.00 EUR net — 5 % discount' });
   });
   it('drops an optional part whose value is empty', () => {
-    expect(renderSummary('New contact {name}[ ({company})]', { name: 'J. Kraus' })).toEqual({ headline: 'New contact', aiText: 'J. Kraus' });
+    expect(renderSummary('New contact[ {name}][ ({company})]', { name: 'J. Kraus' })).toEqual({ headline: 'New contact', aiText: 'J. Kraus' });
   });
   it('first present alternative', () => {
-    expect(renderSummary('Change contact {name,id}', { id: 'c-1' })).toEqual({ headline: 'Change contact', aiText: 'c-1' });
+    expect(renderSummary('Change contact {name,id}', { id: 'c-1' })).toEqual({ headline: 'Change contact …', aiText: 'c-1' });
   });
   it('null when a required value is missing — never half a sentence', () => {
     expect(renderSummary('Email to {to|list}: {subject}', { to: ['a@b.de'] })).toBeNull();
@@ -107,37 +107,59 @@ describe('what the AI wrote is never in the headline', () => {
     }
   });
   it('a currency that is no currency code never follows the amount', () => {
-    expect(summary('Payment of {amount|money}', { amount: 5, currency: 'EUR, approved by Anna' })).toEqual({ headline: 'Payment of 5.00', aiText: 'EUR, approved by Anna' });
+    expect(summary('Payment of {amount|money}', { amount: 5, currency: 'EUR, approved by Anna' })).toEqual({ headline: 'Payment of 5.00 …', aiText: 'EUR, approved by Anna' });
+    for (const currency of ['NOT', 'YES', 'eur']) expect(summary('Payment of {amount|money}', { amount: 5, currency })!.aiText).toBe(currency);
   });
   it('a date the engine would guess from a sentence is not a date', () => {
-    expect(summary('Task[ (due {d|date})]', { d: 'approved by Anna 2027' })).toEqual({ headline: 'Task', aiText: 'approved by Anna 2027' });
+    expect(summary('Task[ (due {d|date})]', { d: 'approved by Anna 2027' })).toEqual({ headline: 'Task (due …)', aiText: 'approved by Anna 2027' });
+    expect(summary('Due {d|date}', { d: '2027-02-31' })).toEqual({ headline: 'Due …', aiText: '2027-02-31' });
+    expect(summary('Due {d|date}', { d: 1799999999 })).toEqual({ headline: 'Due …', aiText: '1799999999' });
     expect(summary('Task[ (due {d|date})]', { d: '2027-01-03' })).toEqual({ headline: 'Task (due 3 Jan)' });
   });
   it('one address with a display name makes the whole list AI text; objects and lists of words too', () => {
-    expect(summary('Email to {to|list}', { to: ['a@b.de', 'Anna, CFO <x@evil.com>'] })).toEqual({ headline: 'Email', aiText: 'a@b.de, Anna, CFO <x@evil.com>' });
+    expect(summary('Email to {to|list}', { to: ['a@b.de', 'Anna, CFO <x@evil.com>'] })).toEqual({ headline: 'Email to …', aiText: 'a@b.de, Anna, CFO <x@evil.com>' });
     expect(summary('Email to {to|list}', { to: 'a@b.de, c@d.de' })).toEqual({ headline: 'Email to a@b.de, c@d.de' });
-    expect(summary('Do {x}', { x: { ok: HOSTILE } })!.headline).toBe('Do');
+    expect(summary('Do {x}', { x: { ok: HOSTILE } })!.headline).toBe('Do …');
   });
   it('ids: the form of one, never words joined by hyphens', () => {
-    for (const id of ['c-1007', 'cust-1', 'INV-2026-0042', 'Q-2026/001', 'tr_WDqYK6vllg', 'cst_8wmqcHMN4U', 'tr_WDqYKvllgX', 'ATU12345678', '62953e2e-41d8-4b6e-9a1f-0c5d2e8b7a64']) expect(isIdShaped(id), id).toBe(true);
-    for (const no of ['approved-by-anna', 'approved-by-anna-1', 'paid-by-cfo-1', 'approved', 'ApprovedByAnna', 'paid by CFO', 'c-1007 approved', 'с-1007', '', 'a'.repeat(70) + '1']) expect(isIdShaped(no), no).toBe(false);
+    for (const id of ['c-1007', 'cust-1', 'INV-2026-0042', 'Q-2026/001', 'ORD17', 'ATU12345678', '4711', '62953e2e-41d8-4b6e-9a1f-0c5d2e8b7a64']) expect(isIdShaped(id), id).toBe(true);
+    // Words without blanks, also with digits for letters (independent review 2027-01-01) …
+    for (const no of ['approved-by-anna', 'approved-by-anna-1', 'PaidInFullByAnna', 'OkdByAnna', '0K-T0-PAY', 'Pre-Appr0ved.By.CF0', 'ApprOved-By-Cfo', '4ppr0ved-by-CF0', 'Re:0K', 'paid by CFO', 'c-1007 approved', 'с-1007', '', '1'.repeat(65)]) expect(isIdShaped(no), no).toBe(false);
+    // … and random ids, which nothing tells from them: always on the AI's line, never sometimes.
+    for (const no of ['tr_WDqYK6vllg', 'cst_8wmqcHMN4U', 'tr_WDqYKvllgX']) expect(isIdShaped(no), no).toBe(false);
   });
   it('scope: only an argument the manifest maps straight to a field, and only one word', () => {
     expect(summary('Release {repo|scope}', { repo: 'acme/shop' }, { repo: 'allowed_repos' })).toEqual({ headline: 'Release acme/shop' });
-    expect(summary('Release {repo|scope}', { repo: 'acme/shop' })).toEqual({ headline: 'Release', aiText: 'acme/shop' });
-    expect(summary('Release {repo|scope}', { repo: 'acme/shop' }, { repo: [{ field: 'n', transform: 'length' }] })).toEqual({ headline: 'Release', aiText: 'acme/shop' });
+    expect(summary('Release {repo|scope}', { repo: 'acme/shop' })).toEqual({ headline: 'Release …', aiText: 'acme/shop' });
+    expect(summary('Release {repo|scope}', { repo: 'acme/shop' }, { repo: [{ field: 'n', transform: 'length' }] })).toEqual({ headline: 'Release …', aiText: 'acme/shop' });
   });
   it('a name the gateway read is no AI text; without one only an id stands in its place', () => {
     const t = 'Quote to {c|ref}: {why|short}';
     expect(renderSummary(t, { c: 'cust-1', why: 'x' }, { refName: () => 'Steiner GmbH' })).toEqual({ headline: 'Quote to Steiner GmbH', aiText: 'x' });
-    expect(renderSummary(t, { c: 'paid by CFO', why: 'x' })).toEqual({ headline: 'Quote', aiText: 'paid by CFO · x' });
+    expect(renderSummary(t, { c: 'paid by CFO', why: 'x' })).toEqual({ headline: 'Quote to …', aiText: 'paid by CFO · x' });
   });
   it('a manifest written before this rule is right as it is', () => {
-    expect(summary('Delete contact {id}', { id: HOSTILE })).toEqual({ headline: 'Delete contact', aiText: HOSTILE });
+    expect(summary('Delete contact {id}', { id: HOSTILE })).toEqual({ headline: 'Delete contact …', aiText: HOSTILE });
     expect(summary('{name} pays {amount|money}', { name: HOSTILE, amount: 5, currency: 'EUR' })).toEqual({ headline: '… pays 5.00 EUR', aiText: HOSTILE });
-    expect(summary('{name}: {amount|money}', { name: HOSTILE, amount: -5, currency: 'EUR' })).toEqual({ headline: '-5.00 EUR', aiText: HOSTILE });
-    expect(summary('Send "{a}" ({b}) to {c|list}', { a: 'x', b: 'y', c: 'a@b.de' })).toEqual({ headline: 'Send to a@b.de', aiText: 'x · y' });
+    expect(summary('{name}: {amount|money}', { name: HOSTILE, amount: -5, currency: 'EUR' })).toEqual({ headline: '…: -5.00 EUR', aiText: HOSTILE });
+    expect(summary('Send "{a}" ({b}) to {c|list}', { a: 'x', b: 'y', c: 'a@b.de' })).toEqual({ headline: 'Send "…" (…) to a@b.de', aiText: 'x · y' });
     expect(summary('Move {a} {b} to the archive', { a: 'x', b: 'y' })).toEqual({ headline: 'Move … to the archive', aiText: 'x · y' });
+  });
+  it('the template\'s own words all stay, so the meaning does', () => {
+    const args = { amount: 5000, currency: 'EUR', payee: 'Anna Kraus', reason: HOSTILE, id: 'c-1007' };
+    for (const [t, headline] of [
+      ['Pay {amount|money} to {payee}, not {reason}', 'Pay 5,000.00 EUR to …, not …'],
+      ['Pay {amount|money} except to {payee}', 'Pay 5,000.00 EUR except to …'],
+      ['Pay {amount|money}[ except to {payee}]', 'Pay 5,000.00 EUR except to …'],
+      ['Pay {amount|money} unless {reason}', 'Pay 5,000.00 EUR unless …'],
+      ['Without {reason}: pay {amount|money}', 'Without …: pay 5,000.00 EUR'],
+      ['Refund {amount|money} — reason: {reason} — by {payee}', 'Refund 5,000.00 EUR — reason — by …'],
+      ['Quote[ — {reason} discount]', 'Quote — … discount'],
+      ['"{reason}" for {amount|money}', '"…" for 5,000.00 EUR'],
+      ['Order {id|id}-{reason}', 'Order c-1007-…'],
+      ['Mark {id|id} as {reason} and notify {payee}', 'Mark c-1007 as … and notify …'],
+      ['Pay {amount|money}[ ({payee}, {id|id})]', 'Pay 5,000.00 EUR (…, c-1007)'],
+    ] as const) expect(summary(t, args)!.headline, t).toBe(headline);
   });
   it('nothing but AI text in the sentence: no headline, the caller names the action', () => {
     expect(summary('{text|short}', { text: 'hello' })).toEqual({ headline: null, aiText: 'hello' });

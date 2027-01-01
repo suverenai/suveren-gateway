@@ -4735,6 +4735,8 @@ video.document-preview-media { width: 100%; }
 .dash-cols .core-col-empty { padding: var(--space-1) 0 0; }
 /* The rows inside a white box: the grey of the page, no shadow of their own. */
 .dash-cols .ob-card.dash-row, .dash-cols .av3-row { background: var(--bg-sunken); box-shadow: none; border-radius: var(--radius-md); padding: var(--space-3); }
+/* On the sunken surface the AI's colour alone falls below 4.5:1 in the light theme. */
+.dash-cols .sum-ai { color: color-mix(in srgb, var(--prov-ai) 85%, var(--text-primary)); }
 .dash-cols a.dash-row:hover, .dash-cols .dash-row:not([open]):hover { box-shadow: none; background: var(--border); }
 .dash-cols .av3-row .av3-row-head { padding: var(--space-3); }
 .dash-cols .av3-row:hover { box-shadow: none; }

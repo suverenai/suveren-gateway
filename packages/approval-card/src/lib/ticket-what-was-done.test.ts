@@ -19,14 +19,14 @@ describe('ticketHeadline — which values the sentence is built from', () => {
     expect(ticketHeadline({
       tool: 'crm__create_contact', manifests, label: 'Contact created', approved: false,
       sentArgs: { name: 'Anna Auto', company: 'Drautal Maschinenbau' },
-    })).toEqual({ headline: 'New contact', aiText: 'Anna Auto · Drautal Maschinenbau' });
+    })).toEqual({ headline: 'New contact …', aiText: 'Anna Auto · Drautal Maschinenbau' });
   });
 
   it('approved: from the proposal the approver saw — never from the sent copy', () => {
     expect(ticketHeadline({
       tool: 'crm__create_contact', manifests, label: 'Contact created', approved: true,
       proposalArgs: { name: 'Approved Name' }, sentArgs: { name: 'Other' },
-    })).toEqual({ headline: 'New contact', aiText: 'Approved Name' });
+    })).toEqual({ headline: 'New contact …', aiText: 'Approved Name' });
   });
 
   it('automatic never borrows proposal args', () => {

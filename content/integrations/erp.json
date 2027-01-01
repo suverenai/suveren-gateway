@@ -542,7 +542,7 @@
       },
       "create_customer": {
         "profile": "master-data",
-        "summary": "New customer {name}, {country}[ — VAT ID {uid|id}]",
+        "summary": "New customer[ {name}][, {country}][ — VAT ID {uid|id}]",
         "executionMapping": {},
         "staticExecution": { "action_type": "customer_create" },
         "actionLabel": "Customer created",

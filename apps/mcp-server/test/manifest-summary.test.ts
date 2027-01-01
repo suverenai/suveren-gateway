@@ -8,7 +8,8 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { invalidSummaryReason, invalidManifestPreviewReason, loadManifests, getManifest } from '../src/lib/manifest-loader';
+import { registerProfile } from '@hap/core';
+import { invalidSummaryReason, invalidSummaryScopeReason, invalidManifestPreviewReason, loadManifests, getManifest } from '../src/lib/manifest-loader';
 
 const MANIFESTS_DIR = join(import.meta.dirname, '..', '..', '..', 'content', 'integrations');
 
@@ -35,6 +36,16 @@ describe('invalidSummaryReason', () => {
     expect(invalidSummaryReason('x', { summary: 'Release {repo|scope}' })).toMatch(/is not a scope value: executionMapping does not map "repo"/);
     expect(invalidSummaryReason('x', { summary: 'To {to|scope}', executionMapping: { to: [{ field: 'n', transform: 'length' }] } })).toMatch(/is not a scope value/);
     expect(invalidSummaryReason('x', { summary: 'x'.repeat(201) })).toMatch(/at most 200/);
+  });
+});
+
+describe('invalidSummaryScopeReason — {x|scope} only for a required, checked scope field', () => {
+  const id = 'github.com/humanagencyprotocol/hap-profiles/summary-scope-test@0.1';
+  registerProfile(id, { id, scopeSchema: { fields: { repos: { type: 'string', required: true, constraint: { type: 'string', enforceable: ['subset'] } }, note: { type: 'string', required: true }, maybe: { type: 'string', constraint: { type: 'string', enforceable: ['subset'] } } } } } as never);
+  const reason = (field: string) => invalidSummaryScopeReason({ profile: id, toolGating: { overrides: { t: { summary: 'Release {x|scope}', executionMapping: { x: field } } } } } as never);
+  it('accepts such a field, refuses an unchecked one, an optional one, a limit', () => {
+    expect(reason('repos')).toBeNull();
+    for (const f of ['note', 'maybe', 'daily_max']) expect(reason(f), f).toMatch(/is not a required, checked scope field/);
   });
 });
 

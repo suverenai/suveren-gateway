@@ -335,17 +335,19 @@ Example: `"Payment of {amount|money}: {description|short}"` shows the headline "
 | In the template | In the headline when |
 |---|---|
 | `{x\|money}`, `{x\|percent}` | it is a number |
-| `{x\|date}` | it is a date such as `2027-01-08` |
-| `{x\|list}` | every entry is an e-mail address or an id |
-| `{x\|id}` | it looks like an id (`c-1007`, `INV-2026-0042`), not like words |
+| `{x\|date}` | it is an existing date such as `2027-01-08` |
+| `{x\|list}` | every entry is an e-mail address, a number or an id |
+| `{x\|id}` | it is a numbered id (`c-1007`, `INV-2026-0042`) or a UUID. A random id such as `tr_WDqYK6vllg` is shown on the AI's line, because nothing tells it from words without blanks |
 | `{x\|ref}` | the gateway read the record's name itself through a `preview` with `attach`; else a short id |
-| `{x\|scope}` | `executionMapping` maps `x` straight to a field of the scope, and it is one word |
-| `{x}` | it is a number or yes/no |
+| `{x\|scope}` | `executionMapping` maps `x` straight to a required scope field that has a constraint (the gateway refuses the manifest otherwise), and it is one word |
+| `{x}` | it is a number, `true` or `false` |
 | `{x\|short}` | never; at most 60 characters are shown on the AI's line |
 
-Put a part that may be missing in `[ ]`: `"New contact {name}[ ({company})]"`. When the AI's words leave the sentence, the
-colon, dash or bracket before them goes too. A value in the middle of a phrase leaves "…", so put such a part in `[ ]`:
-`"New item[ {name}] at {price|money}"`.
+When the AI's words leave the sentence, the colon, dash or comma before them goes too, unless words
+follow. Anywhere else "…" stands in their
+place: `"Delete contact {name}"` becomes "Delete contact …". Put a value in `[ ]` to let it go without a trace:
+`"New contact[ {name}][ ({company})]"` becomes "New contact". A part in `[ ]` with words of its own keeps them
+(`"[ except for {name}]"` becomes "except for …"). A part in `[ ]` also goes when its value is missing.
 
 ## Messages from `check-manifest`, and what to do
 

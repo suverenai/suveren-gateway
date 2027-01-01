@@ -59,6 +59,8 @@ export async function bootHeadline(): Promise<void> {
           {params.get('view') === 'list' ? (
             <>
               <div className="av3-rows">{proposals.map((x) => <ApprovalRow key={x.id} proposal={x} manifests={manifests} titles={{}} onOpen={noop} />)}</div>
+              {/* The dashboard's rows: the same row on the sunken surface. */}
+              <div className="dash-cols" data-testid="dash-rows"><ApprovalRow proposal={p} manifests={manifests} titles={{}} onOpen={noop} /></div>
               <StampNext><ApprovalSummary proposal={p} manifests={manifests} /></StampNext>
               {proposals.map((x) => (
                 <div key={x.id} className="ob-card ticket-obj-card"><span className="ob-title receipt-what" data-testid="ticket-headline">

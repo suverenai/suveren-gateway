@@ -364,7 +364,7 @@
         }
       },
       "UpdateCustomer": {
-        "summary": "Change payment customer {customer_id|id}[ — {name}]",
+        "summary": "Change payment customer[ {customer_id|id}][ — {name}]",
         "actionLabel": "Payment customer updated",
         "executionMapping": {},
         "staticExecution": {

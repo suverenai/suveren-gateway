@@ -107,7 +107,7 @@
     },
     "overrides": {
       "create_contact": {
-        "summary": "New contact {name}[ ({company})]",
+        "summary": "New contact[ {name}][ ({company})]",
         "executionMapping": {
           "type": "contact_type"
         },
@@ -128,7 +128,7 @@
         }
       },
       "update_contact": {
-        "summary": "Change contact {name,id}",
+        "summary": "Change contact[ {name,id}]",
         "executionMapping": {
           "contact_type": "contact_type"
         },

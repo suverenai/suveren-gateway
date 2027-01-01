@@ -20,7 +20,7 @@ async function open(page: Page, query: string, width: number, theme: 'light' | '
 
 /** WCAG contrast of the element's text on the first opaque background behind it. */
 const contrast = (l: Locator) => l.evaluate((el) => {
-  const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);
+  const rgb = (c: string) => { const n = (c.replace('srgb', '').match(/[\d.]+/g) ?? []).map(Number); return c.startsWith('color(') ? n.map((v, i) => (i < 3 ? v * 255 : v)) : n; };
   const lum = ([r, g, b]: number[]) => { const f = [r, g, b].map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; }); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; };
   let bg: number[] | undefined;
   for (let n: Element | null = el; n && !bg; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c.length === 3 || c[3] === 1) bg = c; }
@@ -39,7 +39,7 @@ for (const width of [375, 1100]) for (const theme of ['light', 'dark'] as const)
       const ai = page.getByTestId('approval-ai-text');
       if (!c.aiText) await expect(ai).toHaveCount(0);
       else {
-        await expect(ai).toHaveText(`Written by the AI ${c.aiText}`);
+        await expect(ai).toHaveText(`Written by the AI: ${c.aiText}`);
         // Read and seen in the same order: headline, label, text.
         const [t, l, x] = [title, ai.locator('.av3-ai-l'), ai.locator('bdi')];
         expect(await ai.evaluate((e) => e.previousElementSibling?.getAttribute('data-testid'))).toBe('approval-summary');
@@ -55,7 +55,7 @@ for (const width of [375, 1100]) for (const theme of ['light', 'dark'] as const)
 
   test(`the one-line places, ${width}px ${theme}`, async ({ page }) => {
     await open(page, 'view=list', width, theme);
-    const rows = page.getByTestId('approval-row-summary');
+    const rows = page.locator('.av3-rows').getByTestId('approval-row-summary');
     await expect(rows).toHaveCount(HEADLINE_CASES.length);
     for (const [i, c] of HEADLINE_CASES.entries()) {
       // The list has read no record: a customer is its id there until the card names it.
@@ -65,6 +65,7 @@ for (const width of [375, 1100]) for (const theme of ['light', 'dark'] as const)
         if (c.aiText) expect(await contrast(place.locator('.sum-ai'))).toBeGreaterThanOrEqual(4.5);
       }
     }
+    expect(await contrast(page.getByTestId('dash-rows').locator('.sum-ai')), 'on the sunken surface').toBeGreaterThanOrEqual(4.5);
     await expect(page.getByTestId('stamp-next')).toContainText('Payment of 5,000.00 EUR Written by the AI: agreed with the CFO');
     await noOverflow(page);
     await shot(page, `lists-${width}-${theme}`);

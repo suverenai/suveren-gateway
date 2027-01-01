@@ -19,19 +19,21 @@
  *                        card's read — the same rule as the Now / New table), else `currency`.
  *                        Not a number → AI text
  *   {path|percent}       "5 %" — the card's own percent format. Not a number → AI text
- *   {path|list}          an array as "a, b +2", when every entry is an e-mail address or an id; else AI text
+ *   {path|list}          an array as "a, b +2", when every entry is an e-mail address, a number or an id; else AI text
  *   {path|date}          an ISO date/time as a short local date. Anything else → AI text
- *   {path|id}            an identifier, in full, when it has the form of one (`isIdShaped`); else AI text
- *   {path|scope}         a value the mandate's scope checks: the manifest's executionMapping maps this argument straight to
- *                        a field, and the value is one word without spaces; else AI text
+ *   {path|id}            an identifier, in full, when it is a numbered one or a UUID (`isIdShaped`); else AI text
+ *   {path|scope}         a value of a required, checked scope field: the manifest's executionMapping maps this argument
+ *                        straight to one (the loader refuses any other target), and the value is one word without spaces;
+ *                        else AI text. The gateway refuses a call outside the mandate's scope before a card exists
  *   {path|short}         AI text, shortened to 60 characters
  *   {path|ref}           a record: its name when the card's attached read resolved one,
  *                        else a short reference (a long id cut to 8 characters + "…"), if it has the form of an id.
  *                        Never the id next to the name — the id is under Technical details.
- *   [ … ]                an optional part: dropped when any value inside is empty, or when all its values are AI text
+ *   [ … ]                an optional part: dropped when any value inside is empty, or when it has no words of its own and
+ *                        all its values are AI text (" ({company})", ": {title|short}")
  *
- * Where AI text leaves the sentence, the mark that led to it (": ", " — ", "(…)") leaves with it; in the middle of a
- * phrase "…" stands in its place. See `closeGaps`.
+ * Where AI text leaves the sentence, the mark that led to it (": ", " — ", ", ") leaves with it; anywhere else "…" stands
+ * in its place. The template's own words all stay, so "not", "except", "unless" can never get lost. See `closeGaps`.
  */
 import { humanizeKey, splitTool } from './approval-view';
 import { formatMoney, formatPercent, resolveCurrency } from './preview-render';
@@ -105,21 +107,34 @@ function asNumber(v: unknown): number | undefined {
 }
 
 /**
- * The form of an identifier ("c-1007", "INV-2026-0042", "tr_WDqYK6vllg", a UUID), never of words joined by hyphens
- * ("approved-by-anna-1"): no blanks, at least one part that is no word, and at most one part that reads like one.
+ * A numbered identifier ("c-1007", "INV-2026-0042", "ATU12345678") or a UUID: at most four letters in front, then only
+ * digits. A random id ("tr_WDqYK6vllg") is not accepted on purpose: no form tells it from words written without blanks
+ * ("PaidInFullByAnna", "0K-T0-PAY"), so it stands on the AI's line, always, instead of passing sometimes.
  */
 export function isIdShaped(s: string): boolean {
-  if (UUID.test(s)) return true;
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$/.test(s)) return false;
-  const parts = s.split(/[._:/-]+/).filter(Boolean);
-  const isWord = (p: string) => /[a-z]{5,}|[A-Z]{5,}/.test(p) || /^([A-Z]?[a-z]{2,}|[A-Z]{3,})$/.test(p);
-  const isCode = (p: string) => !isWord(p) && (/\d/.test(p) || p.length >= 8);
-  return parts.some(isCode) && parts.filter(isWord).length <= 1;
+  return UUID.test(s) || (s.length <= 64 && /^(?:[A-Za-z]{1,4}[-_.:/]?)?\d+(?:[-_.:/]\d+)*$/.test(s));
+}
+
+/** A date that exists ("2027-02-31" does not), as a short local date; a date without a time is that day everywhere. */
+function shortDate(s: string, locale: string | undefined): string | undefined {
+  if (!ISO_DATE.test(s)) return undefined;
+  const d = new Date(s);
+  const day = new Date(`${s.slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(d.getTime()) || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== s.slice(0, 10)) return undefined;
+  return d.toLocaleDateString(locale, { day: 'numeric', month: 'short', ...(s.length === 10 ? { timeZone: 'UTC' } : {}) });
+}
+
+/** A currency code that exists, not any three capitals ("NOT", "YES"). */
+function isCurrency(s: string): boolean {
+  if (!CURRENCY.test(s)) return false;
+  const known = (Intl as unknown as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.('currency');
+  return known ? known.includes(s) : true;
 }
 
 // ─── One value ───────────────────────────────────────────────────────────────
 
-type Piece = { t: 'lit' | 'plain' | 'ai'; s: string };
+/** `inPhrase`: a word of the template follows the value ("{pct} discount"), so its place cannot just close. */
+type Piece = { t: 'lit' | 'plain' | 'ai'; s: string; inPhrase?: boolean };
 interface Ctx {
   args: Record<string, unknown>;
   currency?: string;
@@ -152,10 +167,7 @@ function plainValue(v: unknown, path: string, fmt: SummaryFormat | undefined, ct
   if (fmt === 'percent') return asNumber(v) === undefined ? undefined : formatPercent(typeof v === 'string' ? v.trim() : v).value;
   if (fmt === 'short') return undefined;
   if (fmt === 'list') return plainList(v);
-  if (fmt === 'date') {
-    const d = typeof v === 'number' ? new Date(v) : typeof v === 'string' && ISO_DATE.test(v.trim()) ? new Date(v.trim()) : undefined;
-    return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(ctx.locale, { day: 'numeric', month: 'short' }) : undefined;
-  }
+  if (fmt === 'date') return typeof v === 'string' ? shortDate(v.trim(), ctx.locale) : undefined;
   if (fmt === 'ref') {
     // The record's name alone; a short reference only when it has none.
     const name = shownText(ctx.refName?.(path) ?? '');
@@ -187,67 +199,36 @@ function pieces(text: string, ctx: Ctx): Piece[] | null {
     if (plain !== undefined) out.push({ t: 'plain', s: plain });
     else {
       const s = shownText(rawText(value));
-      out.push({ t: 'ai', s: fmt === 'short' ? cutText(s, SHORT_LEN) : s });
+      out.push({ t: 'ai', s: fmt === 'short' ? cutText(s, SHORT_LEN) : s, inPhrase: /^\s*\p{L}/u.test(text.slice(last)) });
     }
-    if (fmt === 'money' && plain !== undefined && ctx.strangeCurrency) out.push({ t: 'ai', s: ctx.strangeCurrency });
+    if (fmt === 'money' && plain !== undefined && ctx.strangeCurrency) out.push({ t: 'lit', s: ' ' }, { t: 'ai', s: ctx.strangeCurrency });
   }
   if (last < text.length) out.push({ t: 'lit', s: text.slice(last) });
   return out;
 }
 
-const CLOSER: Record<string, string> = { '(': ')', '"': '"', "'": "'", '“': '”', '„': '“', '«': '»', '‘': '’' };
-/** The marks that lead to a value: ": ", " — ", ", ", " (". A hyphen only with a blank before it. */
-const LEADS_TO = /(?:\s*[:;,|/·–—(“„«‘"']|\s+-)\s*$/;
-const STARTS_MARK = /^\s*[:;,|/·–—.)(]|^\s+-\s/;
-/** A sentence does not end on one of these once the word after it is gone ("Convert a contact to"). */
-const OPEN_END = /(?:^|\s)(?:to|of|for|from|with|at|by|on|in|per|about|as|and|or|the|a|an|via|into|under|titled|named|called|regarding)$/i;
+/** The marks that lead to a value: ": ", " — ", ", ". A hyphen only with a blank before it. */
+const LEADS_TO = /(?:\s*[:;,|·–—]|\s+-)\s*$/;
 
 /**
- * The sentence without the AI's words, still a correct phrase: the mark before the value goes with it (and the bracket
- * or quote it opened); a value in the middle of a phrase leaves "…"; at the end nothing is left hanging. Only the
- * template's own words are ever trimmed, never a value (`floor`: where the last value ends).
+ * The sentence without the AI's words, still a correct phrase: the mark that led to a value goes with it, unless the
+ * phrase goes on ("— {pct} discount"); there, and anywhere else, "…" stands in the value's place. No word of the template is ever taken out, so the meaning stays ("Pay … unless …").
  */
 function closeGaps(all: Piece[]): string {
-  if (!all.some((p) => p.t === 'ai')) return all.map((p) => p.s).join('').replace(/\s+/g, ' ').trim();
   let out = '';
+  // Where the last value ends: only the template's own marks are taken out, never a value's.
   let floor = 0;
-  let gapAtEnd = false;
-  const rest = all.map((p) => ({ ...p }));
-  for (let i = 0; i < rest.length; i++) {
-    const p = rest[i];
+  for (const p of all) {
     if (p.t !== 'ai') {
-      // A sentence never starts with the mark that followed a value.
-      out += out === '' && i > 0 && p.t === 'lit' ? p.s.replace(/^[\s:;,|/·–—.)-]+/, '') : p.s;
+      out += p.s;
       if (p.t === 'plain') floor = out.length;
-      if (p.s.trim() !== '') gapAtEnd = false;
       continue;
     }
-    const afterGap = gapAtEnd;
-    gapAtEnd = true;
-    const led = LEADS_TO.exec(out.slice(floor));
-    const next = rest.slice(i + 1).find((x) => x.t !== 'ai' && x.s.trim() !== '');
-    if (led) {
-      out = out.slice(0, floor + led.index);
-      const close = CLOSER[led[0].trim()];
-      const after = rest[i + 1];
-      if (close && after?.t === 'lit' && after.s.startsWith(close)) after.s = after.s.slice(1);
-    } else if (!next || (next.t === 'lit' && STARTS_MARK.test(next.s))) {
-      out = out.slice(0, floor) + trimOpenEnd(out.slice(floor));
-    } else if (!afterGap && !/\S$/.test(out)) {
-      out += '…';
-    }
+    const led = p.inPhrase ? null : LEADS_TO.exec(out.slice(floor));
+    if (led && floor + led.index > 0) out = out.slice(0, floor + led.index);
+    else if (!/…\s*$/.test(out.slice(floor))) out += '…';
   }
-  if (gapAtEnd) out = out.slice(0, floor) + trimOpenEnd(out.slice(floor));
   return out.replace(/\s+/g, ' ').trim();
-}
-
-function trimOpenEnd(s: string): string {
-  let cur = s.trimEnd();
-  for (;;) {
-    const next = cur.replace(/(?:^|\s+)…$/, '').replace(LEADS_TO, '').replace(OPEN_END, '').trimEnd();
-    if (next === cur) return cur;
-    cur = next;
-  }
 }
 
 /**
@@ -260,20 +241,20 @@ export function renderSummary(
   opts: { currencyField?: string; executionMapping?: Record<string, unknown> | null; locale?: string; refName?: RefName; attachedBody?: SummaryPreview['attachedBody'] } = {},
 ): { headline: string | null; aiText?: string } | null {
   const currency = resolveCurrency({ currencyField: opts.currencyField ?? 'currency' }, args, (k) => opts.attachedBody?.(k));
-  const known = currency !== undefined && CURRENCY.test(currency);
+  const known = currency !== undefined && isCurrency(currency);
   const ctx: Ctx = {
     args, locale: opts.locale, refName: opts.refName, mapping: opts.executionMapping,
     ...(known ? { currency } : currency && shownText(currency) ? { strangeCurrency: shownText(currency) } : {}),
   };
   const all: Piece[] = [];
   const words: string[] = [];
-  // Optional parts [ … ] vanish when anything inside is empty; one that holds nothing but the AI's words leaves the sentence whole.
+  // Optional parts [ … ] vanish when anything inside is empty; one with no words of its own goes whole with the AI's words.
   for (const part of template.split(/(\[[^[\]]*\])/)) {
     const optional = part.startsWith('[');
     const got = pieces(optional ? part.slice(1, -1) : part, ctx);
     if (got === null) { if (optional) continue; return null; }
     words.push(...got.filter((p) => p.t === 'ai' && p.s).map((p) => p.s));
-    if (optional && got.some((p) => p.t === 'ai') && !got.some((p) => p.t === 'plain')) continue;
+    if (optional && got.some((p) => p.t === 'ai') && !got.some((p) => p.t === 'plain' || (p.t === 'lit' && /\p{L}/u.test(p.s)))) continue;
     all.push(...got);
   }
   const headline = closeGaps(all);

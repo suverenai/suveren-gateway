@@ -20,11 +20,12 @@ export function SummaryLine({ summary }: { summary: Summary }) {
   );
 }
 
-/** The card's own line under its title (owner's decision 2027-01-01): the label, then what the AI wrote. */
+/** The card's own line under its title (owner's decision 2027-01-01): the label, then what the AI wrote.
+ *  The colon is for a screen reader and for copied text: without it both would run into one sentence. */
 export function CardAiText({ text }: { text: string }) {
   return (
     <p className="av3-ai" style={{ order: 1 }} data-testid="approval-ai-text">
-      <span className="av3-ai-l">{AI_TEXT_LABEL}</span> <bdi className="av3-ai-t">{text}</bdi>
+      <span className="av3-ai-l">{AI_TEXT_LABEL}<span className="sr-only">:</span></span> <bdi className="av3-ai-t">{text}</bdi>
     </p>
   );
 }
