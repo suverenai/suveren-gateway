@@ -113,9 +113,9 @@ describe('screen 3: on hold (mockup v2)', () => {
     expect(html(w)).not.toContain('<button');
   });
 
-  it('the phone says "Give again with your touch" and its own title', () => {
+  it('the phone says "Give again with your screen lock" and its own title', () => {
     const s = text(<HeldBackList mandates={[own({ reason: 'unknown' })]} host="phone" onGiveAgain={noop} />);
-    expect(s).toContain('Give again with your touch'); expect(s).toContain(S13.heldTitlePhone);
+    expect(s).toContain('Give again with your screen lock'); expect(s).toContain(S13.heldTitlePhone);
   });
 
   it('a host that cannot act shows the words without a dead button', () => {
@@ -382,6 +382,11 @@ describe('screen 1: give a mandate (review step, chain accounts)', () => {
     expect(s).toContain(S13.giveApproversAll(1));
     expect(s).not.toContain(S13.giveYouNote);
     expect(s).not.toMatch(/must approve/);
+  });
+  it('no cap and the giver the only approver: one true sentence, no header over an empty list', () => {
+    const s = text(<GiveApprovers capText={null} count={1} approvers={approverLines([{ userId: 'me', name: 'Me' }], new Set())} adminName="A" ownId="me" />);
+    expect(s).toBe(S13.giveApproversNoneOther);
+    expect(s).not.toContain(S13.giveApproversAll(1));
   });
   it('nobody can approve above the cap (only hard caps, too few approvers, the giver alone): no "must approve first", no "You" note, the refusal instead', () => {
     const refused = 'If an action breaks a cap (500 EUR), it is refused. Nobody can approve it.';

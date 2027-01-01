@@ -203,9 +203,9 @@ export const P = liveTexts({
   // Approved 2026-12-23: the button on that screen.
   removeAnyway: (_label: string, _self: boolean): string => 'Remove it anyway', // approved 2026-12-23
   removeButtonNamed: (label: string, self: boolean): string => (self ? 'Remove this phone with your screen lock' : `Remove ${label} with your screen lock`),
-  touchWait: 'Waiting for your screen lock…',
+  touchWait: 'Waiting for your screen lock…', // (maintainer 2026-11-20: the only line while the system's check window comes)
   /** The dashboard passkey card's button on the phone (the shared card says "touch", untrue on a Face ID or PIN phone). */
-  passkeyApprove: 'Approve with your screen lock', // (maintainer 2026-11-20: the only line while the system's touch window comes)
+  passkeyApprove: 'Approve with your screen lock',
   // A computer's change to a connector login, confirmed here (stage D3, mockup E1–E3; plan 7 phone path)
   changeRowType: 'Change', // (mockup E1)
   changeRemoveTitle: (name: string) => `Remove the login of "${name}"`, // (mockup E1; gateway changeSentence)
@@ -336,8 +336,10 @@ const BLOCKED: Record<string, string> = liveTexts({
   team_anchor_missing: 'Your computer has not yet confirmed who runs your team. Do that on your computer first. Nothing was decided.',
   you_not_in_team: 'Your team\'s list does not include you. Nothing was decided. Ask your team\'s administrator.',
   owner_not_in_team: 'The person who made this request is not on your team\'s list. Do not approve it. Tell your team\'s administrator.',
-  mandate_not_granted: 'This mandate was not given on one of your devices, so nothing can be approved under it. Tell support.', // (no owner grant verifies)
-  colleague_mandate_not_granted: 'The person who made this request did not give this mandate on one of their devices, so nothing can be approved under it. Tell them or your team\'s administrator.', // (a colleague's request: the owner's grant does not verify; recheck R5 F5, text round addendum 2)
+  // No device of the owner signed the mandate: the card and its buttons are hidden (card-checks HIDE). The owner gives it again on
+  // the computer (the gateway page's held card offers "Give again"); only the owner can (heldOnlyOwner). 2027-01-01.
+  mandate_not_granted: 'None of your devices signed this mandate, so nothing can be approved under it. Give it again on your computer.', // (no owner grant verifies)
+  colleague_mandate_not_granted: 'This mandate was not signed on any device of the person who made this request, so nothing can be approved under it. Only they can give it again. Ask them.', // (a colleague's request: the owner's grant does not verify; recheck R5 F5, text round addendum 2)
   action_type_missing: 'This request does not say what kind of action it is, so it cannot be checked here. Decide it on your computer.',
   action_type_unknown: 'This request names a kind of action that its rules do not know. Do not approve it. Tell support.',
   session_ended: 'The app locked itself. Open it again with your screen lock.',

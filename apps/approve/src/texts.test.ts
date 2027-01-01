@@ -89,3 +89,20 @@ describe('the notification words (stage D4)', () => {
     }
   });
 });
+
+describe('no "touch" on the phone (independent review 2027-01-01)', () => {
+  // A Face ID or PIN phone is not touched: the phone's check is its screen lock (P.needsPasskey defines it). "Touch ID" names the
+  // Mac's sensor (a notice about a computer) and stays.
+  const words = (v: unknown): string[] => typeof v === 'string' ? [v]
+    : typeof v === 'function' ? [String((v as (...a: unknown[]) => unknown)('Office Mac', 'today', 'x'))] : [];
+  const touch = (s: string): boolean => /\btouch/i.test(s.replace(/Touch ID/g, ''));
+  it('no text of the app', () => {
+    const all = [...Object.values(P).flatMap(words), ...ERROR_CODES.map(c => errorText(c)), ...BLOCKED_REASONS.map(r => blockedText(r))];
+    expect(all.filter(touch)).toEqual([]);
+  });
+  it('the shared texts the phone shows', async () => {
+    const { S13 } = await import('@suveren/approval-card/mandate-screens');
+    expect(touch(S13.heldGiveAgainPhone)).toBe(false);
+    expect(touch(S13.givePhoneWaitingNote)).toBe(false);
+  });
+});
