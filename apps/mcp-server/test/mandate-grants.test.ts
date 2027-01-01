@@ -402,6 +402,19 @@ describe('a grant that does not hold is not honoured', () => {
     expect(w.cache.whyGone(AUTHZ), 'nobody revoked it').toBe('on_hold');
   });
 
+  it('an edited mandate (v2 under its own authorization, v1 under an earlier one): the newest grant that names this authorization decides the reason', async () => {
+    const w = await world();
+    const second = await addDevice(w.owner, 'Laptop', { check: true });
+    const earlier = { ...(await grantFor(w.owner, w.payload, { signer: second, authorization: 'authz_22222222-2222-2222-2222-222222222222' })) };
+    const g2 = await grantFor(w.owner, w.payload, { signer: second, version: 2, op: 'change' });
+    await removeDevice(w.owner, second.keyId);
+    await w.as.setChain(w.owner);
+    await w.serve([earlier, g2]);
+    await refusedWith(w, 'given_on_removed_device');
+    await w.serve([g2, earlier]);
+    await refusedWith(w, 'given_on_removed_device');
+  });
+
   it('a grant the device signed after it was removed, or an altered one, is not called "given on a removed device"', async () => {
     const w = await world();
     const second = await addDevice(w.owner, 'Laptop', { check: true });
@@ -677,6 +690,39 @@ describe('the held-back list (GET /internal/held-back reads this)', () => {
     expect(w.cache.withheldList()).toHaveLength(1);
     list = [];
     await w.cache.recheckAll();
+    expect(w.cache.withheldList()).toEqual([]);
+  });
+
+  it('a slow answer holds nobody up: what is known is given after the wait, the answer is taken when it comes; an end is asked about afresh', async () => {
+    const w = await world();
+    let answer!: (v: Array<typeof LISTED>) => void;
+    let asked = 0;
+    w.cache.useNotStanding(() => { asked++; return new Promise(r => { answer = r; }); });
+    const t0 = Date.now();
+    await w.cache.syncNotStanding({ waitMs: 50, maxAgeMs: 10_000 });
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    expect(w.cache.withheldList()).toEqual([]);
+    await w.cache.syncNotStanding({ waitMs: 50, maxAgeMs: 10_000 });
+    expect(asked, 'one question at a time').toBe(1);
+    answer([LISTED]);
+    await new Promise(r => setTimeout(r, 20));
+    expect(w.cache.withheldList()).toHaveLength(1);
+    // Younger than asked for: not asked again. Without an age (after an end): asked again, and its answer counts.
+    await w.cache.syncNotStanding({ waitMs: 50, maxAgeMs: 10_000 });
+    expect(asked).toBe(1);
+    const fresh = w.cache.syncNotStanding({ waitMs: 1_000 });
+    await new Promise(r => setTimeout(r, 5));
+    answer([]);
+    await fresh;
+    expect([asked, w.cache.withheldList()]).toEqual([2, []]);
+  });
+
+  it('a mandate the person gave again leaves the list at once, also while its old one is still listed by the server', async () => {
+    const w = await world();
+    w.cache.useNotStanding(async () => [LISTED]);
+    await w.cache.syncNotStanding();
+    w.cache.useReplacedMandates(id => id === LISTED.authorizationId);
+    await w.cache.syncNotStanding({ waitMs: 50, maxAgeMs: 10_000 });
     expect(w.cache.withheldList()).toEqual([]);
   });
 

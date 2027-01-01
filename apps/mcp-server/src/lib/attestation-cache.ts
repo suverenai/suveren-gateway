@@ -308,14 +308,33 @@ export class AttestationCache {
    * new computer, and after a device was removed, they are listed as held back (never as usable), so the page offers "Give again" and the AI
    * can say what happened. Only ever adds a refusal. When it cannot be asked, what was listed stays.
    */
-  async syncNotStanding(): Promise<void> {
+  async syncNotStanding(o: { /** Answer after this long with what is known; the asking goes on behind it. */ waitMs?: number; /** Not asked again when the last answer is younger. */ maxAgeMs?: number } = {}): Promise<void> {
+    if (!this.notStanding) return;
+    for (const id of this.withheld.keys()) if (this.withheld.get(id)?.listedByServer && this.isReplaced(id)) this.withheld.delete(id);
+    if (o.maxAgeMs !== undefined && Date.now() - this.notStandingAt < o.maxAgeMs) return;
+    // One question at a time. A caller that needs the state as it is now (after an end) waits for the next one, not for one already on its way.
+    const run = o.maxAgeMs !== undefined && this.notStandingRun ? this.notStandingRun : (this.notStandingRun ?? Promise.resolve()).then(() => this.askNotStanding());
+    this.notStandingRun = run;
+    void run.finally(() => { if (this.notStandingRun === run) this.notStandingRun = null; });
+    if (o.waitMs === undefined) return run;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([run, new Promise<void>(r => { timer = setTimeout(r, o.waitMs); timer.unref?.(); })]);
+    clearTimeout(timer);
+  }
+  private notStandingAt = 0;
+  private notStandingRun: Promise<void> | null = null;
+
+  private async askNotStanding(): Promise<void> {
     if (!this.notStanding) return;
     let list: Awaited<ReturnType<NonNullable<typeof this.notStanding>>>;
     try { list = await this.notStanding(); } catch { return; }
+    this.notStandingAt = Date.now();
     const now = new Set(list.map(m => m.authorizationId));
     // Given again, ended or expired meanwhile: no longer one that waits for the person.
     for (const [id, w] of this.withheld) if (w.listedByServer && !now.has(id)) this.withheld.delete(id);
     for (const m of list) {
+      // An entry of this list follows its newest verdict; one this computer's own check made stays.
+      if (this.withheld.get(m.authorizationId)?.listedByServer && this.withheld.get(m.authorizationId)!.code !== m.code) this.withheld.delete(m.authorizationId);
       if (this.withheld.has(m.authorizationId) || this.authorizations.has(m.authorizationId) || this.isReplaced(m.authorizationId) || this.removedHere.has(m.authorizationId)) continue;
       this.withheld.set(m.authorizationId, {
         code: m.code, profileId: m.profileId, ownerDid: m.ownerDid, ...(m.mandateId ? { mandateId: m.mandateId } : {}), listedByServer: true,

@@ -496,7 +496,9 @@ export class MandateGrants {
         return refuse('mandate_revoked', 'This mandate was revoked on a device; a revocation is final.');
       } catch (err) { if (!isDeviceKeysError(err)) throw err; }
       // A revocation stays final when the device that signed it was removed later.
+      // It is recorded here too, so that the gate stops honouring the mandate at once; a revocation only ever takes authority away.
       if (await verifyFormerDeviceGrant(dk.verifyGrant, { grant: rg, sig: e.sig, check: e.check ?? undefined }, { chain: s.own, mandateFields: rf, expect: { ops: ['revoke'], mandate_id: mandateId, mandate_version: e.mandate_version as number } })) {
+        try { this.d.grants.observe(mandateId, e.mandate_version as number, await dk.grantHash(rg), 'revoke'); } catch { /* refused below either way */ }
         return refuse('mandate_revoked', 'This mandate was revoked on a device; a revocation is final.');
       }
     }
@@ -538,7 +540,8 @@ export class MandateGrants {
     if (!Object.values(s.own.devices).some(x => x.removed_seq !== null)) return [];
     const r = await this.call('GET', '/api/mandates/mine?status=active', s.credential);
     if (r.status !== 200 || !isObj(r.body) || !Array.isArray(r.body.mandates)) return refuse('as_answer_invalid', 'The Authority Server answered with something unexpected.');
-    const rows = r.body.mandates.filter(isObj).filter(m => typeof m.authorization_id === 'string' && /^authz_[0-9a-f-]{36}$/.test(m.authorization_id) && typeof m.profileId === 'string').slice(0, NOT_STANDING_MAX);
+    const rows = r.body.mandates.filter(isObj).filter(m => typeof m.authorization_id === 'string' && /^authz_[0-9a-f-]{36}$/.test(m.authorization_id) && typeof m.profileId === 'string');
+    if (rows.length > NOT_STANDING_MAX) { console.warn(`[Control Plane] ${rows.length} active mandates; only the first ${NOT_STANDING_MAX} are checked for a removed device.`); rows.length = NOT_STANDING_MAX; }
     const head = `${s.own.head.seq}|${s.own.head.hash}`;
     if (this.standing.head !== head) this.standing = { head, byId: new Map() };
     const { byId } = this.standing;
@@ -549,7 +552,8 @@ export class MandateGrants {
       if (!v) {
         try {
           const h = await this.held(authorizationId, s);
-          v = h.former ? { code: GIVEN_ON_REMOVED_DEVICE, mandateId: h.mandateId } : { code: null };
+          // The area is the signed one, never the list's word for it.
+          v = h.former ? { code: GIVEN_ON_REMOVED_DEVICE, mandateId: h.mandateId, profileId: String((h.grant as Record<string, unknown>).profile_id) } : { code: null };
         } catch (e) {
           if (!(e instanceof GrantRefusal)) throw e;
           // Could not be asked now: no verdict, asked again next time.
@@ -559,15 +563,15 @@ export class MandateGrants {
           else v = { code: e.code === 'mandate_unknown' && e.extra.beforeChain === true ? 'owner_not_this_person' : e.code === 'mandate_unknown' ? null : 'grant_invalid' };
           if (e.code === 'mandate_unknown' && e.extra.beforeChain !== true) return;
         }
-        // A mandate that stands may be changed on another device without the chain moving: only a verdict that cannot change is kept.
-        if (v.code !== null) byId.set(authorizationId, v);
+        // Kept while the list of devices stays as it is: which devices count is all this verdict depends on.
+        byId.set(authorizationId, v);
       }
-      if (v.code !== null) out.push({ authorizationId, code: v.code, ...(v.mandateId ? { mandateId: v.mandateId } : {}), profileId: m.profileId as string, ownerDid: s.stored.rootDid });
+      if (v.code !== null) out.push({ authorizationId, code: v.code, ...(v.mandateId ? { mandateId: v.mandateId } : {}), profileId: v.profileId ?? m.profileId as string, ownerDid: s.stored.rootDid });
     };
     for (let i = 0; i < rows.length; i += 6) await Promise.all(rows.slice(i, i + 6).map(one));
     return out;
   }
-  private standing: { head: string; byId: Map<string, { code: string | null; mandateId?: string }> } = { head: '', byId: new Map() };
+  private standing: { head: string; byId: Map<string, { code: string | null; mandateId?: string; profileId?: string }> } = { head: '', byId: new Map() };
 
   /**
    * What a mandate given on a removed device said, for the give page to fill in: nothing of it is in force and nothing is signed. Each part is
@@ -583,6 +587,10 @@ export class MandateGrants {
     if (!h.former) return refuse('not_former', 'This mandate was not given on a removed device.');
     const g = h.grant as Record<string, unknown>;
     if (g.authorization_id !== authorizationId) return refuse('mandate_mismatch', 'The mandate was already replaced by another.');
+    // A removed device's keys may be in other hands, and they can still sign and name an old head. Where this computer recorded the grant it
+    // verified while the device counted, only exactly that one is filled in; another one under this mandate is not "what you gave".
+    const seen = this.d.grants.get(h.mandateId);
+    if (seen && (seen.version !== h.version || seen.grantHash !== await (await deviceKeys()).grantHash(h.grant))) return { profileId: String(g.profile_id), ttlSeconds: 0, bounds: null, scope: null, intent: null };
     const profileId = String(g.profile_id);
     // The area's definition the mandate was signed under, byte for byte; any other copy cannot tell what was signed.
     const read = await profileOf(profileId);
@@ -691,7 +699,8 @@ export class MandateGrants {
     // gives a NEW mandate (version 1, its own id) that names the old one; what they see and confirm is this request, never the old grant.
     if (held?.former) {
       if (i.renewal || !i.replaces) return this.refuseFormer();
-      if ((held.grant as Record<string, unknown>).authorization_id !== i.replaces || !(await this.ownInWorkspace(i.replaces, i, s))) {
+      const old = held.grant as Record<string, unknown>;
+      if (old.authorization_id !== i.replaces || old.group_id !== i.groupId || !(await this.ownInWorkspace(i.replaces, i, s))) {
         throw new GrantRefusal('mandate_mismatch', 'The mandate to give again is not the one this person gave here.');
       }
       retiresReplaced = true;

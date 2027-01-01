@@ -42,7 +42,8 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
   const [heldRaw, setHeldRaw] = useState<HeldRaw[]>([]);
   const fetchHeld = useCallback(() => {
     if (!deviceEnd) { setHeldRaw([]); return; }
-    void spClient.getHeldBack().then(r => setHeldRaw(r ?? []));
+    // No answer says nothing: what was held back stays so, and is asked again. Never an empty list, which would show those as active.
+    void spClient.getHeldBack().then(async r => { const list = r ?? (await new Promise(w => setTimeout(w, 3_000)), await spClient.getHeldBack()); if (list) setHeldRaw(list); });
   }, [deviceEnd]);
   useEffect(() => { fetchHeld(); }, [fetchHeld, items]);
   // "Remove from this computer" (C4): which card waits for the gateway's answer; the card goes only when the re-read list no longer has it.
@@ -121,19 +122,20 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
       // mandates under v0.7-conformant versions, so the grant's pinned (older)
       // version would be refused. No silent fallback to the pinned version —
       // if the catalog cannot be read, the outer catch shows the error.
-      let resolvedProfileId = item.profile_id;
+      const oldProfileId: string = former?.profileId ?? item.profile_id;
+      let resolvedProfileId = oldProfileId;
       let resolvedBounds = bounds;
       let resolvedContext = context;
       let upgradedFromProfileId: string | undefined;
       const catalog = await spClient.listProfiles();
-      const newest = newestProfileOf(item.profile_id, catalog);
+      const newest = newestProfileOf(oldProfileId, catalog);
       let signProfile;
-      if (newest && newest.id !== item.profile_id) {
+      if (newest && newest.id !== oldProfileId) {
         const newProfile = await spClient.getProfile(newest.id);
         resolvedProfileId = newest.id;
         resolvedBounds = carryBoundsForward(bounds, newProfile);
         resolvedContext = carryContextForward(context, newProfile);
-        upgradedFromProfileId = item.profile_id;
+        upgradedFromProfileId = oldProfileId;
         signProfile = newProfile;
       } else {
         signProfile = await spClient.getProfile(resolvedProfileId);
@@ -172,6 +174,7 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
         templateTtl,
         boundsCut: fitted.cuts,
         ...(former && !former.bounds ? { oldLimitsUnread: true } : {}),
+        ...(former && !former.scope ? { oldScopeUnread: true } : {}),
         ...(former && former.intent === null ? { oldIntentUnread: true } : {}),
         // Item 77: Give again keeps the old mandate's title (the person can change it on the give page).
         ...(opts?.giveAgain && item.title ? { templateTitle: item.title } : {}),

@@ -254,6 +254,7 @@ const DT_BASE = liveTexts({
   recoverWhy: 'Use this on a computer that is not set up yet. It connects this computer to your existing account and removes your other computers and phones from the account.',
   recoverMandates: 'Your mandates were given on those devices, so they all stop. Your AI can do nothing for you until you give them again here. They wait for you under Mandates.',
   recoverTouch: 'Your computer asks for Touch ID once, so that you can give mandates here.',
+  recoverWithoutTouch: 'Go on without Touch ID for now',
   recoverPasswordHint: 'Type your unlock password. From now on you type it again to give a mandate on this computer.',
   recoverNext: 'Your earlier mandates have stopped. Give them again under Mandates.',
   recoverNextButton: 'Go to Mandates',

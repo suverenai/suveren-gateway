@@ -29,6 +29,12 @@ export function heldCardName(m: HeldBackMandate): string {
 
 /** What one card says and offers. `null`: this reason is not shown as an on-hold card (waiting, on its way, ended). */
 export function heldCardText(m: HeldBackMandate, host: HeldHost = 'gateway'): HeldCardText | null {
+  const t = heldCardWords(m, host);
+  // Known only from the server's list: said on every card that has no step of its own.
+  return t && !t.step && m.listedBy ? { ...t, step: S13.heldListedBy(m.listedBy) } : t;
+}
+
+function heldCardWords(m: HeldBackMandate, host: HeldHost): HeldCardText | null {
   const name = heldCardName(m);
   const own = m.ownerIsYou;
   const owner = ownerOf(m);
@@ -49,7 +55,7 @@ export function heldCardText(m: HeldBackMandate, host: HeldHost = 'gateway'): He
         : { name, reason: S13.heldTouchMissingColleague(owner), step: S13.heldOnlyOwner(owner), alarm: false, actions: [] };
     case 'device_removed':
       return own
-        ? { name, reason: host === 'phone' ? S13.heldDeviceRemovedPhone : S13.heldDeviceRemoved, step: m.listedBy ? S13.heldListedBy(m.listedBy) : null, alarm: false, actions: ['give_again', 'end'] }
+        ? { name, reason: host === 'phone' ? S13.heldDeviceRemovedPhone : S13.heldDeviceRemoved, step: null, alarm: false, actions: ['give_again', 'end'] }
         : { name, reason: S13.heldOnHold, step: S13.heldOnlyOwner(owner), alarm: false, actions: [] };
     case 'unknown':
       // A mandate the gateway keeps but does not use (the server no longer knows it) can also be removed from this computer (C4).

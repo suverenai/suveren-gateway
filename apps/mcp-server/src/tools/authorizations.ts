@@ -347,8 +347,11 @@ function listAuthorizationsInner(
       // The form's steps only when the Setup mandate itself is asked for; any other area gets the one step.
       const setup = setupMandateFacts(integrationManager, authorizations);
       const form = !!setup.area && domain === setup.area;
-      const onHold = onHoldAreas(state);
-      text.push('', onHold.length > 0 && !form ? onHoldText(onHold) : await withSignWay(signWay => firstMandateText({ card: setup.card, area: setup.area, form, signWay })));
+      // The area asked about first; on-hold mandates of other areas are said too, never in place of this area's steps.
+      const here = onHoldAreas(state, domain);
+      const onHold = here.length > 0 ? here : onHoldAreas(state);
+      if (onHold.length > 0) text.push('', onHoldText(onHold));
+      if (here.length === 0) text.push('', await withSignWay(signWay => firstMandateText({ card: setup.card, area: setup.area, form, signWay })));
       const rows = rowsForDomain(notYet, domain, integrationManager);
       if (rows.length > 0) text.push('', LISTED_WITHOUT_MANDATE_HEADING, ...rows);
       for (const h of hints) text.push('', h);

@@ -16,7 +16,7 @@ export interface RecoverScreenProps {
   state: RecoverState;
   /** The new code of a replacement, shown once. */
   newCode?: string | null;
-  onStart: (code: string, password?: string) => void;
+  onStart: (code: string, password?: string, withoutCheck?: boolean) => void;
   /** What the recovery makes so that this computer can give mandates: a touch, the unlock password, or nothing possible now. */
   newCheck?: 'touch' | 'password' | null;
   /** A Mac without Touch ID right now: the unlock password is offered; nothing begins before the press. */
@@ -67,6 +67,7 @@ export function RecoverScreen(p: RecoverScreenProps) {
             {p.newCheck === 'password' && <PasswordField id="recover-password" value={pw.value} onChange={pw.set} hint={DT.recoverPasswordHint} disabled={st.busy} />}
             {p.newCheck === 'touch' && <p>{DT.recoverTouch}</p>}
             <button className="btn btn-primary btn-full btn-lg" onClick={() => p.onStart(code, p.newCheck === 'password' ? pw.take() : undefined)} disabled={st.busy || !code.trim() || (p.newCheck === 'password' && !pw.value)}>{DT.recoverButton}</button>
+            {st.checkFailed && <button className="btn btn-secondary btn-full" data-testid="recover-without-check" onClick={() => p.onStart(code, undefined, true)} disabled={st.busy || !code.trim()}>{DT.recoverWithoutTouch}</button>}
             {st.pending && <button className="btn btn-ghost btn-full" data-testid="recover-pending-cancel" onClick={p.onCancel}>{T.connectCancel}</button>}
             {p.onBack && <button className="btn btn-ghost btn-full" onClick={p.onBack}>{DT.recoverBack}</button>}
           </DeviceScreen>
@@ -197,7 +198,7 @@ export function RecoverPage({ kind, onBack, client = deviceClient }: { kind: 're
     ...(kind === 'rotate' ? { onSignedIn: adoptSessionUser } : {}),
     get newCheck() { return newCheckRef.current.check; },
     get passwordChosen() { return newCheckRef.current.chosen; },
-    checkKeyMissing: async () => { const r = await client.platformCapabilities(); return r.ok && checkModesOf(r.data).checkWith === null; },
+    checkKeyMissing: async () => { const r = await client.platformCapabilities(); if (!r.ok) throw new Error('unknown'); return checkModesOf(r.data).checkWith === null; },
   }, kind), [client, kind, adoptSessionUser]);
   const state = useDriver(driver);
   // Picks up a recovery that is already running (reload, the emailed link's callback). The page waits for the answer, so no start form flashes.
@@ -222,7 +223,7 @@ export function RecoverPage({ kind, onBack, client = deviceClient }: { kind: 're
     <RecoverScreen
       state={state}
       newCode={driver.newRecoveryCode()}
-      onStart={(c, password) => void driver.start(c, undefined, password)}
+      onStart={(c, password, withoutCheck) => void driver.start(c, undefined, password, withoutCheck)}
       newCheck={newCheck}
       offerPasswordChoice={kind === 'reset' && modes?.passwordChoice === true}
       onChoosePassword={() => setChosePassword(true)}

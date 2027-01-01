@@ -13,7 +13,7 @@ import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
 import { resolveAdvisoryLinks, type AdvisoryGrant } from '../lib/advisory-links';
 import type { AgentProfile, AgentBoundsParams, AgentScopeParams } from '@hap/core';
 
-import { OLD_INTENT_UNREAD, OLD_LIMITS_UNREAD } from '../lib/give-again-texts';
+import { OLD_INTENT_UNREAD, OLD_LIMITS_UNREAD, OLD_SCOPE_UNREAD } from '../lib/give-again-texts';
 import { intentPlaceholder, intentReady, STARTER_UNCHANGED_HINT } from '../lib/intent-placeholder';
 
 interface AuthData {
@@ -62,7 +62,7 @@ export function GateWizardPage() {
   // Item 77: limits carried from the old mandate that this area does not allow as they were (said, never cut silently).
   const [boundsCut, setBoundsCut] = useState<BoundCut[]>([]);
   /** Give again of a mandate given on a removed device: what of the old one this computer could not read, said where the person fills it in. */
-  const [oldUnread, setOldUnread] = useState({ limits: false, intent: false });
+  const [oldUnread, setOldUnread] = useState({ limits: false, scope: false, intent: false });
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initialStep = Number(searchParams.get('step')) || 2;
@@ -112,7 +112,7 @@ export function GateWizardPage() {
       if (gate.context) setContext(gate.context);
       if (gate.gateContent?.intent) { setIntent(gate.gateContent.intent); restoredIntent = true; }
       if (Array.isArray(gate.boundsCut)) setBoundsCut(gate.boundsCut);
-      setOldUnread({ limits: gate.oldLimitsUnread === true, intent: gate.oldIntentUnread === true });
+      setOldUnread({ limits: gate.oldLimitsUnread === true, scope: gate.oldScopeUnread === true, intent: gate.oldIntentUnread === true });
     }
     // The integration's starter text is real text in the field from the start, ready to edit (owner, 2026-12-30: as a
     // placeholder it looked like text, and the first key cleared all of it). A restored intent (Back, Give again) wins.
@@ -287,6 +287,7 @@ export function GateWizardPage() {
         <div className="card">
           <BoundsCutNotice cuts={boundsCut} profile={profile} />
           {oldUnread.limits && <div className="hint-box" role="note" data-testid="old-limits-unread">{OLD_LIMITS_UNREAD}</div>}
+          {oldUnread.scope && <div className="hint-box" role="note" data-testid="old-scope-unread">{OLD_SCOPE_UNREAD}</div>}
           <BoundsEditor
             profile={profile}
             onConfirm={handleBoundsConfirm}

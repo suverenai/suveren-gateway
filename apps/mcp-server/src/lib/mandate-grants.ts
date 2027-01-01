@@ -275,24 +275,28 @@ async function oneBlob(
 
   // 3. the newest grant that verifies for exactly this mandate
   const approvers = Array.isArray(payload.above_cap_approvers) ? payload.above_cap_approvers : [];
+  // The verdict is the one of the NEWEST grant that names this authorization. An earlier version lives under another authorization (an edited
+  // mandate) and only says "another authorization", which must not stand over what is true of this one.
   let lastCode = 'mandate_not_granted';
+  let decided = false;
+  const say = (code: string, own: boolean): void => { if (!decided) lastCode = code; if (own) decided = true; };
   for (const c of candidates) {
     const g = c.grant as Record<string, unknown>;
     // the three members a payload cannot carry are the owner's own statement; they must look like what they are
     const groupId = g.group_id;
     const replaces = g.replaces ?? null;
     const chainDids = g.chain_dids;
-    if (typeof groupId !== 'string' || !groupId || (replaces !== null && (typeof replaces !== 'string' || !AUTHZ.test(replaces))) || !Array.isArray(chainDids) || chainDids.some(x => typeof x !== 'string')) { lastCode = 'grant_invalid'; continue; }
-    if (g.authorization_id !== i.authorizationId) { lastCode = 'grant_other_authorization'; continue; }
-    if (i.groupId !== undefined && i.groupId !== groupId) { lastCode = 'grant_other_team'; continue; }
+    if (typeof groupId !== 'string' || !groupId || (replaces !== null && (typeof replaces !== 'string' || !AUTHZ.test(replaces))) || !Array.isArray(chainDids) || chainDids.some(x => typeof x !== 'string')) { say('grant_invalid', g.authorization_id === i.authorizationId); continue; }
+    if (g.authorization_id !== i.authorizationId) { say('grant_other_authorization', false); continue; }
+    if (i.groupId !== undefined && i.groupId !== groupId) { say('grant_other_team', true); continue; }
     const dids = chainDids as string[];
     // A team grant (it names approvers) is checked against the group the grant names AND the one this gateway knows; unknown refuses.
-    if (i.groupId === undefined && dids.length > 1) { lastCode = 'group_unknown'; continue; }
-    if (!dids.includes(ownerDid) || approvers.some(a => !dids.includes(a)) || dids.some(x => x !== ownerDid && !approvers.includes(x))) { lastCode = 'chain_dids_invalid'; continue; }
+    if (i.groupId === undefined && dids.length > 1) { say('group_unknown', true); continue; }
+    if (!dids.includes(ownerDid) || approvers.some(a => !dids.includes(a)) || dids.some(x => x !== ownerDid && !approvers.includes(x))) { say('chain_dids_invalid', true); continue; }
     let members: Record<string, unknown>;
     try {
       members = grantMembersOf(payload, { authorizationId: i.authorizationId, groupId, replaces, chainDids: [...dids].sort() });
-    } catch { lastCode = 'mandate_unavailable'; continue; }
+    } catch { say('mandate_unavailable', true); continue; }
     const env = { grant: c.grant, sig: c.sig, check: c.check ?? undefined };
     const ctx = { chain: chain.state, mandateFields: members, expect: { ops: [c.op as 'grant' | 'change'], mandate_id: mandateId, mandate_version: c.mandate_version } };
     try {
@@ -314,9 +318,10 @@ async function oneBlob(
       return { ok: true, blob: { blob, version: c.mandate_version, grantHash, ownerDid, mandateId, payload, receiptNeeded, groupId } };
     } catch (e) {
       if (!(e instanceof Error && e.name === 'DeviceKeysError')) throw e;
-      lastCode = `grant_${(e as Error & { code: string }).code.toLowerCase()}`;
+      let code = `grant_${(e as Error & { code: string }).code.toLowerCase()}`;
       // Refused either way. Only the reason is more exact: nothing is wrong with the mandate, its device is no longer in the account.
-      if (lastCode === 'grant_not_active' && await verifyFormerDeviceGrant(dk.verifyGrant, env, ctx)) lastCode = GIVEN_ON_REMOVED_DEVICE;
+      if (code === 'grant_not_active' && await verifyFormerDeviceGrant(dk.verifyGrant, env, ctx)) code = GIVEN_ON_REMOVED_DEVICE;
+      say(code, true);
     }
   }
   if (lastCode === GIVEN_ON_REMOVED_DEVICE) return no(lastCode, 'the device it was given on is no longer in the person\'s account. The person gives it again on the gateway page.');

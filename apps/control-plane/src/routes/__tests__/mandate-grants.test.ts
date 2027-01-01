@@ -715,6 +715,8 @@ describe('a mandate given on a device that was removed since: never valid again,
     await removeSecondDevice(me, phone.keyId);
     await w.as.setEntries(me.entries);
     expect((await w.sign({ replaces: old })).body.grantCode).toBe('mandate_revoked');
+    // Recorded here too: the MCP server, which asks this record at every check, stops honouring the mandate.
+    expect(new MandateGrantStore(w.gw.vault).get(w.mandates.rows[0].mandateId)).toMatchObject({ revoked: true });
   });
 
   it('a mandate someone else created is never replaced this way', async () => {
@@ -730,6 +732,8 @@ describe('a mandate given on a device that was removed since: never valid again,
     const w = await world();
     const old = authzOf(await w.sign());
     await givenOnSecondDevice(w);
+    // A computer with no record of this mandate (new, after a recovery): the signed hashes alone decide.
+    vi.spyOn(MandateGrantStore.prototype, 'get').mockReturnValue(null);
     const good = await giveAgain(w, old);
     expect(good.status, good.text).toBe(200);
     expect(good.body).toMatchObject({ profileId: SALES.id, ttlSeconds: 3600, intent: REQ.intent, scope: { currency: 'EUR' }, bounds: LIMITS });
@@ -745,6 +749,16 @@ describe('a mandate given on a device that was removed since: never valid again,
     w.mandates.bodies.length = 0;
     expect((await giveAgain(w, old)).body).toMatchObject({ bounds: LIMITS, intent: null, scope: null });
     expect(w.mandates.rows).toHaveLength(1);
+  });
+
+  it('a later version this computer never verified (a removed device\'s keys in other hands, an old head named) is not filled in as "what you gave"', async () => {
+    const w = await world();
+    const old = authzOf(await w.sign());
+    // This computer recorded the grant it made; the removed device now stands behind another one of the same mandate.
+    await givenOnSecondDevice(w);
+    const r = await giveAgain(w, old);
+    expect(r.status, r.text).toBe(200);
+    expect(r.body).toMatchObject({ bounds: null, scope: null, intent: null });
   });
 
   it('a mandate whose device is still in the account is not listed, and its content is not served this way', async () => {
