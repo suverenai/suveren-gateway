@@ -192,7 +192,9 @@ export function RecoverPage({ kind, onBack, client = deviceClient }: { kind: 're
     client,
     get passwordCheck() { return passwordCheckRef.current; },
     open: url => { window.open(url, '_blank', 'noopener'); },
-    onSignedIn: adoptSessionUser,
+    // A recovery stays on its last screen: the person is taken into the app only when they press on. Adopting them here would put the
+    // dashboard in its place, and nobody would say that their mandates have stopped.
+    ...(kind === 'rotate' ? { onSignedIn: adoptSessionUser } : {}),
     get newCheck() { return newCheckRef.current.check; },
     get passwordChosen() { return newCheckRef.current.chosen; },
     checkKeyMissing: async () => { const r = await client.platformCapabilities(); return r.ok && checkModesOf(r.data).checkWith === null; },
@@ -224,7 +226,7 @@ export function RecoverPage({ kind, onBack, client = deviceClient }: { kind: 're
       newCheck={newCheck}
       offerPasswordChoice={kind === 'reset' && modes?.passwordChoice === true}
       onChoosePassword={() => setChosePassword(true)}
-      onNext={to => navigate(to === 'mandates' ? '/mandates' : '/device-check-key', { replace: true })}
+      onNext={to => { void adoptSessionUser().then(ok => navigate(!ok ? '/' : to === 'mandates' ? '/mandates' : '/device-check-key', { replace: true }), () => navigate('/', { replace: true })); }}
       onCancel={() => void driver.cancel()}
       onRotateStart={() => void driver.rotateStart()}
       passwordCheck={passwordCheck}
@@ -234,7 +236,7 @@ export function RecoverPage({ kind, onBack, client = deviceClient }: { kind: 're
       onWrittenContinue={() => driver.writtenDown()}
       onBack={onBack}
       // In the app, not a page load: a load would drop the page session held in memory and sign the person out.
-      onDone={() => navigate('/', { replace: true })}
+      onDone={() => { void (kind === 'reset' ? adoptSessionUser().catch(() => false) : Promise.resolve(true)).then(() => navigate('/', { replace: true })); }}
     />
   );
 }

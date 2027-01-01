@@ -306,7 +306,8 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
             authorizationId={endTarget.id}
             profileName={endTarget.name}
             activeUntil={endTarget.until}
-            onEnded={() => { ctx.markEnded(endTarget.id); spClient.resyncGates().catch(() => {}); }}
+            // The On-hold cards are the gateway's own list: read again once it knows the end, so an ended one does not stay.
+            onEnded={() => { ctx.markEnded(endTarget.id); void spClient.resyncGates().catch(() => {}).then(fetchHeld); }}
             onClose={() => setEndTarget(null)}
           />
         )}

@@ -50,8 +50,8 @@ export function heldBackList(cache: Pick<AttestationCache, 'withheldList' | 'isN
 }
 
 /** The profile ids of the mandates held back because the device they were given on is no longer in the account. Test doubles may lack the list. */
-export function givenOnRemovedDevice(cache: { withheldList?: AttestationCache['withheldList'] }): string[] {
-  return (cache.withheldList?.() ?? []).filter(h => h.code === GIVEN_ON_REMOVED_DEVICE && !!h.profileId).map(h => h.profileId!);
+export function givenOnRemovedDevice(cache: { withheldList?: AttestationCache['withheldList'] } | undefined): string[] {
+  return (cache?.withheldList?.() ?? []).filter(h => h.code === GIVEN_ON_REMOVED_DEVICE && !!h.profileId).map(h => h.profileId!);
 }
 
 /** The route's handler, as bin/http.ts mounts it behind `internalOnly`. */

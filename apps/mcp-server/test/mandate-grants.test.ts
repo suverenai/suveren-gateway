@@ -394,6 +394,25 @@ describe('a grant that does not hold is not honoured', () => {
     expect(ok.ok, JSON.stringify(ok)).toBe(true);
     await removeDevice(w.owner, second.keyId);
     await w.as.setChain(w.owner);
+    // refused, and with the true reason: nothing is wrong with the mandate, its device is no longer in the account
+    await refusedWith(w, 'given_on_removed_device');
+    await w.cache.syncAuthorization(AUTHZ);
+    expect(w.cache.getAllAuthorizations()).toEqual([]);
+    expect(w.cache.withheldList()).toMatchObject([{ authorizationId: AUTHZ, code: 'given_on_removed_device' }]);
+    expect(w.cache.whyGone(AUTHZ), 'nobody revoked it').toBe('on_hold');
+  });
+
+  it('a grant the device signed after it was removed, or an altered one, is not called "given on a removed device"', async () => {
+    const w = await world();
+    const second = await addDevice(w.owner, 'Laptop', { check: true });
+    const before = await headOf(w.owner);
+    await removeDevice(w.owner, second.keyId);
+    await w.as.setChain(w.owner);
+    await w.serve([await grantFor(w.owner, w.payload, { signer: second, head: await headOf(w.owner) })]);
+    await refusedWith(w, /grant_not_active/);
+    const g = await grantFor(w.owner, w.payload, { signer: second, head: before });
+    g.sig = dk.b64uEncode(randomBytes(64));
+    await w.serve([g]);
     await refusedWith(w, /grant_not_active/);
   });
 });
@@ -643,6 +662,34 @@ describe('the held-back list (GET /internal/held-back reads this)', () => {
     w.as.revokedIds.add(AUTHZ);
     await w.cache.recheckAll();
     expect(w.cache.withheldList()).toEqual([]);
+  });
+
+  const LISTED = { authorizationId: 'authz_77777777-7777-4777-8777-777777777777', code: 'given_on_removed_device', profileId: 'test-pay@1', ownerDid: 'did:key:z6MkOwner' };
+  it('mandates this computer never held, that no device stands behind any more: listed as held back and marked as the server\'s, never honoured; gone once given again or ended', async () => {
+    const w = await world();
+    let list: Array<typeof LISTED> = [LISTED];
+    w.cache.useNotStanding(async () => list);
+    await w.cache.syncNotStanding();
+    expect(w.cache.withheldList()).toEqual([{ ...LISTED, mandateId: undefined, listedByServer: true }]);
+    expect(w.cache.getAllAuthorizations()).toEqual([]);
+    expect(w.cache.whyGone(LISTED.authorizationId)).toBe('on_hold');
+    await w.cache.recheckAll();
+    expect(w.cache.withheldList()).toHaveLength(1);
+    list = [];
+    await w.cache.recheckAll();
+    expect(w.cache.withheldList()).toEqual([]);
+  });
+
+  it('when it cannot be asked, what was listed stays; a mandate that is honoured here is never turned into a held one by that list', async () => {
+    const w = await world();
+    expect(await w.cache.syncAuthorization(AUTHZ)).not.toBeNull();
+    w.cache.useNotStanding(async () => [LISTED, { ...LISTED, authorizationId: AUTHZ }]);
+    await w.cache.syncNotStanding();
+    expect(w.cache.withheldList().map(h => h.authorizationId)).toEqual([LISTED.authorizationId]);
+    expect(w.cache.getAllAuthorizations()).toHaveLength(1);
+    w.cache.useNotStanding(async () => { throw new Error('down'); });
+    await w.cache.syncNotStanding();
+    expect(w.cache.withheldList()).toHaveLength(1);
   });
 
   it('a live, granted mandate whose blobs ran out is dropped from the cache, never listed as held back', async () => {

@@ -658,6 +658,37 @@ describe('recovery with the master code and replacing it', () => {
     expect(calls.filter(c => c.path.includes('finish'))).toHaveLength(1);
   });
 
+  it('the recovery also makes what this computer confirms with, in the same request: one code, one link; without it the person is led there', async () => {
+    const answers = {
+      '/auth/device/recover/start': { body: { recoveryId: 'r1', pageUrl: 'https://suveren.ai/recover?x', confirmCode: '4821', expiresAt: 1, removes: [] } },
+      '/auth/device/recover/status': [{ body: { state: 'authorised' } }],
+      '/auth/device/recover/finish': { body: { rootDid: 'd', deviceKeyId: 'k', head: { seq: 1, hash: 'h' }, signedIn: true } },
+    };
+    const sent = (f: ReturnType<typeof fakeClient>) => JSON.stringify(f.calls.find(c => c.path.includes('recover/start')));
+    const touch = fakeClient(answers);
+    let d = new RecoverDriver({ client: touch.client, open: vi.fn(), onSignedIn: async () => true, newCheck: 'touch', checkKeyMissing: async () => false }, 'reset');
+    await d.start('SV1-CODE');
+    expect(sent(touch)).toContain('checkKey');
+    await d.poll();
+    expect(d.get()).toEqual({ kind: 'reset', step: 'done', signedIn: true });
+
+    const pw = fakeClient(answers);
+    d = new RecoverDriver({ client: pw.client, open: vi.fn(), newCheck: 'password' }, 'reset');
+    await d.start('SV1-CODE');
+    expect(d.get()).toMatchObject({ step: 'form' });            // the password first: nothing was sent
+    expect(pw.calls.filter(c => c.path.includes('recover/start'))).toHaveLength(0);
+    await d.start('SV1-CODE', undefined, 'my password');
+    expect(sent(pw)).toContain('my password');
+    expect(JSON.stringify(d.get())).not.toContain('my password');
+
+    const none = fakeClient(answers);
+    d = new RecoverDriver({ client: none.client, open: vi.fn(), onSignedIn: async () => true, newCheck: null, checkKeyMissing: async () => true }, 'reset');
+    await d.start('SV1-CODE');
+    expect(sent(none)).not.toContain('checkKey');
+    await d.poll();
+    expect(d.get()).toMatchObject({ step: 'done', signedIn: true, needsCheckKey: true });
+  });
+
   it('recover refusals have words; a failed browser step goes back to the form', async () => {
     for (const code of ['recovery_code_invalid', 'recovery_code_unknown', 'recovery_code_wrong', 'already_set_up', 'setup_pending', 'recovery_pending', 'as_unreachable', 'device_key_in_chain', 'root_key_taken', 'mail_failed']) {
       const { client } = fakeClient({ '/auth/device/recover/start': refuse(409, code) });

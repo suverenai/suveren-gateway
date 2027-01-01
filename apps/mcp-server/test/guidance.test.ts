@@ -40,6 +40,7 @@ import {
 import { buildMandateBrief } from '../src/lib/mandate-brief';
 import { listAuthorizationsHandler } from '../src/tools/authorizations';
 import { buildProxiedToolDescription, noMandateRefusal } from '../src/lib/tool-proxy';
+import { onHoldRefusal, onHoldText } from '../src/lib/guidance';
 import { invalidManifestDocumentsReason, loadManifests, getManifest } from '../src/lib/manifest-loader';
 import { createMcpServer } from '../src/index';
 import type { IntegrationManager, DiscoveredTool } from '../src/lib/integration-manager';
@@ -483,6 +484,9 @@ describe('5. refusal endings', () => {
       'Then try again. No ticket was requested.',
     );
     // A built-in's own signed-off text still wins.
+    const held = onHoldRefusal('post__send', 'Email');
+    expect(held).toBe('Refused: the Email mandate for post__send is on hold. The person gave it on a device that is no longer in their account. Nothing was done. ' +
+      'Tell the person to give it again: They open the Suveren Gateway page themselves, in their own browser, outside this chat, then **Mandates**, section **On hold**, **Give again**. Then try again. No ticket was requested.');
     expect(noMandateRefusal('setup__x', 'delegation', 'Not done: ...', 'Setup')).toBe('Refused: Not done: ... No ticket was requested.');
   });
 
@@ -975,6 +979,16 @@ describe('through the gateway\'s own entry points', () => {
       expect(text).toContain('Possible here:');
       expect(text).not.toContain('Connectors, in the order');
       expect(text).toContain('under **Connectors** when a task needs it');
+    });
+
+    it('mandates given on a device that left the account: that is the one next step, never "sign the first mandate" and never "revoked"', () => {
+      const none = shortAnswer({ ...input({ manifests: [NOTES] }), url: 'http://localhost:3400', onHold: ['Records', 'Records', 'Email'] });
+      expect(none).toContain(`The one next step: ${onHoldText(['Records', 'Records', 'Email'])}`);
+      expect(none).toContain('On hold: 3 mandates (Records, Email). The person gave them on a device that is no longer in their account');
+      expect(none).not.toMatch(/first mandate|revoked|localhost/);
+      const some = shortAnswer({ ...input({ manifests: [NOTES], running: ['notes'], auths: [auth('memo@0.1')] }), url: 'u', onHold: ['Email'] });
+      expect(some).toContain('The one next step: Ask what the person wants done');
+      expect(some).toContain('On hold: 1 mandate (Email). The person gave it on a device');
     });
 
     it('with a work mandate: asks and does, and says what to call when no mandate covers it', () => {

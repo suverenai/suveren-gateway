@@ -575,7 +575,7 @@ export class MandateGrants {
    * it was sealed to THIS computer too); a part that does not is left out, never replaced. `profile` is the gateway's copy for the signed area.
    */
   async formerContent(authorizationId: string, profileOf: (id: string) => Promise<AgentProfile | null>): Promise<{
-    profileId: string; ttlSeconds: number; mode: 'automatic' | 'review';
+    profileId: string; ttlSeconds: number;
     bounds: Record<string, string | number> | null; scope: Record<string, string | number> | null; intent: string | null;
   }> {
     const s = await this.session();
@@ -606,7 +606,7 @@ export class MandateGrants {
     // A mandate without any scope field: the signed hash itself says it was empty.
     if (!scope && profile) { try { if (computeScopeHash({}, profile) === g.scope_hash) scope = {}; } catch { /* this area needs a scope */ } }
     const until = typeof g.expires_at === 'number' ? g.expires_at : 0;
-    return { profileId, ttlSeconds: Math.max(0, until - h.grant.granted_at), mode: g.commitment_mode === 'automatic' || g.commitment_mode === 'review_above_cap' ? 'automatic' : 'review', bounds, scope, intent };
+    return { profileId, ttlSeconds: Math.max(0, until - h.grant.granted_at), bounds, scope, intent };
   }
 
   /**

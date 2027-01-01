@@ -24,6 +24,7 @@ describe('screen 3: on hold (mockup v2)', () => {
     for (const c of ['mandate_body_not_received', 'body_not_received', 'no_grant']) expect(heldReason(c)).toBe('not_received');
     for (const c of ['grant_check_required', 'mandate_not_granted', 'CHECK_REQUIRED', 'check_required']) expect(heldReason(c)).toBe('touch_missing');
     for (const c of ['owner_unknown', 'owner_not_this_person']) expect(heldReason(c)).toBe('waiting_confirm');
+    expect(heldReason('given_on_removed_device')).toBe('device_removed');
     expect(heldReason('profile_hash_mismatch')).toBe('rules_changed');
     for (const c of ['mandate_body_mismatch', 'grant_mismatch', 'grant_invalid', 'grant_other_authorization', 'grant_other_team', 'mandate_body_refused', 'grant_version_refused']) expect(heldReason(c)).toBe('alarm');
     expect(heldReason('mandate_revoked')).toBe('ended');
