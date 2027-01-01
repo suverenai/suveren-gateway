@@ -500,7 +500,85 @@
       Impersonate="yes"
       Return="check" />
 
+    <!-- Before anything is changed: can this update go through at all?
+
+         Why: when an update fails half way, Windows rolls it back, and for a person without admin rights that rollback is denied
+         parts of Windows Installer's own registry. After that they can no longer update, uninstall or install (1603, seen on
+         Windows 11 25H2 and 26300 with our released packages too; a rolled back FIRST install does the same). So the two
+         failures we can foresee stop the run BEFORE
+         the transaction starts: a file of ours that another program has open, and a data folder that cannot be used.
+
+         CheckFilesFree asks for every file under the install folder whether it could be replaced. For one that could not, the
+         Restart Manager is ASKED who has it (RmGetList); it is never told to close anything. Our own running gateway does not
+         count; StopGateway ends it later. A file held only for a moment (a virus scanner) gets 5 seconds. CheckDataFolder, also on a first install, tries the data folder (DATA_DIR or the saved one).
+         The answer goes through HKCU\Software\Suveren\Installer "Blocked", because an exe action cannot set a property:
+         AppSearch reads it, and StopBlocked ends the run with that text, in the log, in the Application event log and on
+         screen. The gateway keeps running. msiexec's exit code is 1603; a package cannot choose its own.
+         If the check itself cannot run (PowerShell locked down), the update goes on as it did without it.
+         The scripts stand in properties because [ ] and { } in a command line have a meaning of their own for Windows Installer
+         (WiX warns WIX1077 about the brackets: intended). A ~ in the C# part is a quote. -->
+    <Property Id="SUVEREN_CHECK_FILES" Value="$ErrorActionPreference='Stop'; $k='HKCU:\Software\Suveren\Installer'; if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }; Remove-ItemProperty $k Blocked -ErrorAction SilentlyContinue;
+      $r=$env:LOCALAPPDATA+'\Programs\Suveren'; if (-not (Test-Path ($r+'\suveren-gateway.cmd'))) { exit 0 };
+      Add-Type -TypeDefinition ('using System; using System.Collections.Generic; using System.Diagnostics; using System.IO; using System.Runtime.InteropServices; using System.Text;
+      public static class SuverenFree {
+       [StructLayout(LayoutKind.Sequential)] struct UP { public int id; public System.Runtime.InteropServices.ComTypes.FILETIME t; }
+       [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct PI { public UP p; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string app; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string svc; public int type; public uint status; public uint session; public int restart; }
+       [DllImport(~rstrtmgr.dll~, CharSet = CharSet.Unicode)] static extern int RmStartSession(out uint h, int f, StringBuilder key);
+       [DllImport(~rstrtmgr.dll~, CharSet = CharSet.Unicode)] static extern int RmRegisterResources(uint h, uint n, string[] files, uint a, IntPtr b, uint c, IntPtr d);
+       [DllImport(~rstrtmgr.dll~)] static extern int RmGetList(uint h, out uint need, ref uint n, [In, Out] PI[] list, ref uint reason);
+       [DllImport(~rstrtmgr.dll~)] static extern int RmEndSession(uint h);
+       [DllImport(~kernel32.dll~, CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateFile(string n, uint access, uint share, IntPtr s, uint mode, uint flags, IntPtr t);
+       [DllImport(~kernel32.dll~)] static extern bool CloseHandle(IntPtr h);
+       public static string Check(string root) { foreach (string f in Directory.EnumerateFiles(root, ~*~, SearchOption.AllDirectories)) {
+        for (int wait = 0; Locked(f); wait++) { bool ours = false; string who = Holders(f, root, ref ours); if (ours &amp;&amp; who.Length == 0) break; if (wait == 10) return who + ~|~ + f; System.Threading.Thread.Sleep(500); } } return ~~; }
+       static bool Locked(string f) { IntPtr h = CreateFile(f, 0x10000, 7, IntPtr.Zero, 3, 0, IntPtr.Zero); if (h.ToInt64() != -1) { CloseHandle(h); return false; } return Marshal.GetLastWin32Error() == 32; }
+       static string Holders(string f, string root, ref bool ours) { uint h; var key = new StringBuilder(64); var names = new List&lt;string&gt;(); if (RmStartSession(out h, 0, key) != 0) return ~~;
+        try { if (RmRegisterResources(h, 1, new string[] { f }, 0, IntPtr.Zero, 0, IntPtr.Zero) != 0) return ~~; uint need = 0, n = 32, reason = 0; var l = new PI[32]; if (RmGetList(h, out need, ref n, l, ref reason) != 0) return ~~;
+         for (int i = 0; i &lt; n; i++) { string path = ~~; try { path = Process.GetProcessById(l[i].p.id).MainModule.FileName; } catch { }
+          if (path.StartsWith(root + ~\\~, StringComparison.OrdinalIgnoreCase)) ours = true; else if (!names.Contains(l[i].app)) names.Add(l[i].app); } } finally { RmEndSession(h); } return String.Join(~, ~, names.ToArray()); } }'.Replace('~',[string][char]34));
+      $b=[SuverenFree]::Check($r); if (-not $b) { exit 0 }; $who,$file=$b.Split('|'); $a='Suveren was not updated, and nothing was changed. ';
+      if ($who) { $t=$a+'This program has a Suveren file open: '+$who+'. Close it, then start the update again. File: '+$file } else { $t=$a+'Another program has a Suveren file open. Close your other programs, then start the update again. File: '+$file };
+      Set-ItemProperty $k Blocked $t" />
+    <Property Id="SUVEREN_BLOCKED">
+      <RegistrySearch Id="BlockedSearch" Root="HKCU" Key="Software\Suveren\Installer" Name="Blocked" Type="raw" />
+    </Property>
+    <SetProperty Id="SUVEREN_PS" Value="[System64Folder]WindowsPowerShell\v1.0\powershell.exe" Before="CheckFilesFree" Sequence="both" />
+    <CustomAction Id="CheckFilesFree" Property="SUVEREN_PS" Execute="immediate" Return="ignore"
+      ExeCommand="-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command &quot;[SUVEREN_CHECK_FILES]&quot;" />
+    <Property Id="SUVEREN_CHECK_DATA" Value="$ErrorActionPreference='Stop'; $k='HKCU:\Software\Suveren\Installer'; if ((Get-ItemProperty $k).Blocked) { exit 0 };
+      if (-not $d) { $d=(Get-ItemProperty 'HKCU:\Software\Suveren\Gateway' -ErrorAction SilentlyContinue).DataDir }; if ($d -notmatch '^([A-Za-z]:\\|\\\\)') { exit 0 };
+      $a='Suveren was not installed. '; if (Test-Path ($env:LOCALAPPDATA+'\Programs\Suveren\suveren-gateway.cmd')) { $a='Suveren was not updated, and nothing was changed. ' };
+      try { [void][IO.Directory]::CreateDirectory($d); $f=$d+'\.suveren-write-test'; [IO.File]::WriteAllText($f,''); [IO.File]::Delete($f) } catch { Set-ItemProperty $k Blocked ($a+'The data folder cannot be used: '+$d+'. Choose a folder you can write to, then start again.') }" />
+    <CustomAction Id="CheckDataFolder" Property="SUVEREN_PS" Execute="immediate" Return="ignore"
+      ExeCommand="-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command &quot;$d='[DATA_DIR]'; [SUVEREN_CHECK_DATA]&quot;" />
+    <CustomAction Id="StopBlocked" Error="[SUVEREN_BLOCKED]" />
+    <!-- Installer window: AppSearch ran when it opened and does not run again after "Install", so a program opened in between
+         is found here, with our text in a message box. -->
+    <CustomAction Id="CheckFilesFreeWindow" Property="SUVEREN_PS" Execute="immediate" Return="check"
+      ExeCommand="-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command &quot;[SUVEREN_CHECK_FILES]; [\[]void[\]](New-Object -ComObject WScript.Shell).Popup($t,0,'Suveren Gateway',48); exit 1&quot;" />
+    <InstallUISequence>
+      <Custom Action="CheckFilesFree" Before="AppSearch" Condition="NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="CheckDataFolder" After="CheckFilesFree" Condition="NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="StopBlocked" After="AppSearch" Condition="SUVEREN_BLOCKED AND NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallUISequence>
+
+    <!-- An update whose files are in place is not undone because the login task or the start failed (the rollback above is
+         worse): the update stands, and the problem is reported. IT: HKCU\Software\Suveren\Installer "UpdateProblem", a warning
+         in the Application event log, and the msiexec log. The person: opening Suveren from the Start menu sets the task up and
+         starts the gateway. A FIRST install still fails (RegisterGatewayTask, StartGatewayAfterInstall). -->
+    <Property Id="SUVEREN_UPDATE_SETUP" Value="$k='HKCU:\Software\Suveren\Installer'; if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null };
+      $o=(&amp; $env:SystemRoot\System32\cmd.exe /d /c '.\suveren-gateway.cmd service install 2&gt;&amp;1' | Out-String).Trim(); $c=$LASTEXITCODE;
+      if ($c -eq 0) { $s=(&amp; $env:SystemRoot\System32\whoami.exe /user /fo csv /nh) -replace '^.*\x22(S-1-\d+(-\d+)+)\x22.*$','$1'; $o=(&amp; $env:SystemRoot\System32\cmd.exe /d /c ('schtasks.exe /Run /TN Suveren-'+$s+' 2&gt;&amp;1') | Out-String).Trim(); $c=$LASTEXITCODE };
+      if ($c -eq 0) { Remove-ItemProperty $k UpdateProblem -ErrorAction SilentlyContinue; exit 0 };
+      $t='Suveren was updated, but it was not started. Open Suveren from the Start menu. Reason: '+$o.Substring(0,[Math]::Min(500,$o.Length)); Set-ItemProperty $k UpdateProblem $t; try { [Diagnostics.EventLog]::WriteEntry('Application',$t,'Warning',1) } catch { }; exit $c" />
+    <CustomAction Id="SetUpAfterUpdate" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="yes" Return="ignore"
+      ExeCommand="powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command &quot;[SUVEREN_UPDATE_SETUP]&quot;" />
+
     <InstallExecuteSequence>
+      <Custom Action="CheckFilesFree" Before="AppSearch" Condition="NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="CheckDataFolder" After="CheckFilesFree" Condition="NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="StopBlocked" After="AppSearch" Condition="SUVEREN_BLOCKED AND NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="CheckFilesFreeWindow" Before="StopGateway" Condition="UILevel = 5 AND NOT REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <!-- Immediate, before InstallValidate: no gateway process may hold files when Windows Installer
            checks for files in use, removes the old version (major upgrade, RemoveExistingProducts
            afterInstallInitialize) or removes files on uninstall. An immediate action is the only kind
@@ -512,8 +590,9 @@
            InstallFinalize (After="InstallFinalize" failed every install with error 2762). -->
       <Custom Action="RollbackGatewayTask" Before="RegisterGatewayTask" Condition="NOT REMOVE=&quot;ALL&quot; AND NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
       <Custom Action="RollbackRuntime" Before="RegisterGatewayTask" Condition="NOT REMOVE=&quot;ALL&quot; AND NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
-      <Custom Action="RegisterGatewayTask" Before="InstallFinalize" Condition="NOT REMOVE=&quot;ALL&quot;" />
-      <Custom Action="StartGatewayAfterInstall" After="RegisterGatewayTask" Condition="NOT REMOVE=&quot;ALL&quot;" />
+      <Custom Action="RegisterGatewayTask" Before="InstallFinalize" Condition="NOT REMOVE=&quot;ALL&quot; AND NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="StartGatewayAfterInstall" After="RegisterGatewayTask" Condition="NOT REMOVE=&quot;ALL&quot; AND NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="SetUpAfterUpdate" Before="InstallFinalize" Condition="NOT REMOVE=&quot;ALL&quot; AND (Installed OR WIX_UPGRADE_DETECTED)" />
     </InstallExecuteSequence>
 
   </Package>

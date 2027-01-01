@@ -210,6 +210,18 @@ To update:
    folder settings, and starts the gateway again. Silent installs show
    no windows and open no browser.
 
+**If an update is refused.** Before it changes anything, the installer checks that no other program keeps a Suveren file
+locked and that the data folder can be used. If one of them fails, nothing is changed, no program is closed, and the old
+gateway keeps running. `msiexec` ends with 1603. The reason, with the name of the program, is in the Application event log
+(source `MsiInstaller`, event 1013) and in the `/l*v` log. Close that program and start the update again.
+
+**If an update went through but the gateway did not start.** `msiexec` ends with 0. The reason is in the Application event log
+(source `Application`, event 1, "Suveren was updated, but it was not started") and in `HKCU\Software\Suveren\Installer`, value
+`UpdateProblem`. Opening Suveren from the Start menu sets it up again.
+
+**Updating from 0.58.0 or older:** Windows can once more close a program that has a Suveren file open, because it runs the old
+version's own removal. Later updates never close a program, and the installer never restarts the computer.
+
 The new connector set ships inside the new `.msi` — there's nothing separate
 to update. Uninstalling stops the gateway and removes the login task; the
 user's data folder is kept.
