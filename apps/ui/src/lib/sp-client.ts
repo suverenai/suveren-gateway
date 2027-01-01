@@ -496,6 +496,8 @@ export interface PreparedMandate {
   blocked: { code: string; message: string; approvers?: Array<{ userId: string; did: string; identityCode: string }>; approverIds?: string[] } | null;
   /** Another active device of the person's chain can grant it (DEC-90): the page offers "Give on your phone" when this computer cannot. */
   onPhone?: boolean;
+  /** The phone still holds an earlier version of this request (the AI's, or one sent before an edit): nothing else can be sent there. */
+  phoneHoldsOther?: 'mandate' | 'change';
 }
 
 /** A refused `/api/mandate/sign`: the same message as before, plus the gateway's code (and, for unconfirmed approvers, who). */
@@ -1180,7 +1182,7 @@ class SPClient {
   }
 
   /** Sign the change with this computer's check (Touch ID). `sealedDiff` is the diff that was shown: a different change is refused. */
-  async changeMandate(authorizationId: string, changes: Record<string, unknown>, sealedDiff: unknown, fromProposal?: string, password?: CheckSecret): Promise<{ ok: true } | { ok: false; code: 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'touch_not_started' | 'no_check_key' | 'automation' | PasswordRefusal | 'other'; retryAfterSeconds?: number }> {
+  async changeMandate(authorizationId: string, changes: Record<string, unknown>, sealedDiff: unknown, fromProposal?: string, password?: CheckSecret): Promise<{ ok: true } | { ok: false; code: 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'touch_not_started' | 'no_check_key' | 'automation' | 'given_already' | 'phone_unchecked' | PasswordRefusal | 'other'; retryAfterSeconds?: number }> {
     // Signing is for a person only: automation that announces itself may not change a mandate (defense in depth, lib/automation.ts).
     if (isAutomatedBrowser()) return { ok: false, code: 'automation' };
     let res: Response;
@@ -1195,7 +1197,7 @@ class SPClient {
     if (body.grantCode === 'check_failed') return { ok: false, code: touchNotStarted(body.reason) ? 'touch_not_started' : 'cancelled' };
     if (body.grantCode === 'no_check_key') return { ok: false, code: 'no_check_key' };
     const c = body.code;
-    return { ok: false, code: c === 'changed_since_proposal' || c === 'no_change' || c === 'not_your_mandate' || c === 'mandate_not_active' ? c : 'other' };
+    return { ok: false, code: c === 'changed_since_proposal' || c === 'no_change' || c === 'not_your_mandate' || c === 'mandate_not_active' || c === 'given_already' || c === 'phone_unchecked' ? c : 'other' };
   }
 
   /** The same change sent to the phone (DEC-90): this computer has no Touch ID. Then wait with `pollGiveOnPhone`. A refusal throws. */
@@ -2549,8 +2551,12 @@ class SPClient {
 
 
   /** Stop waiting for the phone on this page. The prepared request runs out at the Authority Server by itself. */
-  async cancelGiveOnPhone(mandateId: string): Promise<void> {
-    await this.fetch(`/api/mandate/give-on-phone/${encodeURIComponent(mandateId)}`, { method: 'DELETE' }).catch(() => {});
+  /** `true`: the gateway keeps the give, so the phone can still give it (an AI proposal). */
+  async cancelGiveOnPhone(mandateId: string): Promise<boolean> {
+    try {
+      const res = await this.fetch(`/api/mandate/give-on-phone/${encodeURIComponent(mandateId)}`, { method: 'DELETE' });
+      return ((await res.json()) as { kept?: unknown }).kept === true;
+    } catch { return false; }
   }
 
   /** Extend a mandate: only its expiry moves. */

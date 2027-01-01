@@ -59,6 +59,11 @@ describe('a mandate to give on the phone', () => {
     const mixed = card({ step: 'review', item: { ...ai, personsWords: ['title'] } });
     expect(mixed).toMatch(/data-testid="mandate-title-label">Title</);
     expect(mixed).toContain('Intent — written by the AI');
+    // The request is closed by now (its earlier version was rejected here) and the edited one came under none: unchanged words stay the AI's.
+    const again = { ...item, personsWords: ['title'] as Array<'title' | 'intent'> };
+    expect(row(again)).toBe('New mandate for Sales Title: Quotes');
+    expect(card({ step: 'review', item: again })).toContain('Intent — written by the AI');
+    expect(row({ ...item, personsWords: [] })).toBe('New mandate for Sales Written by the AI: Quotes');
     // A change or an extension keeps the title the person gave, also when the AI proposed the change.
     expect(row({ ...ai, op: 'change' })).toBe('Change the mandate for Sales Title: Quotes');
   });
@@ -87,6 +92,14 @@ describe('a mandate to give on the phone', () => {
     expect(html).toContain('Why: quotes wait two days.');
     expect(html).toMatch(/<footer class="av3-foot">[\s\S]*data-testid="btn-give"[\s\S]*<\/footer>/);
     expect(html).toContain(P.giveButton);
+  });
+
+  it('the end shown is the end that is signed, also for a give opened days after it was prepared', () => {
+    const payload = { ...item.payload, issued_at: NOW - 5 * 86400, expires_at: NOW + 9 * 86400 } as unknown as MandatePayload;
+    const of = (at: number) => /data-testid="mandate-valid">([^<]*)</.exec(renderToStaticMarkup(
+      <GiveCard state={{ step: 'review', item: { ...item, payload } }} nowSeconds={at} onGive={noop} onLater={noop} onCancelTouch={noop} onCheckAgain={noop} onDone={noop} dismissLabel="Next" />))![1];
+    expect(of(NOW)).toBe(of(NOW - 5 * 86400));
+    expect(of(NOW)).toMatch(/^14 days \(until /);
   });
 
   it('the commitment: a badge in the top line and a band right above the give button; Automatic in the amber', () => {

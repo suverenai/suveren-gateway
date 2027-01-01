@@ -837,7 +837,10 @@ export class MandateGrants {
     const bodyReply = await this.call('POST', '/api/mandates/prepared', s.credential, {
       mandate_id: mandateId, mandate_version: version, ciphertext: sealed.content.ciphertext, device_keys: sealed.content.encrypted_keys,
     });
-    if (bodyReply.status !== 201) {
+    // PREPARED_EXISTS: this change was offered to the phone before, so the Authority Server holds a body for this version already and takes
+    // no other. The grant is stored: stopping here would leave the person without the change they just confirmed, and the next change
+    // refused. Every reader checks the body against the signed intent and shows nothing that differs.
+    if (bodyReply.status !== 201 && asErrorCode(bodyReply.body) !== 'PREPARED_EXISTS') {
       return refuse(asErrorCode(bodyReply.body) ?? 'body_refused', asMessage(bodyReply.body) || 'The Authority Server did not take the sealed mandate body.');
     }
 
@@ -903,6 +906,21 @@ export class MandateGrants {
       ...(typeof kept === 'number' && Number.isFinite(kept) ? { preparedUntil: kept } : {}),
       request: this.requestOf(i, plan), approvers: plan.team.identities, ...(plan.retiresReplaced ? { retiresReplaced: true as const } : {}),
     };
+  }
+
+  /**
+   * Would a give of this input be the one `sendToPhone` planned as `p`? Every member the phone signs is planned again and compared, except
+   * those that are new each time and say nothing about the mandate: its authorization id, the hash over a fresh encryption of the intent,
+   * and the end, which moves with the clock (`sameDuration`: the caller compares the duration; an end that stays put, as in a change, counts too).
+   */
+  async plansSame(i: IssueInput, p: PhoneGive, sameDuration: boolean): Promise<boolean> {
+    const dk = await deviceKeys();
+    const plan = await this.planGrant(i, await this.session(), dk, false);
+    if (plan.op !== p.op || plan.version !== p.mandateVersion) return false;
+    if (!sameDuration && Math.abs(plan.expiresAt - p.expiresAt) > 2) return false;
+    const fresh = new Set(['authorization_id', 'intent_disclosure_hash', 'expires_at']);
+    const said = (m: Record<string, unknown>) => dk.jcs(Object.fromEntries(Object.entries(m).filter(([k, v]) => !fresh.has(k) && v !== undefined)) as never);
+    return said(plan.members) === said(p.members);
   }
 
   /**

@@ -37,7 +37,7 @@ const schemaOf = (item: GiveItem, which: 'boundsSchema' | 'scopeSchema'): Schema
 const areaOf = (item: GiveItem): string => cutText(shownText(nameFromId(item.profile.id, item.profile.name)), 40);
 
 /** This word is the AI's: the give carries out its proposal, and the computer did not say the person wrote it there. */
-const writtenByAi = (item: GiveItem, word: 'title' | 'intent'): boolean => !!item.proposalId && !item.personsWords?.includes(word);
+const writtenByAi = (item: GiveItem, word: 'title' | 'intent'): boolean => (item.personsWords ? !item.personsWords.includes(word) : !!item.proposalId);
 
 /**
  * A give's headline: the action and the area. The mandate's title stands beside it: as the AI's where the AI proposed it, else as the
@@ -92,7 +92,8 @@ export function giveModel(item: GiveItem, nowSeconds: number): MandateCardModel 
     boundsSchema: schemaOf(item, 'boundsSchema') as FactSchema | undefined, scopeSchema: schemaOf(item, 'scopeSchema') as FactSchema | undefined,
     // The granted duration: what the mandate carries, not the time left to its end date.
     durationSeconds: item.payload.expires_at && item.payload.issued_at ? item.payload.expires_at - item.payload.issued_at : item.lastsSeconds,
-    nowMs: nowSeconds * 1000,
+    // Counted from when it was prepared: the end shown is the end that is signed, also when the person gives it much later.
+    nowMs: (item.payload.issued_at || nowSeconds) * 1000,
   });
   return {
     area, areaIcon: <AreaIcon icon={areaIcon(item.profile.id)} />, age: ageLabel(item.preparedAt * 1000, nowSeconds * 1000), mode: item.payload.commitment_mode, name: item.title,
