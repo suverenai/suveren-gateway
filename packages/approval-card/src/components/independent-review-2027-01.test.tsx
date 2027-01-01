@@ -80,15 +80,17 @@ describe('a limit above a hard cap: one true sentence per kind of limit', () => 
   });
 });
 
-describe('no device signed the mandate: what to do if the person did not give it', () => {
-  it('computer: an End button and the sentence; phone: the sentence names the computer, no button', async () => {
+describe('no device signed the mandate: true about what runs, no End (ending needs a grant of this chain)', () => {
+  it('computer: Give again only; phone: the words only', async () => {
     const { HeldBackCard, S13 } = await import('../mandate-screens');
     const m = { mandateId: 'm1', profileName: 'Records', title: 'Notes', ownerName: null, ownerIsYou: true, reason: 'touch_missing' as const, adminName: null };
     const pc = renderToStaticMarkup(<HeldBackCard mandate={m} onGiveAgain={() => {}} onEnd={() => {}} />);
-    expect(pc).toContain(S13.heldTouchMissingStep);
-    expect(pc).toContain('data-testid="held-end"');
+    expect(pc).toContain('None of your devices signed this mandate, so nothing can run under it. Give it again if you want your AI to use it.');
+    expect(pc).toContain('data-testid="held-give-again"');
+    expect(pc).not.toContain('data-testid="held-end"');
+    expect(pc).not.toMatch(/end it/i);
     const phone = renderToStaticMarkup(<HeldBackCard mandate={m} host="phone" />);
-    expect(phone).toContain('If you did not give this mandate, end it on your computer.');
-    expect(phone).not.toContain('data-testid="held-end"');
+    expect(phone).toContain(S13.heldTouchMissing);
+    expect(phone).not.toMatch(/end it/i);
   });
 });
