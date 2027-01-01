@@ -1,6 +1,11 @@
 import { AI_TEXT_LABEL, type Summary } from '../lib/approval-summary';
 import { MANDATE_TITLE_LABEL } from '../lib/mandate-proposal';
 
+/** The headline's words; a tool's bare name stands in code style, so it reads as a name and never as a sentence. */
+export function Headline({ summary }: { summary: Summary }) {
+  return summary.isToolName ? <code className="sum-tool">{summary.headline}</code> : <>{summary.headline}</>;
+}
+
 /**
  * A headline in a one-line place (a list row, a ticket, "Next: …"): the gateway's sentence, then the AI's words, told apart
  * by the label in words, never by colour alone. The blanks are part of the text, so it reads right aloud and when copied.
@@ -8,7 +13,7 @@ import { MANDATE_TITLE_LABEL } from '../lib/mandate-proposal';
 export function SummaryLine({ summary }: { summary: Summary }) {
   return (
     <>
-      {summary.headline}
+      <Headline summary={summary} />
       {summary.aiText && (
         <>
           {' '}

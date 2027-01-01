@@ -2,12 +2,13 @@
  * A proposal's headline and, apart from it, the AI's words: one function for the card, the rows, "Next: …" and the phone.
  *  - a mandate the AI proposes: the action and the area; the AI's title beside it (lib/mandate-proposal.ts);
  *  - every other action: the connector's sentence (lib/approval-summary.ts). The gateway has the manifests; a host without them takes
- *    the sentence from its own code (host.ts `builtInHeadlines`), and only for a tool in the proposal's own area.
+ *    the sentence from its own code (host.ts `builtInHeadlines`), and only for a tool in the proposal's own area. Any other tool shows
+ *    its bare name, drawn as a name.
  */
 import { approvalHost } from '../host';
 import type { IntegrationManifest, Proposal } from '../types';
 import { AREA_NOT_CHECKED, resolveAreaName, type AreaCatalogEntry } from './area';
-import { approvalSummary, type Summary, type SummaryPreview } from './approval-summary';
+import { approvalSummary, unknownToolSummary, type Summary, type SummaryPreview } from './approval-summary';
 import { splitTool } from './approval-view';
 import { isMandateTool, mandateSummary, mandateTargetProfile } from './mandate-proposal';
 import { shortProfileId } from './profile-identity';
@@ -40,5 +41,6 @@ export function proposalSummary(
   }
   const own = approvalHost().builtInHeadlines;
   if (!own) return approvalSummary(proposal.tool, args, o.manifests, undefined, o.preview);
-  return approvalSummary(proposal.tool, args, builtInFor(proposal, own), undefined, o.preview, false);
+  const known = builtInFor(proposal, own);
+  return known.length > 0 ? approvalSummary(proposal.tool, args, known, undefined, o.preview, false) : unknownToolSummary(proposal.tool);
 }

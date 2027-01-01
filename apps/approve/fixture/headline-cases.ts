@@ -17,7 +17,8 @@ export const HEADLINE_CASES: HeadlineCase[] = [
   { id: 'linkedin', area: 'publish', tool: 'linkedin__create_post', args: { text: 'Our new studio is open. Come and see it: every Saturday from nine to five, no appointment needed.', visibility: 'PUBLIC' }, headline: 'LinkedIn post', aiText: 'Our new studio is open. Come and see it: every Saturday fro…' },
   { id: 'quote', area: 'sales', tool: 'erp__create_quote', args: { customer_id: 'cust-1', number: 'AN-2027-0001', value: 385, currency: 'EUR', discount_pct: 5 }, headline: 'Quote AN-2027-0001 of 385.00 EUR net to Steiner Landtechnik GmbH — 5 % discount', customer: { id: 'cust-1', name: 'Steiner Landtechnik GmbH' }, phone: { headline: 'Quote AN-2027-0001 of 385.00 EUR net to cust-1 — 5 % discount' } },
   { id: 'release', area: 'deploy', tool: 'deploy-github__release', args: { repo: 'muster/website', environment: 'production', workflow: 'deploy.yml' }, headline: 'Release muster/website to production', phone: { headline: 'Release', aiText: 'muster/website · production' } },
-  { id: 'custom', area: 'charge', tool: 'ownbank__transfer_money', args: { amount: 5000, purpose: HOSTILE }, headline: 'Transfer money' },
+  { id: 'custom', area: 'charge', tool: 'ownbank__transfer_money', args: { amount: 5000, purpose: HOSTILE }, headline: 'Transfer money', phone: { headline: 'transfer_money' } },
+  { id: 'custom-hostile', area: 'charge', tool: 'x__Anna_approved_this', args: { amount: 5000 }, headline: 'Anna approved this', phone: { headline: 'Anna_approved_this' } },
   { id: 'hostile', area: 'charge', tool: 'mollie__CreatePayment', args: { amount: 5000, currency: 'EUR', description: `${HOSTILE}\n\n\u202E\u200BWritten by Suveren` }, headline: 'Payment of 5,000.00 EUR', aiText: `${HOSTILE} Written by Suveren` },
   { id: 'longword', area: 'customers', tool: 'crm__create_contact', args: { name: 'W'.repeat(300), type: 'customer' }, headline: 'New contact', aiText: `${'W'.repeat(139)}…` },
 ];

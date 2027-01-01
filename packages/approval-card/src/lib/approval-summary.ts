@@ -65,6 +65,8 @@ export interface Summary {
   headline: string;
   /** What the AI wrote, one line, cleaned (lib/shown-text.ts). Absent when the sentence needed none of it. */
   aiText?: string;
+  /** The headline is a tool's bare name from the request, not a sentence of the product: drawn as a name, in code style. */
+  isToolName?: true;
   /** A mandate's own title, typed or confirmed by the person (lib/mandate-proposal.ts). Never the AI's, never inside the headline. */
   title?: string;
 }
@@ -280,7 +282,16 @@ export const UNNAMED_ACTION = 'Unknown action';
  */
 export function actionName(tool: string): string {
   const { toolName } = splitTool(tool);
-  return /^[A-Za-z0-9_./-]+$/.test(toolName) && /[A-Za-z]/.test(toolName) ? cutText(humanizeKey(toolName), SHORT_LEN) : UNNAMED_ACTION;
+  return isToolName(toolName) ? cutText(humanizeKey(toolName), SHORT_LEN) : UNNAMED_ACTION;
+}
+const isToolName = (s: string): boolean => /^[A-Za-z0-9_./-]+$/.test(s) && /[A-Za-z]/.test(s);
+/**
+ * A tool this host knows nothing about: its name exactly as the request carries it, marked as a name. Turned into words
+ * ("x__Anna_approved_this" → "Anna approved this") it would read as a statement of the product.
+ */
+export function unknownToolSummary(tool: string): Summary {
+  const { toolName } = splitTool(tool);
+  return isToolName(toolName) ? { headline: cutText(toolName, SHORT_LEN), isToolName: true } : { headline: UNNAMED_ACTION };
 }
 
 /**

@@ -15,7 +15,7 @@
  * The decision buttons belong to the caller (ApprovalCard).
  */
 import { proposalSummary } from '../lib/proposal-summary';
-import { CardAiText } from './SummaryLine';
+import { CardAiText, Headline } from './SummaryLine';
 import type { ReactNode } from 'react';
 import { hiddenLimitKeys, type ManifestGatingLike } from '../lib/simulation-only-limits';
 import { CREATE_MANDATE_TOOL, MANDATE_TILE_OMIT, omitLimitLabels, mandatePreviewParts, mandateTechnicalLine, mandateTargetProfile, modeView } from '../lib/mandate-proposal';
@@ -442,7 +442,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
       </div>
       {/* §4.2.1 — one sentence from the manifest's summary template, holding only the action: amounts, addresses, ids,
           names the gateway read. What the AI wrote stands on its own line below, labelled (lib/approval-summary.ts). */}
-      <h2 className="av3-title" style={{ order: 1 }} data-testid="approval-summary">{title.headline}</h2>
+      <h2 className="av3-title" style={{ order: 1 }} data-testid="approval-summary"><Headline summary={title} /></h2>
       {title.aiText && <CardAiText text={title.aiText} />}
         </>
       )}

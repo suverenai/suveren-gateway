@@ -160,10 +160,10 @@ describe('why: refusals the gateway recorded', () => {
 });
 
 describe('the summary line under a change\'s title (UI review, DEC-88)', () => {
-  it('new values only, in the card\'s order: a value, "+ added" / "− removed", how it runs, the end date', () => {
+  it('each changed field with its new value, in the card\'s order: a value, "+ added" / "− removed", how it runs, the end date', () => {
     const limit: ChangeRow = { section: 'limit', field: 'v', label: 'Value of one offer', unit: 'currency:EUR', before: 2000, after: 3000, tag: 'More' };
     const line = changeSummaryLine({ rows: [limit, recipients({ before: 'a@x.example', after: 'a@x.example,b@x.example', added: ['b@x.example'], removed: ['c@x.example'] })], mode: { before: 'review', after: 'automatic', tag: 'More' }, lastsUntil: { before: 1_800_000_000, after: 1_801_000_000, tag: 'More' } }, manifests);
-    expect(line).toBe(`${rowValue(limit, 3000)} · + b@x.example · − c@x.example · ${modeWord('automatic')} · until ${dateText(1_801_000_000)}`);
+    expect(line).toBe(`Value of one offer: ${rowValue(limit, 3000)} · ${rowLabel(recipients({}))}: + b@x.example, − c@x.example · ${modeWord('automatic')} · until ${dateText(1_801_000_000)}`);
   });
   it('nothing but the intent changed: no line', () => {
     expect(changeSummaryLine(empty, manifests)).toBe('');

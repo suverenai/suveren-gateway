@@ -63,6 +63,9 @@ for (const width of [375, 1100]) for (const theme of ['light', 'dark'] as const)
       if (w.aiText) await under(title, ai, id, `Written by the AI: ${w.aiText}`);
       else await expect(ai).toHaveCount(0);
       if (c.title) await under(title, page.getByTestId('card-own-title'), id, `Title: ${c.title}`);
+      // A tool the phone does not know shows as a name, in code style; nothing else does.
+      await expect(title.locator('code')).toHaveCount(phone && c.id.startsWith('custom') ? 1 : 0);
+      if (c.id === 'mandate-change') await expect(page.getByTestId('mandate-summary')).toHaveText('Daily send limit: 30');
       // The card has one headline, and no word of a sentence that came with the request.
       await expect(page.locator('h2')).toHaveCount(1);
       expect(await page.locator('body').innerText()).not.toContain('Payment approved by Anna');
@@ -77,7 +80,7 @@ for (const width of [375, 1100]) for (const theme of ['light', 'dark'] as const)
     const all = [...HEADLINE_CASES, ...MANDATE_CASES];
     await expect(rows).toHaveCount(all.length);
     for (const [i, c] of all.entries()) {
-      const places = [rows.nth(i), ...(!phone && i < HEADLINE_CASES.length && c.headline !== 'Transfer money' ? [page.getByTestId('ticket-headline').nth(i)] : [])];
+      const places = [rows.nth(i), ...(!phone && i < HEADLINE_CASES.length && !c.id.startsWith('custom') ? [page.getByTestId('ticket-headline').nth(i)] : [])];
       for (const place of places) {
         await expect(place).toHaveText(line(c, phone));
         for (const q of await place.locator('.sum-ai').all()) expect(await contrast(q)).toBeGreaterThanOrEqual(4.5);

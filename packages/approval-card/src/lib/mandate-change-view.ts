@@ -188,18 +188,18 @@ export function staysLines(diff: MandateDiff, manifests?: ChangeNames): string[]
 }
 
 /**
- * The one-line summary under a change's title (UI review, DEC-88): the new values only, in the card's order, from the gateway's
+ * The one-line summary under a change's title (UI review, DEC-88): what changes and its new value, in the card's order, from the gateway's
  * diff (never the AI's words). A changed value shows its new value; a list shows "+ added" and "− removed"; how it runs and
- * the end date come last. "3,000 EUR · + Switzerland · until 18 Dec 2026". Empty when nothing but the intent changes.
+ * the end date come last. Each value names its field: a bare "30" says nothing. "Offer value: 3,000 EUR · Regions: + Switzerland · until 18 Dec 2026". Empty when nothing but the intent changes.
  */
 export function changeSummaryLine(diff: Pick<MandateDiff, 'rows' | 'mode' | 'lastsUntil'>, manifests: ChangeNames): string {
   const parts: string[] = [];
   for (const row of diff.rows) {
     if (row.added || row.removed) {
-      for (const v of row.added ?? []) parts.push(`+ ${valueName(row, v, manifests)}`);
-      for (const v of row.removed ?? []) parts.push(`− ${valueName(row, v, manifests)}`);
+      const moved = [...(row.added ?? []).map((v) => `+ ${valueName(row, v, manifests)}`), ...(row.removed ?? []).map((v) => `− ${valueName(row, v, manifests)}`)];
+      if (moved.length > 0) parts.push(`${rowLabel(row)}: ${moved.join(', ')}`);
     } else {
-      parts.push(rowValue(row, row.after));
+      parts.push(`${rowLabel(row)}: ${rowValue(row, row.after)}`);
     }
   }
   if (diff.mode) parts.push(modeWord(diff.mode.after));

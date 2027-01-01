@@ -8,7 +8,7 @@
  *
  * The values come from the sealed arguments this phone opened and compared with their fingerprint, as on the rest of the card. A
  * connector of the company's own, a tool newer than this app, or a tool outside the sentence's area has no sentence here: the
- * headline is then the action's name ("Create payment"), as before.
+ * headline is then the tool's bare name, drawn as a name (`create_payment`), never turned into words.
  */
 import templates from 'virtual:headline-templates';
 import type { IntegrationManifest } from '@suveren/approval-card/types';
