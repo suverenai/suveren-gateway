@@ -34,7 +34,7 @@ interface Props {
 }
 
 export function ExtendAuthModal({ item, onClose, onSuccess, onPickDuration }: Props) {
-  const { user, activeDomain, groupId } = useAuth();
+  const { user, activeDomain, group, groupId } = useAuth();
 
   // The profile's max TTL caps what the AS will sign — it now REJECTS (not
   // clamps) a TTL above profile.ttl.max, so options above the cap must not be
@@ -45,13 +45,19 @@ export function ExtendAuthModal({ item, onClose, onSuccess, onPickDuration }: Pr
   // (mandate-ceremony planMandateChange): offer what that version allows, not the old one's maximum. When there is none (the gateway
   // must be updated first) the person reads that here, and nothing is offered.
   const [cannot, setCannot] = useState('');
+  // In a team: a newer version waits for an admin; the mandate stays on its own meanwhile.
+  const [waits, setWaits] = useState('');
   useEffect(() => {
     let cancelled = false;
     setCannot('');
     void (async () => {
       let id = item.profile_id;
       if (onPickDuration) {
-        try { id = (await spClient.profileToGive(item.profile_id)).id; } catch (e) {
+        try {
+          const v = await spClient.profileToGive(item.profile_id, group?.isPersonal ? null : groupId);
+          id = v.id;
+          if (!cancelled) setWaits(v.waits ?? '');
+        } catch (e) {
           if (!cancelled) setCannot(e instanceof Error ? e.message : String(e));
           return;
         }
@@ -60,7 +66,7 @@ export function ExtendAuthModal({ item, onClose, onSuccess, onPickDuration }: Pr
       if (!cancelled) setProfileTtlMax(p?.ttl?.max ?? null);
     })();
     return () => { cancelled = true; };
-  }, [item.profile_id, onPickDuration ? 1 : 0]);
+  }, [item.profile_id, onPickDuration ? 1 : 0, group?.isPersonal, groupId]);
 
   // Filter out durations that would SHORTEN the authorization. Extending to
   // less than the remaining TTL is nonsense — the attestation's existing TTL
@@ -184,6 +190,7 @@ export function ExtendAuthModal({ item, onClose, onSuccess, onPickDuration }: Pr
             Same bounds, scope, and gate content will be re-signed with a new TTL (measured from now).
           </div>
 
+          {waits && !cannot && <p data-testid="newer-waits" style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', margin: '0 0 0.5rem' }}>{waits}</p>}
           {(cannot || error) && <div className="error-message" role="alert">{cannot || error}</div>}
         </div>
 

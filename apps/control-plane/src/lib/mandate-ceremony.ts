@@ -34,7 +34,8 @@ import {
 import { readRefusal } from '@hap/core/refusal';
 import { carryValues, computeMandateDiff, diffIsEmpty, type MandateDiff } from '@hap/core/mandate-change';
 import { atLeastOneBuildRefusal, unmetForMandate } from '@hap/core/scope-rules';
-import { chooseVersion, compareProfileVersions, gatewayOutdatedForAi, gatewayOutdatedText, profileShortName as shortOf, profileVersion as versionOf, splitByShipped, GATEWAY_OUTDATED, type Outdated, type UpdateBy } from '@hap/core/profile-choice';
+import { chooseVersion, compareProfileVersions, gatewayOutdatedForAi, gatewayOutdatedText, newerWaitsText, profileShortName as shortOf, profileVersion as versionOf, splitByShipped, GATEWAY_OUTDATED, type Outdated, type UpdateBy } from '@hap/core/profile-choice';
+import { onlyAdds } from './only-adds';
 import { AS_SILENT, shippedUnreadableText, type ShippedProfile } from './shipped-profiles';
 import type { MandateGrants, GiveVia, Issued, IssueInput, PreparedGrant, PhoneGive, PhonePrevious } from './mandate-grants';
 import { createHash } from 'node:crypto';
@@ -193,7 +194,7 @@ export interface MandatePlan {
  */
 export class MandateRefused extends Error {
   /** `code`: why, in a form a caller can act on without reading the sentence. */
-  constructor(message: string, readonly code?: 'profile_not_enabled' | 'not_a_grantor' | 'not_your_mandate' | 'mandate_not_active' | 'no_change' | 'changed_since_proposal' | 'scope_at_least_one' | 'grant_refused' | 'delivery_failed' | 'approval_not_ready' | 'team_limit_exceeded' | 'duration_too_long' | 'phone_holds_other' | 'phone_keeps_change' | 'phone_unchecked' | 'given_already' | typeof GATEWAY_OUTDATED | 'value_needed' | 'profile_differs' | 'does_not_fit', readonly detail?: Record<string, unknown>, readonly person?: string) { super(message); }
+  constructor(message: string, readonly code?: 'profile_not_enabled' | 'not_a_grantor' | 'not_your_mandate' | 'mandate_not_active' | 'no_change' | 'changed_since_proposal' | 'scope_at_least_one' | 'grant_refused' | 'delivery_failed' | 'approval_not_ready' | 'team_limit_exceeded' | 'duration_too_long' | 'phone_holds_other' | 'phone_keeps_change' | 'phone_unchecked' | 'given_already' | typeof GATEWAY_OUTDATED | 'value_needed' | 'profile_differs' | 'does_not_fit' | 'team_settings_unreadable' | 'version_changed', readonly detail?: Record<string, unknown>, readonly person?: string) { super(message); }
 }
 
 /**
@@ -275,12 +276,18 @@ async function resolveProfile(deps: VersionDeps, requested: string): Promise<Age
     const listed = lists.notShipped.find(p => p.id === id);
     return listed ? refuseOutdated({ what: 'mandate', area: listed.name ?? shortOf(id), version: versionOf(id) }, deps) : refuse(unknown);
   }
+  return profileBody(deps, lists, id);
+}
+
+/** The profile under this id as the Authority Server has it, when it is the copy this gateway ships; otherwise refused. */
+async function profileBody(deps: VersionDeps, lists: Awaited<ReturnType<typeof versionsOf>>, id: string): Promise<AgentProfile> {
+  const own = lists.shipped.find(p => p.id === id)?.hash;
   const res = await deps.as('GET', `/api/profiles/${encodeURIComponent(id)}`);
-  if (res.status !== 200 || !res.body?.id) refuse(unknown);
+  if (res.status !== 200 || !res.body?.id) refuse(`Unknown profile "${id}".`);
   // The gateway's own copy is what the MCP server checks the mandate against, so the profile_hash sent with the request must be ITS hash
   // (protocol.md, Profile hash). Another body under this id (another id in it, or other content) is refused here, before the touch.
   let same = false;
-  try { same = res.body.id === id && computeProfileHash(res.body) === lists.shipped.find(p => p.id === id)?.hash; } catch { /* not a profile */ }
+  try { same = res.body.id === id && computeProfileHash(res.body) === own; } catch { /* not a profile */ }
   if (!same) {
     const area = `${[...lists.profiles, ...lists.notShipped].find(p => p.id === id)?.name ?? shortOf(id)} ${versionOf(id)}`;
     refuse({
@@ -291,9 +298,66 @@ async function resolveProfile(deps: VersionDeps, requested: string): Promise<Age
   return res.body as AgentProfile;
 }
 
-/** The team's settings of one profile version: who may give a mandate, or an empty list when it is not enabled. */
-function grantorsOf(cfg: AsResponse): string[] | 'all' {
-  return (cfg.status === 200 ? cfg.body?.config?.grantors ?? cfg.body?.config?.approvers : undefined) ?? [];
+/** A team's settings for one version: who may give, and whether somebody saved them for this very version (not carried over). */
+interface TeamSettings { config: Record<string, any>; eligible: unknown; grantors: string[] | 'all'; saved: boolean }
+
+async function teamSettings(deps: VersionDeps, groupId: string, id: string): Promise<TeamSettings | null> {
+  const res = await deps.as('GET', `/api/groups/${encodeURIComponent(groupId)}/profile-config/${encodeURIComponent(id)}`).catch(() => null);
+  if (res?.status === 404) return null; // not enabled
+  if (res?.status !== 200) return refuse('The team settings could not be read. Nothing was given. Try again in a moment.', 'team_settings_unreadable');
+  const config = res.body?.config as Record<string, any> | null | undefined;
+  if (!config) return null;
+  return { config, eligible: res.body.eligible_approvers, grantors: config.grantors ?? config.approvers ?? [], saved: !res.body.inheritedFrom };
+}
+
+function refuseNotEnabled(area: string, id: string, group: { name: string }, enabledVersion?: string): never {
+  const what = `${area} ${safeId(versionOf(id))}`;
+  throw new MandateRefused(
+    `${what} is not enabled in "${T(group.name)}". Ask an admin of "${T(group.name)}" to enable ${what} and name who may give its mandates.`,
+    'profile_not_enabled', { version: versionOf(id), ...(enabledVersion ? { enabledVersion } : {}) });
+}
+
+/**
+ * THE place that decides the version of a mandate in a team: a new one, an extension, a change, the AI's proposal, a give on the phone;
+ * the picker, the card and the AI's field list ask here too. The newest version the server lists and this gateway ships, when the team
+ * enabled it. While it waits for the admin, the newest older one the team enabled, but only when every version after it adds permission
+ * and nothing else (lib/only-adds.ts): otherwise the older one may have a hole that was closed since, and nothing is given.
+ */
+async function teamVersion(deps: VersionDeps, group: { id: string; name: string }, requested: string): Promise<{ profile: AgentProfile; settings: TeamSettings; waits?: { version: string; text: string } }> {
+  const lists = await versionsOf(deps, requested);
+  const choice = chooseVersion(requested, lists);
+  if ('refused' in choice) return choice.refused === GATEWAY_OUTDATED ? refuseOutdated(choice.why, deps) : refuse(`Unknown profile "${requested}".`);
+  const newest = choice.profile;
+  const area = newest.name ?? safeId(shortOf(newest.id)) ?? 'this area';
+  const newestFirst = (a: { id: string }, b: { id: string }) => compareProfileVersions(b.id, a.id);
+
+  // Settings saved for a version this gateway does not ship are the team's word; the ones for an older version are not any more.
+  for (const p of lists.notShipped.filter(p => compareProfileVersions(p.id, newest.id) > 0).sort(newestFirst)) {
+    const s = await teamSettings(deps, group.id, p.id);
+    if (s?.saved && s.grantors.length > 0) return refuseOutdated({ what: 'team', area, version: versionOf(p.id) }, deps);
+    if (s?.saved) return refuseNotEnabled(area, p.id, group);
+  }
+  const shipped = [...lists.profiles].sort(newestFirst);
+  for (const [i, p] of shipped.entries()) {
+    const settings = await teamSettings(deps, group.id, p.id);
+    if (!settings) continue;
+    if (settings.grantors.length === 0) return refuseNotEnabled(area, newest.id, group); // nobody may give: nothing older comes back
+    const profile = await profileBody(deps, lists, p.id);
+    if (i === 0) return { profile, settings };
+    for (const later of shipped.slice(0, i)) {
+      if (!onlyAdds(profile, await profileBody(deps, lists, later.id))) return refuseNotEnabled(area, newest.id, group, versionOf(p.id));
+    }
+    return { profile, settings, waits: { version: versionOf(newest.id), text: newerWaitsText(area, versionOf(newest.id), T(group.name)) } };
+  }
+  return refuseNotEnabled(area, newest.id, group);
+}
+
+/** The team a mandate belongs to, or null for the personal workspace. */
+async function teamOf(deps: VersionDeps, groupId: string): Promise<{ id: string; name: string } | null> {
+  const groups = ((await deps.as('GET', '/api/groups')).body?.groups ?? []) as Array<{ id: string; name: string; isPersonal?: boolean }>;
+  const group = groups.find(g => g.id === groupId);
+  if (!group) return refuse('This mandate belongs to a workspace you are not in.');
+  return group.isPersonal ? null : group;
 }
 
 function scalarRecord(label: string, value: unknown): Record<string, string | number> {
@@ -384,40 +448,32 @@ export async function resolveWorkspaceAndRight(req: Pick<MandateRequest, 'team' 
   if (!group) refuse(req.team && req.team !== 'personal' ? `You are not a member of a team "${req.team}".` : teamOnly ? NO_TEAM_YET : 'No personal workspace found.');
   const isPersonal = !!group.isPersonal;
 
-  const profile = await resolveProfile(deps, req.profile);
+  const team = isPersonal ? null : await teamVersion(deps, group, req.profile.trim().includes('@') ? shortOf(req.profile.trim()) : req.profile.trim());
+  const profile = team?.profile ?? await resolveProfile(deps, req.profile);
   const name = allowlisted(profile.name) ?? safeId(shortOf(profile.id)) ?? 'this area';
+  // A version named in full is the one the person was shown. When it is not the team's (any more), nothing is switched under them.
+  if (team && req.profile.includes('@') && req.profile.trim() !== profile.id) {
+    refuse(`Your team uses ${name} ${safeId(versionOf(profile.id))} now. Nothing was given. Start again, so you see what you sign.`, 'version_changed');
+  }
 
   // Rights — the Authority Server's team authority gate, up front.
   let approvers: string[] = [];
   let teamCaps: Record<string, unknown> = {};
   let teamApprovals: number | undefined;
   let teamEligible: Array<{ user_id: string; did: string | null }> | undefined;
-  if (!isPersonal) {
-    const cfg = await deps.as('GET', `/api/groups/${encodeURIComponent(group.id)}/profile-config/${encodeURIComponent(profile.id)}`);
-    approvers = (cfg.status === 200 ? cfg.body?.config?.approvers : undefined) ?? [];
-    teamCaps = (cfg.status === 200 ? cfg.body?.config?.caps : undefined) ?? {};
-    teamApprovals = typeof cfg.body?.config?.approvals === 'number' ? cfg.body.config.approvals : undefined;
-    teamEligible = Array.isArray(cfg.body?.eligible_approvers) ? cfg.body.eligible_approvers : undefined;
+  if (team) {
+    const { config, eligible, grantors } = team.settings;
+    approvers = config.approvers ?? [];
+    teamCaps = config.caps ?? {};
+    teamApprovals = typeof config.approvals === 'number' ? config.approvals : undefined;
+    teamEligible = Array.isArray(eligible) ? eligible : undefined;
     // Who may give this mandate is `grantors`; `approvers` only decide above-cap actions, and a team may have none.
-    const grantors = grantorsOf(cfg);
-    // The AS carries a team's settings over from an older version of the same
-    // profile; an empty answer here means nothing could be carried (none
-    // configured, or the new version adds a limit that needs a value).
-    // Enabled, but only in a newer version this gateway does not ship: the admin has nothing to do, the gateway must be updated.
-    if (grantors.length === 0) {
-      const newer = (await versionsOf(deps, profile.id)).notShipped.filter(p => compareProfileVersions(p.id, profile.id) > 0).sort((a, b) => compareProfileVersions(b.id, a.id));
-      for (const p of newer) {
-        const g = grantorsOf(await deps.as('GET', `/api/groups/${encodeURIComponent(group.id)}/profile-config/${encodeURIComponent(p.id)}`));
-        if (g.length > 0) refuseOutdated({ what: 'team', area: name, version: versionOf(p.id) }, deps);
-      }
-    }
-    if (grantors !== 'all' && grantors.length === 0) refuse(`${name} ${safeId(versionOf(profile.id))} is not enabled in "${T(group.name)}". Ask an admin of "${T(group.name)}" to enable ${name} ${safeId(versionOf(profile.id))} and name who may give its mandates.`, 'profile_not_enabled');
     if (grantors !== 'all' && !grantors.includes(user.id)) refuse({
       ai: `Only ${name}'s approvers in "${T(group.name)}" can give this mandate, and the signed-in person is not one of them.`,
       person: `Only the people your team named for ${name} can give this mandate. Ask a team admin to add you.`,
     }, 'not_a_grantor');
   }
-  return { user, group, isPersonal, profile, name, approvers, teamCaps, teamApprovals, teamEligible };
+  return { user, group, isPersonal, profile, name, approvers, teamCaps, teamApprovals, teamEligible, ...(team?.waits ? { waits: team.waits } : {}) };
 }
 
 /**
@@ -428,9 +484,43 @@ export async function resolveWorkspaceAndRight(req: Pick<MandateRequest, 'team' 
 export async function checkMandateRight(
   req: Pick<MandateRequest, 'team' | 'profile'>,
   deps: CeremonyDeps,
-): Promise<{ groupName: string; profileId: string }> {
+): Promise<{ groupName: string; profileId: string; waits?: { version: string; text: string } }> {
   const r = await resolveWorkspaceAndRight(req, deps);
-  return { groupName: r.group.name, profileId: r.profile.id };
+  return { groupName: r.group.name, profileId: r.profile.id, ...(r.waits ? { waits: r.waits } : {}) };
+}
+
+/** What the page shows for one area of a team before anything is filled in: the version to give, or why there is none. */
+export type TeamAreaVersion =
+  | { profileId: string; waits?: { version: string; text: string } }
+  | { code: string; message: string; version?: string; enabledVersion?: string };
+
+/**
+ * For the picker, the card, Edit, Give again and Extend: {@link teamVersion} for each area of a team, asked once per area. `held`: the
+ * version of the mandate it is for; one the team does not have enabled any more is refused, never moved back.
+ */
+export async function teamAreaVersions(team: string, areas: string[], deps: CeremonyDeps, held?: string): Promise<Record<string, TeamAreaVersion>> {
+  const reads = new Map<string, Promise<AsResponse>>();
+  const once: AsCall = (method, path, body) => {
+    if (method !== 'GET') return deps.as(method, path, body);
+    const r = reads.get(path) ?? deps.as(method, path);
+    reads.set(path, r);
+    return r;
+  };
+  const d = { ...deps, as: once };
+  const entries = await Promise.all(areas.map(async (area): Promise<[string, TeamAreaVersion]> => {
+    try {
+      const r = await resolveWorkspaceAndRight({ team, profile: area }, d);
+      if (held && compareProfileVersions(held, r.profile.id) > 0) {
+        await resolveProfile(d, held);
+        refuseNotEnabled(r.name, held, r.group);
+      }
+      return [area, { profileId: r.profile.id, ...(r.waits ? { waits: r.waits } : {}) }];
+    } catch (err) {
+      if (!(err instanceof MandateRefused)) throw err;
+      return [area, { code: err.code ?? 'refused', message: err.person ?? err.message, ...(err.detail ?? {}) }];
+    }
+  }));
+  return Object.fromEntries(entries);
 }
 
 /**
@@ -453,7 +543,7 @@ export function fillRequiredDefaults<T extends Record<string, unknown>>(limits: 
  * give offered to the phone is then the very one the card would give, and the card can wait for it.
  */
 export async function asCardSends(req: MandateRequest, deps: CeremonyDeps): Promise<MandateRequest> {
-  const profile = await resolveProfile(deps, String(req.profile));
+  const { profile } = await resolveWorkspaceAndRight(req, deps);
   const fill = (values: unknown, schema: unknown): Record<string, unknown> => {
     const out: Record<string, unknown> = { ...(values && typeof values === 'object' && !Array.isArray(values) ? values : {}) };
     for (const [k, def] of Object.entries((schema as { fields?: Record<string, { default?: unknown }> } | undefined)?.fields ?? {})) {
@@ -462,7 +552,7 @@ export async function asCardSends(req: MandateRequest, deps: CeremonyDeps): Prom
     }
     return out;
   };
-  return { ...req, limits: fill(req.limits, profile.boundsSchema) as MandateRequest['limits'], scope: fill(req.scope, profile.scopeSchema) as MandateRequest['scope'], discloseIdentity: true };
+  return { ...req, profile: profile.id, limits: fill(req.limits, profile.boundsSchema) as MandateRequest['limits'], scope: fill(req.scope, profile.scopeSchema) as MandateRequest['scope'], discloseIdentity: true };
 }
 
 /** Validate the request and resolve everything needed — creates nothing. */
@@ -1313,6 +1403,8 @@ export interface RenewRequest {
 export async function renewMandate(req: RenewRequest, deps: CeremonyDeps): Promise<{ authorizationId: string }> {
   const user = deps.user;
   if (!user) refuse('The gateway is not signed in.');
+  const team = await teamOf(deps, req.groupId);
+  if (team) await teamVersion(deps, team, shortOf(req.profileId)); // refused where nothing may be given; a renewal itself stays on its version
   const profile = await resolveProfile(deps, req.profileId);
   const boundsHash = computeBoundsHash(req.bounds as never, profile);
   const scopeHash = computeScopeHash(req.context as never, profile);
@@ -1432,6 +1524,8 @@ async function renewGranted(req: RenewRequest, profile: AgentProfile, boundsHash
 export async function renewOnPhone(req: RenewRequest, deps: CeremonyDeps): Promise<{ mandateId: string; mandateVersion: number; expiresAt: number }> {
   if (!deps.grants?.active()) refuse('This gateway has no device chain, so there is no phone to extend the mandate on.');
   if (!deps.user) refuse('The gateway is not signed in.');
+  const team = await teamOf(deps, req.groupId);
+  if (team) await teamVersion(deps, team, shortOf(req.profileId)); // refused where nothing may be given; a renewal itself stays on its version
   const profile = await resolveProfile(deps, req.profileId);
   const boundsHash = computeBoundsHash(req.bounds as never, profile);
   const scopeHash = computeScopeHash(req.context as never, profile);
@@ -1516,11 +1610,12 @@ export async function planMandateChange(req: MandateChangeRequest, deps: Ceremon
     refuse('This mandate is no longer active, so there is nothing to change.', 'mandate_not_active');
   }
 
-  // A change moves to the newest version of the area's profile that this gateway ships: a version from before today's profile rules is
-  // no longer signed by the Authority Server, and the card names the move. A mandate on a version this gateway does not ship (a newer
-  // gateway gave it) is refused, never moved back.
-  const newest = await resolveProfile(deps, shortOf(old.profileId));
-  const oldProfile = old.profileId === newest.id ? newest : await resolveProfile(deps, old.profileId);
+  // A change moves to the version a new mandate would get: the newest this gateway ships, in a team the one teamVersion allows. The card
+  // names the move. A mandate on a newer one (not shipped here, or not enabled in the team) is refused, never moved back.
+  const team = await teamOf(deps, old.groupId);
+  const oldProfile = await resolveProfile(deps, old.profileId);
+  const newest = team ? (await teamVersion(deps, team, shortOf(old.profileId))).profile : await resolveProfile(deps, shortOf(old.profileId));
+  if (team && compareProfileVersions(old.profileId, newest.id) > 0) refuseNotEnabled(allowlisted(newest.name) ?? 'this area', old.profileId, team);
 
   const bad = [...unknownFields('limits', changes.limits, newest.boundsSchema), ...unknownFields('scope', changes.scope, newest.scopeSchema)];
   if (bad.length) refuse({ ai: `${bad.join(', ')} ${bad.length === 1 ? 'is' : 'are'} not part of ${safeId(shortOf(newest.id))} ${safeId(versionOf(newest.id))}.`, person: ASK_AGAIN });
@@ -1546,12 +1641,8 @@ export async function planMandateChange(req: MandateChangeRequest, deps: Ceremon
     : Math.min(old.expiresAt - nowSec, newest.ttl.max);
   const expiresAt = changes.durationHours !== undefined ? nowSec + ttlSeconds : Math.min(old.expiresAt, nowSec + newest.ttl.max);
 
-  const groups = (await deps.as('GET', '/api/groups')).body?.groups as Array<{ id: string; isPersonal?: boolean }> | undefined;
-  const group = groups?.find(g => g.id === old.groupId);
-  if (!group) refuse('This mandate belongs to a workspace you are not in.');
-
   const request: MandateRequest = {
-    team: group.isPersonal ? 'personal' : old.groupId,
+    team: team ? team.id : 'personal',
     profile: newest.id,
     limits,
     scope,

@@ -6,7 +6,7 @@
  */
 import { Router, type Response } from 'express';
 import { randomUUID } from 'node:crypto';
-import { createMandate, renewMandate, renewOnPhone, prepareMandate, planMandateChange, changeMandate, changeOnPhone, giveOnPhone, pollPhoneGive, cancelPhoneGive, giveHereInstead, phoneHoldsOther, notePageWaiting, notePageDone, MandateRefused, type CeremonyDeps, type MandateRequest, type RenewRequest, type SignedMandate } from '../lib/mandate-ceremony';
+import { createMandate, teamAreaVersions, renewMandate, renewOnPhone, prepareMandate, planMandateChange, changeMandate, changeOnPhone, giveOnPhone, pollPhoneGive, cancelPhoneGive, giveHereInstead, phoneHoldsOther, notePageWaiting, notePageDone, MandateRefused, type CeremonyDeps, type MandateRequest, type RenewRequest, type SignedMandate } from '../lib/mandate-ceremony';
 import { approvalCapsOf, limitsOf, memberLabel, type TeamTerms } from '../lib/mandate-change-view';
 import { GrantRefusal, type GiveVia } from '../lib/mandate-grants';
 import { checkAuthFrom, type CheckAuth } from '../lib/platform-checks';
@@ -145,6 +145,19 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
         });
       }
       res.json({ held: out });
+    } catch (err) { answerRefusal(res, err); }
+  });
+
+  // The version a mandate of each area goes under in this team, or why none can be given (lib/mandate-ceremony.ts `teamVersion`, the one
+  // place that decides). Read-only. `?team=<id>&areas=<short name>,…[&held=<profile id of the mandate>]`.
+  router.get('/versions', async (req, res) => {
+    try {
+      const { team, areas, held } = req.query;
+      const list = typeof areas === 'string' ? [...new Set(areas.split(','))] : [];
+      if (typeof team !== 'string' || !team || list.length === 0 || list.length > 60 || list.some(a => !/^[A-Za-z0-9-]{1,40}$/.test(a))
+        || (held !== undefined && (typeof held !== 'string' || held.length > 200))) { res.status(400).json({ error: 'bad_request', code: 'bad_request', message: 'Bad request.' }); return; }
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ areas: await teamAreaVersions(team, list, { ...deps(), newAuthorizationId: () => '' }, held) });
     } catch (err) { answerRefusal(res, err); }
   });
 

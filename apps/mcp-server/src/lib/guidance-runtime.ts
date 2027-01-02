@@ -83,6 +83,8 @@ export function newestProfileOf(area: string): { profile: ProfileFieldsLike; mod
 }
 
 const TEAM_CHECK_MS = 8000;
+/** Refusals nobody in the chat can lift: the control plane's own sentence is the whole answer. */
+const BLOCKED_HERE = new Set<string>([GATEWAY_OUTDATED, 'profile_differs', 'team_settings_unreadable']);
 
 /**
  * Who has to approve above what, and can they now, for each of `areas` (only an area asked for by name; a team can have such a rule
@@ -118,8 +120,10 @@ async function approvalChecks(state: SharedState | undefined, areas: string[]): 
 async function teamChecks(
   state: SharedState | undefined,
   areas: string[],
-): Promise<{ checks: Map<string, MissingMandateFacts>; teamName?: string }> {
+): Promise<{ checks: Map<string, MissingMandateFacts>; versions?: Map<string, string>; teamName?: string }> {
   const checks = new Map<string, MissingMandateFacts>();
+  /** In a team: the version the control plane would give each checked area under. An area without an entry: not known, so not guessed. */
+  const versions = new Map<string, string>();
   if (areas.length === 0 || typeof state?.spClient?.getActiveTeamGroupId !== 'function') return { checks };
   let teamId: string | null = null;
   try { teamId = await state.spClient.getActiveTeamGroupId(); } catch { return { checks }; }
@@ -130,10 +134,14 @@ async function teamChecks(
         controlPlaneMandate(true, { profile: area, team: teamId, rightsOnly: true }),
         new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), TEAM_CHECK_MS).unref?.()),
       ]);
-      if (!r.ok && r.code) checks.set(area, { teamCode: r.code, teamName: teamNameFrom(r.message), ...((r.code === GATEWAY_OUTDATED || r.code === 'profile_differs') && r.message ? { blocked: r.message } : {}) });
+      if (!r.ok && r.code) checks.set(area, { teamCode: r.code, teamName: teamNameFrom(r.message), ...(BLOCKED_HERE.has(r.code) && r.message ? { blocked: r.message } : {}) });
+      if (r.ok && r.profileId) {
+        versions.set(area, r.profileId);
+        if (r.waits?.text) checks.set(area, { waits: r.waits.text });
+      }
     } catch { /* unknown: say nothing */ }
   }));
-  return { checks };
+  return { checks, versions };
 }
 
 /** The refusal names the team in quotes: `... in "Sales Vienna". Ask ...`. */
@@ -186,8 +194,11 @@ export async function overviewInput(
     };
   };
   let team: Map<string, MissingMandateFacts> | undefined;
+  let versions: Map<string, string> | undefined;
+  let asked: string[] = [];
   if (opts.teamAreas) {
-    team = (await teamChecks(state, opts.teamAreas)).checks;
+    asked = opts.teamAreas;
+    ({ checks: team, versions } = await teamChecks(state, asked));
   } else if (opts.checkTeam !== false) {
     const missing = new Set<string>();
     for (const m of manifests) {
@@ -196,7 +207,8 @@ export async function overviewInput(
         if (!auths.some(x => x.complete && !x.needsReapproval && profileMatches(x.profileId, a))) missing.add(a);
       }
     }
-    team = (await teamChecks(state, [...missing])).checks;
+    asked = [...missing];
+    ({ checks: team, versions } = await teamChecks(state, asked));
   }
   // An area asked for by name: the team's approval rule for it (who, above what, whether they can now).
   // An area the team has not opened to this person (the check above refused it) has no rule to tell: it is left out.
@@ -214,6 +226,12 @@ export async function overviewInput(
     const newest = mine.filter(r => profileMatches(r.profileId, area)).sort((a, b) => b.createdAt - a.createdAt)[0];
     return newest?.status === 'revoked' || newest?.status === 'expired' ? newest.status : undefined;
   };
-  return { manifests, facts, auths, areaName, setup, team, ...(approval && approval.size > 0 ? { approval } : {}), toolName: toolNameOf, simulation: isSimulationMode(), hadMandate, endedMandate, profileOf: newestProfileOf,
+  return { manifests, facts, auths, areaName, setup, team, ...(approval && approval.size > 0 ? { approval } : {}), toolName: toolNameOf, simulation: isSimulationMode(), hadMandate, endedMandate,
+    // The fields of the version a proposal would go under: in a team the control plane's answer, and nothing where it gave none.
+    profileOf: (area) => {
+      if (!versions || !asked.includes(area)) return newestProfileOf(area);
+      const p = getProfile(versions.get(area) ?? '');
+      return p ? { profile: p as unknown as ProfileFieldsLike, modes: allowedCommitmentModes(p) } : undefined;
+    },
     mandateProfileOf: (id) => getProfile(id) as never };
 }

@@ -68,11 +68,11 @@ export interface ApprovalHostData {
   /** The area catalog. On the gateway page only versions this gateway ships, so nothing here can offer or suggest another one. */
   listProfiles(): Promise<ProfileSummary[]>;
   /**
-   * The version a new or changed mandate for this area goes under; rejects with the sentence for the person when there is none. Needed
+   * The version a new or changed mandate for this area goes under; rejects with the sentence for the person when there is none. `team`: the team's id, null for a personal account. Needed
    * by a host with a mandate screen (`useOpenMandateScreen`). The phone has none: a computer chooses the version and the phone signs
    * exactly the profile that computer sealed into the give.
    */
-  profileToGive?(profileId: string): Promise<ProfileSummary>;
+  profileToGive?(profileId: string, team: string | null): Promise<{ id: string }>;
   /** The full profile (schema) for an id. */
   getProfile(id: string): Promise<any>;
   getEnrichedAuthorizations(): Promise<EnrichedAuthorizationEntry[]>;

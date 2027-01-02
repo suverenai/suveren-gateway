@@ -123,7 +123,7 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
       let resolvedBounds = bounds;
       let resolvedContext = context;
       let upgradedFromProfileId: string | undefined;
-      const newest = await spClient.profileToGive(oldProfileId);
+      const newest = await spClient.profileToGive(oldProfileId, group?.isPersonal ? null : groupId);
       let signProfile;
       if (newest.id !== oldProfileId) {
         const newProfile = await spClient.getProfile(newest.id);

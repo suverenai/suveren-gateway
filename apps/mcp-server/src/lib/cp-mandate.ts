@@ -21,6 +21,8 @@ export interface MandateResult {
   authorizationId?: string;
   profileId?: string;
   groupName?: string;
+  /** In a team: a newer version of the area waits for an admin to enable it; `text` says so. `profileId` is the one used meanwhile. */
+  waits?: { version: string; text: string };
   mode?: string;
   ttlSeconds?: number;
   /** Who has to approve above what, and whether they can now: with `approvalFacts` (ok) or with the refusal `approval_not_ready`. Null: nobody has to. */

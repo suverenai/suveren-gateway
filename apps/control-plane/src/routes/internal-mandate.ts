@@ -133,7 +133,7 @@ export function createInternalMandateRouter(
       if (dryRun === true && (request as { rightsOnly?: unknown }).rightsOnly === true) {
         // Only "may this person give a mandate for this profile here?" — no limits needed.
         const r = await checkMandateRight(request, d);
-        res.json({ ok: true, groupName: r.groupName, profileId: r.profileId });
+        res.json({ ok: true, groupName: r.groupName, profileId: r.profileId, ...(r.waits ? { waits: r.waits } : {}) });
         return;
       }
       if (dryRun === true) {

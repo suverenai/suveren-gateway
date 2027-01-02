@@ -24,7 +24,7 @@ import { WITH_HELLO } from './check-secret';
 export async function giveRequestFromProposal(args: Record<string, unknown>, team: { groupId: string; isPersonal: boolean }): Promise<GiveRequest | null> {
   const a = args as CreateMandateProposalArgs & { title?: unknown };
   const requested = typeof a.profile === 'string' ? a.profile : '';
-  const newest = await spClient.profileToGive(requested);
+  const newest = await spClient.profileToGive(requested, team.isPersonal ? null : team.groupId);
   const profile = await spClient.getProfile(newest.id);
   const gate = mandatePrefillGate(a);
   const ttlSeconds = gate.templateTtl ?? 0;

@@ -734,8 +734,6 @@ export function setupBuiltin(deps: BuiltinDeps): BuiltinIntegration {
           if (!resolved) {
             return { ...builtinText(`Refused: unknown profile "${String(args.profile)}".`), isError: true };
           }
-          const { profile, shortName: targetShortName } = resolved;
-          const displayName = profile.name ?? targetShortName;
           // WS3 (work-plan "Added 2026-10-11 — an account is Personal OR
           // in one team"): `create_mandate` no longer takes `team` — the
           // mandate always goes to the person's active workspace. Read the
@@ -743,6 +741,10 @@ export function setupBuiltin(deps: BuiltinDeps): BuiltinIntegration {
           // `validate` already runs, rather than echoing back anything the
           // AI said (there is nothing left to echo — the field is gone).
           const check = await controlPlaneMandate(true, mandateRequest(args));
+          // The version it would be given under: the control plane's answer (in a team not always the newest).
+          const profile = (check.ok && check.profileId ? getProfile(check.profileId) : undefined) ?? resolved.profile;
+          const targetShortName = resolved.shortName;
+          const displayName = profile.name ?? targetShortName;
           // The check could not name the workspace: "Personal" (as always) unless the account has no Personal
           // workspace (a team-only Authority Server), where that would be wrong.
           const workspace = check.ok && check.groupName ? check.groupName : (await hasNoPersonalWorkspace(deps.state)) ? 'not checked' : 'Personal';
