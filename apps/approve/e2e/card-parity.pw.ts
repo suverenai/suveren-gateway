@@ -204,11 +204,14 @@ for (const width of [320, 375, 390]) {
           await page.goto(`/fixture/index.html?case=${id}&card=${card}`);
           await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
           await page.waitForSelector('[data-testid=mandate-facts]');
-          const box = async (sel: string) => (await page.locator(sel).first().boundingBox())!;
-          const band = await box('[data-testid=commitment-band]');
-          const give = await box(card === 'phone' ? '[data-testid=btn-give]' : '[data-testid=btn-approve]');
-          const ask = await box('[data-testid=btn-change-needed]');
-          const rej = await box('[data-testid=btn-reject]');
+          // All four in one look, once they stand still: measured one after the other, a line that arrives in between (fonts, a late
+          // fact) moved the second button and the row seemed broken (merge queue, 2027-01-02).
+          const sels = ['[data-testid=commitment-band]', card === 'phone' ? '[data-testid=btn-give]' : '[data-testid=btn-approve]', '[data-testid=btn-change-needed]', '[data-testid=btn-reject]'];
+          await page.evaluate(() => document.fonts.ready);
+          const look = () => page.evaluate((q) => q.map((x) => { const r = document.querySelector(x)!.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }), sels);
+          let boxes = await look();
+          await expect.poll(async () => { const before = JSON.stringify(boxes); await page.waitForTimeout(150); boxes = await look(); return JSON.stringify(boxes) === before; }, { message: 'the footer stands still' }).toBe(true);
+          const [band, give, ask, rej] = boxes;
           expect(band.height, 'the commitment line is at most 44 px high').toBeLessThanOrEqual(44);
           // one line: the title is a single row and says the mode (and no sentence under it)
           const lines = await page.locator('[data-testid=commitment-band] .mode-t').evaluate((e) => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)));
