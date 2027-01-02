@@ -200,11 +200,14 @@ Or manually:
 
 ```bash
 docker build -t suveren-gateway .
-docker run -p 7400:3000 -p 7430:3030 \
+docker run -p 127.0.0.1:7400:3000 -p 127.0.0.1:7430:3030 \
   -e SUVEREN_AS_URL=https://<your Authority Server> \
+  -e SUVEREN_MCP_TOKEN="$(openssl rand -hex 32)" \
   -v $HOME/.suveren:/app/data \
   suveren-gateway
 ```
+
+The container does not start without `SUVEREN_MCP_TOKEN`.
 
 ## Reports page — posting a sample report without an AI
 
@@ -217,7 +220,7 @@ pnpm report:post-sample
 ```
 
 Posts `test/fixtures/sample-report.html` to the running dev MCP server's
-`/internal/report`. On a gateway with no matching receipt archive, every
+`/internal/report`. On a gateway with no matching ticket archive, every
 element correctly renders "not verifiable" — that is the fail-closed
 behaviour working, not a bug in the fixture. `test/report/sample-report.test.ts`
 is where the same fixture is checked against a matching archive/export,
@@ -227,9 +230,9 @@ proving what it resolves to when the evidence actually exists.
 
 After restarting services, a single login in the UI restores the full state:
 
-1. Pushes SP session cookie and vault key to the MCP server
+1. Pushes the Authority Server session and vault key to the MCP server
 2. Re-pushes all stored service credentials (Mollie access token, etc.)
-3. Re-syncs all stored gate content with the SP attestation cache
+3. Re-syncs all stored gate content with the mandates at the Authority Server
 
 ## Related Repositories
 

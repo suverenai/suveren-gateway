@@ -1,5 +1,7 @@
 # Authorization Flow
 
+> **This page is older than the rest.** It was written for protocol v0.4 and still uses its words and examples: SP = Authority Server, attestation = mandate, receipt = ticket, context = scope, `spend@0.4` = today's `charge` profile. Some file names and steps have changed since. For the current behaviour read the [README](../README.md) and the [Security Model](security.md).
+
 ## Overview
 
 An authorization is created through the UI gate wizard and involves three systems. Each handles different data according to the privacy model.

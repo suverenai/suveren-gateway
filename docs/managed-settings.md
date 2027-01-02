@@ -79,6 +79,7 @@ Registry value names = JSON file keys (PascalCase):
 | `Team` | string | Binds this gateway to one team — an **id**, never a name (see below) |
 | `AppOrigin` | string | Where people open the phone app for your own Authority Server: a bare `https://host` address (`http://` only for localhost). The Devices page names it when someone adds a phone. Without it, a company server shows no address. The Authority Server never supplies it, so a changed server cannot send people to another app. Also saved with `suveren-gateway config set app-origin <url>`, or set with `SUVEREN_APP_ORIGIN`; this key beats both |
 | `ConnectorsDir` | string | The folder with the company's own connectors — a full path (see below). Policy only |
+| `ConnectorFingerprints` | string | One program fingerprint per company connector, as `suveren-gateway check-manifest --fingerprints` prints it. A company connector without one is refused (see [connector-fingerprints.md](connector-fingerprints.md)). Policy only |
 
 ### `ConnectorsDir` — the company's own connectors
 

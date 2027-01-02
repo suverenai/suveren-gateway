@@ -187,6 +187,7 @@ The gateway trusts this certificate in addition to the public ones it already tr
    ```
    as-url:  https://as.example.com  (set by your IT)
    ca-file: /etc/suveren/company-ca.pem  (set by your IT)
+   app-origin: (not set)
    pin-tls: off
    proxy:   (not set)
    port:     3500  (set by your IT)

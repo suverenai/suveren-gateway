@@ -12,9 +12,9 @@
 This repository is the **Suveren Gateway** — Suveren's implementation of the HAP
 **Gatekeeper + Executor** roles. It runs locally and verifies every tool call
 against its authorization before the call reaches an external service. (The
-`@hap/core` library inside this repo keeps its HAP name because it re-exports the
-open protocol library — "HAP-compliant" and spec references describe the open
-protocol, not the Suveren brand.)
+`@hap/core` package inside this repo keeps its HAP name because it re-exports the
+open protocol library, published on npm as `@humanagencyp/hap-core` — "HAP-compliant"
+and spec references describe the open protocol, not the Suveren brand.)
 
 Part of [suveren.ai](https://www.suveren.ai).
 
@@ -87,25 +87,24 @@ The gateway never hands a credential to the AI. It acts within the bounds you se
 
 ## What the Agent Sees
 
-When an agent connects, it receives a compact authority brief — active authorizations with bounds, live consumption, and available tools:
+When an agent connects, it receives a compact authority brief — one line per active authorization, with its bounds, live consumption, the number of gated tools and the time left:
 
 ```
 === ACTIVE AUTHORITIES ===
 
-[spend-routine] charge@0.7 (45 min remaining)
-  Bounds: amount_max: 100, currency: USD, action_type: charge
-  Usage: $234/$500 daily, $1280/$5000 monthly, 8/20 tx
-  Intent: Enable automated purchasing for business operations.
-  4 gated tools, 19 read-only
+[records@0.6] read_access:unlimited · delete_access:allowed · archive_access:allowed · write_daily_max:50 · 0/50 daily · 8 gated tools · 4700 min remaining
+  → list-authorizations(domain: "records") for intent & details
 ```
 
-No credentials. No signing keys. Just the scope of what the agent is allowed to do — and the human's stated reason for granting it.
+No credentials. No signing keys. Just the scope of what the agent is allowed to do. The human's stated reason for granting it comes on request, with `list-authorizations`.
 
 ---
 
 ## Quick Start
 
 Pick whichever fits — all three produce the same gateway. For company laptops managed by IT, use Option C.
+
+Works with Suveren Authority Server 0.6.0 or later; 0.6.5 is recommended.
 
 ### Option A — Docker
 
@@ -174,7 +173,7 @@ On a new install (npm or the Windows installer) the page leads you through the s
 1. **Connect.** The button opens your Authority Server in your browser and links this computer's gateway to your account there.
 2. **Set your unlock password.** After every restart the gateway is locked until you unlock it with this password; nothing stored on the computer can unlock it for you.
 3. **Write down your master code.** It is shown only once. It gets you back in if you lose this computer or forget your password.
-4. **Touch ID** (Mac): the page asks for your fingerprint once. Your Mac then confirms mandates and new devices with it. A Mac without a sensor uses the unlock password instead.
+4. **Touch ID** (Mac) or **Windows Hello** (Windows): the page asks for it once. Your computer then confirms mandates and new devices with it. A computer without either uses the unlock password instead.
 5. **The Suveren app** (optional): add your phone under **Devices**. The app runs at the second address your IT set up with the Authority Server. It shows your AI's requests on your phone, and you approve or reject them there.
 
 Last way out, if both the unlock password and the master code are lost: `suveren-gateway stop`, then `suveren-gateway reset-data`. The old data is kept in a folder beside it, not deleted.
@@ -212,7 +211,7 @@ Running from source gives you hot-reload across all three services:
 ```bash
 cd suveren-gateway
 pnpm install
-pnpm dev          # UI on :3400, control plane on :3402, MCP on :3430
+pnpm dev          # UI on :3401, control plane on :3402, MCP on :3431
 ```
 
 See [`docs/development.md`](docs/development.md) for environment variables, testing, and per-service dev commands.
