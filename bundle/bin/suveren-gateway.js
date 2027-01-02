@@ -671,7 +671,7 @@ async function restart() {
     await start(['--detach']);
     return;
   }
-  if (serviceRestart()) {
+  if (await serviceRestart()) {
     console.log('suveren-gateway: restarted via the login service.');
     const inUse = asInUseNow();
     if (inUse) console.log(`  ${inUse}`);
@@ -1263,15 +1263,21 @@ function serviceRunning() {
     // English on every locale.
     let taskName;
     try { taskName = windowsActiveTaskName(); } catch { return false; }
-    const p = runQuiet('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-      `(Get-ScheduledTask -TaskName '${taskName}' -ErrorAction Stop).State`]);
-    if (p.status === 0 && /^Running/m.test((p.stdout || '').trim())) return true;
+    const state = windowsTaskState(taskName);
+    if (state === 'Running') return true;
     // Installed again while the instance of the earlier task still runs: the
     // new task is "Ready", the gateway it will replace is serving.
-    return p.status === 0 && windowsAutostartPids().length > 0;
+    return state !== null && windowsAutostartPids().length > 0;
   }
   const p = runQuiet('systemctl', ['--user', 'is-active', SYSTEMD_UNIT]);
   return (p.stdout || '').trim() === 'active';
+}
+
+/** The task's State as the .NET enum names it ("Ready", "Running", …), or null when it cannot be read. */
+function windowsTaskState(taskName) {
+  const p = runQuiet('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+    `(Get-ScheduledTask -TaskName '${taskName}' -ErrorAction Stop).State`]);
+  return p.status === 0 ? (/^(Running|Ready|Queued|Disabled)/m.exec(p.stdout || '')?.[0] ?? 'Unknown') : null;
 }
 
 /**
@@ -1374,7 +1380,7 @@ async function stopUninstalledServiceInstance() {
  * but the running process loaded them once at start and keeps serving the old
  * code until it is replaced.
  */
-function serviceRestart() {
+async function serviceRestart() {
   if (!serviceRunning() || !serviceInstalled()) return false;
   const os = platform();
   if (os === 'darwin') {
@@ -1386,15 +1392,72 @@ function serviceRestart() {
     // 3400/3430, which makes the relaunched instance die on EADDRINUSE and
     // "restart" quietly become "stop". taskkill /T takes the whole tree.
     const like = SERVER_ENTRY.replace(/'/g, "''").replace(/([\[\]*?])/g, '`$1');
-    runQuiet('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+    // Both: an empty list alone could also be a failed query, with the old gateway still serving.
+    const stillStarting = windowsAutostartPids().length === 0 && !await isPortListening(SUVEREN_PORT);
+    if (!stillStarting) runQuiet('powershell', ['-NoProfile', '-NonInteractive', '-Command',
       `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | ` +
       `Where-Object { $_.CommandLine -like '*${like}*' } | ` +
       `ForEach-Object { taskkill.exe /PID $_.ProcessId /T /F } | Out-Null`]);
-    runQuiet('schtasks', ['/Run', '/TN', windowsActiveTaskName()]); // serviceInstalled() already proved the name resolves
+    const problem = await windowsStartTaskAgain(windowsActiveTaskName(), stillStarting); // serviceInstalled() already proved the name resolves
+    if (problem) {
+      for (const line of problem) console.error(line);
+      process.exit(1);
+    }
   } else {
     runQuiet('systemctl', ['--user', 'restart', SYSTEMD_UNIT]);
   }
   return true;
+}
+
+/**
+ * Start the login task again after its gateway was killed. Null when the new
+ * gateway listens, otherwise the lines that tell the person what to do.
+ *
+ * The task's own process is not node but what wraps it (conhost --headless, or
+ * the Windows installer's launcher), and it ends a moment after node. Until
+ * then Task Scheduler counts the task as running and DROPS a new start
+ * (IgnoreNew, event 322), while `schtasks /Run` still reports success: the
+ * gateway stayed down and this command said "restarted".
+ *
+ * `stillStarting`: the task ran, but no gateway yet (after an update the
+ * Windows installer's launcher first unpacks for a minute or two). That run is
+ * left alone: it starts the new version anyway.
+ */
+async function windowsStartTaskAgain(taskName, stillStarting) {
+  const notStarted = ['suveren-gateway was stopped, but Windows did not start it again.',
+    '  Start it with:  suveren-gateway restart'];
+  if (!stillStarting) {
+    // The gateway is gone by now, so this ends only the wrapper.
+    runQuiet('schtasks', ['/End', '/TN', taskName]);
+    const stopBy = Date.now() + 30_000;
+    // The AI port only for 10 s: another program may hold it, and the gateway runs and says so (server.js, portHeld).
+    const aiPortBy = Date.now() + 10_000;
+    for (;;) {
+      const running = windowsTaskState(taskName) === 'Running';
+      const portInUse = await isPortListening(SUVEREN_PORT);
+      if (!running && !portInUse && !(Date.now() < aiPortBy && await isPortListening(MCP_PORT))) break;
+      if (Date.now() > stopBy && running) {
+        return ['suveren-gateway was not restarted: the old one did not end within 30 seconds.',
+          '  Sign out of Windows and sign in again. The gateway then starts by itself.'];
+      }
+      // Another program, or what is left of the old gateway on a very busy PC: the reason is not known here.
+      if (Date.now() > stopBy && portInUse) {
+        return [`suveren-gateway was stopped, but not started again: port ${SUVEREN_PORT} is still in use.`,
+          '  Wait a minute, then run:  suveren-gateway restart'];
+      }
+      await sleep(200);
+    }
+    if (runQuiet('schtasks', ['/Run', '/TN', taskName]).status !== 0) return notStarted;
+  }
+  const answerBy = Date.now() + 120_000;
+  let gone = 0;
+  while (Date.now() < answerBy) {
+    if (await waitForListening(SUVEREN_PORT, 5_000)) return null;
+    gone = serviceRunning() ? 0 : gone + 1;
+    if (gone === 2) return notStarted;
+  }
+  return [`suveren-gateway was started, but does not answer on port ${SUVEREN_PORT} yet.`,
+    '  Look again in a minute:  suveren-gateway status'];
 }
 
 async function service(args) {

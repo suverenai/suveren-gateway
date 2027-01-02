@@ -47,7 +47,7 @@ export const PT = liveTexts({
   // Changes when D2 ships (the phone approves): today the phone only reads, so "you approve or reject them here" is true; after D2 it is not.
   addPhoneIntro: 'The Suveren app on your phone becomes one of your devices. You can read requests there and approve or reject them.', // approved 2026-11-30 (B1)
   addPhoneShow: 'Show the code',
-  addPhoneScan: 'On your phone, open the Suveren app, choose Add this phone to my account, and scan this code.', // (= P.welcomeJoin); the sentence of a server that names no phone app address (see addPhoneScanText)
+  addPhoneScan: 'On your phone, open the Suveren app. Press Scan the code there, then scan this code.', // (= P.scanStart); the sentence of a server that names no phone app address (see addPhoneScanText)
   addPhoneQrLabel: 'Code to add a phone', // (the picture's text for a screen reader)
   addPhoneQrTime: 'The code works for 10 minutes. Show it to your own phone only.',
   addPhoneConnected: 'Your phone is connecting...',
@@ -107,7 +107,7 @@ export const PT = liveTexts({
 export function addPhoneScanText(appOrigin: string | undefined): string {
   let host = '';
   try { host = appOrigin ? new URL(appOrigin).host : ''; } catch { host = ''; }
-  return host ? `On your phone, open ${host}, choose Add this phone to my account, and scan this code.` : PT.addPhoneScan;
+  return host ? `On your phone, open ${host}. Press Scan the code there, then scan this code.` : PT.addPhoneScan;
 }
 
 /** The sentence for a pairing code, in the style of the phone app's `ERRORS`; a code nobody here knows falls to the device-key texts, then the generic one. */
