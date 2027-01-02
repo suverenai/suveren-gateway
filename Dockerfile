@@ -28,7 +28,11 @@ RUN pnpm build
 # profile catalog into the bundle, so /hap-profiles must already exist (else it
 # fails with "Missing profiles"). The clone is also reused by the production
 # stage, so the runtime image needs no git.
-RUN git clone --depth 1 https://github.com/humanagencyprotocol/hap-profiles.git /hap-profiles \
+# The exact catalog this release was tested with: the same commit as in publish-npm.yml and publish-windows.yml.
+ARG HAP_PROFILES_REF=41ff5dd8f24e0aa33185b5f5d99a17814c8e050c
+RUN git init -q /hap-profiles \
+    && git -C /hap-profiles fetch -q --depth 1 https://github.com/humanagencyprotocol/hap-profiles.git "$HAP_PROFILES_REF" \
+    && git -C /hap-profiles checkout -q FETCH_HEAD \
     && rm -rf /hap-profiles/.git
 
 # Assemble the publishable bundle, incl. the profile catalog. Output: /build/bundle/dist/
