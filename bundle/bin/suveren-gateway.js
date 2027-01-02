@@ -37,6 +37,7 @@ import { isPidAlive, judgePid, parsePid, parseStartRecord, processStartTime, sta
 import { keepSettingsAfterMove, SETTINGS_FILE } from '../lib/reset-pending.mjs';
 import { resolveInstallSettings, describeSource, installSettingsLocation, validatePort, validateDataDir, writeInstallSettings } from '../lib/install-settings.mjs';
 import { checkDataDir, isDataFileFormatError } from '../lib/data-format.mjs';
+import { waitForFreePorts } from '../lib/free-ports.mjs';
 
 // Before any command: on an unsupported Node the connectors cannot run (see
 // lib/node-version.mjs), so refuse with the reason instead of starting.
@@ -678,7 +679,13 @@ async function restart() {
     console.log(`  The vault is locked after a restart — unlock at http://localhost:${SUVEREN_PORT}`);
     return;
   }
-  if (ours) await stop();
+  if (ours) {
+    await stop();
+    // `stop` waits for the gateway's own process only. Its MCP server lets go of its port a moment later (up to 0.58.0 the
+    // process even ends before it), and a start before that is refused: the gateway stayed down after an update. A port that
+    // another program holds stays taken; `start` then says which one.
+    await waitForFreePorts([SUVEREN_PORT, MCP_PORT], portTakenOn, 30_000); // the same question `start` asks, on both local addresses
+  }
   await start(['--detach']);
 }
 
@@ -1365,9 +1372,7 @@ async function stopUninstalledServiceInstance() {
   // `restart` that starts again before it has let go of its port is refused
   // ("Port … (for AI assistants, MCP) is already in use", seen in CI).
   // The exit codes above are not trusted; the ports are the answer.
-  const listening = async () => await isPortListening(SUVEREN_PORT) || await isPortListening(MCP_PORT);
-  for (let i = 0; i < 300 && await listening(); i++) await sleep(100);
-  if (await listening()) return false;
+  if (!await waitForFreePorts([SUVEREN_PORT, MCP_PORT], isPortListening, 30_000)) return false;
   safeUnlink(AUTOSTART_REMOVED_FILE);
   return true;
 }
