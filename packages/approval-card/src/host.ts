@@ -65,7 +65,14 @@ export interface ApprovalHostData {
    * carries none (a v0.7 mandate). Only the gateway page has it; a phone reads the line from the sealed context.
    */
   getProposalAddedLine?(id: string): Promise<{ field: string; text: string } | null>;
+  /** The area catalog. On the gateway page only versions this gateway ships, so nothing here can offer or suggest another one. */
   listProfiles(): Promise<ProfileSummary[]>;
+  /**
+   * The version a new or changed mandate for this area goes under; rejects with the sentence for the person when there is none. Needed
+   * by a host with a mandate screen (`useOpenMandateScreen`). The phone has none: a computer chooses the version and the phone signs
+   * exactly the profile that computer sealed into the give.
+   */
+  profileToGive?(profileId: string): Promise<ProfileSummary>;
   /** The full profile (schema) for an id. */
   getProfile(id: string): Promise<any>;
   getEnrichedAuthorizations(): Promise<EnrichedAuthorizationEntry[]>;

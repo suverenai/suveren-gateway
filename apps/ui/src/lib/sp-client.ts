@@ -16,7 +16,8 @@ import { queueDomains, mergeProposals } from './my-queue';
 import { checkBody, type CheckSecret } from './check-secret';
 import { APPROVE_GATE_TEXTS } from '@suveren/approval-card/lib/approve-gate';
 import { isAutomatedBrowser, AUTOMATION_REFUSAL } from '@suveren/approval-card/lib/automation';
-import type { MemberJoinApi, AdminJoinApi, JoinResult, RepairShown, TeamChangesApi, TeamChangesView } from '@suveren/approval-card/mandate-screens';
+import { chooseVersion } from '@hap/core/profile-choice';
+import type { ChangeRefusal, MemberJoinApi, AdminJoinApi, JoinResult, RepairShown, TeamChangesApi, TeamChangesView } from '@suveren/approval-card/mandate-screens';
 import type { TicketHeadlineMaps, ShownSnapshotResponse, LocalAuthorization, SignatureStatus, LocalReceiptEntry, SentArgsCheck, TicketResult } from '@suveren/approval-card/pages-host/tickets/types';
 export type { TicketHeadlineMaps, ShownSnapshotResponse, LocalAuthorization, SignatureStatus, LocalReceiptEntry, SentArgsCheck, TicketResult } from '@suveren/approval-card/pages-host/tickets/types';
 import type { AttachmentPreviewResult } from '@suveren/approval-card/lib/attachment-sealed';
@@ -507,6 +508,31 @@ function approverIdsOf(body: unknown): string[] | undefined {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined;
 }
 
+/** A refused signature of a change: the change's own refusals, or the check on this computer (its words sit at the password field or offer the phone). */
+export type ChangeSignRefusal = Omit<ChangeRefusal, 'code'> & { code: ChangeRefusal['code'] | 'no_check_key' | PasswordRefusal; retryAfterSeconds?: number };
+
+/** The refusals of a change that have words of their own on the page (approval-card ChangeMandate.tsx `changeErrorText`). */
+const CHANGE_CODES: ReadonlySet<string> = new Set(['changed_since_proposal', 'no_change', 'not_your_mandate', 'mandate_not_active', 'given_already', 'phone_unchecked', 'duration_too_long', 'value_needed'] satisfies ChangeRefusal['code'][]);
+
+/**
+ * Why the gateway refused to prepare or sign a change. A reason it gave (422 with a sentence) is always handed on with that sentence,
+ * also under a code the page does not know; only an answer without a reason is `other`. An internal error's text is not a reason.
+ */
+function changeRefusalOf(status: number, raw: unknown): ChangeRefusal {
+  const b = (raw ?? {}) as { code?: unknown; grantCode?: unknown; message?: unknown; maxSeconds?: unknown; fields?: unknown };
+  const message = status === 422 && typeof b.message === 'string' && b.message ? { message: b.message } : {};
+  if (typeof b.code === 'string' && CHANGE_CODES.has(b.code)) {
+    return {
+      code: b.code as ChangeRefusal['code'], ...message,
+      ...(typeof b.maxSeconds === 'number' ? { maxSeconds: b.maxSeconds } : {}),
+      ...(Array.isArray(b.fields) ? { fields: b.fields.filter((f): f is string => typeof f === 'string') } : {}),
+    };
+  }
+  if (status !== 422) return { code: 'other' };
+  const gatewayCode = typeof b.grantCode === 'string' ? b.grantCode : typeof b.code === 'string' ? b.code : undefined;
+  return { code: 'refused', ...message, ...(gatewayCode ? { gatewayCode } : {}) };
+}
+
 export class MandateSignError extends Error {
   constructor(message: string, readonly code: string | undefined, readonly status: number, readonly approvers?: Array<{ userId: string; did: string; identityCode: string }>, readonly reason?: string, readonly approverIds?: string[], readonly retryAfterSeconds?: number) { super(message); this.name = 'MandateSignError'; }
 }
@@ -844,11 +870,31 @@ class SPClient {
     return data.groups ?? data;
   }
 
-  async listProfiles(): Promise<ProfileSummary[]> {
+  /**
+   * The area catalog, split by the gateway (control-plane lib/shipped-profiles.ts): `profiles` are the versions this gateway ships,
+   * the only ones a mandate can be given under here; `notShipped` the other ones the Authority Server lists.
+   */
+  async listProfileVersions(): Promise<{ profiles: ProfileSummary[]; notShipped: ProfileSummary[] }> {
     const res = await this.fetch('/api/profiles');
-    if (!res.ok) throw new Error(`Failed to fetch profiles: ${res.status}`);
-    const data = await res.json();
-    return data.profiles;
+    const data = await res.json().catch(() => null) as { profiles?: unknown; notShipped?: unknown } | null;
+    if (!res.ok) throw new Error(asErrorMessage(data, `Failed to fetch profiles: ${res.status}`));
+    if (!Array.isArray(data?.profiles) || !Array.isArray(data.notShipped)) throw new Error('The gateway did not say which areas it knows.');
+    return { profiles: data.profiles, notShipped: data.notShipped };
+  }
+
+  /** The versions this gateway ships. Every place that offers, suggests or names a version reads this list. */
+  async listProfiles(): Promise<ProfileSummary[]> {
+    return (await this.listProfileVersions()).profiles;
+  }
+
+  /**
+   * The version a new or changed mandate for this area goes under. Throws with the sentence for the person when there is none: this
+   * gateway must be updated first, or the Authority Server does not have the area.
+   */
+  async profileToGive(profileId: string): Promise<ProfileSummary> {
+    const choice = chooseVersion(profileId, await this.listProfileVersions());
+    if ('profile' in choice) return choice.profile;
+    throw new Error('message' in choice ? choice.message : `Unknown profile "${profileId}".`);
   }
 
   async getProfile(id: string) {
@@ -1170,19 +1216,18 @@ class SPClient {
   /** The prepared change for a mandate: the gateway's diff and the team's terms before (signed) and after (settings now). Signs nothing. */
   async previewMandateChange(authorizationId: string, changes: Record<string, unknown>): Promise<
     | { ok: true; profileName: string; diff: import('@hap/core/mandate-change').MandateDiff; before: import('@suveren/approval-card/mandate-screens').TeamTerms | null; after: import('@suveren/approval-card/mandate-screens').TeamTerms | null }
-    | { ok: false; code: 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'other' }
+    | ({ ok: false } & ChangeRefusal)
   > {
     try {
       const res = await this.fetch(`/api/mandate/change-preview?authorizationId=${encodeURIComponent(authorizationId)}&changes=${encodeURIComponent(JSON.stringify(changes))}`);
       const body = await res.json().catch(() => ({})) as Record<string, unknown>;
       if (res.ok) return { ok: true as const, ...(body as { profileName: string; diff: never; before: null; after: null }) };
-      const code = body.code as string | undefined;
-      return { ok: false, code: code === 'no_change' || code === 'not_your_mandate' || code === 'mandate_not_active' ? code : 'other' };
+      return { ok: false, ...changeRefusalOf(res.status, body) };
     } catch { return { ok: false, code: 'other' }; }
   }
 
   /** Sign the change with this computer's check (Touch ID). `sealedDiff` is the diff that was shown: a different change is refused. */
-  async changeMandate(authorizationId: string, changes: Record<string, unknown>, sealedDiff: unknown, fromProposal?: string, password?: CheckSecret): Promise<{ ok: true } | { ok: false; code: 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'touch_not_started' | 'no_check_key' | 'automation' | 'given_already' | 'phone_unchecked' | PasswordRefusal | 'other'; retryAfterSeconds?: number }> {
+  async changeMandate(authorizationId: string, changes: Record<string, unknown>, sealedDiff: unknown, fromProposal?: string, password?: CheckSecret): Promise<{ ok: true } | ({ ok: false } & ChangeSignRefusal)> {
     // Signing is for a person only: automation that announces itself may not change a mandate (defense in depth, lib/automation.ts).
     if (isAutomatedBrowser()) return { ok: false, code: 'automation' };
     let res: Response;
@@ -1196,8 +1241,7 @@ class SPClient {
     // A touch that never started (the helper could not be used) is not a cancel (owner, 2026-12-30).
     if (body.grantCode === 'check_failed') return { ok: false, code: touchNotStarted(body.reason) ? 'touch_not_started' : 'cancelled' };
     if (body.grantCode === 'no_check_key') return { ok: false, code: 'no_check_key' };
-    const c = body.code;
-    return { ok: false, code: c === 'changed_since_proposal' || c === 'no_change' || c === 'not_your_mandate' || c === 'mandate_not_active' || c === 'given_already' || c === 'phone_unchecked' ? c : 'other' };
+    return { ok: false, ...changeRefusalOf(res.status, body) };
   }
 
   /** The same change sent to the phone (DEC-90): this computer has no Touch ID. Then wait with `pollGiveOnPhone`. A refusal throws. */

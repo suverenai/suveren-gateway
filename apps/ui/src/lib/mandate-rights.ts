@@ -1,3 +1,5 @@
+import { gatewayOutdatedText } from '@hap/core/profile-choice';
+
 /**
  * Whether the signed-in person can give a mandate for a profile in the active
  * workspace — the Authority Server's rule (mandate/route.ts, team authority
@@ -24,7 +26,7 @@
  */
 export type MandateRight =
   | { can: true }
-  | { can: false; code: 'PROFILE_NOT_ENABLED_FOR_GROUP' | 'OWNER_NOT_APPROVER'; reason: string; fix: string;
+  | { can: false; code: 'PROFILE_NOT_ENABLED_FOR_GROUP' | 'OWNER_NOT_APPROVER' | 'GATEWAY_OUTDATED'; reason: string; fix: string;
       /** The person is an admin of the team and can enable the area themselves (the caller links to the team's settings). */
       adminCanEnable?: true };
 
@@ -41,6 +43,8 @@ export interface MandateRightInput {
   isAdmin?: boolean;
   /** The newest OLDER version of this profile the team has enabled (e.g. "0.10"), when this version is not enabled yet. */
   olderEnabledVersion?: string | null;
+  /** The newest version the team has enabled that this gateway does not ship (e.g. "0.12"), when this version is not enabled. */
+  enabledNotShipped?: string | null;
 }
 
 export function mandateRight(i: MandateRightInput): MandateRight {
@@ -48,6 +52,10 @@ export function mandateRight(i: MandateRightInput): MandateRight {
   if (!i.configLoaded) return { can: true };
   const team = i.teamName ? `"${i.teamName}"` : 'this team';
   const grantorsEmpty = i.grantors !== 'all' && (i.grantors?.length ?? 0) === 0;
+  if (grantorsEmpty && i.enabledNotShipped) {
+    // The admin did enable the area, in a version newer than this gateway: nothing for an admin to do (the control plane says the same).
+    return { can: false, code: 'GATEWAY_OUTDATED', reason: gatewayOutdatedText.teamVersion(i.profileName, i.enabledNotShipped), fix: '' };
+  }
   if (grantorsEmpty && i.olderEnabledVersion) {
     // A new version of a profile the team already uses (2026-11-24, after email 0.11 / customers 0.12): the team carries it over
     // only when an admin copies the settings (DEC-105). Say that, not "not enabled".

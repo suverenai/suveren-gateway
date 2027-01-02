@@ -272,6 +272,8 @@ export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
     };
     const ceremonyDeps = ceremonyOut = (): Omit<CeremonyDeps, 'newAuthorizationId'> => ({
       user: vault.getSessionUser(), as,
+      // the stub serves one profile, and this gateway ships it
+      shippedProfiles: async () => ((await as('GET', '/api/profiles')).body?.profiles ?? []).map((p: { id: string }) => p.id),
       encrypt: async (_intent, recipients) => ({
         intentCiphertext: 'Y2lwaGVy', encryptedKeys: Object.fromEntries(recipients.map(r => [r.userId, { ct: 'a', enc: 'b' }])),
         approversFrozen: recipients.map(r => r.userId), intentDisclosureHash: computeIntentDisclosureHash('Y2lwaGVy', recipients.map(r => r.userId)),

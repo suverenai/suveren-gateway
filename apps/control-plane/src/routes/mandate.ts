@@ -10,6 +10,7 @@ import { createMandate, renewMandate, renewOnPhone, prepareMandate, planMandateC
 import { approvalCapsOf, limitsOf, memberLabel, type TeamTerms } from '../lib/mandate-change-view';
 import { GrantRefusal, type GiveVia } from '../lib/mandate-grants';
 import { checkAuthFrom, type CheckAuth } from '../lib/platform-checks';
+import { GATEWAY_OUTDATED } from '@hap/core/profile-choice';
 import { eventBus } from '../lib/event-bus';
 import type { PersonsWord } from '../lib/mandate-grants';
 
@@ -35,6 +36,15 @@ export interface MandateReads {
 /** "Remove from this computer" (C4): the MCP server removes a mandate it keeps but does not use (mcp-bridge.ts removeKeptMandate). */
 export interface KeptMandates {
   remove(authorizationId: string): Promise<{ removed: true } | { refused: 'not_kept' | 'bad_request' }>;
+}
+
+/**
+ * The MCP server cannot hand over the mandate to change. Only "not active" means that it ended; any other answer (a copy that cannot be
+ * read here, a version this gateway does not know) keeps its own code and sentence, so the page never says "ended" about a live mandate.
+ */
+function answerUnreadable(res: Response, r: { refusal: string; code: string }): void {
+  const code = r.code === 'MANDATE_NOT_ACTIVE' ? 'mandate_not_active' : r.code === 'GATEWAY_OUTDATED' ? GATEWAY_OUTDATED : 'mandate_not_readable';
+  res.status(422).json({ error: 'mandate_refused', code, message: r.refusal });
 }
 
 const NOT_SET_UP = { error: 'not_set_up', message: 'Device keys are not set up.', code: 'not_set_up' };
@@ -174,7 +184,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       const changes = parseChanges(req.query.changes ?? '{}');
       const got = await readOld(req.query.authorizationId);
       if (!changes || 'bad' in got) { res.status(400).json({ error: 'bad_request', code: 'bad_request', message: 'Bad request.' }); return; }
-      if ('refusal' in got) { res.status(422).json({ error: 'mandate_refused', code: 'mandate_not_active', message: got.refusal?.refusal }); return; }
+      if ('refusal' in got) { answerUnreadable(res, got.refusal!); return; }
       const full: CeremonyDeps = { ...d, newAuthorizationId: () => `authz_${randomUUID()}` };
       const { plan, diff } = await planMandateChange({ old: got.ok.old, changes: changes as never }, full);
       let before: TeamTerms | null = null;
@@ -209,7 +219,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       const changes = parseChanges(b.changes ?? {});
       const got = await readOld(b.authorizationId);
       if (!changes || 'bad' in got || !b.sealedDiff || typeof b.sealedDiff !== 'object') { res.status(400).json({ error: 'bad_request', code: 'bad_request', message: 'Bad request.' }); return; }
-      if ('refusal' in got) { res.status(422).json({ error: 'mandate_refused', code: 'mandate_not_active', message: got.refusal?.refusal }); return; }
+      if ('refusal' in got) { answerUnreadable(res, got.refusal!); return; }
       let via: GiveVia | undefined;
       const full: CeremonyDeps = { ...d, newAuthorizationId: () => `authz_${randomUUID()}`, onIssued: (i) => { via = i.via; }, ...authOf(res) };
       const r = await giveHereInstead(proposalId, 'change', full, () => changeMandate({ old: got.ok.old, changes: changes as never, sealedDiff: b.sealedDiff as never }, full), () => via);
@@ -229,7 +239,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       const changes = parseChanges(b.changes ?? {});
       const got = await readOld(b.authorizationId);
       if (!changes || 'bad' in got || !b.sealedDiff || typeof b.sealedDiff !== 'object') { res.status(400).json({ error: 'bad_request', code: 'bad_request', message: 'Bad request.' }); return; }
-      if ('refusal' in got) { res.status(422).json({ error: 'mandate_refused', code: 'mandate_not_active', message: got.refusal?.refusal }); return; }
+      if ('refusal' in got) { answerUnreadable(res, got.refusal!); return; }
       const full: CeremonyDeps = { ...d, newAuthorizationId: () => `authz_${randomUUID()}` };
       const sent = await changeOnPhone({ old: got.ok.old, changes: changes as never, sealedDiff: b.sealedDiff as never }, full, { proposalId });
       // This page waits for it from now on (its first poll comes 2 s later; the phone can be quicker).

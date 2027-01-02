@@ -33,6 +33,7 @@ configureApprovalHost({
     getProposalRequestContext: (id) => spClient.getProposalRequestContext(id),
     getProposalAddedLine: (id) => spClient.getProposalAddedLine(id),
     listProfiles: () => spClient.listProfiles(),
+    profileToGive: (id) => spClient.profileToGive(id),
     getProfile: (id) => spClient.getProfile(id),
     getEnrichedAuthorizations: () => spClient.getEnrichedAuthorizations(),
     getIntegrationManifests: () => spClient.getIntegrationManifests(),

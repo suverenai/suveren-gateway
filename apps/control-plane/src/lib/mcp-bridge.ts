@@ -272,6 +272,18 @@ export async function getProposalFacts(p: { proposalId: string; authorizationId:
   return { mandateId: body.mandateId, actionType: body.actionType };
 }
 
+/**
+ * The full ids of the profile versions this gateway ships: what the MCP server loaded and checks mandates against. Throws when it
+ * cannot say, and also when it loaded none (a broken install): "none" must never read as "every version is too new".
+ */
+export async function getShippedProfiles(): Promise<string[]> {
+  const res = await mcpFetch(`${MCP_BASE}/internal/profiles`, { signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) throw new Error(`MCP profiles failed: ${res.status}`);
+  const ids = (await res.json() as { ids?: unknown }).ids;
+  if (!Array.isArray(ids) || ids.length === 0 || ids.some(x => typeof x !== 'string')) throw new Error('MCP profiles: no profiles loaded');
+  return ids as string[];
+}
+
 /** The mandates this gateway holds back, with its own verdict code (read-only; the MCP server owns the verdicts). */
 export async function getHeldBack(): Promise<Array<{ authorizationId: string; code: string; profileId?: string; ownerDid?: string; mandateId?: string; removable?: boolean }>> {
   const res = await mcpFetch(`${MCP_BASE}/internal/held-back`, { signal: AbortSignal.timeout(10_000) });

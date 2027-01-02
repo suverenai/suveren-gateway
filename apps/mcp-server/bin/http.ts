@@ -45,7 +45,7 @@ import { agentAccess, bindRefusal, isLocalHost, resolveAgentToken, resolveBindHo
 import { holdOtherLoopback, LoopbackTaken, mainListenHost, otherLoopback } from '../src/lib/loopback-listen';
 import { readPairing } from '../src/lib/as-pairing';
 import { isGatewayOwnCredential } from '../src/lib/gateway-own-credentials';
-import { loadProfiles } from '../src/lib/profile-loader';
+import { loadProfiles, shippedProfileIds } from '../src/lib/profile-loader';
 import { loadManifests, getAllManifests, getManifest, getSignInGroups, isCompanyManifest } from '../src/lib/manifest-loader';
 import { loadCompanyConnectors, companyLoadResult, dropUntrustedSourceEnv } from '../src/lib/company-connectors';
 import { planReplacement } from '../src/lib/connector-replacement';
@@ -369,6 +369,14 @@ app.post('/internal/clear-session', internalOnly, (req: Request, res: Response) 
   state.spClient.clearSession(validReason);
   console.error(`[Suveren MCP] Session cleared by control-plane (${validReason ?? 'expired'})`);
   res.json({ ok: true });
+});
+
+/**
+ * The profile versions this gateway ships, as full ids: the ones a mandate can be checked against here. The control plane offers and
+ * gives only these (its lib/shipped-profiles.ts). The one list of them in the gateway.
+ */
+app.get('/internal/profiles', internalOnly, (_req: Request, res: Response) => {
+  res.json({ ids: shippedProfileIds() });
 });
 
 /**

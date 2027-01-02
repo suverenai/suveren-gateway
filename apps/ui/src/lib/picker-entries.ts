@@ -4,10 +4,12 @@
  * tools under the delegation profile). Built-ins have no manifest, so without this
  * nobody could give a mandate for them from the UI.
  *
- * Each entry carries the NEWEST version of its profile the Authority Server
- * serves — several versions can be served at once (kept for old grants); a new
- * mandate is always created under the newest.
+ * Each entry carries the NEWEST version of its profile that the Authority Server
+ * serves and this gateway ships — several versions can be served at once (kept for
+ * old grants). An area served only in versions this gateway does not ship stays in
+ * the list and says that the gateway must be updated.
  */
+import { compareProfileVersions, gatewayOutdatedText, profileShortName as shortOf } from '@hap/core/profile-choice';
 import type { ProfileSummary, IntegrationManifest, McpIntegrationStatus, BuiltinStatus } from './sp-client';
 
 export interface PickerEntry {
@@ -23,14 +25,15 @@ export interface PickerEntry {
   setupId?: string;
   /** For a built-in that is not available: why. */
   unavailableReason?: string;
+  /** No version of this area can be given here: why (the gateway must be updated first). `ready` is false then. */
+  cannotGive?: string;
   /** Starter text for the intent, from the manifest or built-in (`intentHint`). */
   intentHint?: string;
 }
 
 /** Profile id without its host/path prefix or version — "delegation" from either
  *  a short caller-supplied id or the full `github.com/.../delegation@0.1`. */
-export const shortOf = (id: string): string => id.replace(/@.*$/, '').split('/').pop() ?? id;
-const versionOf = (id: string): string => id.split('@')[1] ?? '';
+export { shortOf };
 
 /** Every area (profile short id) a connector's tools serve: its own profile
  *  first, then any a tool override names (gateway: an area per tool). */
@@ -50,7 +53,7 @@ function latestByShort(profiles: ProfileSummary[], wanted: Set<string>): Map<str
     if (!wanted.has(s)) continue;
     const existing = latest.get(s);
     // Numeric-aware compare so 0.10 > 0.9.
-    if (!existing || versionOf(p.id).localeCompare(versionOf(existing.id), undefined, { numeric: true }) > 0) {
+    if (!existing || compareProfileVersions(p.id, existing.id) > 0) {
       latest.set(s, p);
     }
   }
@@ -62,12 +65,16 @@ export function pickerEntries(
   manifests: IntegrationManifest[],
   integrations: McpIntegrationStatus[],
   builtins: BuiltinStatus[],
+  /** The versions the Authority Server lists and this gateway does not ship: never offered, only named as the reason. */
+  notShipped: ProfileSummary[] = [],
 ): PickerEntry[] {
   const wanted = new Set<string>([
     ...manifests.flatMap(m => areasOfManifest(m)),
     ...builtins.map(b => shortOf(b.profile)),
   ]);
   const latest = latestByShort(profiles, wanted);
+  const tooNew = latestByShort(notShipped, wanted);
+  const outdated = (short: string) => (latest.has(short) ? {} : { ready: false, cannotGive: gatewayOutdatedText.noCommonVersion(tooNew.get(short)?.name ?? short) });
   const entries: PickerEntry[] = [];
 
   // One entry per INSTALLED INTEGRATION, not per profile: several connectors can
@@ -78,7 +85,7 @@ export function pickerEntries(
   for (const manifest of manifests) {
     const areas = areasOfManifest(manifest);
     for (const [i, short] of areas.entries()) {
-    const profile = latest.get(short);
+    const profile = latest.get(short) ?? tooNew.get(short);
     if (!profile) continue;
     entries.push({
       key: i === 0 ? `connector:${manifest.id}` : `connector:${manifest.id}:${short}`,
@@ -88,12 +95,13 @@ export function pickerEntries(
       kind: 'connector',
       ready: integrations.find(i => i.id === manifest.id)?.running === true,
       setupId: manifest.id,
+      ...outdated(short),
       ...(manifest.intentHint && i === 0 ? { intentHint: manifest.intentHint } : {}),
     });
     }
   }
   for (const b of builtins) {
-    const profile = latest.get(shortOf(b.profile));
+    const profile = latest.get(shortOf(b.profile)) ?? tooNew.get(shortOf(b.profile));
     if (!profile) continue; // the AS does not serve the profile (yet) — a mandate could not be signed
     entries.push({
       key: `builtin:${b.id}`,
@@ -103,6 +111,7 @@ export function pickerEntries(
       kind: 'builtin',
       ready: b.available,
       unavailableReason: b.available ? undefined : 'Available only while simulation mode is on.',
+      ...outdated(shortOf(b.profile)),
       ...(b.intentHint ? { intentHint: b.intentHint } : {}),
     });
   }

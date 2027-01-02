@@ -21,7 +21,7 @@ const as: CeremonyDeps['as'] = async (_m, path) => {
   if (path.startsWith('/api/profiles/')) return { status: 200, body: SHOP };
   return { status: 404, body: {} };
 };
-const deps = { as, user: USER, encrypt: vi.fn(), deliverGateContent: vi.fn(async () => {}), newAuthorizationId: () => 'authz_new' } as unknown as CeremonyDeps;
+const deps = { as, shippedProfiles: async () => [SHOP.id], user: USER, encrypt: vi.fn(), deliverGateContent: vi.fn(async () => {}), newAuthorizationId: () => 'authz_new' } as unknown as CeremonyDeps;
 const REQ: MandateRequest = { team: 'personal', profile: SHOP.id, limits: {}, scope: {}, intent: 'Refund.', mode: 'automatic' };
 
 async function refusal(req: MandateRequest): Promise<MandateRefused> {

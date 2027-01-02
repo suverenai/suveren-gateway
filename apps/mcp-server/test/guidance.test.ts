@@ -304,6 +304,12 @@ describe('2. how to get a missing mandate', () => {
     expect(t).not.toContain('Propose it with');
   });
 
+  it('the area exists only in a version this gateway does not know: update the gateway, never propose it', () => {
+    const t = howToGetMandate('email', 'Post', args(heldSetup('email', 'review'), new Map([['email', { teamCode: 'gateway_outdated' }]])));
+    expect(t).toContain('Tell the person to update the Suveren Gateway first.');
+    expect(t).not.toContain('Propose it with');
+  });
+
   it('enabled, but the person is not a grantor', () => {
     const t = howToGetMandate('email', 'Post', args(noSetup, new Map([['email', { teamCode: 'not_a_grantor', teamName: 'Sales Vienna' }]])));
     expect(t).toContain('Blocked: Email is enabled in "Sales Vienna", but the person is not one of those who may give it.');

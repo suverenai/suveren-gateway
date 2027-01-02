@@ -797,7 +797,8 @@ export function MandatesPage() {
 
   // Which profile version is newest, per short name. Numeric-aware compare so
   // 0.10 beats 0.9; mirrors AuthorizePicker, which offers the newest for NEW
-  // grants — this tells owners of OLD grants that the offer moved on.
+  // grants — this tells owners of OLD grants that the offer moved on. The list
+  // holds only versions this gateway ships, so the hint never names one it could not give.
   useEffect(() => {
     let cancelled = false;
     hostData().listProfiles().then(profiles => {

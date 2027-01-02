@@ -26,8 +26,8 @@ interface Route { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; path: string }
 const r = (method: Route['method'], path: string): Route => ({ method, path });
 
 export const AS_PROXY_ROUTES: readonly Route[] = Object.freeze([
-  // Profiles (the area catalog).
-  r('GET', '/api/profiles'),
+  // One profile. The list (`GET /api/profiles`) is answered by the control plane itself, split by what this gateway ships
+  // (lib/shipped-profiles.ts), and never forwarded unchecked.
   r('GET', '/api/profiles/:profile'),
   // Mandates and the person's grants.
   r('GET', '/api/mandates'),

@@ -97,10 +97,10 @@ export function useCardChangeGive(proposal: { id: string; tool: string }, args: 
       if (r.ok) { setTouch({ s: 'given' }); given(mandateId); return; }
       setTouch({ s: 'offered' });
       // No check key on this computer after all: the person's phone gives it (DEC-90), as on the Change screen.
-      if (r.code === 'no_check_key') { if (!password) void sendToPhone(); else setError(changeErrorText('other')); return; }
+      if (r.code === 'no_check_key') { if (!password) void sendToPhone(); else setError(changeErrorText({ code: 'refused', gatewayCode: 'no_check_key' })); return; }
       // A refused password stays at the offer with its words, so it can be typed again.
       if (isPasswordRefusal(r.code)) { setError(passwordRefusalText(r.code, r.retryAfterSeconds) ?? ''); return; }
-      setError(changeErrorText(r.code === 'cancelled' ? 'cancelled' : r.code));
+      setError(changeErrorText({ ...r, code: r.code }));
     } finally {
       busy.current = false;
     }

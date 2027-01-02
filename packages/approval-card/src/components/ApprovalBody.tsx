@@ -56,7 +56,7 @@ import { checkLines } from '../lib/checks-view';
 import { ChecksLines } from './ChecksLines';
 import { summaryPreviewFrom, setProposalPreview } from '../lib/preview-store';
 import { profileDisplayName } from '../lib/profile-display';
-import { newestProfileOf, carryBoundsForward, carryContextForward } from '../lib/profile-upgrade';
+import { carryBoundsForward, carryContextForward } from '../lib/profile-upgrade';
 import { mandatePrefillGate, type CreateMandateProposalArgs } from '../lib/create-mandate-prefill';
 import { CHANGE_MANDATE_TOOL, type ChangeArgs } from '../lib/mandate-change-view';
 import { MandateChangeBody } from './MandateChangeCard';
@@ -214,12 +214,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
       }
       const args = content.toolArgs as CreateMandateProposalArgs;
       const requested = typeof args.profile === 'string' ? args.profile : '';
-      const catalog = await hostData().listProfiles();
-      const newest = newestProfileOf(requested, catalog);
-      if (!newest) {
-        setEditError(`Unknown profile "${requested}".`);
-        return;
-      }
+      const newest = await hostData().profileToGive!(requested);
       const newProfile = await hostData().getProfile(newest.id);
       const prefill = mandatePrefillGate(args);
       const bounds = carryBoundsForward(prefill.bounds, newProfile);
@@ -254,9 +249,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
       if (!args?.mandate_id || !args.change) { setEditError('This content is not readable on this device yet.'); return; }
       const old = (await hostData().getEnrichedAuthorizations()).find((a) => a.authorizationId === args.mandate_id);
       if (!old) { setEditError('The mandate is no longer active.'); return; }
-      const catalog = await hostData().listProfiles();
-      const newest = newestProfileOf(old.profileId, catalog);
-      if (!newest) { setEditError('Unknown area.'); return; }
+      const newest = await hostData().profileToGive!(old.profileId);
       const prefill = applyChangeForEdit(old, args);
       openMandateScreen!([
         ['agentAuth', JSON.stringify({

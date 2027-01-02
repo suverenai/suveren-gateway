@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { MandateActions, MandateActionsContext, MandateRow } from '@suveren/approval-card/pages-host/mandates/host';
 import type { GateContentEntry } from '@suveren/approval-card/types';
-import { newestProfileOf, carryBoundsForward, carryContextForward, fitBoundsToProfile } from '@suveren/approval-card/lib/profile-upgrade';
+import { carryBoundsForward, carryContextForward, fitBoundsToProfile } from '@suveren/approval-card/lib/profile-upgrade';
 import { spClient } from '../lib/sp-client';
 import { useAuth } from '../contexts/AuthContext';
 import { deviceClient } from '../lib/device-client';
@@ -115,22 +115,17 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
           ? Math.round((expiryMs - createdMs) / 1000)
           : undefined;
 
-      // The v0.7 Authority Server refuses to sign a NEW mandate under an old
-      // profile version (PROFILE_INVALID) — old versions stay listable for
-      // history but are never issuable again.
-      // Always move to the newest version of this profile: the AS only issues
-      // mandates under v0.7-conformant versions, so the grant's pinned (older)
-      // version would be refused. No silent fallback to the pinned version —
-      // if the catalog cannot be read, the outer catch shows the error.
+      // Move to the newest version of this profile that this gateway ships. The Authority Server no longer signs versions from before
+      // today's profile rules (PROFILE_INVALID), and a version this gateway does not ship would be revoked right after the signature.
+      // No silent fallback to the pinned version: without a version to give under, the outer catch shows the reason.
       const oldProfileId: string = former?.profileId ?? item.profile_id;
       let resolvedProfileId = oldProfileId;
       let resolvedBounds = bounds;
       let resolvedContext = context;
       let upgradedFromProfileId: string | undefined;
-      const catalog = await spClient.listProfiles();
-      const newest = newestProfileOf(oldProfileId, catalog);
+      const newest = await spClient.profileToGive(oldProfileId);
       let signProfile;
-      if (newest && newest.id !== oldProfileId) {
+      if (newest.id !== oldProfileId) {
         const newProfile = await spClient.getProfile(newest.id);
         resolvedProfileId = newest.id;
         resolvedBounds = carryBoundsForward(bounds, newProfile);

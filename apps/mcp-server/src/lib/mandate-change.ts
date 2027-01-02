@@ -4,6 +4,7 @@
  */
 import { computeBoundsHash, computeIntentHash, computeScopeHash, decodeMandateBlob, getProfile, verifyMandateSignature } from '@hap/core';
 import type { ChangeRow, MandateDiff } from '@hap/core/mandate-change';
+import { gatewayOutdatedText, profileVersion } from '@hap/core/profile-choice';
 import type { SharedState, EnrichedAuthorization } from './shared-state';
 import { getConsumptionState } from './consumption';
 import type { DenialRecord } from './denial-log';
@@ -52,7 +53,7 @@ export function readSignedMandate(state: SharedState, id: string): SignedMandate
   const signedProfile = decoded.payload.profile_id;
   if (typeof signedProfile === 'string' && signedProfile !== auth.profileId) return { refusal: 'This gateway\'s copy of the mandate does not match the signed mandate, so it cannot be used. Nothing ran. Tell the person; their IT needs to look at it.', code: 'MANDATE_COPY_MISMATCH' };
   const profile = getProfile(auth.profileId);
-  if (!profile) return { refusal: `This gateway does not know the area version this mandate was signed on (${auth.profileId}). Ask the person to update the gateway.`, code: 'MANDATE_NOT_READABLE' };
+  if (!profile) return { refusal: gatewayOutdatedText.unknownVersion(short(auth.profileId), profileVersion(auth.profileId)), code: 'GATEWAY_OUTDATED' };
 
   const bounds = (auth.bounds ?? auth.frame) as Record<string, string | number>;
   const context = auth.context ?? {};

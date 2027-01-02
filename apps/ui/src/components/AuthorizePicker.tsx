@@ -10,6 +10,7 @@ import {
   type BuiltinStatus,
   effectiveGrantors,
 } from '../lib/sp-client';
+import { compareProfileVersions, profileVersion } from '@hap/core/profile-choice';
 import { pickerEntries, findPreselectedEntry } from '../lib/picker-entries';
 import { isTeamAdmin, mandateRight } from '../lib/mandate-rights';
 import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
@@ -33,6 +34,9 @@ interface Props {
   preselectProfileId?: string | null;
 }
 
+/** The id without its version: every version of one profile. */
+const profileFamily = (id: string): string => id.replace(/@[^@]*$/, '');
+
 /**
  * Profile picker that kicks off the gate wizard. Extracted from the old
  * standalone AgentNewPage so it can be embedded in a modal on the
@@ -47,6 +51,9 @@ export function AuthorizePicker({ onDismiss, preselectProfileId }: Props) {
   const spUrl = useSpUrl();
   const enableHref = teamSettingsHref(spUrl, groupId);
   const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
+  const [notShipped, setNotShipped] = useState<ProfileSummary[]>([]);
+  // The areas could not be read: said as it is, never shown as "nothing is set up".
+  const [loadError, setLoadError] = useState('');
   const [manifests, setManifests] = useState<IntegrationManifest[]>([]);
   const [integrations, setIntegrations] = useState<McpIntegrationStatus[]>([]);
   const [builtins, setBuiltins] = useState<BuiltinStatus[]>([]);
@@ -55,11 +62,13 @@ export function AuthorizePicker({ onDismiss, preselectProfileId }: Props) {
 
   useEffect(() => {
     Promise.all([
-      spClient.listProfiles().catch(() => []),
+      spClient.listProfileVersions().catch((e) => { setLoadError(e instanceof Error ? e.message : String(e)); return { profiles: [], notShipped: [] }; }),
       spClient.getIntegrationManifests().then(d => d.manifests ?? []).catch(() => []),
       spClient.getMcpHealth().catch(() => null),
-    ]).then(async ([profileList, manifestList, health]) => {
-      setProfiles(profileList);
+    ]).then(async ([versions, manifestList, health]) => {
+      setProfiles(versions.profiles);
+      setNotShipped(versions.notShipped);
+      const profileList = [...versions.profiles, ...versions.notShipped]; // the team may have enabled a version this gateway does not ship
       setManifests(manifestList);
       setIntegrations(health?.integrations ?? []);
       setBuiltins(health?.builtins ?? []);
@@ -82,9 +91,9 @@ export function AuthorizePicker({ onDismiss, preselectProfileId }: Props) {
     }).finally(() => setLoading(false));
   }, [groupId]);
 
-  // Connectors and the gateway's own tool groups, each with the newest profile
-  // version the Authority Server serves (see lib/picker-entries.ts).
-  const entries = pickerEntries(profiles, manifests, integrations, builtins);
+  // Connectors and the gateway's own tool groups, each with the newest profile version
+  // the Authority Server serves and this gateway ships (see lib/picker-entries.ts).
+  const entries = pickerEntries(profiles, manifests, integrations, builtins, notShipped);
 
   // Whether this person may give a mandate for a profile here — the Authority
   // Server's team rule, shown at selection instead of on the last page.
@@ -99,23 +108,20 @@ export function AuthorizePicker({ onDismiss, preselectProfileId }: Props) {
       profileName: profileDisplayName(profile.id),
       teamName: group?.name,
       isAdmin: isTeamAdmin(activeTeam, activeMembership, user?.id),
-      olderEnabledVersion: olderEnabledVersion(profile.id),
+      olderEnabledVersion: enabledVersion(profile.id, 'older'),
+      enabledNotShipped: enabledVersion(profile.id, 'not-shipped'),
     });
   };
 
-  // The newest older version of this profile the team has enabled (a team takes a new version only after an admin copies the
-  // settings, DEC-105), so the card can say exactly that.
-  const olderEnabledVersion = (profileId: string): string | null => {
-    const at = profileId.lastIndexOf('@');
-    if (at < 0) return null;
-    const base = profileId.slice(0, at + 1);
-    const mine = profileId.slice(at + 1);
-    const older = Object.entries(teamProfiles)
-      .filter(([id, c]) => id.startsWith(base) && id !== profileId && (() => { const g = effectiveGrantors(c); return g === 'all' || (g?.length ?? 0) > 0; })())
-      .map(([id]) => id.slice(at + 1))
-      .filter((v) => v.localeCompare(mine, undefined, { numeric: true }) < 0)
-      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-    return older[0] ?? null;
+  // The newest other version of this profile the team has enabled, so the card can say exactly what to do: an older one (a team takes a
+  // new version only after an admin copies the settings, DEC-105), or a newer one this gateway does not ship (update the gateway).
+  const enabledVersion = (profileId: string, which: 'older' | 'not-shipped'): string | null => {
+    const ids = Object.entries(teamProfiles)
+      .filter(([id, c]) => profileFamily(id) === profileFamily(profileId) && (() => { const g = effectiveGrantors(c); return g === 'all' || (g?.length ?? 0) > 0; })())
+      .map(([id]) => id)
+      .filter((id) => (which === 'older' ? compareProfileVersions(id, profileId) < 0 : compareProfileVersions(id, profileId) > 0 && notShipped.some((p) => p.id === id)))
+      .sort((a, b) => compareProfileVersions(b, a));
+    return ids[0] ? profileVersion(ids[0]) : null;
   };
 
   const isTeamManaged = (profileId: string): boolean => profileId in teamProfiles;
@@ -179,6 +185,10 @@ export function AuthorizePicker({ onDismiss, preselectProfileId }: Props) {
         <div className="profile-grid" data-testid="picker-skeleton" role="status" aria-busy="true" aria-label="Loading">
           {[0, 1, 2, 3, 4, 5].map(i => <SkelCard key={i} lines={2} minHeight="11rem" />)}
         </div>
+      ) : loadError ? (
+        <div className="card" style={{ padding: '2rem', textAlign: 'center' }}>
+          <p role="alert" data-testid="picker-load-error" style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', margin: 0 }}>{loadError}</p>
+        </div>
       ) : entries.length === 0 ? (
         <div className="card" style={{ padding: '2rem', textAlign: 'center' }}>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '1rem' }}>
@@ -230,7 +240,12 @@ export function AuthorizePicker({ onDismiss, preselectProfileId }: Props) {
                   {entry.description}
                 </p>
 
-                {!right.can ? (
+                {entry.cannotGive ? (
+                  <>
+                    <button className="btn btn-secondary btn-sm" disabled>Give a mandate</button>
+                    <div data-testid="gateway-outdated" style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.5rem' }}>{entry.cannotGive}</div>
+                  </>
+                ) : !right.can ? (
                   <>
                     <button className="btn btn-secondary btn-sm" disabled>Give a mandate</button>
                     <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.5rem' }}>

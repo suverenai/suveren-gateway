@@ -58,7 +58,7 @@ function fakeAs() {
 
 function deps(as: CeremonyDeps['as']): CeremonyDeps {
   return {
-    as, user: USER,
+    as, user: USER, shippedProfiles: async () => [VENUE.id],
     encrypt: vi.fn(), deliverGateContent: vi.fn(async () => {}), newAuthorizationId: () => 'authz_new',
   } as unknown as CeremonyDeps;
 }

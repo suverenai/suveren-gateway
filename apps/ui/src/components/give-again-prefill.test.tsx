@@ -33,7 +33,7 @@ vi.mock('../lib/sp-client', () => ({
   spClient: {
     getHeldBack: async () => [{ authorizationId: 'auth-old', mandateId: 'auth-old', code: 'grant_check_required', profileName: 'Reporting', ownerIsYou: true, ownerName: 'Ann', adminName: null, workspace: 'personal', title: null }],
     getGateContent: async () => ({ authorizationId: 'auth-old', path: 'reporting', profileId: OLD, gateContent: { intent: 'Weekly numbers for the board.' }, context: {}, storedAt: '' }),
-    listProfiles: async () => [{ id: OLD, name: 'Reporting', version: '0.3' }, { id: NEW, name: 'Reporting', version: '0.4' }],
+    profileToGive: async () => ({ id: NEW, name: 'Reporting', version: '0.4' }),
     getProfile: async () => NEW_PROFILE,
     getTeamProfileConfig: async () => world.teamConfig,
     resyncGates: async () => {},

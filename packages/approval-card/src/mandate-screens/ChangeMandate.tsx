@@ -9,13 +9,28 @@ import { dateText, modeWord, rowLabel, rowValue, staysLines, valueName } from '.
 import { WordDiff } from '../components/MandateChangeCard';
 import { S13 } from './texts';
 import { AUTOMATION_REFUSAL } from '../lib/automation';
+import { durationText, giveErrorText } from './give-view';
 import { tagWord, type TeamRow } from './team-diff';
 
-export type ChangeState = { phase: 'review' } | { phase: 'busy' } | { phase: 'done' } | { phase: 'error'; code: ChangeError };
-export type ChangeError = 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'touch_not_started' | 'automation' | 'given_already' | 'phone_unchecked' | 'other';
+export type ChangeState = { phase: 'review' } | { phase: 'busy' } | { phase: 'done' } | ({ phase: 'error' } & ChangeRefusal);
+/** `refused`: the gateway gave a reason that has no words of its own here; `message` is its sentence. `other`: no reason came. */
+export type ChangeError = 'changed_since_proposal' | 'no_change' | 'not_your_mandate' | 'mandate_not_active' | 'cancelled' | 'touch_not_started' | 'automation' | 'given_already' | 'phone_unchecked' | 'duration_too_long' | 'value_needed' | 'refused' | 'other';
+/** Why the gateway did not prepare or sign a change, as the page's client hands it over. */
+export interface ChangeRefusal {
+  code: ChangeError;
+  /** The gateway's own sentence. Shown unless the code has words of its own. */
+  message?: string;
+  /** With `refused`: the gateway's code (the grant's, when the grant was refused): some have words on the give page already. */
+  gatewayCode?: string;
+  /** With `duration_too_long`. */
+  maxSeconds?: number;
+  /** With `value_needed`: the fields' names as the person knows them. */
+  fields?: string[];
+}
 
-export function changeErrorText(code: ChangeError): string {
-  switch (code) {
+/** The words for a refused change. A reason the gateway gave is always said; the last resort only stands for "no reason came". */
+export function changeErrorText(r: ChangeRefusal): string {
+  switch (r.code) {
     case 'changed_since_proposal': return S13.changeChangedSince;
     case 'no_change': return S13.changeNoChange;
     case 'not_your_mandate': return S13.changeNotYours;
@@ -26,7 +41,13 @@ export function changeErrorText(code: ChangeError): string {
     case 'automation': return AUTOMATION_REFUSAL;
     case 'given_already': return S13.giveErrGivenAlready;
     case 'phone_unchecked': return S13.giveErrPhoneUnchecked;
-    default: return S13.endOther;
+    case 'duration_too_long': return r.maxSeconds ? S13.changeTooLong(durationText(r.maxSeconds)) : r.message ?? S13.changeOther;
+    case 'value_needed': return r.fields?.length ? S13.changeValueNeeded(r.fields.join(', ')) : r.message ?? S13.changeOther;
+    case 'refused': {
+      const own = giveErrorText({ code: r.gatewayCode });
+      return own !== S13.giveErrNotAccepted ? own : r.message ?? S13.changeOther;
+    }
+    default: return S13.changeOther;
   }
 }
 
@@ -138,7 +159,7 @@ export function ChangeMandate({ profileName, diff, team, intentByAi, names = {},
         <Section title={S13.changeStays}><p data-testid="change-stays">{stays.join(' · ')}</p></Section>
       )}
       <p style={{ marginTop: '1rem' }}>{byPassword ? S13.changeWhenPassword : S13.changeWhenTouch}</p>
-      {state.phase === 'error' && <p role="alert" data-testid="change-error" className="msg-error">{changeErrorText(state.code)}</p>}
+      {state.phase === 'error' && <p role="alert" data-testid="change-error" className="msg-error">{changeErrorText(state)}</p>}
       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
         <button type="button" className="btn btn-primary" onClick={onChange} disabled={busy}>{extend ? S13.extendButton : S13.changeButton}</button>
         <button type="button" className="btn btn-ghost" onClick={onCancel} disabled={busy}>{S13.changeCancel}</button>

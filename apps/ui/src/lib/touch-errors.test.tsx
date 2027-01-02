@@ -98,7 +98,7 @@ describe('a touch that never started, as each route answers it', () => {
     globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ code: 'grant_refused', grantCode: 'check_failed', reason: 'caller_refused' }), { status: 422, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch;
     const r = await spClient.changeMandate('a1', { mode: 'review' }, {});
     expect(r).toEqual({ ok: false, code: 'touch_not_started' });
-    expect(changeErrorText('touch_not_started')).toBe(S13.giveErrTouchNotStarted);
+    expect(changeErrorText({ code: 'touch_not_started' })).toBe(S13.giveErrTouchNotStarted);
     globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ code: 'grant_refused', grantCode: 'check_failed', reason: 'user_cancelled' }), { status: 422, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch;
     expect(await spClient.changeMandate('a1', { mode: 'review' }, {})).toEqual({ ok: false, code: 'cancelled' });
   });
