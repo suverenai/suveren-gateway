@@ -7,6 +7,7 @@
  */
 import { useEffect, useState } from 'react';
 import type { AgentProfile } from '@hap/core';
+import { newestOfArea } from '@hap/core/profile-choice';
 import { hostData } from '../host';
 
 const profileCache = new Map<string, Promise<AgentProfile | null>>();
@@ -19,14 +20,13 @@ export function loadProfile(ref: string): Promise<AgentProfile | null> {
         let id = ref;
         if (!ref.includes('@')) {
           const all = await hostData().listProfiles();
-          const short = (x: string) => x.replace(/@.*$/, '').split('/').pop();
-          const matches = all.filter(x => short(x.id) === ref)
-            .sort((a, b) => (b.id.split('@')[1] ?? '').localeCompare(a.id.split('@')[1] ?? '', undefined, { numeric: true }));
-          if (!matches[0]) return null;
-          id = matches[0].id;
+          const newest = newestOfArea(ref, all);
+          if (!newest) return null;
+          id = newest.id;
         }
         return (await hostData().getProfile(id)) as AgentProfile;
       } catch {
+        profileCache.delete(ref); // a failure is not kept: the next reader asks again
         return null;
       }
     })();

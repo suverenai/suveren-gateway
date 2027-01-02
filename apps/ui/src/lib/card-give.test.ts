@@ -12,7 +12,7 @@ const SALES = {
 };
 vi.mock('./sp-client', () => ({
   spClient: {
-    listProfiles: async () => [{ id: 'github.com/humanagencyprotocol/hap-profiles/sales@0.2' }, { id: SALES.id }],
+    profileToGive: async (id: string) => { if (id !== 'sales') throw new Error('Update the gateway first.'); return { id: SALES.id }; },
     getProfile: async () => SALES,
   },
 }));
@@ -45,7 +45,8 @@ describe('giveRequestFromProposal: the card gives exactly what the give page wou
 
   it('a team workspace is named by its id; nothing is guessed when the area, the mode or the duration is missing', async () => {
     expect((await giveRequestFromProposal(ARGS, { groupId: 'g_team', isPersonal: false }))?.team).toBe('g_team');
-    expect(await giveRequestFromProposal({ ...ARGS, profile: 'nope' }, { groupId: 'g', isPersonal: true })).toBeNull();
+    // no version to give it under: the reason is thrown, for the card to show (never a silent wait)
+    await expect(giveRequestFromProposal({ ...ARGS, profile: 'nope' }, { groupId: 'g', isPersonal: true })).rejects.toThrow('Update the gateway first.');
     expect(await giveRequestFromProposal({ ...ARGS, mode: undefined }, { groupId: 'g', isPersonal: true })).toBeNull();
     expect(await giveRequestFromProposal({ ...ARGS, duration_hours: undefined }, { groupId: 'g', isPersonal: true })).toBeNull();
   });

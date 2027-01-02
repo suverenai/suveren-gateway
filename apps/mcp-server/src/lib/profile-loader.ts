@@ -11,7 +11,7 @@
 import { bundledPaths } from './bundle-paths';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { registerProfile } from '@hap/core';
+import { computeProfileHash, registerProfile } from '@hap/core';
 import type { AgentProfile } from '@hap/core';
 
 interface ProfileIndex {
@@ -19,12 +19,17 @@ interface ProfileIndex {
   profiles: Record<string, string>;
 }
 
-/** The full ids (as written in the catalog's index.json) of the profiles this gateway loaded. */
-const shippedIds = new Set<string>();
+/** The full ids (as written in the catalog's index.json) of the profiles this gateway loaded, each with the hash of its copy. */
+const shipped = new Map<string, string>();
 
 /** Full ids of the profiles this gateway ships, after loadProfiles(). */
 export function shippedProfileIds(): string[] {
-  return [...shippedIds];
+  return [...shipped.keys()];
+}
+
+/** The same with each copy's `profile_hash`: what the control plane holds the Authority Server's copy against before a give. */
+export function shippedProfiles(): Array<{ id: string; hash: string }> {
+  return [...shipped].map(([id, hash]) => ({ id, hash }));
 }
 
 /**
@@ -57,7 +62,7 @@ export function loadProfiles(profilesDir?: string): number {
     try {
       const profile: AgentProfile = JSON.parse(readFileSync(profilePath, 'utf-8'));
       registerProfile(profileId, profile);
-      shippedIds.add(profileId);
+      shipped.set(profileId, computeProfileHash(profile));
 
       // Also register by short name (e.g., "charge") for easier lookup
       const shortName = profileId.split('/').pop()?.replace(/@.*$/, '');

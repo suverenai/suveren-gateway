@@ -59,6 +59,8 @@ import { mountDeviceKeyRoutes, deviceKeysHealth } from './routes/device-keys-mou
 import { signedProfileIdFor } from './lib/signed-profile';
 import { asProxyRequestHandler } from './lib/as-proxy-request';
 import { asProxyAllowed } from './lib/as-proxy-allowlist';
+import type { UpdateBy } from '@hap/core/profile-choice';
+import { AS_SILENT, readShippedList } from './lib/shipped-profiles';
 import { legacyDecisionRefused, legacyDecisionNeedsBody } from './lib/legacy-decision-guard';
 import { PlatformHelper, locateHelper } from './lib/platform-helper';
 import { CheckKeyStore } from './lib/platform-checks';
@@ -68,7 +70,7 @@ import { requireAllowedHost } from './middleware/host-guard';
 import { refuseAmbiguousPath, isApiPath } from './middleware/request-path';
 import { OAuthStateStore } from './lib/oauth-state';
 import { mcpPublicPort } from './lib/mcp-public-port';
-import { getToolFacts, getToolDisplay, mcpRekeyClient, pushGateContent, pushServiceCredentials, setInternalSecret, getManifests, getGateContent, getEnrichedAuthorizations, getSkippedCommitments, McpAnswerError, getMyPendingProposals, MCP_BASE, runCommittedProposals, setLiveStatus, resyncGates, setReadPolicy, configure as configureMcp, unconfigureSession, replaceIntegration, startPendingIntegrations, getProposalFacts, getHeldBack, getSignedMandate, removeKeptMandate, recordReplacedMandate, listReplacedMandates, noteReplacedRevokeAttempt, clearReplacedMandate } from './lib/mcp-bridge';
+import { getToolFacts, getToolDisplay, mcpRekeyClient, pushGateContent, pushServiceCredentials, setInternalSecret, getManifests, getGateContent, getEnrichedAuthorizations, getSkippedCommitments, McpAnswerError, getMyPendingProposals, MCP_BASE, runCommittedProposals, setLiveStatus, resyncGates, setReadPolicy, configure as configureMcp, unconfigureSession, replaceIntegration, startPendingIntegrations, getProposalFacts, getHeldBack, getSignedMandate, getShippedProfiles, removeKeptMandate, recordReplacedMandate, listReplacedMandates, noteReplacedRevokeAttempt, clearReplacedMandate } from './lib/mcp-bridge';
 import { createEstablish } from './lib/device-session-establish';
 import { createSignInSweep } from './lib/device-signin-sweep';
 import { createAsKeyCheck, asPinning } from './lib/device-as-trust';
@@ -699,6 +701,8 @@ const mandateCeremonyDeps = (): Omit<CeremonyDeps, 'newAuthorizationId'> => ({
       throw err;
     }
   },
+  shippedProfiles: () => getShippedProfiles(),
+  updateBy: updateBy(),
   encrypt: encryptIntentForRecipients,
   deliverGateContent: (args) => pushGateContent(args),
   resyncGates: () => resyncGates(),
@@ -858,6 +862,25 @@ if (deviceTeamChanges) app.use('/api/team-changes', jsonParser, authGuard, creat
 if (deviceTeamJoin) app.use('/api/team-leave', jsonParser, authGuard, createTeamLeaveRouter(new TeamLeave(deviceTeamJoin)));
 app.use('/api/replaced-mandates', jsonParser, authGuard, createReplacedMandatesRouter(listReplacedMandates));
 app.use('/api/gateway-settings', jsonParser, authGuard, createGatewaySettingsRouter(DATA_DIR));
+// The area catalog for the page: the Authority Server's list, split by what this gateway ships (lib/shipped-profiles.ts). The list is
+// public there, so it is read without the session: it stays readable while the gateway signs in again.
+app.get('/api/profiles', authGuard, async (_req, res) => {
+  try {
+    const r = await readShippedList({
+      as: async (path) => {
+        const { res: got } = await fetchAsForMandate(`${SP_URL}${path}`, { signal: AbortSignal.timeout(15_000) }, asPinning(SP_URL, DATA_DIR));
+        return { status: got.status, body: await got.json().catch(() => ({})) };
+      },
+      shipped: () => getShippedProfiles(),
+      updateBy: updateBy(),
+    });
+    res.status(r.status).json(r.body);
+  } catch (err) {
+    if (err instanceof MandateTlsMismatch) lockAsTlsMismatch();
+    console.error('[Control Plane] the area list could not be read from the Authority Server:', err instanceof Error ? err.message : err);
+    res.status(502).json({ error: 'as_unreachable', message: AS_SILENT });
+  }
+});
 // Live events (0.46.1): whether the live connection to the AS is up — the page polls slowly while it is.
 app.get('/api/live-status', authGuard, (_req, res) => { res.json({ up: liveEvents.isUp }); });
 
@@ -1494,6 +1517,8 @@ function detectInstallMethod(): InstallMethod {
   });
 }
 const INSTALL_METHOD = detectInstallMethod();
+/** Who updates this installation: the same signal as the update banner (`managed`: the person has no permission to). */
+function updateBy(): UpdateBy { return INSTALL_METHOD === 'managed' ? 'administrator' : 'person'; }
 
 /** Read the bundle's package.json#version when running under npm so
  *  the update-checker can semver-compare against registry.npmjs.org.

@@ -10,12 +10,14 @@ import { createMandate, renewMandate, renewOnPhone, prepareMandate, planMandateC
 import { approvalCapsOf, limitsOf, memberLabel, type TeamTerms } from '../lib/mandate-change-view';
 import { GrantRefusal, type GiveVia } from '../lib/mandate-grants';
 import { checkAuthFrom, type CheckAuth } from '../lib/platform-checks';
+import { GATEWAY_OUTDATED, gatewayOutdatedText, type UpdateBy } from '@hap/core/profile-choice';
+import { allowlisted, safeId } from '../lib/safe-text';
 import { eventBus } from '../lib/event-bus';
 import type { PersonsWord } from '../lib/mandate-grants';
 
 function answerRefusal(res: Response, err: unknown): void {
   if (err instanceof MandateRefused) {
-    res.status(422).json({ error: 'mandate_refused', message: err.message, ...(err.code ? { code: err.code } : {}), ...(err.detail ?? {}) });
+    res.status(422).json({ error: 'mandate_refused', message: err.person ?? err.message, ...(err.code ? { code: err.code } : {}), ...(err.detail ?? {}) });
     return;
   }
   if (err instanceof GrantRefusal) {
@@ -26,15 +28,34 @@ function answerRefusal(res: Response, err: unknown): void {
   res.status(500).json({ error: 'internal', message: err instanceof Error ? err.message : String(err) });
 }
 
+/** The MCP server's refusal to hand over a mandate: `refusal` is its sentence (also for the AI); `area`/`version` when the gateway is too old for it. */
+export interface MandateUnreadable { refusal: string; code: string; area?: string; version?: string }
+
 /** What the page's read-only routes ask of the MCP server (it owns the verdicts and the signed copies). */
 export interface MandateReads {
   heldBack(): Promise<Array<{ authorizationId: string; code: string; profileId?: string; ownerDid?: string; mandateId?: string; removable?: boolean; listedByServer?: boolean }>>;
-  signedMandate(id: string): Promise<{ old: SignedMandate; team: { approverDids: string[]; approvals: number | null; caps: Record<string, number> } } | { refusal: string; code: string }>;
+  signedMandate(id: string): Promise<{ old: SignedMandate; team: { approverDids: string[]; approvals: number | null; caps: Record<string, number> } } | MandateUnreadable>;
 }
 
 /** "Remove from this computer" (C4): the MCP server removes a mandate it keeps but does not use (mcp-bridge.ts removeKeptMandate). */
 export interface KeptMandates {
   remove(authorizationId: string): Promise<{ removed: true } | { refused: 'not_kept' | 'bad_request' }>;
+}
+
+/**
+ * The MCP server cannot hand over the mandate to change. Only "not active" means that it ended; any other answer (a copy that cannot be
+ * read here, a version this gateway does not know) keeps its own code, so the page never says "ended" about a live mandate. Its
+ * sentences are also the AI's: where they speak to the AI, the person's own stands here.
+ */
+function answerUnreadable(res: Response, r: MandateUnreadable, by: UpdateBy): void {
+  if (r.code === 'GATEWAY_OUTDATED') {
+    res.status(422).json({ error: 'mandate_refused', code: GATEWAY_OUTDATED, message: gatewayOutdatedText({ what: 'mandate', area: allowlisted(r.area) ?? 'an area', version: safeId(r.version) ?? '' }, by) });
+    return;
+  }
+  const message = r.code === 'MANDATE_COPY_MISMATCH'
+    ? `This gateway's copy of the mandate does not match what was signed, so it cannot be changed here. ${by === 'administrator' ? 'Ask your administrator to look at it.' : 'End it and give a new one.'}`
+    : r.refusal;
+  res.status(422).json({ error: 'mandate_refused', code: r.code === 'MANDATE_NOT_ACTIVE' ? 'mandate_not_active' : 'mandate_not_readable', message });
 }
 
 const NOT_SET_UP = { error: 'not_set_up', message: 'Device keys are not set up.', code: 'not_set_up' };
@@ -165,7 +186,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
   const readOld = async (id: unknown) => {
     if (typeof id !== 'string' || !/^authz_[0-9a-f-]{36}$/.test(id)) return { bad: true as const };
     const r = await reads!.signedMandate(id);
-    return 'refusal' in r ? { refusal: r as { refusal: string; code: string } } : { ok: r };
+    return 'refusal' in r ? { refusal: r as MandateUnreadable } : { ok: r };
   };
   router.get('/change-preview', async (req, res) => {
     try {
@@ -174,7 +195,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       const changes = parseChanges(req.query.changes ?? '{}');
       const got = await readOld(req.query.authorizationId);
       if (!changes || 'bad' in got) { res.status(400).json({ error: 'bad_request', code: 'bad_request', message: 'Bad request.' }); return; }
-      if ('refusal' in got) { res.status(422).json({ error: 'mandate_refused', code: 'mandate_not_active', message: got.refusal?.refusal }); return; }
+      if ('refusal' in got) { answerUnreadable(res, got.refusal!, d.updateBy ?? 'person'); return; }
       const full: CeremonyDeps = { ...d, newAuthorizationId: () => `authz_${randomUUID()}` };
       const { plan, diff } = await planMandateChange({ old: got.ok.old, changes: changes as never }, full);
       let before: TeamTerms | null = null;
@@ -209,7 +230,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       const changes = parseChanges(b.changes ?? {});
       const got = await readOld(b.authorizationId);
       if (!changes || 'bad' in got || !b.sealedDiff || typeof b.sealedDiff !== 'object') { res.status(400).json({ error: 'bad_request', code: 'bad_request', message: 'Bad request.' }); return; }
-      if ('refusal' in got) { res.status(422).json({ error: 'mandate_refused', code: 'mandate_not_active', message: got.refusal?.refusal }); return; }
+      if ('refusal' in got) { answerUnreadable(res, got.refusal!, d.updateBy ?? 'person'); return; }
       let via: GiveVia | undefined;
       const full: CeremonyDeps = { ...d, newAuthorizationId: () => `authz_${randomUUID()}`, onIssued: (i) => { via = i.via; }, ...authOf(res) };
       const r = await giveHereInstead(proposalId, 'change', full, () => changeMandate({ old: got.ok.old, changes: changes as never, sealedDiff: b.sealedDiff as never }, full), () => via);
@@ -229,7 +250,7 @@ export function createMandateRouter(deps: () => Omit<CeremonyDeps, 'newAuthoriza
       const changes = parseChanges(b.changes ?? {});
       const got = await readOld(b.authorizationId);
       if (!changes || 'bad' in got || !b.sealedDiff || typeof b.sealedDiff !== 'object') { res.status(400).json({ error: 'bad_request', code: 'bad_request', message: 'Bad request.' }); return; }
-      if ('refusal' in got) { res.status(422).json({ error: 'mandate_refused', code: 'mandate_not_active', message: got.refusal?.refusal }); return; }
+      if ('refusal' in got) { answerUnreadable(res, got.refusal!, d.updateBy ?? 'person'); return; }
       const full: CeremonyDeps = { ...d, newAuthorizationId: () => `authz_${randomUUID()}` };
       const sent = await changeOnPhone({ old: got.ok.old, changes: changes as never, sealedDiff: b.sealedDiff as never }, full, { proposalId });
       // This page waits for it from now on (its first poll comes 2 s later; the phone can be quicker).

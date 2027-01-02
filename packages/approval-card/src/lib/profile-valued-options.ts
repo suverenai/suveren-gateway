@@ -19,6 +19,7 @@
  */
 import { useEffect, useState } from 'react';
 import type { AgentProfile } from '@hap/core';
+import { newestPerArea } from '@hap/core/profile-choice';
 import { hostData } from '../host';
 import { loadAreaCatalog } from './area-catalog';
 import { loadProfile } from './profile-cache';
@@ -29,17 +30,10 @@ export function valuesFromProfiles(field: unknown): boolean {
 }
 
 const shortOf = (id: string): string => (id.replace(/@.*$/, '').split('/').pop() ?? id).toLowerCase();
-const versionOf = (id: string): string => id.split('@')[1] ?? '';
 
 /** The newest catalog id per short name. */
 export function newestPerShortName(catalog: Array<{ id: string }>): string[] {
-  const best = new Map<string, string>();
-  for (const { id } of catalog) {
-    const s = shortOf(id);
-    const cur = best.get(s);
-    if (!cur || versionOf(id).localeCompare(versionOf(cur), undefined, { numeric: true }) > 0) best.set(s, id);
-  }
-  return [...best.values()];
+  return [...newestPerArea(catalog).values()].map(p => p.id);
 }
 
 /**

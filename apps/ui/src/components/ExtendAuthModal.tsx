@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { spClient, type PendingItem, type GateContentEntry } from '../lib/sp-client';
 import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
-import { newestProfileOf } from '@suveren/approval-card/lib/profile-upgrade';
 import type { AgentProfile } from '@hap/core';
 
 function formatRemaining(seconds: number): string {
@@ -42,17 +41,24 @@ export function ExtendAuthModal({ item, onClose, onSuccess, onPickDuration }: Pr
   // offered. Loaded async; until known, all options show (the AS still fails
   // closed with a clear error if a stale selection slips through).
   const [profileTtlMax, setProfileTtlMax] = useState<number | null>(null);
-  // With a device chain the extension is a change, and a change always moves to the NEWEST version of the
-  // profile (mandate-ceremony planMandateChange): offer what that version allows, not the old one's maximum.
+  // With a device chain the extension is a change, and a change moves to the newest version of the profile this gateway ships
+  // (mandate-ceremony planMandateChange): offer what that version allows, not the old one's maximum. When there is none (the gateway
+  // must be updated first) the person reads that here, and nothing is offered.
+  const [cannot, setCannot] = useState('');
   useEffect(() => {
     let cancelled = false;
-    const target = onPickDuration
-      ? spClient.listProfiles().then(list => newestProfileOf(item.profile_id, list)?.id ?? item.profile_id)
-      : Promise.resolve(item.profile_id);
-    target
-      .then(id => spClient.getProfile(id))
-      .then((p: AgentProfile) => { if (!cancelled) setProfileTtlMax(p?.ttl?.max ?? null); })
-      .catch(() => { /* unknown max — leave options unfiltered */ });
+    setCannot('');
+    void (async () => {
+      let id = item.profile_id;
+      if (onPickDuration) {
+        try { id = (await spClient.profileToGive(item.profile_id)).id; } catch (e) {
+          if (!cancelled) setCannot(e instanceof Error ? e.message : String(e));
+          return;
+        }
+      }
+      const p = await spClient.getProfile(id).catch(() => null) as AgentProfile | null; // unknown max: the options stay unfiltered
+      if (!cancelled) setProfileTtlMax(p?.ttl?.max ?? null);
+    })();
     return () => { cancelled = true; };
   }, [item.profile_id, onPickDuration ? 1 : 0]);
 
@@ -178,12 +184,12 @@ export function ExtendAuthModal({ item, onClose, onSuccess, onPickDuration }: Pr
             Same bounds, scope, and gate content will be re-signed with a new TTL (measured from now).
           </div>
 
-          {error && <div className="error-message">{error}</div>}
+          {(cannot || error) && <div className="error-message" role="alert">{cannot || error}</div>}
         </div>
 
         <div className="modal-footer">
           <button className="btn btn-secondary" onClick={onClose} disabled={submitting}>Cancel</button>
-          <button className="btn btn-primary" onClick={handleExtend} disabled={submitting}>
+          <button className="btn btn-primary" onClick={handleExtend} disabled={submitting || !!cannot}>
             {submitting ? 'Extending...' : 'Extend'}
           </button>
         </div>

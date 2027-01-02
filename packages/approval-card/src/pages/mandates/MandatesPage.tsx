@@ -1,9 +1,11 @@
+import { compareProfileVersions, newestPerArea, profileShortName as shortName, profileVersion } from '@hap/core/profile-choice';
 import type { ReactNode } from 'react';
 import { Fragment, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { LoadGate, Gated, SkelLine, SkelBlock, SkelArea } from '../../components/LoadGate';
 import { replacedLine } from '../../lib/replaced-mandate';
 import type { GateContentEntry, ProfileConfig, ProfileSummary, IntegrationManifest } from '../../types';
 import { profileIdentity, shortProfileId } from '../../lib/profile-identity';
+import { readUntilOk } from '../../lib/area-catalog';
 import { resolveAreaName, areaIcon, type AreaIconName } from '../../lib/area';
 import { AreaIcon } from '../../components/AreaIcon';
 import { AreaFilterPills, type AreaFilterOption } from '../../components/AreaFilterPills';
@@ -797,26 +799,11 @@ export function MandatesPage() {
 
   // Which profile version is newest, per short name. Numeric-aware compare so
   // 0.10 beats 0.9; mirrors AuthorizePicker, which offers the newest for NEW
-  // grants — this tells owners of OLD grants that the offer moved on.
+  // grants — this tells owners of OLD grants that the offer moved on. The list
+  // holds only versions this gateway ships, so the hint never names one it could not give.
   useEffect(() => {
-    let cancelled = false;
-    hostData().listProfiles().then(profiles => {
-      if (cancelled) return;
-      const shortOf = (id: string) => id.replace(/@.*$/, '').split('/').pop() ?? id;
-      const versionOf = (id: string) => id.split('@')[1] ?? '';
-      const latest = new Map<string, ProfileSummary>();
-      for (const p of profiles) {
-        const key = shortOf(p.id);
-        const held = latest.get(key);
-        if (!held || versionOf(p.id).localeCompare(versionOf(held.id), undefined, { numeric: true }) > 0) {
-          latest.set(key, p);
-        }
-      }
-      setLatestProfiles(latest);
-    }).catch(() => {
-      // Non-critical: without this the cards simply show no upgrade hint.
-    });
-    return () => { cancelled = true; };
+    // Asked again until it works: without the list the cards show no upgrade hint and only the areas' short names.
+    return readUntilOk(() => hostData().listProfiles(), profiles => setLatestProfiles(newestPerArea(profiles)));
   }, []);
 
   /**
@@ -826,14 +813,8 @@ export function MandatesPage() {
    * there is something to say.
    */
   const newerProfileFor = useCallback((profileId: string): ProfileSummary | undefined => {
-    const shortOf = (id: string) => id.replace(/@.*$/, '').split('/').pop() ?? id;
-    const versionOf = (id: string) => id.split('@')[1] ?? '';
-    const latest = latestProfiles.get(shortOf(profileId));
-    if (!latest) return undefined;
-    const held = versionOf(profileId);
-    const newest = versionOf(latest.id);
-    if (!held || !newest) return undefined;
-    return newest.localeCompare(held, undefined, { numeric: true }) > 0 ? latest : undefined;
+    const latest = latestProfiles.get(shortName(profileId));
+    return latest && profileVersion(profileId) && compareProfileVersions(latest.id, profileId) > 0 ? latest : undefined;
   }, [latestProfiles]);
 
   // The area's name (UI spec §13.1) — reuses `latestProfiles` above (already

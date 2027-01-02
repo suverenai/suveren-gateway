@@ -10,6 +10,7 @@
  */
 
 import { isGatewayOwnCredential } from './gateway-own-credentials';
+import { ShippedUnreadable, type ShippedProfile } from './shipped-profiles';
 import { internalFetch, provePeer, type InternalInit } from './internal-auth';
 import type { McpSessionReason } from './session-reasons';
 import type { InternalPreviewResult } from './preview-types';
@@ -31,8 +32,11 @@ export function getInternalSecret(): string {
 
 /** `fetch` to the MCP server: signed, body sealed, answer checked (lib/internal-auth.ts). Headers given are ignored. */
 function mcpFetch(url: string, init: InternalInit & { headers?: unknown } = {}): Promise<globalThis.Response> {
-  return internalFetch(url, 'mcp', internalSecret, { method: init.method, body: init.body, signal: init.signal ?? undefined });
+  return internalFetch(url, 'mcp', internalSecret, { method: init.method, body: init.body, signal: init.signal ?? undefined })
+    .then(res => { mcpAnswered = true; return res; });
 }
+/** Has the MCP server answered since this process started? After that, a silent one is not "still starting". */
+let mcpAnswered = false;
 
 /** Before the session or a vault key leaves: the program on the MCP port must answer a fresh challenge. */
 function proveMcp(): Promise<void> {
@@ -272,6 +276,31 @@ export async function getProposalFacts(p: { proposalId: string; authorizationId:
   return { mandateId: body.mandateId, actionType: body.actionType };
 }
 
+/** How long after this process started a silent MCP server is most likely still starting (both are started together). */
+const STARTING_MS = 90_000;
+const refusedConnection = (err: unknown): boolean => {
+  const cause = (err as { cause?: { code?: unknown; errors?: Array<{ code?: unknown }> } } | null)?.cause;
+  return cause?.code === 'ECONNREFUSED' || (cause?.errors ?? []).some(e => e.code === 'ECONNREFUSED');
+};
+
+/**
+ * The profile versions this gateway ships: what the MCP server loaded and checks mandates against, with the hash of each copy. Throws
+ * {@link ShippedUnreadable} when it cannot say, and also when it loaded none (a broken install): "none" must never read as "every
+ * version is too new".
+ */
+export async function getShippedProfiles(uptimeMs: number = process.uptime() * 1000): Promise<ShippedProfile[]> {
+  let res: globalThis.Response;
+  try { res = await mcpFetch(`${MCP_BASE}/internal/profiles`, { signal: AbortSignal.timeout(10_000) }); } catch (err) {
+    throw new ShippedUnreadable(`MCP profiles: ${err instanceof Error ? err.message : String(err)}`, !mcpAnswered && refusedConnection(err) && uptimeMs < STARTING_MS);
+  }
+  if (!res.ok) throw new ShippedUnreadable(`MCP profiles failed: ${res.status}`, false);
+  const list = (await res.json().catch(() => null) as { profiles?: unknown } | null)?.profiles;
+  const ok = Array.isArray(list) && list.length > 0
+    && list.every(p => typeof p?.id === 'string' && p.id !== '' && typeof p.hash === 'string' && /^sha256:[0-9a-f]{64}$/.test(p.hash));
+  if (!ok) throw new ShippedUnreadable('MCP profiles: no readable list', false);
+  return list as ShippedProfile[];
+}
+
 /** The mandates this gateway holds back, with its own verdict code (read-only; the MCP server owns the verdicts). */
 export async function getHeldBack(): Promise<Array<{ authorizationId: string; code: string; profileId?: string; ownerDid?: string; mandateId?: string; removable?: boolean }>> {
   const res = await mcpFetch(`${MCP_BASE}/internal/held-back`, { signal: AbortSignal.timeout(10_000) });
@@ -294,10 +323,10 @@ export async function removeKeptMandate(authorizationId: string): Promise<{ remo
 }
 
 /** The signed mandate as the MCP server read it, plus the team terms the owner signed. A refusal comes back as `{ refusal, code }`. */
-export async function getSignedMandate(authorizationId: string): Promise<{ old: import('./mandate-ceremony').SignedMandate; team: { approverDids: string[]; approvals: number | null; caps: Record<string, number> } } | { refusal: string; code: string }> {
+export async function getSignedMandate(authorizationId: string): Promise<{ old: import('./mandate-ceremony').SignedMandate; team: { approverDids: string[]; approvals: number | null; caps: Record<string, number> } } | { refusal: string; code: string; area?: string; version?: string }> {
   const res = await mcpFetch(`${MCP_BASE}/internal/signed-mandate`, { method: 'POST', body: JSON.stringify({ authorizationId }), signal: AbortSignal.timeout(10_000) });
   const body = await res.json().catch(() => ({})) as Record<string, unknown>;
-  if (res.status === 409) return { refusal: String(body.error ?? 'not readable'), code: String(body.code ?? 'MANDATE_NOT_READABLE') };
+  if (res.status === 409) return { refusal: String(body.error ?? 'not readable'), code: String(body.code ?? 'MANDATE_NOT_READABLE'), ...(typeof body.area === 'string' ? { area: body.area } : {}), ...(typeof body.version === 'string' ? { version: body.version } : {}) };
   if (!res.ok) throw new Error(`MCP signed-mandate failed: ${res.status}`);
   return body as never;
 }

@@ -34,6 +34,8 @@ import {
 import { readRefusal } from '@hap/core/refusal';
 import { carryValues, computeMandateDiff, diffIsEmpty, type MandateDiff } from '@hap/core/mandate-change';
 import { atLeastOneBuildRefusal, unmetForMandate } from '@hap/core/scope-rules';
+import { chooseVersion, compareProfileVersions, gatewayOutdatedForAi, gatewayOutdatedText, profileShortName as shortOf, profileVersion as versionOf, splitByShipped, GATEWAY_OUTDATED, type Outdated, type UpdateBy } from '@hap/core/profile-choice';
+import { AS_SILENT, shippedUnreadableText, type ShippedProfile } from './shipped-profiles';
 import type { MandateGrants, GiveVia, Issued, IssueInput, PreparedGrant, PhoneGive, PhonePrevious } from './mandate-grants';
 import { createHash } from 'node:crypto';
 import { canonicalize } from '@hap/core';
@@ -62,7 +64,7 @@ export interface MandateRequest {
    * personal workspace. Never a profile name written here.
    */
   workspaceOf?: string;
-  /** Full profile id, or the short name ("sales") for its newest version. */
+  /** Full profile id, or the short name ("sales") for its newest version that this gateway ships. */
   profile: string;
   /** Limits (bounds), without `profile` — added here. */
   limits: Record<string, unknown>;
@@ -100,6 +102,14 @@ export interface EncryptedIntent {
 
 export interface CeremonyDeps {
   as: AsCall;
+  /**
+   * The profile versions this gateway ships with the hash of each copy, as the MCP server loaded them (mcp-bridge.ts
+   * `getShippedProfiles`). A mandate is given only under one of them, and only when the Authority Server holds the same copy: the MCP
+   * server checks against its own. Throws when it cannot say; then nothing is given.
+   */
+  shippedProfiles: () => Promise<ShippedProfile[]>;
+  /** Who updates this installation (IT manages it: the administrator). Words only. Default: the person. */
+  updateBy?: UpdateBy;
   /** The signed-in person (from the login response); null when locked. */
   user: { id: string; did: string } | null;
   encrypt: (intent: string, recipients: Array<{ userId: string; publicKey: string }>) => Promise<EncryptedIntent>;
@@ -177,9 +187,13 @@ export interface MandatePlan {
   team: { approvers: string[]; approvals?: number; caps: Record<string, unknown>; eligible?: Array<{ user_id: string; did: string | null }> } | null;
 }
 
+/**
+ * A refusal has two readers. `message` is for the AI (the fact and the one next step); `person` is the sentence for the person, set
+ * wherever `message` speaks to the AI or about the person. The page's routes show `person ?? message` (routes/mandate.ts).
+ */
 export class MandateRefused extends Error {
-  /** Why, in a form a caller can act on without reading the sentence. */
-  constructor(message: string, readonly code?: 'profile_not_enabled' | 'not_a_grantor' | 'not_your_mandate' | 'mandate_not_active' | 'no_change' | 'changed_since_proposal' | 'scope_at_least_one' | 'grant_refused' | 'delivery_failed' | 'approval_not_ready' | 'team_limit_exceeded' | 'duration_too_long' | 'phone_holds_other' | 'phone_keeps_change' | 'phone_unchecked' | 'given_already', readonly detail?: Record<string, unknown>) { super(message); }
+  /** `code`: why, in a form a caller can act on without reading the sentence. */
+  constructor(message: string, readonly code?: 'profile_not_enabled' | 'not_a_grantor' | 'not_your_mandate' | 'mandate_not_active' | 'no_change' | 'changed_since_proposal' | 'scope_at_least_one' | 'grant_refused' | 'delivery_failed' | 'approval_not_ready' | 'team_limit_exceeded' | 'duration_too_long' | 'phone_holds_other' | 'phone_keeps_change' | 'phone_unchecked' | 'given_already' | typeof GATEWAY_OUTDATED | 'value_needed' | 'profile_differs' | 'does_not_fit', readonly detail?: Record<string, unknown>, readonly person?: string) { super(message); }
 }
 
 /**
@@ -192,8 +206,6 @@ const INTENT_MAX = 2000; // the mandate screen's limit
 
 /** AI-bound text from outside (a team's or profile's name): the allowlist of lib/safe-text.ts. */
 const T = (v: unknown): string => allowlisted(v) ?? 'the team';
-const shortOf = (id: string): string => id.replace(/@.*$/, '').split('/').pop() ?? id;
-const versionOf = (id: string): string => id.split('@')[1] ?? '';
 
 /** "30 days" / "12 hours" / "90 minutes" — whole days when it is whole days. */
 function durationWords(seconds: number): string {
@@ -214,22 +226,74 @@ export function durationTooLongText(askedSeconds: number, maxSeconds: number, pr
     `(duration_hours ${hours}). Nothing was created. Ask the person for ${durationWords(maxSeconds)} or less.`;
 }
 
-function refuse(msg: string, code?: MandateRefused['code']): never {
-  throw new MandateRefused(msg, code);
+/** A refusal, in the AI's words or in both readers' (`{ ai, person }`). */
+function refuse(said: string | { ai: string; person: string }, code?: MandateRefused['code']): never {
+  if (typeof said === 'string') throw new MandateRefused(said, code);
+  throw new MandateRefused(said.ai, code, undefined, said.person);
 }
 
-async function resolveProfile(as: AsCall, requested: string): Promise<AgentProfile> {
+function refuseOutdated(why: Outdated, deps: Pick<CeremonyDeps, 'updateBy'>): never {
+  return refuse({ ai: gatewayOutdatedForAi(why), person: gatewayOutdatedText(why, deps.updateBy ?? 'person') }, GATEWAY_OUTDATED);
+}
+
+/** The person's words of a change that no longer fits what it was made for. Approved with the Change screen (304). */
+const ASK_AGAIN = 'The mandate or its area changed after this was proposed. Nothing was signed. Ask for the change again.';
+/** A field name that came from outside: letters, digits and `_` only. */
+const fieldName = (k: string): string => k.replace(/[^A-Za-z0-9_]/g, '').slice(0, 60) || 'unknown';
+
+type VersionDeps = Pick<CeremonyDeps, 'as' | 'shippedProfiles' | 'updateBy'>;
+
+/** What the Authority Server lists of one area, split by what this gateway ships. Names and ids pass the allowlist (they reach the AI). */
+async function versionsOf(deps: VersionDeps, area: string) {
+  let shipped: ShippedProfile[];
+  try { shipped = await deps.shippedProfiles(); } catch (err) { return refuse(shippedUnreadableText(err, true)); }
+  const list = await deps.as('GET', '/api/profiles').catch(() => null);
+  if (list?.status !== 200 || !Array.isArray(list.body?.profiles)) return refuse(AS_SILENT);
+  const listed = (list.body.profiles as Array<{ id?: unknown; name?: unknown }>).flatMap(p => {
+    const id = safeId(p.id);
+    if (!id || id !== p.id || shortOf(id) !== shortOf(area)) return [];
+    const name = allowlisted(p.name);
+    return [{ id, ...(name ? { name } : {}) }];
+  });
+  return { ...splitByShipped(listed, shipped.map(p => p.id)), shipped };
+}
+
+/**
+ * The profile a mandate is given under: a short name means the newest version that the Authority Server lists and this gateway ships; a
+ * full id is taken as it is, but only when this gateway ships it. Refused here, before anything is signed: the MCP server does not
+ * honour a mandate under a version it does not know, nor under another copy of one. `of`: whose version a full id is, for the words.
+ */
+async function resolveProfile(deps: VersionDeps, requested: string, of: 'version' | 'mandate' = 'version'): Promise<AgentProfile> {
   let id = requested.trim();
+  const lists = await versionsOf(deps, id);
+  const unknown = `Unknown profile "${requested}".`;
   if (!id.includes('@')) {
-    const list = await as('GET', '/api/profiles');
-    const matches = ((list.body?.profiles ?? []) as Array<{ id: string }>).filter(p => shortOf(p.id) === id);
-    if (matches.length === 0) refuse(`Unknown profile "${requested}".`);
-    matches.sort((a, b) => versionOf(b.id).localeCompare(versionOf(a.id), undefined, { numeric: true }));
-    id = matches[0].id;
+    const choice = chooseVersion(id, lists);
+    if ('refused' in choice) return choice.refused === GATEWAY_OUTDATED ? refuseOutdated(choice.why, deps) : refuse(unknown);
+    id = choice.profile.id;
+  } else if (!lists.shipped.some(p => p.id === id)) {
+    const listed = lists.notShipped.find(p => p.id === id);
+    return listed ? refuseOutdated({ what: of, area: listed.name ?? shortOf(id), version: versionOf(id) }, deps) : refuse(unknown);
   }
-  const res = await as('GET', `/api/profiles/${encodeURIComponent(id)}`);
-  if (res.status !== 200 || !res.body?.id) refuse(`Unknown profile "${requested}".`);
+  const res = await deps.as('GET', `/api/profiles/${encodeURIComponent(id)}`);
+  if (res.status !== 200 || !res.body?.id) refuse(unknown);
+  // The gateway's own copy is what the MCP server checks the mandate against, so the profile_hash sent with the request must be ITS hash
+  // (protocol.md, Profile hash). Another body under this id (another id in it, or other content) is refused here, before the touch.
+  let same = false;
+  try { same = res.body.id === id && computeProfileHash(res.body) === lists.shipped.find(p => p.id === id)?.hash; } catch { /* not a profile */ }
+  if (!same) {
+    const area = `${[...lists.profiles, ...lists.notShipped].find(p => p.id === id)?.name ?? shortOf(id)} ${versionOf(id)}`;
+    refuse({
+      ai: `Blocked: ${area} on the Authority Server and on this gateway are not the same. Tell the person their administrator has to look at it. Nothing else helps until then.`,
+      person: `${area} on your Authority Server and on this gateway are not the same. Nothing was given. Ask your administrator to look at it.`,
+    }, 'profile_differs');
+  }
   return res.body as AgentProfile;
+}
+
+/** The team's settings of one profile version: who may give a mandate, or an empty list when it is not enabled. */
+function grantorsOf(cfg: AsResponse): string[] | 'all' {
+  return (cfg.status === 200 ? cfg.body?.config?.grantors ?? cfg.body?.config?.approvers : undefined) ?? [];
 }
 
 function scalarRecord(label: string, value: unknown): Record<string, string | number> {
@@ -237,7 +301,7 @@ function scalarRecord(label: string, value: unknown): Record<string, string | nu
   if (typeof value !== 'object' || Array.isArray(value)) refuse(`\`${label}\` must be an object.`);
   const out: Record<string, string | number> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (typeof v !== 'string' && typeof v !== 'number') refuse(`\`${label}.${k}\` must be a string or a number.`);
+    if (typeof v !== 'string' && typeof v !== 'number') refuse(`\`${label}.${fieldName(k)}\` must be a string or a number.`);
     out[k] = v as string | number;
   }
   return out;
@@ -320,7 +384,7 @@ export async function resolveWorkspaceAndRight(req: Pick<MandateRequest, 'team' 
   if (!group) refuse(req.team && req.team !== 'personal' ? `You are not a member of a team "${req.team}".` : teamOnly ? NO_TEAM_YET : 'No personal workspace found.');
   const isPersonal = !!group.isPersonal;
 
-  const profile = await resolveProfile(deps.as, req.profile);
+  const profile = await resolveProfile(deps, req.profile);
   const name = allowlisted(profile.name) ?? safeId(shortOf(profile.id)) ?? 'this area';
 
   // Rights — the Authority Server's team authority gate, up front.
@@ -335,12 +399,23 @@ export async function resolveWorkspaceAndRight(req: Pick<MandateRequest, 'team' 
     teamApprovals = typeof cfg.body?.config?.approvals === 'number' ? cfg.body.config.approvals : undefined;
     teamEligible = Array.isArray(cfg.body?.eligible_approvers) ? cfg.body.eligible_approvers : undefined;
     // Who may give this mandate is `grantors`; `approvers` only decide above-cap actions, and a team may have none.
-    const grantors: string[] | 'all' = (cfg.status === 200 ? cfg.body?.config?.grantors : undefined) ?? approvers;
+    const grantors = grantorsOf(cfg);
     // The AS carries a team's settings over from an older version of the same
     // profile; an empty answer here means nothing could be carried (none
     // configured, or the new version adds a limit that needs a value).
+    // Enabled, but only in a newer version this gateway does not ship: the admin has nothing to do, the gateway must be updated.
+    if (grantors.length === 0) {
+      const newer = (await versionsOf(deps, profile.id)).notShipped.filter(p => compareProfileVersions(p.id, profile.id) > 0).sort((a, b) => compareProfileVersions(b.id, a.id));
+      for (const p of newer) {
+        const g = grantorsOf(await deps.as('GET', `/api/groups/${encodeURIComponent(group.id)}/profile-config/${encodeURIComponent(p.id)}`));
+        if (g.length > 0) refuseOutdated({ what: 'team', area: name, version: versionOf(p.id) }, deps);
+      }
+    }
     if (grantors !== 'all' && grantors.length === 0) refuse(`${name} ${safeId(versionOf(profile.id))} is not enabled in "${T(group.name)}". Ask an admin of "${T(group.name)}" to enable ${name} ${safeId(versionOf(profile.id))} and name who may give its mandates.`, 'profile_not_enabled');
-    if (grantors !== 'all' && !grantors.includes(user.id)) refuse(`Only ${name}'s approvers in "${T(group.name)}" can give this mandate, and the signed-in person is not one of them.`, 'not_a_grantor');
+    if (grantors !== 'all' && !grantors.includes(user.id)) refuse({
+      ai: `Only ${name}'s approvers in "${T(group.name)}" can give this mandate, and the signed-in person is not one of them.`,
+      person: `Only the people your team named for ${name} can give this mandate. Ask a team admin to add you.`,
+    }, 'not_a_grantor');
   }
   return { user, group, isPersonal, profile, name, approvers, teamCaps, teamApprovals, teamEligible };
 }
@@ -378,7 +453,7 @@ export function fillRequiredDefaults<T extends Record<string, unknown>>(limits: 
  * give offered to the phone is then the very one the card would give, and the card can wait for it.
  */
 export async function asCardSends(req: MandateRequest, deps: CeremonyDeps): Promise<MandateRequest> {
-  const profile = await resolveProfile(deps.as, String(req.profile));
+  const profile = await resolveProfile(deps, String(req.profile));
   const fill = (values: unknown, schema: unknown): Record<string, unknown> => {
     const out: Record<string, unknown> = { ...(values && typeof values === 'object' && !Array.isArray(values) ? values : {}) };
     for (const [k, def] of Object.entries((schema as { fields?: Record<string, { default?: unknown }> } | undefined)?.fields ?? {})) {
@@ -420,7 +495,7 @@ export async function planMandate(req: MandateRequest, deps: CeremonyDeps): Prom
   }
   const context = scalarRecord('scope', req.scope);
   errors.push(...validateScopeParams(context as never, profile).errors);
-  if (errors.length) refuse(`The mandate does not fit profile ${safeId(profile.id)}: ${errors.join(' ')}`);
+  if (errors.length) refuse(`The mandate does not fit profile ${safeId(profile.id)}: ${errors.join(' ')}`, 'does_not_fit');
   // The profile's `scopeSchema.atLeastOne`: while the limits allow a listed action,
   // an empty group would mean "no limit" (scope-rules.ts). Never reaches the AS.
   const unmet = unmetForMandate(profile, context, bounds);
@@ -435,7 +510,10 @@ export async function planMandate(req: MandateRequest, deps: CeremonyDeps): Prom
     : req.durationHours === undefined ? profile.ttl.default : Math.round(req.durationHours * 3600);
   if (!(ttlSeconds > 0)) refuse('`duration_hours` must be positive.');
   // Never cut: a duration above the profile's maximum is refused with the longest possible (owner decision 2026-12-29).
-  if (ttlSeconds > profile.ttl.max) refuse(durationTooLongText(ttlSeconds, profile.ttl.max, safeId(profile.id) ?? 'this profile'), 'duration_too_long');
+  if (ttlSeconds > profile.ttl.max) refuse({
+    ai: durationTooLongText(ttlSeconds, profile.ttl.max, safeId(profile.id) ?? 'this profile'),
+    person: `This mandate can last at most ${durationWords(profile.ttl.max)}. Choose ${durationWords(profile.ttl.max)} or less.`,
+  }, 'duration_too_long');
 
   const intent = typeof req.intent === 'string' ? req.intent.trim() : '';
   if (!intent) refuse('`intent` is required — the why, goal and watch-outs, in the person\'s words.');
@@ -822,7 +900,7 @@ function dropProposalGive(proposalId: string, deps: CeremonyDeps): boolean {
 async function previousOf(authorizationId: string, deps: CeremonyDeps): Promise<PhonePrevious | undefined> {
   const old = await deps.signedMandate?.(authorizationId).catch(() => null);
   if (!old) return undefined;
-  const profile = await resolveProfile(deps.as, old.profileId).catch(() => null);
+  const profile = await resolveProfile(deps, old.profileId, 'mandate').catch(() => null);
   if (!profile) return undefined;
   return { profile, bounds: old.bounds, scope: old.context, intent: old.intent, expires_at: old.expiresAt };
 }
@@ -1235,7 +1313,7 @@ export interface RenewRequest {
 export async function renewMandate(req: RenewRequest, deps: CeremonyDeps): Promise<{ authorizationId: string }> {
   const user = deps.user;
   if (!user) refuse('The gateway is not signed in.');
-  const profile = await resolveProfile(deps.as, req.profileId);
+  const profile = await resolveProfile(deps, req.profileId, 'mandate');
   const boundsHash = computeBoundsHash(req.bounds as never, profile);
   const scopeHash = computeScopeHash(req.context as never, profile);
   if (deps.grants?.active()) return renewGranted(req, profile, boundsHash, scopeHash, deps);
@@ -1354,7 +1432,7 @@ async function renewGranted(req: RenewRequest, profile: AgentProfile, boundsHash
 export async function renewOnPhone(req: RenewRequest, deps: CeremonyDeps): Promise<{ mandateId: string; mandateVersion: number; expiresAt: number }> {
   if (!deps.grants?.active()) refuse('This gateway has no device chain, so there is no phone to extend the mandate on.');
   if (!deps.user) refuse('The gateway is not signed in.');
-  const profile = await resolveProfile(deps.as, req.profileId);
+  const profile = await resolveProfile(deps, req.profileId, 'mandate');
   const boundsHash = computeBoundsHash(req.bounds as never, profile);
   const scopeHash = computeScopeHash(req.context as never, profile);
   const plan = await planRenewal(req, profile, boundsHash, scopeHash, deps);
@@ -1411,7 +1489,7 @@ export interface MandateChangePlan {
 
 function unknownFields(label: string, values: Record<string, unknown> | undefined, schema: AgentProfile['boundsSchema'] | AgentProfile['scopeSchema'] | undefined): string[] {
   const declared = schema?.fields ?? {};
-  return Object.keys(values ?? {}).filter(k => !(k in declared) || k === 'profile' || k === 'path').map(k => `\`${label}.${k}\``);
+  return Object.keys(values ?? {}).filter(k => !(k in declared) || k === 'profile' || k === 'path').map(k => `\`${label}.${fieldName(k)}\``);
 }
 
 /** The values a newer profile version needs that the old mandate does not have. */
@@ -1438,12 +1516,14 @@ export async function planMandateChange(req: MandateChangeRequest, deps: Ceremon
     refuse('This mandate is no longer active, so there is nothing to change.', 'mandate_not_active');
   }
 
-  // A change always moves to the newest version of the area's profile: the AS issues no other.
-  const newest = await resolveProfile(deps.as, shortOf(old.profileId));
-  const oldProfile = old.profileId === newest.id ? newest : await resolveProfile(deps.as, old.profileId);
+  // A change moves to the newest version of the area's profile that this gateway ships: a version from before today's profile rules is
+  // no longer signed by the Authority Server, and the card names the move. A mandate on a version this gateway does not ship (a newer
+  // gateway gave it) is refused, never moved back.
+  const newest = await resolveProfile(deps, shortOf(old.profileId));
+  const oldProfile = old.profileId === newest.id ? newest : await resolveProfile(deps, old.profileId, 'mandate');
 
   const bad = [...unknownFields('limits', changes.limits, newest.boundsSchema), ...unknownFields('scope', changes.scope, newest.scopeSchema)];
-  if (bad.length) refuse(`${bad.join(', ')} ${bad.length === 1 ? 'is' : 'are'} not part of ${safeId(shortOf(newest.id))} ${safeId(versionOf(newest.id))}.`);
+  if (bad.length) refuse({ ai: `${bad.join(', ')} ${bad.length === 1 ? 'is' : 'are'} not part of ${safeId(shortOf(newest.id))} ${safeId(versionOf(newest.id))}.`, person: ASK_AGAIN });
 
   const limits = { ...carryValues(old.bounds, newest.boundsSchema), ...scalarRecord('limits', changes.limits) } as Record<string, string | number>;
   const scope = { ...carryValues(old.context, newest.scopeSchema), ...scalarRecord('scope', changes.scope) } as Record<string, string | number>;
@@ -1452,7 +1532,10 @@ export async function planMandateChange(req: MandateChangeRequest, deps: Ceremon
   // the person must say what it should be, so it reaches the card as a value they gave.
   const missing = [...newRequiredFields(limits, newest.boundsSchema), ...newRequiredFields(scope, newest.scopeSchema)];
   if (missing.length) {
-    refuse(`${safeId(shortOf(newest.id))} ${safeId(versionOf(newest.id))} needs a value this mandate does not have yet: ${missing.join(', ')}. Ask the person, and include it in the change.`);
+    refuse({
+      ai: `${safeId(shortOf(newest.id))} ${safeId(versionOf(newest.id))} needs a value this mandate does not have yet: ${missing.join(', ')}. Ask the person, and include it in the change.`,
+      person: `The new version of this area needs a value for ${missing.join(', ')}. Close this, choose Edit on the mandate and set it.`,
+    }, 'value_needed');
   }
 
   // The end date stays unless a new one is proposed.
@@ -1480,7 +1563,12 @@ export async function planMandateChange(req: MandateChangeRequest, deps: Ceremon
     ...(old.disclosesIdentity ? { discloseIdentity: true } : {}),
   };
   // The same validation as a new mandate: rights, limits, scope, mode, duration, intent.
-  const plan = await planMandate(request, deps);
+  const plan = await planMandate(request, deps).catch((err: unknown) => {
+    // Worded for the AI, field by field. On the Change screen the person can only go back and edit.
+    if (!(err instanceof MandateRefused) || err.person || (err.code !== 'does_not_fit' && err.code !== 'scope_at_least_one')) throw err;
+    const area = allowlisted(newest.name) ?? safeId(shortOf(newest.id)) ?? 'this area';
+    throw new MandateRefused(err.message, err.code, err.detail, `The limits of this mandate do not fit the newest version of ${area}. Close this, choose Edit on the mandate and check them.`);
+  });
 
   const diff = computeMandateDiff({
     before: { profile: oldProfile, bounds: old.bounds, scope: old.context, intent: old.intent, mode: old.mode, expiresAt: old.expiresAt },

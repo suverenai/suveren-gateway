@@ -1,50 +1,28 @@
 import type { AgentProfile } from '@hap/core';
+import { compareProfileVersions, newestOfArea, profileShortName, profileVersion } from '@hap/core/profile-choice';
 import type { ProfileSummary } from '../types';
 
 /**
- * Re-approve/edit must move a mandate to the newest version of its profile —
- * the v0.7 Authority Server refuses to sign a NEW mandate under an old
- * profile version (`PROFILE_INVALID`; old versions stay listable for
- * history, never issuable again). Before this module, Copy/Edit carried the
- * grant's ORIGINAL `profile_id` forward unchanged, so re-approving a mandate
- * on an old version could never succeed (suveren-gateway v0.20.0 bug).
+ * Give, give again, edit and extend move a mandate to the newest version of its profile that this gateway ships. `catalog` is the
+ * host's `listProfiles()`, and on the gateway page that list holds only versions this gateway ships (control-plane
+ * lib/shipped-profiles.ts), so "the newest in the catalog" is one the MCP server can check.
  *
- * There is no "still conformant, stay put" case distinct from "upgrade": a
- * version the AS still accepts is also the one Copy/Edit would resolve to
- * when it is the newest, so always resolving to the newest version is the
- * simplest rule that is also correct for every case the AS allows.
+ * Not because the Authority Server asks for the newest: it signs any version that passes today's profile rules. Those rules refuse
+ * the old ones from before v0.7 (`PROFILE_INVALID`), so a mandate on such a version can only go on under a newer one.
  */
-
-/** `.../delegation@0.3` -> `delegation` — the short name before `@version`. */
-export function profileShortName(id: string): string {
-  return id.replace(/@.*$/, '').split('/').pop() ?? id;
-}
-
-/** `.../delegation@0.3` -> `0.3`; `''` when `id` carries no version. */
-export function profileVersion(id: string): string {
-  return id.split('@')[1] ?? '';
-}
+export { profileShortName, profileVersion };
 
 /** True when `a`'s version sorts newer than `b`'s (numeric: "0.10" > "0.9"). */
 export function isNewerVersion(a: string, b: string): boolean {
-  return profileVersion(a).localeCompare(profileVersion(b), undefined, { numeric: true }) > 0;
+  return compareProfileVersions(a, b) > 0;
 }
 
 /**
- * The newest profile in `catalog` sharing `profileId`'s short name —
- * regardless of whether it is newer than, equal to, or (should not happen)
- * older than `profileId` itself. `undefined` only when the catalog has no
- * entry with that short name at all (e.g. the catalog fetch failed/is
- * empty) — callers fall back to `profileId` unchanged in that case.
+ * The newest profile in `catalog` sharing `profileId`'s short name. `undefined` when the catalog has none: callers say why
+ * (lib/profile-refusal.ts) and give nothing; they never go on with `profileId` itself.
  */
 export function newestProfileOf(profileId: string, catalog: ProfileSummary[]): ProfileSummary | undefined {
-  const short = profileShortName(profileId);
-  let best: ProfileSummary | undefined;
-  for (const p of catalog) {
-    if (profileShortName(p.id) !== short) continue;
-    if (!best || isNewerVersion(p.id, best.id)) best = p;
-  }
-  return best;
+  return newestOfArea(profileId, catalog);
 }
 
 /**

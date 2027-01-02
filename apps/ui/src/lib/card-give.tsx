@@ -10,7 +10,7 @@ import { createElement, useEffect, useRef, useState } from 'react';
 import type { MandateGive } from '@suveren/approval-card/host';
 import { GivePhoneFooter, GiveTouchFooter, S13 } from '@suveren/approval-card/mandate-screens';
 import { ResultFoot } from '@suveren/approval-card/components/ApprovalResult';
-import { newestProfileOf, carryBoundsForward, carryContextForward } from '@suveren/approval-card/lib/profile-upgrade';
+import { carryBoundsForward, carryContextForward } from '@suveren/approval-card/lib/profile-upgrade';
 import { mandatePrefillGate, type CreateMandateProposalArgs } from '@suveren/approval-card/lib/create-mandate-prefill';
 import { spClient } from './sp-client';
 import { useAuth } from '../contexts/AuthContext';
@@ -20,12 +20,11 @@ import { useCheckModes } from './use-check-modes';
 import { GivePasswordFooter } from '../components/device/GivePasswordFooter';
 import { WITH_HELLO } from './check-secret';
 
-/** The give request for an AI proposal's arguments, as the give page would send it for the same values. Null when it cannot be built. */
+/** The give request for an AI proposal's arguments, as the give page would send it for the same values. Null when it cannot be built; throws with the sentence for the person when this gateway has no version to give it under. */
 export async function giveRequestFromProposal(args: Record<string, unknown>, team: { groupId: string; isPersonal: boolean }): Promise<GiveRequest | null> {
   const a = args as CreateMandateProposalArgs & { title?: unknown };
   const requested = typeof a.profile === 'string' ? a.profile : '';
-  const newest = newestProfileOf(requested, await spClient.listProfiles());
-  if (!newest) return null;
+  const newest = await spClient.profileToGive(requested);
   const profile = await spClient.getProfile(newest.id);
   const gate = mandatePrefillGate(a);
   const ttlSeconds = gate.templateTtl ?? 0;
@@ -67,15 +66,19 @@ export function useCardMandateGive(proposal: { id: string; tool: string }, args:
   const { user, group, groupId } = useAuth();
   const [request, setRequest] = useState<GiveRequest | null>(null);
   const [started, setStarted] = useState(false);
+  // No version of the area to give it under (this gateway must be updated first), or the areas could not be read: said on the card.
+  const [requestError, setRequestError] = useState('');
+  const [attempt, setAttempt] = useState(0);
   const argsKey = args ? JSON.stringify(args) : '';
   useEffect(() => {
     setRequest(null);
+    setRequestError('');
     if (!chain || !args || !groupId) return;
     let live = true;
-    void giveRequestFromProposal(args, { groupId, isPersonal: !!group?.isPersonal }).then(r => { if (live) setRequest(r); }, () => { if (live) setRequest(null); });
+    void giveRequestFromProposal(args, { groupId, isPersonal: !!group?.isPersonal }).then(r => { if (live) setRequest(r); }, (e) => { if (live) setRequestError(e instanceof Error ? e.message : String(e)); });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chain, argsKey, groupId, group?.isPersonal]);
+  }, [chain, argsKey, groupId, group?.isPersonal, attempt]);
   const driver = useGive(request, { chain, fromProposal: proposal.id, userId: user?.id ?? '', onGiven: o.onGiven });
   // A computer without Touch ID gives by typing the unlock password again: the footer asks for it, nothing starts by itself.
   const modes = useCheckModes(undefined, chain);
@@ -96,13 +99,19 @@ export function useCardMandateGive(proposal: { id: string; tool: string }, args:
   if (!chain || !args) return null;
 
   const onPhone = driver.phoneOffered || driver.phoneGive.s !== 'offered';
-  const start = () => { fired.current = false; setStarted(true); };
+  const start = () => {
+    fired.current = false;
+    if (requestError) setAttempt(n => n + 1); else if (driver.prepareError) driver.recheck();
+    setStarted(true);
+  };
   const back = () => { fired.current = false; setStarted(false); driver.resetPhone(); };
   // Started: the card shows the give's footer until it is back at the offer (a refusal stays, with its words, never "Signed").
   const active = started;
   // A give on the phone did not go through: the reason sits at the top of the card (the card renders `problem`), the mandate stays
   // readable, and the footer is ONE full-width pinned button that goes back to the card's buttons (DEC-88, as after a refused decision).
-  const problem = giveProblemText({ given: !!driver.givenId, phone: driver.phoneGive });
+  // The same place says why it could not even be prepared (before any touch): without a checked plan there is nothing to sign.
+  const notPrepared = started && !driver.givenId && !driver.locked && !driver.prepared ? requestError || driver.prepareError : '';
+  const problem = notPrepared || giveProblemText({ given: !!driver.givenId, phone: driver.phoneGive });
   const touchError = touchErrorText({ given: !!driver.givenId, onPhone, error: driver.error, touch: driver.touchView.s, tried: fired.current && !byPassword });
   // One result screen after a give, however it was given (DEC-86/88): the gateway's stamp — check mark, "Signed", "Recorded", Close.
   const footer = driver.givenId

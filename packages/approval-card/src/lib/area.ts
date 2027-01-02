@@ -20,6 +20,7 @@
  * Pure, dependency-free logic only — no fetching (see lib/area-catalog.ts
  * for the cached catalog fetch + hook that supplies `AreaCatalogEntry[]`).
  */
+import { newestOfArea } from '@hap/core/profile-choice';
 import { shortProfileId } from './profile-identity';
 import { nameFromId, setUntrustedProfileIds } from './profile-display';
 
@@ -124,12 +125,6 @@ export interface AreaCatalogEntry {
   name?: string;
 }
 
-/** `"customers@0.9"` → `"0.9"`; no `@` → `""` (sorts last). */
-function profileVersion(id: string): string {
-  const at = id.indexOf('@');
-  return at >= 0 ? id.slice(at + 1) : '';
-}
-
 /**
  * The area's name: the profile's own `name`, from the NEWEST version of
  * that profile family the catalog knows — also for a mandate signed under
@@ -165,11 +160,7 @@ export function resolveAreaName(profileId: string, catalog: readonly AreaCatalog
     const exact = catalog.find(p => p.id === profileId);
     return exact ? nameFromId(profileId, exact.name) : AREA_NOT_CHECKED;
   }
-  const shortId = shortProfileId(profileId);
-  const newest = catalog
-    .filter(p => shortProfileId(p.id) === shortId)
-    .sort((a, b) => profileVersion(b.id).localeCompare(profileVersion(a.id), undefined, { numeric: true }))[0];
-  return nameFromId(profileId, newest?.name);
+  return nameFromId(profileId, newestOfArea(profileId, catalog)?.name);
 }
 
 /**

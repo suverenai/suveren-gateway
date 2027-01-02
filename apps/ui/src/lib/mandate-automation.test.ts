@@ -34,6 +34,6 @@ describe('signing a mandate in an automated browser', () => {
 
   it('shows the existing refusal words on every screen', () => {
     expect(giveErrorText({ code: 'automation' })).toBe(AUTOMATION_REFUSAL);
-    expect(changeErrorText('automation')).toBe(AUTOMATION_REFUSAL);
+    expect(changeErrorText({ code: 'automation' })).toBe(AUTOMATION_REFUSAL);
   });
 });

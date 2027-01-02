@@ -47,11 +47,13 @@ describe('the rule', () => {
   });
 
   it('judges the method too', () => {
-    expect(asProxyAllowed('GET', '/api/profiles')).toBe(true);
+    // the unchecked list of areas is never forwarded: the control plane answers it, split by what this gateway ships
+    expect(asProxyAllowed('GET', '/api/profiles')).toBe(false);
+    expect(asProxyAllowed('GET', '/api/groups')).toBe(true);
     expect(asProxyAllowed('POST', '/api/profiles')).toBe(false);
     expect(asProxyAllowed('DELETE', '/api/proposals/p1')).toBe(false);
     expect(asProxyAllowed('PATCH', '/api/groups')).toBe(false);
-    expect(asProxyAllowed('get', '/api/profiles')).toBe(true);
+    expect(asProxyAllowed('get', '/api/groups')).toBe(true);
   });
 
   it('forwards the query string untouched and does not judge it', () => {
@@ -172,11 +174,19 @@ function methodIsCalled(src: string, line: number, outside: string): boolean {
 function localMounts(index: string): string[] {
   return [...index.matchAll(/app\.(?:use|get|post|put|delete)\(\s*'(\/api\/[^']+)'/g)].map((m) => m[1]);
 }
+/** Mounts that answer only their own path: a local `GET /api/profiles` does not answer `/api/profiles/<id>`. */
+function exactMounts(index: string): Set<string> {
+  const under = new Set([...index.matchAll(/app\.use\(\s*'(\/api\/[^']+)'/g)].map((m) => m[1]));
+  return new Set(localMounts(index).filter((p) => !under.has(p)));
+}
 
 describe("the page's own calls", () => {
   const src = readFileSync(SP_CLIENT, 'utf8');
   const calls = pageCalls(src);
-  const local = localMounts(readFileSync(join(SRC, 'index.ts'), 'utf8'));
+  const index = readFileSync(join(SRC, 'index.ts'), 'utf8');
+  const local = localMounts(index);
+  const exact = exactMounts(index);
+  const isLocal = (path: string) => local.some((p) => path === p || (!exact.has(p) && path.startsWith(`${p}/`)));
 
   it('finds the calls and the local mounts it is meant to check', () => {
     expect(calls.length).toBeGreaterThan(60);
@@ -185,7 +195,7 @@ describe("the page's own calls", () => {
 
   it('every /api call of the page is a local route or a forwarded one', () => {
     const lost = calls.filter((c) => {
-      if (local.some((p) => c.path === p || c.path.startsWith(`${p}/`))) return false;
+      if (isLocal(c.path)) return false;
       return !asProxyAllowed(c.method, c.path);
     });
     expect(lost.map((c) => `${c.method} ${c.path} (sp-client.ts:${c.at})`)).toEqual([]);
@@ -195,7 +205,7 @@ describe("the page's own calls", () => {
     const outside = [join(SRC, '..', '..', 'ui', 'src'), ...['approval-card', 'team-trust-walk', 'pairing'].map((p) => join(SRC, '..', '..', '..', 'packages', p, 'src'))]
       .flatMap(sources).filter((f) => f !== SP_CLIENT).map((f) => readFileSync(f, 'utf8')).join('\n');
     // A forwarded call counts only when the page really calls its method: a dead client method keeps nothing on the list.
-    const forwarded = calls.filter((c) => !local.some((p) => c.path === p || c.path.startsWith(`${p}/`)) && methodIsCalled(src, c.at, outside));
+    const forwarded = calls.filter((c) => !isLocal(c.path) && methodIsCalled(src, c.at, outside));
     const unused = AS_PROXY_ROUTES.filter((r) => !forwarded.some((c) => c.method === r.method
       && c.path.split('/').length === r.path.split('/').length
       && r.path.split('/').every((s, i) => s.startsWith(':') || s === c.path.split('/')[i])));

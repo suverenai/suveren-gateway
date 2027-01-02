@@ -18,6 +18,7 @@ import { localiseApproval, safeLabel, type ApprovalFacts } from './approval-guid
 import { controlPlaneGiveWay, deviceKeysEnabled } from './device-decisions';
 import { profileMatches, areaName } from './tool-proxy';
 import { getProfile, listProfiles, allowedCommitmentModes } from '@hap/core';
+import { GATEWAY_OUTDATED, newestOfArea } from '@hap/core/profile-choice';
 import {
   manifestAreas,
   type GuideAuth,
@@ -76,18 +77,8 @@ export function setupCardName(im: IntegrationManager | undefined): string {
 
 /** The newest known version of an area's profile, with the modes it may be signed with. */
 export function newestProfileOf(area: string): { profile: ProfileFieldsLike; modes: readonly string[] } | undefined {
-  const short = area.replace(/@.*$/, '').split('/').pop()!.toLowerCase();
-  const num = (id: string) => (id.split('@')[1] ?? '').split('.').map(n => Number(n) || 0);
-  const newer = (a: number[], b: number[]) => {
-    for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
-    return false;
-  };
-  let best: ReturnType<typeof getProfile>;
-  for (const key of listProfiles()) {
-    const p = getProfile(key);
-    if (!p || (p.id.replace(/@.*$/, '').split('/').pop() ?? '').toLowerCase() !== short) continue;
-    if (!best || newer(num(p.id), num(best.id))) best = p;
-  }
+  const known = listProfiles().flatMap(key => { const p = getProfile(key); return p ? [p] : []; });
+  const best = newestOfArea(area.toLowerCase(), known);
   return best ? { profile: best as unknown as ProfileFieldsLike, modes: allowedCommitmentModes(best) } : undefined;
 }
 
@@ -139,7 +130,7 @@ async function teamChecks(
         controlPlaneMandate(true, { profile: area, team: teamId, rightsOnly: true }),
         new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), TEAM_CHECK_MS).unref?.()),
       ]);
-      if (!r.ok && r.code) checks.set(area, { teamCode: r.code, teamName: teamNameFrom(r.message) });
+      if (!r.ok && r.code) checks.set(area, { teamCode: r.code, teamName: teamNameFrom(r.message), ...((r.code === GATEWAY_OUTDATED || r.code === 'profile_differs') && r.message ? { blocked: r.message } : {}) });
     } catch { /* unknown: say nothing */ }
   }));
   return { checks };

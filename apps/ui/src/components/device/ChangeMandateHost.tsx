@@ -25,7 +25,7 @@ export function ChangeMandateHost({ authorizationId, changes, onChanged, onClose
     void spClient.previewMandateChange(authorizationId, changes).then(r => {
       if (!live) return;
       if (r.ok) setPrepared({ profileName: r.profileName, diff: r.diff, before: r.before, after: r.after });
-      else setState({ phase: 'error', code: r.code });
+      else setState({ ...r, phase: 'error' });
     });
     return () => { live = false; };
   }, [authorizationId, changes]);
@@ -53,7 +53,7 @@ export function ChangeMandateHost({ authorizationId, changes, onChanged, onClose
     if (r.ok) { setState({ phase: 'done' }); onChanged(); return; }
     if (isPasswordRefusal(r.code)) { setState({ phase: 'review' }); setPwError(passwordRefusalText(r.code, r.retryAfterSeconds) ?? ''); return; }
     if (r.code === 'no_check_key') { setState({ phase: 'review' }); setPhone({ s: 'offered' }); return; }
-    setState({ phase: 'error', code: r.code });
+    setState({ ...r, code: r.code, phase: 'error' });
   };
   const sendToPhone = async () => {
     if (!prepared) return;
@@ -91,7 +91,7 @@ export function ChangeMandateHost({ authorizationId, changes, onChanged, onClose
         {phone?.s === 'given' ? null : prepared
           ? <ChangeMandate profileName={prepared.profileName} diff={prepared.diff} team={teamDiff(prepared.before, prepared.after)} state={state} onChange={() => void change()} onCancel={onClose} byPassword={byPassword && !hello.hello} />
           : state.phase === 'error'
-            ? <div className="card"><p role="alert" className="msg-error">{changeErrorText(state.code)}</p><button type="button" className="btn btn-ghost" onClick={onClose}>{S13.changeCancel}</button></div>
+            ? <div className="card"><p role="alert" className="msg-error">{changeErrorText(state)}</p><button type="button" className="btn btn-ghost" onClick={onClose}>{S13.changeCancel}</button></div>
             : <p>…</p>}
         {phone && (
           // Given on the phone: the shared result stamp alone in its card, centred above its Close (UI spec §17), as after a give.

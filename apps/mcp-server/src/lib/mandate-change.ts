@@ -2,8 +2,9 @@
  * Reading the signed mandate an AI wants to change, and the gateway's own local facts
  * for the approval card. Nothing here takes the AI's word for anything.
  */
-import { computeBoundsHash, computeIntentHash, computeScopeHash, decodeMandateBlob, getProfile, verifyMandateSignature } from '@hap/core';
+import { computeBoundsHash, computeIntentHash, computeScopeHash, decodeMandateBlob, getProfile, listProfiles, verifyMandateSignature } from '@hap/core';
 import type { ChangeRow, MandateDiff } from '@hap/core/mandate-change';
+import { gatewayOutdatedForAi, newestOfArea, profileVersion } from '@hap/core/profile-choice';
 import type { SharedState, EnrichedAuthorization } from './shared-state';
 import { getConsumptionState } from './consumption';
 import type { DenialRecord } from './denial-log';
@@ -23,6 +24,9 @@ export interface SignedMandate {
   disclosesIdentity?: boolean;
 }
 
+/** `refusal` is the sentence for the AI; the page has its own (control-plane routes/mandate.ts). */
+export interface MandateUnreadable { refusal: string; code: string; area?: string; version?: string }
+
 export type SignedMandateRead = { old: SignedMandate; short: string; authorization: EnrichedAuthorization };
 
 const short = (id: string) => id.replace(/@.*$/, '').split('/').pop()?.toLowerCase() ?? id;
@@ -41,7 +45,7 @@ export function latestSigned(auth: EnrichedAuthorization) {
   return best;
 }
 
-export function readSignedMandate(state: SharedState, id: string): SignedMandateRead | { refusal: string; code: string } {
+export function readSignedMandate(state: SharedState, id: string): SignedMandateRead | MandateUnreadable {
   const auth = state.getEnrichedAuthorizations().find(a => a.authorizationId === id);
   if (!auth) return { refusal: `No active mandate here has the id "${id}". Check list-authorizations.`, code: 'MANDATE_NOT_ACTIVE' };
   if (!auth.complete) return { refusal: 'This mandate is not complete yet, so it cannot be changed.', code: 'MANDATE_NOT_ACTIVE' };
@@ -52,7 +56,13 @@ export function readSignedMandate(state: SharedState, id: string): SignedMandate
   const signedProfile = decoded.payload.profile_id;
   if (typeof signedProfile === 'string' && signedProfile !== auth.profileId) return { refusal: 'This gateway\'s copy of the mandate does not match the signed mandate, so it cannot be used. Nothing ran. Tell the person; their IT needs to look at it.', code: 'MANDATE_COPY_MISMATCH' };
   const profile = getProfile(auth.profileId);
-  if (!profile) return { refusal: `This gateway does not know the area version this mandate was signed on (${auth.profileId}). Ask the person to update the gateway.`, code: 'MANDATE_NOT_READABLE' };
+  if (!profile) {
+    // The area's name as an older version this gateway ships calls it; the short id only when it ships none.
+    const known = listProfiles().flatMap(k => { const p = getProfile(k); return p ? [p] : []; });
+    const area = newestOfArea(auth.profileId, known)?.name ?? short(auth.profileId);
+    const version = profileVersion(auth.profileId);
+    return { refusal: gatewayOutdatedForAi({ area, version }), code: 'GATEWAY_OUTDATED', area, version };
+  }
 
   const bounds = (auth.bounds ?? auth.frame) as Record<string, string | number>;
   const context = auth.context ?? {};

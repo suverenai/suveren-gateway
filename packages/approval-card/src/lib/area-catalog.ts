@@ -14,9 +14,30 @@ import { resolveAreaName, registerConnectorAreaIcons, noteCheckedCatalog, type A
 
 let cache: Promise<ProfileSummary[]> | null = null;
 
+/** Tests only. */
+export function resetAreaCatalogForTests(): void { cache = null; failed = false; }
+let failed = false;
+
+/** The pause before the n-th new try (from 0): 2 s, 4 s, 8 s, … up to a minute. */
+export const retryPause = (n: number): number => Math.min(2_000 * 2 ** n, 60_000);
+
+/** Reads until it works, with a growing pause after each failure, and hands the value over once. Returns how to stop. */
+export function readUntilOk<T>(read: () => Promise<T>, done: (value: T) => void): () => void {
+  let live = true;
+  let again: ReturnType<typeof setTimeout> | undefined;
+  const go = (n: number): void => void read().then(
+    v => { if (live) done(v); },
+    () => { if (live) again = setTimeout(() => go(n + 1), retryPause(n)); },
+  );
+  go(0);
+  return () => { live = false; if (again) clearTimeout(again); };
+}
+
 /** Fetches `/api/profiles` once per page load; failure resolves to an empty
  *  catalog, never rejects — callers fall back to `resolveAreaName`'s own
- *  no-catalog behaviour (today's capitalised-short-id display). */
+ *  no-catalog behaviour (today's capitalised-short-id display). A failure is
+ *  not kept: the next call asks again (the page can be open before the
+ *  gateway's MCP server answers). */
 export function loadAreaCatalog(): Promise<ProfileSummary[]> {
   if (!cache) {
     // The connector manifests come with it: each area's icon is the one its
@@ -25,7 +46,7 @@ export function loadAreaCatalog(): Promise<ProfileSummary[]> {
     // on the catalog draws the connector's icon. A failed manifest fetch
     // leaves the fallback icons; it never fails the catalog.
     cache = Promise.all([
-      hostData().listProfiles().catch(() => [] as ProfileSummary[]),
+      hostData().listProfiles().then(p => { failed = false; return p; }, () => { failed = true; cache = null; return [] as ProfileSummary[]; }),
       hostData().getIntegrationManifests()
         .then(r => registerConnectorAreaIcons(r.manifests))
         .catch(() => undefined),
@@ -38,9 +59,11 @@ export function loadAreaCatalog(): Promise<ProfileSummary[]> {
 export function useAreaCatalog(): AreaCatalogEntry[] {
   const [catalog, setCatalog] = useState<AreaCatalogEntry[]>([]);
   useEffect(() => {
-    let live = true;
-    loadAreaCatalog().then(c => { if (live) setCatalog(c); });
-    return () => { live = false; };
+    return readUntilOk(async () => {
+      const c = await loadAreaCatalog();
+      if (failed) throw new Error('the areas could not be read');
+      return c;
+    }, setCatalog);
   }, []);
   return catalog;
 }
