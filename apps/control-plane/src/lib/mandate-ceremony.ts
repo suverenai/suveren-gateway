@@ -261,9 +261,9 @@ async function versionsOf(deps: VersionDeps, area: string) {
 /**
  * The profile a mandate is given under: a short name means the newest version that the Authority Server lists and this gateway ships; a
  * full id is taken as it is, but only when this gateway ships it. Refused here, before anything is signed: the MCP server does not
- * honour a mandate under a version it does not know, nor under another copy of one.
+ * honour a mandate under a version it does not know, nor under another copy of one. `of`: whose version a full id is, for the words.
  */
-async function resolveProfile(deps: VersionDeps, requested: string): Promise<AgentProfile> {
+async function resolveProfile(deps: VersionDeps, requested: string, of: 'version' | 'mandate' = 'version'): Promise<AgentProfile> {
   let id = requested.trim();
   const lists = await versionsOf(deps, id);
   const unknown = `Unknown profile "${requested}".`;
@@ -273,7 +273,7 @@ async function resolveProfile(deps: VersionDeps, requested: string): Promise<Age
     id = choice.profile.id;
   } else if (!lists.shipped.some(p => p.id === id)) {
     const listed = lists.notShipped.find(p => p.id === id);
-    return listed ? refuseOutdated({ what: 'mandate', area: listed.name ?? shortOf(id), version: versionOf(id) }, deps) : refuse(unknown);
+    return listed ? refuseOutdated({ what: of, area: listed.name ?? shortOf(id), version: versionOf(id) }, deps) : refuse(unknown);
   }
   const res = await deps.as('GET', `/api/profiles/${encodeURIComponent(id)}`);
   if (res.status !== 200 || !res.body?.id) refuse(unknown);
@@ -284,8 +284,8 @@ async function resolveProfile(deps: VersionDeps, requested: string): Promise<Age
   if (!same) {
     const area = `${[...lists.profiles, ...lists.notShipped].find(p => p.id === id)?.name ?? shortOf(id)} ${versionOf(id)}`;
     refuse({
-      ai: `Blocked: the Authority Server's ${area} is not the one this gateway has. Tell the person that the administrator of the Authority Server has to look at it. Nothing else helps until then.`,
-      person: `${area} on your Authority Server is not the one this gateway has. Nothing was given. Ask the administrator of your Authority Server to look at it.`,
+      ai: `Blocked: ${area} on the Authority Server and on this gateway are not the same. Tell the person their administrator has to look at it. Nothing else helps until then.`,
+      person: `${area} on your Authority Server and on this gateway are not the same. Nothing was given. Ask your administrator to look at it.`,
     }, 'profile_differs');
   }
   return res.body as AgentProfile;
@@ -900,7 +900,7 @@ function dropProposalGive(proposalId: string, deps: CeremonyDeps): boolean {
 async function previousOf(authorizationId: string, deps: CeremonyDeps): Promise<PhonePrevious | undefined> {
   const old = await deps.signedMandate?.(authorizationId).catch(() => null);
   if (!old) return undefined;
-  const profile = await resolveProfile(deps, old.profileId).catch(() => null);
+  const profile = await resolveProfile(deps, old.profileId, 'mandate').catch(() => null);
   if (!profile) return undefined;
   return { profile, bounds: old.bounds, scope: old.context, intent: old.intent, expires_at: old.expiresAt };
 }
@@ -1313,7 +1313,7 @@ export interface RenewRequest {
 export async function renewMandate(req: RenewRequest, deps: CeremonyDeps): Promise<{ authorizationId: string }> {
   const user = deps.user;
   if (!user) refuse('The gateway is not signed in.');
-  const profile = await resolveProfile(deps, req.profileId);
+  const profile = await resolveProfile(deps, req.profileId, 'mandate');
   const boundsHash = computeBoundsHash(req.bounds as never, profile);
   const scopeHash = computeScopeHash(req.context as never, profile);
   if (deps.grants?.active()) return renewGranted(req, profile, boundsHash, scopeHash, deps);
@@ -1432,7 +1432,7 @@ async function renewGranted(req: RenewRequest, profile: AgentProfile, boundsHash
 export async function renewOnPhone(req: RenewRequest, deps: CeremonyDeps): Promise<{ mandateId: string; mandateVersion: number; expiresAt: number }> {
   if (!deps.grants?.active()) refuse('This gateway has no device chain, so there is no phone to extend the mandate on.');
   if (!deps.user) refuse('The gateway is not signed in.');
-  const profile = await resolveProfile(deps, req.profileId);
+  const profile = await resolveProfile(deps, req.profileId, 'mandate');
   const boundsHash = computeBoundsHash(req.bounds as never, profile);
   const scopeHash = computeScopeHash(req.context as never, profile);
   const plan = await planRenewal(req, profile, boundsHash, scopeHash, deps);
@@ -1520,7 +1520,7 @@ export async function planMandateChange(req: MandateChangeRequest, deps: Ceremon
   // no longer signed by the Authority Server, and the card names the move. A mandate on a version this gateway does not ship (a newer
   // gateway gave it) is refused, never moved back.
   const newest = await resolveProfile(deps, shortOf(old.profileId));
-  const oldProfile = old.profileId === newest.id ? newest : await resolveProfile(deps, old.profileId);
+  const oldProfile = old.profileId === newest.id ? newest : await resolveProfile(deps, old.profileId, 'mandate');
 
   const bad = [...unknownFields('limits', changes.limits, newest.boundsSchema), ...unknownFields('scope', changes.scope, newest.scopeSchema)];
   if (bad.length) refuse({ ai: `${bad.join(', ')} ${bad.length === 1 ? 'is' : 'are'} not part of ${safeId(shortOf(newest.id))} ${safeId(versionOf(newest.id))}.`, person: ASK_AGAIN });
@@ -1567,7 +1567,7 @@ export async function planMandateChange(req: MandateChangeRequest, deps: Ceremon
     // Worded for the AI, field by field. On the Change screen the person can only go back and edit.
     if (!(err instanceof MandateRefused) || err.person || (err.code !== 'does_not_fit' && err.code !== 'scope_at_least_one')) throw err;
     const area = allowlisted(newest.name) ?? safeId(shortOf(newest.id)) ?? 'this area';
-    throw new MandateRefused(err.message, err.code, err.detail, `This mandate no longer fits ${area}. Close this, choose Edit on the mandate and check its limits.`);
+    throw new MandateRefused(err.message, err.code, err.detail, `The limits of this mandate do not fit the newest version of ${area}. Close this, choose Edit on the mandate and check them.`);
   });
 
   const diff = computeMandateDiff({

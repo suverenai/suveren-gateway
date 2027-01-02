@@ -77,7 +77,7 @@ describe('the version of a mandate: the newest one this gateway ships and the Au
 
   it('a version named by its full id that the gateway does not ship is refused, and nothing is requested', async () => {
     const w = world({ listed: ALL });
-    await expect(createMandate({ ...REQ, profile: ID.new }, w.deps)).rejects.toMatchObject({ code: 'gateway_outdated', person: 'This mandate uses Garden 0.11, which needs a newer gateway. Update the gateway, then try again.', message: AI_TOO_OLD });
+    await expect(createMandate({ ...REQ, profile: ID.new }, w.deps)).rejects.toMatchObject({ code: 'gateway_outdated', person: 'Garden 0.11 needs a newer gateway. Update the gateway, then try again.', message: AI_TOO_OLD });
     expect(w.requested).toEqual([]);
   });
 
@@ -96,7 +96,7 @@ describe('the version of a mandate: the newest one this gateway ships and the Au
 
   it('a mandate a newer gateway gave is never moved back to an older version, and not renewed here', async () => {
     const w = world({ listed: ALL });
-    await expect(planMandateChange({ old: held(ID.new), changes: { durationHours: 5 } }, w.deps)).rejects.toMatchObject({ code: 'gateway_outdated' });
+    await expect(planMandateChange({ old: held(ID.new), changes: { durationHours: 5 } }, w.deps)).rejects.toMatchObject({ code: 'gateway_outdated', person: 'This mandate uses Garden 0.11, which needs a newer gateway. Update the gateway, then try again.' });
     const renew = { authorizationId: 'authz_old', profileId: ID.new, groupId: 'g_me', bounds: { daily_max: 3 }, context: {}, intent: 'x', mode: 'review', domain: 'owner', ttlSeconds: 60 } as never;
     await expect(renewMandate(renew, w.deps)).rejects.toMatchObject({ code: 'gateway_outdated' });
     await expect(renewOnPhone(renew, { ...w.deps, grants: { active: () => true } as never })).rejects.toMatchObject({ code: 'gateway_outdated' });
@@ -113,7 +113,10 @@ describe('the version of a mandate: the newest one this gateway ships and the Au
 });
 
 describe('the profile itself: the gateway\'s own copy decides, never what the server returns under its name', () => {
-  const DIFFERS = { code: 'profile_differs', person: expect.stringContaining('Nothing was given.') };
+  const DIFFERS = {
+    code: 'profile_differs', person: 'Garden 0.10 on your Authority Server and on this gateway are not the same. Nothing was given. Ask your administrator to look at it.',
+    message: 'Blocked: Garden 0.10 on the Authority Server and on this gateway are not the same. Tell the person their administrator has to look at it. Nothing else helps until then.',
+  };
   it('the server answers with the body of another version: refused, nothing requested', async () => {
     const w = world({ listed: ALL, serves: id => (id === ID.known ? NEW : undefined) });
     await expect(createMandate(REQ, w.deps)).rejects.toMatchObject(DIFFERS);

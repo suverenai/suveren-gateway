@@ -5,6 +5,7 @@ import { LoadGate, Gated, SkelLine, SkelBlock, SkelArea } from '../../components
 import { replacedLine } from '../../lib/replaced-mandate';
 import type { GateContentEntry, ProfileConfig, ProfileSummary, IntegrationManifest } from '../../types';
 import { profileIdentity, shortProfileId } from '../../lib/profile-identity';
+import { readUntilOk } from '../../lib/area-catalog';
 import { resolveAreaName, areaIcon, type AreaIconName } from '../../lib/area';
 import { AreaIcon } from '../../components/AreaIcon';
 import { AreaFilterPills, type AreaFilterOption } from '../../components/AreaFilterPills';
@@ -801,14 +802,8 @@ export function MandatesPage() {
   // grants — this tells owners of OLD grants that the offer moved on. The list
   // holds only versions this gateway ships, so the hint never names one it could not give.
   useEffect(() => {
-    let cancelled = false;
-    hostData().listProfiles().then(profiles => {
-      if (cancelled) return;
-      setLatestProfiles(newestPerArea(profiles));
-    }).catch(() => {
-      // Non-critical: without this the cards simply show no upgrade hint.
-    });
-    return () => { cancelled = true; };
+    // Asked again until it works: without the list the cards show no upgrade hint and only the areas' short names.
+    return readUntilOk(() => hostData().listProfiles(), profiles => setLatestProfiles(newestPerArea(profiles)));
   }, []);
 
   /**

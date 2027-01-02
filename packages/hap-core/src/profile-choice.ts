@@ -27,14 +27,15 @@ export function compareProfileVersions(a: string, b: string): number {
 /** The code of every refusal below: the person has to update the gateway, nothing else helps. */
 export const GATEWAY_OUTDATED = 'gateway_outdated';
 
-/** What needs a newer gateway: an area as such, the version of an existing mandate, or the version a team uses. */
-export interface Outdated { what: 'area' | 'mandate' | 'team'; area: string; version: string }
+/** What needs a newer gateway: an area as such, one version asked for, the version of an existing mandate, or the version a team uses. */
+export interface Outdated { what: 'area' | 'version' | 'mandate' | 'team'; area: string; version: string }
 /** Who updates this installation: the person, or their administrator (IT manages it). */
 export type UpdateBy = 'person' | 'administrator';
 
 /** For the person, on the page and the card. */
 export function gatewayOutdatedText(o: Outdated, by: UpdateBy): string {
   const why = o.what === 'area' ? `${o.area} needs a newer gateway.`
+    : o.what === 'version' ? `${o.area} ${o.version} needs a newer gateway.`
     : o.what === 'mandate' ? `This mandate uses ${o.area} ${o.version}, which needs a newer gateway.`
     : `Your team uses ${o.area} ${o.version}, which needs a newer gateway.`;
   return `${why} ${by === 'administrator' ? 'Ask your administrator to update the gateway.' : 'Update the gateway, then try again.'}`;
