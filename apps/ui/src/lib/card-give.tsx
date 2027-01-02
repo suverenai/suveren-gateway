@@ -24,8 +24,9 @@ import { WITH_HELLO } from './check-secret';
 export async function giveRequestFromProposal(args: Record<string, unknown>, team: { groupId: string; isPersonal: boolean }): Promise<GiveRequest | null> {
   const a = args as CreateMandateProposalArgs & { title?: unknown };
   const requested = typeof a.profile === 'string' ? a.profile : '';
-  const newest = await spClient.profileToGive(requested, team.isPersonal ? null : team.groupId);
-  const profile = await spClient.getProfile(newest.id);
+  // The sealed version is the one the card shows. Is it still the one to give under? The gateway says so when the give is prepared.
+  const id = typeof a.profile_id === 'string' ? a.profile_id : (await spClient.profileToGive(requested, team.isPersonal ? null : team.groupId)).id;
+  const profile = await spClient.getProfile(id);
   const gate = mandatePrefillGate(a);
   const ttlSeconds = gate.templateTtl ?? 0;
   if (!gate.templateMode || ttlSeconds <= 0) return null;
@@ -33,7 +34,7 @@ export async function giveRequestFromProposal(args: Record<string, unknown>, tea
   const title = typeof a.title === 'string' ? a.title.trim() : '';
   return {
     team: team.isPersonal ? 'personal' : team.groupId,
-    profile: newest.id,
+    profile: id,
     limits: carryBoundsForward(gate.bounds, profile) as Record<string, string | number>,
     scope: carryContextForward(gate.context, profile) as Record<string, string | number>,
     intent: gate.gateContent.intent,

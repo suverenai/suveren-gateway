@@ -5,7 +5,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { computeProfileHash } from '@hap/core';
-import { asCardSends, checkMandateRight, createMandate, planMandate, planMandateChange, renewMandate, type CeremonyDeps, type MandateRequest, type SignedMandate } from '../lib/mandate-ceremony';
+import { asCardSends, checkMandateRight, createMandate, planMandate, planMandateChange, renewMandate, renewOnPhone, teamAreaVersions, type CeremonyDeps, type MandateRequest, type SignedMandate } from '../lib/mandate-ceremony';
 
 const USER = { id: 'u_anna', did: 'did:key:anna' };
 const garden = (v: string, max = 86400, over: Record<string, unknown> = {}) => ({
@@ -17,7 +17,7 @@ type Garden = ReturnType<typeof garden>;
 const V1 = garden('0.1'), V2 = garden('0.2'), V3 = garden('0.3', 31536000), V4 = garden('0.4', 31536000 * 2);
 /** 0.3 as it would be if it also closed a hole: a mandate must name a place from then on. */
 const V3_TIGHTER = garden('0.3', 31536000, { scopeSchema: { keyOrder: [], fields: {}, atLeastOne: [{ fields: ['place'], requiredFor: ['water'] }] } });
-type Settings = { grantors: string[] | 'all'; inheritedFrom?: string } | 'unreadable';
+type Settings = { grantors: string[] | 'all'; inheritedFrom?: string } | 'unreadable' | { answer: unknown };
 
 function world(o: { listed: Garden[]; shipped?: Garden[]; settings: Record<string, Settings>; groupId?: string }) {
   const requested: Array<Record<string, unknown>> = [];
@@ -30,6 +30,7 @@ function world(o: { listed: Garden[]; shipped?: Garden[]; settings: Record<strin
     if (cfg) {
       const s = o.settings[decodeURIComponent(cfg[1]).split('@')[1]];
       if (s === 'unreadable') return { status: 500, body: { error: 'Internal server error' } };
+      if (s && 'answer' in s) return { status: 200, body: s.answer };
       return s ? { status: 200, body: { config: { approvers: [], grantors: s.grantors }, inheritedFrom: s.inheritedFrom ?? null } } : { status: 404, body: { error: 'No config set for this profile' } };
     }
     if (method === 'POST' && path === '/api/as/mandate') { requested.push(body as Record<string, unknown>); return { status: 201, body: {} }; }
@@ -114,14 +115,89 @@ describe('an extension or a change in a team', () => {
     expect(plan.profile.id).toBe(V3.id);
     expect(diff.versionMove).toEqual({ from: V2.id, to: V3.id });
   });
-  it('is refused where the newer version restricts something, also as a renewal', async () => {
+  it('is refused where the newer version restricts something', async () => {
     const d = world({ listed: [V2, V3_TIGHTER], settings: { '0.2': ALL } }).deps;
     await expect(planMandateChange({ old: held(V2), changes: { durationHours: 5 } }, d)).rejects.toMatchObject(NOT_ENABLED('0.3'));
-    await expect(renewMandate({ authorizationId: 'authz_old', profileId: V2.id, groupId: 'g_team', bounds: { daily_max: 3 }, context: {}, intent: 'x', mode: 'review', domain: 'u', ttlSeconds: 60 } as never, d)).rejects.toMatchObject(NOT_ENABLED('0.3'));
   });
   it('a mandate on a version the team no longer has enabled is never moved back', async () => {
     await expect(planMandateChange({ old: held(V3), changes: { durationHours: 5 } }, world({ listed: [V2, V3], settings: { '0.2': ALL } }).deps)).rejects.toMatchObject(NOT_ENABLED('0.3'));
   });
+});
+
+/** The two renewals: on this computer (also the one without device keys) and sent to the phone. Each says what it signed or sent. */
+const RENEWALS: Array<[string, (p: Garden, w: ReturnType<typeof world>, groupId?: string) => Promise<string[]>]> = [
+  ['here', async (p, w, groupId = 'g_team') => { await renewMandate(renewal(p, groupId), w.deps); return w.requested.map(r => r.profile_id as string); }],
+  ['on the phone', async (p, w, groupId = 'g_team') => {
+    const sent: string[] = [];
+    const grants = { active: () => true, sendToPhone: async (i: { profile: Garden }) => { sent.push(i.profile.id); return { mandateId: 'm_12345678', mandateVersion: 2, expiresAt: 1 }; }, phoneGives: { hold: () => {} } };
+    try { await renewOnPhone(renewal(p, groupId), { ...w.deps, grants: grants as never, signedMandate: async () => held(p, groupId) }); } catch (e) { expect(sent, 'refused before anything reaches the phone').toEqual([]); throw e; }
+    return sent;
+  }],
+];
+const renewal = (p: Garden, groupId: string) => ({ authorizationId: 'authz_old', profileId: p.id, groupId, bounds: { profile: p.id, daily_max: 3 }, context: {}, intent: 'Water.', mode: 'review', domain: 'u', ttlSeconds: 60 }) as never;
+describe.each(RENEWALS)('a plain renewal (%s) follows the same rule', (_where, renew) => {
+  const refused = async (p: Garden, settings: Record<string, Settings>, listed: Garden[] = [V2, V3]) => {
+    const w = world({ listed, settings });
+    const err = await renew(p, w).then(() => { throw new Error('renewed'); }, (e: unknown) => e);
+    expect(w.requested).toEqual([]);
+    return err;
+  };
+  it('on the version the team has enabled, while a newer one waits that only adds', async () => {
+    expect(await renew(V2, world({ listed: [V2, V3], settings: { '0.2': ALL } }))).toEqual([V2.id]);
+  });
+  it('on its own version after the team enabled a newer one that only adds: it stays the narrower one', async () => {
+    expect(await renew(V2, world({ listed: [V2, V3], settings: { '0.2': ALL, '0.3': ALL } }))).toEqual([V2.id]);
+  });
+  it('enabling a stricter version does not open the older one again: the next step is Edit', async () => {
+    for (const settings of [{ '0.2': ALL }, { '0.2': ALL, '0.3': ALL }] as Array<Record<string, Settings>>) {
+      const e = await refused(V2, settings, [V2, V3_TIGHTER]);
+      expect(e).toMatchObject('0.3' in settings
+        ? { code: 'version_changed', message: 'Your team uses Garden 0.3 now, and this mandate is on 0.2. Nothing was extended. Choose Edit on the mandate to move it to 0.3.' }
+        : NOT_ENABLED('0.3'));
+    }
+  });
+  it('a stricter version in between counts too', async () => {
+    expect(await refused(V2, { '0.2': ALL, '0.4': ALL }, [V2, V3_TIGHTER, V4])).toMatchObject({ code: 'version_changed' });
+  });
+  it('a person the team\'s settings do not name cannot extend, also when older settings still name them', async () => {
+    expect(await refused(V2, { '0.2': { grantors: ['u_other'] } })).toMatchObject({ code: 'not_a_grantor' });
+    expect(await refused(V2, { '0.2': ALL, '0.3': { grantors: ['u_other'] } })).toMatchObject({ code: 'not_a_grantor' });
+  });
+  it('a version the team does not have enabled is not extended', async () => {
+    expect(await refused(V3, { '0.2': ALL })).toMatchObject(NOT_ENABLED('0.3'));
+  });
+  it('unreadable settings: refused; a personal account: as before, no settings asked', async () => {
+    expect(await refused(V2, { '0.3': 'unreadable' })).toMatchObject({ code: 'team_settings_unreadable' });
+    expect(await renew(V2, world({ listed: [V2, V3_TIGHTER], settings: { '0.2': 'unreadable', '0.3': 'unreadable' } }), 'g_me')).toEqual([V2.id]);
+  });
+});
+
+describe('an answer about the settings that is not settings', () => {
+  it.each<[string, unknown]>([
+    ['no config', { config: null }], ['an empty body', {}], ['a config that names nobody at all', { config: {} }], ['a list as config', { config: [] }],
+    ['who may give is a number', { config: { grantors: 5, approvers: [] } }], ['who may give is a name', { config: { grantors: 'x', approvers: [] } }],
+    ['a list with something else than ids', { config: { grantors: ['u_anna', 7], approvers: [] } }], ['approvers is no list', { config: { approvers: 'all' } }],
+  ])('%s: could not be read, never "not enabled" and never a fall back', async (_what, answer) => {
+    const w = world({ listed: [V2, V3], settings: { '0.2': ALL, '0.3': { answer } } });
+    await expect(createMandate(REQ, w.deps)).rejects.toMatchObject({ code: 'team_settings_unreadable' });
+    expect(w.requested).toEqual([]);
+  });
+});
+
+it('settings saved for a version between two shipped ones, which this gateway does not have: older settings do not come back', async () => {
+  const w = world({ listed: [V1, V2, V3], shipped: [V1, V3], settings: { '0.1': ALL, '0.2': { grantors: ['u_other'] } } });
+  await expect(createMandate(REQ, w.deps)).rejects.toMatchObject(NOT_ENABLED('0.3'));
+  expect(w.requested).toEqual([]);
+});
+
+it('an AI proposal names the version it was checked under; when the team moved on meanwhile it is refused for both readers', async () => {
+  const shown = (await teamAreaVersions('g_team', ['garden'], world({ listed: [V2, V3], settings: { '0.2': ALL } }).deps)).garden as { profileId: string };
+  const w = world({ listed: [V2, V3], settings: { '0.2': ALL, '0.3': ALL } });
+  await expect(createMandate({ ...REQ, profile: shown.profileId }, w.deps)).rejects.toMatchObject({
+    code: 'version_changed', person: 'Your team uses Garden 0.3 now. Nothing was given. Start again, so you see what you sign.',
+    message: 'Your team uses Garden 0.3 now, so this proposal no longer fits. Nothing was given. Propose the mandate again.',
+  });
+  expect(w.requested).toEqual([]);
 });
 
 it('a personal account takes the newest as before: no settings are asked for', async () => {

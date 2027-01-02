@@ -288,7 +288,23 @@ describe('setup__create_mandate', () => {
     expect(r.content[0].text).toMatch(/No ticket was requested/);
     expect(submitProposal).not.toHaveBeenCalled();
     // Signed under the secret, never carrying it (re-check R1 F1): the stand-in sees no secret header.
-    expect(seen).toEqual([expect.objectContaining({ dryRun: true, secret: null })]);
+    // Two questions: which version it goes under, then the whole proposal.
+    expect(seen).toEqual([expect.objectContaining({ dryRun: true, secret: null, request: expect.objectContaining({ rightsOnly: true }) }), expect.objectContaining({ dryRun: true, secret: null })]);
+  });
+
+  it('the version it was checked under is sealed into the proposal and asked for again at the approval; one the AI sent is dropped', async () => {
+    process.env.SUVEREN_SIMULATION = '1';
+    process.env.SUVEREN_INTERNAL_SECRET = 'sec';
+    const seen = stubControlPlane((dryRun) => dryRun
+      ? { status: 200, body: { ok: true, profileId: 'p/sales@0.3' } }
+      : { status: 422, body: { error: 'mandate_refused', code: 'version_changed', message: 'Your team uses Sales 0.4 now, so this proposal no longer fits. Nothing was given. Propose the mandate again.' } });
+    const { call, approve, submitProposal } = mandateTool();
+    await call({ ...ARGS, profile_id: 'p/sales@0.1' });
+    expect(JSON.stringify(submitProposal.mock.calls[0])).not.toContain('sales@0.1');
+    expect(seen.map(s => s.request.profile)).toEqual(['sales', 'p/sales@0.3']);
+    const done = await approve();
+    expect(seen.at(-1)).toMatchObject({ dryRun: false, request: { profile: 'p/sales@0.3' } });
+    expect(done.text).toContain('Propose the mandate again.');
   });
 
   it('a valid request becomes a proposal; the mandate is created only after approval', async () => {
@@ -305,12 +321,12 @@ describe('setup__create_mandate', () => {
     expect(submitProposal).toHaveBeenCalledWith(expect.objectContaining({
       tool: 'setup__create_mandate', actionType: 'mandate', // v0.8: the action type travels once, beside executionContext
     }));
-    expect(seen.map((x) => x.dryRun)).toEqual([true]); // nothing created yet
+    expect(seen.map((x) => x.dryRun)).toEqual([true, true]); // the version, then the check: nothing created yet
 
     const done = await approve();
     expect(done.isError, done.text).toBeFalsy();
-    expect(seen.map((x) => x.dryRun)).toEqual([true, false]);
-    expect(seen[1].request).toMatchObject({ profile: 'sales', limits: { value_max: 1000 }, scope: { currency: 'EUR' }, mode: 'automatic', durationHours: 24 });
+    expect(seen.map((x) => x.dryRun)).toEqual([true, true, false]);
+    expect(seen[2].request).toMatchObject({ profile: 'sales', limits: { value_max: 1000 }, scope: { currency: 'EUR' }, mode: 'automatic', durationHours: 24 });
   });
 
 

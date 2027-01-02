@@ -39,7 +39,7 @@ function world(o: { listed: Array<{ id: string }>; shipped?: Array<{ id: string;
       return p ? { status: 200, body: p } : { status: 404, body: {} };
     }
     const cfg = /\/profile-config\/([^/]+)$/.exec(path);
-    if (cfg) return (o.enabled ?? []).includes(decodeURIComponent(cfg[1])) ? { status: 200, body: { config: { approvers: [], grantors: o.grantors ?? 'all' } } } : { status: 200, body: { config: null } };
+    if (cfg) return (o.enabled ?? []).includes(decodeURIComponent(cfg[1])) ? { status: 200, body: { config: { approvers: [], grantors: o.grantors ?? 'all' } } } : { status: 404, body: { error: 'No config set for this profile' } };
     if (method === 'POST' && path === '/api/as/mandate') { requested.push(body as Record<string, unknown>); return { status: 201, body: {} }; }
     return { status: 200, body: {} };
   };

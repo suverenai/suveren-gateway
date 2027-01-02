@@ -31,7 +31,7 @@ const DELEGATION_PROFILE = 'delegation';
 /** The request the Setup tool builds from the arguments a person approved (mirror of builtins/setup.ts `mandateRequest` and `changesFrom`). */
 function createRequestFrom(args: Record<string, unknown>): MandateRequest {
   return {
-    workspaceOf: DELEGATION_PROFILE, profile: args.profile, limits: args.limits, scope: args.scope, intent: args.intent, mode: args.mode,
+    workspaceOf: DELEGATION_PROFILE, profile: typeof args.profile_id === 'string' ? args.profile_id : args.profile, limits: args.limits, scope: args.scope, intent: args.intent, mode: args.mode,
     durationHours: args.duration_hours, title: args.title,
   } as MandateRequest;
 }

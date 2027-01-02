@@ -60,7 +60,8 @@ import { asHostOf, asHostText } from '../../../../../bundle/lib/as-host-words.mj
 export function withReadDefaults(args: Record<string, unknown>): Record<string, unknown> {
   const limits = args.limits;
   if (typeof args.profile !== 'string' || !limits || typeof limits !== 'object' || Array.isArray(limits)) return args;
-  const fields = (newestProfileOf(args.profile.trim())?.profile.boundsSchema?.fields ?? {}) as Record<string, { default?: unknown }>;
+  const pinned = typeof args.profile_id === 'string' ? getProfile(args.profile_id) : undefined;
+  const fields = (pinned?.boundsSchema?.fields ?? newestProfileOf(args.profile.trim())?.profile.boundsSchema?.fields ?? {}) as Record<string, { default?: unknown }>;
   const filled: Record<string, unknown> = { ...(limits as Record<string, unknown>) };
   for (const field of classifyEnumSwitches({ fields } as BoundsSchemaLike).readSide) {
     if (filled[field] === undefined && typeof fields[field]?.default === 'string') filled[field] = fields[field].default;
@@ -641,7 +642,7 @@ export function setupBuiltin(deps: BuiltinDeps): BuiltinIntegration {
           '— the Setup mandate itself can never be proposed. In a team, who approves above a limit is the team\'s setting: never name or promise an approver ' +
           '(list-authorizations(domain) shows the rule). Create only. ' + BEFORE_PROPOSING,
         inputSchema: CREATE_MANDATE_INPUT_SCHEMA,
-        prepare: async (args: Record<string, unknown>) => ({ args: withReadDefaults(args) }),
+        prepare: async (args: Record<string, unknown>) => ({ args: withReadDefaults(await pinVersion(args)) }),
         validate: async (args) => {
           const fixed = proposalTargetRefusal(args);
           // Decision 7: never silent — recorded under Blocked even though
@@ -741,8 +742,9 @@ export function setupBuiltin(deps: BuiltinDeps): BuiltinIntegration {
           // `validate` already runs, rather than echoing back anything the
           // AI said (there is nothing left to echo — the field is gone).
           const check = await controlPlaneMandate(true, mandateRequest(args));
-          // The version it would be given under: the control plane's answer (in a team not always the newest).
-          const profile = (check.ok && check.profileId ? getProfile(check.profileId) : undefined) ?? resolved.profile;
+          // The version it is given under: the one sealed into the proposal, else the control plane's answer (in a team not always the newest).
+          const named = typeof args.profile_id === 'string' ? args.profile_id : check.ok ? check.profileId : undefined;
+          const profile = (named ? getProfile(named) : undefined) ?? resolved.profile;
           const targetShortName = resolved.shortName;
           const displayName = profile.name ?? targetShortName;
           // The check could not name the workspace: "Personal" (as always) unless the account has no Personal
@@ -786,6 +788,18 @@ export function setupBuiltin(deps: BuiltinDeps): BuiltinIntegration {
 }
 
 /**
+ * Seals the version a proposal is checked under into it, as `profile_id`: what the card shows is then what an approval gives, and when
+ * the team moved on in between, the approval is refused (`version_changed`), never switched. Always the gateway's own answer: a value the
+ * AI sent is dropped. Without an answer nothing is sealed, and the check that follows refuses with the reason.
+ */
+async function pinVersion(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const { profile_id: _sent, ...own } = args;
+  if (proposalTargetRefusal(own)) return own;
+  const r = await controlPlaneMandate(true, { ...mandateRequest(own), rightsOnly: true });
+  return r.ok && r.profileId ? { ...own, profile_id: r.profileId } : own;
+}
+
+/**
  * The tool's arguments as the control plane's MandateRequest. No `team` —
  * WS3 dropped that argument; mandate-ceremony.ts's own `team`-omitted
  * fallback (the workspace of the person's Delegation mandate) now always
@@ -797,7 +811,8 @@ function mandateRequest(args: Record<string, unknown>): Record<string, unknown> 
   return {
     // The new mandate goes to the workspace of the person's own Setup mandate.
     workspaceOf: DELEGATION_PROFILE,
-    profile: args.profile,
+    // The version sealed into the proposal (see `pinVersion`); a proposal made before that names only the area.
+    profile: typeof args.profile_id === 'string' ? args.profile_id : args.profile,
     limits: args.limits,
     scope: args.scope,
     intent: args.intent,
