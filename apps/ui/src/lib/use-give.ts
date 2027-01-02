@@ -22,6 +22,8 @@ import type { PersonsWord } from '@suveren/approval-card/lib/create-mandate-pref
 export interface GiveRequest {
   team: string;
   profile: string;
+  /** The version written into the AI's proposal this give carries out; the gateway compares it with its own choice. */
+  sealedProfile?: string;
   limits: Record<string, string | number>;
   scope: Record<string, string | number>;
   contextLabels?: Record<string, Record<string, string>>;

@@ -24,8 +24,9 @@ import { WITH_HELLO } from './check-secret';
 export async function giveRequestFromProposal(args: Record<string, unknown>, team: { groupId: string; isPersonal: boolean }): Promise<GiveRequest | null> {
   const a = args as CreateMandateProposalArgs & { title?: unknown };
   const requested = typeof a.profile === 'string' ? a.profile : '';
-  // The sealed version is the one the card shows. Is it still the one to give under? The gateway says so when the give is prepared.
-  const id = typeof a.profile_id === 'string' ? a.profile_id : (await spClient.profileToGive(requested, team.isPersonal ? null : team.groupId)).id;
+  // The gateway's own choice. The version written into the proposal, which the card shows, goes along to be compared with it: when they
+  // differ the gateway refuses at the prepare, before any touch, and the card says to ask for a new proposal.
+  const { id } = await spClient.profileToGive(requested, team.isPersonal ? null : team.groupId);
   const profile = await spClient.getProfile(id);
   const gate = mandatePrefillGate(a);
   const ttlSeconds = gate.templateTtl ?? 0;
@@ -35,6 +36,7 @@ export async function giveRequestFromProposal(args: Record<string, unknown>, tea
   return {
     team: team.isPersonal ? 'personal' : team.groupId,
     profile: id,
+    ...(a.profile_id !== undefined ? { sealedProfile: String(a.profile_id) } : {}),
     limits: carryBoundsForward(gate.bounds, profile) as Record<string, string | number>,
     scope: carryContextForward(gate.context, profile) as Record<string, string | number>,
     intent: gate.gateContent.intent,

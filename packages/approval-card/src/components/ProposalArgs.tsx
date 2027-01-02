@@ -8,6 +8,7 @@ import { PreviewTableView } from './PreviewTableView';
 import { Fragment } from 'react';
 import { argRows, fieldNotes, profileFieldLines, type ArgRow, type ToolDisplay } from '../lib/approval-view';
 import { profileDisplayName } from '../lib/profile-display';
+import { profileVersion } from '@hap/core/profile-choice';
 import { useProfile } from '../lib/profile-cache';
 import { useSourceManifests } from '../lib/source-manifests';
 
@@ -50,9 +51,17 @@ function ProfileName({ row }: { row: ArgRow }) {
   return (
     <>
       {profile?.name ?? profileDisplayName(id)}
-      <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>{id}</div>
+      {/* The full id only when the call named it: a bare area name resolves to the newest version, which need not be the one meant. */}
+      {row.profileRef?.includes('@') && <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>{id}</div>}
     </>
   );
+}
+
+/** "Email 0.12": a profile version in words, never its id. */
+function ProfileVersion({ row }: { row: ArgRow }) {
+  const id = row.profileRef ?? '';
+  const profile = useProfile(id);
+  return <>{`${profile?.name ?? profileDisplayName(id)} ${profileVersion(id)}`.trim()}</>;
 }
 
 /** One argument's value, rendered by its display kind — shared with the
@@ -68,6 +77,7 @@ export function ArgValue({ row, altText }: { row: ArgRow; altText?: string }) {
   }
   switch (row.kind) {
     case 'profile': return <ProfileName row={row} />;
+    case 'profile-version': return <ProfileVersion row={row} />;
     case 'profile-limits': return <ProfileFields row={row} which="limits" />;
     case 'profile-scope': return <ProfileFields row={row} which="scope" />;
     case 'markdown':

@@ -512,10 +512,10 @@ function approverIdsOf(body: unknown): string[] | undefined {
 export type ChangeSignRefusal = Omit<ChangeRefusal, 'code'> & { code: ChangeRefusal['code'] | 'no_check_key' | PasswordRefusal; retryAfterSeconds?: number };
 
 /** The version a mandate goes under, and the sentence about a newer one that waits for a team admin. */
-export interface ProfileToGive { id: string; waits?: string }
+export interface ProfileToGive { id: string; waits?: string; /** The mandate asked about cannot be extended as it is; why, and that Edit moves it. */ editFirst?: string }
 /** One area of a team, as the control plane answers it (mandate-ceremony.ts `TeamAreaVersion`). */
 export type TeamAreaVersion =
-  | { profileId: string; waits?: { version: string; text: string } }
+  | { profileId: string; waits?: { version: string; text: string }; editFirst?: string }
   | { code: string; message: string; version?: string; enabledVersion?: string };
 
 /** The area catalog as the control plane splits it, and who updates this installation (the words for "needs a newer gateway"). */
@@ -902,7 +902,7 @@ class SPClient {
     if (team) {
       const area = profileShortName(profileId);
       const v = (await this.teamVersions(team, [area], profileId.includes('@') ? profileId : undefined))[area];
-      if (v && 'profileId' in v) return { id: v.profileId, ...(v.waits ? { waits: v.waits.text } : {}) };
+      if (v && 'profileId' in v) return { id: v.profileId, ...(v.waits ? { waits: v.waits.text } : {}), ...(v.editFirst ? { editFirst: v.editFirst } : {}) };
       throw new Error(v?.message ?? 'The gateway could not read its areas. Try again in a moment.');
     }
     const lists = await this.listProfileVersions();

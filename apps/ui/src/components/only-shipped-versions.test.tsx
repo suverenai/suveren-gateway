@@ -135,6 +135,36 @@ describe('in a team the page asks the control plane, with the version of the man
   });
 });
 
+describe('Extend without device keys in a team', () => {
+  const item = { profile_id: P('0.9').id, authorization_id: 'a', frame: {}, attested_domains: [], path: 'a', remaining_seconds: 10 } as never;
+  const WHY = 'Your team uses Garden 0.10 now, and this mandate is on 0.9. Nothing was extended. Choose Edit on the mandate to move it to 0.10.';
+  const open = async (v: object, more: object = {}) => {
+    team.current = { id: 'g', name: 'Sales Vienna', isPersonal: false };
+    vi.spyOn(spClient, 'profileToGive').mockResolvedValue(v as never);
+    vi.spyOn(spClient, 'getProfile').mockImplementation(async (id) => ({ id, ttl: { default: 1, max: id === P('0.9').id ? 30 * 86400 : 365 * 86400 } }) as never);
+    const edit = vi.fn();
+    await act(async () => { render(<ExtendAuthModal item={item} onClose={() => {}} onSuccess={() => {}} onEdit={edit} {...more} />); });
+    return edit;
+  };
+  it('a stricter version is used now: the reason at once, and Edit in place of Extend', async () => {
+    const edit = await open({ id: P('0.10').id, editFirst: WHY });
+    expect((await screen.findByRole('alert')).textContent).toBe(WHY);
+    expect(screen.queryByRole('button', { name: 'Extend' })).toBeNull();
+    screen.getByRole('button', { name: 'Edit' }).click();
+    expect(edit).toHaveBeenCalledOnce();
+  });
+  it('otherwise Extend stays, with the longest duration of the mandate\'s OWN version', async () => {
+    await open({ id: P('0.10').id });
+    expect((screen.getByRole('button', { name: 'Extend' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByRole('button', { name: '1y' })).toBeNull();
+  });
+  it('with device keys an extension is a change that moves by itself: no Edit', async () => {
+    await open({ id: P('0.10').id, editFirst: WHY }, { onPickDuration: () => {} });
+    expect(screen.getByRole('button', { name: 'Extend' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
 describe('the version a mandate goes under (give again, edit, extend, the card)', () => {
   it('the newest shipped one; never an older one than the mandate has; never an unchecked list', async () => {
     json(200, { profiles: [P('0.9'), P('0.10')], notShipped: [P('0.11')] });

@@ -67,6 +67,11 @@ export interface MandateRequest {
   workspaceOf?: string;
   /** Full profile id, or the short name ("sales") for its newest version that this gateway ships. */
   profile: string;
+  /**
+   * The version written into the AI's proposal this request carries out (`profile_id`). Only compared with this gateway's own choice: a
+   * proposal from before the gateway wrote it itself may hold one the AI chose. When they differ nothing is given, whoever asks.
+   */
+  sealedProfile?: string;
   /** Limits (bounds), without `profile` — added here. */
   limits: Record<string, unknown>;
   /** Scope (context). */
@@ -375,20 +380,26 @@ async function checkRenewal(req: Pick<RenewRequest, 'groupId' | 'profileId'>, de
   const team = await teamOf(deps, req.groupId);
   if (!team) return;
   const now = await resolveWorkspaceAndRight({ team: team.id, profile: shortOf(req.profileId) }, deps);
-  const apart = compareProfileVersions(req.profileId, now.profile.id);
-  if (apart === 0) return;
-  const lists = await versionsOf(deps, req.profileId);
-  if (!lists.profiles.some(p => p.id === req.profileId)) return; // resolveProfile says why
-  if (apart > 0) refuseNotEnabled(now.name, req.profileId, team);
-  if (await mayStay(deps, lists, req.profileId)) return;
+  if (compareProfileVersions(req.profileId, now.profile.id) > 0) refuseNotEnabled(now.name, req.profileId, team);
+  const why = await editFirst(deps, now, req.profileId);
+  if (why) refuse(why, 'version_changed');
+}
+
+/** Why a mandate on this version cannot be extended as it is, or null: the team is on a newer one that does more than add permission. */
+async function editFirst(deps: VersionDeps, now: { name: string; profile: AgentProfile }, held: string): Promise<string | null> {
+  if (compareProfileVersions(held, now.profile.id) >= 0) return null;
+  const lists = await versionsOf(deps, held);
+  if (!lists.profiles.some(p => p.id === held)) return null; // not listed or not shipped: resolveProfile says why
+  if (await mayStay(deps, lists, held)) return null;
   const v = safeId(versionOf(now.profile.id));
-  refuse(`Your team uses ${now.name} ${v} now, and this mandate is on ${safeId(versionOf(req.profileId))}. Nothing was extended. Choose Edit on the mandate to move it to ${v}.`, 'version_changed');
+  return `Your team uses ${now.name} ${v} now, and this mandate is on ${safeId(versionOf(held))}. Nothing was extended. Choose Edit on the mandate to move it to ${v}.`;
 }
 
 /** The team a mandate belongs to, or null for the personal workspace. */
 async function teamOf(deps: VersionDeps, groupId: string): Promise<{ id: string; name: string } | null> {
-  const groups = ((await deps.as('GET', '/api/groups')).body?.groups ?? []) as Array<{ id: string; name: string; isPersonal?: boolean }>;
-  const group = groups.find(g => g.id === groupId);
+  const res = await deps.as('GET', '/api/groups').catch(() => null);
+  if (res?.status !== 200 || !Array.isArray(res.body?.groups)) return refuse('Your workspaces could not be read. Nothing was changed. Try again in a moment.');
+  const group = (res.body.groups as Array<{ id: string; name: string; isPersonal?: boolean }>).find(g => g.id === groupId);
   if (!group) return refuse('This mandate belongs to a workspace you are not in.');
   return group.isPersonal ? null : group;
 }
@@ -453,7 +464,7 @@ async function activeTeamOf<G extends { id: string }>(deps: CeremonyDeps, groups
 }
 
 /** The workspace, the profile and the person's right to give it — everything before limits and scope. */
-export async function resolveWorkspaceAndRight(req: Pick<MandateRequest, 'team' | 'profile' | 'workspaceOf'>, deps: CeremonyDeps) {
+export async function resolveWorkspaceAndRight(req: Pick<MandateRequest, 'team' | 'profile' | 'sealedProfile' | 'workspaceOf'>, deps: CeremonyDeps) {
   const user = deps.user;
   if (!user) refuse('The gateway is not signed in.');
 
@@ -484,13 +495,20 @@ export async function resolveWorkspaceAndRight(req: Pick<MandateRequest, 'team' 
   const team = isPersonal ? null : await teamVersion(deps, group, req.profile.trim().includes('@') ? shortOf(req.profile.trim()) : req.profile.trim());
   const profile = team?.profile ?? await resolveProfile(deps, req.profile);
   const name = allowlisted(profile.name) ?? safeId(shortOf(profile.id)) ?? 'this area';
+  if (req.sealedProfile !== undefined) {
+    const now = team ? profile : req.profile.includes('@') ? await resolveProfile(deps, shortOf(req.profile.trim())) : profile;
+    if (req.sealedProfile !== now.id) {
+      const v = safeId(versionOf(now.id));
+      const asked = shortOf(req.sealedProfile) === shortOf(now.id) ? versionOf(req.sealedProfile) : '';
+      refuse({
+        ai: `${team ? `Your team uses ${name} ${v}` : `${name} ${v} is used`} now, so this proposal no longer fits. Nothing was given. Propose the mandate again.`,
+        person: `This proposal is for ${/^[0-9.]{1,12}$/.test(asked) ? `${name} ${asked}` : 'another version'}, but ${v} is used now. Nothing was given. Ask your AI to propose it again.`,
+      }, 'version_changed');
+    }
+  }
   // A version named in full is the one the person was shown. When it is not the team's (any more), nothing is switched under them.
   if (team && req.profile.includes('@') && req.profile.trim() !== profile.id) {
-    const now = `Your team uses ${name} ${safeId(versionOf(profile.id))} now`;
-    refuse({
-      ai: `${now}, so this proposal no longer fits. Nothing was given. Propose the mandate again.`,
-      person: `${now}. Nothing was given. Start again, so you see what you sign.`,
-    }, 'version_changed');
+    refuse(`Your team uses ${name} ${safeId(versionOf(profile.id))} now. Nothing was given. Start again, so you see what you sign.`, 'version_changed');
   }
 
   // Rights — the Authority Server's team authority gate, up front.
@@ -528,7 +546,7 @@ export async function checkMandateRight(
 
 /** What the page shows for one area of a team before anything is filled in: the version to give, or why there is none. */
 export type TeamAreaVersion =
-  | { profileId: string; waits?: { version: string; text: string } }
+  | { profileId: string; waits?: { version: string; text: string }; /** With `held`: it cannot be extended on its own version; this says why and what to do. */ editFirst?: string }
   | { code: string; message: string; version?: string; enabledVersion?: string };
 
 /**
@@ -551,7 +569,8 @@ export async function teamAreaVersions(team: string, areas: string[], deps: Cere
         await resolveProfile(d, held, 'mandate');
         refuseNotEnabled(r.name, held, r.group);
       }
-      return [area, { profileId: r.profile.id, ...(r.waits ? { waits: r.waits } : {}) }];
+      const edit = held ? await editFirst(d, r, held) : null;
+      return [area, { profileId: r.profile.id, ...(r.waits ? { waits: r.waits } : {}), ...(edit ? { editFirst: edit } : {}) }];
     } catch (err) {
       if (!(err instanceof MandateRefused)) throw err;
       return [area, { code: err.code ?? 'refused', message: err.person ?? err.message, ...(err.detail ?? {}) }];

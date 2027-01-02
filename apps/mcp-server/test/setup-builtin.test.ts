@@ -301,9 +301,9 @@ describe('setup__create_mandate', () => {
     const { call, approve, submitProposal } = mandateTool();
     await call({ ...ARGS, profile_id: 'p/sales@0.1' });
     expect(JSON.stringify(submitProposal.mock.calls[0])).not.toContain('sales@0.1');
-    expect(seen.map(s => s.request.profile)).toEqual(['sales', 'p/sales@0.3']);
+    expect(seen.map(s => s.request.sealedProfile)).toEqual([undefined, 'p/sales@0.3']);
     const done = await approve();
-    expect(seen.at(-1)).toMatchObject({ dryRun: false, request: { profile: 'p/sales@0.3' } });
+    expect(seen.at(-1)).toMatchObject({ dryRun: false, request: { profile: 'sales', sealedProfile: 'p/sales@0.3' } });
     expect(done.text).toContain('Propose the mandate again.');
   });
 

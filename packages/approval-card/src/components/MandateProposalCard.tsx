@@ -93,6 +93,8 @@ export const MANDATE_TITLE_BY_AI = 'Title, written by the AI';
 export interface MandateCardModel {
   /** The area's name ("Customers") and its icon. */
   area: string;
+  /** The version of the area the mandate goes under ("0.12"), beside its name. Absent when the proposal does not name one. */
+  areaVersion?: string;
   areaIcon?: ReactNode;
   /** "2 min": how long ago it was proposed. */
   age: string;
@@ -174,7 +176,7 @@ export function MandateProposalBody({ model, slots = {}, titleTestId = 'approval
       <div className="av3-type" style={{ order: 0 }} data-testid="approval-type">
         <span className="av3-mtag">Mandate</span>
         <ModeBadge mode={model.mode} />
-        <span className="av3-area">{model.areaIcon}{model.area}</span>
+        <span className="av3-area">{model.areaIcon}{model.area}{model.areaVersion ? ` ${model.areaVersion}` : ''}</span>
         <span>{model.age}</span>
         {model.testSetup && <span className="sim-mark">Test setup</span>}
       </div>

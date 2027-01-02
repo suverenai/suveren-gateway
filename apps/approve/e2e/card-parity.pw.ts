@@ -11,7 +11,7 @@ import { CASES } from '../fixture/cases';
 const SHOTS = process.env.SHOTS_DIR;
 
 interface Seen {
-  mode: string | null; band: string | null; title: string; ai: string | null; valid: string; limits: string[]; scope: string[]; workspace: string | null;
+  area: string | null; mode: string | null; band: string | null; title: string; ai: string | null; valid: string; limits: string[]; scope: string[]; workspace: string | null;
   name: string | null; intent: string | null; request: string | null; history: string | null; summary: string | null;
 }
 
@@ -30,6 +30,7 @@ async function seen(page: Page, id: string, card: 'gateway' | 'phone', width: nu
   const text = async (sel: string) => (await page.locator(sel).first().textContent({ timeout: 500 }).catch(() => null))?.replace(/\s+/g, ' ').trim() ?? null;
   const pairs = async (sel: string) => page.locator(`${sel} [data-testid=fact-label]`).evaluateAll((labels) => labels.map((l) => `${l.textContent}: ${(l.nextElementSibling as HTMLElement).textContent}`));
   const out: Seen = {
+    area: await text('[data-testid=approval-type] .av3-area'),
     mode: await text('[data-testid=mode-badge]'),
     band: await text('[data-testid=commitment-band]'),
     title: (await text(card === 'phone' ? '[data-testid=give-title]' : '[data-testid=approval-summary]'))!,
@@ -58,8 +59,14 @@ for (const width of [390, 1100]) {
       const gateway = await seen(page, c.id, 'gateway', width, 'dark');
       // The gateway card also shows the host's own rows ("Decide by …") that the phone has none of; the facts are the card's own.
       const phone = await seen(page, c.id, 'phone', width, 'dark');
-      for (const key of ['mode', 'band', 'title', 'ai', 'valid', 'limits', 'scope', 'workspace', 'name', 'intent', 'summary', 'request', 'history'] as const) {
+      for (const key of ['area', 'mode', 'band', 'title', 'ai', 'valid', 'limits', 'scope', 'workspace', 'name', 'intent', 'summary', 'request', 'history'] as const) {
         expect(phone[key], `${c.id} ${width}px: ${key}`).toEqual(gateway[key]);
+      }
+      // The version stands beside the area, in words; the full id of the profile is nowhere on either card, folded rows included.
+      expect(gateway.area).toMatch(new RegExp(`^\\S.* ${c.version.replace('.', '\\.')}$`));
+      for (const card of ['gateway', 'phone'] as const) {
+        await seen(page, c.id, card, width, 'dark');
+        expect(await page.locator(`[data-testid=parity-${card}]`).textContent()).not.toMatch(/profile.?id|hap-profiles|@\d/i);
       }
       expect(gateway.valid).toMatch(/^\d+ (days|hours) \(until .+\)$/);
       expect(gateway.limits.length).toBeGreaterThan(0);

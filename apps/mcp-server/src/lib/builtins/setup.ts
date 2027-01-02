@@ -532,6 +532,7 @@ export function setupBuiltin(deps: BuiltinDeps): BuiltinIntegration {
           // Shown like the mandate screen: limits and scope by the profile's own names.
           approvalView: {
             profile: { label: 'Profile', kind: 'profile' },
+            profile_id: { label: 'Version', kind: 'profile-version' },
             limits: { label: 'Limits', kind: 'profile-limits', profileArg: 'profile' },
             scope: { label: 'Scope', kind: 'profile-scope', profileArg: 'profile' },
             intent: { label: 'Intent', kind: 'markdown' },
@@ -539,7 +540,7 @@ export function setupBuiltin(deps: BuiltinDeps): BuiltinIntegration {
             duration_hours: { label: 'Valid for (hours)' },
             title: { label: 'Title' },
           },
-          preview: { tool: 'describe_mandate_proposal', args: { profile: 'profile', limits: 'limits', scope: 'scope', intent: 'intent', mode: 'mode', duration_hours: 'duration_hours', title: 'title' } },
+          preview: { tool: 'describe_mandate_proposal', args: { profile: 'profile', profile_id: 'profile_id', limits: 'limits', scope: 'scope', intent: 'intent', mode: 'mode', duration_hours: 'duration_hours', title: 'title' } },
         },
         // Internal preview tools (DL1): never listed, never callable by an
         // agent (BuiltinTool.internal — enforced in index.ts and
@@ -811,8 +812,9 @@ function mandateRequest(args: Record<string, unknown>): Record<string, unknown> 
   return {
     // The new mandate goes to the workspace of the person's own Setup mandate.
     workspaceOf: DELEGATION_PROFILE,
-    // The version sealed into the proposal (see `pinVersion`); a proposal made before that names only the area.
-    profile: typeof args.profile_id === 'string' ? args.profile_id : args.profile,
+    profile: args.profile,
+    // The version sealed into the proposal (see `pinVersion`): the control plane holds it against its own choice. Absent in an older one.
+    ...(args.profile_id !== undefined ? { sealedProfile: String(args.profile_id) } : {}),
     limits: args.limits,
     scope: args.scope,
     intent: args.intent,

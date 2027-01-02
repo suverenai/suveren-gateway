@@ -31,9 +31,11 @@ interface Props {
   onSuccess: () => void;
   /** A gateway with a device chain: the chosen duration goes to the Change screen (Touch ID), not straight to renew. */
   onPickDuration?: (ttlSeconds: number) => void;
+  /** Opens Edit for this mandate: offered when it cannot be extended on its version. */
+  onEdit?: () => void;
 }
 
-export function ExtendAuthModal({ item, onClose, onSuccess, onPickDuration }: Props) {
+export function ExtendAuthModal({ item, onClose, onSuccess, onPickDuration, onEdit }: Props) {
   const { user, activeDomain, group, groupId } = useAuth();
 
   // The profile's max TTL caps what the AS will sign — it now REJECTS (not
@@ -45,18 +47,22 @@ export function ExtendAuthModal({ item, onClose, onSuccess, onPickDuration }: Pr
   // (mandate-ceremony planMandateChange): offer what that version allows, not the old one's maximum. When there is none (the gateway
   // must be updated first) the person reads that here, and nothing is offered.
   const [cannot, setCannot] = useState('');
+  const [editInstead, setEditInstead] = useState(false);
   // In a team: a newer version waits for an admin; the mandate stays on its own meanwhile.
   const [waits, setWaits] = useState('');
   useEffect(() => {
     let cancelled = false;
     setCannot('');
+    setEditInstead(false);
     void (async () => {
       let id = item.profile_id;
-      if (onPickDuration) {
+      // Without device keys the mandate is renewed on its own version; in a team the gateway says first whether it may be.
+      if (onPickDuration || !group?.isPersonal) {
         try {
           const v = await spClient.profileToGive(item.profile_id, group?.isPersonal ? null : groupId);
-          id = v.id;
+          if (onPickDuration) id = v.id;
           if (!cancelled) setWaits(v.waits ?? '');
+          if (!onPickDuration && v.editFirst) { if (!cancelled) { setCannot(v.editFirst); setEditInstead(true); } return; }
         } catch (e) {
           if (!cancelled) setCannot(e instanceof Error ? e.message : String(e));
           return;
@@ -196,9 +202,13 @@ export function ExtendAuthModal({ item, onClose, onSuccess, onPickDuration }: Pr
 
         <div className="modal-footer">
           <button className="btn btn-secondary" onClick={onClose} disabled={submitting}>Cancel</button>
+          {editInstead && onEdit ? (
+            <button className="btn btn-primary" onClick={onEdit}>Edit</button>
+          ) : (
           <button className="btn btn-primary" onClick={handleExtend} disabled={submitting || !!cannot}>
             {submitting ? 'Extending...' : 'Extend'}
           </button>
+          )}
         </div>
       </div>
     </div>
