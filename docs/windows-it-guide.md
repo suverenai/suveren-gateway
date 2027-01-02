@@ -12,6 +12,9 @@ certificate, and distributes it** through your normal software deployment
 Every release is published on GitHub:
 <https://github.com/suverenai/suveren-gateway/releases>
 
+Use version 0.59.0 or newer. The installers of 0.58.0 and older have a fault: when they run silently, Windows closes
+other programs that have a Suveren file open, without asking.
+
 Download three files for the version you want:
 - `suveren-gateway-X.Y.Z-windows-unsigned.msi` — the installer (unsigned)
 - `suveren-gateway-X.Y.Z-windows-signing-kit.zip` — everything needed to sign it yourself

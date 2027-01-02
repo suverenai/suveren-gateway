@@ -1,5 +1,7 @@
 # Architecture
 
+> **This page is older than the rest.** It was written for protocol v0.4 and still uses its words and examples: SP = Authority Server, attestation = mandate, receipt = ticket, context = scope, `spend@0.4` = today's `charge` profile. Some file names and steps have changed since. For the current behaviour read the [README](../README.md) and the [Security Model](security.md).
+
 ## System Overview
 
 The Suveren Gateway is a local runtime that sits between AI agents and external tools. It enforces human-defined authorization bounds on every tool call through cryptographic verification and AS-issued receipts.
