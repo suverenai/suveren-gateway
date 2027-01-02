@@ -14,11 +14,24 @@ import { resolveAreaName, registerConnectorAreaIcons, noteCheckedCatalog, type A
 
 let cache: Promise<ProfileSummary[]> | null = null;
 
-/** How long a mounted reader waits before it asks again for a catalog that could not be read. */
-const RETRY_MS = 5_000;
-let failed = false;
 /** Tests only. */
 export function resetAreaCatalogForTests(): void { cache = null; failed = false; }
+let failed = false;
+
+/** The pause before the n-th new try (from 0): 2 s, 4 s, 8 s, … up to a minute. */
+export const retryPause = (n: number): number => Math.min(2_000 * 2 ** n, 60_000);
+
+/** Reads until it works, with a growing pause after each failure, and hands the value over once. Returns how to stop. */
+export function readUntilOk<T>(read: () => Promise<T>, done: (value: T) => void): () => void {
+  let live = true;
+  let again: ReturnType<typeof setTimeout> | undefined;
+  const go = (n: number): void => void read().then(
+    v => { if (live) done(v); },
+    () => { if (live) again = setTimeout(() => go(n + 1), retryPause(n)); },
+  );
+  go(0);
+  return () => { live = false; if (again) clearTimeout(again); };
+}
 
 /** Fetches `/api/profiles` once per page load; failure resolves to an empty
  *  catalog, never rejects — callers fall back to `resolveAreaName`'s own
@@ -46,14 +59,11 @@ export function loadAreaCatalog(): Promise<ProfileSummary[]> {
 export function useAreaCatalog(): AreaCatalogEntry[] {
   const [catalog, setCatalog] = useState<AreaCatalogEntry[]>([]);
   useEffect(() => {
-    let live = true;
-    let again: ReturnType<typeof setTimeout> | undefined;
-    const read = () => void loadAreaCatalog().then(c => {
-      if (!live) return;
-      if (failed) again = setTimeout(read, RETRY_MS); else setCatalog(c);
-    });
-    read();
-    return () => { live = false; if (again) clearTimeout(again); };
+    return readUntilOk(async () => {
+      const c = await loadAreaCatalog();
+      if (failed) throw new Error('the areas could not be read');
+      return c;
+    }, setCatalog);
   }, []);
   return catalog;
 }
