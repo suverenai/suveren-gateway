@@ -131,6 +131,13 @@ export function cannotReadLine(names: string[]): string {
   return `${names.join(', ')} cannot read this request. It could not be shared with them when it was made.`;
 }
 
+/** The version a mandate opened from this card goes under. A host with a mandate screen but without the choice cannot open it. */
+function versionToGive(profileId: string) {
+  const d = hostData();
+  if (!d.profileToGive) throw new Error('Could not open the mandate screen.');
+  return d.profileToGive(profileId);
+}
+
 export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDisplay, manifests, onContentState, onShownSnapshot, nameOf, mandateTitle, topExtras, onMandateArgs }: Props) {
   const [expanded, setExpanded] = useState(false);
   const [editingBeforeSigning, setEditingBeforeSigning] = useState(false);
@@ -214,7 +221,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
       }
       const args = content.toolArgs as CreateMandateProposalArgs;
       const requested = typeof args.profile === 'string' ? args.profile : '';
-      const newest = await hostData().profileToGive!(requested);
+      const newest = await versionToGive(requested);
       const newProfile = await hostData().getProfile(newest.id);
       const prefill = mandatePrefillGate(args);
       const bounds = carryBoundsForward(prefill.bounds, newProfile);
@@ -249,7 +256,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
       if (!args?.mandate_id || !args.change) { setEditError('This content is not readable on this device yet.'); return; }
       const old = (await hostData().getEnrichedAuthorizations()).find((a) => a.authorizationId === args.mandate_id);
       if (!old) { setEditError('The mandate is no longer active.'); return; }
-      const newest = await hostData().profileToGive!(old.profileId);
+      const newest = await versionToGive(old.profileId);
       const prefill = applyChangeForEdit(old, args);
       openMandateScreen!([
         ['agentAuth', JSON.stringify({

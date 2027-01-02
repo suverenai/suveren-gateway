@@ -212,12 +212,8 @@ const S13_BASE = liveTexts({
   changeNotYours: 'Only the person who gave this mandate can change it.', // 306
   changeNotActive: 'This mandate has ended already, so there is nothing to change.', // 307
   changeCancelled: 'Cancelled. Nothing changed.', // 308
-  /** DRAFT: longer than the area allows (the gateway's own sentence is written for the AI). */
-  changeTooLong: (max: string): string => `This mandate can last at most ${max}. Choose ${max} or less.`,
-  /** DRAFT: the newer version of the area has a limit this mandate does not set (the gateway's own sentence is written for the AI). */
-  changeValueNeeded: (fields: string): string => `The new version of this area needs a value for: ${fields}. Choose Edit and set it.`,
-  /** DRAFT: the gateway did not answer, or not with a reason. Claims nothing about the mandate: a lost answer may follow a signature. */
-  changeOther: 'The gateway did not confirm the change. Look at the mandate, then try again.',
+  /** The gateway did not answer, or not with a reason. Claims nothing about the mandate: a lost answer may follow a signature. */
+  changeOther: 'The gateway did not confirm the change. Check whether the mandate shows it. If not, try again.',
   changeVersionMove: (from: string, to: string): string => `This also moves the area from version ${from} to ${to}.`, // 297
   // Step 13 rule: the difference list also covers approvers, team limits and the approval count (open Q15 of the mockup).
   // No sentence in the mockup (settled 2027-01-01):

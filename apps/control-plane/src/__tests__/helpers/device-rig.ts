@@ -30,7 +30,7 @@ import type { StubAs } from './stub-as';
 import { createMandateRouter } from '../../routes/mandate';
 import { createInternalMandateRouter } from '../../routes/internal-mandate';
 import { asAuthHeaders } from '../../lib/as-credential';
-import { computeIntentDisclosureHash } from '@hap/core';
+import { computeIntentDisclosureHash, computeProfileHash } from '@hap/core';
 import type { CeremonyDeps } from '../../lib/mandate-ceremony';
 import type { MandateGrants } from '../../lib/mandate-grants';
 import { discardReason, signInFailedReason } from '../../lib/session-reasons';
@@ -273,7 +273,7 @@ export async function bootGateway(o: BootOptions): Promise<GatewayRig> {
     const ceremonyDeps = ceremonyOut = (): Omit<CeremonyDeps, 'newAuthorizationId'> => ({
       user: vault.getSessionUser(), as,
       // the stub serves one profile, and this gateway ships it
-      shippedProfiles: async () => ((await as('GET', '/api/profiles')).body?.profiles ?? []).map((p: { id: string }) => p.id),
+      shippedProfiles: async () => Promise.all(((await as('GET', '/api/profiles')).body?.profiles ?? []).map(async (p: { id: string }) => ({ id: p.id, hash: computeProfileHash((await as('GET', `/api/profiles/${encodeURIComponent(p.id)}`)).body) }))),
       encrypt: async (_intent, recipients) => ({
         intentCiphertext: 'Y2lwaGVy', encryptedKeys: Object.fromEntries(recipients.map(r => [r.userId, { ct: 'a', enc: 'b' }])),
         approversFrozen: recipients.map(r => r.userId), intentDisclosureHash: computeIntentDisclosureHash('Y2lwaGVy', recipients.map(r => r.userId)),

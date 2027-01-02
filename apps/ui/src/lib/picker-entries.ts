@@ -9,7 +9,7 @@
  * old grants). An area served only in versions this gateway does not ship stays in
  * the list and says that the gateway must be updated.
  */
-import { compareProfileVersions, gatewayOutdatedText, profileShortName as shortOf } from '@hap/core/profile-choice';
+import { gatewayOutdatedText, newestPerArea, profileShortName as shortOf, profileVersion, type UpdateBy } from '@hap/core/profile-choice';
 import type { ProfileSummary, IntegrationManifest, McpIntegrationStatus, BuiltinStatus } from './sp-client';
 
 export interface PickerEntry {
@@ -46,20 +46,6 @@ function areasOfManifest(m: IntegrationManifest): string[] {
   return out;
 }
 
-function latestByShort(profiles: ProfileSummary[], wanted: Set<string>): Map<string, ProfileSummary> {
-  const latest = new Map<string, ProfileSummary>();
-  for (const p of profiles) {
-    const s = shortOf(p.id);
-    if (!wanted.has(s)) continue;
-    const existing = latest.get(s);
-    // Numeric-aware compare so 0.10 > 0.9.
-    if (!existing || compareProfileVersions(p.id, existing.id) > 0) {
-      latest.set(s, p);
-    }
-  }
-  return latest;
-}
-
 export function pickerEntries(
   profiles: ProfileSummary[],
   manifests: IntegrationManifest[],
@@ -67,14 +53,14 @@ export function pickerEntries(
   builtins: BuiltinStatus[],
   /** The versions the Authority Server lists and this gateway does not ship: never offered, only named as the reason. */
   notShipped: ProfileSummary[] = [],
+  updateBy: UpdateBy = 'person',
 ): PickerEntry[] {
-  const wanted = new Set<string>([
-    ...manifests.flatMap(m => areasOfManifest(m)),
-    ...builtins.map(b => shortOf(b.profile)),
-  ]);
-  const latest = latestByShort(profiles, wanted);
-  const tooNew = latestByShort(notShipped, wanted);
-  const outdated = (short: string) => (latest.has(short) ? {} : { ready: false, cannotGive: gatewayOutdatedText.noCommonVersion(tooNew.get(short)?.name ?? short) });
+  const latest = newestPerArea(profiles);
+  const tooNew = newestPerArea(notShipped);
+  const outdated = (short: string) => {
+    const p = latest.has(short) ? undefined : tooNew.get(short);
+    return p ? { ready: false, cannotGive: gatewayOutdatedText({ what: 'area', area: p.name ?? short, version: profileVersion(p.id) }, updateBy) } : {};
+  };
   const entries: PickerEntry[] = [];
 
   // One entry per INSTALLED INTEGRATION, not per profile: several connectors can

@@ -4,6 +4,7 @@
  * Covers every caller of planMandate: the AI's setup__create_mandate (`durationHours`), the give page
  * (`ttlSeconds`) and change_mandate. A MADE-UP profile: the rule reads `ttl.max` only, never a profile name.
  */
+import { computeProfileHash } from '@hap/core';
 import { describe, it, expect, vi } from 'vitest';
 import { planMandate, MandateRefused, durationTooLongText, type CeremonyDeps, type MandateRequest } from '../lib/mandate-ceremony';
 
@@ -21,7 +22,7 @@ const as: CeremonyDeps['as'] = async (_m, path) => {
   if (path.startsWith('/api/profiles/')) return { status: 200, body: SHOP };
   return { status: 404, body: {} };
 };
-const deps = { as, shippedProfiles: async () => [SHOP.id], user: USER, encrypt: vi.fn(), deliverGateContent: vi.fn(async () => {}), newAuthorizationId: () => 'authz_new' } as unknown as CeremonyDeps;
+const deps = { as, shippedProfiles: async () => [{ id: SHOP.id, hash: computeProfileHash(SHOP as never) }], user: USER, encrypt: vi.fn(), deliverGateContent: vi.fn(async () => {}), newAuthorizationId: () => 'authz_new' } as unknown as CeremonyDeps;
 const REQ: MandateRequest = { team: 'personal', profile: SHOP.id, limits: {}, scope: {}, intent: 'Refund.', mode: 'automatic' };
 
 async function refusal(req: MandateRequest): Promise<MandateRefused> {

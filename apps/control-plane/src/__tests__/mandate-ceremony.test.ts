@@ -22,7 +22,7 @@ const SALES = JSON.parse(readFileSync(join(profilesDir, 'sales', '0.4.profile.js
 const DELEGATION = JSON.parse(readFileSync(join(profilesDir, 'delegation', '0.1.profile.json'), 'utf8'));
 const REPORTING = JSON.parse(readFileSync(join(profilesDir, 'reporting', '0.2.profile.json'), 'utf8'));
 /** What this gateway ships: everything the stand-in lists (the choice itself is tested in shipped-profile-versions.test.ts). */
-const SHIPPED = [SALES.id, DELEGATION.id, REPORTING.id, SALES.id.replace('@0.4', '@0.2'), SALES.id.replace('@0.4', '@0.3')];
+const SHIPPED = [SALES, DELEGATION, REPORTING, { ...SALES, id: SALES.id.replace('@0.4', '@0.2'), version: '0.2' }, { ...SALES, id: SALES.id.replace('@0.4', '@0.3'), version: '0.3' }];
 const USER = { id: 'u_anna', did: 'did:key:anna' };
 
 const LIMITS = {
@@ -70,7 +70,7 @@ function deps(as: CeremonyDeps['as'], over: Partial<CeremonyDeps> = {}) {
     approversFrozen: recipients.map((r) => r.userId), intentDisclosureHash: 'sha256:disclosure',
   }));
   const deliverGateContent = vi.fn(async () => {});
-  const d: CeremonyDeps = { as, shippedProfiles: async () => SHIPPED, user: USER, encrypt, deliverGateContent, newAuthorizationId: () => 'authz_new', ...over };
+  const d: CeremonyDeps = { as, shippedProfiles: async () => SHIPPED.map(p => ({ id: p.id, hash: computeProfileHash(p) })), user: USER, encrypt, deliverGateContent, newAuthorizationId: () => 'authz_new', ...over };
   return { d, encrypt, deliverGateContent };
 }
 

@@ -45,7 +45,7 @@ import { agentAccess, bindRefusal, isLocalHost, resolveAgentToken, resolveBindHo
 import { holdOtherLoopback, LoopbackTaken, mainListenHost, otherLoopback } from '../src/lib/loopback-listen';
 import { readPairing } from '../src/lib/as-pairing';
 import { isGatewayOwnCredential } from '../src/lib/gateway-own-credentials';
-import { loadProfiles, shippedProfileIds } from '../src/lib/profile-loader';
+import { loadProfiles, shippedProfiles } from '../src/lib/profile-loader';
 import { loadManifests, getAllManifests, getManifest, getSignInGroups, isCompanyManifest } from '../src/lib/manifest-loader';
 import { loadCompanyConnectors, companyLoadResult, dropUntrustedSourceEnv } from '../src/lib/company-connectors';
 import { planReplacement } from '../src/lib/connector-replacement';
@@ -372,11 +372,11 @@ app.post('/internal/clear-session', internalOnly, (req: Request, res: Response) 
 });
 
 /**
- * The profile versions this gateway ships, as full ids: the ones a mandate can be checked against here. The control plane offers and
+ * The profile versions this gateway ships, as full ids with the hash of each copy: the ones a mandate can be checked against here. The control plane offers and
  * gives only these (its lib/shipped-profiles.ts). The one list of them in the gateway.
  */
 app.get('/internal/profiles', internalOnly, (_req: Request, res: Response) => {
-  res.json({ ids: shippedProfileIds() });
+  res.json({ profiles: shippedProfiles() });
 });
 
 /**
@@ -413,7 +413,7 @@ app.post('/internal/signed-mandate', internalOnly, (req: Request, res: Response)
   const id = (req.body as { authorizationId?: unknown } | undefined)?.authorizationId;
   if (typeof id !== 'string' || !id) { res.status(400).json({ error: 'Missing authorizationId' }); return; }
   const read = readSignedMandate(state, id);
-  if ('refusal' in read) { res.status(409).json({ error: read.refusal, code: read.code }); return; }
+  if ('refusal' in read) { res.status(409).json({ error: read.refusal, code: read.code, ...(read.area ? { area: read.area, version: read.version } : {}) }); return; }
   const p = latestSigned(read.authorization)?.payload;
   res.json({
     old: read.old, short: read.short,

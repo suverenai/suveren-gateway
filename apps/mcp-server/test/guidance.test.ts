@@ -305,8 +305,8 @@ describe('2. how to get a missing mandate', () => {
   });
 
   it('the area exists only in a version this gateway does not know: update the gateway, never propose it', () => {
-    const t = howToGetMandate('email', 'Post', args(heldSetup('email', 'review'), new Map([['email', { teamCode: 'gateway_outdated' }]])));
-    expect(t).toContain('Tell the person to update the Suveren Gateway first.');
+    const t = howToGetMandate('email', 'Post', args(heldSetup('email', 'review'), new Map([['email', { teamCode: 'gateway_outdated', blocked: 'Blocked: this gateway is too old for Email 0.13. Tell the person the Suveren Gateway has to be updated first. Nothing else helps until then.' }]])));
+    expect(t).toBe('Blocked: this gateway is too old for Email 0.13. Tell the person the Suveren Gateway has to be updated first. Nothing else helps until then.');
     expect(t).not.toContain('Propose it with');
   });
 

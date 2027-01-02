@@ -10,7 +10,7 @@ import {
   type BuiltinStatus,
   effectiveGrantors,
 } from '../lib/sp-client';
-import { compareProfileVersions, profileVersion } from '@hap/core/profile-choice';
+import { compareProfileVersions, profileVersion, type UpdateBy } from '@hap/core/profile-choice';
 import { pickerEntries, findPreselectedEntry } from '../lib/picker-entries';
 import { isTeamAdmin, mandateRight } from '../lib/mandate-rights';
 import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
@@ -54,6 +54,8 @@ export function AuthorizePicker({ onDismiss, preselectProfileId }: Props) {
   const [notShipped, setNotShipped] = useState<ProfileSummary[]>([]);
   // The areas could not be read: said as it is, never shown as "nothing is set up".
   const [loadError, setLoadError] = useState('');
+  const [updateBy, setUpdateBy] = useState<UpdateBy>('person');
+  const [attempt, setAttempt] = useState(0);
   const [manifests, setManifests] = useState<IntegrationManifest[]>([]);
   const [integrations, setIntegrations] = useState<McpIntegrationStatus[]>([]);
   const [builtins, setBuiltins] = useState<BuiltinStatus[]>([]);
@@ -61,13 +63,16 @@ export function AuthorizePicker({ onDismiss, preselectProfileId }: Props) {
   const [teamProfiles, setTeamProfiles] = useState<Record<string, ProfileConfig>>({});
 
   useEffect(() => {
+    setLoading(true);
+    setLoadError('');
     Promise.all([
-      spClient.listProfileVersions().catch((e) => { setLoadError(e instanceof Error ? e.message : String(e)); return { profiles: [], notShipped: [] }; }),
+      spClient.listProfileVersions().catch((e) => { setLoadError(e instanceof Error ? e.message : String(e)); return { profiles: [], notShipped: [], updateBy: 'person' as const }; }),
       spClient.getIntegrationManifests().then(d => d.manifests ?? []).catch(() => []),
       spClient.getMcpHealth().catch(() => null),
     ]).then(async ([versions, manifestList, health]) => {
       setProfiles(versions.profiles);
       setNotShipped(versions.notShipped);
+      setUpdateBy(versions.updateBy);
       const profileList = [...versions.profiles, ...versions.notShipped]; // the team may have enabled a version this gateway does not ship
       setManifests(manifestList);
       setIntegrations(health?.integrations ?? []);
@@ -89,11 +94,11 @@ export function AuthorizePicker({ onDismiss, preselectProfileId }: Props) {
         setTeamProfiles(teamConfigMap);
       }
     }).finally(() => setLoading(false));
-  }, [groupId]);
+  }, [groupId, attempt]);
 
   // Connectors and the gateway's own tool groups, each with the newest profile version
   // the Authority Server serves and this gateway ships (see lib/picker-entries.ts).
-  const entries = pickerEntries(profiles, manifests, integrations, builtins, notShipped);
+  const entries = pickerEntries(profiles, manifests, integrations, builtins, notShipped, updateBy);
 
   // Whether this person may give a mandate for a profile here — the Authority
   // Server's team rule, shown at selection instead of on the last page.
@@ -110,6 +115,7 @@ export function AuthorizePicker({ onDismiss, preselectProfileId }: Props) {
       isAdmin: isTeamAdmin(activeTeam, activeMembership, user?.id),
       olderEnabledVersion: enabledVersion(profile.id, 'older'),
       enabledNotShipped: enabledVersion(profile.id, 'not-shipped'),
+      updateBy,
     });
   };
 
@@ -187,7 +193,8 @@ export function AuthorizePicker({ onDismiss, preselectProfileId }: Props) {
         </div>
       ) : loadError ? (
         <div className="card" style={{ padding: '2rem', textAlign: 'center' }}>
-          <p role="alert" data-testid="picker-load-error" style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', margin: 0 }}>{loadError}</p>
+          <p role="alert" data-testid="picker-load-error" style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', margin: '0 0 1rem' }}>{loadError}</p>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAttempt(n => n + 1)}>Try again</button>
         </div>
       ) : entries.length === 0 ? (
         <div className="card" style={{ padding: '2rem', textAlign: 'center' }}>

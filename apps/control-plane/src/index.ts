@@ -59,7 +59,8 @@ import { mountDeviceKeyRoutes, deviceKeysHealth } from './routes/device-keys-mou
 import { signedProfileIdFor } from './lib/signed-profile';
 import { asProxyRequestHandler } from './lib/as-proxy-request';
 import { asProxyAllowed } from './lib/as-proxy-allowlist';
-import { readShippedList } from './lib/shipped-profiles';
+import type { UpdateBy } from '@hap/core/profile-choice';
+import { AS_SILENT, readShippedList } from './lib/shipped-profiles';
 import { legacyDecisionRefused, legacyDecisionNeedsBody } from './lib/legacy-decision-guard';
 import { PlatformHelper, locateHelper } from './lib/platform-helper';
 import { CheckKeyStore } from './lib/platform-checks';
@@ -700,7 +701,8 @@ const mandateCeremonyDeps = (): Omit<CeremonyDeps, 'newAuthorizationId'> => ({
       throw err;
     }
   },
-  shippedProfiles: getShippedProfiles,
+  shippedProfiles: () => getShippedProfiles(),
+  updateBy: updateBy(),
   encrypt: encryptIntentForRecipients,
   deliverGateContent: (args) => pushGateContent(args),
   resyncGates: () => resyncGates(),
@@ -869,13 +871,14 @@ app.get('/api/profiles', authGuard, async (_req, res) => {
         const { res: got } = await fetchAsForMandate(`${SP_URL}${path}`, { signal: AbortSignal.timeout(15_000) }, asPinning(SP_URL, DATA_DIR));
         return { status: got.status, body: await got.json().catch(() => ({})) };
       },
-      shipped: getShippedProfiles,
+      shipped: () => getShippedProfiles(),
+      updateBy: updateBy(),
     });
     res.status(r.status).json(r.body);
   } catch (err) {
     if (err instanceof MandateTlsMismatch) lockAsTlsMismatch();
     console.error('[Control Plane] the area list could not be read from the Authority Server:', err instanceof Error ? err.message : err);
-    res.status(502).json({ error: 'as_unreachable', message: 'The Authority Server did not answer.' });
+    res.status(502).json({ error: 'as_unreachable', message: AS_SILENT });
   }
 });
 // Live events (0.46.1): whether the live connection to the AS is up — the page polls slowly while it is.
@@ -1514,6 +1517,8 @@ function detectInstallMethod(): InstallMethod {
   });
 }
 const INSTALL_METHOD = detectInstallMethod();
+/** Who updates this installation: the same signal as the update banner (`managed`: the person has no permission to). */
+function updateBy(): UpdateBy { return INSTALL_METHOD === 'managed' ? 'administrator' : 'person'; }
 
 /** Read the bundle's package.json#version when running under npm so
  *  the update-checker can semver-compare against registry.npmjs.org.

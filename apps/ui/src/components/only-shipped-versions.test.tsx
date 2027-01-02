@@ -20,7 +20,7 @@ const { ExtendAuthModal } = await import('./ExtendAuthModal');
 const P = (v: string) => ({ id: `example.com/acme/profiles/garden@${v}`, name: 'Garden', version: v, description: '', paths: [] });
 const MANIFEST = { id: 'plants', name: 'Plants', description: 'd', profile: P('0.9').id, toolGating: {} } as never;
 const RUNNING = [{ id: 'plants', running: true }] as never;
-const NO_COMMON = 'Update the gateway first: the Authority Server offers Garden only in a version this gateway does not know.';
+const NO_COMMON = 'Garden needs a newer gateway. Update the gateway, then try again.';
 const json = (status: number, body: unknown) => vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -38,8 +38,8 @@ describe('the picker', () => {
     expect(pickerEntries([], [MANIFEST], RUNNING, [], [])).toEqual([]);
   });
 
-  const page = async (lists: { profiles: unknown[]; notShipped: unknown[] } | Error, enabled: string[]) => {
-    vi.spyOn(spClient, 'listProfileVersions').mockImplementation(async () => { if (lists instanceof Error) throw lists; return lists as never; });
+  const page = async (lists: { profiles: unknown[]; notShipped: unknown[]; updateBy?: string } | Error, enabled: string[]) => {
+    vi.spyOn(spClient, 'listProfileVersions').mockImplementation(async () => { if (lists instanceof Error) throw lists; return { updateBy: 'person', ...lists } as never; });
     vi.spyOn(spClient, 'getIntegrationManifests').mockResolvedValue({ manifests: [MANIFEST] } as never);
     vi.spyOn(spClient, 'getMcpHealth').mockResolvedValue({ integrations: RUNNING, builtins: [] } as never);
     vi.spyOn(spClient, 'getTeamProfileConfig').mockImplementation(async (_g, id) => (enabled.includes(id) ? { approvers: [], grantors: 'all' } : null) as never);
@@ -52,7 +52,7 @@ describe('the picker', () => {
   });
   it('the team enabled only a version this gateway does not ship: update the gateway, not "ask an admin"', async () => {
     await page({ profiles: [P('0.10')], notShipped: [P('0.11')] }, [P('0.11').id]);
-    expect(document.body.textContent).toContain('your team uses version 0.11 of');
+    expect(document.body.textContent).toContain('Your team uses Garden 0.11, which needs a newer gateway. Update the gateway, then try again.');
     expect(document.body.textContent).not.toContain('Ask an admin');
     expect((screen.getByRole('button', { name: 'Give a mandate' }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -60,6 +60,20 @@ describe('the picker', () => {
     await page(new Error('The gateway could not read which versions.'), []);
     expect(screen.getByTestId('picker-load-error').textContent).toBe('The gateway could not read which versions.');
     expect(document.body.textContent).not.toContain('No integrations');
+    // the page can be open before the gateway's other half answers: the person tries again without a reload
+    await page({ profiles: [P('0.10')], notShipped: [] }, [P('0.10').id]).catch(() => {});
+    cleanup();
+    let silent = true;
+    vi.spyOn(spClient, 'listProfileVersions').mockImplementation(async () => { if (silent) throw new Error('The gateway is still starting. Try again in a moment.'); return { profiles: [P('0.10')], notShipped: [], updateBy: 'person' } as never; });
+    await act(async () => { render(<MemoryRouter><AuthorizePicker /></MemoryRouter>); });
+    silent = false;
+    await act(async () => { screen.getByRole('button', { name: 'Try again' }).click(); });
+    expect(screen.queryByTestId('picker-load-error')).toBeNull();
+    expect((screen.getByRole('button', { name: 'Give a mandate' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+  it('where IT manages the installation, it names the administrator', async () => {
+    await page({ profiles: [], notShipped: [P('0.11')], updateBy: 'administrator' }, []);
+    expect(screen.getByTestId('gateway-outdated').textContent).toBe('Garden needs a newer gateway. Ask your administrator to update the gateway.');
   });
 });
 
@@ -73,11 +87,11 @@ describe('the version a mandate goes under (give again, edit, extend, the card)'
   it('the newest shipped one; never an older one than the mandate has; never an unchecked list', async () => {
     json(200, { profiles: [P('0.9'), P('0.10')], notShipped: [P('0.11')] });
     expect((await spClient.profileToGive(P('0.9').id)).version).toBe('0.10');
-    await expect(spClient.profileToGive(P('0.11').id)).rejects.toThrow('Update the gateway first: it does not know version 0.11 of Garden.');
+    await expect(spClient.profileToGive(P('0.11').id)).rejects.toThrow('This mandate uses Garden 0.11, which needs a newer gateway. Update the gateway, then try again.');
     json(200, { profiles: [], notShipped: [P('0.11')] });
     await expect(spClient.profileToGive('garden')).rejects.toThrow(NO_COMMON);
     json(200, { profiles: [P('0.11')] });
-    await expect(spClient.listProfiles()).rejects.toThrow('The gateway did not say which areas it knows.');
+    await expect(spClient.listProfiles()).rejects.toThrow('The gateway could not read its areas. Try again in a moment.');
   });
 
   it('Extend: the sentence in place of a duration that could not be signed', async () => {
@@ -85,7 +99,7 @@ describe('the version a mandate goes under (give again, edit, extend, the card)'
     const item = { profile_id: P('0.11').id, authorization_id: 'a', frame: {}, attested_domains: [], path: 'a', remaining_seconds: 10 } as never;
     const picked = vi.fn();
     await act(async () => { render(<ExtendAuthModal item={item} onClose={() => {}} onSuccess={() => {}} onPickDuration={picked} />); });
-    expect((await screen.findByRole('alert')).textContent).toBe('Update the gateway first: it does not know version 0.11 of Garden.');
+    expect((await screen.findByRole('alert')).textContent).toBe('This mandate uses Garden 0.11, which needs a newer gateway. Update the gateway, then try again.');
     expect((screen.getByRole('button', { name: 'Extend' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

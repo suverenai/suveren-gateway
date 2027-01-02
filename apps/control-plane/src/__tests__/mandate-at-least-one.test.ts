@@ -9,6 +9,7 @@
  * depends on Email. The Authority Server is a recording stand-in; the real one is
  * exercised by suveren-e2e.
  */
+import { computeProfileHash } from '@hap/core';
 import { describe, it, expect, vi } from 'vitest';
 import { planMandate, planMandateChange, MandateRefused, type CeremonyDeps, type MandateRequest } from '../lib/mandate-ceremony';
 
@@ -58,7 +59,7 @@ function fakeAs() {
 
 function deps(as: CeremonyDeps['as']): CeremonyDeps {
   return {
-    as, user: USER, shippedProfiles: async () => [VENUE.id],
+    as, user: USER, shippedProfiles: async () => [{ id: VENUE.id, hash: computeProfileHash(VENUE as never) }],
     encrypt: vi.fn(), deliverGateContent: vi.fn(async () => {}), newAuthorizationId: () => 'authz_new',
   } as unknown as CeremonyDeps;
 }

@@ -16,7 +16,6 @@
 
 import { attachmentSourcesFieldDeclared, attachmentSourcesValue, isAttachmentSourceAllowed, type AttachmentPolicyProfileLike } from './attachment-policy';
 import { isDocumentSourcesField, atLeastOneGroups, boundGovernsActions } from '@hap/core/scope-rules';
-import { GATEWAY_OUTDATED } from '@hap/core/profile-choice';
 import { classifyEnumSwitches } from './read-gate';
 import { approvalLine, type ApprovalFacts } from './approval-guidance';
 
@@ -388,8 +387,10 @@ export interface SetupMandateFacts {
 }
 
 export interface MissingMandateFacts {
-  /** `profile_not_enabled` / `not_a_grantor` / `gateway_outdated` from the team check, when the person is in a team. */
+  /** `profile_not_enabled` / `not_a_grantor` from the team check, when the person is in a team. */
   teamCode?: string;
+  /** No mandate for the area can be given on this gateway at all: the whole sentence. */
+  blocked?: string;
   teamName?: string;
 }
 
@@ -445,9 +446,8 @@ export function howToGetMandate(
     const team = t.teamName ? `"${t.teamName}"` : 'the team';
     return `Blocked: the team ${team} has not enabled ${name}, so no one in it can give this mandate. Tell the person to ask an admin of ${team} to open **Team → Manage this team in your Authority Server**, enable ${name} and name who may give its mandates. Nothing else helps until then.`;
   }
-  if (t?.teamCode === GATEWAY_OUTDATED) {
-    return `Blocked: ${name} is offered here only in a version this gateway does not know. Tell the person to update the Suveren Gateway first. Nothing else helps until then.`;
-  }
+  // Nothing the person, the AI or a team admin can give: the control plane's own sentence for the AI (the gateway must be updated first).
+  if (t?.blocked) return t.blocked;
   if (t?.teamCode === 'not_a_grantor') {
     const team = t.teamName ? `"${t.teamName}"` : 'the team';
     return `Blocked: ${name} is enabled in ${team}, but the person is not one of those who may give it. Tell them to ask one of them, or a team admin, to add them.`;

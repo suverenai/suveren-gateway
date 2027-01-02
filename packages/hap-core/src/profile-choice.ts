@@ -27,15 +27,23 @@ export function compareProfileVersions(a: string, b: string): number {
 /** The code of every refusal below: the person has to update the gateway, nothing else helps. */
 export const GATEWAY_OUTDATED = 'gateway_outdated';
 
-/** The sentences for it, the same on the page, on the card and for the AI. */
-export const gatewayOutdatedText = {
-  /** The Authority Server lists the area, but no version this gateway ships. */
-  noCommonVersion: (area: string): string => `Update the gateway first: the Authority Server offers ${area} only in a version this gateway does not know.`,
-  /** One named version (an existing mandate's, or a requested one) is not shipped. */
-  unknownVersion: (area: string, version: string): string => `Update the gateway first: it does not know version ${version} of ${area}.`,
-  /** The team has settings only for a version this gateway does not ship. */
-  teamVersion: (area: string, version: string): string => `Update the gateway first: your team uses version ${version} of ${area}, which this gateway does not know.`,
-};
+/** What needs a newer gateway: an area as such, the version of an existing mandate, or the version a team uses. */
+export interface Outdated { what: 'area' | 'mandate' | 'team'; area: string; version: string }
+/** Who updates this installation: the person, or their administrator (IT manages it). */
+export type UpdateBy = 'person' | 'administrator';
+
+/** For the person, on the page and the card. */
+export function gatewayOutdatedText(o: Outdated, by: UpdateBy): string {
+  const why = o.what === 'area' ? `${o.area} needs a newer gateway.`
+    : o.what === 'mandate' ? `This mandate uses ${o.area} ${o.version}, which needs a newer gateway.`
+    : `Your team uses ${o.area} ${o.version}, which needs a newer gateway.`;
+  return `${why} ${by === 'administrator' ? 'Ask your administrator to update the gateway.' : 'Update the gateway, then try again.'}`;
+}
+
+/** For the AI: the fact and the one next step. */
+export function gatewayOutdatedForAi(o: Pick<Outdated, 'area' | 'version'>): string {
+  return `Blocked: this gateway is too old for ${o.area} ${o.version}. Tell the person the Suveren Gateway has to be updated first. Nothing else helps until then.`;
+}
 
 /** What the Authority Server lists, split by what this gateway ships. */
 export function splitByShipped<P extends { id: string }>(listed: readonly P[], shipped: readonly string[]): { profiles: P[]; notShipped: P[] } {
@@ -55,8 +63,8 @@ export function newestOfArea<P extends { id: string }>(profileId: string, list: 
 
 export type VersionChoice<P> =
   | { profile: P }
-  /** `gateway_outdated`: `message` says to update the gateway. `unknown_area`: the Authority Server lists no version of it at all. */
-  | { refused: typeof GATEWAY_OUTDATED; message: string }
+  /** `gateway_outdated`: `why` says what needs a newer gateway. `unknown_area`: the Authority Server lists no version of it at all. */
+  | { refused: typeof GATEWAY_OUTDATED; why: Outdated }
   | { refused: 'unknown_area' };
 
 /**
@@ -67,8 +75,18 @@ export function chooseVersion<P extends { id: string; name?: string }>(requested
   const newest = newestOfArea(requested, lists.profiles);
   const other = newestOfArea(requested, lists.notShipped);
   const area = newest?.name ?? other?.name ?? profileShortName(requested);
-  if (!newest) return other ? { refused: GATEWAY_OUTDATED, message: gatewayOutdatedText.noCommonVersion(area) } : { refused: 'unknown_area' };
+  if (!newest) return other ? { refused: GATEWAY_OUTDATED, why: { what: 'area', area, version: profileVersion(other.id) } } : { refused: 'unknown_area' };
   const version = profileVersion(requested);
-  if (version && compareProfileVersions(requested, newest.id) > 0) return { refused: GATEWAY_OUTDATED, message: gatewayOutdatedText.unknownVersion(area, version) };
+  if (version && compareProfileVersions(requested, newest.id) > 0) return { refused: GATEWAY_OUTDATED, why: { what: 'mandate', area, version } };
   return { profile: newest };
+}
+
+/** The newest version of every area, keyed by short name. */
+export function newestPerArea<P extends { id: string }>(list: readonly P[]): Map<string, P> {
+  const out = new Map<string, P>();
+  for (const p of list) {
+    const held = out.get(profileShortName(p.id));
+    if (!held || compareProfileVersions(p.id, held.id) > 0) out.set(profileShortName(p.id), p);
+  }
+  return out;
 }

@@ -4,6 +4,7 @@
  * read from the profile schema, never from a field name. The real Email profile through the real
  * gateway is for suveren-e2e (setup__create_mandate without setup_daily_max).
  */
+import { computeProfileHash } from '@hap/core';
 import { describe, it, expect, vi } from 'vitest';
 import { planMandate, MandateRefused, type CeremonyDeps, type MandateRequest } from '../lib/mandate-ceremony';
 
@@ -30,7 +31,7 @@ const as: CeremonyDeps['as'] = async (_m, path) => {
   if (path.startsWith('/api/profiles/')) return { status: 200, body: SHOP };
   return { status: 404, body: {} };
 };
-const deps = { as, shippedProfiles: async () => [SHOP.id], user: USER, encrypt: vi.fn(), deliverGateContent: vi.fn(async () => {}), newAuthorizationId: () => 'authz_new' } as unknown as CeremonyDeps;
+const deps = { as, shippedProfiles: async () => [{ id: SHOP.id, hash: computeProfileHash(SHOP as never) }], user: USER, encrypt: vi.fn(), deliverGateContent: vi.fn(async () => {}), newAuthorizationId: () => 'authz_new' } as unknown as CeremonyDeps;
 const REQ: MandateRequest = { team: 'personal', profile: SHOP.id, limits: { ship_daily_max: 3 }, scope: {}, intent: 'Refund.', mode: 'automatic', durationHours: 1 };
 
 describe('planMandate fills required bounds that have a default', () => {

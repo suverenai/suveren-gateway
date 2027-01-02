@@ -1,4 +1,4 @@
-import { gatewayOutdatedText } from '@hap/core/profile-choice';
+import { gatewayOutdatedText, type UpdateBy } from '@hap/core/profile-choice';
 
 /**
  * Whether the signed-in person can give a mandate for a profile in the active
@@ -45,6 +45,8 @@ export interface MandateRightInput {
   olderEnabledVersion?: string | null;
   /** The newest version the team has enabled that this gateway does not ship (e.g. "0.12"), when this version is not enabled. */
   enabledNotShipped?: string | null;
+  /** Who updates this installation (the gateway's answer). */
+  updateBy?: UpdateBy;
 }
 
 export function mandateRight(i: MandateRightInput): MandateRight {
@@ -54,7 +56,7 @@ export function mandateRight(i: MandateRightInput): MandateRight {
   const grantorsEmpty = i.grantors !== 'all' && (i.grantors?.length ?? 0) === 0;
   if (grantorsEmpty && i.enabledNotShipped) {
     // The admin did enable the area, in a version newer than this gateway: nothing for an admin to do (the control plane says the same).
-    return { can: false, code: 'GATEWAY_OUTDATED', reason: gatewayOutdatedText.teamVersion(i.profileName, i.enabledNotShipped), fix: '' };
+    return { can: false, code: 'GATEWAY_OUTDATED', reason: gatewayOutdatedText({ what: 'team', area: i.profileName, version: i.enabledNotShipped }, i.updateBy ?? 'person'), fix: '' };
   }
   if (grantorsEmpty && i.olderEnabledVersion) {
     // A new version of a profile the team already uses (2026-11-24, after email 0.11 / customers 0.12): the team carries it over

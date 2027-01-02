@@ -14,9 +14,17 @@ import { resolveAreaName, registerConnectorAreaIcons, noteCheckedCatalog, type A
 
 let cache: Promise<ProfileSummary[]> | null = null;
 
+/** How long a mounted reader waits before it asks again for a catalog that could not be read. */
+const RETRY_MS = 5_000;
+let failed = false;
+/** Tests only. */
+export function resetAreaCatalogForTests(): void { cache = null; failed = false; }
+
 /** Fetches `/api/profiles` once per page load; failure resolves to an empty
  *  catalog, never rejects — callers fall back to `resolveAreaName`'s own
- *  no-catalog behaviour (today's capitalised-short-id display). */
+ *  no-catalog behaviour (today's capitalised-short-id display). A failure is
+ *  not kept: the next call asks again (the page can be open before the
+ *  gateway's MCP server answers). */
 export function loadAreaCatalog(): Promise<ProfileSummary[]> {
   if (!cache) {
     // The connector manifests come with it: each area's icon is the one its
@@ -25,7 +33,7 @@ export function loadAreaCatalog(): Promise<ProfileSummary[]> {
     // on the catalog draws the connector's icon. A failed manifest fetch
     // leaves the fallback icons; it never fails the catalog.
     cache = Promise.all([
-      hostData().listProfiles().catch(() => [] as ProfileSummary[]),
+      hostData().listProfiles().then(p => { failed = false; return p; }, () => { failed = true; cache = null; return [] as ProfileSummary[]; }),
       hostData().getIntegrationManifests()
         .then(r => registerConnectorAreaIcons(r.manifests))
         .catch(() => undefined),
@@ -39,8 +47,13 @@ export function useAreaCatalog(): AreaCatalogEntry[] {
   const [catalog, setCatalog] = useState<AreaCatalogEntry[]>([]);
   useEffect(() => {
     let live = true;
-    loadAreaCatalog().then(c => { if (live) setCatalog(c); });
-    return () => { live = false; };
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const read = () => void loadAreaCatalog().then(c => {
+      if (!live) return;
+      if (failed) again = setTimeout(read, RETRY_MS); else setCatalog(c);
+    });
+    read();
+    return () => { live = false; if (again) clearTimeout(again); };
   }, []);
   return catalog;
 }

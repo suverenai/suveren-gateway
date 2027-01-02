@@ -16,7 +16,7 @@ import { queueDomains, mergeProposals } from './my-queue';
 import { checkBody, type CheckSecret } from './check-secret';
 import { APPROVE_GATE_TEXTS } from '@suveren/approval-card/lib/approve-gate';
 import { isAutomatedBrowser, AUTOMATION_REFUSAL } from '@suveren/approval-card/lib/automation';
-import { chooseVersion } from '@hap/core/profile-choice';
+import { chooseVersion, gatewayOutdatedText, type UpdateBy } from '@hap/core/profile-choice';
 import type { ChangeRefusal, MemberJoinApi, AdminJoinApi, JoinResult, RepairShown, TeamChangesApi, TeamChangesView } from '@suveren/approval-card/mandate-screens';
 import type { TicketHeadlineMaps, ShownSnapshotResponse, LocalAuthorization, SignatureStatus, LocalReceiptEntry, SentArgsCheck, TicketResult } from '@suveren/approval-card/pages-host/tickets/types';
 export type { TicketHeadlineMaps, ShownSnapshotResponse, LocalAuthorization, SignatureStatus, LocalReceiptEntry, SentArgsCheck, TicketResult } from '@suveren/approval-card/pages-host/tickets/types';
@@ -511,22 +511,21 @@ function approverIdsOf(body: unknown): string[] | undefined {
 /** A refused signature of a change: the change's own refusals, or the check on this computer (its words sit at the password field or offer the phone). */
 export type ChangeSignRefusal = Omit<ChangeRefusal, 'code'> & { code: ChangeRefusal['code'] | 'no_check_key' | PasswordRefusal; retryAfterSeconds?: number };
 
+/** The area catalog as the control plane splits it, and who updates this installation (the words for "needs a newer gateway"). */
+export interface ProfileVersions { profiles: ProfileSummary[]; notShipped: ProfileSummary[]; updateBy: UpdateBy }
+
 /** The refusals of a change that have words of their own on the page (approval-card ChangeMandate.tsx `changeErrorText`). */
-const CHANGE_CODES: ReadonlySet<string> = new Set(['changed_since_proposal', 'no_change', 'not_your_mandate', 'mandate_not_active', 'given_already', 'phone_unchecked', 'duration_too_long', 'value_needed'] satisfies ChangeRefusal['code'][]);
+const CHANGE_CODES: ReadonlySet<string> = new Set(['changed_since_proposal', 'no_change', 'not_your_mandate', 'mandate_not_active', 'given_already', 'phone_unchecked'] satisfies ChangeRefusal['code'][]);
 
 /**
  * Why the gateway refused to prepare or sign a change. A reason it gave (422 with a sentence) is always handed on with that sentence,
  * also under a code the page does not know; only an answer without a reason is `other`. An internal error's text is not a reason.
  */
 function changeRefusalOf(status: number, raw: unknown): ChangeRefusal {
-  const b = (raw ?? {}) as { code?: unknown; grantCode?: unknown; message?: unknown; maxSeconds?: unknown; fields?: unknown };
+  const b = (raw ?? {}) as { code?: unknown; grantCode?: unknown; message?: unknown };
   const message = status === 422 && typeof b.message === 'string' && b.message ? { message: b.message } : {};
   if (typeof b.code === 'string' && CHANGE_CODES.has(b.code)) {
-    return {
-      code: b.code as ChangeRefusal['code'], ...message,
-      ...(typeof b.maxSeconds === 'number' ? { maxSeconds: b.maxSeconds } : {}),
-      ...(Array.isArray(b.fields) ? { fields: b.fields.filter((f): f is string => typeof f === 'string') } : {}),
-    };
+    return { code: b.code as ChangeRefusal['code'], ...message };
   }
   if (status !== 422) return { code: 'other' };
   const gatewayCode = typeof b.grantCode === 'string' ? b.grantCode : typeof b.code === 'string' ? b.code : undefined;
@@ -874,12 +873,12 @@ class SPClient {
    * The area catalog, split by the gateway (control-plane lib/shipped-profiles.ts): `profiles` are the versions this gateway ships,
    * the only ones a mandate can be given under here; `notShipped` the other ones the Authority Server lists.
    */
-  async listProfileVersions(): Promise<{ profiles: ProfileSummary[]; notShipped: ProfileSummary[] }> {
+  async listProfileVersions(): Promise<ProfileVersions> {
     const res = await this.fetch('/api/profiles');
-    const data = await res.json().catch(() => null) as { profiles?: unknown; notShipped?: unknown } | null;
+    const data = await res.json().catch(() => null) as { profiles?: unknown; notShipped?: unknown; updateBy?: unknown } | null;
     if (!res.ok) throw new Error(asErrorMessage(data, `Failed to fetch profiles: ${res.status}`));
-    if (!Array.isArray(data?.profiles) || !Array.isArray(data.notShipped)) throw new Error('The gateway did not say which areas it knows.');
-    return { profiles: data.profiles, notShipped: data.notShipped };
+    if (!Array.isArray(data?.profiles) || !Array.isArray(data.notShipped)) throw new Error('The gateway could not read its areas. Try again in a moment.');
+    return { profiles: data.profiles, notShipped: data.notShipped, updateBy: data.updateBy === 'administrator' ? 'administrator' : 'person' };
   }
 
   /** The versions this gateway ships. Every place that offers, suggests or names a version reads this list. */
@@ -892,9 +891,10 @@ class SPClient {
    * gateway must be updated first, or the Authority Server does not have the area.
    */
   async profileToGive(profileId: string): Promise<ProfileSummary> {
-    const choice = chooseVersion(profileId, await this.listProfileVersions());
+    const lists = await this.listProfileVersions();
+    const choice = chooseVersion(profileId, lists);
     if ('profile' in choice) return choice.profile;
-    throw new Error('message' in choice ? choice.message : `Unknown profile "${profileId}".`);
+    throw new Error('why' in choice ? gatewayOutdatedText(choice.why, lists.updateBy) : `Unknown profile "${profileId}".`);
   }
 
   async getProfile(id: string) {

@@ -32,20 +32,17 @@ describe('the Extend and Change screen, when the change cannot be prepared', () 
     expect(await shown()).toBe(NOT_ENABLED);
   });
   it.each([
-    ['gateway_outdated', 'Update the gateway first: it does not know version 0.7 of Setup.'],
-    ['not_a_grantor', 'Only Setup\'s approvers in "Sales Vienna" can give this mandate, and the signed-in person is not one of them.'],
+    ['gateway_outdated', 'This mandate uses Setup 0.7, which needs a newer gateway. Update the gateway, then try again.'],
+    ['not_a_grantor', 'Only the people your team named for Setup can give this mandate. Ask a team admin to add you.'],
     ['mandate_not_readable', 'This mandate\'s intent is not on this gateway, so it cannot be changed here.'],
     [undefined, 'This mandate belongs to a workspace you are not in.'],
   ])('%s: the gateway\'s own sentence', async (code, message) => {
     refused({ ...(code ? { code } : {}), message });
     expect(await shown()).toBe(message);
   });
-  it('a refusal worded for the AI gets the page\'s own words', async () => {
-    refused({ code: 'duration_too_long', message: '60 days is too long (duration_hours 720). Ask the person for 30 days or less.', maxSeconds: 30 * 86400 });
-    expect(await shown()).toBe('This mandate can last at most 30 days. Choose 30 days or less.');
-    cleanup();
-    refused({ code: 'value_needed', message: 'setup 0.7 needs a value this mandate does not have yet: Briefs per day. Ask the person, and include it in the change.', fields: ['Briefs per day'] });
-    expect(await shown()).toBe('The new version of this area needs a value for: Briefs per day. Choose Edit and set it.');
+  it.each([['duration_too_long', 'This mandate can last at most 30 days. Choose 30 days or less.'], ['value_needed', 'The new version of this area needs a value for Briefs per day. Close this, choose Edit on the mandate and set it.'], ['does_not_fit', 'x'], ['profile_differs', 'y']])('%s: the sentence the gateway has for the person (the AI gets another one)', async (code, message) => {
+    refused({ code, message });
+    expect(await shown()).toBe(message);
   });
   it('no usable answer: it says so, and never speaks of ending, nor shows an internal error', async () => {
     answer(500, { error: 'internal', message: 'ECONNREFUSED 127.0.0.1' });
