@@ -123,7 +123,7 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
       let resolvedBounds = bounds;
       let resolvedContext = context;
       let upgradedFromProfileId: string | undefined;
-      const newest = await spClient.profileToGive(oldProfileId);
+      const newest = await spClient.profileToGive(oldProfileId, group?.isPersonal ? null : groupId);
       let signProfile;
       if (newest.id !== oldProfileId) {
         const newProfile = await spClient.getProfile(newest.id);
@@ -317,6 +317,7 @@ export function useGatewayMandateActions(ctx: MandateActionsContext): MandateAct
           <ExtendAuthModal
             item={extendItem}
             onClose={() => setExtendItem(null)}
+            onEdit={() => { const row = extendItem; setExtendItem(null); void handleCopy(row, { asEdit: true }); }}
             {...(deviceEnd ? { onPickDuration: (ttl: number) => { setChangeTarget({ id: extendItem.authorization_id, changes: { durationHours: ttl / 3600 } }); setExtendItem(null); } } : {})}
             onSuccess={() => {
               setExtendItem(null);

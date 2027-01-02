@@ -101,7 +101,7 @@ export interface ReadAdapter {
 }
 
 /** Display kinds the approval screen understands — a fixed set, not per tool. */
-export type ApprovalViewKind = 'text' | 'markdown' | 'list' | 'money' | 'profile' | 'profile-limits' | 'profile-scope';
+export type ApprovalViewKind = 'text' | 'markdown' | 'list' | 'money' | 'profile' | 'profile-version' | 'profile-limits' | 'profile-scope';
 
 export type ApprovalView = Record<string, {
   label?: string;

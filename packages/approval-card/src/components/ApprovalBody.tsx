@@ -56,6 +56,7 @@ import { checkLines } from '../lib/checks-view';
 import { ChecksLines } from './ChecksLines';
 import { summaryPreviewFrom, setProposalPreview } from '../lib/preview-store';
 import { profileDisplayName } from '../lib/profile-display';
+import { profileVersion } from '@hap/core/profile-choice';
 import { carryBoundsForward, carryContextForward } from '../lib/profile-upgrade';
 import { mandatePrefillGate, type CreateMandateProposalArgs } from '../lib/create-mandate-prefill';
 import { CHANGE_MANDATE_TOOL, type ChangeArgs } from '../lib/mandate-change-view';
@@ -132,10 +133,10 @@ export function cannotReadLine(names: string[]): string {
 }
 
 /** The version a mandate opened from this card goes under. A host with a mandate screen but without the choice cannot open it. */
-function versionToGive(profileId: string) {
+function versionToGive(profileId: string, team: string | null) {
   const d = hostData();
   if (!d.profileToGive) throw new Error('Could not open the mandate screen.');
-  return d.profileToGive(profileId);
+  return d.profileToGive(profileId, team);
 }
 
 export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDisplay, manifests, onContentState, onShownSnapshot, nameOf, mandateTitle, topExtras, onMandateArgs }: Props) {
@@ -221,7 +222,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
       }
       const args = content.toolArgs as CreateMandateProposalArgs;
       const requested = typeof args.profile === 'string' ? args.profile : '';
-      const newest = await versionToGive(requested);
+      const newest = await versionToGive(requested, group?.isPersonal ? null : groupId);
       const newProfile = await hostData().getProfile(newest.id);
       const prefill = mandatePrefillGate(args);
       const bounds = carryBoundsForward(prefill.bounds, newProfile);
@@ -256,7 +257,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
       if (!args?.mandate_id || !args.change) { setEditError('This content is not readable on this device yet.'); return; }
       const old = (await hostData().getEnrichedAuthorizations()).find((a) => a.authorizationId === args.mandate_id);
       if (!old) { setEditError('The mandate is no longer active.'); return; }
-      const newest = await versionToGive(old.profileId);
+      const newest = await versionToGive(old.profileId, group?.isPersonal ? null : groupId);
       const prefill = applyChangeForEdit(old, args);
       openMandateScreen!([
         ['agentAuth', JSON.stringify({
@@ -360,7 +361,9 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
   // Outside simulation, a limit only test-data tools use is not shown (it stays signed):
   // in a mandate proposal's limits, and in the shared limits of an action.
   const simulation = host.useSimulationMode();
-  const targetProfile = useProfile(isMandate ? typeProfile : undefined);
+  // The version sealed into the proposal: its fields and its longest duration are the ones shown.
+  const sealedVersion = typeof mandateArgs?.profile_id === 'string' ? mandateArgs.profile_id : undefined;
+  const targetProfile = useProfile(isMandate ? sealedVersion ?? typeProfile : undefined);
   const hiddenTarget = hiddenLimitKeys(targetProfile, manifests as ManifestGatingLike[] | undefined, simulation);
   const hiddenTargetLabels = new Set([...hiddenTarget].map((k) => (targetProfile?.boundsSchema?.fields as Record<string, { displayName?: string }> | undefined)?.[k]?.displayName ?? k));
   const shownPreview = isMandate ? { ...previewState, resp: omitLimitLabels(previewState.resp, hiddenTargetLabels) } : previewState;
@@ -451,6 +454,7 @@ export function ApprovalBody({ proposal, currentUserId, proposalLinks, toolDispl
         <MandateProposalBody
           model={{
             area: typeArea,
+            ...(sealedVersion ? { areaVersion: profileVersion(sealedVersion) } : {}),
             areaIcon: <AreaIcon icon={areaIcon(typeProfile)} />,
             age: ageLabel(proposal.createdAt * 1000, Date.now()),
             testSetup,

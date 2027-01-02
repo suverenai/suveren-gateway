@@ -6,13 +6,12 @@ import {
   type ProfileSummary,
   type IntegrationManifest,
   type McpIntegrationStatus,
-  type ProfileConfig,
+  type TeamAreaVersion,
   type BuiltinStatus,
-  effectiveGrantors,
 } from '../lib/sp-client';
-import { compareProfileVersions, profileVersion, type UpdateBy } from '@hap/core/profile-choice';
-import { pickerEntries, findPreselectedEntry } from '../lib/picker-entries';
-import { isTeamAdmin, mandateRight } from '../lib/mandate-rights';
+import type { UpdateBy } from '@hap/core/profile-choice';
+import { pickerEntries, findPreselectedEntry, shortOf } from '../lib/picker-entries';
+import { isTeamAdmin, mandateRight, type MandateRight } from '../lib/mandate-rights';
 import { profileDisplayName } from '@suveren/approval-card/lib/profile-display';
 import { profileIdentity } from '@suveren/approval-card/lib/profile-identity';
 import { ProfileIcon } from './ProfileIcon';
@@ -34,9 +33,6 @@ interface Props {
   preselectProfileId?: string | null;
 }
 
-/** The id without its version: every version of one profile. */
-const profileFamily = (id: string): string => id.replace(/@[^@]*$/, '');
-
 /**
  * Profile picker that kicks off the gate wizard. Extracted from the old
  * standalone AgentNewPage so it can be embedded in a modal on the
@@ -48,6 +44,7 @@ export function AuthorizePicker({ onDismiss, preselectProfileId }: Props) {
   useAreaCatalog();
   const navigate = useNavigate();
   const { group, groupId, domain, user, activeMembership, activeTeam } = useAuth();
+  const isPersonal = !!group?.isPersonal;
   const spUrl = useSpUrl();
   const enableHref = teamSettingsHref(spUrl, groupId);
   const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
@@ -60,7 +57,8 @@ export function AuthorizePicker({ onDismiss, preselectProfileId }: Props) {
   const [integrations, setIntegrations] = useState<McpIntegrationStatus[]>([]);
   const [builtins, setBuiltins] = useState<BuiltinStatus[]>([]);
   const [loading, setLoading] = useState(true);
-  const [teamProfiles, setTeamProfiles] = useState<Record<string, ProfileConfig>>({});
+  // In a team: the control plane's choice per area (short name). Empty for a personal account.
+  const [teamAreas, setTeamAreas] = useState<Record<string, TeamAreaVersion>>({});
 
   useEffect(() => {
     setLoading(true);
@@ -73,64 +71,49 @@ export function AuthorizePicker({ onDismiss, preselectProfileId }: Props) {
       setProfiles(versions.profiles);
       setNotShipped(versions.notShipped);
       setUpdateBy(versions.updateBy);
-      const profileList = [...versions.profiles, ...versions.notShipped]; // the team may have enabled a version this gateway does not ship
       setManifests(manifestList);
       setIntegrations(health?.integrations ?? []);
       setBuiltins(health?.builtins ?? []);
 
-      // Phase 3: profile-config is per-profile now. Fetch in parallel for
-      // the team's profiles so we can show the "Team" badge on managed ones.
-      if (groupId) {
-        const configs = await Promise.all(
-          profileList.map(p =>
-            spClient.getTeamProfileConfig(groupId, p.id).catch(() => null),
-          ),
-        );
-        const teamConfigMap: Record<string, ProfileConfig> = {};
-        profileList.forEach((p, i) => {
-          const c = configs[i];
-          if (c) teamConfigMap[p.id] = c;
-        });
-        setTeamProfiles(teamConfigMap);
-      }
+      if (groupId && !isPersonal) {
+        const areas = [...new Set(pickerEntries(versions.profiles, manifestList, [], health?.builtins ?? [], versions.notShipped).map(e => shortOf(e.profile.id)))];
+        setTeamAreas(await spClient.teamVersions(groupId, areas).catch((e) => { setLoadError(e instanceof Error ? e.message : String(e)); return {}; }));
+      } else setTeamAreas({});
     }).finally(() => setLoading(false));
-  }, [groupId, attempt]);
+  }, [groupId, isPersonal, attempt]);
 
   // Connectors and the gateway's own tool groups, each with the newest profile version
   // the Authority Server serves and this gateway ships (see lib/picker-entries.ts).
-  const entries = pickerEntries(profiles, manifests, integrations, builtins, notShipped, updateBy);
+  // In a team each entry carries the version the control plane chose, so what is shown, filled in and signed is the same one.
+  const entries = pickerEntries(profiles, manifests, integrations, builtins, notShipped, updateBy).map((e) => {
+    const v = teamAreas[shortOf(e.profile.id)];
+    return v && 'profileId' in v ? { ...e, profile: profiles.find((p) => p.id === v.profileId) ?? e.profile } : e;
+  });
 
   // Whether this person may give a mandate for a profile here — the Authority
   // Server's team rule, shown at selection instead of on the last page.
-  const rightFor = (profile: ProfileSummary) => {
-    const config = teamProfiles[profile.id];
+  const rightFor = (profile: ProfileSummary): MandateRight => {
+    const v = teamAreas[shortOf(profile.id)];
+    if (isPersonal || loading || (v && 'profileId' in v)) return { can: true };
+    if (v && !['profile_not_enabled', 'not_a_grantor'].includes(v.code)) return { can: false, code: 'GATEWAY_OUTDATED', reason: v.message, fix: '' };
     return mandateRight({
-      isPersonal: !!group?.isPersonal,
-      configLoaded: !loading,
-      // TR5 — who may GRANT, not who may approve above cap.
-      grantors: config ? effectiveGrantors(config) : undefined,
+      isPersonal: false, configLoaded: true,
+      // Who may GRANT, not who may approve above cap: a list without this person, or none at all.
+      grantors: v?.code === 'not_a_grantor' ? ['someone else'] : undefined,
       userId: user?.id,
       profileName: profileDisplayName(profile.id),
       teamName: group?.name,
-      isAdmin: isTeamAdmin(activeTeam, activeMembership, user?.id),
-      olderEnabledVersion: enabledVersion(profile.id, 'older'),
-      enabledNotShipped: enabledVersion(profile.id, 'not-shipped'),
-      updateBy,
+      isAdmin: isAdmin,
+      olderEnabledVersion: v?.enabledVersion ?? null,
     });
   };
-
-  // The newest other version of this profile the team has enabled, so the card can say exactly what to do: an older one (a team takes a
-  // new version only after an admin copies the settings, DEC-105), or a newer one this gateway does not ship (update the gateway).
-  const enabledVersion = (profileId: string, which: 'older' | 'not-shipped'): string | null => {
-    const ids = Object.entries(teamProfiles)
-      .filter(([id, c]) => profileFamily(id) === profileFamily(profileId) && (() => { const g = effectiveGrantors(c); return g === 'all' || (g?.length ?? 0) > 0; })())
-      .map(([id]) => id)
-      .filter((id) => (which === 'older' ? compareProfileVersions(id, profileId) < 0 : compareProfileVersions(id, profileId) > 0 && notShipped.some((p) => p.id === id)))
-      .sort((a, b) => compareProfileVersions(b, a));
-    return ids[0] ? profileVersion(ids[0]) : null;
+  const isAdmin = isTeamAdmin(activeTeam, activeMembership, user?.id);
+  const waitsFor = (profile: ProfileSummary): string | undefined => {
+    const v = teamAreas[shortOf(profile.id)];
+    return v && 'profileId' in v ? v.waits?.text : undefined;
   };
 
-  const isTeamManaged = (profileId: string): boolean => profileId in teamProfiles;
+  const isTeamManaged = (profileId: string): boolean => 'profileId' in (teamAreas[shortOf(profileId)] ?? {});
 
   // Straight into Scope & Limits. The manifest "Quick start" templates used
   // to be offered here first; they confused more than they helped and were
@@ -265,9 +248,19 @@ export function AuthorizePicker({ onDismiss, preselectProfileId }: Props) {
                     )}
                   </>
                 ) : entry.ready ? (
-                  <button className="btn btn-primary btn-sm" onClick={() => handleCreate(p.id, entry.intentHint)}>
-                    Give a mandate
-                  </button>
+                  <>
+                    <button className="btn btn-primary btn-sm" onClick={() => handleCreate(p.id, entry.intentHint)}>
+                      Give a mandate
+                    </button>
+                    {waitsFor(p) && (
+                      <div data-testid="newer-waits" style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.5rem' }}>{waitsFor(p)}</div>
+                    )}
+                    {waitsFor(p) && isAdmin && enableHref && (
+                      <a className="btn btn-secondary btn-sm" style={{ marginTop: '0.5rem', textDecoration: 'none' }} href={enableHref} target="_blank" rel="noopener noreferrer" data-testid="enable-in-team-settings">
+                        {ENABLE_IN_TEAM_SETTINGS}
+                      </a>
+                    )}
+                  </>
                 ) : entry.kind === 'builtin' ? (
                   <>
                     <button className="btn btn-secondary btn-sm" disabled>Give a mandate</button>

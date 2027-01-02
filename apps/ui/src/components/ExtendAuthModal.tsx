@@ -31,10 +31,12 @@ interface Props {
   onSuccess: () => void;
   /** A gateway with a device chain: the chosen duration goes to the Change screen (Touch ID), not straight to renew. */
   onPickDuration?: (ttlSeconds: number) => void;
+  /** Opens Edit for this mandate: offered when it cannot be extended on its version. */
+  onEdit?: () => void;
 }
 
-export function ExtendAuthModal({ item, onClose, onSuccess, onPickDuration }: Props) {
-  const { user, activeDomain, groupId } = useAuth();
+export function ExtendAuthModal({ item, onClose, onSuccess, onPickDuration, onEdit }: Props) {
+  const { user, activeDomain, group, groupId } = useAuth();
 
   // The profile's max TTL caps what the AS will sign — it now REJECTS (not
   // clamps) a TTL above profile.ttl.max, so options above the cap must not be
@@ -45,13 +47,23 @@ export function ExtendAuthModal({ item, onClose, onSuccess, onPickDuration }: Pr
   // (mandate-ceremony planMandateChange): offer what that version allows, not the old one's maximum. When there is none (the gateway
   // must be updated first) the person reads that here, and nothing is offered.
   const [cannot, setCannot] = useState('');
+  const [editInstead, setEditInstead] = useState(false);
+  // In a team: a newer version waits for an admin; the mandate stays on its own meanwhile.
+  const [waits, setWaits] = useState('');
   useEffect(() => {
     let cancelled = false;
     setCannot('');
+    setEditInstead(false);
     void (async () => {
       let id = item.profile_id;
-      if (onPickDuration) {
-        try { id = (await spClient.profileToGive(item.profile_id)).id; } catch (e) {
+      // Without device keys the mandate is renewed on its own version; in a team the gateway says first whether it may be.
+      if (onPickDuration || !group?.isPersonal) {
+        try {
+          const v = await spClient.profileToGive(item.profile_id, group?.isPersonal ? null : groupId);
+          if (onPickDuration) id = v.id;
+          if (!cancelled) setWaits(v.waits ?? '');
+          if (!onPickDuration && v.editFirst) { if (!cancelled) { setCannot(v.editFirst); setEditInstead(true); } return; }
+        } catch (e) {
           if (!cancelled) setCannot(e instanceof Error ? e.message : String(e));
           return;
         }
@@ -60,7 +72,7 @@ export function ExtendAuthModal({ item, onClose, onSuccess, onPickDuration }: Pr
       if (!cancelled) setProfileTtlMax(p?.ttl?.max ?? null);
     })();
     return () => { cancelled = true; };
-  }, [item.profile_id, onPickDuration ? 1 : 0]);
+  }, [item.profile_id, onPickDuration ? 1 : 0, group?.isPersonal, groupId]);
 
   // Filter out durations that would SHORTEN the authorization. Extending to
   // less than the remaining TTL is nonsense — the attestation's existing TTL
@@ -184,14 +196,19 @@ export function ExtendAuthModal({ item, onClose, onSuccess, onPickDuration }: Pr
             Same bounds, scope, and gate content will be re-signed with a new TTL (measured from now).
           </div>
 
+          {waits && !cannot && <p data-testid="newer-waits" style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', margin: '0 0 0.5rem' }}>{waits}</p>}
           {(cannot || error) && <div className="error-message" role="alert">{cannot || error}</div>}
         </div>
 
         <div className="modal-footer">
           <button className="btn btn-secondary" onClick={onClose} disabled={submitting}>Cancel</button>
+          {editInstead && onEdit ? (
+            <button className="btn btn-primary" onClick={onEdit}>Edit</button>
+          ) : (
           <button className="btn btn-primary" onClick={handleExtend} disabled={submitting || !!cannot}>
             {submitting ? 'Extending...' : 'Extend'}
           </button>
+          )}
         </div>
       </div>
     </div>

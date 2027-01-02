@@ -391,6 +391,8 @@ export interface MissingMandateFacts {
   teamCode?: string;
   /** No mandate for the area can be given on this gateway at all: the whole sentence. */
   blocked?: string;
+  /** A newer version of the area waits for a team admin: the sentence for it. Mandates are given under the older one meanwhile. */
+  waits?: string;
   teamName?: string;
 }
 
@@ -452,6 +454,7 @@ export function howToGetMandate(
     const team = t.teamName ? `"${t.teamName}"` : 'the team';
     return `Blocked: ${name} is enabled in ${team}, but the person is not one of those who may give it. Tell them to ask one of them, or a team admin, to add them.`;
   }
+  const waits = t?.waits ? ` ${t.waits}` : '';
   const { setup } = input;
   const listed = (field: string | undefined, value: string): boolean | undefined => {
     if (!field || setup.held.length === 0) return undefined;
@@ -467,9 +470,9 @@ export function howToGetMandate(
     const fields = input.detail && known
       ? `\n      ${proposalFields(setup.tool, area, known.profile, known.modes, sources)}`
       : known ? ` Its fields: list-authorizations(domain: "${shortOf(area)}").` : '';
-    return `You can prepare this mandate yourself, so do not send the person to the form. Propose it with ${setup.tool}(profile: "${shortOf(area)}", ...)${modeNote}. ${BEFORE_PROPOSING} It waits until the person approves it under **Approvals** on the Suveren Gateway page, or in the Suveren app on their phone if they added one.${fields}`;
+    return `You can prepare this mandate yourself, so do not send the person to the form. Propose it with ${setup.tool}(profile: "${shortOf(area)}", ...)${modeNote}. ${BEFORE_PROPOSING} It waits until the person approves it under **Approvals** on the Suveren Gateway page, or in the Suveren app on their phone if they added one.${waits}${fields}`;
   }
-  return `A person signs it: **Mandates → + New mandate**, card **${card}**, **Give a mandate**. ${signStep(input.signWay ?? signWayFromEnv())} (With a ${setup.card} mandate you could prepare it for them.)`;
+  return `A person signs it: **Mandates → + New mandate**, card **${card}**, **Give a mandate**. ${signStep(input.signWay ?? signWayFromEnv())} (With a ${setup.card} mandate you could prepare it for them.)${waits}`;
 }
 
 interface ConnectorLine {

@@ -96,7 +96,7 @@ export function giveModel(item: GiveItem, nowSeconds: number): MandateCardModel 
     nowMs: (item.payload.issued_at || nowSeconds) * 1000,
   });
   return {
-    area, areaIcon: <AreaIcon icon={areaIcon(item.profile.id)} />, age: ageLabel(item.preparedAt * 1000, nowSeconds * 1000), mode: item.payload.commitment_mode, name: item.title,
+    area, areaVersion: item.profile.version, areaIcon: <AreaIcon icon={areaIcon(item.profile.id)} />, age: ageLabel(item.preparedAt * 1000, nowSeconds * 1000), mode: item.payload.commitment_mode, name: item.title,
     headline: head.headline, ...(head.aiText ? { aiTitle: head.aiText } : {}), ...(head.title ? { ownTitle: head.title } : {}),
     summary: facts.summary, intent: item.intent, ...(writtenByAi(item, 'intent') ? {} : { intentLabel: P.giveWhy }),
     // The AI's label only where the AI wrote the title: not on the person's own, nor on the name the gateway gives one without a title.

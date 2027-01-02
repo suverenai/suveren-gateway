@@ -31,7 +31,7 @@ const DELEGATION_PROFILE = 'delegation';
 /** The request the Setup tool builds from the arguments a person approved (mirror of builtins/setup.ts `mandateRequest` and `changesFrom`). */
 function createRequestFrom(args: Record<string, unknown>): MandateRequest {
   return {
-    workspaceOf: DELEGATION_PROFILE, profile: args.profile, limits: args.limits, scope: args.scope, intent: args.intent, mode: args.mode,
+    workspaceOf: DELEGATION_PROFILE, profile: args.profile, ...(args.profile_id !== undefined ? { sealedProfile: String(args.profile_id) } : {}), limits: args.limits, scope: args.scope, intent: args.intent, mode: args.mode,
     durationHours: args.duration_hours, title: args.title,
   } as MandateRequest;
 }
@@ -133,7 +133,7 @@ export function createInternalMandateRouter(
       if (dryRun === true && (request as { rightsOnly?: unknown }).rightsOnly === true) {
         // Only "may this person give a mandate for this profile here?" — no limits needed.
         const r = await checkMandateRight(request, d);
-        res.json({ ok: true, groupName: r.groupName, profileId: r.profileId });
+        res.json({ ok: true, groupName: r.groupName, profileId: r.profileId, ...(r.waits ? { waits: r.waits } : {}) });
         return;
       }
       if (dryRun === true) {

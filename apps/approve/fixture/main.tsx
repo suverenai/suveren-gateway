@@ -45,7 +45,7 @@ const requestContext: RequestContextResponse = c.request ? {
   history: { status: 'no_customer_link' },
 } : none;
 
-const args = { profile: c.folder, limits: c.limits, scope: c.scope, intent: c.intent, mode: c.mode, duration_hours: c.durationHours, title: c.title };
+const args = { profile: c.folder, profile_id: profile.id, limits: c.limits, scope: c.scope, intent: c.intent, mode: c.mode, duration_hours: c.durationHours, title: c.title };
 const proposal: Proposal = {
   id: 'parity-proposal', authorizationId: 'auth-setup-1', profileId: 'github.com/humanagencyprotocol/hap-profiles/delegation@0.6', path: 'delegation/create',
   pendingDomains: ['owner'], committedBy: {}, rejectedBy: null, tool: 'setup__create_mandate', executionContext: {}, status: 'pending', executionResult: null,

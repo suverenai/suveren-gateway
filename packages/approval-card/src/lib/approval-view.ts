@@ -18,7 +18,7 @@ import { formatLimitValue } from './bound-format';
 import { isAttachmentSourceField, formatAttachmentSources, type SourceManifestLike } from './attachment-sources';
 import type { IntegrationManifest } from '../types';
 
-export type ApprovalViewKind = 'text' | 'markdown' | 'list' | 'money' | 'profile' | 'profile-limits' | 'profile-scope';
+export type ApprovalViewKind = 'text' | 'markdown' | 'list' | 'money' | 'profile' | 'profile-version' | 'profile-limits' | 'profile-scope';
 export type ApprovalView = Record<string, { label?: string; kind?: ApprovalViewKind; currencyArg?: string; profileArg?: string; note?: string }>;
 /** The manifest's arg → executionContext mapping (gateway tool-gating-types.ts ExecutionMappingValue). */
 export type ExecutionMappingValue =
@@ -131,7 +131,7 @@ export function argRows(
     const row: ArgRow = { key, label: v.label ?? humanizeKey(key), kind, value, hint: props[key]?.description };
     if (v.note) row.note = v.note;
     if (kind === 'money' && v.currencyArg && typeof args[v.currencyArg] === 'string') row.currency = args[v.currencyArg] as string;
-    if (kind === 'profile' && typeof value === 'string') row.profileRef = value;
+    if ((kind === 'profile' || kind === 'profile-version') && typeof value === 'string') row.profileRef = value;
     if ((kind === 'profile-limits' || kind === 'profile-scope') && v.profileArg && typeof args[v.profileArg] === 'string') {
       row.profileRef = args[v.profileArg] as string;
     }

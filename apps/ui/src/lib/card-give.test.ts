@@ -52,6 +52,12 @@ describe('giveRequestFromProposal: the card gives exactly what the give page wou
   });
 });
 
+it('the version is the gateway\'s own choice; the one written into the proposal only goes along to be compared with it', async () => {
+  const sealed = 'github.com/humanagencyprotocol/hap-profiles/sales@0.2';
+  expect(await giveRequestFromProposal({ ...ARGS, profile_id: sealed }, { groupId: 'g_team', isPersonal: false })).toMatchObject({ profile: SALES.id, sealedProfile: sealed });
+  expect(await giveRequestFromProposal(ARGS, { groupId: 'g_team', isPersonal: false })).not.toHaveProperty('sealedProfile');
+});
+
 describe('giveProblemText: a give on the PHONE that did not go through stays on the card as a result with its reason (DEC-88)', () => {
   const base = { given: false, phone: { s: 'offered' } };
   it('a refusal from the phone, a stopped wait: each has its reason', () => {

@@ -46,6 +46,9 @@ export function gatewayOutdatedForAi(o: Pick<Outdated, 'area' | 'version'>): str
   return `Blocked: this gateway is too old for ${o.area} ${o.version}. Tell the person the Suveren Gateway has to be updated first. Nothing else helps until then.`;
 }
 
+/** A newer version exists and waits for the team's admin; an older one is used meanwhile. */
+export const newerWaitsText = (area: string, version: string, team: string): string => `${area} ${version} is available. An admin of "${team}" has to enable it first.`;
+
 /** What the Authority Server lists, split by what this gateway ships. */
 export function splitByShipped<P extends { id: string }>(listed: readonly P[], shipped: readonly string[]): { profiles: P[]; notShipped: P[] } {
   const own = new Set(shipped);

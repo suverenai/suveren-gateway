@@ -32,6 +32,8 @@
  *  throw on a malformed value (an unreadable field is simply dropped, same
  *  as `scalarRecord`). */
 export interface CreateMandateProposalArgs {
+  /** The version the gateway sealed into the proposal; absent in one made before it did. */
+  profile_id?: unknown;
   team?: unknown;
   profile?: unknown;
   limits?: unknown;

@@ -39,7 +39,7 @@ function world(o: { listed: Array<{ id: string }>; shipped?: Array<{ id: string;
       return p ? { status: 200, body: p } : { status: 404, body: {} };
     }
     const cfg = /\/profile-config\/([^/]+)$/.exec(path);
-    if (cfg) return (o.enabled ?? []).includes(decodeURIComponent(cfg[1])) ? { status: 200, body: { config: { approvers: [], grantors: o.grantors ?? 'all' } } } : { status: 200, body: { config: null } };
+    if (cfg) return (o.enabled ?? []).includes(decodeURIComponent(cfg[1])) ? { status: 200, body: { config: { approvers: [], grantors: o.grantors ?? 'all' } } } : { status: 404, body: { error: 'No config set for this profile' } };
     if (method === 'POST' && path === '/api/as/mandate') { requested.push(body as Record<string, unknown>); return { status: 201, body: {} }; }
     return { status: 200, body: {} };
   };
@@ -162,9 +162,9 @@ describe('in a team: the versions its admin enabled count too', () => {
     const w = world({ listed: ALL, enabled: [] });
     await expect(planMandate(inTeam, w.deps)).rejects.toMatchObject({ code: 'profile_not_enabled', message: expect.stringContaining('Garden 0.10 is not enabled in "Sales Vienna"') });
   });
-  it('the shipped version is enabled: it is given', async () => {
-    const w = world({ listed: ALL, enabled: [ID.known, ID.new] });
-    expect((await planMandate(inTeam, w.deps)).profile.id).toBe(ID.known);
+  it('the shipped version is enabled: it is given, unless the team has settings for the newer one too (those are its word now)', async () => {
+    expect((await planMandate(inTeam, world({ listed: ALL, enabled: [ID.known] }).deps)).profile.id).toBe(ID.known);
+    await expect(planMandate(inTeam, world({ listed: ALL, enabled: [ID.known, ID.new] }).deps)).rejects.toMatchObject({ code: 'gateway_outdated' });
   });
 });
 

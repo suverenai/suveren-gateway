@@ -24,8 +24,10 @@ import { WITH_HELLO } from './check-secret';
 export async function giveRequestFromProposal(args: Record<string, unknown>, team: { groupId: string; isPersonal: boolean }): Promise<GiveRequest | null> {
   const a = args as CreateMandateProposalArgs & { title?: unknown };
   const requested = typeof a.profile === 'string' ? a.profile : '';
-  const newest = await spClient.profileToGive(requested);
-  const profile = await spClient.getProfile(newest.id);
+  // The gateway's own choice. The version written into the proposal, which the card shows, goes along to be compared with it: when they
+  // differ the gateway refuses at the prepare, before any touch, and the card says to ask for a new proposal.
+  const { id } = await spClient.profileToGive(requested, team.isPersonal ? null : team.groupId);
+  const profile = await spClient.getProfile(id);
   const gate = mandatePrefillGate(a);
   const ttlSeconds = gate.templateTtl ?? 0;
   if (!gate.templateMode || ttlSeconds <= 0) return null;
@@ -33,7 +35,8 @@ export async function giveRequestFromProposal(args: Record<string, unknown>, tea
   const title = typeof a.title === 'string' ? a.title.trim() : '';
   return {
     team: team.isPersonal ? 'personal' : team.groupId,
-    profile: newest.id,
+    profile: id,
+    ...(a.profile_id !== undefined ? { sealedProfile: String(a.profile_id) } : {}),
     limits: carryBoundsForward(gate.bounds, profile) as Record<string, string | number>,
     scope: carryContextForward(gate.context, profile) as Record<string, string | number>,
     intent: gate.gateContent.intent,

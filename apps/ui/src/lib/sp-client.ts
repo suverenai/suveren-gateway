@@ -16,7 +16,7 @@ import { queueDomains, mergeProposals } from './my-queue';
 import { checkBody, type CheckSecret } from './check-secret';
 import { APPROVE_GATE_TEXTS } from '@suveren/approval-card/lib/approve-gate';
 import { isAutomatedBrowser, AUTOMATION_REFUSAL } from '@suveren/approval-card/lib/automation';
-import { chooseVersion, gatewayOutdatedText, type UpdateBy } from '@hap/core/profile-choice';
+import { chooseVersion, gatewayOutdatedText, profileShortName, type UpdateBy } from '@hap/core/profile-choice';
 import type { ChangeRefusal, MemberJoinApi, AdminJoinApi, JoinResult, RepairShown, TeamChangesApi, TeamChangesView } from '@suveren/approval-card/mandate-screens';
 import type { TicketHeadlineMaps, ShownSnapshotResponse, LocalAuthorization, SignatureStatus, LocalReceiptEntry, SentArgsCheck, TicketResult } from '@suveren/approval-card/pages-host/tickets/types';
 export type { TicketHeadlineMaps, ShownSnapshotResponse, LocalAuthorization, SignatureStatus, LocalReceiptEntry, SentArgsCheck, TicketResult } from '@suveren/approval-card/pages-host/tickets/types';
@@ -511,6 +511,13 @@ function approverIdsOf(body: unknown): string[] | undefined {
 /** A refused signature of a change: the change's own refusals, or the check on this computer (its words sit at the password field or offer the phone). */
 export type ChangeSignRefusal = Omit<ChangeRefusal, 'code'> & { code: ChangeRefusal['code'] | 'no_check_key' | PasswordRefusal; retryAfterSeconds?: number };
 
+/** The version a mandate goes under, and the sentence about a newer one that waits for a team admin. */
+export interface ProfileToGive { id: string; waits?: string; /** The mandate asked about cannot be extended as it is; why, and that Edit moves it. */ editFirst?: string }
+/** One area of a team, as the control plane answers it (mandate-ceremony.ts `TeamAreaVersion`). */
+export type TeamAreaVersion =
+  | { profileId: string; waits?: { version: string; text: string }; editFirst?: string }
+  | { code: string; message: string; version?: string; enabledVersion?: string };
+
 /** The area catalog as the control plane splits it, and who updates this installation (the words for "needs a newer gateway"). */
 export interface ProfileVersions { profiles: ProfileSummary[]; notShipped: ProfileSummary[]; updateBy: UpdateBy }
 
@@ -888,13 +895,30 @@ class SPClient {
 
   /**
    * The version a new or changed mandate for this area goes under. Throws with the sentence for the person when there is none: this
-   * gateway must be updated first, or the Authority Server does not have the area.
+   * gateway must be updated first, the team has not enabled it, or the Authority Server does not have the area. `team`: the team's id
+   * (none for a personal account); there the control plane decides, and `waits` says that a newer version waits for an admin.
    */
-  async profileToGive(profileId: string): Promise<ProfileSummary> {
+  async profileToGive(profileId: string, team?: string | null): Promise<ProfileToGive> {
+    if (team) {
+      const area = profileShortName(profileId);
+      const v = (await this.teamVersions(team, [area], profileId.includes('@') ? profileId : undefined))[area];
+      if (v && 'profileId' in v) return { id: v.profileId, ...(v.waits ? { waits: v.waits.text } : {}), ...(v.editFirst ? { editFirst: v.editFirst } : {}) };
+      throw new Error(v?.message ?? 'The gateway could not read its areas. Try again in a moment.');
+    }
     const lists = await this.listProfileVersions();
     const choice = chooseVersion(profileId, lists);
-    if ('profile' in choice) return choice.profile;
+    if ('profile' in choice) return { id: choice.profile.id };
     throw new Error('why' in choice ? gatewayOutdatedText(choice.why, lists.updateBy) : `Unknown profile "${profileId}".`);
+  }
+
+  /** The gateway's choice for each area (short name) of a team: the version to give under, or why there is none. `held`: a mandate's own version. */
+  async teamVersions(team: string, areas: string[], held?: string): Promise<Record<string, TeamAreaVersion>> {
+    if (areas.length === 0) return {};
+    const q = new URLSearchParams({ team, areas: areas.join(','), ...(held ? { held } : {}) });
+    const res = await this.fetch(`/api/mandate/versions?${q.toString()}`);
+    const data = await res.json().catch(() => null) as { areas?: Record<string, TeamAreaVersion> } | null;
+    if (!res.ok || !data?.areas) throw new Error(asErrorMessage(data, 'The gateway could not read its areas. Try again in a moment.'));
+    return data.areas;
   }
 
   async getProfile(id: string) {
