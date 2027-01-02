@@ -7,7 +7,11 @@ the device list; read requests (D1). **Stage D2: approve and reject, signed on t
 Static files only: HTML, JavaScript, CSS, a web manifest, a service worker. No server code, no secrets
 (DEC-1). The only build-time values are the public address of the Authority Server and the build commit
 (`VITE_AS_URL`, `VITE_BUILD_COMMIT`, `src/lib/config.ts`). It is never published on a merge; publishing
-is the gated release path (step 10, DEC-18), which this stage does not build.
+is the gated release path (step 10, DEC-18). Released, it runs at app.suveren.ai, and the Authority Server image
+serves it on a company's own server.
+
+Since these stages the app also gives, changes and ends mandates, decides a colleague's request (`team-check.ts`),
+pins the newest grant it has verified (`grant-check.ts`), removes devices and receives push (`push.ts`).
 
 ## One UI
 

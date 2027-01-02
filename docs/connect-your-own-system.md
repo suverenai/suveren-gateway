@@ -431,8 +431,8 @@ record the fingerprints first, then update. Details: [connector-fingerprints.md]
 On Windows, record with a copy of the gateway that you unpack without installing it. As administrator:
 
 ```
-msiexec /a suveren-gateway-0.57.0-windows-unsigned.msi /qn TARGETDIR=C:\SuverenIT057
-"C:\SuverenIT057\LocalApp\Programs\Suveren\suveren-gateway.cmd" check-manifest --fingerprints "C:\Program Files\Suveren\connectors"
+msiexec /a suveren-gateway-0.59.0-windows-unsigned.msi /qn TARGETDIR=C:\SuverenIT059
+"C:\SuverenIT059\LocalApp\Programs\Suveren\suveren-gateway.cmd" check-manifest --fingerprints "C:\Program Files\Suveren\connectors"
 ```
 
 Do not install the gateway in your own administrator account for this. On a computer where someone already uses the gateway, that can stop theirs.
