@@ -43,6 +43,9 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: humanagencyprotocol/hap-profiles
+          # The exact catalog this release was tested with, the same commit in publish-npm.yml, publish-windows.yml and the
+          # Dockerfile (profile-pin.test.ts). A gateway ships a new profile version BEFORE the server offers it.
+          ref: 41ff5dd8f24e0aa33185b5f5d99a17814c8e050c
           path: .hap-profiles
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
